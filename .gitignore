@@ -12,3 +12,5 @@ htmlcov/
 # user state files (per-host runtime config; not source)
 external_profiles/subconscious_expression/llm_model_state.json
 external_profiles/subconscious_expression/mcp_servers_state.json
+external_profiles/subconscious_expression/llm_latency_state.json
+external_profiles/subconscious_expression/mcp_servers_base.json
