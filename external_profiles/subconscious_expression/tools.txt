@@ -10,3 +10,5 @@ home_assistant_call_service
 home_assistant_render_template
 
 home_assistant_find_entity
+list_skills
+invoke_skill

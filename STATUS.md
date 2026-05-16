@@ -23,8 +23,9 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M11** | ⚠️ ROLLED BACK | Polish + boot integration | Caused the 2026-05-16 motor conflict; services disabled. Needs careful re-do. |
 | M12 | ⬜ | Optional: start-asleep flag | |
 | M13 | ⬜ | Home Assistant via MCP | Builds on M10. |
-| M14 | ⬜ | Skills system *(P3)* | |
-| M15 | ⬜ | Sandbox for skills *(P3)* | |
+| M14 | ✅ | Skills system (markdown + YAML frontmatter, Claude-Code-style) | Filesystem-based registry; ships `announce_milestone` + `handoff_to_persona`. Skills are prompts the LLM reads + follows (not executable code). |
+| **M14.1** | ✅ | **`list_skills` + `invoke_skill` tools in conv profile** | Two read-only tools wired via `external_profiles/.../tools.txt`; harness dry-run reports 12 LLM-visible tools; 10 contract tests in `tests/test_skill_tools.py`. |
+| M15 | ⬜ | ~~Sandbox for skills~~ — OBSOLETE | Skills are markdown, not code; nothing to sandbox. Replaced by M14.1 / M14.2. |
 | M16 | ⬜ | WebUI cred management *(P3)* | |
 | M17 | ⬜ | Cold-start primitive preload toggle | |
 | M18 | ⬜ | Head-tracking subsystem | |
@@ -49,6 +50,7 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M29.2** | ✅ | **${ENVVAR} expansion + registry-driven launch** | New `mcp_launch.py` with `expand_env_value` / `expand_env_dict` / `resolve_server` returning fully-resolved `LaunchConfig`. `MissingEnvVar` names exactly which var/field is unresolved. Harness's hardcoded `home_assistant` special-case removed; bridge is now a preloaded registry entry (14 total). 25 contract tests in `test_mcp_launch.py`. |
 | **M29.3** | ✅ | **Per-tool whitelist/blacklist filtering** | `MCPRegistry.set_tool_filter(server, mode, tools)` persists `{mode: "whitelist"\|"blacklist"\|"none", tools: [...]}`. `_apply_tool_filter` runs after `list_tools()`. Empty whitelist = explicit lockdown. UI: radio mode + comma-separated tool list in the bridge-edit panel. |
 | **M29.4** | ✅ | **Add custom MCP server + Test button** | New routes `POST /mcp_bridges/{add_custom,remove,test,tool_filter}`. Test button briefly launches the bridge, lists tools, reports verdict (timeout 30 s). Add-custom form with id / display_name / command / args / env_json / prompt_fragment. 20+ route tests in `test_webui.py`. |
+| **M36** | ✅ | **Motor controller state in UI** | File-backed contract at `/tmp/reachy-motor-state.json`; atomic JSON writes from `motion_executor` at wake / play-start / completion. WebUI Signals tab renders current primitive + remaining time + queue depth + completion counter. Layout headroom kept for a planned 3D model widget. New `subconscious/motor_state.py` module + 9 contract tests. |
 
 Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priority · ⚠️ rolled back.
 

@@ -167,6 +167,14 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "On the next desire it re energizes and processes the work, like nothing happened.",
         "You hear a small piper voice say going to rest when it fires.",
     ],
+    "M14.1": [
+        "Milestone fourteen point one wires the skill registry into the LLM tool surface.",
+        "Two new tools land in the conversation profile: list skills and invoke skill.",
+        "List skills returns name and description for every loaded markdown skill.",
+        "Invoke skill returns the full markdown body so the language model can read and follow it inline.",
+        "Skills are prompts, not code. They live as markdown files with YAML frontmatter, the same shape as Claude Code skills.",
+        "Ten contract tests cover metadata, the two bundled examples, the unknown name hint, and the tools dot t x t wiring.",
+    ],
 }
 
 
