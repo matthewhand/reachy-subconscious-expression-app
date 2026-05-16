@@ -1,8 +1,12 @@
-"""M14 — contract tests for the filesystem skill registry."""
+"""Contract tests for the markdown-based skill registry.
+
+Skills are markdown files with YAML frontmatter — the standard pattern
+from Claude Code / Codex. They are NOT executable code; they're prompts
+the LLM reads + follows.
+"""
 
 from __future__ import annotations
 
-import json
 import textwrap
 from pathlib import Path
 
@@ -10,174 +14,151 @@ import pytest
 
 from reachy_subconscious_expression_app.skills_registry import (
     Skill,
+    SkillFrontmatter,
     SkillLoadError,
-    SkillManifest,
     SkillRegistry,
-    load_skill,
+    parse_skill_file,
 )
 
 
-def _write_skill(root: Path, name: str, *, manifest: dict | None = None,
-                 entry_code: str | None = None) -> Path:
-    folder = root / name
-    folder.mkdir(parents=True, exist_ok=True)
-    mf = manifest or {
-        "name": name,
-        "description": f"test skill {name}",
-        "parameters_schema": {"type": "object", "properties": {}},
-        "entry": "skill.py",
-    }
-    (folder / "manifest.json").write_text(json.dumps(mf))
-    (folder / "skill.py").write_text(
-        entry_code or "def run(**kwargs):\n    return {'ok': True, 'echo': kwargs}\n"
-    )
-    return folder
+def _write_skill(root: Path, name: str, *, description: str = "test skill",
+                 when_to_use: str = "", body: str = "Hello.") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    p = root / f"{name}.md"
+    fm = [f"name: {name}", f"description: {description}"]
+    if when_to_use:
+        fm.append(f"when_to_use: {when_to_use}")
+    p.write_text("---\n" + "\n".join(fm) + "\n---\n" + body)
+    return p
 
 
-# ---- load_skill -----------------------------------------------------------
+# ---- parse_skill_file -----------------------------------------------------
 
 
-def test_load_valid_skill(tmp_path):
-    folder = _write_skill(tmp_path, "foo")
-    s = load_skill(folder)
-    assert s.manifest.name == "foo"
-    assert s.manifest.description.startswith("test skill")
-    assert callable(s.run)
-    assert s.run(x=1) == {"ok": True, "echo": {"x": 1}}
+def test_parse_valid_skill(tmp_path):
+    p = _write_skill(tmp_path, "foo",
+                     description="does foo",
+                     when_to_use="when the user mentions foo",
+                     body="# do foo\n\nSteps:\n1. step one\n2. step two\n")
+    s = parse_skill_file(p)
+    assert s.frontmatter.name == "foo"
+    assert s.frontmatter.description == "does foo"
+    assert s.frontmatter.when_to_use.startswith("when the user")
+    assert "step one" in s.body
+    # Body is markdown — preserved verbatim
+    assert s.body.startswith("# do foo")
 
 
-def test_missing_manifest_raises(tmp_path):
-    folder = tmp_path / "no_manifest"
-    folder.mkdir()
-    (folder / "skill.py").write_text("def run(): pass")
-    with pytest.raises(SkillLoadError, match="no manifest"):
-        load_skill(folder)
+def test_missing_file_raises(tmp_path):
+    with pytest.raises(SkillLoadError, match="not found"):
+        parse_skill_file(tmp_path / "ghost.md")
 
 
-def test_invalid_json_manifest_raises(tmp_path):
-    folder = tmp_path / "bad_json"
-    folder.mkdir()
-    (folder / "manifest.json").write_text("{not json")
-    (folder / "skill.py").write_text("def run(): return {}")
-    with pytest.raises(SkillLoadError, match="not valid JSON"):
-        load_skill(folder)
+def test_no_frontmatter_raises(tmp_path):
+    p = tmp_path / "bare.md"
+    p.write_text("# just markdown with no frontmatter\n")
+    with pytest.raises(SkillLoadError, match="missing YAML frontmatter"):
+        parse_skill_file(p)
 
 
-def test_manifest_name_must_match_folder(tmp_path):
-    folder = _write_skill(tmp_path, "real_name",
-                          manifest={"name": "different",
-                                    "description": "x",
-                                    "parameters_schema": {"type": "object"},
-                                    "entry": "skill.py"})
-    with pytest.raises(SkillLoadError, match="doesn't match folder"):
-        load_skill(folder)
+def test_invalid_yaml_raises(tmp_path):
+    p = tmp_path / "broken.md"
+    p.write_text("---\nname: broken\ndescription: x\n  bad: : :\n---\nbody\n")
+    with pytest.raises(SkillLoadError):
+        parse_skill_file(p)
 
 
-def test_missing_run_function_raises(tmp_path):
-    folder = _write_skill(tmp_path, "no_run",
-                          entry_code="# no run defined here\nx = 1\n")
-    with pytest.raises(SkillLoadError, match="must define"):
-        load_skill(folder)
+def test_frontmatter_must_be_mapping(tmp_path):
+    p = tmp_path / "list_fm.md"
+    p.write_text("---\n- not\n- a\n- map\n---\nbody\n")
+    with pytest.raises(SkillLoadError, match="mapping"):
+        parse_skill_file(p)
 
 
-def test_missing_required_field_raises(tmp_path):
-    folder = tmp_path / "missing_desc"
-    folder.mkdir()
-    (folder / "manifest.json").write_text(json.dumps({
-        "name": "missing_desc",
-        # no description
-        "parameters_schema": {"type": "object"},
-    }))
-    (folder / "skill.py").write_text("def run(): return {}")
+def test_missing_required_field_name(tmp_path):
+    p = tmp_path / "no_name.md"
+    p.write_text("---\ndescription: missing name\n---\nbody\n")
+    with pytest.raises(SkillLoadError, match="name"):
+        parse_skill_file(p)
+
+
+def test_missing_required_field_description(tmp_path):
+    p = tmp_path / "no_desc.md"
+    p.write_text("---\nname: no_desc\n---\nbody\n")
     with pytest.raises(SkillLoadError, match="description"):
-        load_skill(folder)
+        parse_skill_file(p)
 
 
-def test_parameters_schema_must_be_object(tmp_path):
-    folder = tmp_path / "bad_schema"
-    folder.mkdir()
-    (folder / "manifest.json").write_text(json.dumps({
-        "name": "bad_schema",
-        "description": "x",
-        "parameters_schema": "not a dict",
-    }))
-    (folder / "skill.py").write_text("def run(): return {}")
-    with pytest.raises(SkillLoadError, match="parameters_schema"):
-        load_skill(folder)
+def test_name_must_match_file_stem(tmp_path):
+    p = tmp_path / "real_filename.md"
+    p.write_text("---\nname: wrong_name\ndescription: x\n---\nbody\n")
+    with pytest.raises(SkillLoadError, match="doesn't match file stem"):
+        parse_skill_file(p)
 
 
-def test_custom_entry_filename(tmp_path):
-    folder = tmp_path / "custom_entry"
-    folder.mkdir()
-    (folder / "manifest.json").write_text(json.dumps({
-        "name": "custom_entry",
-        "description": "x",
-        "parameters_schema": {"type": "object"},
-        "entry": "main.py",
-    }))
-    (folder / "main.py").write_text("def run(**kw): return {'ok': True, 'via': 'main'}")
-    s = load_skill(folder)
-    assert s.run()["via"] == "main"
+def test_extras_preserved(tmp_path):
+    p = tmp_path / "extras.md"
+    p.write_text(textwrap.dedent("""\
+        ---
+        name: extras
+        description: x
+        custom_field: 42
+        another: "hello"
+        ---
+        body
+    """))
+    s = parse_skill_file(p)
+    assert s.frontmatter.extras == {"custom_field": 42, "another": "hello"}
+
+
+def test_optional_fields_default(tmp_path):
+    p = _write_skill(tmp_path, "minimal")
+    s = parse_skill_file(p)
+    assert s.frontmatter.when_to_use == ""
+    assert s.frontmatter.author == ""
+    assert s.frontmatter.version == "0.1.0"
 
 
 # ---- SkillRegistry --------------------------------------------------------
 
 
-def test_registry_discovers_skills(tmp_path):
+def test_registry_discovers_md_skills(tmp_path):
     _write_skill(tmp_path, "alpha")
     _write_skill(tmp_path, "beta")
     reg = SkillRegistry(root=tmp_path)
-    names = [s.manifest.name for s in reg.all()]
+    names = [s.frontmatter.name for s in reg.all()]
     assert "alpha" in names
     assert "beta" in names
 
 
-def test_registry_skips_hidden_dirs(tmp_path):
+def test_registry_ignores_non_markdown(tmp_path):
+    _write_skill(tmp_path, "alpha")
+    (tmp_path / "ignore.txt").write_text("not a skill")
+    (tmp_path / "ignore.json").write_text('{"name": "no"}')
+    reg = SkillRegistry(root=tmp_path)
+    assert [s.frontmatter.name for s in reg.all()] == ["alpha"]
+
+
+def test_registry_ignores_dotfiles(tmp_path):
     _write_skill(tmp_path, "alpha")
     _write_skill(tmp_path, ".hidden")
-    _write_skill(tmp_path, "__pycache__")
     reg = SkillRegistry(root=tmp_path)
-    names = [s.manifest.name for s in reg.all()]
-    assert names == ["alpha"]
+    assert [s.frontmatter.name for s in reg.all()] == ["alpha"]
 
 
 def test_registry_records_load_errors(tmp_path):
-    """Broken skills don't crash the registry — they're recorded in errors()."""
+    """Broken skills don't crash the registry — they're listed in errors()."""
     _write_skill(tmp_path, "good")
-    bad = tmp_path / "bad"
-    bad.mkdir()
-    (bad / "manifest.json").write_text("{not json")
+    (tmp_path / "bad.md").write_text("---\nname: bad\n---\nmissing description\n")
     reg = SkillRegistry(root=tmp_path)
     assert reg.get("good") is not None
-    assert "bad" in reg.errors()
+    assert "bad.md" in reg.errors()
 
 
 def test_registry_get_unknown(tmp_path):
     _write_skill(tmp_path, "alpha")
     reg = SkillRegistry(root=tmp_path)
     assert reg.get("missing") is None
-
-
-def test_registry_call_dispatches(tmp_path):
-    _write_skill(tmp_path, "echo")
-    reg = SkillRegistry(root=tmp_path)
-    assert reg.call("echo", x=1)["echo"] == {"x": 1}
-
-
-def test_registry_call_unknown_skill(tmp_path):
-    reg = SkillRegistry(root=tmp_path)
-    out = reg.call("notreal")
-    assert out["ok"] is False
-    assert "unknown skill" in out["error"]
-
-
-def test_registry_call_wraps_exceptions(tmp_path):
-    _write_skill(tmp_path, "boom",
-                 entry_code="def run(**kw): raise RuntimeError('oh no')")
-    reg = SkillRegistry(root=tmp_path)
-    out = reg.call("boom")
-    assert out["ok"] is False
-    assert "RuntimeError" in out["error"]
 
 
 def test_registry_reload_picks_up_new_skill(tmp_path):
@@ -195,31 +176,52 @@ def test_registry_missing_root_is_safe(tmp_path):
     assert reg.errors() == {}
 
 
-# ---- the bundled current_time example ------------------------------------
+# ---- LLM-facing surface ---------------------------------------------------
 
 
-def test_bundled_current_time_skill_loads():
-    """The example skill we ship must always load + work."""
+def test_list_for_llm_returns_name_and_description(tmp_path):
+    _write_skill(tmp_path, "alpha", description="does A")
+    _write_skill(tmp_path, "beta", description="does B",
+                 when_to_use="when the user wants B")
+    reg = SkillRegistry(root=tmp_path)
+    rows = reg.list_for_llm()
+    by_name = {r["name"]: r for r in rows}
+    assert by_name["alpha"] == {"name": "alpha", "description": "does A"}
+    assert by_name["beta"]["when_to_use"].startswith("when the user")
+
+
+def test_body_for_llm_returns_full_body(tmp_path):
+    _write_skill(tmp_path, "x", body="# Heading\n\nStep 1.\nStep 2.\n")
+    reg = SkillRegistry(root=tmp_path)
+    body = reg.body_for_llm("x")
+    assert body is not None
+    assert body.startswith("# Heading")
+    assert "Step 2" in body
+
+
+def test_body_for_llm_unknown_returns_none(tmp_path):
+    reg = SkillRegistry(root=tmp_path)
+    assert reg.body_for_llm("never_existed") is None
+
+
+# ---- The bundled examples we ship ----------------------------------------
+
+
+def test_bundled_announce_milestone_loads():
     from reachy_subconscious_expression_app.skills_registry import DEFAULT_SKILLS_DIR
     reg = SkillRegistry(root=DEFAULT_SKILLS_DIR)
-    skill = reg.get("current_time")
-    assert skill is not None
-    result = skill.run()
-    assert result["ok"] is True
-    assert ":" in result["iso"]
+    s = reg.get("announce_milestone")
+    assert s is not None
+    # The shipping skill should mention the desire_intent tool by name
+    assert "desire_intent" in s.body
 
 
-def test_bundled_current_time_with_tz():
+def test_bundled_handoff_to_persona_loads():
     from reachy_subconscious_expression_app.skills_registry import DEFAULT_SKILLS_DIR
     reg = SkillRegistry(root=DEFAULT_SKILLS_DIR)
-    result = reg.call("current_time", tz="Europe/London")
-    assert result["ok"] is True
-    assert "London" in result["timezone"] or "BST" in result["timezone"] or "GMT" in result["timezone"]
-
-
-def test_bundled_current_time_with_bad_tz():
-    from reachy_subconscious_expression_app.skills_registry import DEFAULT_SKILLS_DIR
-    reg = SkillRegistry(root=DEFAULT_SKILLS_DIR)
-    result = reg.call("current_time", tz="Not/A/Zone")
-    assert result["ok"] is False
-    assert "hint" in result
+    s = reg.get("handoff_to_persona")
+    assert s is not None
+    # Each of the 8 personas should be referenced by name
+    for persona in ("Luna", "Lex", "Nabu", "Mycroft", "Computer",
+                    "Casey", "Homie", "Boris"):
+        assert persona in s.body

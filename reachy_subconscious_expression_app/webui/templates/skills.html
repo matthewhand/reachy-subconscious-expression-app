@@ -2,12 +2,13 @@
 {% block content %}
 
 <section>
-  <h2>Skills (M14)</h2>
+  <h2>Skills</h2>
   <p class="muted">
-    Filesystem-based skill registry, like <code>~/.claude/skills/</code>. Each skill
-    lives under <code>reachy_subconscious_expression_app/skills/&lt;name&gt;/</code>
-    with a <code>manifest.json</code> + an entry module defining <code>run(**kwargs) -&gt; dict</code>.
-    Discovered at startup; the LLM can invoke them as tools (M15 will add sandboxing).
+    Markdown files under <code>reachy_subconscious_expression_app/skills/&lt;name&gt;.md</code>
+    with YAML frontmatter. <strong>Not code</strong> — these are prompts the LLM reads + follows.
+    The conscious thread gets a <code>list_skills()</code> tool returning name + description, and
+    an <code>invoke_skill(name)</code> tool that returns the full markdown body so the LLM can
+    read and act on it inline.
   </p>
 </section>
 
@@ -15,10 +16,10 @@
 <section>
   <h3 style="color:#c66">Skills that failed to load</h3>
   <table>
-    <thead><tr><th>folder</th><th>reason</th></tr></thead>
+    <thead><tr><th>file</th><th>reason</th></tr></thead>
     <tbody>
-      {% for folder, msg in errors.items() %}
-        <tr><td><code>{{ folder }}</code></td><td class="muted">{{ msg }}</td></tr>
+      {% for file, msg in errors.items() %}
+        <tr><td><code>{{ file }}</code></td><td class="muted">{{ msg }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -28,34 +29,31 @@
 <section>
   <h3>{{ skills | length }} skill(s) loaded</h3>
   {% if not skills %}
-    <p class="muted">No skills in <code>skills/</code> yet. Drop a folder with a manifest + skill.py to add one.</p>
+    <p class="muted">No skills in <code>skills/</code> yet. Drop a <code>my_skill.md</code> with YAML frontmatter to add one.</p>
   {% endif %}
   {% for s in skills %}
-    <section x-data='{
-      "argsJson": "{}",
-      "busy": false,
-      "result": null
-    }' style="margin-top:14px;padding:10px;border:1px solid var(--border);background:var(--bg-2)">
-      <h4 style="margin:0 0 4px 0"><code>{{ s.manifest.name }}</code> <span class="muted" style="font-size:11px;font-weight:normal">v{{ s.manifest.version }} {% if s.manifest.author %}· {{ s.manifest.author }}{% endif %}</span></h4>
-      <p class="muted" style="font-size:13px;margin:4px 0">{{ s.manifest.description }}</p>
-      <details style="margin:4px 0">
-        <summary class="muted" style="font-size:11px;cursor:pointer">parameters schema</summary>
-        <pre class="ascii" style="font-size:11px">{{ s.manifest.parameters_schema | tojson(indent=2) }}</pre>
-      </details>
-      <div style="display:flex;gap:8px;align-items:flex-start;margin-top:6px">
-        <input type="text" x-model="argsJson" placeholder='{} or {"tz":"Europe/London"}'
-               style="flex:1;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:4px;font-family:var(--mono);font-size:11px">
-        <button :disabled="busy" @click="
-          busy = true; result = null;
-          const fd = new FormData();
-          fd.append('name', '{{ s.manifest.name }}');
-          fd.append('args_json', argsJson);
-          fetch('/skills/invoke', { method: 'POST', body: fd })
-            .then(r => r.json()).then(d => { result = d; busy = false; });
-        ">invoke</button>
+    <section x-data='{ "showBody": false, "body": null, "busy": false }'
+             style="margin-top:14px;padding:10px;border:1px solid var(--border);background:var(--bg-2)">
+      <h4 style="margin:0 0 4px 0">
+        <code>{{ s.frontmatter.name }}</code>
+        <span class="muted" style="font-size:11px;font-weight:normal">v{{ s.frontmatter.version }}{% if s.frontmatter.author %} · {{ s.frontmatter.author }}{% endif %}</span>
+      </h4>
+      <p class="muted" style="font-size:13px;margin:4px 0">{{ s.frontmatter.description }}</p>
+      {% if s.frontmatter.when_to_use %}
+        <p class="muted" style="font-size:12px;margin:4px 0;font-style:italic">
+          <strong>When to use:</strong> {{ s.frontmatter.when_to_use }}
+        </p>
+      {% endif %}
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+        <button @click="
+          if (showBody) { showBody = false; return; }
+          busy = true;
+          fetch('/skills/{{ s.frontmatter.name }}')
+            .then(r => r.json()).then(d => { body = d.body || d.error; busy = false; showBody = true; });
+        " x-text="showBody ? 'hide body' : 'preview body (what the LLM sees)'"></button>
       </div>
-      <template x-if="result">
-        <pre class="ascii" style="font-size:11px;margin-top:4px" x-text="JSON.stringify(result, null, 2)"></pre>
+      <template x-if="showBody">
+        <pre class="ascii" style="font-size:11px;margin-top:6px;max-height:360px;overflow:auto" x-text="body"></pre>
       </template>
     </section>
   {% endfor %}
@@ -63,12 +61,25 @@
 
 <section style="margin-top:24px">
   <h3>How to add a skill</h3>
-  <pre class="ascii" style="font-size:11px">reachy_subconscious_expression_app/skills/my_skill/
-├── manifest.json    # { name, description, parameters_schema, entry, version }
-└── skill.py         # def run(**kwargs) -> dict</pre>
+  <pre class="ascii" style="font-size:11px">reachy_subconscious_expression_app/skills/my_skill.md
+
+---
+name: my_skill                    # must match the file stem
+description: One-line summary the LLM sees in the list.
+when_to_use: Optional — when should the LLM pick this?
+author: you
+version: 0.1.0
+---
+
+# My skill
+
+The body is markdown the LLM reads + follows. Reference tools by name,
+include checklists, examples. The LLM mentally executes these
+instructions — there's no code execution on our side.</pre>
   <p class="muted" style="font-size:12px">
     Restart the WebUI (or call <code>SkillRegistry().reload()</code>) to pick up new skills.
-    M15 will let the LLM author + drop new skills at runtime under a Docker sandbox.
+    For code execution (true tool calls), see the
+    <a href="/tools">Tools tab</a> + <code>external_tools/</code> — that's a separate concept.
   </p>
 </section>
 

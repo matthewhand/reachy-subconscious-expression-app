@@ -337,34 +337,26 @@ def test_mcp_bridges_tab_shows_base_section(client, isolated_mcp_state):
     assert "live aggregate" in r.text
 
 
-# ---- M14 skills routes ----------------------------------------------------
+# ---- skills routes (markdown skills, Claude-Code style) ------------------
 
 
-def test_skills_tab_lists_bundled_current_time(client):
+def test_skills_tab_lists_bundled_skills(client):
     r = client.get("/skills")
     assert r.status_code == 200
-    assert "current_time" in r.text
+    assert "announce_milestone" in r.text
+    assert "handoff_to_persona" in r.text
     assert "skill(s) loaded" in r.text
 
 
-def test_skills_invoke_bundled_current_time(client):
-    r = client.post("/skills/invoke",
-                    data={"name": "current_time", "args_json": "{}"})
+def test_skills_get_body_returns_markdown(client):
+    r = client.get("/skills/announce_milestone")
     assert r.status_code == 200
     body = r.json()
     assert body["ok"] is True
-    assert "iso" in body
+    assert body["name"] == "announce_milestone"
+    assert "desire_intent" in body["body"]
 
 
-def test_skills_invoke_bad_json(client):
-    r = client.post("/skills/invoke",
-                    data={"name": "current_time", "args_json": "{not json"})
-    assert r.status_code == 400
-
-
-def test_skills_invoke_unknown_skill(client):
-    r = client.post("/skills/invoke",
-                    data={"name": "no_such_skill", "args_json": "{}"})
-    body = r.json()
-    assert body["ok"] is False
-    assert "unknown" in body["error"]
+def test_skills_get_body_unknown_returns_404(client):
+    r = client.get("/skills/no_such_skill")
+    assert r.status_code == 404

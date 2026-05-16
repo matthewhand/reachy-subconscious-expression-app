@@ -701,7 +701,7 @@ async def agents_submit(input: str = Form(...),
 
 @app.get("/skills", response_class=HTMLResponse)
 async def skills_tab(request: Request) -> HTMLResponse:
-    """M14 — list discovered skills + any load errors."""
+    """List discovered markdown skills + any load errors."""
     from reachy_subconscious_expression_app.skills_registry import SkillRegistry
     reg = SkillRegistry()
     return _render(
@@ -711,21 +711,16 @@ async def skills_tab(request: Request) -> HTMLResponse:
     )
 
 
-@app.post("/skills/invoke")
-async def skills_invoke(name: str = Form(...), args_json: str = Form("{}")) -> JSONResponse:
-    """M14 — invoke a skill directly from the WebUI. Synchronous; the skill
-    runs in-process. M15 will sandbox this."""
-    import json as _json
+@app.get("/skills/{name}")
+async def skills_get_body(name: str) -> JSONResponse:
+    """Return the full markdown body of a skill — what the LLM gets when
+    it calls `invoke_skill(name)`. The WebUI uses this to preview."""
     from reachy_subconscious_expression_app.skills_registry import SkillRegistry
-    try:
-        kwargs = _json.loads(args_json) if args_json.strip() else {}
-        if not isinstance(kwargs, dict):
-            raise ValueError("args_json must decode to a JSON object")
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": f"args_json invalid: {e}"}, status_code=400)
-    reg = SkillRegistry()
-    result = reg.call(name, **kwargs)
-    return JSONResponse(result)
+    body = SkillRegistry().body_for_llm(name)
+    if body is None:
+        return JSONResponse({"ok": False, "error": f"unknown skill {name!r}"},
+                             status_code=404)
+    return JSONResponse({"ok": True, "name": name, "body": body})
 
 
 @app.get("/health")

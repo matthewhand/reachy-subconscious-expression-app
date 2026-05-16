@@ -1,26 +1,38 @@
-"""M14 — Filesystem-based skill registry.
+"""Filesystem-based markdown skill registry — Claude-Code style.
 
-Each skill is a folder under `skills/<name>/` containing:
-  - manifest.json    — declares name, description, parameters_schema, entry
-  - <entry>.py       — the implementation: defines `run(**kwargs) -> dict`
+Each skill is a single markdown file under `skills/` with YAML frontmatter:
 
-The loader scans the skills dir at startup, validates manifests against
-SkillManifest, and exposes them as callable Skills. M15 will add sandboxing
-(Docker / restricted env); for now skills run in-process.
+    ---
+    name: my_skill
+    description: One-line summary the LLM sees in the skill list.
+    when_to_use: Optional — short note on when the LLM should pick this.
+    ---
 
-Skills are intentionally simple: no side-effect framework, no streaming, no
-async — they're synchronous functions returning a dict. The LLM-tool wrapper
-turns each into a conv-app Tool with name = skill name.
+    # My skill
+
+    The body is instructions for the LLM — written for an LLM to read +
+    follow. Reference tools by name, include checklists, examples, etc.
+    The LLM reads this verbatim and acts on it.
+
+The LLM sees:
+  - `list_skills()`           → name + description for every skill
+  - `invoke_skill(name)`      → returns the full markdown body so the LLM
+                                 can read + follow it inline
+
+Skills do NOT execute code on our side. They are prompts the LLM
+mentally executes. If you need code execution, that's a Tool (separate
+concept, lives in `external_tools/`).
 """
 
 from __future__ import annotations
 
-import importlib.util
-import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
+import yaml
 
 
 log = logging.getLogger("skills")
@@ -28,82 +40,86 @@ log = logging.getLogger("skills")
 
 DEFAULT_SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 
+# `---\n...\n---\n` at the start of the file
+FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n(.*)\Z", re.S)
+
 
 @dataclass(frozen=True)
-class SkillManifest:
+class SkillFrontmatter:
     name: str
     description: str
-    parameters_schema: dict
-    entry: str = "skill.py"   # filename in the skill dir, relative
+    when_to_use: str = ""
     author: str = ""
     version: str = "0.1.0"
+    # Extra fields preserved so non-standard frontmatter doesn't get lost
+    extras: dict = field(default_factory=dict)
 
 
 @dataclass
 class Skill:
-    manifest: SkillManifest
-    folder: Path
-    run: Callable[..., dict]
+    """A markdown skill the LLM can list + invoke."""
+    frontmatter: SkillFrontmatter
+    body: str            # markdown content after the frontmatter
+    path: Path           # file path (for debugging)
+
+    @property
+    def full_markdown(self) -> str:
+        """Reconstruct the full markdown (frontmatter + body)."""
+        fm_lines = [f"name: {self.frontmatter.name}",
+                    f"description: {self.frontmatter.description}"]
+        if self.frontmatter.when_to_use:
+            fm_lines.append(f"when_to_use: {self.frontmatter.when_to_use}")
+        if self.frontmatter.author:
+            fm_lines.append(f"author: {self.frontmatter.author}")
+        if self.frontmatter.version:
+            fm_lines.append(f"version: {self.frontmatter.version}")
+        return "---\n" + "\n".join(fm_lines) + "\n---\n" + self.body
 
 
 class SkillLoadError(ValueError):
     pass
 
 
-def _load_manifest(folder: Path) -> SkillManifest:
-    mf = folder / "manifest.json"
-    if not mf.exists():
-        raise SkillLoadError(f"no manifest.json in {folder}")
-    try:
-        data = json.loads(mf.read_text())
-    except json.JSONDecodeError as e:
-        raise SkillLoadError(f"manifest.json in {folder} is not valid JSON: {e}") from e
-    for required in ("name", "description", "parameters_schema"):
-        if required not in data:
-            raise SkillLoadError(f"manifest in {folder} missing required field {required!r}")
-    if not isinstance(data["parameters_schema"], dict):
-        raise SkillLoadError(f"parameters_schema in {folder} must be a JSON object")
-    return SkillManifest(
-        name=str(data["name"]),
-        description=str(data["description"]),
-        parameters_schema=dict(data["parameters_schema"]),
-        entry=str(data.get("entry") or "skill.py"),
-        author=str(data.get("author") or ""),
-        version=str(data.get("version") or "0.1.0"),
-    )
-
-
-def _load_entry(folder: Path, entry: str) -> Callable[..., dict]:
-    entry_path = folder / entry
-    if not entry_path.exists():
-        raise SkillLoadError(f"entry {entry!r} not found in {folder}")
-    spec = importlib.util.spec_from_file_location(
-        f"reachy_skill_{folder.name}", entry_path,
-    )
-    if spec is None or spec.loader is None:
-        raise SkillLoadError(f"cannot import {entry_path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    run = getattr(module, "run", None)
-    if not callable(run):
-        raise SkillLoadError(f"{entry_path} must define a top-level `run(**kwargs) -> dict`")
-    return run
-
-
-def load_skill(folder: Path) -> Skill:
-    """Load + validate a single skill folder."""
-    manifest = _load_manifest(folder)
-    if manifest.name != folder.name:
+def parse_skill_file(path: Path) -> Skill:
+    """Parse one markdown skill file. Raises SkillLoadError on bad frontmatter."""
+    if not path.exists():
+        raise SkillLoadError(f"skill file not found: {path}")
+    text = path.read_text()
+    m = FRONTMATTER_RE.match(text)
+    if not m:
         raise SkillLoadError(
-            f"manifest name {manifest.name!r} doesn't match folder {folder.name!r}"
+            f"{path.name} missing YAML frontmatter; expected --- ... --- at top"
         )
-    run = _load_entry(folder, manifest.entry)
-    return Skill(manifest=manifest, folder=folder, run=run)
+    fm_yaml, body = m.group(1), m.group(2)
+    try:
+        fm_dict = yaml.safe_load(fm_yaml) or {}
+    except yaml.YAMLError as e:
+        raise SkillLoadError(f"{path.name} frontmatter isn't valid YAML: {e}") from e
+    if not isinstance(fm_dict, dict):
+        raise SkillLoadError(f"{path.name} frontmatter must be a YAML mapping")
+    for required in ("name", "description"):
+        if not fm_dict.get(required):
+            raise SkillLoadError(f"{path.name} frontmatter missing required {required!r}")
+    # File stem must match the declared name (mirrors Claude Code's convention)
+    if fm_dict["name"] != path.stem:
+        raise SkillLoadError(
+            f"{path.name}: frontmatter name {fm_dict['name']!r} doesn't match file stem {path.stem!r}"
+        )
+    known = {"name", "description", "when_to_use", "author", "version"}
+    fm = SkillFrontmatter(
+        name=str(fm_dict["name"]),
+        description=str(fm_dict["description"]),
+        when_to_use=str(fm_dict.get("when_to_use") or ""),
+        author=str(fm_dict.get("author") or ""),
+        version=str(fm_dict.get("version") or "0.1.0"),
+        extras={k: v for k, v in fm_dict.items() if k not in known},
+    )
+    return Skill(frontmatter=fm, body=body.lstrip("\n"), path=path)
 
 
 @dataclass
 class SkillRegistry:
-    """Discovers skills under a root dir; provides lookup + list."""
+    """Scans `<root>/*.md` for skills. Records load errors per file."""
 
     root: Path = field(default_factory=lambda: DEFAULT_SKILLS_DIR)
     _skills: dict[str, Skill] = field(default_factory=dict, init=False)
@@ -117,18 +133,18 @@ class SkillRegistry:
         self._errors.clear()
         if not self.root.exists():
             return
-        for child in sorted(self.root.iterdir()):
-            if not child.is_dir():
+        for f in sorted(self.root.iterdir()):
+            if not f.is_file() or f.suffix.lower() != ".md":
                 continue
-            if child.name.startswith(".") or child.name.startswith("__"):
+            if f.name.startswith("."):
                 continue
             try:
-                skill = load_skill(child)
+                s = parse_skill_file(f)
             except SkillLoadError as e:
-                self._errors[child.name] = str(e)
-                log.warning("skill %s failed to load: %s", child.name, e)
+                self._errors[f.name] = str(e)
+                log.warning("skill %s failed to load: %s", f.name, e)
                 continue
-            self._skills[skill.manifest.name] = skill
+            self._skills[s.frontmatter.name] = s
 
     def all(self) -> list[Skill]:
         return list(self._skills.values())
@@ -139,14 +155,24 @@ class SkillRegistry:
     def errors(self) -> dict[str, str]:
         return dict(self._errors)
 
-    def call(self, name: str, **kwargs: Any) -> dict:
-        """Invoke a skill by name. Returns the dict it returns; wraps any
-        exception into {ok: False, error: ...}."""
-        skill = self.get(name)
-        if skill is None:
-            return {"ok": False, "error": f"unknown skill {name!r}"}
-        try:
-            return skill.run(**kwargs)
-        except Exception as e:
-            log.exception("skill %s raised", name)
-            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    # ---- LLM-facing surface --------------------------------------------
+
+    def list_for_llm(self) -> list[dict]:
+        """Compact list the LLM sees via the `list_skills` tool —
+        name + description + (when_to_use if set)."""
+        out: list[dict] = []
+        for s in self._skills.values():
+            row = {
+                "name": s.frontmatter.name,
+                "description": s.frontmatter.description,
+            }
+            if s.frontmatter.when_to_use:
+                row["when_to_use"] = s.frontmatter.when_to_use
+            out.append(row)
+        return out
+
+    def body_for_llm(self, name: str) -> str | None:
+        """The `invoke_skill` tool returns this — the full markdown body
+        for the LLM to read + follow."""
+        s = self.get(name)
+        return s.body if s else None
