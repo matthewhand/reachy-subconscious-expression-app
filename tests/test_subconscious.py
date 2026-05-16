@@ -175,3 +175,26 @@ def test_execute_desire_resilient_to_play_move_failure():
     # if it doesn't, _resolve gets None and we also return None. Either way:
     plan = execute_desire(d, fake, reg)
     assert plan is None
+
+
+# ---- M12 START_ASLEEP flag -----------------------------------------------
+
+
+def test_start_asleep_env_var_parsing(monkeypatch):
+    """Standard truthy/falsy parsing for the M12 start-asleep flag."""
+    import importlib
+    import reachy_subconscious_expression_app.subconscious.service as svc_mod
+
+    for truthy in ("1", "true", "yes", "on", "TRUE"):
+        monkeypatch.setenv("REACHY_START_ASLEEP", truthy)
+        importlib.reload(svc_mod)
+        assert svc_mod.START_ASLEEP is True, f"value {truthy!r} should be truthy"
+
+    for falsy in ("0", "false", "no", "off", "", "anything-else"):
+        monkeypatch.setenv("REACHY_START_ASLEEP", falsy)
+        importlib.reload(svc_mod)
+        assert svc_mod.START_ASLEEP is False, f"value {falsy!r} should be falsy"
+
+    monkeypatch.delenv("REACHY_START_ASLEEP", raising=False)
+    importlib.reload(svc_mod)
+    assert svc_mod.START_ASLEEP is False  # default off

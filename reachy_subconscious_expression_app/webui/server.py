@@ -45,6 +45,7 @@ NAV = [
     ("tools", "Tools"),
     ("skills", "Skills"),
     ("agents", "Agents"),
+    ("credentials", "Credentials"),
     ("prompts", "Prompts"),
     ("mcp_bridges", "MCP Bridges"),
     ("signals", "Signals"),
@@ -573,10 +574,64 @@ async def notify_list_pending() -> JSONResponse:
 @app.post("/notify/mark_delivered")
 async def notify_mark_delivered(id: str = Form(...)) -> JSONResponse:
     """M20 — let the subconscious mark a notification as delivered after it
-    speaks it. Idempotent; returns false if id already delivered or missing."""
+    speaks it. Idempotent; returns false if id already delivered or missing.
+    Auto-ACKs non-urgent ones; urgent (high/critical) still need
+    `/notify/ack` to fully clear."""
     from reachy_subconscious_expression_app.notifications import default_queue
     changed = default_queue().mark_delivered(id)
     return JSONResponse({"ok": True, "changed": changed})
+
+
+@app.post("/notify/ack")
+async def notify_ack(id: str = Form(...)) -> JSONResponse:
+    """M21 — explicit acknowledgment for urgent notifications. The LLM
+    (via the `mark_notification_delivered` tool) or the user calls this
+    once the urgent notification has been acted on; the subconscious
+    will stop re-announcing it on subsequent idle ticks."""
+    from reachy_subconscious_expression_app.notifications import default_queue
+    changed = default_queue().mark_acknowledged(id)
+    return JSONResponse({"ok": True, "acknowledged": changed})
+
+
+@app.get("/credentials", response_class=HTMLResponse)
+async def credentials_tab(request: Request) -> HTMLResponse:
+    """M16 — manage known env-var credentials. Never sends sensitive values to the client."""
+    from reachy_subconscious_expression_app.credentials import list_credentials, DEFAULT_ENV_FILE
+    return _render(
+        request, "credentials",
+        credentials=list_credentials(),
+        env_path=str(DEFAULT_ENV_FILE),
+    )
+
+
+@app.post("/credentials/set")
+async def credentials_set(key: str = Form(...), value: str = Form(...)) -> JSONResponse:
+    """M16 — write a known key into the .env file. Refuses unknown keys."""
+    from reachy_subconscious_expression_app.credentials import known_keys, write_env_file
+    if key not in known_keys():
+        return JSONResponse(
+            {"ok": False, "error": f"unknown credential key {key!r}",
+             "hint": "known keys are listed on the Credentials tab"},
+            status_code=400,
+        )
+    changed = write_env_file({key: value})
+    return JSONResponse({
+        "ok": True, "key": key, "changed": changed,
+        "note": "Restart the WebUI / conv-app to pick up the new value (process reads env at startup).",
+    })
+
+
+@app.post("/credentials/clear")
+async def credentials_clear(key: str = Form(...)) -> JSONResponse:
+    """M16 — remove a key from the .env file. Refuses unknown keys."""
+    from reachy_subconscious_expression_app.credentials import known_keys, write_env_file
+    if key not in known_keys():
+        return JSONResponse(
+            {"ok": False, "error": f"unknown credential key {key!r}"},
+            status_code=400,
+        )
+    changed = write_env_file({key: None})
+    return JSONResponse({"ok": True, "key": key, "removed": changed > 0})
 
 
 @app.get("/agents", response_class=HTMLResponse)

@@ -127,6 +127,77 @@ def test_peek_tolerates_legacy_extra_fields(q):
     assert pending[0].id == "legacy-1"
 
 
+def test_low_urgency_auto_acks_on_mark_delivered(q):
+    """M21 — low/medium urgency auto-ACK at delivery time."""
+    a = q.enqueue(NotificationRequest(message="dishwasher done", urgency="low"))
+    q.mark_delivered(a.id)
+    # The on-disk row should show acknowledged=True
+    with q.path.open() as f:
+        row = json.loads(f.readline())
+    assert row["delivered"] is True
+    assert row["acknowledged"] is True
+
+
+def test_high_urgency_requires_explicit_ack(q):
+    """M21 — urgent notifications stay due-for-announce until ACK."""
+    a = q.enqueue(NotificationRequest(message="fire", urgency="critical"))
+    q.mark_delivered(a.id)
+    with q.path.open() as f:
+        row = json.loads(f.readline())
+    assert row["delivered"] is True
+    assert row["acknowledged"] is False  # critical needs explicit ACK
+
+
+def test_mark_acknowledged_clears_urgent(q):
+    a = q.enqueue(NotificationRequest(message="x", urgency="high"))
+    q.mark_delivered(a.id)
+    assert q.mark_acknowledged(a.id) is True
+    with q.path.open() as f:
+        row = json.loads(f.readline())
+    assert row["acknowledged"] is True
+
+
+def test_mark_acknowledged_idempotent(q):
+    a = q.enqueue(NotificationRequest(message="x", urgency="high"))
+    q.mark_delivered(a.id)
+    q.mark_acknowledged(a.id)
+    assert q.mark_acknowledged(a.id) is False
+
+
+def test_announce_count_increments_each_delivery(q):
+    a = q.enqueue(NotificationRequest(message="x", urgency="critical"))
+    q.mark_delivered(a.id)
+    # Simulate the subconscious re-announcing on a later idle tick
+    # (the impl doesn't auto-reset delivered; the loop would call mark_delivered again
+    # ONLY if we explicitly reset — but announce_count tracks the count at first delivery)
+    with q.path.open() as f:
+        row = json.loads(f.readline())
+    assert row["announce_count"] == 1
+
+
+def test_peek_due_for_announce_returns_urgent_unacked(q):
+    """M21 — urgent notifications stay in 'due' until ACKed, so the
+    subconscious re-announces them on subsequent idle ticks."""
+    a = q.enqueue(NotificationRequest(message="alert", urgency="critical"))
+    q.mark_delivered(a.id)
+    # Still due (not yet ACK'd)
+    due = q.peek_due_for_announce()
+    assert any(d.id == a.id for d in due)
+
+    q.mark_acknowledged(a.id)
+    due = q.peek_due_for_announce()
+    assert not any(d.id == a.id for d in due)
+
+
+def test_peek_due_for_announce_skips_low_urgency_post_delivery(q):
+    """M21 — once a low/medium urgency notification is delivered + auto-ACK'd,
+    it shouldn't reappear in 'due'."""
+    a = q.enqueue(NotificationRequest(message="status", urgency="low"))
+    q.mark_delivered(a.id)
+    due = q.peek_due_for_announce()
+    assert not any(d.id == a.id for d in due)
+
+
 def test_peek_skips_malformed_rows(q):
     """A row missing required fields should be logged + skipped, not crash."""
     q.path.parent.mkdir(parents=True, exist_ok=True)
@@ -282,3 +353,120 @@ def test_mark_delivered_route_removes_from_pending(client):
     pending = client.get("/notify/pending").json()
     assert pending["count"] == 1
     assert pending["items"][0]["message"] == "second"
+
+
+# ---- /notify/ack route (M21) ----------------------------------------------
+
+
+def test_ack_route_acks_urgent(client):
+    """End-to-end: post urgent, mark delivered, then ACK via the route."""
+    posted = client.post("/notify", json={"message": "fire", "urgency": "critical"}).json()
+    client.post("/notify/mark_delivered", data={"id": posted["id"]})
+    r = client.post("/notify/ack", data={"id": posted["id"]})
+    assert r.json() == {"ok": True, "acknowledged": True}
+
+
+def test_ack_route_no_op_for_unknown_id(client):
+    r = client.post("/notify/ack", data={"id": "not-a-real-id"})
+    assert r.json() == {"ok": True, "acknowledged": False}
+
+
+# ---- M21.5 — silent-signaling pattern -------------------------------------
+
+
+def test_should_signal_silently_for_low_medium():
+    from reachy_subconscious_expression_app.notifications import should_signal_silently
+    assert should_signal_silently(NotificationRequest(message="x", urgency="low")) is True
+    assert should_signal_silently(NotificationRequest(message="x", urgency="medium")) is True
+
+
+def test_should_announce_for_high_critical():
+    from reachy_subconscious_expression_app.notifications import should_signal_silently
+    assert should_signal_silently(NotificationRequest(message="x", urgency="high")) is False
+    assert should_signal_silently(NotificationRequest(message="x", urgency="critical")) is False
+
+
+def test_should_default_to_silent_when_urgency_missing():
+    """Default urgency is 'medium', so default behavior is silent."""
+    from reachy_subconscious_expression_app.notifications import should_signal_silently
+    assert should_signal_silently(NotificationRequest(message="x")) is True
+
+
+def test_primitive_for_silent_signal_by_intent():
+    from reachy_subconscious_expression_app.notifications import (
+        primitive_for_silent_signal, NotificationClassification,
+    )
+    cases = [
+        ("reminder", "thoughtful1"),
+        ("status", "thoughtful1"),
+        ("inform", "curious1"),
+        ("question", "curious1"),
+        ("celebrate", "cheerful1"),
+    ]
+    for intent, expected in cases:
+        c = NotificationClassification(
+            urgency="low", intent=intent, spoken_announcement="x",
+        )
+        assert primitive_for_silent_signal(NotificationRequest(message="x"), c) == expected
+
+
+def test_primitive_for_silent_signal_default_intent_is_inform():
+    """No classification provided → default intent='inform' → curious1."""
+    from reachy_subconscious_expression_app.notifications import primitive_for_silent_signal
+    assert primitive_for_silent_signal(NotificationRequest(message="x")) == "curious1"
+
+
+def test_primitive_for_silent_signal_unknown_intent_falls_back_to_welcoming1():
+    """If a classification carries an intent not in our silent map, fall back.
+    'alert' isn't in the silent map because alerts always announce loudly."""
+    from reachy_subconscious_expression_app.notifications import (
+        primitive_for_silent_signal, NotificationClassification,
+    )
+    c = NotificationClassification(urgency="low", intent="alert", spoken_announcement="x")
+    assert primitive_for_silent_signal(NotificationRequest(message="x"), c) == "welcoming1"
+
+
+def test_pre_prompt_roundtrip(tmp_path):
+    from reachy_subconscious_expression_app.notifications import (
+        append_pre_prompt_entry, consume_pre_prompt,
+    )
+    p = tmp_path / "pending.jsonl"
+    append_pre_prompt_entry(NotificationRequest(message="cycle done"), path=p)
+    append_pre_prompt_entry(NotificationRequest(message="package arrived", title="Front door"), path=p)
+    rows = consume_pre_prompt(path=p)
+    assert len(rows) == 2
+    assert rows[0]["message"] == "cycle done"
+    assert rows[1]["title"] == "Front door"
+    # one-shot: second call returns empty + file is gone
+    assert consume_pre_prompt(path=p) == []
+
+
+def test_consume_missing_file_returns_empty(tmp_path):
+    from reachy_subconscious_expression_app.notifications import consume_pre_prompt
+    assert consume_pre_prompt(path=tmp_path / "no.jsonl") == []
+
+
+def test_format_pre_prompt_block_empty_returns_empty():
+    from reachy_subconscious_expression_app.notifications import format_pre_prompt_block
+    assert format_pre_prompt_block([]) == ""
+
+
+def test_format_pre_prompt_block_includes_entries():
+    from reachy_subconscious_expression_app.notifications import format_pre_prompt_block
+    out = format_pre_prompt_block([
+        {"urgency": "low", "title": "Dishwasher", "message": "cycle done"},
+        {"urgency": "medium", "message": "package arrived"},
+    ])
+    assert "Pending notifications" in out
+    assert "Dishwasher" in out
+    assert "package arrived" in out
+    assert "Lead with the most relevant" in out
+
+
+def test_format_pre_prompt_caps_at_10_entries():
+    from reachy_subconscious_expression_app.notifications import format_pre_prompt_block
+    rows = [{"urgency": "low", "message": f"msg{i}"} for i in range(20)]
+    out = format_pre_prompt_block(rows)
+    # Only last 10 should be present
+    assert "msg19" in out
+    assert "msg9" not in out

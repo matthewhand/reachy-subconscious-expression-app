@@ -320,6 +320,13 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
         sys_prompt = f"{sys_prompt}\n\n{mcp_addendum}"
         log.info("appended MCP prompt addendum (%d bytes)", len(mcp_addendum))
 
+    # M17 — cold-start primitive preload (default on; toggle via env)
+    from reachy_subconscious_expression_app.cold_start import cold_start_preamble
+    preamble = cold_start_preamble()
+    if preamble:
+        sys_prompt = f"{sys_prompt}\n\n{preamble}"
+        log.info("appended cold-start preamble (%d bytes)", len(preamble))
+
     openai_tool_specs = [to_openai_tool_spec(t) for t in tools]
 
     if dry_run:

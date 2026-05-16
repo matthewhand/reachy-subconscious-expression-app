@@ -66,8 +66,15 @@ class QueuedNotification:
     received_at: float
     request: dict     # raw NotificationRequest dict
     classified: dict | None = None  # NotificationClassification dict; filled at announce time
-    delivered: bool = False
+    delivered: bool = False           # subconscious spoke it (announce played)
     delivered_at: float | None = None
+    # M21 — ACK lifecycle. Urgent notifications require an explicit ACK
+    # from the user (or the LLM via the `mark_notification_delivered`
+    # tool) before they can be cleared from the queue. Non-urgent
+    # notifications auto-ACK at delivery time.
+    acknowledged: bool = False
+    acknowledged_at: float | None = None
+    announce_count: int = 0           # how many times the subconscious has spoken it
 
 
 class NotificationQueue:
@@ -105,7 +112,8 @@ class NotificationQueue:
         if not self.path.exists():
             return []
         known = {"id", "received_at", "request", "classified",
-                 "delivered", "delivered_at"}
+                 "delivered", "delivered_at",
+                 "acknowledged", "acknowledged_at", "announce_count"}
         out: list[QueuedNotification] = []
         with self._lock:
             for line in self.path.read_text().splitlines():
@@ -131,7 +139,19 @@ class NotificationQueue:
         return out
 
     def mark_delivered(self, notification_id: str) -> bool:
-        """Mark a notification delivered. Rewrites the file."""
+        """Mark a notification delivered + increment its announce_count.
+        Auto-ACKs non-urgent ones. Urgent ones still need explicit
+        `mark_acknowledged(id)`. Rewrites the file."""
+        return self._rewrite(notification_id, delivered=True)
+
+    def mark_acknowledged(self, notification_id: str) -> bool:
+        """M21 — explicit ACK for urgent notifications. After this, the
+        subconscious will stop re-announcing on subsequent idle ticks."""
+        return self._rewrite(notification_id, acknowledged=True)
+
+    def _rewrite(self, notification_id: str, *,
+                 delivered: bool = False,
+                 acknowledged: bool = False) -> bool:
         if not self.path.exists():
             return False
         changed = False
@@ -147,13 +167,61 @@ class NotificationQueue:
                 except Exception:
                     rewritten.append(line)
                     continue
-                if d.get("id") == notification_id and not d.get("delivered"):
-                    d["delivered"] = True
-                    d["delivered_at"] = time.time()
-                    changed = True
+                if d.get("id") == notification_id:
+                    if delivered and not d.get("delivered"):
+                        d["delivered"] = True
+                        d["delivered_at"] = time.time()
+                        d["announce_count"] = (d.get("announce_count") or 0) + 1
+                        urgency = (d.get("request") or {}).get("urgency") or "medium"
+                        # Auto-ACK low/medium; high/critical needs explicit ACK
+                        if urgency in ("low", "medium"):
+                            d["acknowledged"] = True
+                            d["acknowledged_at"] = d["delivered_at"]
+                        changed = True
+                    if acknowledged and not d.get("acknowledged"):
+                        d["acknowledged"] = True
+                        d["acknowledged_at"] = time.time()
+                        changed = True
                 rewritten.append(json.dumps(d))
             self.path.write_text("\n".join(rewritten) + "\n")
         return changed
+
+    def peek_due_for_announce(self) -> list[QueuedNotification]:
+        """M21 — return notifications that still need attention:
+        urgent + unacknowledged (re-announce on next idle tick), OR
+        pending (never delivered)."""
+        all_items = self.peek_undelivered()
+        # Also include delivered-but-unacked urgents
+        if not self.path.exists():
+            return all_items
+        urgent_unacked: list[QueuedNotification] = []
+        known = {"id", "received_at", "request", "classified",
+                 "delivered", "delivered_at",
+                 "acknowledged", "acknowledged_at", "announce_count"}
+        with self._lock:
+            for line in self.path.read_text().splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                if not d.get("delivered"):
+                    continue   # already in all_items
+                if d.get("acknowledged"):
+                    continue   # done
+                # Only urgent ones loop until ACK
+                urgency = (d.get("request") or {}).get("urgency") or "medium"
+                if urgency not in ("high", "critical"):
+                    continue
+                filtered = {k: d[k] for k in known if k in d}
+                if all(k in filtered for k in ("id", "received_at", "request")):
+                    try:
+                        urgent_unacked.append(QueuedNotification(**filtered))
+                    except Exception:
+                        continue
+        return all_items + urgent_unacked
 
     def stats(self) -> dict:
         if not self.path.exists():
@@ -237,6 +305,118 @@ def classify_notification(req: NotificationRequest, *,
     except Exception as e:
         log.warning("notification classify failed: %s", e)
         return None
+
+
+# ---- M21.5 — silent-signaling helpers ------------------------------------
+
+
+SILENT_URGENCIES = {"low", "medium"}
+
+
+def should_signal_silently(req: NotificationRequest,
+                           classified: NotificationClassification | None = None) -> bool:
+    """M21.5 — Should this notification be signaled WITHOUT TTS?
+
+    Returns True for low/medium urgency notifications: the subconscious
+    plays a brief emotion primitive (no speech) and stores the content as
+    a pending-chat-delivery item. When the user later engages (wake-word
+    or voice), the conv-thread's pre-prompt includes the pending text so
+    the LLM leads with it naturally.
+
+    Critical/high notifications always announce immediately (TTS).
+    """
+    urgency = (classified.urgency if classified else None) or req.urgency or "medium"
+    return urgency in SILENT_URGENCIES
+
+
+def primitive_for_silent_signal(req: NotificationRequest,
+                                classified: NotificationClassification | None = None) -> str:
+    """Pick a soft, attention-drawing emotion primitive for a silent signal.
+
+    No mood model dependency — uses the notification's intent/urgency:
+      - 'reminder' / 'status'  → `thoughtful1` (calm head-tilt)
+      - 'inform' / 'question'  → `curious1` (perked attention)
+      - 'celebrate'            → `cheerful1` (gentle smile, no fanfare)
+      - default                → `welcoming1`
+
+    These are all real names in the tagged primitive registry.
+    """
+    intent = (classified.intent if classified else None) or "inform"
+    return {
+        "reminder": "thoughtful1",
+        "status": "thoughtful1",
+        "inform": "curious1",
+        "question": "curious1",
+        "celebrate": "cheerful1",
+    }.get(intent, "welcoming1")
+
+
+PRE_PROMPT_FILE = Path("/tmp/reachy-pending-notifications.jsonl")
+
+
+def append_pre_prompt_entry(req: NotificationRequest,
+                            classified: NotificationClassification | None = None,
+                            *, path: Path | None = None) -> None:
+    """Append a pending non-urgent notification to the conv-thread's
+    pre-prompt file. The next time the conv-thread starts (wake-word
+    fires), it reads this file + injects each entry as a system note so
+    the LLM can lead with it naturally."""
+    p = path or PRE_PROMPT_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "ts": time.time(),
+        "message": req.message,
+        "title": req.title,
+        "urgency": (classified.urgency if classified else None) or req.urgency or "medium",
+        "intent": (classified.intent if classified else None) or "inform",
+        "source": req.source,
+    }
+    with p.open("a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def consume_pre_prompt(path: Path | None = None) -> list[dict]:
+    """Conv-thread calls this at start. Returns the list of pending
+    entries + clears the file (one-shot delivery)."""
+    p = path or PRE_PROMPT_FILE
+    if not p.exists():
+        return []
+    rows: list[dict] = []
+    for line in p.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except Exception:
+            continue
+    try:
+        p.unlink()
+    except Exception:
+        pass
+    return rows
+
+
+def format_pre_prompt_block(entries: list[dict]) -> str:
+    """Render pending non-urgent notifications as a system-prompt addendum
+    the conv-thread prepends at session start. Empty if no entries."""
+    if not entries:
+        return ""
+    lines = ["", "## Pending notifications (signaled silently while you were away)", ""]
+    for e in entries[-10:]:   # cap to last 10 to keep prompt bounded
+        urg = e.get("urgency", "medium")
+        title = e.get("title") or ""
+        msg = e.get("message", "")
+        prefix = f"[{urg}] "
+        if title:
+            lines.append(f"- {prefix}{title}: {msg}")
+        else:
+            lines.append(f"- {prefix}{msg}")
+    lines.append("")
+    lines.append(
+        "Lead with the most relevant of these — naturally, in the user's first turn."
+    )
+    return "\n".join(lines)
 
 
 def fallback_classification(req: NotificationRequest) -> NotificationClassification:

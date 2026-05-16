@@ -35,6 +35,14 @@ log = logging.getLogger("subconscious")
 # doesn't sit energized while no work is happening.
 T_IDLE_MOTOR_SLEEP_S = float(os.environ.get("IDLE_MOTOR_SLEEP_S", "15"))
 
+# M12 — start-asleep flag. When true, the subconscious enters
+# motors-at-rest immediately on boot and waits for the first desire
+# (or wake-word) before energizing. Useful for "robot stays quiet until
+# someone says hi" deployments. Default off; the wake-up animation is
+# what tells operators the service started cleanly.
+START_ASLEEP = (os.environ.get("REACHY_START_ASLEEP", "0").lower()
+                in ("1", "true", "yes", "on"))
+
 
 class SubconsciousService:
     """One ReachyMini + one queue drain loop + auto-sleep."""
@@ -64,18 +72,36 @@ class SubconsciousService:
             # M1.7: motor mutex. Refuse to start if another motor-owner is alive.
             with motor_lock(name="subconscious-body"), ReachyMini() as reachy:
                 self._reachy = reachy
-                reachy.enable_motors()
-                reachy.wake_up()
-                log.info("subconscious connected + motors energized")
+                if START_ASLEEP:
+                    # M12: stay quiet on boot; first desire wakes us up.
+                    log.info(
+                        "subconscious starting in start-asleep mode "
+                        "(REACHY_START_ASLEEP=1); motors at rest"
+                    )
+                    try:
+                        reachy.goto_sleep()
+                        reachy.disable_motors()
+                    except Exception:
+                        log.exception(
+                            "start-asleep init failed; falling back to awake"
+                        )
+                        reachy.enable_motors()
+                        reachy.wake_up()
+                else:
+                    reachy.enable_motors()
+                    reachy.wake_up()
+                    log.info("subconscious connected + motors energized")
 
                 # M1.8: read-only watchdog observing motor positions.
                 watchdog = MotorWatchdog(reachy)
                 reachy._subconscious_watchdog = watchdog  # type: ignore[attr-defined]
                 watchdog.start()
 
-                # M6.5 auto-sleep state
+                # M6.5 auto-sleep state. With M12 START_ASLEEP, we begin in
+                # the at-rest state so the executor's wake_motors_fn fires
+                # on the first desire instead of after T_IDLE_MOTOR_SLEEP_S.
                 last_activity_ts = time.monotonic()
-                motors_at_rest = False
+                motors_at_rest = START_ASLEEP
 
                 try:
                     # Wake callable: idempotent. The executor decides WHEN to
