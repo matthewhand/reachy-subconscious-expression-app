@@ -166,6 +166,92 @@ async def request_sleep(reason: str = Form("webui")) -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 
+# ---------- M20: notifications API ---------------------------------------
+
+# Curated short aphorism library — every notification chains an aphorism in
+# a contrasting voice (the "transition to another voice for some philosophical
+# aphorism" feature). Voices are picked from PIPER_VOICES with a different
+# choice from the notification voice.
+_APHORISMS = [
+    "What we know is a drop. What we don't know is an ocean.",
+    "The unexamined life is not worth living.",
+    "Time is the most precious thing a person can spend.",
+    "The mind is not a vessel to be filled, but a fire to be kindled.",
+    "Be the change you wish to see.",
+    "Every act of attention is an act of love.",
+    "Knowledge speaks. Wisdom listens.",
+    "We are what we repeatedly do.",
+    "He who has a why to live can bear almost any how.",
+    "The only true wisdom is in knowing you know nothing.",
+]
+
+
+@app.post("/notify")
+async def request_notify(
+    title: str = Form(""),
+    body: str = Form(...),
+    urgency: str = Form("normal"),
+    voice: str = Form(""),
+) -> JSONResponse:
+    """Post a notification. Subconscious plays announce + a paired aphorism."""
+    import random
+    import json as _json
+    from pathlib import Path
+    from reachy_subconscious_expression_app.queue import DesiresQueue
+    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.tts.engines import PIPER_VOICES
+
+    primary_voice = (voice or "en_US-lessac-low").strip()
+    # Pick a *different* voice for the aphorism.
+    others = [v for v in PIPER_VOICES if v != primary_voice]
+    aphorism_voice = random.choice(others) if others else primary_voice
+    aphorism = random.choice(_APHORISMS)
+
+    spoken = f"{title}. {body}" if title else body
+
+    queue = DesiresQueue()
+    notif_desire = MotionDesire(
+        source="reaction", intent="alert" if urgency == "urgent" else "greet",
+        primitives=["welcoming1"],
+        intensity=0.7 if urgency == "urgent" else 0.5,
+        announce_text=spoken,
+        announce_engine="piper",
+        announce_voice=primary_voice,
+    )
+    aph_desire = MotionDesire(
+        source="ambient", intent="curious",
+        primitives=["thoughtful1"],
+        intensity=0.4,
+        announce_text=aphorism,
+        announce_engine="piper",
+        announce_voice=aphorism_voice,
+    )
+    queue.enqueue(notif_desire)
+    queue.enqueue(aph_desire)
+
+    # History log for the WebUI signals tab.
+    history = Path("/tmp/reachy-notifications.jsonl")
+    history.parent.mkdir(parents=True, exist_ok=True)
+    with history.open("a") as f:
+        f.write(_json.dumps({
+            "ts": time.time(),
+            "title": title, "body": body, "urgency": urgency,
+            "primary_voice": primary_voice,
+            "aphorism": aphorism, "aphorism_voice": aphorism_voice,
+            "desire_ids": [str(notif_desire.id), str(aph_desire.id)],
+        }) + "\n")
+
+    log.info("/notify queued urgency=%s primary=%r aphorism_voice=%r",
+             urgency, primary_voice, aphorism_voice)
+    return JSONResponse({
+        "ok": True,
+        "queued": 2,
+        "primary_voice": primary_voice,
+        "aphorism": aphorism,
+        "aphorism_voice": aphorism_voice,
+    })
+
+
 @app.post("/wake")
 async def request_wake(reason: str = Form("webui")) -> JSONResponse:
     try:

@@ -60,6 +60,9 @@ class SubconsciousService:
 
                 # M1.8: read-only watchdog observing motor positions.
                 watchdog = MotorWatchdog(reachy)
+                # Make the watchdog reachable by motion_executor through reachy
+                # so it can ping precisely at play_move (not before).
+                reachy._subconscious_watchdog = watchdog  # type: ignore[attr-defined]
                 watchdog.start()
                 try:
                     while not self._stop.is_set():
@@ -68,7 +71,6 @@ class SubconsciousService:
                             if self._stop.is_set():
                                 break
                             try:
-                                watchdog.note_play_move_commanded()
                                 execute_desire(d, reachy, self.registry)
                             except Exception:
                                 log.exception("execute_desire raised; continuing")

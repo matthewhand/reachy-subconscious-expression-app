@@ -76,10 +76,15 @@ class MotionDesire(BaseModel):
     interruptible: bool = True
 
     # Optional spoken announcement to deliver alongside motion. The subconscious
-    # plays the motion AND speaks the text (currently via espeak; piper in M22).
+    # plays the motion AND speaks the text via the configured TTS engine.
     # Used by `bin/announce.py` to keep the announce flow on a single motor-owner
     # (the subconscious) — see M1.7 broker pattern.
     announce_text: str | None = None
+    # Optional override of the TTS voice for this announcement (e.g. a piper
+    # voice id like "en_US-amy-low"). Falls back to the engine default if None.
+    announce_voice: str | None = None
+    # Optional override of the TTS engine (piper / supertonic / espeak).
+    announce_engine: str | None = None
 
     context: MotionDesireContext | None = None
 

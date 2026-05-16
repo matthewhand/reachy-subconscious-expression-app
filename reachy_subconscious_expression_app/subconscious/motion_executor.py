@@ -92,25 +92,39 @@ def execute_desire(
              " (+TTS)" if desire.announce_text else "")
     try:
         move = build_move(primitive_name, kind)
+        # M1.8: tell the watchdog *now* (right before play_move) so its
+        # silent-fail timer only counts no-movement during the actual call.
+        _notify_watchdog_if_attached(reachy)
         reachy.play_move(move)
     except Exception as e:
         log.exception("play_move failed for %s/%s: %s", kind, primitive_name, e)
         return None
 
-    # Optional announcement after motion (M1.7 broker pattern — subconscious
-    # is the single motor-owner, so TTS also lives here to share the same
-    # `with motor_lock` window). espeak today; piper in M22.
+    # Optional announcement (broker pattern — subconscious is the single
+    # motor-owner so TTS also lives here).
     if desire.announce_text:
-        _speak(desire.announce_text)
+        _speak(desire.announce_text,
+               engine=desire.announce_engine,
+               voice=desire.announce_voice)
 
     log.info("desire %s done", desire.id)
     return plan
 
 
-def _speak(text: str) -> None:
+def _notify_watchdog_if_attached(reachy: ReachyLike) -> None:
+    """If the service attached a watchdog to `reachy`, ping it just before play_move."""
+    wd = getattr(reachy, "_subconscious_watchdog", None)
+    if wd is not None:
+        try:
+            wd.note_play_move_commanded()
+        except Exception:
+            log.debug("watchdog ping failed (non-fatal)", exc_info=True)
+
+
+def _speak(text: str, *, engine: str | None = None, voice: str | None = None) -> None:
     """Speak via the configured TTS engine (M22). Best-effort; never raises."""
     try:
         from ..tts import speak
-        speak(text)
+        speak(text, engine=engine, voice=voice)
     except Exception:
         log.exception("TTS failed (text=%r)", text[:50])
