@@ -126,7 +126,17 @@ def write_env_file(updates: dict[str, str], path: Path | None = None) -> int:
 
     To clear a key, pass `updates[key] = ""` — the line is rewritten to
     `KEY=`. Pass `None` to remove the line entirely.
+
+    **Rejects values containing newlines** — those break .env parsing
+    irreparably. Caller should reject upstream; we raise ValueError here
+    as a last-line defense.
     """
+    for k, v in updates.items():
+        if v is not None and ("\n" in v or "\r" in v):
+            raise ValueError(
+                f"value for {k!r} contains a newline; .env format can't "
+                "represent multi-line values safely"
+            )
     p = path or DEFAULT_ENV_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     existing = p.read_text().splitlines() if p.exists() else []

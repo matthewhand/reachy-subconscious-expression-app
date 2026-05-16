@@ -614,7 +614,14 @@ async def credentials_set(key: str = Form(...), value: str = Form(...)) -> JSONR
              "hint": "known keys are listed on the Credentials tab"},
             status_code=400,
         )
-    changed = write_env_file({key: value})
+    try:
+        changed = write_env_file({key: value})
+    except ValueError as e:
+        return JSONResponse(
+            {"ok": False, "error": str(e),
+             "hint": "Strip newlines from the value or use a different secret."},
+            status_code=400,
+        )
     return JSONResponse({
         "ok": True, "key": key, "changed": changed,
         "note": "Restart the WebUI / conv-app to pick up the new value (process reads env at startup).",

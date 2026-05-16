@@ -53,17 +53,24 @@ def list_agents() -> list[dict]:
 
 def selected_agent() -> Agent:
     """Return the currently-selected agent. Selection rule:
-      1. explicit `selected` in state file
+      1. explicit `selected` in state file IF the user hasn't disabled it
       2. else: first agent that is_configured AND default-enabled
       3. else: 'none'
+
+    The disabled-selected case (user picked an agent then toggled it off
+    in the UI) intentionally falls through to step 2 rather than returning
+    the disabled agent — picking a disabled backend would surprise the
+    user when submit() errors with "agent X is disabled."
     """
     agents = _all_agents()
     state = _read_state()
-    if state.get("selected") in agents:
-        agent = agents[state["selected"]]
-        if is_enabled(state["selected"]):
-            return agent
-    # Auto-pick: hermes wins over none if configured
+    selected_name = state.get("selected")
+    if selected_name in agents and is_enabled(selected_name):
+        return agents[selected_name]
+    if selected_name and not is_enabled(selected_name):
+        log.info("selected agent %r is disabled; falling back to auto-pick",
+                 selected_name)
+    # Auto-pick: hermes wins over none if configured + enabled
     for name in ("hermes", "none"):
         if agents[name].is_configured() and is_enabled(name):
             return agents[name]

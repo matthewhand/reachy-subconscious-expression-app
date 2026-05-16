@@ -440,3 +440,24 @@ def test_agents_submit_unconfigured_hermes_returns_400(client, isolated_agent_st
     r = client.post("/agents/submit", data={"input": "hello"})
     assert r.status_code == 400
     assert "HERMES_URL" in r.json()["error"]
+
+
+def test_selected_agent_falls_back_when_explicit_selection_is_disabled(isolated_agent_state, monkeypatch):
+    """Wave 22 fix: user picks hermes then disables it — selected_agent()
+    must fall back to auto-pick, not return the disabled agent."""
+    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    ag_reg.set_selected("hermes")
+    ag_reg.set_enabled("hermes", False)
+    sel = ag_reg.selected_agent()
+    assert sel.name != "hermes"  # fell back
+
+
+def test_hermes_timeout_garbage_env_falls_back_to_120(monkeypatch):
+    """Wave 22 fix: HERMES_TIMEOUT_S='not-a-number' must not crash import."""
+    monkeypatch.setenv("HERMES_TIMEOUT_S", "twelve")
+    import importlib
+    import reachy_subconscious_expression_app.agents.hermes as hermes_mod
+    importlib.reload(hermes_mod)
+    assert hermes_mod.HERMES_TIMEOUT_S == 120.0
+    monkeypatch.delenv("HERMES_TIMEOUT_S", raising=False)
+    importlib.reload(hermes_mod)

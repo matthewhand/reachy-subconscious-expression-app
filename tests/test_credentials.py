@@ -190,3 +190,24 @@ def test_clear_key_removes_from_file(client, monkeypatch, tmp_path):
 def test_clear_unknown_key_400(client):
     r = client.post("/credentials/clear", data={"key": "NOT_A_KNOWN_KEY"})
     assert r.status_code == 400
+
+
+def test_write_rejects_value_with_newline(tmp_path):
+    """Wave 22 fix: a newline in a value breaks .env parsing irreparably."""
+    p = tmp_path / ".env"
+    with pytest.raises(ValueError, match="newline"):
+        creds.write_env_file({"FOO": "line1\nline2"}, path=p)
+
+
+def test_write_rejects_value_with_carriage_return(tmp_path):
+    p = tmp_path / ".env"
+    with pytest.raises(ValueError, match="newline"):
+        creds.write_env_file({"FOO": "line1\rline2"}, path=p)
+
+
+def test_set_route_400_on_value_with_newline(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", tmp_path / ".env")
+    r = client.post("/credentials/set",
+                    data={"key": "HF_TOKEN", "value": "line1\nline2"})
+    assert r.status_code == 400
+    assert "newline" in r.json()["error"]

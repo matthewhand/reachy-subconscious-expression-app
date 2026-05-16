@@ -39,10 +39,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-# 10 tabs in nav order — order matters for the user guide layout
+# 12 tabs in nav order — order matters for the user guide layout
 TABS = [
     "overview", "wake_words", "backends", "voice", "personas",
-    "tools", "skills", "prompts", "mcp_bridges", "signals",
+    "tools", "skills", "agents", "credentials",
+    "prompts", "mcp_bridges", "signals",
 ]
 
 

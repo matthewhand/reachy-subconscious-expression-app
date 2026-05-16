@@ -101,6 +101,7 @@ class MQTTNotificationQueue:
         self._client = self._client_factory(client_id=f"reachy-notify-{os.getpid()}")
         self._client.on_connect = self._on_connect
         self._client.on_message = self._on_message
+        self._client.on_disconnect = self._on_disconnect
         u, p = mqtt_username(), mqtt_password()
         if u:
             self._client.username_pw_set(u, p or "")
@@ -143,6 +144,16 @@ class MQTTNotificationQueue:
         client.subscribe(f"{self._base}/pending/+", qos=1)
         log.info("MQTT connected; subscribed to %s/pending/+", self._base)
 
+    def _on_disconnect(self, client, userdata, rc, properties=None):
+        """paho fires this on broker drop. Mark ourselves disconnected so
+        callers can detect + alert. paho's auto-reconnect (loop_start)
+        will fire _on_connect again when the link comes back."""
+        self._connected = False
+        if rc != 0:
+            log.warning("MQTT disconnected unexpectedly rc=%s", rc)
+        else:
+            log.info("MQTT disconnected cleanly")
+
     def _on_message(self, client, userdata, msg):
         # Topic shape: <base>/pending/<id>
         parts = msg.topic.split("/")
@@ -183,21 +194,73 @@ class MQTTNotificationQueue:
             return sorted(self._pending.values(), key=lambda i: i.received_at)
 
     def mark_delivered(self, notification_id: str) -> bool:
+        """Mark delivered + increment announce_count + auto-ACK low/medium.
+        Parity with the JSONL queue's mark_delivered (M21)."""
         with self._lock:
-            item = self._pending.pop(notification_id, None)
-        if item is None:
-            return False
-        # Clear the retained pending message
-        self._client.publish(f"{self._base}/pending/{notification_id}",
-                              payload=b"", qos=1, retain=True)
-        # Log a delivered event (non-retained)
-        item.delivered = True
-        item.delivered_at = time.time()
+            item = self._pending.get(notification_id)
+            if item is None:
+                return False
+            item.delivered = True
+            item.delivered_at = time.time()
+            item.announce_count = (item.announce_count or 0) + 1
+            urgency = (item.request or {}).get("urgency") or "medium"
+            # M21 — low/medium auto-ACK at delivery; high/critical need explicit ACK
+            auto_ack = urgency in ("low", "medium")
+            if auto_ack:
+                item.acknowledged = True
+                item.acknowledged_at = item.delivered_at
+                # Fully done → drop from pending + clear retain
+                self._pending.pop(notification_id, None)
+
+        if auto_ack:
+            self._client.publish(f"{self._base}/pending/{notification_id}",
+                                  payload=b"", qos=1, retain=True)
+        else:
+            # Re-publish with updated state so peers see the new delivered/announce_count
+            self._client.publish(f"{self._base}/pending/{notification_id}",
+                                  payload=json.dumps(asdict(item)),
+                                  qos=1, retain=True)
         self._client.publish(f"{self._base}/delivered/{notification_id}",
                               payload=json.dumps(asdict(item)),
                               qos=1, retain=False)
-        log.info("MQTT delivered id=%s", notification_id[:8])
+        log.info("MQTT delivered id=%s (auto_ack=%s announce_count=%d)",
+                 notification_id[:8], auto_ack, item.announce_count)
         return True
+
+    def mark_acknowledged(self, notification_id: str) -> bool:
+        """M21 — explicit ACK for urgent (high/critical) notifications.
+        Required for parity with the JSONL queue — /notify/ack calls this."""
+        with self._lock:
+            item = self._pending.pop(notification_id, None)
+            if item is None:
+                return False
+            item.acknowledged = True
+            item.acknowledged_at = time.time()
+        # Clear the retain + log the ack
+        self._client.publish(f"{self._base}/pending/{notification_id}",
+                              payload=b"", qos=1, retain=True)
+        self._client.publish(f"{self._base}/acked/{notification_id}",
+                              payload=json.dumps(asdict(item)),
+                              qos=1, retain=False)
+        log.info("MQTT acknowledged id=%s", notification_id[:8])
+        return True
+
+    def peek_due_for_announce(self):
+        """M21 — return items the subconscious should still announce:
+        pending OR (delivered urgent unacked). Parity with JSONL queue."""
+        with self._lock:
+            due = []
+            for item in self._pending.values():
+                if not item.delivered:
+                    due.append(item)
+                    continue
+                if item.acknowledged:
+                    continue
+                urgency = (item.request or {}).get("urgency") or "medium"
+                if urgency in ("high", "critical"):
+                    due.append(item)
+            due.sort(key=lambda i: i.received_at)
+            return due
 
     def stats(self) -> dict:
         with self._lock:

@@ -204,3 +204,95 @@ def test_stats_reports_pending_count(factory):
     q.enqueue(NotificationRequest(message="a"))
     q.enqueue(NotificationRequest(message="b"))
     assert q.stats()["pending"] == 2
+
+
+# ---- M21 parity (Wave 22 QA fix) ------------------------------------------
+
+
+def test_mqtt_mark_acknowledged_clears_urgent(factory):
+    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    make, holder = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    item = q.enqueue(NotificationRequest(message="x", urgency="critical"))
+    q.mark_delivered(item.id)  # critical: stays unacked
+    assert q.mark_acknowledged(item.id) is True
+    # Cleared the retain + published an acked event
+    publishes = holder["client"].published[-2:]
+    clear, acked_log = publishes
+    assert clear[0].endswith(f"pending/{item.id}")
+    assert clear[1] == b""
+    assert clear[3] is True  # retain clear
+    assert acked_log[0].endswith(f"acked/{item.id}")
+    assert acked_log[3] is False  # acked log isn't retained
+
+
+def test_mqtt_mark_acknowledged_unknown_returns_false(factory):
+    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    make, _ = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    assert q.mark_acknowledged("never-existed") is False
+
+
+def test_mqtt_mark_delivered_auto_acks_low_urgency(factory):
+    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    make, _ = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    item = q.enqueue(NotificationRequest(message="low", urgency="low"))
+    q.mark_delivered(item.id)
+    # Low auto-ACKs → no longer in pending
+    assert q.peek_undelivered() == []
+    assert q.peek_due_for_announce() == []
+
+
+def test_mqtt_mark_delivered_does_NOT_auto_ack_critical(factory):
+    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    make, _ = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    item = q.enqueue(NotificationRequest(message="!", urgency="critical"))
+    q.mark_delivered(item.id)
+    # Still in due-for-announce until ACK
+    due = q.peek_due_for_announce()
+    assert any(i.id == item.id for i in due)
+
+
+def test_mqtt_mark_delivered_increments_announce_count(factory):
+    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    make, _ = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    item = q.enqueue(NotificationRequest(message="!", urgency="high"))
+    q.mark_delivered(item.id)
+    # Item should still be tracked, with announce_count=1
+    with q._lock:
+        tracked = q._pending[item.id]
+    assert tracked.announce_count == 1
+    q.mark_delivered(item.id)
+    with q._lock:
+        tracked = q._pending[item.id]
+    assert tracked.announce_count == 2
+
+
+def test_mqtt_peek_due_for_announce_returns_urgent_unacked(factory):
+    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    make, _ = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    a = q.enqueue(NotificationRequest(message="alert", urgency="critical"))
+    b = q.enqueue(NotificationRequest(message="info", urgency="medium"))
+    # Both pending → both due
+    due = q.peek_due_for_announce()
+    assert {i.id for i in due} == {a.id, b.id}
+    # Deliver both: critical stays due, medium clears
+    q.mark_delivered(a.id)
+    q.mark_delivered(b.id)
+    due = q.peek_due_for_announce()
+    assert [i.id for i in due] == [a.id]
+
+
+def test_mqtt_on_disconnect_marks_disconnected(factory):
+    """Wave 22 fix: broker drop must flip _connected so callers can detect."""
+    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    make, holder = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    assert q._connected is True
+    # Simulate paho firing on_disconnect with rc != 0 (unclean disconnect)
+    q._on_disconnect(holder["client"], None, rc=7)
+    assert q._connected is False

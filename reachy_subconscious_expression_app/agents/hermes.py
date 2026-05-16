@@ -37,7 +37,19 @@ log = logging.getLogger("agents.hermes")
 
 HERMES_URL_ENV = "HERMES_URL"
 HERMES_KEY_ENV = "HERMES_API_KEY"
-HERMES_TIMEOUT_S = float(os.environ.get("HERMES_TIMEOUT_S", "120"))
+
+
+def _parse_timeout() -> float:
+    """Parse HERMES_TIMEOUT_S env or fall back to 120s on garbage input."""
+    raw = os.environ.get("HERMES_TIMEOUT_S", "120")
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        log.warning("HERMES_TIMEOUT_S=%r not numeric; using 120", raw)
+        return 120.0
+
+
+HERMES_TIMEOUT_S = _parse_timeout()
 
 
 def hermes_url() -> str | None:
@@ -106,6 +118,8 @@ class HermesAgent:
         caller is responsible for calling .final() to confirm terminal state."""
         url = hermes_url()
         if not url:
+            log.warning("HermesAgent.events called with HERMES_URL unset; "
+                        "stream will be empty. Caller should still call .final().")
             return
         import httpx
 
