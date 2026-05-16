@@ -174,6 +174,16 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The signals tab now shows the current primitive name, kind, duration, remaining time, queue depth, motors at rest, and a lifetime completed count.",
         "Layout headroom is reserved for a future three D model render right beside the numbers.",
     ],
+    "M41": [
+        "Milestone forty one lands the live three D Reachy Mini in the signals tab.",
+        "It is a vanilla three dot j s render driven by an import map. No build step, no react, no node modules on the pi.",
+        "Forty one s t l meshes and one U R D F file, about seventeen megabytes, come straight from the desktop app's apache two licensed assets.",
+        "The motor watchdog publishes head and antenna positions every five hundred milliseconds to slash tmp slash reachy joint positions dot json.",
+        "Signals snapshot reads them best effort. If the watchdog is off, the canvas just sits at the neutral pose.",
+        "Lazy boot keeps the e two e screenshot capture happy. Web g l only spins up after the canvas scrolls into view plus a one and a half second beat.",
+        "Verified head tuple width is seven: yaw body plus six stewart legs, exactly matching the desktop app's joint map.",
+        "Deferred for now: passive joints, theming, idle camera tween. Leg rods will float at extreme head poses until we port the kinematics closure.",
+    ],
     "M14.1": [
         "Milestone fourteen point one wires the skill registry into the LLM tool surface.",
         "Two new tools land in the conversation profile: list skills and invoke skill.",

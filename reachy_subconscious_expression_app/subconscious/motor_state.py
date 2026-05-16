@@ -202,3 +202,68 @@ def write_motors_resting(*, path: Path | None = None) -> bool:
         "motors_at_rest": True,
         "queue_depth": 0,
     }, path=path)
+
+
+# ---------- M41: joint-position pub/sub for the 3D widget -----------------
+#
+# The Signals tab renders a live 3D Reachy Mini and needs current joint
+# positions (head 6 or 7 floats + antennas 2 floats). The motor watchdog
+# already polls these every 500 ms inside the subconscious-body service;
+# this helper lets it publish them to the WebUI without coupling the two
+# processes. Same file-backed atomic-write pattern as the motor-controller
+# state above. Best-effort: WebUI gracefully shows the neutral pose when
+# the file is absent (watchdog not running, motor service off, etc.).
+
+DEFAULT_JOINTS_FILE = Path("/tmp/reachy-joint-positions.json")
+
+
+def joints_file() -> Path:
+    """Resolve the active joint-positions file path. Env-overridable for tests."""
+    override = os.environ.get("REACHY_JOINT_POSITIONS_FILE")
+    if override:
+        return Path(override)
+    return DEFAULT_JOINTS_FILE
+
+
+def write_joint_positions(
+    head: list[float],
+    antennas: list[float],
+    *,
+    path: Path | None = None,
+) -> bool:
+    """Best-effort write of the live joint state. Returns True on success."""
+    p = path or joints_file()
+    try:
+        payload = {
+            "ts": time.time(),
+            "head": [float(x) for x in head],
+            "antennas": [float(x) for x in antennas],
+        }
+        _atomic_write(p, payload)
+        return True
+    except Exception:
+        log.debug("write_joint_positions: failed for %s", p, exc_info=True)
+        return False
+
+
+def read_joint_positions(path: Path | None = None) -> dict[str, Any] | None:
+    """Best-effort read. Returns None on missing or corrupt file."""
+    p = path or joints_file()
+    try:
+        if not p.exists():
+            return None
+        data = json.loads(p.read_text())
+        if not isinstance(data, dict):
+            return None
+        head = data.get("head")
+        antennas = data.get("antennas")
+        if not isinstance(head, list) or not isinstance(antennas, list):
+            return None
+        return {
+            "ts": data.get("ts"),
+            "head": [float(x) for x in head],
+            "antennas": [float(x) for x in antennas],
+        }
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        log.debug("read_joint_positions: failed for %s", p, exc_info=True)
+        return None

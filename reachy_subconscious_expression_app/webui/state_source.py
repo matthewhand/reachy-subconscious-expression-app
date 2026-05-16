@@ -341,6 +341,19 @@ def signals_snapshot() -> dict:
         # Never let the motor-state read crash signals.
         motor_controller = None
 
+    # M41 — live joint positions for the 3D Reachy Mini widget. Same
+    # file-backed best-effort pattern as motor_controller above; absent when
+    # the watchdog isn't running (motor service off) and the JS falls back to
+    # the neutral pose.
+    joint_positions: dict | None = None
+    try:
+        from reachy_subconscious_expression_app.subconscious.motor_state import (
+            read_joint_positions as _read_joint_positions,
+        )
+        joint_positions = _read_joint_positions()
+    except Exception:
+        joint_positions = None
+
     return {
         "current_state": "(M5+) not yet wired",
         "current_motion": "(M6+) not yet wired",
@@ -349,4 +362,5 @@ def signals_snapshot() -> dict:
         "last_announce": last_announce,
         "mood": mood_block,
         "motor_controller": motor_controller,
+        "joint_positions": joint_positions,
     }

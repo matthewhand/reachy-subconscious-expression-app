@@ -122,6 +122,16 @@ class MotorWatchdog:
         positions = list(head) + list(antennas)
         now = time.monotonic()
 
+        # M41 — publish live joints to the WebUI's 3D widget. Best-effort;
+        # never let a file-IO hiccup crash the watchdog.
+        try:
+            from reachy_subconscious_expression_app.subconscious.motor_state import (
+                write_joint_positions,
+            )
+            write_joint_positions(list(head), list(antennas))
+        except Exception:
+            log.debug("write_joint_positions failed", exc_info=True)
+
         with self._lock:
             self.state.polls += 1
             prev = self.state.last_positions

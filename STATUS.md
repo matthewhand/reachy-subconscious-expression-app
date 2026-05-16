@@ -52,6 +52,7 @@ Last updated: 2026-05-17 (live; subconscious-body active; narrator running).
 | **M29.3** | ✅ | **Per-tool whitelist/blacklist filtering** | `MCPRegistry.set_tool_filter(server, mode, tools)` persists `{mode: "whitelist"\|"blacklist"\|"none", tools: [...]}`. `_apply_tool_filter` runs after `list_tools()`. Empty whitelist = explicit lockdown. UI: radio mode + comma-separated tool list in the bridge-edit panel. |
 | **M29.4** | ✅ | **Add custom MCP server + Test button** | New routes `POST /mcp_bridges/{add_custom,remove,test,tool_filter}`. Test button briefly launches the bridge, lists tools, reports verdict (timeout 30 s). Add-custom form with id / display_name / command / args / env_json / prompt_fragment. 20+ route tests in `test_webui.py`. |
 | **M36** | ✅ | **Motor controller state in UI** | File-backed contract at `/tmp/reachy-motor-state.json`; atomic JSON writes from `motion_executor` at wake / play-start / completion. WebUI Signals tab renders current primitive + remaining time + queue depth + completion counter. Layout headroom kept for a planned 3D model widget. New `subconscious/motor_state.py` module + 9 contract tests. |
+| **M41** | ✅ | **3D Reachy Mini in the Signals tab** | Live URDF render embedded in the Signals tab, mirroring head + antenna joints from the watchdog over `/ws/state`. Assets: `reachy-mini.urdf` + 41 STL meshes (17 MB, Apache-2.0) copied from reachy-mini-desktop-app; three.js 0.181 + urdf-loader 0.12.6 vendored under `static/vendor/` (944 KB, ESM + import map, no bundler). New file-backed contract at `/tmp/reachy-joint-positions.json` (write_joint_positions / read_joint_positions in motor_state.py); watchdog publishes every 500 ms; signals_snapshot reads best-effort. Lazy boot (IntersectionObserver + 1.5 s delay) so the e2e screenshot capture isn't blocked by an active WebGL context. Verified head-tuple width = 7 (yaw_body + stewart_1..6) per the reachy_mini SDK. Deferred: passive Stewart joints (leg rods will float at large head poses), theming, idle camera tween. 15 contract tests in `test_3d_rendering.py`. |
 
 Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priority · ⚠️ rolled back.
 
@@ -67,7 +68,7 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priorit
 
 ## Tests
 
-**665 passing across 31 test files** (full suite via `pytest --ignore=tests/e2e -q`); +12 in M20.6's `test_notification_drainer.py`. The breakdown below is the original M14 baseline; many files have grown since (test_webui.py is now ~70, test_subconscious.py ~30, plus new test_personas/test_notifications/test_mcp_*/test_skills_registry/test_entity_search/test_narrator_broadcast files). M36 added 6 motor-state tests in test_subconscious.py + 4 in test_webui.py.
+**665 passing across 32 test files** (full suite via `pytest --ignore=tests/e2e -q`). The breakdown below is the original M14 baseline; many files have grown since. M41 added a 15-test `test_3d_rendering.py` covering static-asset presence, HTTP delivery for the URDF + three.js bundle + meshes, the `joint_positions` field in `/ws/state`, and the canvas + script tags in the Signals page HTML.
 
 Baseline (M14-era):
 | File | Tests |

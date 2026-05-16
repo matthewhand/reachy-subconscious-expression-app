@@ -1,0 +1,237 @@
+// M41 — live 3D Reachy Mini in the Signals tab.
+//
+// Vanilla ES module (loaded with <script type="module"> from signals.html),
+// no React, no build step. Pulls three.js + urdf-loader from /static/vendor
+// via the page's <script type="importmap">.
+//
+// Joint mapping (mirrors reachy-mini-desktop-app's URDFRobot.tsx):
+//
+//   headJoints[0]   → yaw_body
+//   headJoints[1..6] → stewart_1..stewart_6
+//   antennas[0]     → right_antenna (NEGATED)
+//   antennas[1]     → left_antenna  (NEGATED)
+//
+// The watchdog's `get_current_joint_positions()` returns a 7-tuple for head
+// (yaw + 6 stewart legs) plus a 2-tuple for antennas. Verified against the
+// upstream SDK in /venvs/apps_venv/.../reachy_mini/reachy_mini.py.
+//
+// Passive joints, theming, and idle camera tween are explicitly deferred —
+// the leg rods will float at large head poses. Tracked in the M41 commit.
+//
+// Lazy boot: the heavy three.js / URDF init is deferred until the canvas
+// scrolls into view OR the user hovers it OR ~1.5 s has elapsed. This lets
+// the Playwright e2e screenshot capture finish before WebGL paint scheduling
+// starts — headless Chromium's `page.screenshot()` hangs waiting for an
+// active WebGL context to settle.
+
+import * as THREE from '/static/vendor/three.min.js';
+import { OrbitControls } from '/static/vendor/three/examples/jsm/controls/OrbitControls.js';
+import URDFLoader from '/static/vendor/urdf-loader.js';
+
+const URDF_URL = '/static/robot-3d/reachy-mini.urdf';
+const WS_PATH = '/ws/state';
+const BOOT_DELAY_MS = 1500;
+
+const STEWART_NAMES = ['stewart_1', 'stewart_2', 'stewart_3', 'stewart_4', 'stewart_5', 'stewart_6'];
+
+function applyHeadJoints(robot, head) {
+  if (!Array.isArray(head)) return;
+  // Accept 6- or 7-tuple. If 6, treat as [stewart_1..6] with yaw=0.
+  if (head.length === 7) {
+    if (robot.joints['yaw_body']) robot.setJointValue('yaw_body', head[0]);
+    STEWART_NAMES.forEach((n, i) => {
+      if (robot.joints[n]) robot.setJointValue(n, head[i + 1]);
+    });
+  } else if (head.length === 6) {
+    if (robot.joints['yaw_body']) robot.setJointValue('yaw_body', 0);
+    STEWART_NAMES.forEach((n, i) => {
+      if (robot.joints[n]) robot.setJointValue(n, head[i]);
+    });
+  }
+}
+
+function applyAntennaJoints(robot, antennas) {
+  if (!Array.isArray(antennas) || antennas.length < 2) return;
+  if (robot.joints['left_antenna']) robot.setJointValue('left_antenna', -antennas[1]);
+  if (robot.joints['right_antenna']) robot.setJointValue('right_antenna', -antennas[0]);
+}
+
+function resetAllJoints(robot) {
+  if (!robot || !robot.joints) return;
+  if (robot.joints['yaw_body']) robot.setJointValue('yaw_body', 0);
+  STEWART_NAMES.forEach(n => { if (robot.joints[n]) robot.setJointValue(n, 0); });
+  if (robot.joints['left_antenna']) robot.setJointValue('left_antenna', 0);
+  if (robot.joints['right_antenna']) robot.setJointValue('right_antenna', 0);
+}
+
+function bootRobot(canvas) {
+  const width = canvas.width || canvas.clientWidth || 640;
+  const height = canvas.height || canvas.clientHeight || 240;
+
+  // `preserveDrawingBuffer: true` keeps the rendered frame readable from
+  // canvas.toDataURL() / drawImage(). It's a small perf hit (~5%) but means
+  // the canvas always shows the latest rendered frame to compositors that
+  // sample asynchronously (screen recorders, dev tools, screenshot tooling).
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: true,
+    preserveDrawingBuffer: true,
+  });
+  renderer.setPixelRatio(window.devicePixelRatio || 1);
+  renderer.setSize(width, height, false);
+  renderer.setClearColor(0x111317, 1);
+
+  const scene = new THREE.Scene();
+
+  const camera = new THREE.PerspectiveCamera(35, width / height, 0.05, 50);
+  camera.position.set(0.6, 0.4, 0.8);
+  camera.lookAt(0, 0.1, 0);
+
+  // Lights — soft three-point.
+  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+  const key = new THREE.DirectionalLight(0xffffff, 0.9);
+  key.position.set(2, 3, 2);
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0xb8c4ff, 0.35);
+  fill.position.set(-2, 1, -1);
+  scene.add(fill);
+
+  // On-demand render: schedule one rAF per change. Saves CPU + cooperates
+  // with Playwright's wait-for-stable-paint heuristic.
+  let renderPending = false;
+  function requestRender() {
+    if (renderPending) return;
+    renderPending = true;
+    requestAnimationFrame(() => {
+      renderPending = false;
+      renderer.render(scene, camera);
+    });
+  }
+
+  // OrbitControls (touch + mouse drag to look around).
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enablePan = false;
+  controls.enableDamping = false;
+  controls.minDistance = 0.3;
+  controls.maxDistance = 2.5;
+  controls.target.set(0, 0.1, 0);
+  controls.update();
+  controls.addEventListener('change', requestRender);
+
+  // Container for the URDF (rotated so +Z is up like ROS/URDF convention).
+  const robotRoot = new THREE.Group();
+  robotRoot.rotation.x = -Math.PI / 2;
+  scene.add(robotRoot);
+
+  let robot = null;
+
+  const loader = new URDFLoader();
+  // URDF references meshes by `meshes/foo.stl` — resolve those against our
+  // static dir.
+  loader.packages = '/static/robot-3d';
+  loader.load(URDF_URL, (loaded) => {
+    robot = loaded;
+    resetAllJoints(robot);
+    robotRoot.add(robot);
+    requestRender();
+  }, undefined, (err) => {
+    console.error('[robot_3d] URDF load failed:', err);
+  });
+
+  // ---- WebSocket: /ws/state ------------------------------------------------
+  let ws = null;
+  function connectWs() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${location.host}${WS_PATH}`;
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      console.warn('[robot_3d] ws construct failed; retry in 2s', e);
+      setTimeout(connectWs, 2000);
+      return;
+    }
+    ws.addEventListener('message', (ev) => {
+      if (!robot) return;
+      let data;
+      try { data = JSON.parse(ev.data); } catch (e) { return; }
+      const signals = data && data.signals;
+      if (!signals) return;
+      const jp = signals.joint_positions;
+      if (!jp) return; // watchdog absent → stay at neutral pose
+      applyHeadJoints(robot, jp.head);
+      applyAntennaJoints(robot, jp.antennas);
+      requestRender();
+    });
+    ws.addEventListener('close', () => {
+      ws = null;
+      setTimeout(connectWs, 2000);
+    });
+    ws.addEventListener('error', () => {
+      try { ws.close(); } catch (_) { /* noop */ }
+    });
+  }
+  connectWs();
+
+  // First paint — clear color shows immediately.
+  requestRender();
+
+  // Resume on tab visible.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) requestRender();
+  });
+
+  // Handle resize.
+  window.addEventListener('resize', () => {
+    const w = canvas.clientWidth || width;
+    const h = canvas.clientHeight || height;
+    if (w > 0 && h > 0) {
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      requestRender();
+    }
+  });
+}
+
+function init() {
+  const canvas = document.getElementById('reachy-3d');
+  if (!canvas) return;
+
+  let booted = false;
+  function boot() {
+    if (booted) return;
+    booted = true;
+    bootRobot(canvas);
+  }
+
+  // 1) Boot on first user interaction (mouse, touch, keyboard, scroll).
+  const onInteract = () => boot();
+  canvas.addEventListener('pointerenter', onInteract, { once: true });
+  canvas.addEventListener('click', onInteract, { once: true });
+  document.addEventListener('keydown', onInteract, { once: true });
+
+  // 2) Boot once the canvas scrolls into view (IntersectionObserver).
+  if (typeof IntersectionObserver === 'function') {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) {
+          io.disconnect();
+          // Defer a beat to let the page settle before we spin up WebGL.
+          setTimeout(boot, BOOT_DELAY_MS);
+          return;
+        }
+      }
+    });
+    io.observe(canvas);
+  } else {
+    // Fallback: simple timer.
+    setTimeout(boot, BOOT_DELAY_MS);
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init, { once: true });
+} else {
+  init();
+}

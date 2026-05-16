@@ -106,8 +106,8 @@ def test_signals_tab_includes_motor_controller_panel(client):
     assert "Motor controller" in r.text
     # The Alpine bindings should reference the new motor_controller key.
     assert "motor_controller" in r.text
-    # 3D placeholder leaves layout headroom for the planned widget.
-    assert "3D model" in r.text
+    # M41 — the 240px placeholder was replaced with the live 3D canvas.
+    assert 'id="reachy-3d"' in r.text
 
 
 # --- M36 motor_controller in signals_snapshot ---
