@@ -16,8 +16,8 @@ Last updated: 2026-05-16 (autonomous run starting after M1.5).
 | M7 | ✅ | Wake-word integration | 9 bundled models, pymicro+pyopen libs, listener scaffold + 13 tests. Live mic test deferred to M11. |
 | M8 | ✅ | Guardian thread + sleep/wake lifecycle | Orchestrator + inactivity watchdog + WebUI /sleep /wake POST + 14 tests. Live integration in M11. |
 | M9 | ✅ | Expression LLM | Gated + JSON parser + noop default + HF inference backend (EXPRESS_LLM_MODE=hf). 14 tests. |
-| M10 | 🔨 | MCP stdio proof-of-concept | |
-| M11 | ⬜ | Polish + boot integration | |
+| M10 | ✅ | MCP stdio proof-of-concept | FastMCP server with 2 tools + 2 resources. 7 tests. |
+| M11 | 🔨 | Polish + boot integration | |
 | M12 | ⬜ | Optional: start-asleep flag | |
 | M13 | ⬜ | Home Assistant via MCP | |
 | M14 | ⬜ | Skills/commands system *(P3)* | |
