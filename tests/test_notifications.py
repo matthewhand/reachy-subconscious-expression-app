@@ -248,6 +248,32 @@ def test_get_pending_lists_unsent(client):
     assert any(it["title"] == "T" for it in body["items"])
 
 
+def test_no_duplicate_notify_route():
+    """Regression: there used to be two @app.post('/notify') handlers
+    (M20 JSON-body and the older M22.5 narrator Form-body). FastAPI
+    only fires the first one — the second was dead code AND a footgun.
+    The narrator endpoint moved to /notify/narrator."""
+    from reachy_subconscious_expression_app.webui import server
+    notify_handlers = [
+        r for r in server.app.routes
+        if getattr(r, "path", None) == "/notify"
+        and "POST" in getattr(r, "methods", set())
+    ]
+    assert len(notify_handlers) == 1, \
+        f"expected exactly 1 POST /notify route, found {len(notify_handlers)}"
+
+
+def test_narrator_route_exists_at_renamed_path():
+    """The M22.5 narrator endpoint should live at /notify/narrator now."""
+    from reachy_subconscious_expression_app.webui import server
+    narrator_handlers = [
+        r for r in server.app.routes
+        if getattr(r, "path", None) == "/notify/narrator"
+        and "POST" in getattr(r, "methods", set())
+    ]
+    assert len(narrator_handlers) == 1
+
+
 def test_mark_delivered_route_removes_from_pending(client):
     first = client.post("/notify", json={"message": "first"}).json()
     client.post("/notify", json={"message": "second"})

@@ -650,14 +650,17 @@ _APHORISMS = [
 ]
 
 
-@app.post("/notify")
+@app.post("/notify/narrator")
 async def request_notify(
     title: str = Form(""),
     body: str = Form(...),
     urgency: str = Form("normal"),
     voice: str = Form(""),
 ) -> JSONResponse:
-    """Post a notification. Subconscious plays announce + a paired aphorism."""
+    """M22.5 — Post a narrator-style notification (announce + paired aphorism in
+    a different voice). Distinct from `POST /notify` which is the HA-compatible
+    M20 endpoint. Was previously also at `/notify` — moved here to resolve a
+    duplicate-route collision."""
     import random
     import json as _json
     from pathlib import Path
