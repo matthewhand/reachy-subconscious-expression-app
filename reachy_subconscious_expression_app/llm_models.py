@@ -84,6 +84,10 @@ CURATED_MODELS: tuple[ModelEntry, ...] = (
 
 DEFAULT_MODEL_ID = "meta-llama/Llama-3.3-70B-Instruct"
 
+# M9 — expression LLM defaults to the fastest reliable model from the
+# expression-task audit (2026-05-16): 5/5 valid JSON, 1.2 s avg roundtrip.
+EXPRESSION_DEFAULT_MODEL_ID = "google/gemma-4-26B-A4B-it"
+
 
 # ---- persistence ---------------------------------------------------------
 

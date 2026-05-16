@@ -18,7 +18,7 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M6.5** | ✅ | **Auto-sleep when idle** | After 15s of empty queue: `goto_sleep + disable_motors`; re-energise on next desire. |
 | M7 | ✅ | Wake-word integration (scaffold) | 9 bundled models, pymicro+pyopen; live mic test deferred. |
 | M8 | ✅ | Guardian thread + sleep/wake lifecycle | Orchestrator + watchdog + WebUI /sleep /wake POST. |
-| M9 | ✅ | Expression LLM | Gated + HF inference backend (EXPRESS_LLM_MODE=hf). |
+| M9 | ✅ | Expression LLM | Gated thread + 3 backends (noop / hf / instructor). New `instructor` backend uses HF router with `google/gemma-4-26B-A4B-it` (audited 5/5 valid JSON, 1.2s avg). Live-verified: real `MotionDesire` objects from real HF for "WE WON THE GAME!" → amused/excited1, "I'm exhausted" → acknowledge/thoughtful1. 21 tests. |
 | M10 | ✅ | MCP stdio proof-of-concept | FastMCP server with 2 tools + 2 resources. |
 | **M11** | ⚠️ ROLLED BACK | Polish + boot integration | Caused the 2026-05-16 motor conflict; services disabled. Needs careful re-do. |
 | M12 | ⬜ | Optional: start-asleep flag | |

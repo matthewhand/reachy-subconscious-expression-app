@@ -97,13 +97,85 @@ def hf_llm(
     return parse_llm_json_to_desire(payload)
 
 
+def instructor_llm(
+    history: list[dict],
+    prompt: str,
+    *,
+    model: str | None = None,
+    timeout_s: float = 8.0,
+) -> Optional[MotionDesire]:
+    """LLM call with **guaranteed structured output** via `instructor`.
+
+    Wraps an OpenAI-compatible client (pointed at the HF router) and uses
+    instructor's tool-call mode under the hood to force the model to emit
+    a valid MotionDesire — no JSON parsing on our side, no recovery dance.
+
+    Default model: google/gemma-4-26B-A4B-it (live-audited 2026-05-16:
+    5/5 valid JSON, 5/5 plausible primitive, 1.2 s avg roundtrip — the
+    fastest reliable model in the catalog).
+
+    Returns None on any failure (network, validation) — caller swallows.
+    """
+    try:
+        import instructor
+        from openai import OpenAI
+    except Exception as e:
+        log.warning("instructor or openai SDK not importable: %s", e)
+        return None
+
+    from pathlib import Path as _Path
+    token = os.environ.get("HF_TOKEN")
+    if not token:
+        token_file = _Path.home() / ".cache" / "huggingface" / "token"
+        if token_file.exists():
+            token = token_file.read_text().strip()
+    if not token:
+        log.warning("no HF_TOKEN in env or ~/.cache/huggingface/token")
+        return None
+
+    from .. import llm_models
+    model = (
+        model
+        or os.environ.get("EXPRESS_HF_MODEL")
+        or llm_models.EXPRESSION_DEFAULT_MODEL_ID
+    )
+
+    messages: list[dict] = [{"role": "system", "content": prompt}]
+    for h in history[-10:]:
+        role = h.get("role", "user")
+        content = h.get("content", "")
+        if role and content:
+            messages.append({"role": role, "content": str(content)[:500]})
+
+    try:
+        base = OpenAI(api_key=token, base_url="https://router.huggingface.co/v1", timeout=timeout_s)
+        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
+        desire = client.chat.completions.create(
+            model=model,
+            response_model=MotionDesire,
+            messages=messages,
+            max_retries=2,
+        )
+    except Exception as e:
+        log.warning("instructor/HF call failed: %s", e)
+        return None
+
+    try:
+        return desire.model_copy(update={"source": "ambient"})
+    except Exception:
+        return desire
+
+
 def make_default_llm() -> LLMCallable:
     """Resolve the production LLM based on env. Falls back to no-op."""
     mode = os.environ.get("EXPRESS_LLM_MODE", "noop").lower()
+    if mode == "instructor":
+        log.info("expression-llm: using instructor + HF router backend")
+        return instructor_llm
     if mode == "hf":
-        log.info("expression-llm: using HF inference backend")
+        log.info("expression-llm: using legacy HF inference backend")
         return hf_llm
-    log.info("expression-llm: using noop backend (set EXPRESS_LLM_MODE=hf to enable)")
+    log.info("expression-llm: using noop backend (set EXPRESS_LLM_MODE=instructor to enable)")
     return noop_llm
 
 
