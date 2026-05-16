@@ -296,10 +296,31 @@ def signals_snapshot() -> dict:
         text = SIGNALS_FILE.read_text().strip().splitlines()
         if len(text) >= 2:
             last_announce = {"timestamp": text[0], "message": text[1]}
+
+    # M27 v2 — live mood (valence/arousal/engagement) + top categories
+    mood_block: dict | None = None
+    try:
+        from reachy_subconscious_expression_app.mood_state import default_state
+        from reachy_subconscious_expression_app.primitive_tags import (
+            categories_for_mood, pool_for_mood,
+        )
+        mood = default_state().snapshot()
+        mood_block = {
+            "valence": round(mood.valence, 3),
+            "arousal": round(mood.arousal, 3),
+            "engagement": round(mood.engagement, 3),
+            "top_categories": [c.name for c in categories_for_mood(mood, top_n=3)],
+            "candidate_primitives": pool_for_mood(mood, top_n=3)[:12],
+        }
+    except Exception:
+        # Don't let mood-read crash the signals tab.
+        pass
+
     return {
         "current_state": "(M5+) not yet wired",
         "current_motion": "(M6+) not yet wired",
         "recent_desires": [],
         "recent_transitions": [],
         "last_announce": last_announce,
+        "mood": mood_block,
     }

@@ -36,6 +36,21 @@
   </section>
 
   <section>
+    <h3>Mood (M27 — valence / arousal / engagement)</h3>
+    <template x-if="wsState && wsState.signals.mood">
+      <div>
+        <div class="stat-row"><span class="label">valence</span>     <span class="value" x-text="wsState.signals.mood.valence"></span></div>
+        <div class="stat-row"><span class="label">arousal</span>     <span class="value" x-text="wsState.signals.mood.arousal"></span></div>
+        <div class="stat-row"><span class="label">engagement</span>  <span class="value" x-text="wsState.signals.mood.engagement"></span></div>
+        <div class="stat-row"><span class="label">top categories</span> <span class="value" x-text="(wsState.signals.mood.top_categories || []).join(', ')"></span></div>
+        <div class="stat-row"><span class="label">primitive pool</span> <span class="value" x-text="(wsState.signals.mood.candidate_primitives || []).join(', ')"></span></div>
+        <p class="muted" style="font-size:11px">Decays toward calm baseline (V=0, A=0, E=0.5) with 90 s half-life. Events nudge it (wake / chat / tool-call success/fail / milestone / sleep).</p>
+      </div>
+    </template>
+    <p x-show="!wsState || !wsState.signals.mood" class="muted">Mood not yet wired this tick.</p>
+  </section>
+
+  <section>
     <h3>Last announce</h3>
     <template x-if="wsState && wsState.signals.last_announce">
       <div>
