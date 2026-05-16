@@ -1,0 +1,28 @@
+/* polkit rule — third alternative to the sudoers drop-in + setuid C
+ * wrapper. Allows the `pollen` user to restart the two reachy-subconscious
+ * units without any password prompt.
+ *
+ * INSTALL (as root):
+ *
+ *     sudo install -m 0644 -o root -g root \
+ *         bin/reachy-restart.polkit \
+ *         /etc/polkit-1/rules.d/49-reachy-restart.rules
+ *     sudo systemctl restart polkit
+ *
+ * THEN (as pollen, no sudo, no password):
+ *
+ *     systemctl restart reachy-subconscious-body
+ *     systemctl restart reachy-subconscious-webui
+ *
+ *   …which means the .sh wrapper in this dir can ALSO drop its `sudo` prefix.
+ */
+
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        (action.lookup("unit") == "reachy-subconscious-body.service" ||
+         action.lookup("unit") == "reachy-subconscious-webui.service") &&
+        action.lookup("verb") == "restart" &&
+        subject.user == "pollen") {
+        return polkit.Result.YES;
+    }
+});

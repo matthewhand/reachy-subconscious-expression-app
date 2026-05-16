@@ -1,0 +1,22 @@
+# Sudoers drop-in for reachy-restart.sh — NOPASSWD-restarts of the two
+# subconscious services. The simplest of the three options.
+#
+# INSTALL:
+#   sudo install -m 0440 -o root -g root \
+#       bin/reachy-restart.sudoers \
+#       /etc/sudoers.d/reachy-restart
+#   sudo visudo -c   # verify syntax
+#
+# THEN:
+#   bin/reachy-restart.sh
+#   # (no password prompt; the sudo -n inside the script succeeds)
+#
+# SCOPE: this allows pollen to run EXACTLY these two systemctl restart
+# commands and nothing else. Cannot start/stop/disable other services,
+# cannot edit unit files, cannot run anything but `restart` on these
+# specific units.
+
+pollen ALL=(root) NOPASSWD: /bin/systemctl restart reachy-subconscious-body
+pollen ALL=(root) NOPASSWD: /bin/systemctl restart reachy-subconscious-webui
+pollen ALL=(root) NOPASSWD: /usr/bin/systemctl restart reachy-subconscious-body
+pollen ALL=(root) NOPASSWD: /usr/bin/systemctl restart reachy-subconscious-webui
