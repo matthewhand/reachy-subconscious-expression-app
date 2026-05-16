@@ -39,12 +39,16 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M23** | ⬜ | **CV gender + species detection + named greetings** | Matthew/Julie/Poopy prefix on announcements. |
 | **M24** | ⬜ | **QA fan-out** | Parallel agents: tests + docs + functionality. Runs after all others. |
 | **M25** | ⬜ | **Idea-research fan-out + scored shortlist** | Runs after M24. |
-| **M26** | ⬜ | **Personas: name + attitude + voice + announce-on-switch** | Wake-word → persona mapping proposed in chat. |
+| **M26** | ✅ | **Personas: name + attitude + voice + announce-on-switch** | 8 personas baked in (Nabu/Lex/Luna/Mycroft/Computer/Casey/Homie/Boris); WebUI Personas tab; 13 contract tests. |
 | **M27** | 🔨 | **Reachy mood model (valence / arousal / engagement)** | Foundation DONE: 12 categories + all 101 primitives tagged + `pool_for_mood`. Live mood updates from chat/idle still pending. |
 | **M28** | ⬜ | **Off-device TTS with stage directions + 3-step failover** | OpenAI-compatible URL + dramabox toggle; failover network → piper → espeak. |
 | **M29** | ⬜ | **OpenAPI → MCP bridges via mcp-openapi-proxy** | Cloned + installed + smoke-tested against HA (23 tools, 679 states). WebUI tab to register any OpenAPI spec → MCP tools. |
 | **M30** | ✅ | **HA tools in conv profile (TDD-first)** | 3 tools (`get_states`, `call_service`, `render_template`); 18 contract tests; live-verified against HA: 28 lights detected, template "10 lights on, 8 off" rendered. |
 | **M29.1** | ✅ | **MCP server registry + WebUI toggle + per-server prompt fragments** | 13 preloaded servers from mcp-openapi-proxy examples; toggle on/off + edit prompt fragment; aggregated addendum visible live in the new MCP Bridges tab. 22 contract tests, TDD-first. State at `external_profiles/.../mcp_servers_state.json`. |
+| **M30.5** | ✅ | **LLM + MCP test harness (no motors, no TTS) + live MCP→HA chain** | `bin/llm_test_harness.py` with `--mcp-bridge` + `--invoke`. Refactored into `llm_harness.py` package module. Live-verified: 23 HA tools discovered through stdio proxy, `post_template` rendered "10 lights on" via MCP. 25 contract tests including a gated live-bridge smoke. |
+| **M29.2** | ✅ | **${ENVVAR} expansion + registry-driven launch** | New `mcp_launch.py` with `expand_env_value` / `expand_env_dict` / `resolve_server` returning fully-resolved `LaunchConfig`. `MissingEnvVar` names exactly which var/field is unresolved. Harness's hardcoded `home_assistant` special-case removed; bridge is now a preloaded registry entry (14 total). 25 contract tests in `test_mcp_launch.py`. |
+| **M29.3** | ✅ | **Per-tool whitelist/blacklist filtering** | `MCPRegistry.set_tool_filter(server, mode, tools)` persists `{mode: "whitelist"\|"blacklist"\|"none", tools: [...]}`. `_apply_tool_filter` runs after `list_tools()`. Empty whitelist = explicit lockdown. UI: radio mode + comma-separated tool list in the bridge-edit panel. |
+| **M29.4** | ✅ | **Add custom MCP server + Test button** | New routes `POST /mcp_bridges/{add_custom,remove,test,tool_filter}`. Test button briefly launches the bridge, lists tools, reports verdict (timeout 30 s). Add-custom form with id / display_name / command / args / env_json / prompt_fragment. 20+ route tests in `test_webui.py`. |
 
 Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priority · ⚠️ rolled back.
 

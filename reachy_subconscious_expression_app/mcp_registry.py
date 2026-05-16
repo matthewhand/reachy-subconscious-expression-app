@@ -47,6 +47,9 @@ class MCPServerConfig:
     prompt_fragment: str = ""
     default_prompt_fragment: str = ""
     url_hint: str = ""
+    # M29.3 — per-tool whitelist/blacklist applied after list_tools() discovery.
+    # Shape: {"mode": "whitelist"|"blacklist"|"none", "tools": [...]}
+    tool_filter: dict = field(default_factory=lambda: {"mode": "none", "tools": []})
 
     def to_mcp_dict(self) -> dict:
         """Shape used by Claude Desktop / Cursor / etc. — mcpServers entry."""
@@ -94,6 +97,8 @@ class MCPRegistry:
                 if sid in self._servers:
                     self._servers[sid].enabled = bool(st.get("enabled", False))
                     self._servers[sid].prompt_fragment = st.get("prompt_fragment", "")
+                    if "tool_filter" in st:
+                        self._servers[sid].tool_filter = dict(st["tool_filter"])
             for c in (state.get("custom") or []):
                 cfg = MCPServerConfig(
                     id=c["id"],
@@ -112,7 +117,11 @@ class MCPRegistry:
 
     def _save(self) -> None:
         servers_state = {
-            sid: {"enabled": s.enabled, "prompt_fragment": s.prompt_fragment}
+            sid: {
+                "enabled": s.enabled,
+                "prompt_fragment": s.prompt_fragment,
+                "tool_filter": dict(s.tool_filter),
+            }
             for sid, s in self._servers.items() if s.source == "preloaded"
         }
         custom = [asdict(s) for s in self._servers.values() if s.source == "custom"]
@@ -156,6 +165,17 @@ class MCPRegistry:
         if s is None:
             return False
         s.prompt_fragment = text
+        self._save()
+        return True
+
+    def set_tool_filter(self, server_id: str, mode: str, tools: list[str]) -> bool:
+        """M29.3 — set per-tool whitelist / blacklist. mode in {"whitelist","blacklist","none"}."""
+        if mode not in {"whitelist", "blacklist", "none"}:
+            return False
+        s = self._servers.get(server_id)
+        if s is None:
+            return False
+        s.tool_filter = {"mode": mode, "tools": list(tools)}
         self._save()
         return True
 

@@ -4,9 +4,8 @@
 <section>
   <h2>MCP Bridges</h2>
   <p class="muted">
-    Pre-loaded server configs from <a href="https://github.com/matthewhand/mcp-openapi-proxy" target="_blank">matthewhand/mcp-openapi-proxy</a>'s examples.
-    Toggle one on, edit its prompt fragment, and the LLM gets those tools the next time the conscious thread starts.
-    Multiple enabled servers concatenate their prompt fragments into the system prompt.
+    Pre-loaded server configs from <a href="https://github.com/matthewhand/mcp-openapi-proxy" target="_blank">matthewhand/mcp-openapi-proxy</a>'s examples + your custom ones.
+    Toggle one on, edit its prompt fragment, click <em>Test</em> to actually launch the bridge and list its tools, then whitelist/blacklist the ones the LLM should see.
   </p>
 </section>
 
@@ -17,11 +16,20 @@
 
 <table class="bridges">
   <thead>
-    <tr><th></th><th>Server</th><th>Description</th><th>Spec / source</th><th></th></tr>
+    <tr><th></th><th>Server</th><th>Description</th><th>Spec / source</th><th>Filter</th><th></th></tr>
   </thead>
   <tbody>
     {% for s in servers %}
-      <tr x-data="{ enabled: {{ 'true' if s.enabled else 'false' }}, fragment: {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }}, editing: false, saved: false }"
+      <tr x-data="{
+            enabled: {{ 'true' if s.enabled else 'false' }},
+            fragment: {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
+            editing: false,
+            saved: false,
+            filterMode: {{ (s.tool_filter.mode if s.tool_filter else 'none') | tojson }},
+            filterTools: {{ ((s.tool_filter.tools if s.tool_filter else []) | join(',')) | tojson }},
+            testing: false,
+            testResult: null
+          }"
           class="{{ 'selected' if s.enabled else '' }}">
         <td>
           <input type="checkbox" :checked="enabled" @change="
@@ -35,15 +43,43 @@
         <td>
           <code>{{ s.id }}</code>
           <div class="muted" style="font-size:11px">{{ s.display_name }}</div>
+          <div class="muted" style="font-size:10px;opacity:0.6">{{ s.source }}</div>
         </td>
         <td class="muted">{{ s.description }}</td>
         <td><small class="muted">{{ s.url_hint or '—' }}</small></td>
         <td>
-          <button @click="editing = !editing">edit prompt</button>
+          <span x-text="filterMode" class="muted" style="font-size:11px"></span>
+          <template x-if="filterMode !== 'none'">
+            <small class="muted" style="font-size:10px;display:block" x-text="filterTools ? '(' + filterTools.split(',').length + ' rules)' : '(empty)'"></small>
+          </template>
         </td>
-        <tr x-show="editing" class="prompt-editor">
-          <td colspan="5">
-            <textarea x-model="fragment" rows="3" style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
+        <td>
+          <button @click="editing = !editing">edit</button>
+          <button @click="
+            testing = true; testResult = null;
+            const fd = new FormData();
+            fd.append('server_id', '{{ s.id }}');
+            fetch('/mcp_bridges/test', { method: 'POST', body: fd })
+              .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+              .then(o => { testResult = o; testing = false; })
+              .catch(e => { testResult = { ok: false, body: { error: String(e) } }; testing = false; });
+          ">test</button>
+          {% if s.source == 'custom' %}
+            <button @click="
+              if (!confirm('Remove custom bridge {{ s.id }}?')) return;
+              const fd = new FormData(); fd.append('server_id', '{{ s.id }}');
+              fetch('/mcp_bridges/remove', { method: 'POST', body: fd })
+                .then(() => location.reload());
+            " style="color:#c66">remove</button>
+          {% endif %}
+        </td>
+      </tr>
+      <tr x-show="editing" class="prompt-editor">
+        <td colspan="6">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <label style="font-size:11px;color:var(--muted)">Prompt fragment</label>
+            <textarea x-model="fragment" rows="3"
+                      style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
             <div class="actions">
               <button @click="
                 const fd = new FormData();
@@ -54,18 +90,101 @@
               ">save fragment</button>
               <span class="saved-flash" x-show="saved" x-transition>✓ saved</span>
             </div>
-          </td>
-        </tr>
+
+            <label style="font-size:11px;color:var(--muted);margin-top:8px">Tool filter</label>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <label><input type="radio" :name="'mode-{{ s.id }}'" value="none" x-model="filterMode"> none</label>
+              <label><input type="radio" :name="'mode-{{ s.id }}'" value="whitelist" x-model="filterMode"> whitelist</label>
+              <label><input type="radio" :name="'mode-{{ s.id }}'" value="blacklist" x-model="filterMode"> blacklist</label>
+            </div>
+            <input type="text" x-model="filterTools"
+                   placeholder="comma-separated tool names (e.g. get_states,post_template)"
+                   style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"
+                   :disabled="filterMode === 'none'">
+            <div class="actions">
+              <button @click="
+                const fd = new FormData();
+                fd.append('server_id', '{{ s.id }}');
+                fd.append('mode', filterMode);
+                fd.append('tools', filterTools);
+                fetch('/mcp_bridges/tool_filter', { method: 'POST', body: fd })
+                  .then(r => r.json()).then(d => { saved = d.ok; setTimeout(() => saved = false, 2000); });
+              ">save filter</button>
+            </div>
+
+            <template x-if="testing">
+              <div class="muted" style="font-size:12px">testing… (up to 30 s)</div>
+            </template>
+            <template x-if="testResult">
+              <div style="font-size:12px">
+                <strong x-text="testResult.ok ? '✓ bridge probe succeeded' : '✗ bridge probe failed'"
+                        :style="{color: testResult.ok ? '#7c7' : '#c66'}"></strong>
+                <template x-if="testResult.ok">
+                  <div class="muted">
+                    discovered <span x-text="testResult.body.tool_count_discovered"></span> tools
+                    (<span x-text="testResult.body.tool_count_after_filter"></span> after filter):
+                    <code x-text="(testResult.body.tool_names || []).join(', ')"></code>
+                  </div>
+                </template>
+                <template x-if="!testResult.ok">
+                  <div class="muted" x-text="testResult.body.error || 'unknown error'"></div>
+                </template>
+              </div>
+            </template>
+          </div>
+        </td>
       </tr>
     {% endfor %}
   </tbody>
 </table>
 
 <section style="margin-top:24px">
+  <h3>Add a custom MCP bridge</h3>
+  <p class="muted" style="font-size:13px">Bring your own OpenAPI spec. Use <code>${VAR}</code> in env values to reference secrets from <code>~/reachy-boot/.env</code> or the shell environment.</p>
+  <div x-data="{ formOpen: false, busy: false, result: null,
+                 server_id: '', display_name: '', description: '',
+                 command: 'uvx', args: 'mcp-openapi-proxy',
+                 env_json: '{\n  \042OPENAPI_SPEC_URL\042: \042https://...\042\n}',
+                 prompt_fragment: '' }">
+    <button @click="formOpen = !formOpen" x-text="formOpen ? 'cancel' : '+ add custom bridge'"></button>
+    <div x-show="formOpen" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:12px;border:1px solid var(--border);background:var(--bg-2)">
+      <label>id (unique) <input x-model="server_id" placeholder="my_api" style="width:100%"></label>
+      <label>display name <input x-model="display_name" placeholder="My API" style="width:100%"></label>
+      <label>description <input x-model="description" placeholder="What the LLM can do with this bridge" style="width:100%"></label>
+      <label>command <input x-model="command" style="width:100%"></label>
+      <label>args (comma-separated) <input x-model="args" style="width:100%"></label>
+      <label>env (JSON; use <code>${VAR}</code> for secrets) <textarea x-model="env_json" rows="6" style="width:100%;font-family:var(--mono);font-size:12px"></textarea></label>
+      <label>prompt fragment <textarea x-model="prompt_fragment" rows="2" style="width:100%"></textarea></label>
+      <div class="actions">
+        <button :disabled="busy || !server_id" @click="
+          busy = true; result = null;
+          const fd = new FormData();
+          fd.append('server_id', server_id);
+          fd.append('display_name', display_name);
+          fd.append('description', description);
+          fd.append('command', command);
+          fd.append('args', args);
+          fd.append('env_json', env_json);
+          fd.append('prompt_fragment', prompt_fragment);
+          fetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
+            .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+            .then(o => { result = o; busy = false; if (o.body.ok) setTimeout(() => location.reload(), 800); });
+        ">save</button>
+        <template x-if="result">
+          <span :style="{color: result.body.ok ? '#7c7' : '#c66'}"
+                x-text="result.body.ok ? '✓ added' : ('✗ ' + (result.body.error || 'collision with preloaded'))"></span>
+        </template>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="margin-top:24px">
   <h3>Notes</h3>
   <ul class="muted" style="font-size:13px;line-height:1.6">
-    <li><strong>Preloaded</strong> servers ({{ servers|length }}) come from the matthewhand/mcp-openapi-proxy examples. They cannot be removed, only disabled.</li>
-    <li>When you enable a server, you also need to fill in real credentials in its <code>env</code> (e.g. <code>API_KEY</code>) — those aren't shipped in the seed. Edit at <code>~/reachy-subconscious-expression-app/external_profiles/subconscious_expression/mcp_servers_state.json</code> for now; a credential-editing UI is planned (M16).</li>
+    <li><strong>Secrets</strong>: write them once in <code>~/reachy-boot/.env</code> as <code>KEY=value</code>, then reference them with <code>${KEY}</code> in any server's <code>env</code>. The <code>.env</code> file is never committed.</li>
+    <li><strong>Test</strong> launches the bridge as a subprocess for ~5–15 s and asks it to list its tools. If you see a count + names, your credentials work and the LLM will see those tools at next conv-thread restart.</li>
+    <li><strong>Tool filter</strong>: <em>whitelist</em> = only the named tools reach the LLM; <em>blacklist</em> = all tools except the named ones. Empty whitelist = nothing reaches the LLM (explicit lockdown).</li>
     <li>The aggregated prompt addendum above will be appended to the conv-app system prompt on next chat-thread restart (after M11 brings the conv service back).</li>
   </ul>
 </section>

@@ -105,64 +105,74 @@ class _MCPProxyTool:
         }
 
 
-def _bridge_env_for(
+def resolve_bridge_launch(
     bridge_name: str,
     *,
-    env: Mapping[str, str] | None = None,
+    registry=None,
     env_file: Path | None = None,
-    spec_path: Path | None = None,
-) -> tuple[list[str], dict[str, str]]:
-    """Return (uvx-args, env-overlay) for a known bridge.
+    base_env: Mapping[str, str] | None = None,
+):
+    """Look `bridge_name` up in the MCP registry and return a fully-resolved LaunchConfig.
 
-    Only `home_assistant` is wired today; M29.2 generalizes this to read
-    from `MCPRegistry.to_mcp_servers_dict()` with `${ENVVAR}` expansion.
-
-    Args are parameterized so tests can supply fake env / file / spec.
+    Replaces the old hardcoded `_bridge_env_for("home_assistant")` — every
+    bridge is now a registry entry whose env values use `${VAR}` notation
+    and get expanded against {.env, os.environ}.
     """
-    if bridge_name != "home_assistant":
-        raise SystemExit(f"unknown --mcp-bridge {bridge_name!r}; only 'home_assistant' wired today")
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    from reachy_subconscious_expression_app.mcp_launch import resolve_server
 
-    env = env if env is not None else os.environ
-    env_file = env_file or DEFAULT_ENV_FILE
-    spec_path = spec_path or DEFAULT_HA_SPEC
-
-    ha_url = env.get("HA_URL")
-    ha_token = env.get("HA_TOKEN")
-    if (not ha_url or not ha_token) and env_file.exists():
-        for line in env_file.read_text().splitlines():
-            if line.startswith("HA_URL=") and not ha_url:
-                ha_url = line.split("=", 1)[1].strip().strip('"\'')
-            elif line.startswith("HA_TOKEN=") and not ha_token:
-                ha_token = line.split("=", 1)[1].strip().strip('"\'')
-    if not ha_url or not ha_token:
-        raise SystemExit("HA_URL + HA_TOKEN must be set in env or ~/reachy-boot/.env")
-    if not spec_path.exists():
-        raise SystemExit(f"missing OpenAPI spec at {spec_path}")
-    return (
-        ["mcp-openapi-proxy"],
-        {
-            "OPENAPI_SPEC_URL": f"file://{spec_path}",
-            "OPENAPI_SPEC_FORMAT": "yaml",
-            "SERVER_URL_OVERRIDE": f"{ha_url.rstrip('/')}/api",
-            "API_KEY": ha_token,
-            "API_AUTH_TYPE": "Bearer",
-        },
+    registry = registry or MCPRegistry()
+    server = registry.get(bridge_name)
+    if server is None:
+        known = [s.id for s in registry.list_all()]
+        raise SystemExit(
+            f"unknown --mcp-bridge {bridge_name!r}; not in registry. Known: {known}"
+        )
+    return resolve_server(
+        server,
+        env_file=env_file or DEFAULT_ENV_FILE,
+        base_env=base_env,
     )
+
+
+def _apply_tool_filter(remote_tools, server) -> list:
+    """If `server` has a tool_filter, drop tools that don't pass.
+
+    server.tool_filter shape (M29.3): {"mode": "whitelist"|"blacklist"|"none", "tools": [...]}.
+    `none` (or no filter) means all tools pass through.
+    """
+    flt = getattr(server, "tool_filter", None) or {}
+    mode = flt.get("mode") or "none"
+    names = set(flt.get("tools") or [])
+    if mode == "whitelist":
+        return [t for t in remote_tools if t.name in names]
+    if mode == "blacklist":
+        return [t for t in remote_tools if t.name not in names]
+    return list(remote_tools)
 
 
 async def _open_mcp_bridge(stack: AsyncExitStack, bridge_name: str) -> list[_MCPProxyTool]:
     """Launch a stdio MCP bridge inside `stack`; return its tools as _MCPProxyTool list."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
 
-    args, env_overlay = _bridge_env_for(bridge_name)
-    env = {**os.environ, **env_overlay}
-    log.info("launching MCP bridge %r: uvx %s", bridge_name, " ".join(args))
-    params = StdioServerParameters(command="uvx", args=args, env=env)
+    cfg = resolve_bridge_launch(bridge_name)
+    registry = MCPRegistry()
+    server = registry.get(bridge_name)
+
+    env = {**os.environ, **cfg.env}
+    log.info("launching MCP bridge %r: %s %s", bridge_name, cfg.command, " ".join(cfg.args))
+    params = StdioServerParameters(command=cfg.command, args=cfg.args, env=env)
     read, write = await stack.enter_async_context(stdio_client(params))
     session = await stack.enter_async_context(ClientSession(read, write))
     await session.initialize()
     listing = await session.list_tools()
+
+    filtered = _apply_tool_filter(listing.tools, server)
+    if len(filtered) != len(listing.tools):
+        log.info("tool filter applied: %d → %d", len(listing.tools), len(filtered))
+
     tools = [
         _MCPProxyTool(
             name=t.name,
@@ -170,9 +180,9 @@ async def _open_mcp_bridge(stack: AsyncExitStack, bridge_name: str) -> list[_MCP
             parameters_schema=t.inputSchema or {"type": "object", "properties": {}},
             session=session,
         )
-        for t in listing.tools
+        for t in filtered
     ]
-    log.info("MCP bridge %r exposed %d tools", bridge_name, len(tools))
+    log.info("MCP bridge %r exposed %d tools (after filter)", bridge_name, len(tools))
     return tools
 
 

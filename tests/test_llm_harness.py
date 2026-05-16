@@ -156,84 +156,130 @@ def test_collisions_lists_all_dupes():
 
 
 # ---------------------------------------------------------------------------
-# _bridge_env_for — env / .env / missing-spec resolution
+# resolve_bridge_launch — registry-driven launch config (M29.2)
 # ---------------------------------------------------------------------------
 
 
-def test_unknown_bridge_raises():
-    with pytest.raises(SystemExit, match="unknown --mcp-bridge"):
-        H._bridge_env_for("not_a_real_bridge")
+def _seed_registry(tmp_path, server_id="ha_test", env_dict=None):
+    """Build a minimal MCPRegistry with one server entry for testing."""
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    seed = {
+        "version": 1,
+        "servers": {
+            server_id: {
+                "id": server_id,
+                "display_name": "Test bridge",
+                "description": "d",
+                "command": "uvx",
+                "args": ["mcp-openapi-proxy"],
+                "env": env_dict or {"SERVER_URL_OVERRIDE": "${HA_URL}/api", "API_KEY": "${HA_TOKEN}"},
+            }
+        },
+    }
+    seed_file = tmp_path / "seed.json"
+    seed_file.write_text(json.dumps(seed))
+    state_file = tmp_path / "state.json"
+    return MCPRegistry(state_path=state_file, seed_path=seed_file)
 
 
-def test_bridge_env_resolved_from_env_dict(tmp_path):
-    spec = tmp_path / "ha.yaml"
-    spec.write_text("openapi: 3.1.0\n")
-    args, env = H._bridge_env_for(
-        "home_assistant",
-        env={"HA_URL": "http://10.0.0.111:8123/", "HA_TOKEN": "tok-abc"},
+def test_resolve_bridge_unknown_id_raises_with_known_list(tmp_path):
+    reg = _seed_registry(tmp_path)
+    with pytest.raises(SystemExit, match="unknown.*not in registry"):
+        H.resolve_bridge_launch("not_a_real_bridge", registry=reg, env_file=tmp_path / "no.env")
+
+
+def test_resolve_bridge_expands_envvars_from_base_env(tmp_path):
+    reg = _seed_registry(tmp_path)
+    cfg = H.resolve_bridge_launch(
+        "ha_test", registry=reg,
         env_file=tmp_path / "no.env",
-        spec_path=spec,
+        base_env={"HA_URL": "http://10.0.0.111:8123", "HA_TOKEN": "abc"},
     )
-    assert args == ["mcp-openapi-proxy"]
-    assert env["SERVER_URL_OVERRIDE"] == "http://10.0.0.111:8123/api"
-    assert env["API_KEY"] == "tok-abc"
-    assert env["API_AUTH_TYPE"] == "Bearer"
-    assert env["OPENAPI_SPEC_FORMAT"] == "yaml"
-    assert env["OPENAPI_SPEC_URL"].endswith("ha.yaml")
-    assert env["OPENAPI_SPEC_URL"].startswith("file://")
+    assert cfg.command == "uvx"
+    assert cfg.args == ["mcp-openapi-proxy"]
+    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://10.0.0.111:8123/api"
+    assert cfg.env["API_KEY"] == "abc"
 
 
-def test_bridge_env_falls_back_to_env_file_when_envvars_missing(tmp_path):
-    spec = tmp_path / "ha.yaml"
-    spec.write_text("x")
+def test_resolve_bridge_dotenv_overlay_fallback(tmp_path):
+    """When base_env lacks the var, fall back to .env."""
+    reg = _seed_registry(tmp_path)
     env_file = tmp_path / "secrets.env"
-    env_file.write_text('HA_URL=http://lan.box:8123\nHA_TOKEN="dotenv-token"\n')
-    args, env = H._bridge_env_for(
-        "home_assistant",
-        env={},
+    env_file.write_text("HA_URL=http://lan\nHA_TOKEN=tok\n")
+    cfg = H.resolve_bridge_launch(
+        "ha_test", registry=reg,
         env_file=env_file,
-        spec_path=spec,
+        base_env={},
     )
-    assert env["SERVER_URL_OVERRIDE"] == "http://lan.box:8123/api"
-    assert env["API_KEY"] == "dotenv-token"  # quotes stripped
+    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://lan/api"
+    assert cfg.env["API_KEY"] == "tok"
 
 
-def test_bridge_env_envvars_win_over_env_file(tmp_path):
-    """If HA_URL/HA_TOKEN are both in env and .env, env wins."""
-    spec = tmp_path / "ha.yaml"
-    spec.write_text("x")
+def test_resolve_bridge_base_env_wins_over_dotenv(tmp_path):
+    reg = _seed_registry(tmp_path)
     env_file = tmp_path / "secrets.env"
     env_file.write_text("HA_URL=http://from-file\nHA_TOKEN=from-file\n")
-    args, env = H._bridge_env_for(
-        "home_assistant",
-        env={"HA_URL": "http://from-env", "HA_TOKEN": "from-env"},
+    cfg = H.resolve_bridge_launch(
+        "ha_test", registry=reg,
         env_file=env_file,
-        spec_path=spec,
+        base_env={"HA_URL": "http://from-env", "HA_TOKEN": "from-env"},
     )
-    assert env["SERVER_URL_OVERRIDE"] == "http://from-env/api"
-    assert env["API_KEY"] == "from-env"
+    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://from-env/api"
 
 
-def test_bridge_env_missing_credentials_raises(tmp_path):
-    spec = tmp_path / "ha.yaml"
-    spec.write_text("x")
-    with pytest.raises(SystemExit, match="HA_URL.*HA_TOKEN"):
-        H._bridge_env_for(
-            "home_assistant",
-            env={},
+def test_resolve_bridge_missing_envvar_raises_named_error(tmp_path):
+    from reachy_subconscious_expression_app.mcp_launch import MissingEnvVar
+    reg = _seed_registry(tmp_path)
+    with pytest.raises(MissingEnvVar) as exc:
+        H.resolve_bridge_launch(
+            "ha_test", registry=reg,
             env_file=tmp_path / "no.env",
-            spec_path=spec,
+            base_env={},
         )
+    # Whichever variable is hit first, the message must name it
+    assert exc.value.var in {"HA_URL", "HA_TOKEN"}
+    assert exc.value.var in str(exc.value)
 
 
-def test_bridge_env_missing_spec_raises(tmp_path):
-    with pytest.raises(SystemExit, match="missing OpenAPI spec"):
-        H._bridge_env_for(
-            "home_assistant",
-            env={"HA_URL": "http://x", "HA_TOKEN": "t"},
-            env_file=tmp_path / "no.env",
-            spec_path=tmp_path / "does_not_exist.yaml",
-        )
+# ---------------------------------------------------------------------------
+# _apply_tool_filter — M29.3 whitelist/blacklist semantics
+# ---------------------------------------------------------------------------
+
+
+def _make_remote_tools(names):
+    return [SimpleNamespace(name=n) for n in names]
+
+
+def test_filter_none_passes_all_tools():
+    server = SimpleNamespace(tool_filter={"mode": "none", "tools": []})
+    out = H._apply_tool_filter(_make_remote_tools(["a", "b", "c"]), server)
+    assert [t.name for t in out] == ["a", "b", "c"]
+
+
+def test_filter_no_attr_passes_all_tools():
+    """A server without `tool_filter` attribute means no filtering — all pass."""
+    server = SimpleNamespace()
+    out = H._apply_tool_filter(_make_remote_tools(["a", "b"]), server)
+    assert [t.name for t in out] == ["a", "b"]
+
+
+def test_filter_whitelist_keeps_only_named():
+    server = SimpleNamespace(tool_filter={"mode": "whitelist", "tools": ["a", "c"]})
+    out = H._apply_tool_filter(_make_remote_tools(["a", "b", "c", "d"]), server)
+    assert [t.name for t in out] == ["a", "c"]
+
+
+def test_filter_blacklist_drops_named():
+    server = SimpleNamespace(tool_filter={"mode": "blacklist", "tools": ["b", "d"]})
+    out = H._apply_tool_filter(_make_remote_tools(["a", "b", "c", "d"]), server)
+    assert [t.name for t in out] == ["a", "c"]
+
+
+def test_filter_empty_whitelist_drops_everything():
+    """An empty whitelist means 'allow nothing' — explicit lockdown."""
+    server = SimpleNamespace(tool_filter={"mode": "whitelist", "tools": []})
+    out = H._apply_tool_filter(_make_remote_tools(["a", "b"]), server)
+    assert out == []
 
 
 # ---------------------------------------------------------------------------

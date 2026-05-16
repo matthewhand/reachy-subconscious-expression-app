@@ -1,6 +1,25 @@
 {
   "version": 1,
   "servers": {
+    "home_assistant": {
+      "id": "home_assistant",
+      "display_name": "Home Assistant — lights, sensors, scripts",
+      "description": "You can control lights, scenes, scripts, and read sensor states in the user's Home Assistant.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "file:///home/pollen/refs/openapi-specs/home-assistant.yaml",
+        "OPENAPI_SPEC_FORMAT": "yaml",
+        "SERVER_URL_OVERRIDE": "${HA_URL}/api",
+        "API_KEY": "${HA_TOKEN}",
+        "API_AUTH_TYPE": "Bearer"
+      },
+      "default_prompt_fragment": "You can control lights, scenes, scripts, and read sensor states in the user's Home Assistant.",
+      "url_hint": "file:///home/pollen/refs/openapi-specs/home-assistant.yaml"
+    },
     "apis.guru": {
       "id": "apis.guru",
       "display_name": "APIs.guru directory",

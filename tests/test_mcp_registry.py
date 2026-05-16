@@ -36,14 +36,14 @@ def registry(state_path):
 
 def test_preloaded_servers_count(registry):
     all_servers = registry.list_all()
-    # We expect 13 preloaded from mcp-openapi-proxy examples
+    # 13 from mcp-openapi-proxy examples + home_assistant (M29.2)
     preloaded = [s for s in all_servers if s.source == "preloaded"]
-    assert len(preloaded) == 13
+    assert len(preloaded) == 14
 
 
 def test_preloaded_servers_include_known_apis(registry):
     ids = {s.id for s in registry.list_all()}
-    for expected in ("slack", "notion", "wolframalpha", "asana", "virustotal"):
+    for expected in ("slack", "notion", "wolframalpha", "asana", "virustotal", "home_assistant"):
         assert expected in ids
 
 
@@ -207,3 +207,39 @@ def test_export_to_mcp_servers_dict_only_enabled(registry):
     assert "command" in out["slack"]
     assert "args" in out["slack"]
     assert "env" in out["slack"]
+
+
+# ---- tool_filter (M29.3) --------------------------------------------------
+
+def test_default_tool_filter_is_none_mode(registry):
+    s = registry.get("slack")
+    assert s.tool_filter == {"mode": "none", "tools": []}
+
+
+def test_set_tool_filter_whitelist_persists(registry, state_path):
+    assert registry.set_tool_filter("slack", "whitelist", ["chat_postMessage"]) is True
+    state = json.loads(state_path.read_text())
+    flt = state["servers"]["slack"]["tool_filter"]
+    assert flt == {"mode": "whitelist", "tools": ["chat_postMessage"]}
+
+
+def test_set_tool_filter_reloads_from_disk(registry, state_path):
+    registry.set_tool_filter("notion", "blacklist", ["delete_page"])
+    reloaded = MCPRegistry(state_path=state_path)
+    assert reloaded.get("notion").tool_filter == {
+        "mode": "blacklist", "tools": ["delete_page"],
+    }
+
+
+def test_set_tool_filter_rejects_invalid_mode(registry):
+    assert registry.set_tool_filter("slack", "graylist", []) is False
+
+
+def test_set_tool_filter_unknown_server_returns_false(registry):
+    assert registry.set_tool_filter("not_a_server", "whitelist", []) is False
+
+
+def test_set_tool_filter_can_clear_back_to_none(registry):
+    registry.set_tool_filter("slack", "whitelist", ["x"])
+    assert registry.set_tool_filter("slack", "none", []) is True
+    assert registry.get("slack").tool_filter == {"mode": "none", "tools": []}

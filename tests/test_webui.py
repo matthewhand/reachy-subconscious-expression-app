@@ -141,3 +141,148 @@ def test_tools_have_signature_and_badge():
         for t in tools[thread]:
             assert t.signature
             assert t.badge in ("🤖", "☁️", "🔀")
+
+
+# ---- MCP Bridges routes (M29.1 / M29.3 / M29.4) ---------------------------
+
+
+@pytest.fixture
+def isolated_mcp_state(monkeypatch, tmp_path):
+    """Redirect MCPRegistry's state file to a tmp path so route tests don't
+    mutate the user's real state."""
+    from reachy_subconscious_expression_app import mcp_registry
+    monkeypatch.setattr(mcp_registry, "DEFAULT_STATE_FILE", tmp_path / "mcp_state.json")
+    return tmp_path
+
+
+def test_mcp_bridges_tab_renders(client, isolated_mcp_state):
+    r = client.get("/mcp_bridges")
+    assert r.status_code == 200
+    # At least one preloaded server name is in the rendered table
+    assert "home_assistant" in r.text or "Home Assistant" in r.text
+
+
+def test_toggle_route_enables_and_disables(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/toggle", data={"server_id": "slack", "enabled": "true"})
+    assert r.status_code == 200
+    payload = r.json()
+    assert payload == {"ok": True, "server_id": "slack", "enabled": True}
+
+    r = client.post("/mcp_bridges/toggle", data={"server_id": "slack", "enabled": "false"})
+    assert r.json()["enabled"] is False
+
+
+def test_toggle_unknown_server_returns_ok_false(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/toggle", data={"server_id": "not_real", "enabled": "true"})
+    assert r.json()["ok"] is False
+
+
+def test_prompt_fragment_route_persists(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/prompt_fragment",
+                    data={"server_id": "slack", "text": "Slack tip line"})
+    assert r.json() == {"ok": True, "server_id": "slack", "bytes": len("Slack tip line")}
+    r = client.get("/mcp_bridges")
+    assert "Slack tip line" in r.text
+
+
+# ---- tool_filter route (M29.3) -------------------------------------------
+
+
+def test_tool_filter_whitelist(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/tool_filter",
+                    data={"server_id": "slack", "mode": "whitelist",
+                          "tools": "chat_postMessage, conversations_list"})
+    assert r.status_code == 200
+    payload = r.json()
+    assert payload == {"ok": True, "server_id": "slack", "mode": "whitelist", "count": 2}
+
+
+def test_tool_filter_blacklist(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/tool_filter",
+                    data={"server_id": "notion", "mode": "blacklist",
+                          "tools": "delete_page,delete_database"})
+    assert r.json() == {"ok": True, "server_id": "notion", "mode": "blacklist", "count": 2}
+
+
+def test_tool_filter_invalid_mode(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/tool_filter",
+                    data={"server_id": "slack", "mode": "graylist", "tools": ""})
+    assert r.json()["ok"] is False
+
+
+def test_tool_filter_clear(client, isolated_mcp_state):
+    client.post("/mcp_bridges/tool_filter",
+                data={"server_id": "slack", "mode": "whitelist", "tools": "x"})
+    r = client.post("/mcp_bridges/tool_filter",
+                    data={"server_id": "slack", "mode": "none", "tools": ""})
+    assert r.json() == {"ok": True, "server_id": "slack", "mode": "none", "count": 0}
+
+
+# ---- add_custom + remove (M29.4) -----------------------------------------
+
+
+def test_add_custom_then_remove(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/add_custom", data={
+        "server_id": "my_test",
+        "display_name": "My Test",
+        "description": "a test bridge",
+        "command": "uvx",
+        "args": "mcp-openapi-proxy",
+        "env_json": '{"OPENAPI_SPEC_URL": "https://example.com/spec.yaml"}',
+        "prompt_fragment": "I can use my-test.",
+    })
+    assert r.json() == {"ok": True, "server_id": "my_test"}
+
+    # Now it appears in the listing
+    r = client.get("/mcp_bridges")
+    assert "my_test" in r.text
+
+    # Can be removed
+    r = client.post("/mcp_bridges/remove", data={"server_id": "my_test"})
+    assert r.json() == {"ok": True, "server_id": "my_test"}
+
+
+def test_add_custom_id_collides_with_preloaded(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/add_custom", data={
+        "server_id": "slack",  # collides
+        "display_name": "Fake Slack",
+        "command": "uvx", "args": "", "env_json": "{}",
+    })
+    assert r.json()["ok"] is False
+
+
+def test_add_custom_invalid_env_json(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/add_custom", data={
+        "server_id": "bad_env",
+        "command": "uvx", "args": "", "env_json": "{not json",
+    })
+    assert r.status_code == 400
+    assert "env_json invalid" in r.json()["error"]
+
+
+def test_remove_preloaded_returns_ok_false(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/remove", data={"server_id": "slack"})
+    assert r.json()["ok"] is False
+
+
+# ---- test route (M29.4) — unit-level (real launch is in test_llm_harness smoke)
+
+
+def test_test_route_unknown_server_returns_404(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/test", data={"server_id": "not_a_server"})
+    assert r.status_code == 404
+
+
+def test_test_route_resolve_failure_returns_400(client, isolated_mcp_state, monkeypatch):
+    """A server whose env refs a missing variable: 'resolve failed' surfaces in error."""
+    # Add a custom server that requires an unset env var
+    client.post("/mcp_bridges/add_custom", data={
+        "server_id": "needs_missing_var",
+        "command": "uvx", "args": "mcp-openapi-proxy",
+        "env_json": '{"API_KEY": "${VAR_THAT_DOES_NOT_EXIST_anywhere}"}',
+    })
+    # Make sure that var really isn't in the environment
+    monkeypatch.delenv("VAR_THAT_DOES_NOT_EXIST_anywhere", raising=False)
+    r = client.post("/mcp_bridges/test", data={"server_id": "needs_missing_var"})
+    assert r.status_code == 400
+    assert "resolve failed" in r.json()["error"]
