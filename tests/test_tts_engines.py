@@ -44,9 +44,12 @@ def test_get_engine_default_is_piper_or_fallback():
     assert eng.is_available()
 
 
-def test_get_engine_respects_env(monkeypatch):
+def test_get_engine_respects_env(monkeypatch, tmp_path):
     monkeypatch.delenv("REACHY_TTS_ENGINE", raising=False)
     monkeypatch.setenv("REACHY_TTS_ENGINE", "espeak")
+    # Also redirect the config file so a real /tmp/reachy-tts-engine.txt from a
+    # live WebUI selection (M22.5 demo) doesn't shadow the env.
+    monkeypatch.setattr(tts, "ENGINE_CONFIG_FILE", tmp_path / "no-such.txt")
     name, _ = tts.get_engine()
     # espeak is always available
     assert name == "espeak"
