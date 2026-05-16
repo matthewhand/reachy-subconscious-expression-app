@@ -12,8 +12,8 @@ Last updated: 2026-05-16 (autonomous run starting after M1.5).
 | M3 | ✅ | Motion-desire schema + Pydantic | 24 contract tests; extra-fields forbidden; intensity/duration bounds. |
 | M4 | ✅ | Primitive registry + discovery tools | Rule-table v1 maps (intent, prosody) → primitive; 15 tests incl. live-lib smoke. |
 | M5 | ✅ | External-profile with desire-emitting tools | 6 tools (desire_intent/dance/emotion, list_dances/emotions, sleep) + JSON-line queue. Live conv-app integration deferred to M11. |
-| M6 | 🔨 | Subconscious service v1 | |
-| M7 | ⬜ | Wake-word integration | pymicro default. |
+| M6 | ✅ | Subconscious service v1 | Live: queue drained, `amused/energetic` → `enthusiastic1` played on real robot. 18 tests. |
+| M7 | 🔨 | Wake-word integration | pymicro default. |
 | M8 | ⬜ | Guardian thread + sleep/wake lifecycle | |
 | M9 | ⬜ | Expression LLM | HF deployed backend. |
 | M10 | ⬜ | MCP stdio proof-of-concept | |
