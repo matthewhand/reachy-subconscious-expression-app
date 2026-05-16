@@ -1,0 +1,251 @@
+"""Expression LLM — gated ambient-motion generator.
+
+Lives inside the subconscious. Runs ONLY when:
+  - state ∈ {SPEAKING, THINKING}
+  - last_desire_age > T_quiet (so explicit desires aren't shadowed)
+  - last_expression_call_age > T_throttle (rate limit)
+
+Reads the express prompt + recent chat history; asks a (cheap, on-device or
+HF deployed) LLM to emit a MotionPlan-shaped JSON; converts that to a
+MotionDesire and enqueues it as `source="ambient"`.
+
+The actual LLM call is pluggable so we can run tests + start with a no-op
+in M9 v1. M9 v2 wires a real HF Inference call.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+from ..queue import DesiresQueue
+from ..schema import MotionDesire
+from .state_machine import State, StateMachine
+
+log = logging.getLogger("expression-llm")
+
+
+T_QUIET_S = float(os.environ.get("EXPRESS_T_QUIET", "1.5"))
+T_THROTTLE_S = float(os.environ.get("EXPRESS_T_THROTTLE", "2.0"))
+CHAT_HISTORY_FILE = Path(os.environ.get(
+    "REACHY_CHAT_HISTORY_FILE", "/tmp/reachy-chat-history.jsonl"
+))
+
+
+# Type of the LLM callable. Takes (history, prompt) and returns a parsed
+# MotionDesire or None. M9 v1 provides a no-op default; M9 v2 plugs in HF.
+LLMCallable = Callable[[list[dict], str], Optional[MotionDesire]]
+
+
+def noop_llm(history: list[dict], prompt: str) -> Optional[MotionDesire]:
+    """Default LLM stub — never emits anything. Replace via dep injection."""
+    return None
+
+
+def hf_llm(
+    history: list[dict],
+    prompt: str,
+    *,
+    model: str | None = None,
+    timeout_s: float = 8.0,
+) -> Optional[MotionDesire]:
+    """Real LLM call against Hugging Face Inference.
+
+    Uses huggingface_hub.InferenceClient with the project's HF_TOKEN (if any).
+    Picks a small chat-capable model by default; override via EXPRESS_HF_MODEL.
+
+    Returns None on any failure (network, parse, validation) — caller swallows.
+    """
+    try:
+        from huggingface_hub import InferenceClient
+    except Exception as e:
+        log.warning("huggingface_hub not importable: %s", e)
+        return None
+
+    model = model or os.environ.get(
+        "EXPRESS_HF_MODEL", "meta-llama/Llama-3.2-3B-Instruct"
+    )
+    token = os.environ.get("HF_TOKEN") or None
+
+    # Build a chat-completion call. Recent history as messages; the express
+    # prompt as the system role.
+    messages: list[dict] = [{"role": "system", "content": prompt}]
+    for h in history[-10:]:
+        role = h.get("role", "user")
+        content = h.get("content", "")
+        if role and content:
+            messages.append({"role": role, "content": str(content)[:500]})
+
+    try:
+        client = InferenceClient(model=model, token=token, timeout=timeout_s)
+        rsp = client.chat_completion(messages=messages, max_tokens=128, temperature=0.7)
+    except Exception as e:
+        log.warning("HF inference failed: %s", e)
+        return None
+
+    try:
+        payload = rsp.choices[0].message.content or ""
+    except Exception as e:
+        log.warning("HF response shape unexpected: %s", e)
+        return None
+
+    return parse_llm_json_to_desire(payload)
+
+
+def make_default_llm() -> LLMCallable:
+    """Resolve the production LLM based on env. Falls back to no-op."""
+    mode = os.environ.get("EXPRESS_LLM_MODE", "noop").lower()
+    if mode == "hf":
+        log.info("expression-llm: using HF inference backend")
+        return hf_llm
+    log.info("expression-llm: using noop backend (set EXPRESS_LLM_MODE=hf to enable)")
+    return noop_llm
+
+
+def parse_llm_json_to_desire(payload: str) -> Optional[MotionDesire]:
+    """Parse the LLM's JSON response into a MotionDesire.
+
+    The express prompt enforces JSON-only output matching the desire schema.
+    Returns None on any parse/validation failure (logged at WARN).
+    """
+    try:
+        data = json.loads(payload.strip())
+    except json.JSONDecodeError as e:
+        log.warning("express LLM returned non-JSON: %s", e)
+        return None
+    # The schema needs source="ambient" — patch it in if the LLM omitted.
+    data.setdefault("source", "ambient")
+    try:
+        return MotionDesire.model_validate(data)
+    except Exception as e:
+        log.warning("express LLM payload failed schema: %s", e)
+        return None
+
+
+def load_history(limit: int = 50) -> list[dict]:
+    """Read tail of the chat history JSON-line file. Empty if no file."""
+    if not CHAT_HISTORY_FILE.exists():
+        return []
+    try:
+        lines = CHAT_HISTORY_FILE.read_text().splitlines()[-limit:]
+    except Exception:
+        return []
+    out: list[dict] = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def load_express_prompt() -> str:
+    """Read the express prompt from the WebUI's data dir."""
+    p = (
+        Path(__file__).resolve().parent.parent
+        / "webui" / "data" / "prompts" / "express_default.txt"
+    )
+    if not p.exists():
+        return "Output one motion-desire JSON for the recent chat. Calm if quiet."
+    return p.read_text()
+
+
+class ExpressionLLM:
+    """Periodic gated runner. Owns its own timer thread."""
+
+    POLL_INTERVAL_S = 0.5
+
+    def __init__(
+        self,
+        state: StateMachine,
+        queue: DesiresQueue,
+        llm: LLMCallable | None = None,
+        t_quiet_s: float = T_QUIET_S,
+        t_throttle_s: float = T_THROTTLE_S,
+    ) -> None:
+        self.state = state
+        self.queue = queue
+        self.llm: LLMCallable = llm or noop_llm
+        self.t_quiet_s = t_quiet_s
+        self.t_throttle_s = t_throttle_s
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last_call_ts: float = 0.0
+        self._last_enqueue_ts: float = 0.0  # tracked separately for the quiet gate
+
+    # ---- public lifecycle ------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._loop, name="expression-llm", daemon=True,
+        )
+        self._thread.start()
+        log.info("expression-llm started (T_quiet=%.1f T_throttle=%.1f)",
+                 self.t_quiet_s, self.t_throttle_s)
+
+    def stop(self, timeout: float = 2.0) -> None:
+        if self._thread is None:
+            return
+        self._stop.set()
+        self._thread.join(timeout=timeout)
+        self._thread = None
+
+    # ---- gating + invocation ---------------------------------------------
+
+    def is_gated_open(self, now: float | None = None) -> bool:
+        """All gating predicates from DESIGN.md M9. Pure function — used in tests."""
+        now = now or time.monotonic()
+        if self.state.current not in (State.SPEAKING, State.THINKING):
+            return False
+        if now - self._last_call_ts < self.t_throttle_s:
+            return False
+        if now - self._last_enqueue_ts < self.t_quiet_s:
+            return False
+        return True
+
+    def note_explicit_desire_enqueued(self) -> None:
+        """Called when an explicit (tool_call) desire was just enqueued —
+        push the quiet timer so the express LLM doesn't shadow it."""
+        self._last_enqueue_ts = time.monotonic()
+
+    def step(self) -> Optional[MotionDesire]:
+        """One iteration. Returns the desire it enqueued (or None)."""
+        if not self.is_gated_open():
+            return None
+        self._last_call_ts = time.monotonic()
+        history = load_history()
+        prompt = load_express_prompt()
+        try:
+            desire = self.llm(history, prompt)
+        except Exception:
+            log.exception("LLM callable raised; skipping this iteration")
+            return None
+        if desire is None:
+            return None
+        # Force the source so the executor knows this was ambient.
+        try:
+            desire = desire.model_copy(update={"source": "ambient"})
+        except Exception:
+            pass
+        self.queue.enqueue(desire)
+        self._last_enqueue_ts = time.monotonic()
+        return desire
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.step()
+            except Exception:
+                log.exception("expression-llm loop iteration crashed")
+            self._stop.wait(self.POLL_INTERVAL_S)
