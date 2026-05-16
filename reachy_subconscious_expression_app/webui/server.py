@@ -502,6 +502,82 @@ async def signals(request: Request) -> HTMLResponse:
     return _render(request, "signals", snap=src.signals_snapshot())
 
 
+@app.post("/notify")
+async def notify_endpoint(request: Request) -> JSONResponse:
+    """M20 — HA-compatible notification endpoint.
+
+    Accepts the HA notify.notify payload shape: {message, title?, data?}.
+    Also accepts our extensions: urgency, source, data.classified.
+
+    Behavior:
+      - Validate the payload against NotificationRequest (Pydantic)
+      - If urgency is omitted AND data.classified is missing: queue the
+        raw notification; the subconscious will classify + announce on
+        the next drain tick
+      - If data.classified is present: trust it, queue with classification
+      - Always returns {ok, id, queued_at} for immediate ack
+
+    HA wiring example (configuration.yaml):
+      notify:
+        - name: reachy
+          platform: rest
+          resource: http://reachy-pi:8082/notify
+          method: POST_JSON
+          message_param_name: message
+          title_param_name: title
+    """
+    from reachy_subconscious_expression_app.notifications import (
+        NotificationRequest, default_queue,
+    )
+    try:
+        body = await request.json()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"invalid JSON: {e}"}, status_code=400)
+    try:
+        req = NotificationRequest.model_validate(body)
+    except Exception as e:
+        return JSONResponse(
+            {"ok": False, "error": f"bad payload: {e}",
+             "hint": "Expected {message: str, title?: str, urgency?: low|medium|high|critical}"},
+            status_code=400,
+        )
+
+    item = default_queue().enqueue(req)
+    return JSONResponse({
+        "ok": True,
+        "id": item.id,
+        "received_at": item.received_at,
+        "pending": default_queue().stats()["pending"],
+    })
+
+
+@app.get("/notify/pending")
+async def notify_list_pending() -> JSONResponse:
+    """M20 — debug: see what's queued."""
+    from reachy_subconscious_expression_app.notifications import default_queue
+    items = default_queue().peek_undelivered()
+    return JSONResponse({
+        "count": len(items),
+        "items": [
+            {"id": it.id, "received_at": it.received_at,
+             "message": it.request.get("message"),
+             "title": it.request.get("title"),
+             "urgency": it.request.get("urgency"),
+             "source": it.request.get("source")}
+            for it in items
+        ],
+    })
+
+
+@app.post("/notify/mark_delivered")
+async def notify_mark_delivered(id: str = Form(...)) -> JSONResponse:
+    """M20 — let the subconscious mark a notification as delivered after it
+    speaks it. Idempotent; returns false if id already delivered or missing."""
+    from reachy_subconscious_expression_app.notifications import default_queue
+    changed = default_queue().mark_delivered(id)
+    return JSONResponse({"ok": True, "changed": changed})
+
+
 @app.get("/skills", response_class=HTMLResponse)
 async def skills_tab(request: Request) -> HTMLResponse:
     """M14 — list discovered skills + any load errors."""
