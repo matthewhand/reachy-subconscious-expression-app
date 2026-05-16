@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Personas</h2>
+  <p class="muted">
+    Eight personas, one per bundled wake-word. Saying a wake-word summons the matching persona — name, voice, attitude, and a wake gesture. Mid-conversation switching via a future <code>switch_to_persona(name)</code> tool (M26 enhancement).
+  </p>
+</section>
+
+<table class="personas">
+  <thead>
+    <tr><th>Wake-word</th><th>Persona</th><th>Voice</th><th>Wake emotion</th><th>Attitude</th></tr>
+  </thead>
+  <tbody>
+    {% for p in personas %}
+      <tr class="{{ 'selected' if p.id == default_id else '' }}">
+        <td>
+          <code>{{ p.id }}</code>
+          {% if p.id == default_id %}<div class="muted" style="font-size:11px">default</div>{% endif %}
+        </td>
+        <td>
+          <strong>{{ p.name }}</strong>
+          <div class="muted" style="font-size:11px">{{ p.description }}</div>
+        </td>
+        <td><code>{{ p.voice }}</code></td>
+        <td><code>{{ p.wake_emotion }}</code></td>
+        <td class="muted" style="font-size:12px">{{ p.attitude }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<section style="margin-top:24px">
+  <h3>Tools available to all personas (current build)</h3>
+  <p class="muted">For v1, every persona shares the same tool surface. Per-persona tool curation comes later as an extension.</p>
+  <div class="tools-grid">
+    {% for thread_name in ["conscious", "subconscious", "guardian"] %}
+      <section class="thread-col">
+        <h3>{{ thread_name|upper }}</h3>
+        <ul>
+          {% for t in tools_per_persona[thread_name] %}
+            <li>
+              <code>{{ t.name }}</code>
+              <span class="badge {% if t.badge == '🤖' %}on-device{% elif t.badge == '☁️' %}cloud{% else %}switch{% endif %}">{{ t.badge }}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endfor %}
+  </div>
+</section>
+
+<section style="margin-top:24px">
+  <h3>Summary mapping</h3>
+  <table>
+    <thead><tr><th>Wake</th><th>→</th><th>Persona</th><th>+</th><th>Voice</th><th>+</th><th>Wake gesture</th></tr></thead>
+    <tbody>
+      {% for p in personas %}
+        <tr>
+          <td><code>{{ p.id }}</code></td>
+          <td>→</td>
+          <td><strong>{{ p.name }}</strong></td>
+          <td>+</td>
+          <td><code>{{ p.voice }}</code></td>
+          <td>+</td>
+          <td><code>{{ p.wake_emotion }}</code></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% endblock %}

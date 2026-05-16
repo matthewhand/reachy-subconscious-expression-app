@@ -41,6 +41,7 @@ NAV = [
     ("wake_words", "Wake words"),
     ("backends", "Backends"),
     ("voice", "Voice"),
+    ("personas", "Personas"),
     ("tools", "Tools"),
     ("prompts", "Prompts"),
     ("mcp_bridges", "MCP Bridges"),
@@ -137,6 +138,17 @@ async def voice_preview(text: str = Form(...), engine: str = Form("")) -> JSONRe
     except Exception as e:
         log.exception("voice/preview failed")
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.get("/personas", response_class=HTMLResponse)
+async def personas(request: Request) -> HTMLResponse:
+    from reachy_subconscious_expression_app.personas import list_personas, default_persona
+    return _render(
+        request, "personas",
+        personas=list_personas(),
+        default_id=default_persona().id,
+        tools_per_persona=src.tools_by_thread(),
+    )
 
 
 @app.get("/mcp_bridges", response_class=HTMLResponse)
