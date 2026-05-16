@@ -123,22 +123,33 @@ def instructor_llm(
         log.warning("instructor or openai SDK not importable: %s", e)
         return None
 
-    from pathlib import Path as _Path
-    token = os.environ.get("HF_TOKEN")
-    if not token:
-        token_file = _Path.home() / ".cache" / "huggingface" / "token"
-        if token_file.exists():
-            token = token_file.read_text().strip()
+    from .. import llm_models
+    token = llm_models.hf_token()
     if not token:
         log.warning("no HF_TOKEN in env or ~/.cache/huggingface/token")
         return None
 
-    from .. import llm_models
     model = (
         model
         or os.environ.get("EXPRESS_HF_MODEL")
         or llm_models.EXPRESSION_DEFAULT_MODEL_ID
     )
+
+    # Constrain the model to the actual primitive registry: pass the valid
+    # names in the system prompt so the model doesn't invent (celebrate1,
+    # warm1, gentle1 etc. that don't exist).
+    try:
+        from ..primitives import default_registry
+        valid_prims = sorted(default_registry().all().keys())
+        vocab_addendum = (
+            "\n\nWhen filling `primitives`, choose ONLY from this list of "
+            f"valid primitive names; do not invent new names. Valid names "
+            f"({len(valid_prims)} total): {', '.join(valid_prims)}."
+        )
+        prompt = prompt + vocab_addendum
+    except Exception:
+        # Registry not loadable in test env — skip vocabulary constraint.
+        pass
 
     messages: list[dict] = [{"role": "system", "content": prompt}]
     for h in history[-10:]:
@@ -148,7 +159,7 @@ def instructor_llm(
             messages.append({"role": role, "content": str(content)[:500]})
 
     try:
-        base = OpenAI(api_key=token, base_url="https://router.huggingface.co/v1", timeout=timeout_s)
+        base = OpenAI(api_key=token, base_url=llm_models.hf_router_base_url(), timeout=timeout_s)
         client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
         desire = client.chat.completions.create(
             model=model,
@@ -159,6 +170,19 @@ def instructor_llm(
     except Exception as e:
         log.warning("instructor/HF call failed: %s", e)
         return None
+
+    # Drop any primitive names the model invented despite the prompt.
+    try:
+        from ..primitives import default_registry
+        valid = set(default_registry().all().keys())
+        bad = [p for p in (desire.primitives or []) if p not in valid]
+        if bad:
+            log.warning("dropping invented primitives %r (not in registry)", bad)
+            desire = desire.model_copy(update={
+                "primitives": [p for p in desire.primitives if p in valid],
+            })
+    except Exception:
+        pass
 
     try:
         return desire.model_copy(update={"source": "ambient"})

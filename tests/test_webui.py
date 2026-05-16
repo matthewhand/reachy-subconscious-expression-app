@@ -20,7 +20,10 @@ def test_root_redirects_to_overview(client):
     assert r.headers["location"] == "/overview"
 
 
-@pytest.mark.parametrize("path", ["/overview", "/wake_words", "/backends", "/tools", "/prompts", "/signals"])
+@pytest.mark.parametrize("path", [
+    "/overview", "/wake_words", "/backends", "/tools",
+    "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges",
+])
 def test_all_six_tabs_render_html(client, path):
     r = client.get(path)
     assert r.status_code == 200

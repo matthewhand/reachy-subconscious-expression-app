@@ -35,10 +35,33 @@ def _ensure_env() -> tuple[str | None, dict | None]:
     url = ha_url()
     tok = ha_token()
     if not url:
-        return None, {"ok": False, "error": "HA_URL env var is not set"}
+        return None, {
+            "ok": False,
+            "error": "HA_URL env var is not set",
+            "hint": "Export HA_URL=http://<your-ha-host>:8123 or add to ~/reachy-boot/.env",
+        }
     if not tok:
-        return None, {"ok": False, "error": "HA_TOKEN env var is not set"}
+        return None, {
+            "ok": False,
+            "error": "HA_TOKEN env var is not set",
+            "hint": "Generate a Long-Lived Access Token in HA profile and export HA_TOKEN=...",
+        }
     return url, {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+
+
+def _hint_for_status(code: int) -> str:
+    """Return a one-line hint to help debug a common HA HTTP error."""
+    if code == 401:
+        return "401 = bad bearer token; check HA_TOKEN is current + not revoked."
+    if code == 403:
+        return "403 = token lacks permission for that endpoint."
+    if code == 404:
+        return "404 = entity_id or path doesn't exist; verify in HA developer tools."
+    if code == 400:
+        return "400 = HA rejected the body; light.turn_on needs entity_id (e.g. 'all')."
+    if code >= 500:
+        return f"{code} = HA itself failed; check HA logs."
+    return f"HTTP {code} from HA."
 
 
 def ha_get(path: str, *, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
@@ -55,7 +78,8 @@ def ha_get(path: str, *, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
     try:
         resp.raise_for_status()
     except Exception as e:
-        return {"ok": False, "error": f"HTTP {resp.status_code}: {e}"}
+        return {"ok": False, "error": f"HTTP {resp.status_code}: {e}",
+                "hint": _hint_for_status(resp.status_code)}
     try:
         return {"ok": True, "data": resp.json()}
     except Exception:
@@ -77,7 +101,8 @@ def ha_post(path: str, body: dict | None = None, *,
     try:
         resp.raise_for_status()
     except Exception as e:
-        return {"ok": False, "error": f"HTTP {resp.status_code}: {e}"}
+        return {"ok": False, "error": f"HTTP {resp.status_code}: {e}",
+                "hint": _hint_for_status(resp.status_code)}
     # HA sometimes returns text (e.g. template renders), sometimes JSON.
     ct = resp.headers.get("content-type", "")
     if "json" in ct:

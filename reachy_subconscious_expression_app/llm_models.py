@@ -89,6 +89,40 @@ DEFAULT_MODEL_ID = "meta-llama/Llama-3.3-70B-Instruct"
 EXPRESSION_DEFAULT_MODEL_ID = "google/gemma-4-26B-A4B-it"
 
 
+def hf_router_base_url() -> str:
+    """Return the HF Inference Providers router endpoint URL.
+
+    Hardcoded to https://router.huggingface.co/v1 unless overridden via
+    `HF_ROUTER_BASE_URL` env. Useful if HF changes the domain or the
+    user wants to point at a self-hosted compat shim.
+    """
+    import os
+    return os.environ.get("HF_ROUTER_BASE_URL", "https://router.huggingface.co/v1")
+
+
+def hf_token() -> str | None:
+    """Resolve the HF token: env wins, ~/.cache/huggingface/token is fallback.
+
+    Distinguishes FileNotFoundError (no token configured — return None silently)
+    from PermissionError (file exists but unreadable — log + return None).
+    """
+    import os
+    env = os.environ.get("HF_TOKEN")
+    if env:
+        return env
+    token_file = Path.home() / ".cache" / "huggingface" / "token"
+    try:
+        return token_file.read_text().strip()
+    except FileNotFoundError:
+        return None
+    except PermissionError:
+        log.warning("HF token file at %s is not readable (check permissions)", token_file)
+        return None
+    except Exception as e:
+        log.warning("HF token file unreadable: %s", e)
+        return None
+
+
 # ---- persistence ---------------------------------------------------------
 
 DEFAULT_STATE_FILE = (

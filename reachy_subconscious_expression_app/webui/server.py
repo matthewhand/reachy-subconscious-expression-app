@@ -111,16 +111,17 @@ async def backends_test_model(
     """
     import asyncio as _aio
     import time as _time
-    from pathlib import Path as _Path
     from openai import AsyncOpenAI
+    from reachy_subconscious_expression_app import llm_models
 
-    tok_file = _Path.home() / ".cache" / "huggingface" / "token"
-    if not tok_file.exists():
+    token = llm_models.hf_token()
+    if not token:
         return JSONResponse(
-            {"ok": False, "error": "no HF token at ~/.cache/huggingface/token"},
+            {"ok": False,
+             "error": "no HF token in env or ~/.cache/huggingface/token",
+             "hint": "Run `huggingface-cli login` or set HF_TOKEN env var."},
             status_code=400,
         )
-    token = tok_file.read_text().strip()
     want_tool = with_tool.lower() in ("1", "true", "yes", "on")
 
     tools = [{
@@ -136,7 +137,7 @@ async def backends_test_model(
 
     client = AsyncOpenAI(
         api_key=token,
-        base_url="https://router.huggingface.co/v1",
+        base_url=llm_models.hf_router_base_url(),
         timeout=30,
     )
 
@@ -188,18 +189,18 @@ async def backends_probe_all() -> JSONResponse:
     """
     import asyncio as _aio
     import time as _time
-    from pathlib import Path as _Path
     from openai import AsyncOpenAI
     from reachy_subconscious_expression_app import llm_models as _lm
 
-    tok_file = _Path.home() / ".cache" / "huggingface" / "token"
-    if not tok_file.exists():
+    token = _lm.hf_token()
+    if not token:
         return JSONResponse(
-            {"ok": False, "error": "no HF token at ~/.cache/huggingface/token"},
+            {"ok": False,
+             "error": "no HF token in env or ~/.cache/huggingface/token",
+             "hint": "Run `huggingface-cli login` or set HF_TOKEN env var."},
             status_code=400,
         )
-    token = tok_file.read_text().strip()
-    client = AsyncOpenAI(api_key=token, base_url="https://router.huggingface.co/v1", timeout=35)
+    client = AsyncOpenAI(api_key=token, base_url=llm_models.hf_router_base_url(), timeout=35)
     tools = [{
         "type": "function",
         "function": {
