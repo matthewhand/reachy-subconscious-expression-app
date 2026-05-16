@@ -195,9 +195,85 @@ class SupertonicEngine:
         return out
 
 
+# ---------- network (M28) — OpenAI-compatible /v1/audio/speech ------------
+
+NETWORK_URL_ENV = "REACHY_TTS_NETWORK_URL"        # base URL e.g. https://api.openai.com/v1
+NETWORK_KEY_ENV = "REACHY_TTS_NETWORK_KEY"
+NETWORK_MODEL_ENV = "REACHY_TTS_NETWORK_MODEL"    # default 'tts-1'
+NETWORK_VOICE_ENV = "REACHY_TTS_NETWORK_VOICE"    # default 'alloy'
+NETWORK_INSTRUCTIONS_ENV = "REACHY_TTS_NETWORK_INSTRUCTIONS"  # optional stage-direction
+
+
+class NetworkTTSEngine:
+    """Off-device TTS via an OpenAI-compatible /v1/audio/speech endpoint.
+
+    Reads URL + key + model from env. Available only when both URL + key
+    are set; otherwise reports is_available()=False so the failover chain
+    picks the next engine (piper → espeak).
+
+    The optional `instructions` parameter (a stage-direction like
+    "speak with calm warmth, slightly amused") is sent to the upstream
+    if set; many OpenAI-compat servers honor it. Older servers ignore it.
+    """
+
+    engine_id = "network"
+
+    def is_available(self) -> bool:
+        return bool(os.environ.get(NETWORK_URL_ENV) and os.environ.get(NETWORK_KEY_ENV))
+
+    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+        if not self.is_available():
+            return None
+        url = os.environ[NETWORK_URL_ENV].rstrip("/")
+        key = os.environ[NETWORK_KEY_ENV]
+        model = os.environ.get(NETWORK_MODEL_ENV) or "tts-1"
+        chosen_voice = voice or os.environ.get(NETWORK_VOICE_ENV) or "alloy"
+        instructions = os.environ.get(NETWORK_INSTRUCTIONS_ENV)
+
+        cache_key = _checksum(text, f"{model}|{chosen_voice}|{instructions or ''}")
+        out = _out_dir() / f"network-{cache_key}.wav"
+        if out.exists():
+            return out
+
+        try:
+            import httpx
+        except Exception as e:
+            log.warning("httpx not importable, network TTS disabled: %s", e)
+            return None
+
+        payload: dict = {
+            "model": model,
+            "voice": chosen_voice,
+            "input": text,
+            "response_format": "wav",
+        }
+        if instructions:
+            payload["instructions"] = instructions
+        try:
+            r = httpx.post(
+                f"{url}/audio/speech",
+                headers={"Authorization": f"Bearer {key}",
+                         "Content-Type": "application/json"},
+                json=payload,
+                timeout=20.0,
+            )
+            r.raise_for_status()
+        except Exception as e:
+            log.warning("network TTS request failed: %s", e)
+            return None
+
+        try:
+            out.write_bytes(r.content)
+        except Exception:
+            log.exception("network TTS: failed to write wav to %s", out)
+            return None
+        return out
+
+
 # ---------- registry ------------------------------------------------------
 
 ENGINES: dict[str, TTSEngine] = {
+    "network": NetworkTTSEngine(),
     "piper": PiperEngine(),
     "supertonic": SupertonicEngine(),
     "espeak": EspeakEngine(),  # last so it's tried as fallback last

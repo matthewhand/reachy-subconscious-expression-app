@@ -3,7 +3,28 @@
 
 <section>
   <h2>Voice (TTS)</h2>
-  <p class="muted">Pick the engine + voice the robot uses for spoken announcements. Espeak is the ultimate error-fallback. Piper and Supertonic are neural and on-device.</p>
+  <p class="muted">
+    Pick the engine + voice the robot uses for spoken announcements.
+    Failover chain at speak-time: <strong>network</strong> (off-device, configurable) →
+    <strong>piper</strong> (on-device, neural) → <strong>espeak</strong> (fallback).
+    Supertonic is also on-device neural — alternate to piper.
+  </p>
+</section>
+
+<section class="prompt-card">
+  <h3>Off-device TTS (M28)</h3>
+  <p class="muted" style="font-size:13px">
+    Configure via env vars on the host (e.g. exported in <code>~/reachy-boot/.env</code>):
+  </p>
+  <pre class="ascii" style="font-size:11px;line-height:1.4">REACHY_TTS_NETWORK_URL=https://api.openai.com/v1
+REACHY_TTS_NETWORK_KEY=sk-...
+REACHY_TTS_NETWORK_MODEL=tts-1                 # or tts-1-hd
+REACHY_TTS_NETWORK_VOICE=alloy                  # or echo, fable, onyx, nova, shimmer
+REACHY_TTS_NETWORK_INSTRUCTIONS=speak warmly   # optional stage-direction (gpt-4o-mini-tts honors it)</pre>
+  <p class="muted" style="font-size:12px">
+    Detected as available when URL + KEY are both set. When unavailable, the failover chain
+    skips it; that's also why a stale config never breaks announcements.
+  </p>
 </section>
 
 <section class="prompt-card" x-data="{ saved: false, savedAt: null, previewMsg: null }">

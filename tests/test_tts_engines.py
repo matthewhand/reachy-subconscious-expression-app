@@ -73,7 +73,7 @@ def test_current_selection_payload_shape():
     assert "voice" in s
     assert "available_engines" in s
     assert "voices_by_engine" in s
-    assert {e["id"] for e in s["available_engines"]} == {"piper", "supertonic", "espeak"}
+    assert {e["id"] for e in s["available_engines"]} == {"piper", "supertonic", "espeak", "network"}
 
 
 def test_espeak_synthesize_smoke(tmp_path, monkeypatch):
@@ -93,3 +93,125 @@ def test_unknown_engine_falls_back_to_default():
     # Should fall back via the default chain (piper → ... → espeak)
     assert name in tts.ENGINES
     assert eng.is_available()
+
+
+# ---- M28 network TTS engine -----------------------------------------------
+
+
+def test_network_engine_unavailable_without_env(monkeypatch):
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    monkeypatch.delenv("REACHY_TTS_NETWORK_URL", raising=False)
+    monkeypatch.delenv("REACHY_TTS_NETWORK_KEY", raising=False)
+    assert NetworkTTSEngine().is_available() is False
+
+
+def test_network_engine_unavailable_with_url_only(monkeypatch):
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.delenv("REACHY_TTS_NETWORK_KEY", raising=False)
+    assert NetworkTTSEngine().is_available() is False
+
+
+def test_network_engine_available_when_both_env_set(monkeypatch):
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "fake-key")
+    assert NetworkTTSEngine().is_available() is True
+
+
+def test_network_engine_returns_none_on_http_error(monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    import reachy_subconscious_expression_app.tts.engines as eng_mod
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "fake-key")
+    monkeypatch.setattr(eng_mod, "_out_dir", lambda: tmp_path)
+
+    class _FakeResp:
+        content = b""
+        def raise_for_status(self):
+            raise RuntimeError("simulated 500")
+
+    def fake_post(*a, **kw):
+        return _FakeResp()
+    import httpx
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    assert NetworkTTSEngine().synthesize_to_wav("hello") is None
+
+
+def test_network_engine_writes_wav_on_success(monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    import reachy_subconscious_expression_app.tts.engines as eng_mod
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "fake-key")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_MODEL", "tts-1-hd")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_VOICE", "echo")
+    monkeypatch.setattr(eng_mod, "_out_dir", lambda: tmp_path)
+
+    captured = {}
+    class _OK:
+        content = b"RIFFFAKEWAVDATA"
+        def raise_for_status(self): pass
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers
+        captured["json"] = json
+        return _OK()
+    import httpx
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    out = NetworkTTSEngine().synthesize_to_wav("hello world")
+    assert out is not None
+    assert out.exists()
+    assert out.read_bytes() == b"RIFFFAKEWAVDATA"
+    # Confirms we wire env + payload correctly
+    assert captured["json"]["model"] == "tts-1-hd"
+    assert captured["json"]["voice"] == "echo"
+    assert captured["json"]["input"] == "hello world"
+    assert captured["json"]["response_format"] == "wav"
+    assert captured["headers"]["Authorization"] == "Bearer fake-key"
+    assert captured["url"].endswith("/audio/speech")
+
+
+def test_network_engine_includes_instructions_when_set(monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    import reachy_subconscious_expression_app.tts.engines as eng_mod
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "fake-key")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_INSTRUCTIONS", "speak warmly, slightly amused")
+    monkeypatch.setattr(eng_mod, "_out_dir", lambda: tmp_path)
+
+    captured = {}
+    class _OK:
+        content = b"WAV"
+        def raise_for_status(self): pass
+    import httpx
+    monkeypatch.setattr(httpx, "post", lambda u, **kw: (captured.update(kw), _OK())[1])
+
+    NetworkTTSEngine().synthesize_to_wav("hello")
+    assert captured["json"]["instructions"] == "speak warmly, slightly amused"
+
+
+def test_get_engine_picks_network_when_selected_and_available(monkeypatch):
+    """Failover chain: if 'network' is the user's choice AND env is set,
+    we get network. If env is missing, we fall through to piper/espeak."""
+    from reachy_subconscious_expression_app.tts.engines import get_engine
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "fake")
+    eid, _eng = get_engine("network")
+    assert eid == "network"
+
+
+def test_get_engine_falls_through_when_network_unavailable(monkeypatch):
+    from reachy_subconscious_expression_app.tts.engines import get_engine
+    monkeypatch.delenv("REACHY_TTS_NETWORK_URL", raising=False)
+    monkeypatch.delenv("REACHY_TTS_NETWORK_KEY", raising=False)
+    # Asking for network when env is missing should land somewhere else
+    eid, _eng = get_engine("network")
+    assert eid != "network"
+    assert eid in {"piper", "supertonic", "espeak"}
+
+
+def test_network_engine_in_registry():
+    from reachy_subconscious_expression_app.tts.engines import ENGINES
+    assert "network" in ENGINES
