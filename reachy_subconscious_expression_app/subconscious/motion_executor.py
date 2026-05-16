@@ -1,20 +1,45 @@
 """Motion executor — turns MotionDesires into actual SDK play_move calls.
 
-For M6 v1 this is synchronous: drain the queue, for each desire resolve
-a concrete primitive name (via explicit `primitives` or the registry's
-pick_for_intent), build the SDK Move object, and play it. Preemption
-(the `interruptible` flag) is deferred to M9+.
+Pipeline per desire:
+  1. If desire has announce_text, kick off TTS synth in a thread pool now.
+  2. Resolve primitive, estimate motion duration.
+  3. **TTS headstart**: if motors are at rest AND expected synth latency
+     exceeds motion duration by a margin, sleep the difference before waking
+     motors. The synth keeps cooking; wake + motion start exactly when synth
+     is about to finish, so audio + motion end together.
+  4. Otherwise wake motors immediately (if needed) and start motion. Synth
+     runs in parallel with motion.
+  5. After motion: collect the synth wav (already done in most cases) and
+     play it via aplay.
+  6. Record actual synth latency in the per-voice EMA tracker so the next
+     desire's headstart calc gets more accurate.
 """
 
 from __future__ import annotations
 
+import concurrent.futures
 import logging
-from typing import Protocol
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable, Optional, Protocol
 
 from ..primitives import PrimitiveKind, PrimitiveRegistry
 from ..schema import MotionDesire, MotionPlan, desire_to_plan
+from ..tts_latency import tracker as _latency_tracker
 
 log = logging.getLogger("motion_exec")
+
+
+# Pool large enough for back-to-back desires + a small queue.
+_synth_pool = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="tts-synth",
+)
+
+# Margin below which we don't bother delaying wake. Motion + synth race is
+# inherently noisy; only delay when the gap is clearly material.
+HEADSTART_MIN_MARGIN_S = 0.3
+HEADSTART_MAX_DELAY_S = 3.0  # cap so we never stall too long if estimate is wrong
 
 
 class ReachyLike(Protocol):
@@ -65,15 +90,17 @@ def execute_desire(
     desire: MotionDesire,
     reachy: ReachyLike,
     registry: PrimitiveRegistry,
+    *,
+    wake_motors_fn: Optional[Callable[[], None]] = None,
+    motors_at_rest: bool = False,
 ) -> MotionPlan | None:
-    """Resolve + play. Returns the MotionPlan that was executed, or None if skipped.
+    """Resolve + play with TTS parallelism + optional pre-wake headstart.
 
-    A None return means the desire was logged + dropped (no primitive matched,
-    or intensity 0.0, or whatever the policy decides). The caller should not
-    re-enqueue.
+    Caller passes `wake_motors_fn` (idempotent) and `motors_at_rest`. The
+    executor decides WHEN to fire wake_motors_fn so the TTS synth can get
+    a headstart if needed.
     """
     if desire.intensity == 0.0 and desire.intent == "calm":
-        # Special-case: the sleep tool emits a calm/0.0 sentinel. M8 handles it.
         log.info("calm/0.0 sentinel — no motion executed for desire %s", desire.id)
         return None
 
@@ -87,25 +114,108 @@ def execute_desire(
     duration = prim.duration_s if prim else 2.0
     plan = desire_to_plan(desire, chosen_primitive=primitive_name, duration_s=duration)
 
-    log.info("executing desire %s -> %s/%s intensity=%.2f duration~%.1fs%s",
-             desire.id, kind, primitive_name, plan.intensity, plan.duration_s,
-             " (+TTS)" if desire.announce_text else "")
+    # ---- 1. Kick off TTS synth in background, BEFORE motion. ----
+    synth_future: Optional[concurrent.futures.Future] = None
+    expected_synth_s = 0.0
+    voice_key: Optional[str] = None
+    synth_started_at: float = 0.0
+    if desire.announce_text:
+        try:
+            from ..tts.engines import get_engine
+            engine_id, eng = get_engine(desire.announce_engine)
+            voice_key = f"{engine_id}:{desire.announce_voice or 'default'}"
+            expected_synth_s = _latency_tracker().estimate(voice_key)
+            synth_started_at = time.monotonic()
+            captured_text = desire.announce_text
+            captured_voice = desire.announce_voice
+
+            def _do_synth():
+                try:
+                    return eng.synthesize_to_wav(captured_text, voice=captured_voice)
+                except Exception:
+                    log.exception("synth thread failed")
+                    return None
+
+            synth_future = _synth_pool.submit(_do_synth)
+            log.info("synth started voice=%s expected~%.2fs", voice_key, expected_synth_s)
+        except Exception:
+            log.exception("could not start synth in background; will fall back to inline _speak")
+            synth_future = None
+
+    # ---- 2. Headstart logic: delay wake if synth >> motion. ----
+    headstart_s = 0.0
+    if (
+        motors_at_rest and wake_motors_fn is not None
+        and synth_future is not None
+        and expected_synth_s > duration + HEADSTART_MIN_MARGIN_S
+    ):
+        headstart_s = min(expected_synth_s - duration, HEADSTART_MAX_DELAY_S)
+        log.info(
+            "TTS headstart: expected synth %.2fs > motion %.2fs; "
+            "sleeping %.2fs before wake_motors",
+            expected_synth_s, duration, headstart_s,
+        )
+        time.sleep(headstart_s)
+
+    # ---- 3. Wake motors now (if at rest). ----
+    if motors_at_rest and wake_motors_fn is not None:
+        try:
+            wake_motors_fn()
+        except Exception:
+            log.exception("wake_motors_fn raised; continuing anyway")
+
+    log.info(
+        "executing desire %s -> %s/%s intensity=%.2f duration~%.1fs%s",
+        desire.id, kind, primitive_name, plan.intensity, plan.duration_s,
+        " (+TTS)" if desire.announce_text else "",
+    )
+
+    # ---- 4. Play motion. Synth keeps running in parallel. ----
+    motion_failed = False
     try:
         move = build_move(primitive_name, kind)
-        # M1.8: tell the watchdog *now* (right before play_move) so its
-        # silent-fail timer only counts no-movement during the actual call.
         _notify_watchdog_if_attached(reachy)
         reachy.play_move(move)
     except Exception as e:
+        motion_failed = True
         log.exception("play_move failed for %s/%s: %s", kind, primitive_name, e)
+        # Cancel any pending synth — no point speaking after a motion failure;
+        # presenting audio without the gesture would be confusing.
+        if synth_future is not None and not synth_future.done():
+            synth_future.cancel()
         return None
 
-    # Optional announcement (broker pattern — subconscious is the single
-    # motor-owner so TTS also lives here).
-    if desire.announce_text:
-        _speak(desire.announce_text,
-               engine=desire.announce_engine,
-               voice=desire.announce_voice)
+    # ---- 5. Finalize TTS: wait for wav (usually already done) + aplay. ----
+    if synth_future is not None:
+        try:
+            wav = synth_future.result(timeout=12)
+        except concurrent.futures.TimeoutError:
+            log.warning("synth wav not ready after 12s; skipping TTS")
+            wav = None
+        except Exception:
+            log.exception("synth future raised")
+            wav = None
+        synth_elapsed = time.monotonic() - synth_started_at
+        if voice_key:
+            _latency_tracker().record(voice_key, synth_elapsed)
+        log.info(
+            "synth done voice=%s actual=%.2fs (estimate was %.2fs, headstart=%.2fs)",
+            voice_key, synth_elapsed, expected_synth_s, headstart_s,
+        )
+        if wav is not None and Path(wav).exists():
+            try:
+                from ..tts.engines import AUDIO_DEVICE
+                subprocess.run(
+                    ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
+                    capture_output=True, timeout=60,
+                )
+            except Exception:
+                log.exception("aplay failed")
+        elif desire.announce_text:
+            log.warning("no wav produced for desire %s; falling back to inline speak", desire.id)
+            _speak(desire.announce_text,
+                   engine=desire.announce_engine,
+                   voice=desire.announce_voice)
 
     log.info("desire %s done", desire.id)
     return plan

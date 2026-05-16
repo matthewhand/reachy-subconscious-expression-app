@@ -78,22 +78,32 @@ class SubconsciousService:
                 motors_at_rest = False
 
                 try:
+                    # Wake callable: idempotent. The executor decides WHEN to
+                    # invoke it so synth can headstart while motors stay at rest.
+                    def _wake_motors() -> None:
+                        nonlocal motors_at_rest
+                        if not motors_at_rest:
+                            return
+                        log.info("waking motors for new desire(s)")
+                        try:
+                            reachy.enable_motors()
+                            reachy.wake_up()
+                            motors_at_rest = False
+                        except Exception:
+                            log.exception("wake_up on activity failed")
+
                     while not self._stop.is_set():
                         desires = self.queue.drain()
                         if desires:
-                            if motors_at_rest:
-                                log.info("waking motors for new desire(s)")
-                                try:
-                                    reachy.enable_motors()
-                                    reachy.wake_up()
-                                except Exception:
-                                    log.exception("wake_up on activity failed")
-                                motors_at_rest = False
                             for d in desires:
                                 if self._stop.is_set():
                                     break
                                 try:
-                                    execute_desire(d, reachy, self.registry)
+                                    execute_desire(
+                                        d, reachy, self.registry,
+                                        wake_motors_fn=_wake_motors,
+                                        motors_at_rest=motors_at_rest,
+                                    )
                                 except Exception:
                                     log.exception("execute_desire raised; continuing")
                             last_activity_ts = time.monotonic()
