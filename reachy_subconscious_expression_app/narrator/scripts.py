@@ -1,0 +1,127 @@
+"""Narrative scripts per milestone. Hand-curated, short, TTS-friendly.
+
+Each entry: list of sentences progressing in depth. Sentence 0 is the
+brief intro; later sentences add detail. Keep individual sentences under
+~25 words so piper synthesis stays snappy.
+"""
+
+from __future__ import annotations
+
+
+MILESTONE_SCRIPTS: dict[str, list[str]] = {
+    "M1": [
+        "Milestone one was the study phase.",
+        "I read the source of jarvis, hello world, and the home assistant app.",
+        "From them I borrowed the threading model and the embody schema, but wrote our own code to a higher quality bar.",
+        "It is where the entire design started.",
+    ],
+    "M1.5": [
+        "Milestone one point five was the motor smoke test.",
+        "A small script that energized the motors, played an emotion, played a dance, and went to sleep.",
+        "It proved the SDK could move the body end to end.",
+        "Without that proof, every later milestone would have been speculation.",
+    ],
+    "M1.7": [
+        "Milestone one point seven introduced motor safety.",
+        "Two motor owners had clashed earlier and we had to power the robot off.",
+        "It uses five layers: a file lock, a daemon probe, a heartbeat, a broker pattern, and systemd conflicts.",
+        "Any one of them alone is enough to prevent a repeat.",
+        "After May sixteenth this layer is load bearing.",
+    ],
+    "M1.8": [
+        "Milestone one point eight is the motor position watchdog.",
+        "A read only thread inside the subconscious polls joint positions every half second.",
+        "If a play move is commanded but the joints do not move, it logs a silent fail.",
+        "It is defense in depth for the day a motor or cable goes quiet.",
+    ],
+    "M2": [
+        "Milestone two was the web user interface.",
+        "A sidecar served by fast api on port eight zero eight two.",
+        "Seven tabs cover overview, wake words, backends, voice, tools, prompts, and signals.",
+        "We use htmx and alpine so there is no build step, and the whole thing stays under one thousand lines of javascript.",
+    ],
+    "M3": [
+        "Milestone three locked the motion desire schema.",
+        "It is a small pydantic model: intent, prosody, intensity, optional primitives.",
+        "Every tool that wants motion constructs one of these and drops it in a queue.",
+        "Extra fields are forbidden, so the contract stays tight.",
+    ],
+    "M4": [
+        "Milestone four built the primitive registry.",
+        "Twenty dances from the dance library, eighty one emotions from a hugging face dataset.",
+        "The conscious thread never sees those names; it just emits intents.",
+        "A rule table maps intent and prosody to a specific primitive.",
+    ],
+    "M5": [
+        "Milestone five wired the conscious side without forking the conversation app.",
+        "We made an external profile and six tools that fire and return immediately.",
+        "Each tool enqueues a motion desire instead of touching motors directly.",
+        "It is the broker pattern that keeps the subconscious the only motor owner.",
+    ],
+    "M6": [
+        "Milestone six is the subconscious service itself.",
+        "It owns the reachy mini handle, drains the desires queue, and plays the resolved primitive.",
+        "It runs inside the motor lock context so nothing else can fight it.",
+        "Every transition is logged, every motor command tagged.",
+    ],
+    "M6.5": [
+        "Milestone six point five is auto sleep on idle.",
+        "After fifteen seconds with an empty queue the motors disengage.",
+        "Saves power, saves wear, and stops the robot from staring at you blankly.",
+        "On the next desire it re energizes and processes the work.",
+        "You hear a small piper voice say going to rest when it fires.",
+    ],
+    "M7": [
+        "Milestone seven was wake word integration.",
+        "Nine bundled models, two libraries, pymicro and pyopen.",
+        "The listener thread feeds microphone audio through pymicro features into the detector.",
+        "Default wake word is okay nabu. Live mic test is deferred to boot integration.",
+    ],
+    "M8": [
+        "Milestone eight is the guardian orchestrator.",
+        "It is the sleep wake lifecycle manager that owns conscious and subconscious threads.",
+        "An inactivity watchdog can put the system to sleep after five minutes.",
+        "Web posts to slash sleep or slash wake reach the guardian through a file based bridge.",
+    ],
+    "M9": [
+        "Milestone nine added the gated expression language model.",
+        "It only runs while the robot is speaking or thinking, never while idle.",
+        "It reads recent chat history and emits motion plans as json.",
+        "By default it is a no op; the hugging face backend is one flag away.",
+    ],
+    "M10": [
+        "Milestone ten proved the model context protocol works as a side channel.",
+        "A tiny stdio server exposes get state and enqueue intent as tools.",
+        "External agents like claude desktop can drive the robot through it.",
+        "It is the foundation for the home assistant integration milestone.",
+    ],
+    "M22": [
+        "Milestone twenty two replaced espeak with piper.",
+        "Both piper and supertonic were already installed in the venv.",
+        "We wrote an engine abstraction that synthesizes to a wav file and plays through alsa.",
+        "It does not need the motor lock, so it is always safe to speak.",
+        "Espeak survives as the ultimate error fallback.",
+    ],
+    "M22.5": [
+        "Milestone twenty two point five gave every notification a paired aphorism.",
+        "The main message plays in one voice; a short philosophical line follows in a different voice.",
+        "There are ten aphorisms in the curated library so far.",
+        "A new philosophical companion every time a notification arrives.",
+    ],
+    "M22.6": [
+        "Milestone twenty two point six set the speaker volume to one hundred percent.",
+        "The alsa pcm channel was at sixty two percent before, which was just too quiet.",
+        "A future revision will let you control volume from the web user interface.",
+    ],
+}
+
+
+def script_for(milestone_id: str) -> list[str]:
+    """Return the narrative for a milestone, or a generic placeholder."""
+    if milestone_id in MILESTONE_SCRIPTS:
+        return MILESTONE_SCRIPTS[milestone_id]
+    return [
+        f"Milestone {milestone_id.replace('M', '').replace('.', ' point ')} is in progress.",
+        "I have not yet written a detailed narrative for it.",
+        "Check back later for more.",
+    ]
