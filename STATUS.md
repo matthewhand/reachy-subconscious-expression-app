@@ -29,7 +29,8 @@ Last updated: 2026-05-16 (autonomous run; post-incident; motor services stopped)
 | M19 | ⬜ | Person-detect-on-wake "Human" greeting | |
 | **M20** | ⬜ | **Notifications API + chat/sleep integration** | NEW — POST /notify; chat: inject into LLM; sleep: wake + announce. |
 | **M21** | ⬜ | **Notifications importance + ACK lifecycle** | NEW — urgency scoring; urgent loops CV+announce until ACK'd. |
-| **M22** | 🔥 | **Priority: better on-device TTS (piper)** | NEW PRIORITY — piper-tts neural; espeak only for error fallback. |
+| **M1.8** | ✅ | **Motor watchdog (read-only)** | NEW — joint-position poller @ 500ms inside subconscious; flags silent-fail. |
+| **M22** | ✅ | **Better on-device TTS (piper + supertonic)** | DONE — both engines installed + working; WebUI Voice tab with engine selection + live preview. |
 | **M23** | ⬜ | **CV gender + species detection + named greetings** | NEW — Matthew/Julie/Poopy prefix on announcements. |
 | **M24** | ⬜ | **QA fan-out** | NEW — parallel agents: tests + docs + functionality audit. Runs after all others. |
 | **M25** | ⬜ | **Idea-research fan-out + scored shortlist** | NEW — survey refs + external, score value/effort. Runs after M24. |
