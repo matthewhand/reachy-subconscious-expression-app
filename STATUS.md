@@ -67,7 +67,7 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priorit
 
 ## Tests
 
-**638 passing across 30 test files** (full suite via `pytest --ignore=tests/e2e -q`). The breakdown below is the original M14 baseline; many files have grown since (test_webui.py is now ~70, test_subconscious.py ~30, plus new test_personas/test_notifications/test_mcp_*/test_skills_registry/test_entity_search/test_narrator_broadcast files). M36 added 6 motor-state tests in test_subconscious.py + 4 in test_webui.py.
+**665 passing across 31 test files** (full suite via `pytest --ignore=tests/e2e -q`); +12 in M20.6's `test_notification_drainer.py`. The breakdown below is the original M14 baseline; many files have grown since (test_webui.py is now ~70, test_subconscious.py ~30, plus new test_personas/test_notifications/test_mcp_*/test_skills_registry/test_entity_search/test_narrator_broadcast files). M36 added 6 motor-state tests in test_subconscious.py + 4 in test_webui.py.
 
 Baseline (M14-era):
 | File | Tests |
