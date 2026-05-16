@@ -446,6 +446,83 @@ def fallback_classification(req: NotificationRequest) -> NotificationClassificat
     )
 
 
+# ---- M20.8 — quiet mode (batched non-critical notifications) -------------
+#
+# When quiet mode is active, the drainer SKIPS non-critical notifications
+# (low/medium/high urgency) without marking them delivered. They accumulate
+# in the queue. Critical urgency ALWAYS bypasses quiet mode — emergencies
+# (fire/leak/alarm) must reach the human immediately.
+#
+# When the quiet window EXPIRES, the next drainer tick collects the still-
+# pending notifications and (if 2+) builds ONE batched-summary MotionDesire
+# instead of the usual one-per-tick. All batched items are then marked
+# delivered+ack'd and a fresh quiet window is opened.
+#
+# State lives in a single epoch-int file at /tmp/reachy-quiet-until. If
+# missing, quiet mode is OFF. If present + > now, drainer is in quiet mode.
+# Tests substitute the path via the module-level QUIET_FILE.
+
+QUIET_FILE = Path("/tmp/reachy-quiet-until")
+DEFAULT_QUIET_WINDOW_S = 1800   # 30 minutes
+
+
+def _quiet_file() -> Path:
+    """Indirection so tests can monkeypatch QUIET_FILE between calls."""
+    return QUIET_FILE
+
+
+def quiet_mode_until() -> float | None:
+    """Return the epoch float quiet mode is set to expire at, or None
+    if no quiet file exists / it can't be parsed."""
+    p = _quiet_file()
+    if not p.exists():
+        return None
+    try:
+        return float(p.read_text().strip())
+    except Exception:
+        return None
+
+
+def quiet_mode_active(now: float | None = None) -> bool:
+    """True iff a quiet file exists AND its epoch is strictly > now."""
+    until = quiet_mode_until()
+    if until is None:
+        return False
+    n = now if now is not None else time.time()
+    return until > n
+
+
+def set_quiet_window(seconds: float = DEFAULT_QUIET_WINDOW_S) -> float:
+    """Write `now + seconds` into the quiet file, creating parents.
+    Returns the new `until` epoch."""
+    p = _quiet_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    until = time.time() + float(seconds)
+    p.write_text(str(until))
+    return until
+
+
+def clear_quiet_mode() -> bool:
+    """Delete the quiet file if present. Returns True if a file was
+    actually removed."""
+    p = _quiet_file()
+    if not p.exists():
+        return False
+    try:
+        p.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _is_critical(req: NotificationRequest,
+                 classified: NotificationClassification | None = None) -> bool:
+    """Quiet-mode bypass predicate. Only `critical` skips the gate; high
+    is loud but still batchable."""
+    urgency = (classified.urgency if classified else None) or req.urgency
+    return urgency == "critical"
+
+
 # ---- M20.6 — last-mile drainer: notifications → desires queue ------------
 #
 # The notification queue (JSONL or MQTT) accumulates. The desires queue is
@@ -648,6 +725,129 @@ def drain_notifications_to_desires(
         return out
 
     now = time.time()
+
+    # ---- M20.8 — quiet-mode gate -----------------------------------------
+    # If quiet is active: drain ONLY critical items (rate cap bypassed for
+    # safety). Non-critical items remain queued for the eventual batch
+    # summary. If no critical items, return zeros — do NOT mark anything
+    # delivered.
+    if quiet_mode_active(now):
+        critical_items = [q for q in pending
+                          if _is_critical(NotificationRequest.model_validate(q.request))]
+        if not critical_items:
+            log.info("drainer: quiet mode active, no critical items — "
+                     "skipping tick (%d non-critical queued)", len(pending))
+            return out
+        # Drain ONLY the critical items, bypassing max_per_tick.
+        for queued in critical_items:
+            try:
+                req = NotificationRequest.model_validate(queued.request)
+            except Exception:
+                log.exception("drainer: skipping malformed critical id=%s",
+                              getattr(queued, "id", "?"))
+                out["errors"] += 1
+                continue
+            classified = None
+            try:
+                pre = (req.data or {}).get("classified") if req.data else None
+                if pre and isinstance(pre, dict):
+                    classified = NotificationClassification.model_validate(pre)
+                else:
+                    classified = classify_notification(req)
+            except Exception:
+                log.exception("drainer: classify failed (quiet+critical)")
+                classified = None
+            if classified is None:
+                classified = fallback_classification(req)
+            try:
+                built = _build_desire_from_notification(req, classified)
+            except Exception:
+                log.exception("drainer: build critical desire failed")
+                out["errors"] += 1
+                continue
+            from .schema import MotionDesire as _MD
+            desires_to_push = [built] if isinstance(built, _MD) else list(built)
+            enqueue_failed = False
+            for d in desires_to_push:
+                try:
+                    des_q.enqueue(d)
+                except Exception:
+                    log.exception("drainer: enqueue critical failed")
+                    out["errors"] += 1
+                    enqueue_failed = True
+                    break
+            if enqueue_failed:
+                continue
+            try:
+                notif_q.mark_delivered(queued.id)
+                notif_q.mark_acknowledged(queued.id)
+            except Exception:
+                log.exception("drainer: mark critical delivered failed")
+                out["errors"] += 1
+            state[_hash_key(req)] = now
+            out["drained"] += 1
+            log.info("drainer: quiet-mode CRITICAL bypass drained id=%s",
+                     queued.id[:8] if isinstance(queued.id, str) else queued.id)
+        return out
+
+    # ---- M20.8 — quiet just expired: batch-summary path ------------------
+    # If a quiet file existed and is now past expiry, AND there are 2+
+    # non-critical pending items, build a single summary desire instead of
+    # the usual per-tick drain. Critical items are excluded from the batch
+    # — they're already loud and immediate by definition.
+    quiet_until = quiet_mode_until()
+    if quiet_until is not None and quiet_until <= now:
+        non_critical_pending = []
+        for q in pending:
+            try:
+                r = NotificationRequest.model_validate(q.request)
+            except Exception:
+                continue
+            if not _is_critical(r):
+                non_critical_pending.append((q, r))
+        if len(non_critical_pending) >= 2:
+            try:
+                summary_desire = _build_batch_summary_desire(non_critical_pending)
+            except Exception:
+                log.exception("drainer: building batch summary failed")
+                out["errors"] += 1
+                # Fall through to normal path so progress is still made.
+            else:
+                try:
+                    des_q.enqueue(summary_desire)
+                except Exception:
+                    log.exception("drainer: enqueue batch summary failed")
+                    out["errors"] += 1
+                    return out
+                for queued, _r in non_critical_pending:
+                    try:
+                        notif_q.mark_delivered(queued.id)
+                        notif_q.mark_acknowledged(queued.id)
+                    except Exception:
+                        log.exception(
+                            "drainer: mark batch item delivered failed id=%s",
+                            queued.id,
+                        )
+                        out["errors"] += 1
+                # Open a fresh quiet window so subsequent low/medium
+                # notifications keep batching for another 30 min.
+                try:
+                    set_quiet_window(DEFAULT_QUIET_WINDOW_S)
+                except Exception:
+                    log.exception("drainer: set_quiet_window after batch failed")
+                    out["errors"] += 1
+                out["drained"] = len(non_critical_pending)
+                log.info("drainer: batched %d notifications into one summary "
+                         "desire; fresh quiet window opened",
+                         len(non_critical_pending))
+                return out
+        # 0 or 1 non-critical → clear the expired file and fall through to
+        # normal drain. Don't leave a stale file lying around.
+        try:
+            clear_quiet_mode()
+        except Exception:
+            log.exception("drainer: clear_quiet_mode after expiry failed")
+
     processed = 0
 
     for queued in pending:
@@ -760,6 +960,65 @@ def drain_notifications_to_desires(
 
 
 DEFAULT_CONTENT_ENGINE = "piper"
+
+# Maximum number of notifications mentioned by name in a batch-summary
+# announcement; the rest are summarized as "… and N more.".
+BATCH_SUMMARY_MAX_ITEMS = 5
+
+
+def _build_batch_summary_desire(items: list):
+    """M20.8 — build ONE MotionDesire summarizing a list of non-critical
+    notifications. `items` is a list of `(QueuedNotification, NotificationRequest)`
+    tuples in arrival order.
+
+    Format:
+      announce_text = "You have N notifications: from L1: m1; from L2: m2; …."
+      capped at BATCH_SUMMARY_MAX_ITEMS named items, with a tail clause
+      "… and M more." when truncated.
+
+    intent=alert, prosody=warm, intensity=0.5. Primitive comes from the
+    'thoughtful1' registry entry when present (calm head-tilt, mood-neutral
+    attention-getter — matches the spec).
+    """
+    from .primitives import default_registry
+    from .schema import MotionDesire, MotionDesireContext
+
+    n = len(items)
+    head = items[:BATCH_SUMMARY_MAX_ITEMS]
+    short_summaries: list[str] = []
+    for _q, req in head:
+        label = _intro_label(req)
+        msg = (req.message or "").strip()
+        short_summaries.append(f"from {label}: {msg[:60]}")
+
+    body = "; ".join(short_summaries)
+    if n > BATCH_SUMMARY_MAX_ITEMS:
+        extra = n - BATCH_SUMMARY_MAX_ITEMS
+        announce_text = (
+            f"You have {n} notifications: {body}… and {extra} more."
+        )
+    else:
+        announce_text = f"You have {n} notifications: {body}."
+
+    reg = default_registry()
+    prim = "thoughtful1" if "thoughtful1" in reg.all() else None
+
+    return MotionDesire(
+        source="reaction",
+        intent="alert",
+        prosody="warm",
+        primitives=[prim] if prim else [],
+        intensity=0.5,
+        duration_hint_s=3.0,
+        interruptible=True,
+        announce_text=announce_text,
+        announce_engine=DEFAULT_CONTENT_ENGINE,
+        announce_voice=None,
+        context=MotionDesireContext(
+            last_user_utterance=None,
+            tool_call_id="notify:batch-summary",
+        ),
+    )
 
 
 def _build_desire_from_notification(req: NotificationRequest,

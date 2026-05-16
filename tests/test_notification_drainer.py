@@ -66,6 +66,17 @@ def _no_real_llm(monkeypatch):
                         lambda req, **kw: None)
 
 
+@pytest.fixture(autouse=True)
+def _quiet_file_isolation(tmp_path, monkeypatch):
+    """M20.8 — redirect the quiet-mode file to a per-test tmp path so the
+    real `/tmp/reachy-quiet-until` (which may exist on the host) does not
+    leak into the test process and force every drainer call into quiet
+    mode. Tests that exercise quiet mode write to this path explicitly."""
+    p = tmp_path / "reachy-quiet-until"
+    monkeypatch.setattr(notif_mod, "QUIET_FILE", p)
+    return p
+
+
 @pytest.fixture
 def pre_prompt_redirect(tmp_path, monkeypatch):
     """Redirect the pre-prompt file to a tmp path; return the path."""
@@ -765,3 +776,270 @@ def test_intro_desire_is_not_interruptible(
     desires = desires_q.drain()
     assert len(desires) == 2
     assert desires[0].interruptible is False
+
+
+# ---- M20.8 — quiet mode (batched non-critical) ----------------------------
+#
+# Eight tests pin the quiet-mode contract:
+#   1. quiet active → non-critical SKIPPED (zeros, nothing delivered)
+#   2. quiet active → critical drains, others stay
+#   3. quiet just expired + 1 pending → normal drain
+#   4. quiet just expired + 3 pending → one batched summary desire
+#   5. cap at 5 items, "… and N more." tail
+#   6. all batched items marked delivered + acked
+#   7. fresh quiet window opened after batch
+#   8. set/clear helpers roundtrip
+#
+# Time semantics: the helpers read from `notif_mod.QUIET_FILE`. The
+# autouse `_quiet_file_isolation` fixture redirects it to a tmp path.
+
+
+def _force_low_classification(monkeypatch, text: str = "Reminder."):
+    classified = NotificationClassification(
+        urgency="low", intent="inform",
+        spoken_announcement=text,
+        prosody="calm",
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    return classified
+
+
+def test_quiet_mode_skips_non_critical(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+):
+    """Quiet active (epoch 1 hour ahead) + 3 low-urgency queued → drainer
+    returns zeros, no desires enqueued, notifications still pending."""
+    _force_low_classification(monkeypatch)
+    # Write quiet file with epoch 1 hour from now
+    _quiet_file_isolation.write_text(str(time.time() + 3600))
+
+    notif_q.enqueue(NotificationRequest(
+        message="Milk", urgency="low", source="ha:shopping"))
+    notif_q.enqueue(NotificationRequest(
+        message="Eggs", urgency="low", source="ha:shopping"))
+    notif_q.enqueue(NotificationRequest(
+        message="Pickup time", urgency="medium", source="ha:calendar"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out == {
+        "drained": 0,
+        "skipped_coalesced": 0,
+        "skipped_backpressure": 0,
+        "errors": 0,
+    }
+    assert desires_q.depth() == 0
+    # All 3 still pending — not marked delivered
+    assert len(notif_q.peek_due_for_announce()) == 3
+
+
+def test_quiet_mode_lets_critical_through(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+):
+    """Quiet active + 1 critical + 2 low queued → critical drains
+    (bypassing rate cap is fine), the 2 low items stay pending."""
+    # Default fallback classification preserves the request's urgency,
+    # so we don't need to stub classify_notification here.
+    _quiet_file_isolation.write_text(str(time.time() + 3600))
+
+    notif_q.enqueue(NotificationRequest(
+        message="Low chatter", urgency="low", source="ha:misc"))
+    notif_q.enqueue(NotificationRequest(
+        message="FIRE ALARM", urgency="critical", source="ha:smoke"))
+    notif_q.enqueue(NotificationRequest(
+        message="More chatter", urgency="medium", source="ha:misc"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    assert out["errors"] == 0
+    # One critical notification → 1 or 2 desires (intro + content for
+    # remote sources). The critical message must appear in at least one.
+    desires = desires_q.drain()
+    assert len(desires) in (1, 2)
+    texts = " ".join((d.announce_text or "") for d in desires)
+    assert "FIRE ALARM" in texts
+    # The 2 non-critical are still pending
+    remaining = notif_q.peek_due_for_announce()
+    assert len(remaining) == 2
+    assert {(NotificationRequest.model_validate(q.request).urgency)
+            for q in remaining} <= {"low", "medium"}
+
+
+def test_quiet_mode_expired_no_batch_when_lt_2_pending(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+):
+    """Quiet file present but already expired + 1 pending → normal
+    single-desire drain path runs (no batch summary)."""
+    _force_low_classification(monkeypatch, text="Single reminder.")
+    # Expired 5 seconds ago
+    _quiet_file_isolation.write_text(str(time.time() - 5))
+
+    # Internal source so we get exactly one desire on the silent path
+    # (no espeak intro); makes the assertion below unambiguous.
+    notif_q.enqueue(NotificationRequest(
+        message="Lone notification", urgency="low", source="narrator"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    assert desires_q.depth() == 1
+    # Normal silent-path desire; not the batch summary
+    d = desires_q.drain()[0]
+    assert d.context is not None
+    assert d.context.tool_call_id != "notify:batch-summary"
+    # Expired file should have been cleared as a side effect
+    assert not _quiet_file_isolation.exists()
+
+
+def test_quiet_mode_expired_batches_2_plus_pending(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+):
+    """Quiet file expired + 3 pending non-critical → ONE summary desire
+    that mentions all 3 in announce_text."""
+    # Don't stub classify so urgency comes from the request itself
+    _quiet_file_isolation.write_text(str(time.time() - 5))
+
+    notif_q.enqueue(NotificationRequest(
+        message="Milk on the way home", urgency="low",
+        source="ha:shopping"))
+    notif_q.enqueue(NotificationRequest(
+        message="Door unlocked", urgency="medium",
+        source="ha:binary_sensor.front_door"))
+    notif_q.enqueue(NotificationRequest(
+        message="Package out for delivery", urgency="low",
+        source="ha:delivery"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 3
+    assert desires_q.depth() == 1
+    d = desires_q.drain()[0]
+    assert d.context is not None
+    assert d.context.tool_call_id == "notify:batch-summary"
+    assert d.announce_text is not None
+    txt = d.announce_text
+    assert "You have 3 notifications" in txt
+    assert "Milk on the way home" in txt
+    assert "Door unlocked" in txt
+    assert "Package out for delivery" in txt
+    # Spec: intent=alert, prosody=warm, intensity=0.5
+    assert d.intent == "alert"
+    assert d.prosody == "warm"
+    assert d.intensity == 0.5
+
+
+def test_summary_desire_caps_at_5(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+):
+    """7 pending → summary mentions 5 + a 'and 2 more.' tail clause."""
+    _quiet_file_isolation.write_text(str(time.time() - 1))
+
+    for i in range(7):
+        notif_q.enqueue(NotificationRequest(
+            message=f"Item {i}", urgency="low",
+            source=f"ha:src{i}"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 7
+    d = desires_q.drain()[0]
+    txt = d.announce_text
+    assert txt is not None
+    assert "You have 7 notifications" in txt
+    # First 5 mentioned by message body
+    for i in range(5):
+        assert f"Item {i}" in txt
+    # 6th and 7th NOT mentioned by name
+    assert "Item 5" not in txt
+    assert "Item 6" not in txt
+    # Tail clause present
+    assert "and 2 more" in txt
+
+
+def test_batch_summary_marks_all_delivered(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+):
+    """After the batch desire is enqueued, all 7 source notifications are
+    marked delivered AND acknowledged (so they don't loop on the urgent-
+    re-announce path)."""
+    _quiet_file_isolation.write_text(str(time.time() - 1))
+
+    for i in range(7):
+        notif_q.enqueue(NotificationRequest(
+            message=f"Item {i}", urgency="low", source=f"ha:src{i}"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 7
+    # peek_due_for_announce includes urgent-unacked too; with all low
+    # urgency + acked, it must be empty.
+    assert notif_q.peek_due_for_announce() == []
+    # peek_undelivered (pending only) must also be empty
+    assert notif_q.peek_undelivered() == []
+
+
+def test_batch_expiry_resets_quiet_window(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+):
+    """After batching, a fresh DEFAULT_QUIET_WINDOW_S window is set."""
+    _quiet_file_isolation.write_text(str(time.time() - 1))
+    notif_q.enqueue(NotificationRequest(
+        message="A", urgency="low", source="ha:a"))
+    notif_q.enqueue(NotificationRequest(
+        message="B", urgency="low", source="ha:b"))
+
+    before_until = float(_quiet_file_isolation.read_text())
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 2
+
+    assert _quiet_file_isolation.exists()
+    new_until = float(_quiet_file_isolation.read_text())
+    # Must be strictly later than the old expired epoch AND
+    # approximately now + DEFAULT_QUIET_WINDOW_S
+    assert new_until > before_until
+    expected = time.time() + notif_mod.DEFAULT_QUIET_WINDOW_S
+    assert abs(new_until - expected) < 10.0
+
+
+def test_set_quiet_window_then_clear(_quiet_file_isolation):
+    """Helpers roundtrip: set → active → until matches; clear → inactive."""
+    from reachy_subconscious_expression_app.notifications import (
+        clear_quiet_mode,
+        quiet_mode_active,
+        quiet_mode_until,
+        set_quiet_window,
+    )
+
+    assert quiet_mode_active() is False
+    assert quiet_mode_until() is None
+    assert clear_quiet_mode() is False   # nothing to clear
+
+    until = set_quiet_window(1800)
+    assert _quiet_file_isolation.exists()
+    assert quiet_mode_active() is True
+    assert quiet_mode_until() == pytest.approx(until, abs=0.1)
+    # ~30 min from now
+    assert until - time.time() == pytest.approx(1800, abs=10)
+
+    assert clear_quiet_mode() is True
+    assert not _quiet_file_isolation.exists()
+    assert quiet_mode_active() is False
+    assert quiet_mode_until() is None
+    assert clear_quiet_mode() is False   # idempotent

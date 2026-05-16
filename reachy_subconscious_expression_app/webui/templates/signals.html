@@ -6,6 +6,65 @@
   <p class="muted">Live updates from <code>/ws/state</code>. M2 ships placeholder data; M5+ wires the real desires queue + state-machine transitions.</p>
 </section>
 
+<section x-data="{
+    quiet: { active: false, until: null, until_iso: null, seconds_remaining: null },
+    ticker: null,
+    async fetchQuiet() {
+      try {
+        const r = await fetch('/notify/quiet');
+        this.quiet = await r.json();
+      } catch (e) { console.warn('quiet fetch failed', e); }
+    },
+    async enableQuiet() {
+      const r = await fetch('/notify/quiet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seconds: 1800 }),
+      });
+      this.quiet = await r.json();
+    },
+    async cancelQuiet() {
+      const r = await fetch('/notify/quiet', { method: 'DELETE' });
+      this.quiet = await r.json();
+    },
+    fmtRemaining() {
+      const s = this.quiet.seconds_remaining;
+      if (s == null || s < 0) return '—';
+      const m = Math.floor(s / 60), sec = s % 60;
+      return `${m}m ${sec.toString().padStart(2, '0')}s`;
+    },
+    fmtUntilLocal() {
+      if (!this.quiet.until) return '';
+      const d = new Date(this.quiet.until * 1000);
+      return d.toLocaleTimeString();
+    },
+  }" x-init="
+    fetchQuiet();
+    ticker = setInterval(() => {
+      if (quiet.active && quiet.seconds_remaining !== null && quiet.seconds_remaining > 0) {
+        quiet.seconds_remaining = Math.max(0, quiet.seconds_remaining - 1);
+        if (quiet.seconds_remaining === 0) { fetchQuiet(); }
+      }
+    }, 1000);
+  ">
+  <h3>Quiet mode (M20.8)</h3>
+  <p class="muted">When active, the robot skips non-critical notifications and batches them into one summary announcement after the window expires. Critical urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode.</p>
+  <template x-if="!quiet.active">
+    <button type="button" @click="enableQuiet()">Enable quiet (30 min)</button>
+  </template>
+  <template x-if="quiet.active">
+    <div>
+      <button type="button" @click="cancelQuiet()">
+        Cancel quiet (<span x-text="fmtRemaining()"></span> remaining)
+      </button>
+      <p class="muted" style="font-size:11px;margin-top:6px">
+        Until <span x-text="fmtUntilLocal()"></span> local
+        (<span x-text="quiet.until_iso"></span>).
+      </p>
+    </div>
+  </template>
+</section>
+
 <div class="signals-grid">
   <section>
     <h3>State + transitions</h3>

@@ -35,6 +35,7 @@ Last updated: 2026-05-17 (live; subconscious-body active; narrator running).
 | **M21.5** | ⬜ | **Non-urgent notify: silent signaling + chat-delivered** | Robot signals via emotions without TTS, CV-watches, excited-burst on detect, chat pre-prompt on engage. |
 | **M20.6** | ✅ | **Last-mile notification → desire drainer** | Bridges `NotificationQueue` → `DesiresQueue` inside the subconscious tick. Singleton via M1.7 motor_lock (no new threads); 1 desire/tick rate cap; 60s (source,msg) coalesce; depth≥5 backpressure. 12 contract tests. Activate physically with `bin/reachy-restart.sh`. |
 | **M20.7** | ✅ | **Custom voice + two-step "robotic intro" notifications** | `NotificationRequest.voice` (validated piper id), `intro` (3-state, auto on for remote sources `ha:`/`agent:`/`mcp:`/`rss:`/`weather:`/`system:`/`remote:`), `intro_text` override. Remote notifications produce TWO desires: espeak intro + piper content. 10 new contract tests (drainer suite 12→22; full suite 665→675). |
+| **M20.8** | ✅ | **Quiet mode + batched non-critical notifications** | File-backed at `/tmp/reachy-quiet-until` (epoch int). Drainer skips low/medium/high while active; `critical` always bypasses (safety). On expiry with 2+ pending, fires ONE batched-summary desire ("You have N notifications: from L1: m1; …", capped at 5 + "and M more.", intent=alert/prosody=warm/intensity=0.5), marks all delivered+acked, opens fresh 30 min window. `GET/POST/DELETE /notify/quiet` routes + Signals-tab toggle with live Alpine countdown. 8 new contract tests (drainer 22→30; full 675→683). Activate physically with `bin/reachy-restart.sh`. |
 | **M22** | ✅ | **Better on-device TTS (piper + supertonic)** | WebUI Voice tab with engine selection + live preview. |
 | **M22.5** | ✅ | **Notification + paired aphorism transition** | Every /notify chains an aphorism in a *different* voice. |
 | **M22.6** | ✅ | **Volume max-on-start** | ALSA PCM set to 100% (was 62%). |
@@ -69,7 +70,7 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priorit
 
 ## Tests
 
-**665 passing across 32 test files** (full suite via `pytest --ignore=tests/e2e -q`). The breakdown below is the original M14 baseline; many files have grown since. M41 added a 15-test `test_3d_rendering.py` covering static-asset presence, HTTP delivery for the URDF + three.js bundle + meshes, the `joint_positions` field in `/ws/state`, and the canvas + script tags in the Signals page HTML.
+**683 passing across 32 test files** (full suite via `pytest --ignore=tests/e2e -q`). The breakdown below is the original M14 baseline; many files have grown since. M41 added a 15-test `test_3d_rendering.py` covering static-asset presence, HTTP delivery for the URDF + three.js bundle + meshes, the `joint_positions` field in `/ws/state`, and the canvas + script tags in the Signals page HTML. M20.8 added 8 tests to `test_notification_drainer.py` (22→30) covering the quiet-mode skip / critical-bypass / expiry-batch / 5-item cap / mark-delivered / fresh-window / helpers-roundtrip contracts.
 
 Baseline (M14-era):
 | File | Tests |

@@ -209,6 +209,14 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The rate cap still counts at the notification layer, not the desire layer. One notification with intro on still equals one rate cap unit.",
         "Ten new contract tests bring the drainer suite from twelve to twenty two and the full app suite from six hundred sixty five to six hundred seventy five.",
     ],
+    "M20.8": [
+        "Milestone twenty point eight teaches the robot to batch non urgent notifications instead of interrupting every few seconds.",
+        "When quiet mode is on, low, medium, and high urgency notifications are skipped at the drainer. They stay in the queue. Critical urgency, like a smoke alarm or a water leak, always bypasses quiet mode. That is a safety property.",
+        "When the quiet window expires, the drainer collects everything that piled up. If two or more notifications are waiting, it builds a single summary announcement. You have N notifications: from this source, that message; from that source, the other message. Up to five named items, then a tail clause for the rest.",
+        "After the summary plays, all batched items are marked delivered and acknowledged, and a fresh thirty minute window opens. The rhythm becomes a skim every half hour instead of a constant trickle.",
+        "State lives in a single file at slash tmp slash reachy quiet until, holding the expiry epoch. Three new HTTP routes let you toggle it. The Signals tab gains a one click button with a live countdown.",
+        "Eight new contract tests bring the drainer suite from twenty two to thirty and the full app suite from six hundred seventy five to six hundred eighty three.",
+    ],
 }
 
 

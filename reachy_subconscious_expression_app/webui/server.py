@@ -593,6 +593,89 @@ async def notify_ack(id: str = Form(...)) -> JSONResponse:
     return JSONResponse({"ok": True, "acknowledged": changed})
 
 
+# ---- M20.8 — quiet-mode routes ------------------------------------------
+
+def _quiet_status_payload() -> dict:
+    """Build the GET /notify/quiet response body. Shared between the GET
+    endpoint and the POST/DELETE return values so the UI sees a consistent
+    shape."""
+    from datetime import datetime, timezone
+    from reachy_subconscious_expression_app.notifications import (
+        quiet_mode_active,
+        quiet_mode_until,
+    )
+    until = quiet_mode_until()
+    active = quiet_mode_active()
+    if until is None:
+        return {
+            "active": False, "until": None,
+            "until_iso": None, "seconds_remaining": None,
+        }
+    iso = datetime.fromtimestamp(until, tz=timezone.utc).isoformat()
+    remaining = max(0, int(round(until - time.time())))
+    return {
+        "active": bool(active),
+        "until": until,
+        "until_iso": iso,
+        "seconds_remaining": remaining,
+    }
+
+
+@app.post("/notify/quiet")
+async def notify_quiet_enable(request: Request) -> JSONResponse:
+    """M20.8 — enable/extend quiet mode. Body `{seconds?: int}`. Defaults
+    to DEFAULT_QUIET_WINDOW_S (1800 = 30 min). Quiet mode causes the
+    drainer to skip non-critical notifications + batch them into one
+    summary announcement when the window expires.
+
+    Critical urgency ALWAYS bypasses quiet mode."""
+    from reachy_subconscious_expression_app.notifications import (
+        DEFAULT_QUIET_WINDOW_S, set_quiet_window,
+    )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    seconds = body.get("seconds") if isinstance(body, dict) else None
+    if seconds is None:
+        seconds = DEFAULT_QUIET_WINDOW_S
+    try:
+        seconds = int(seconds)
+    except Exception:
+        return JSONResponse(
+            {"ok": False, "error": "seconds must be an integer"},
+            status_code=400,
+        )
+    if seconds <= 0:
+        return JSONResponse(
+            {"ok": False, "error": "seconds must be positive"},
+            status_code=400,
+        )
+    set_quiet_window(seconds)
+    payload = _quiet_status_payload()
+    payload["ok"] = True
+    return JSONResponse(payload)
+
+
+@app.delete("/notify/quiet")
+async def notify_quiet_disable() -> JSONResponse:
+    """M20.8 — clear quiet mode immediately. Any non-critical notifications
+    that accumulated during the window will be delivered (or batched on the
+    next tick, depending on count) per the drainer's normal logic."""
+    from reachy_subconscious_expression_app.notifications import clear_quiet_mode
+    cleared = clear_quiet_mode()
+    payload = _quiet_status_payload()
+    payload["ok"] = True
+    payload["cleared"] = cleared
+    return JSONResponse(payload)
+
+
+@app.get("/notify/quiet")
+async def notify_quiet_status() -> JSONResponse:
+    """M20.8 — current quiet-mode state for the WebUI countdown panel."""
+    return JSONResponse(_quiet_status_payload())
+
+
 @app.get("/credentials", response_class=HTMLResponse)
 async def credentials_tab(request: Request) -> HTMLResponse:
     """M16 — manage known env-var credentials. Never sends sensitive values to the client."""
