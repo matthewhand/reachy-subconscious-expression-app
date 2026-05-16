@@ -43,6 +43,7 @@ NAV = [
     ("voice", "Voice"),
     ("personas", "Personas"),
     ("tools", "Tools"),
+    ("skills", "Skills"),
     ("prompts", "Prompts"),
     ("mcp_bridges", "MCP Bridges"),
     ("signals", "Signals"),
@@ -499,6 +500,35 @@ async def mcp_bridges_test(server_id: str = Form(...)) -> JSONResponse:
 @app.get("/signals", response_class=HTMLResponse)
 async def signals(request: Request) -> HTMLResponse:
     return _render(request, "signals", snap=src.signals_snapshot())
+
+
+@app.get("/skills", response_class=HTMLResponse)
+async def skills_tab(request: Request) -> HTMLResponse:
+    """M14 — list discovered skills + any load errors."""
+    from reachy_subconscious_expression_app.skills_registry import SkillRegistry
+    reg = SkillRegistry()
+    return _render(
+        request, "skills",
+        skills=reg.all(),
+        errors=reg.errors(),
+    )
+
+
+@app.post("/skills/invoke")
+async def skills_invoke(name: str = Form(...), args_json: str = Form("{}")) -> JSONResponse:
+    """M14 — invoke a skill directly from the WebUI. Synchronous; the skill
+    runs in-process. M15 will sandbox this."""
+    import json as _json
+    from reachy_subconscious_expression_app.skills_registry import SkillRegistry
+    try:
+        kwargs = _json.loads(args_json) if args_json.strip() else {}
+        if not isinstance(kwargs, dict):
+            raise ValueError("args_json must decode to a JSON object")
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"args_json invalid: {e}"}, status_code=400)
+    reg = SkillRegistry()
+    result = reg.call(name, **kwargs)
+    return JSONResponse(result)
 
 
 @app.get("/health")

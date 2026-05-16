@@ -22,7 +22,7 @@ def test_root_redirects_to_overview(client):
 
 @pytest.mark.parametrize("path", [
     "/overview", "/wake_words", "/backends", "/tools",
-    "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges",
+    "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges", "/skills",
 ])
 def test_all_six_tabs_render_html(client, path):
     r = client.get(path)
@@ -335,3 +335,36 @@ def test_mcp_bridges_tab_shows_base_section(client, isolated_mcp_state):
     r = client.get("/mcp_bridges")
     assert "Base launch config" in r.text
     assert "live aggregate" in r.text
+
+
+# ---- M14 skills routes ----------------------------------------------------
+
+
+def test_skills_tab_lists_bundled_current_time(client):
+    r = client.get("/skills")
+    assert r.status_code == 200
+    assert "current_time" in r.text
+    assert "skill(s) loaded" in r.text
+
+
+def test_skills_invoke_bundled_current_time(client):
+    r = client.post("/skills/invoke",
+                    data={"name": "current_time", "args_json": "{}"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert "iso" in body
+
+
+def test_skills_invoke_bad_json(client):
+    r = client.post("/skills/invoke",
+                    data={"name": "current_time", "args_json": "{not json"})
+    assert r.status_code == 400
+
+
+def test_skills_invoke_unknown_skill(client):
+    r = client.post("/skills/invoke",
+                    data={"name": "no_such_skill", "args_json": "{}"})
+    body = r.json()
+    assert body["ok"] is False
+    assert "unknown" in body["error"]
