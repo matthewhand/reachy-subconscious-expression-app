@@ -104,6 +104,15 @@ class SubconsciousService:
                                     "auto-sleep: idle %.0fs >= %.0fs — disengaging motors",
                                     idle, T_IDLE_MOTOR_SLEEP_S,
                                 )
+                                # Brief functional announce so an operator can
+                                # tell if the idle timer is false-firing.
+                                # Set NAP_ANNOUNCE=0 to silence.
+                                if os.environ.get("NAP_ANNOUNCE", "1") == "1":
+                                    try:
+                                        from ..tts import speak
+                                        speak("Going to rest.", engine="piper")
+                                    except Exception:
+                                        log.exception("nap-announce failed (non-fatal)")
                                 try:
                                     reachy.goto_sleep()
                                 except Exception:
