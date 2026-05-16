@@ -115,6 +115,37 @@ async def health() -> dict:
     return {"ok": True, "ts": time.time()}
 
 
+# ---------- guardian sleep/wake (M8) -------------------------------------
+
+@app.post("/sleep")
+async def request_sleep(reason: str = Form("webui")) -> JSONResponse:
+    """Signal guardian (if running in same process) OR write a marker file."""
+    # If we're embedded into the same process as guardian, we'd call directly;
+    # for M8 the WebUI is a sidecar so we drop a request file the guardian polls.
+    try:
+        path = Path("/tmp/reachy-guardian-request.txt")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"sleep\n{reason}\n{time.time()}\n")
+        log.info("sleep request written (reason=%s)", reason)
+        return JSONResponse({"ok": True, "action": "sleep", "reason": reason})
+    except Exception as e:
+        log.exception("sleep request failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.post("/wake")
+async def request_wake(reason: str = Form("webui")) -> JSONResponse:
+    try:
+        path = Path("/tmp/reachy-guardian-request.txt")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"wake\n{reason}\n{time.time()}\n")
+        log.info("wake request written (reason=%s)", reason)
+        return JSONResponse({"ok": True, "action": "wake", "reason": reason})
+    except Exception as e:
+        log.exception("wake request failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
 # ---------- websocket: live state feed ------------------------------------
 
 @app.websocket("/ws/state")

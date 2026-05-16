@@ -1,0 +1,257 @@
+"""Guardian orchestrator — sleep/wake state machine + thread lifecycle."""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from ..queue import DesiresQueue
+from ..schema import MotionDesire
+from ..subconscious.service import SubconsciousService
+from ..subconscious.state_machine import State, StateMachine
+from ..wakewords.listener import WakeWordListener
+from ..wakewords.registry import DEFAULT_WAKE
+
+log = logging.getLogger("guardian")
+
+
+# Path the conscious thread (conv app, M11) writes to on every user/assistant
+# event. Guardian reads its mtime for the inactivity watchdog. For M8 we tolerate
+# the file not existing (treat as if no activity yet).
+ACTIVITY_FILE = Path(os.environ.get(
+    "REACHY_ACTIVITY_FILE", "/tmp/reachy-activity.ts"
+))
+
+DEFAULT_T_IDLE_SLEEP_S = float(os.environ.get("IDLE_SLEEP_SECONDS", "300"))  # 5 min
+DEFAULT_T_SHUTDOWN_S = 10.0  # graceful subconscious shutdown timeout
+
+
+class ConsciousHook:
+    """Pluggable interface to the conscious thread (the conv app).
+
+    Default impl is a no-op so guardian works during dev. M11 will subclass to
+    wire `systemctl start/stop reachy-mini-conversation` here.
+    """
+
+    def start(self) -> None:
+        log.info("conscious-hook start (no-op default)")
+
+    def stop(self) -> None:
+        log.info("conscious-hook stop (no-op default)")
+
+
+class SystemdConsciousHook(ConsciousHook):
+    """M11 will use this to actually start/stop the conv service."""
+
+    def __init__(self, service_name: str = "reachy-mini-conversation.service") -> None:
+        self.service = service_name
+
+    def start(self) -> None:
+        try:
+            subprocess.run(["sudo", "-n", "systemctl", "start", self.service],
+                           check=False, capture_output=True, timeout=10)
+            log.info("conscious systemd start: %s", self.service)
+        except Exception:
+            log.exception("conscious systemd start failed")
+
+    def stop(self) -> None:
+        try:
+            subprocess.run(["sudo", "-n", "systemctl", "stop", self.service],
+                           check=False, capture_output=True, timeout=10)
+            log.info("conscious systemd stop: %s", self.service)
+        except Exception:
+            log.exception("conscious systemd stop failed")
+
+
+class Guardian:
+    """Lifecycle orchestrator. Lives as long as the app runs."""
+
+    def __init__(
+        self,
+        state: StateMachine | None = None,
+        queue: DesiresQueue | None = None,
+        conscious: ConsciousHook | None = None,
+        wake_model: str = DEFAULT_WAKE,
+        t_idle_sleep_s: float = DEFAULT_T_IDLE_SLEEP_S,
+    ) -> None:
+        self.state = state or StateMachine(initial=State.IDLE)
+        self.queue = queue or DesiresQueue()
+        self.conscious = conscious or ConsciousHook()
+        self.wake_model = wake_model
+        self.t_idle_sleep_s = t_idle_sleep_s
+
+        self._stop = threading.Event()
+        self._subconscious: SubconsciousService | None = None
+        self._subconscious_thread: threading.Thread | None = None
+        self._listener: WakeWordListener | None = None
+        self._watchdog_thread: threading.Thread | None = None
+
+    # ---- public API ------------------------------------------------------
+
+    def run(self) -> int:
+        """Blocking; runs until stopped."""
+        log.info("guardian starting (initial state=%s)", self.state.current.value)
+
+        # Wake-word listener is always alive — even while SLEEPING. That's the
+        # mic-driven path back to IDLE.
+        self._listener = WakeWordListener(
+            self.wake_model, on_detected=self._on_wake_event,
+        )
+        self._listener.start()
+
+        # Inactivity watchdog runs while NOT SLEEPING.
+        self._watchdog_thread = threading.Thread(
+            target=self._watchdog_loop, name="guardian-watchdog", daemon=True,
+        )
+        self._watchdog_thread.start()
+
+        # WebUI POST /sleep + /wake drop a request file we poll. Cheap IPC for
+        # the sidecar UI -> in-process guardian path.
+        self._request_thread = threading.Thread(
+            target=self._request_poll_loop, name="guardian-requests", daemon=True,
+        )
+        self._request_thread.start()
+
+        # Initial transition based on starting state.
+        if self.state.current != State.SLEEPING:
+            self._spawn_subconscious()
+            self.conscious.start()
+
+        # Main loop just waits; the work happens in event handlers.
+        while not self._stop.is_set():
+            self._stop.wait(1.0)
+
+        log.info("guardian stopping")
+        self._stop_subconscious()
+        if self._listener is not None:
+            self._listener.stop()
+        return 0
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def sleep(self, reason: str = "manual") -> bool:
+        """Transition to SLEEPING."""
+        if self.state.current == State.SLEEPING:
+            log.info("sleep: already SLEEPING")
+            return True
+        log.info("sleep: entering SLEEPING (reason=%s)", reason)
+        # 1. tell conscious to close (no-op in default hook)
+        self.conscious.stop()
+        # 2. graceful stop subconscious
+        self._stop_subconscious()
+        # 3. mark state
+        return self.state.transition(State.SLEEPING, reason=f"sleep:{reason}")
+
+    def wake(self, reason: str = "manual") -> bool:
+        """Transition out of SLEEPING into LISTENING (with subconscious back up)."""
+        if self.state.current != State.SLEEPING:
+            log.info("wake: not SLEEPING (current=%s); ignoring", self.state.current.value)
+            return False
+        log.info("wake: leaving SLEEPING (reason=%s)", reason)
+        # 1. transition state first
+        if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
+            return False
+        # 2. respawn subconscious; motors will be re-energized on connect
+        self._spawn_subconscious()
+        # 3. enqueue a wake intent so the user knows we heard them
+        self.queue.enqueue(MotionDesire(
+            source="reaction", intent="greet", prosody="warm",
+            intensity=0.4, duration_hint_s=1.0,
+        ))
+        # 4. tell conscious to (re)start
+        self.conscious.start()
+        # 5. move to LISTENING
+        self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
+        return True
+
+    # ---- internals -------------------------------------------------------
+
+    def _spawn_subconscious(self) -> None:
+        if self._subconscious_thread is not None and self._subconscious_thread.is_alive():
+            log.warning("_spawn_subconscious: already running")
+            return
+        self._subconscious = SubconsciousService(queue=self.queue, state_machine=self.state)
+        self._subconscious_thread = threading.Thread(
+            target=self._subconscious.run, name="subconscious", daemon=True,
+        )
+        self._subconscious_thread.start()
+        log.info("subconscious thread spawned")
+
+    def _stop_subconscious(self) -> None:
+        if self._subconscious is None:
+            return
+        log.info("stopping subconscious...")
+        self._subconscious.stop()
+        if self._subconscious_thread:
+            self._subconscious_thread.join(timeout=DEFAULT_T_SHUTDOWN_S)
+            if self._subconscious_thread.is_alive():
+                log.warning("subconscious thread did not exit within %ds", DEFAULT_T_SHUTDOWN_S)
+        self._subconscious = None
+        self._subconscious_thread = None
+        log.info("subconscious stopped")
+
+    def _on_wake_event(self, model_name: str, score: float) -> None:
+        """Called by the wake-word listener thread on detection."""
+        log.info("WAKE event: model=%s score=%.2f state=%s",
+                 model_name, score, self.state.current.value)
+        if self.state.current == State.SLEEPING:
+            self.wake(reason=f"wakeword:{model_name}")
+
+    def _watchdog_loop(self) -> None:
+        """Inactivity watchdog. Sleeps the system after T_idle_sleep_s."""
+        log.info("watchdog started (T_idle_sleep=%.0fs)", self.t_idle_sleep_s)
+        while not self._stop.is_set():
+            self._stop.wait(min(self.t_idle_sleep_s / 5, 30.0))
+            if self._stop.is_set():
+                return
+            if self.state.current == State.SLEEPING:
+                continue
+            age = self.last_user_event_age()
+            if age > self.t_idle_sleep_s:
+                log.info("watchdog: idle for %.0fs > %.0fs — sleeping",
+                         age, self.t_idle_sleep_s)
+                self.sleep(reason="watchdog")
+
+    def _request_poll_loop(self) -> None:
+        """Poll /tmp/reachy-guardian-request.txt for sleep/wake commands from WebUI."""
+        request_file = Path("/tmp/reachy-guardian-request.txt")
+        while not self._stop.is_set():
+            self._stop.wait(1.0)
+            if self._stop.is_set() or not request_file.exists():
+                continue
+            try:
+                lines = request_file.read_text().splitlines()
+                request_file.unlink()  # consume
+                if not lines:
+                    continue
+                action = lines[0].strip()
+                reason = lines[1].strip() if len(lines) > 1 else "request"
+                if action == "sleep":
+                    self.sleep(reason=f"request:{reason}")
+                elif action == "wake":
+                    self.wake(reason=f"request:{reason}")
+                else:
+                    log.warning("unknown guardian request action: %r", action)
+            except Exception:
+                log.exception("request poll iteration failed")
+
+    # ---- helpers ---------------------------------------------------------
+
+    def last_user_event_age(self) -> float:
+        """Seconds since last activity-file mtime; +inf if file missing."""
+        if not ACTIVITY_FILE.exists():
+            return float("inf")
+        return time.time() - ACTIVITY_FILE.stat().st_mtime
+
+    @staticmethod
+    def touch_activity() -> None:
+        """Conscious will call this each turn. We expose it as a static so the
+        WebUI/POST endpoints can do it during testing."""
+        ACTIVITY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        ACTIVITY_FILE.touch()

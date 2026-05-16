@@ -14,8 +14,8 @@ Last updated: 2026-05-16 (autonomous run starting after M1.5).
 | M5 | ✅ | External-profile with desire-emitting tools | 6 tools (desire_intent/dance/emotion, list_dances/emotions, sleep) + JSON-line queue. Live conv-app integration deferred to M11. |
 | M6 | ✅ | Subconscious service v1 | Live: queue drained, `amused/energetic` → `enthusiastic1` played on real robot. 18 tests. |
 | M7 | ✅ | Wake-word integration | 9 bundled models, pymicro+pyopen libs, listener scaffold + 13 tests. Live mic test deferred to M11. |
-| M8 | 🔨 | Guardian thread + sleep/wake lifecycle | |
-| M9 | ⬜ | Expression LLM | HF deployed backend. |
+| M8 | ✅ | Guardian thread + sleep/wake lifecycle | Orchestrator + inactivity watchdog + WebUI /sleep /wake POST + 14 tests. Live integration in M11. |
+| M9 | 🔨 | Expression LLM | HF deployed backend. |
 | M10 | ⬜ | MCP stdio proof-of-concept | |
 | M11 | ⬜ | Polish + boot integration | |
 | M12 | ⬜ | Optional: start-asleep flag | |
