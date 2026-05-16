@@ -113,6 +113,39 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The alsa pcm channel was at sixty two percent before, which was just too quiet.",
         "A future revision will let you control volume from the web user interface.",
     ],
+    "M22.5": [
+        "Milestone twenty two point five chained an aphorism after every notification.",
+        "The main message plays in one voice; a short philosophical line follows in a different voice.",
+        "Ten curated aphorisms in the library so far, picked randomly per notification.",
+        "Small philosophical company, every time the robot delivers news.",
+    ],
+    "M22.7": [
+        "Milestone twenty two point seven gave text to speech a head start.",
+        "Synthesis now runs in a thread pool the instant a desire is dequeued, in parallel with motion.",
+        "A per voice exponential moving average tracks how long synth actually takes.",
+        "When the estimate exceeds the motion duration and the motors are at rest, the wake up is delayed so synth catches up.",
+        "Audio and gesture land together; the awkward silence after the motion is gone.",
+    ],
+    "M27": [
+        "Milestone twenty seven is the reachy mood model.",
+        "Twelve categories: calm, curious, joy, excited, playful, proud, love, sad, angry, fearful, bored, and shy.",
+        "All twenty dances and all eighty one emotions are tagged into those categories.",
+        "A three axis mood vector, valence, arousal, and engagement, scores the categories and picks a pool of fitting primitives.",
+        "The live mood updates from chat events and idle time are still to come.",
+    ],
+    "M1.8": [
+        "Milestone one point eight is the read only motor position watchdog.",
+        "A thread inside the subconscious polls joint positions twice a second.",
+        "If a play move was just commanded but the joints did not change, it raises a silent fail warning.",
+        "Defense in depth for the day a cable goes quiet or the daemon mis behaves.",
+    ],
+    "M6.5": [
+        "Milestone six point five made the robot auto sleep when idle.",
+        "After fifteen seconds with an empty queue the motors disengage.",
+        "Saves power, saves wear, and stops the body from staring at you blankly.",
+        "On the next desire it re energizes and processes the work, like nothing happened.",
+        "You hear a small piper voice say going to rest when it fires.",
+    ],
 }
 
 
