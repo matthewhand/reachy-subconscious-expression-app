@@ -12,7 +12,7 @@ from typing import Any, Dict
 
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
-from _shared import build_desire, get_queue  # type: ignore[import-not-found]
+from reachy_subconscious_expression_app.tool_helpers import build_desire, get_queue
 
 logger = logging.getLogger(__name__)
 

@@ -75,6 +75,12 @@ class MotionDesire(BaseModel):
     # If False, the motion executor will NOT preempt this desire mid-run.
     interruptible: bool = True
 
+    # Optional spoken announcement to deliver alongside motion. The subconscious
+    # plays the motion AND speaks the text (currently via espeak; piper in M22).
+    # Used by `bin/announce.py` to keep the announce flow on a single motor-owner
+    # (the subconscious) — see M1.7 broker pattern.
+    announce_text: str | None = None
+
     context: MotionDesireContext | None = None
 
     @field_validator("primitives")

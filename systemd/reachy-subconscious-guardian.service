@@ -1,0 +1,18 @@
+[Unit]
+Description=Reachy Subconscious Expression — Guardian (manages subconscious + wake-word + lifecycle)
+After=network.target reachy-mini-daemon.service
+Requires=reachy-mini-daemon.service
+
+[Service]
+Type=simple
+User=pollen
+WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
+Environment="IDLE_SLEEP_SECONDS=300"
+Environment="REACHY_DESIRES_PATH=/tmp/reachy-desires.jsonl"
+Environment="REACHY_ACTIVITY_FILE=/tmp/reachy-activity.ts"
+ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.guardian'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

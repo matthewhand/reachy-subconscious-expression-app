@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Optional
 
+from ..motor_lock import MotorLockHeld, motor_lock
 from ..primitives import default_registry
 from ..queue import DesiresQueue
 from .motion_executor import execute_desire
@@ -49,7 +50,8 @@ class SubconsciousService:
 
         log.info("subconscious starting")
         try:
-            with ReachyMini() as reachy:
+            # M1.7: motor mutex. Refuse to start if another motor-owner is alive.
+            with motor_lock(name="subconscious-body"), ReachyMini() as reachy:
                 self._reachy = reachy
                 reachy.enable_motors()
                 reachy.wake_up()
@@ -76,6 +78,9 @@ class SubconsciousService:
                 except Exception:
                     log.exception("disable_motors failed during shutdown")
 
+        except MotorLockHeld as e:
+            log.error("subconscious refusing to start — motor lock held: %s", e)
+            return 3
         except Exception as e:
             log.exception("subconscious crashed: %s", e)
             return 2

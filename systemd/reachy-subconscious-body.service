@@ -1,0 +1,20 @@
+[Unit]
+Description=Reachy Subconscious — Body-control service (drains desires queue, drives motors)
+After=network.target reachy-mini-daemon.service
+Requires=reachy-mini-daemon.service
+# M1.7: only one motor-owner may be active at a time. systemd Conflicts=
+# enforces this at the unit level so the in-process motor_lock isn't the
+# only thing standing between us and a 2026-05-16-style conflict.
+Conflicts=reachy-mini-conversation.service
+
+[Service]
+Type=simple
+User=pollen
+WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
+Environment="REACHY_DESIRES_PATH=/tmp/reachy-desires.jsonl"
+ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.subconscious'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

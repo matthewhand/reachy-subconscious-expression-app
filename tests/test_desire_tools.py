@@ -27,7 +27,7 @@ def queue_path(tmp_path, monkeypatch):
     # Modules cache the env at import time; reload to pick up the override.
     import reachy_subconscious_expression_app.queue as q
     importlib.reload(q)
-    import _shared as s
+    from reachy_subconscious_expression_app import tool_helpers as s
     importlib.reload(s)
     return p
 
@@ -152,7 +152,8 @@ def test_list_emotions_returns_array(queue_path):
 # ---- sleep ----------------------------------------------------------------
 
 def test_sleep_returns_immediately_with_message(queue_path):
-    from sleep_tool import SleepTool
+    # Renamed in M11: sleep_tool.py -> sleep.py to match tools.txt entry.
+    from sleep import SleepTool
     tool = SleepTool()
     result = asyncio.run(tool(_fake_deps(), reason="end of demo"))
     assert result["sleeping"] is True

@@ -1,0 +1,149 @@
+"""Contract tests for M1.7 — motor mutex safety layer."""
+
+from __future__ import annotations
+
+import json
+import multiprocessing as mp
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from reachy_subconscious_expression_app import motor_lock
+
+
+@pytest.fixture(autouse=True)
+def _isolate_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(motor_lock, "LOCK_FILE", tmp_path / "motor.lock")
+    monkeypatch.setattr(motor_lock, "HEARTBEAT_FILE", tmp_path / "heartbeat.json")
+    # Force daemon-probe optimistic in tests.
+    monkeypatch.setattr(motor_lock, "REQUIRE_DAEMON_FREE", False)
+    yield
+
+
+def test_lock_acquire_release_succeeds():
+    with motor_lock.motor_lock(name="test-a"):
+        assert motor_lock.LOCK_FILE.exists()
+    # After exit the heartbeat is cleared
+    assert not motor_lock.HEARTBEAT_FILE.exists()
+
+
+def test_lock_writes_heartbeat_during_hold():
+    with motor_lock.motor_lock(name="test-b"):
+        # heartbeat thread runs every 2s; give it a moment to fire.
+        time.sleep(0.3)
+        # write_heartbeat is called eagerly via the thread; force a sync to be deterministic.
+        motor_lock._write_heartbeat("test-b")
+        assert motor_lock.HEARTBEAT_FILE.exists()
+        data = json.loads(motor_lock.HEARTBEAT_FILE.read_text())
+        assert data["pid"] == os.getpid()
+        assert data["name"] == "test-b"
+
+
+def test_two_lock_attempts_in_same_process_succeed_sequentially():
+    """The lock is released cleanly between two with-blocks in one process."""
+    with motor_lock.motor_lock(name="t1"):
+        pass
+    with motor_lock.motor_lock(name="t2"):
+        pass
+
+
+def test_lock_rejects_when_peer_heartbeat_fresh():
+    # Simulate a different-pid heartbeat freshly written.
+    motor_lock.HEARTBEAT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    motor_lock.HEARTBEAT_FILE.write_text(json.dumps({
+        "pid": os.getpid() + 99999,  # not us
+        "name": "ghost-peer",
+        "ts": time.time(),
+    }))
+    with pytest.raises(motor_lock.MotorLockHeld) as ei:
+        with motor_lock.motor_lock(name="me"):
+            pass
+    assert "peer motor-owner" in str(ei.value).lower()
+
+
+def test_lock_ignores_stale_peer_heartbeat():
+    """An old heartbeat (peer crashed) doesn't block — we recover."""
+    motor_lock.HEARTBEAT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    motor_lock.HEARTBEAT_FILE.write_text(json.dumps({
+        "pid": os.getpid() + 99999,
+        "name": "dead-peer",
+        "ts": time.time() - 600,  # very old
+    }))
+    # Should NOT raise — old heartbeat is considered crashed.
+    with motor_lock.motor_lock(name="me"):
+        pass
+
+
+def test_lock_ignores_own_stale_heartbeat():
+    motor_lock.HEARTBEAT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    motor_lock.HEARTBEAT_FILE.write_text(json.dumps({
+        "pid": os.getpid(),
+        "name": "previous-self",
+        "ts": time.time(),
+    }))
+    with motor_lock.motor_lock(name="me-again"):
+        pass
+
+
+def _child_holds_lock(lock_path: str, heartbeat_path: str, ready_event, release_event):
+    """Subprocess that acquires the lock and waits for signal."""
+    import json
+    from pathlib import Path
+    from reachy_subconscious_expression_app import motor_lock as ml
+    ml.LOCK_FILE = Path(lock_path)
+    ml.HEARTBEAT_FILE = Path(heartbeat_path)
+    ml.REQUIRE_DAEMON_FREE = False
+    with ml.motor_lock(name="child-holder"):
+        ready_event.set()
+        release_event.wait(timeout=10)
+
+
+def test_lock_rejects_second_process_via_flock(tmp_path):
+    """The flock layer (L2) blocks even if the heartbeat layer is bypassed."""
+    ready = mp.Event()
+    release = mp.Event()
+    proc = mp.Process(
+        target=_child_holds_lock,
+        args=(str(motor_lock.LOCK_FILE), str(motor_lock.HEARTBEAT_FILE), ready, release),
+    )
+    proc.start()
+    try:
+        assert ready.wait(timeout=5), "child failed to acquire lock"
+        # Now the child holds the lock. Our attempt must fail.
+        with pytest.raises(motor_lock.MotorLockHeld):
+            with motor_lock.motor_lock(name="parent"):
+                pass
+    finally:
+        release.set()
+        proc.join(timeout=5)
+
+
+def test_status_reflects_no_holder_initially():
+    s = motor_lock.status()
+    assert s["lock_file"].endswith("motor.lock")
+    assert s["peer_heartbeat"] is None
+
+
+def test_status_reflects_held_lock():
+    with motor_lock.motor_lock(name="watcher"):
+        motor_lock._write_heartbeat("watcher")
+        s = motor_lock.status()
+        assert s["peer_heartbeat"] is None  # own heartbeat is ignored
+        assert s["lock_file_present"] is True
+
+
+def test_daemon_probe_optimistic_when_disabled(monkeypatch):
+    """REQUIRE_DAEMON_FREE=False means unreachable daemon is OK."""
+    monkeypatch.setattr(motor_lock, "REQUIRE_DAEMON_FREE", False)
+    monkeypatch.setattr(motor_lock, "DAEMON_LOCK_URL", "http://localhost:1/no-such")
+    ok, _reason = motor_lock._check_daemon_free()
+    assert ok is True
+
+
+def test_daemon_probe_strict_blocks_when_unreachable(monkeypatch):
+    monkeypatch.setattr(motor_lock, "REQUIRE_DAEMON_FREE", True)
+    monkeypatch.setattr(motor_lock, "DAEMON_LOCK_URL", "http://localhost:1/no-such")
+    ok, _ = motor_lock._check_daemon_free()
+    assert ok is False

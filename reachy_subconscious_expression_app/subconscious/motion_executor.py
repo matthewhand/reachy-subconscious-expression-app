@@ -87,13 +87,45 @@ def execute_desire(
     duration = prim.duration_s if prim else 2.0
     plan = desire_to_plan(desire, chosen_primitive=primitive_name, duration_s=duration)
 
-    log.info("executing desire %s -> %s/%s intensity=%.2f duration~%.1fs",
-             desire.id, kind, primitive_name, plan.intensity, plan.duration_s)
+    log.info("executing desire %s -> %s/%s intensity=%.2f duration~%.1fs%s",
+             desire.id, kind, primitive_name, plan.intensity, plan.duration_s,
+             " (+TTS)" if desire.announce_text else "")
     try:
         move = build_move(primitive_name, kind)
         reachy.play_move(move)
     except Exception as e:
         log.exception("play_move failed for %s/%s: %s", kind, primitive_name, e)
         return None
+
+    # Optional announcement after motion (M1.7 broker pattern — subconscious
+    # is the single motor-owner, so TTS also lives here to share the same
+    # `with motor_lock` window). espeak today; piper in M22.
+    if desire.announce_text:
+        _speak(desire.announce_text)
+
     log.info("desire %s done", desire.id)
     return plan
+
+
+def _speak(text: str) -> None:
+    """Speak via espeak → plug:reachymini_audio_sink. Best-effort; never raises."""
+    import subprocess
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as t:
+        wav = t.name
+    try:
+        synth = subprocess.run(
+            ["espeak", "-s", "160", "-w", wav, text],
+            capture_output=True, text=True, timeout=10,
+        )
+        if synth.returncode != 0:
+            log.warning("espeak synth rc=%d: %s", synth.returncode, synth.stderr[:200])
+            return
+        play = subprocess.run(
+            ["aplay", "-q", "-D", "plug:reachymini_audio_sink", wav],
+            capture_output=True, text=True, timeout=30,
+        )
+        if play.returncode != 0:
+            log.warning("aplay rc=%d: %s", play.returncode, play.stderr[:200])
+    except Exception:
+        log.exception("TTS failed (text=%r)", text[:50])
