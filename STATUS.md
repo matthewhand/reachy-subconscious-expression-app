@@ -82,3 +82,9 @@ Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priorit
 | test_primitive_tags.py | 14 |
 | test_tts_latency.py | 7 |
 | **TOTAL** | **188** |
+
+| **M9 v2** | ✅ | **Expression LLM: instructor + gemma-4-26B-A4B-it + vocabulary constraint** | 3 backends: noop/hf/instructor. instructor uses HF router with structured-output guarantee; primitive vocabulary now constrained to registry. Live-verified emit valid `MotionDesire` with real primitive names. 21 tests. |
+| **M29.6** | ✅ | **Raw mcpServers JSON base + overlay** | User pastes a Claude-Desktop-style JSON; toggled-on registry entries overlay (enabled wins). Two-column UI: base ↔ live aggregate. 15 new tests. |
+| **M31 v2** | ✅ | **Dynamic latency probe + auto-tier** | Per-model Test + "probe all + retier" buttons; measurements overlay the static tiers; persisted to `llm_latency_state.json`. 6 new tests. |
+| **M32** | ✅ | **Haystack entity search + home_assistant_find_entity** | BM25 over HA entities; LLM resolves "dining room light" → `light.dining_room` autonomously. ~1.1 MB disk; no embedding model. 11 tests. |
+| **Maturity sweep** | ✅ | **4-agent audit → P0/P1 fixes (Wave 5 of overnight push)** | 22 fixes across LLM/MCP/UI: env-overridable HF router URL, hint fields on HA errors, hf_token helper with PermissionError vs FileNotFoundError, personas header bug, 9-tab smoke param. |
