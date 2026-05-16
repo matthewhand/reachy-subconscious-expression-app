@@ -43,13 +43,18 @@ STATE_FILE = Path(os.environ.get(
 INTERVAL_S = float(os.environ.get("NARRATOR_INTERVAL_S", "120"))
 
 
-# Mood → emotion primitive for the news beat (developer + phil have their own).
+# Mood → pool of primitives for the news beat. Each pool now mixes EMOTIONS
+# (which carry audio: laughs, sighs) with DANCES (procedural head motion).
+# The news beat is the energetic one, so it picks across both kinds.
+import random
+
 MOOD_TO_PRIMITIVE_NEWS = {
-    "focused":     "welcoming1",
-    "energized":   "enthusiastic2",
-    "reflective":  "thoughtful1",
-    "proud":       "proud1",
+    "focused":     ["welcoming1", "simple_nod", "uh_huh_tilt", "helpful1"],
+    "energized":   ["enthusiastic2", "headbanger_combo", "dance1", "groovy_sway_and_roll"],
+    "reflective":  ["thoughtful1", "pendulum_swing", "side_glance_flick"],
+    "proud":       ["proud1", "yeah_nod", "success2", "chin_lead"],
 }
+# Dev + phil beats stay calmer (long monologues; dancing would compete).
 MOOD_TO_PRIMITIVE_DEV = {
     "focused":     "thoughtful1",
     "energized":   "curious1",
@@ -57,6 +62,11 @@ MOOD_TO_PRIMITIVE_DEV = {
     "proud":       "helpful1",
 }
 PHIL_PRIMITIVE = "serenity1"
+
+
+def pick_news_primitive(mood: str) -> str:
+    pool = MOOD_TO_PRIMITIVE_NEWS.get(mood) or MOOD_TO_PRIMITIVE_NEWS["focused"]
+    return random.choice(pool)
 
 
 def load_state() -> dict:
@@ -99,7 +109,7 @@ def tick() -> str:
     q = DesiresQueue()
     q.enqueue(MotionDesire(
         source="reaction", intent="alert", prosody="energetic", intensity=0.45,
-        primitives=[MOOD_TO_PRIMITIVE_NEWS.get(mood, "welcoming1")],
+        primitives=[pick_news_primitive(mood)],
         announce_text=news_text,
         announce_engine="piper", announce_voice=news_voice,
     ))

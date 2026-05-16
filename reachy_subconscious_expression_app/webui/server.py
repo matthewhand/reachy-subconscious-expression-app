@@ -209,10 +209,18 @@ async def request_notify(
 
     spoken = f"{title}. {body}" if title else body
 
+    # Mix emotions + dances so notifications animate, not just sigh.
+    notif_emotions = ["welcoming1", "enthusiastic1", "alert"] if urgency == "urgent" else \
+                     ["welcoming1", "helpful1", "cheerful1"]
+    notif_dances   = ["yeah_nod", "uh_huh_tilt", "headbanger_combo"] if urgency == "urgent" else \
+                     ["simple_nod", "uh_huh_tilt", "side_glance_flick"]
+    aph_emotions   = ["thoughtful1", "thoughtful2", "serenity1"]
+    aph_dances     = ["pendulum_swing", "side_to_side_sway"]
+
     queue = DesiresQueue()
     notif_desire = MotionDesire(
         source="reaction", intent="alert" if urgency == "urgent" else "greet",
-        primitives=["welcoming1"],
+        primitives=[random.choice(notif_emotions + notif_dances)],
         intensity=0.7 if urgency == "urgent" else 0.5,
         announce_text=spoken,
         announce_engine="piper",
@@ -220,7 +228,7 @@ async def request_notify(
     )
     aph_desire = MotionDesire(
         source="ambient", intent="curious",
-        primitives=["thoughtful1"],
+        primitives=[random.choice(aph_emotions + aph_dances)],
         intensity=0.4,
         announce_text=aphorism,
         announce_engine="piper",
