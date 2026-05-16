@@ -140,6 +140,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "A new web UI tab will let you register any spec URL plus a bearer token to spin up a bridge.",
         "Claude Desktop, our own MCP server, or any future agent can drive those tools.",
     ],
+    "M30": [
+        "Milestone thirty adds three home assistant tools to the conversation profile.",
+        "Get states, call service, and render template. The LLM can read or control any HA entity.",
+        "Test driven development: eighteen tests written before any tool code existed, all green.",
+        "Live verified: twenty eight light entities detected, template render returns ten lights on, eight off.",
+        "Auth uses the existing HA token from dot env. Tools never touch the motor lock.",
+    ],
     "M1.8": [
         "Milestone one point eight is the read only motor position watchdog.",
         "A thread inside the subconscious polls joint positions twice a second.",

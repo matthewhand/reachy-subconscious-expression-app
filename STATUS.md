@@ -43,6 +43,7 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M27** | 🔨 | **Reachy mood model (valence / arousal / engagement)** | Foundation DONE: 12 categories + all 101 primitives tagged + `pool_for_mood`. Live mood updates from chat/idle still pending. |
 | **M28** | ⬜ | **Off-device TTS with stage directions + 3-step failover** | OpenAI-compatible URL + dramabox toggle; failover network → piper → espeak. |
 | **M29** | ⬜ | **OpenAPI → MCP bridges via mcp-openapi-proxy** | Cloned + installed + smoke-tested against HA (23 tools, 679 states). WebUI tab to register any OpenAPI spec → MCP tools. |
+| **M30** | ✅ | **HA tools in conv profile (TDD-first)** | 3 tools (`get_states`, `call_service`, `render_template`); 18 contract tests; live-verified against HA: 28 lights detected, template "10 lights on, 8 off" rendered. |
 
 Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priority · ⚠️ rolled back.
 

@@ -5,3 +5,6 @@ list_dances
 list_emotions
 sleep
 camera
+home_assistant_get_states
+home_assistant_call_service
+home_assistant_render_template
