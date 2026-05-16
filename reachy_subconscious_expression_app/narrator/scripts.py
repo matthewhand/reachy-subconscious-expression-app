@@ -200,6 +200,15 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Critical notifications fire a loud, non-interruptible utterance. Low and medium fire a silent emotion primitive and a pre-prompt the next conversation reads.",
         "Twelve contract tests pin every safeguard. Physical activation needs a service restart.",
     ],
+    "M20.7": [
+        "Milestone twenty point seven gives callers two new levers on how a notification is played.",
+        "First, a voice field on the request lets you pick which piper voice the content announcement uses. The catalog covers eight curated voices: Lessac, Ryan, Amy, Alan, and Jenny, in low and medium quality. Unknown ids log a warning and fall back to the engine default.",
+        "Second, remote notifications now get a two step delivery. A brief espeak intro line, "
+        "message from X, plays first, in the robotic voice. Then the piper content follows in your chosen voice.",
+        "Intro is automatic for remote sources like Home Assistant, Hermes agents, and m c p bridges. It is off for internal sources like the narrator or ambient reactions. You can force it on or off, and you can override the intro line verbatim.",
+        "The rate cap still counts at the notification layer, not the desire layer. One notification with intro on still equals one rate cap unit.",
+        "Ten new contract tests bring the drainer suite from twelve to twenty two and the full app suite from six hundred sixty five to six hundred seventy five.",
+    ],
 }
 
 

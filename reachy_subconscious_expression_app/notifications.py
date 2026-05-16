@@ -49,6 +49,19 @@ class NotificationRequest(BaseModel):
     urgency: Urgency | None = None
     source: str | None = None
     data: dict | None = None
+    # M20.7 — caller can pick which piper voice the **content** announcement
+    # uses. Validated against `tts.engines.PIPER_VOICES` at use-time; invalid
+    # ids log a warning and fall back to the engine default. This does NOT
+    # control the optional espeak "intro" line (intros are always espeak).
+    voice: str | None = None
+    # M20.7 — three-state intro toggle. None = auto (True if `source` looks
+    # remote, False if it looks internal — see `_is_remote_source`). True
+    # forces an espeak "Message from X." intro before the piper content;
+    # False suppresses it.
+    intro: bool | None = None
+    # M20.7 — optional override for the intro text (e.g. "Reachy alert.").
+    # When None, we synthesize "Message from <label>." via `_intro_label`.
+    intro_text: str | None = None
 
 
 class NotificationClassification(BaseModel):
@@ -471,6 +484,92 @@ _NOTIFY_TO_DESIRE_INTENT = {
 }
 
 
+# M20.7 — prefixes that mark a notification source as "remote" (i.e. not
+# the robot's own internal subsystems). Remote sources auto-get the espeak
+# intro line; internal sources don't.
+_REMOTE_SOURCE_PREFIXES = (
+    "ha:", "agent:", "mcp:", "rss:", "weather:", "system:", "remote:",
+)
+_INTERNAL_SOURCES = {"narrator", "reaction", "ambient", "rest", ""}
+
+
+def _is_remote_source(source: str | None) -> bool:
+    """M20.7 — True iff the source string identifies a remote/external
+    sender that should get the two-step espeak-intro + piper-content
+    delivery by default.
+
+    Remote: starts with one of `_REMOTE_SOURCE_PREFIXES` (ha:, agent:,
+    mcp:, rss:, weather:, system:, remote:).
+    Internal: bare names like `narrator`, `reaction`, `ambient`, `rest`,
+    `""`, or `None`. These default to no intro.
+    """
+    if not source:
+        return False
+    if source in _INTERNAL_SOURCES:
+        return False
+    return source.startswith(_REMOTE_SOURCE_PREFIXES)
+
+
+def _intro_label(req: NotificationRequest) -> str:
+    """M20.7 — short friendly label for the espeak intro line.
+
+    Resolution order:
+      1. `req.title` if set (truncated to ~30 chars).
+      2. source `ha:<entity_id>` → "Home Assistant <entity-domain words>".
+         e.g. `ha:binary_sensor.front_door` → "Home Assistant front door".
+      3. source `agent:<name>` → "Agent <Name>" (titlecased).
+      4. source `mcp:<bridge>` → the bridge name.
+      5. fall back to the source verbatim, or "remote" if empty.
+    """
+    if req.title:
+        t = req.title.strip()
+        return t if len(t) <= 30 else t[:30].rstrip()
+    src = req.source or ""
+    if src.startswith("ha:"):
+        rest = src[3:]
+        # Strip the entity domain prefix (binary_sensor.front_door → front_door)
+        if "." in rest:
+            rest = rest.split(".", 1)[1]
+        # Underscores → spaces for spoken naturalness
+        spoken = rest.replace("_", " ").strip()
+        return f"Home Assistant {spoken}" if spoken else "Home Assistant"
+    if src.startswith("agent:"):
+        name = src[len("agent:"):].strip()
+        return f"Agent {name.title()}" if name else "Agent"
+    if src.startswith("mcp:"):
+        bridge = src[len("mcp:"):].strip()
+        return bridge or "MCP bridge"
+    return src or "remote"
+
+
+def _resolve_intro_flag(req: NotificationRequest) -> bool:
+    """M20.7 — apply the three-state semantics for `req.intro`.
+
+    Explicit True/False wins. None → True iff `_is_remote_source(req.source)`.
+    """
+    if req.intro is not None:
+        return bool(req.intro)
+    return _is_remote_source(req.source)
+
+
+def _validate_piper_voice(voice: str | None) -> str | None:
+    """M20.7 — return `voice` if it's in the piper catalog, else None +
+    log a warning. None inputs pass through silently."""
+    if not voice:
+        return None
+    try:
+        from .tts.engines import PIPER_VOICES
+    except Exception as e:
+        log.warning("piper voice validation: can't import catalog (%s); "
+                    "passing voice=%r through unchanged", e, voice)
+        return voice
+    if voice in PIPER_VOICES:
+        return voice
+    log.warning("piper voice %r is not in the catalog (%s); falling back "
+                "to engine default", voice, ", ".join(PIPER_VOICES))
+    return None
+
+
 # Module-level coalesce state. A dict keyed by (source, message) → last_fired_at.
 # Tests pass their own dict via the coalesce_state kwarg for isolation.
 _COALESCE_STATE: dict[tuple[str, str], float] = {}
@@ -492,7 +591,7 @@ def drain_notifications_to_desires(
     coalesce_state: dict | None = None,
 ) -> dict:
     """Pull at most `max_per_tick` pending notifications, classify each,
-    enqueue a MotionDesire onto `desires_queue`.
+    enqueue MotionDesire(s) onto `desires_queue`.
 
     Returns a counters dict — fully introspectable, no side channels:
       {drained, skipped_coalesced, skipped_backpressure, errors}
@@ -504,6 +603,13 @@ def drain_notifications_to_desires(
 
     No singleton/mutex of our own: the subconscious motor_lock (M1.7) already
     guarantees one drainer process per machine. No new threads here.
+
+    **Rate cap (M20.7):** `max_per_tick` is a cap on **notifications**
+    processed per tick, NOT desires. A single remote notification with the
+    two-step delivery enabled produces two desires (espeak intro + piper
+    content) and still counts as one toward the cap. This is intentional —
+    the cap exists to throttle inbound HA-volume events, not to throttle the
+    motor pipeline itself (which serializes desires naturally).
     """
     from .queue import DesiresQueue
     from .schema import MotionDesire, MotionDesireContext
@@ -589,14 +695,23 @@ def drain_notifications_to_desires(
         if classified is None:
             classified = fallback_classification(req)
 
-        # Build the desire
+        # Build the desire(s). M20.7 — one notification may now yield TWO
+        # desires (espeak intro + piper content). The rate cap below still
+        # treats this as a single notification-unit; the desires queue
+        # naturally serializes them.
         try:
-            desire = _build_desire_from_notification(req, classified)
+            built = _build_desire_from_notification(req, classified)
         except Exception:
             log.exception("drainer: building MotionDesire failed for id=%s",
                           queued.id)
             out["errors"] += 1
             continue
+        # Backwards compat: support single-desire returns from tests/legacy.
+        from .schema import MotionDesire as _MD
+        if isinstance(built, _MD):
+            desires_to_push = [built]
+        else:
+            desires_to_push = list(built)
 
         # Silent path: also append to pre-prompt so the next conv-thread
         # leads with the pending message.
@@ -607,12 +722,17 @@ def drain_notifications_to_desires(
                 log.exception("drainer: append_pre_prompt_entry failed")
                 # Non-fatal; continue with the silent desire enqueue.
 
-        # Enqueue the desire
-        try:
-            des_q.enqueue(desire)
-        except Exception:
-            log.exception("drainer: enqueue desire failed id=%s", queued.id)
-            out["errors"] += 1
+        # Enqueue the desire(s) in order.
+        enqueue_failed = False
+        for d in desires_to_push:
+            try:
+                des_q.enqueue(d)
+            except Exception:
+                log.exception("drainer: enqueue desire failed id=%s", queued.id)
+                out["errors"] += 1
+                enqueue_failed = True
+                break
+        if enqueue_failed:
             continue
 
         # Mark delivered. For low/medium, this auto-ACKs (clears from
@@ -639,12 +759,28 @@ def drain_notifications_to_desires(
     return out
 
 
+DEFAULT_CONTENT_ENGINE = "piper"
+
+
 def _build_desire_from_notification(req: NotificationRequest,
                                     classified: NotificationClassification):
-    """Construct a MotionDesire from a classified notification.
+    """Construct one or two MotionDesires from a classified notification.
 
-    High/critical → loud desire (announce_text set, high-arousal primitive).
-    Low/medium    → silent signal (no announce_text, soft emotion primitive).
+    Returns a list of MotionDesires in playback order:
+
+      - **Intro desire** (optional, M20.7): a short espeak "Message from
+        <label>." line that plays *first*. Emitted when the resolved
+        `intro` flag is True (see `_resolve_intro_flag`). Not interruptible
+        so it can't be cut off before the content begins.
+      - **Content desire**: the actual announcement. Same shape as
+        pre-M20.7 — high/critical → loud (`announce_text` set,
+        high-arousal primitive, piper); low/medium → silent
+        (no `announce_text`, soft emotion primitive).
+
+    Caller (the drainer) pushes both onto the desires queue in order.
+    Rate cap is applied at the **notification** layer, not the desire
+    layer — one notification still equals one rate-cap unit regardless
+    of whether it yields 1 or 2 desires.
     """
     from .primitives import default_registry
     from .primitive_tags import MoodAxes, pool_for_mood
@@ -652,8 +788,39 @@ def _build_desire_from_notification(req: NotificationRequest,
 
     silent = should_signal_silently(req, classified)
     desire_intent = _NOTIFY_TO_DESIRE_INTENT.get(classified.intent, "alert")
+    want_intro = _resolve_intro_flag(req)
+    tool_call_id = f"notify:{req.source or 'unknown'}"
 
-    # Primitive selection.
+    desires: list = []
+
+    if want_intro:
+        intro_line = req.intro_text or f"Message from {_intro_label(req)}."
+        # Use `thoughtful1` as a small attention-getter (calm head-tilt) —
+        # it's in the curated set, mood-neutral, and clearly distinct from
+        # the content primitive.
+        reg = default_registry()
+        intro_prim = "thoughtful1" if "thoughtful1" in reg.all() else None
+        intro_desire = MotionDesire(
+            source="reaction",
+            intent="acknowledge",
+            prosody="terse",
+            primitives=[intro_prim] if intro_prim else [],
+            intensity=0.3,
+            duration_hint_s=1.5,
+            # The intro must not be preempted, otherwise the user would
+            # hear "Message fr—" cut off before the content begins.
+            interruptible=False,
+            announce_text=intro_line,
+            announce_engine="espeak",
+            announce_voice=None,
+            context=MotionDesireContext(
+                last_user_utterance=None,
+                tool_call_id=f"{tool_call_id}:intro",
+            ),
+        )
+        desires.append(intro_desire)
+
+    # Primitive selection for the content desire.
     if silent:
         prim = primitive_for_silent_signal(req, classified)
         primitives = [prim] if prim else []
@@ -671,7 +838,13 @@ def _build_desire_from_notification(req: NotificationRequest,
         announce_text = classified.spoken_announcement
         intensity = 0.85
 
-    return MotionDesire(
+    content_voice = _validate_piper_voice(req.voice)
+    # If announce_text is None (silent path) we don't bother pinning an
+    # engine — the subconscious won't speak anyway. When we DO speak, we
+    # default to piper (the configured default at M20.7).
+    content_engine = DEFAULT_CONTENT_ENGINE if announce_text else None
+
+    content_desire = MotionDesire(
         source="reaction",
         intent=desire_intent,           # type: ignore[arg-type]
         prosody=classified.prosody,     # type: ignore[arg-type]
@@ -681,8 +854,12 @@ def _build_desire_from_notification(req: NotificationRequest,
         # Critical notifications must not be preempted mid-utterance.
         interruptible=(classified.urgency != "critical"),
         announce_text=announce_text,
+        announce_voice=content_voice,
+        announce_engine=content_engine,
         context=MotionDesireContext(
             last_user_utterance=None,
-            tool_call_id=f"notify:{req.source or 'unknown'}",
+            tool_call_id=tool_call_id,
         ),
     )
+    desires.append(content_desire)
+    return desires

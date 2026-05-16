@@ -454,3 +454,314 @@ def test_pre_classified_payload_bypasses_llm(
     assert sentinel["called"] == 0
     desires = desires_q.drain()
     assert desires[0].announce_text == "Pre-tagged alert text."
+
+
+# ---- M20.7 — voice selection + two-step delivery ---------------------------
+#
+# Two features land together in M20.7:
+#   (A) callers can pick which piper voice the content announcement uses
+#       via NotificationRequest.voice (validated against PIPER_VOICES);
+#   (B) remote notifications get a two-step delivery — a brief espeak
+#       "Message from <label>." intro plays FIRST, then the piper content.
+#
+# The 10 tests below pin both features. Same fixtures as the M20.6 suite.
+
+
+def _force_loud_classification(monkeypatch):
+    """Helper: stub classify_notification with a loud (announces) result so
+    the content desire carries announce_text + an engine."""
+    classified = NotificationClassification(
+        urgency="high", intent="alert",
+        spoken_announcement="Front door opened.",
+        prosody="serious",
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    return classified
+
+
+# ---- Test 13 — explicit valid voice passes through to content desire ------
+
+
+def test_voice_passthrough_to_content_desire(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """A valid piper voice id on the request lands as announce_voice on
+    the **content** desire (not the intro)."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Door opened",
+        urgency="high",
+        source="ha:binary_sensor.front_door",
+        voice="en_US-ryan-medium",
+        intro=False,  # isolate the voice-only behavior
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 1
+    assert desires[0].announce_voice == "en_US-ryan-medium"
+    assert desires[0].announce_engine == "piper"
+
+
+# ---- Test 14 — invalid voice falls back to None + logs warning ------------
+
+
+def test_invalid_voice_falls_back_to_none(
+    notif_q, desires_q, coalesce, monkeypatch, caplog,
+):
+    """A voice id NOT in PIPER_VOICES → warning log + announce_voice=None."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Door opened",
+        urgency="high",
+        source="ha:binary_sensor.front_door",
+        voice="not-a-real-voice",
+        intro=False,
+    ))
+
+    import logging as _logging
+    with caplog.at_level(_logging.WARNING, logger="notifications"):
+        out = drain_notifications_to_desires(
+            notif_queue=notif_q, desires_queue=desires_q,
+            coalesce_state=coalesce,
+        )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert desires[0].announce_voice is None
+    # Some warning mentioning the invalid voice should be visible
+    warned = any("not-a-real-voice" in rec.getMessage() for rec in caplog.records)
+    assert warned, f"expected a warning mentioning the bad voice; got: {[r.getMessage() for r in caplog.records]}"
+
+
+# ---- Test 15 — intro auto-on for remote source ----------------------------
+
+
+def test_intro_auto_on_for_remote_source(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """source starts with `ha:` and no explicit intro → TWO desires queued
+    in order (intro first, content second)."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Front door opened",
+        urgency="high",
+        source="ha:binary_sensor.front_door",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 2
+    intro, content = desires
+    assert intro.announce_engine == "espeak"
+    assert intro.announce_text is not None
+    assert "Message from" in intro.announce_text
+    assert content.announce_engine == "piper"
+    assert content.announce_text == "Front door opened."
+
+
+# ---- Test 16 — intro auto-off for internal source -------------------------
+
+
+def test_intro_auto_off_for_internal_source(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """source=`narrator` (internal) and no explicit intro → ONE desire."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Internal blurb",
+        urgency="high",
+        source="narrator",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 1
+    assert desires[0].announce_engine == "piper"
+
+
+# ---- Test 17 — explicit intro=True overrides internal default -------------
+
+
+def test_explicit_intro_true_overrides_internal(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """source is internal but `intro=True` → TWO desires anyway."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Hello again",
+        urgency="high",
+        source="narrator",
+        intro=True,
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 2
+    assert desires[0].announce_engine == "espeak"
+    assert desires[1].announce_engine == "piper"
+
+
+# ---- Test 18 — explicit intro=False suppresses for remote -----------------
+
+
+def test_explicit_intro_false_suppresses_for_remote(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """source is remote but `intro=False` → ONE desire (no intro)."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Door opened",
+        urgency="high",
+        source="ha:binary_sensor.front_door",
+        intro=False,
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 1
+    assert desires[0].announce_engine == "piper"
+
+
+# ---- Test 19 — intro label resolution for each prefix --------------------
+
+
+def test_intro_label_resolves_per_prefix():
+    """Unit-style: _intro_label produces sensible strings for each prefix
+    (ha:, agent:, mcp:, empty) plus the title-overrides-all case."""
+    from reachy_subconscious_expression_app.notifications import _intro_label
+
+    # title wins
+    assert _intro_label(NotificationRequest(
+        message="x", title="Doorbell", source="ha:binary_sensor.front_door",
+    )) == "Doorbell"
+
+    # ha: with entity domain
+    assert _intro_label(NotificationRequest(
+        message="x", source="ha:binary_sensor.front_door",
+    )) == "Home Assistant front door"
+
+    # ha: without domain
+    assert _intro_label(NotificationRequest(
+        message="x", source="ha:kitchen",
+    )) == "Home Assistant kitchen"
+
+    # agent:
+    assert _intro_label(NotificationRequest(
+        message="x", source="agent:hermes",
+    )) == "Agent Hermes"
+
+    # mcp:
+    assert _intro_label(NotificationRequest(
+        message="x", source="mcp:home-bridge",
+    )) == "home-bridge"
+
+    # empty source → "remote"
+    assert _intro_label(NotificationRequest(message="x")) == "remote"
+
+
+# ---- Test 20 — intro_text override is used verbatim -----------------------
+
+
+def test_intro_text_override_used_verbatim(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """`intro_text` overrides the auto-synthesized intro line verbatim."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Stove",
+        urgency="high",
+        source="ha:sensor.kitchen_stove",
+        intro=True,
+        intro_text="Reachy alert.",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 2
+    assert desires[0].announce_text == "Reachy alert."
+
+
+# ---- Test 21 — engines are set per-desire (espeak intro, piper content) --
+
+
+def test_intro_uses_espeak_content_uses_piper(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """Intro desire must pin announce_engine='espeak'; content desire must
+    pin announce_engine='piper' (the M20.7 default)."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Door opened",
+        urgency="high",
+        source="agent:hermes",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 2
+    assert desires[0].announce_engine == "espeak"
+    assert desires[0].announce_voice is None
+    assert desires[1].announce_engine == "piper"
+
+
+# ---- Test 22 — intro desire is NOT interruptible -------------------------
+
+
+def test_intro_desire_is_not_interruptible(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """The intro plays first; if it could be preempted, the user would hear
+    'Message fr—' cut off before the content begins. Lock it."""
+    _force_loud_classification(monkeypatch)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Door opened",
+        urgency="high",
+        source="ha:binary_sensor.front_door",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 2
+    assert desires[0].interruptible is False

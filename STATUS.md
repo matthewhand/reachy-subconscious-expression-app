@@ -34,6 +34,7 @@ Last updated: 2026-05-17 (live; subconscious-body active; narrator running).
 | **M21** | ⬜ | **Notifications importance + ACK lifecycle** | |
 | **M21.5** | ⬜ | **Non-urgent notify: silent signaling + chat-delivered** | Robot signals via emotions without TTS, CV-watches, excited-burst on detect, chat pre-prompt on engage. |
 | **M20.6** | ✅ | **Last-mile notification → desire drainer** | Bridges `NotificationQueue` → `DesiresQueue` inside the subconscious tick. Singleton via M1.7 motor_lock (no new threads); 1 desire/tick rate cap; 60s (source,msg) coalesce; depth≥5 backpressure. 12 contract tests. Activate physically with `bin/reachy-restart.sh`. |
+| **M20.7** | ✅ | **Custom voice + two-step "robotic intro" notifications** | `NotificationRequest.voice` (validated piper id), `intro` (3-state, auto on for remote sources `ha:`/`agent:`/`mcp:`/`rss:`/`weather:`/`system:`/`remote:`), `intro_text` override. Remote notifications produce TWO desires: espeak intro + piper content. 10 new contract tests (drainer suite 12→22; full suite 665→675). |
 | **M22** | ✅ | **Better on-device TTS (piper + supertonic)** | WebUI Voice tab with engine selection + live preview. |
 | **M22.5** | ✅ | **Notification + paired aphorism transition** | Every /notify chains an aphorism in a *different* voice. |
 | **M22.6** | ✅ | **Volume max-on-start** | ALSA PCM set to 100% (was 62%). |
