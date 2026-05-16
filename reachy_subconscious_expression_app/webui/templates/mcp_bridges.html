@@ -18,19 +18,18 @@
   <thead>
     <tr><th></th><th>Server</th><th>Description</th><th>Spec / source</th><th>Filter</th><th></th></tr>
   </thead>
-  <tbody>
     {% for s in servers %}
-      <tr x-data="{
-            enabled: {{ 'true' if s.enabled else 'false' }},
-            fragment: {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
-            editing: false,
-            saved: false,
-            filterMode: {{ (s.tool_filter.mode if s.tool_filter else 'none') | tojson }},
-            filterTools: {{ ((s.tool_filter.tools if s.tool_filter else []) | join(',')) | tojson }},
-            testing: false,
-            testResult: null
-          }"
-          class="{{ 'selected' if s.enabled else '' }}">
+    <tbody x-data='{
+          "enabled": {{ "true" if s.enabled else "false" }},
+          "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
+          "editing": false,
+          "saved": false,
+          "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson }},
+          "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson }},
+          "testing": false,
+          "testResult": null
+        }'>
+      <tr class="{{ 'selected' if s.enabled else '' }}">
         <td>
           <input type="checkbox" :checked="enabled" @change="
             const fd = new FormData();
@@ -134,8 +133,8 @@
           </div>
         </td>
       </tr>
+    </tbody>
     {% endfor %}
-  </tbody>
 </table>
 
 <section style="margin-top:24px">
