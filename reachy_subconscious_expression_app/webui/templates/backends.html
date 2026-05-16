@@ -54,12 +54,12 @@
 
   <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px">
     <label style="min-width:90px;padding-top:4px">Catalog:</label>
-    <select x-model="selected" style="min-width:380px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
+    <select x-model="selected" style="min-width:520px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
       {% for tier in ["fast", "medium", "slow", "reasoning"] %}
         <optgroup label="{{ tier }} tier">
           {% for m in curated_models %}
             {% if m.tier == tier %}
-              <option value="{{ m.id }}">{{ m.label }} &mdash; {{ m.params }} &mdash; ~{{ m.latency_ms }}ms</option>
+              <option value="{{ m.id }}" title="{{ m.notes }}">{{ m.id }} &nbsp;·&nbsp; {{ m.params }} &nbsp;·&nbsp; ~{{ m.latency_ms }}ms</option>
             {% endif %}
           {% endfor %}
         </optgroup>
