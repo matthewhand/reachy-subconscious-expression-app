@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "servers": {
+    "apis.guru": {
+      "id": "apis.guru",
+      "display_name": "APIs.guru directory",
+      "description": "You can browse the APIs.guru OpenAPI catalogue for API discovery.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/apis.guru/2.2.0/openapi.yaml"
+      },
+      "default_prompt_fragment": "You can browse the APIs.guru OpenAPI catalogue for API discovery.",
+      "url_hint": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/apis.guru/2.2.0/openapi.yaml"
+    },
+    "asana": {
+      "id": "asana",
+      "display_name": "Asana \u2014 tasks + projects",
+      "description": "You can use Asana tools to read or create tasks and projects.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/Asana/openapi/refs/heads/master/defs/asana_oas.yaml",
+        "SERVER_URL_OVERRIDE": "https://app.asana.com/api/1.0",
+        "TOOL_WHITELIST": "/workspaces,/tasks,/projects,/users",
+        "API_KEY": "${ASANA_API_KEY}"
+      },
+      "default_prompt_fragment": "You can use Asana tools to read or create tasks and projects.",
+      "url_hint": "https://raw.githubusercontent.com/Asana/openapi/refs/heads/master/defs/asana_oas.yaml"
+    },
+    "box": {
+      "id": "box",
+      "display_name": "Box \u2014 file storage",
+      "description": "You can browse Box folders + files + share links.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/box.com/2.0.0/openapi.yaml",
+        "API_KEY": "${BOX_API_KEY}"
+      },
+      "default_prompt_fragment": "You can browse Box folders + files + share links.",
+      "url_hint": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/box.com/2.0.0/openapi.yaml"
+    },
+    "elevenlabs": {
+      "id": "elevenlabs",
+      "display_name": "ElevenLabs \u2014 voice TTS",
+      "description": "You can synthesise speech with ElevenLabs and list voices.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/elevenlabs.io/1.0/openapi.yaml",
+        "API_KEY": "${ELEVENLABS_API_KEY}"
+      },
+      "default_prompt_fragment": "You can synthesise speech with ElevenLabs and list voices.",
+      "url_hint": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/elevenlabs.io/1.0/openapi.yaml"
+    },
+    "flyio": {
+      "id": "flyio",
+      "display_name": "Fly.io \u2014 app hosting",
+      "description": "You can manage Fly.io apps + machines.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/abhiaagarwal/peristera/refs/heads/main/fly-machines-gen/fixed_spec.json",
+        "API_KEY": "your_flyio_token_here"
+      },
+      "default_prompt_fragment": "You can manage Fly.io apps + machines.",
+      "url_hint": "https://raw.githubusercontent.com/abhiaagarwal/peristera/refs/heads/main/fly-machines-gen/fixed_spec.json"
+    },
+    "getzep": {
+      "id": "getzep",
+      "display_name": "Zep \u2014 long-term memory",
+      "description": "You can read + write conversational memory via Zep.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/matthewhand/mcp-openapi-proxy/refs/heads/main/examples/getzep.swagger.json",
+        "TOOL_WHITELIST": "/sessions",
+        "API_KEY": "${GETZEP_API_KEY}",
+        "API_AUTH_TYPE": "Api-Key"
+      },
+      "default_prompt_fragment": "You can read + write conversational memory via Zep.",
+      "url_hint": "https://raw.githubusercontent.com/matthewhand/mcp-openapi-proxy/refs/heads/main/examples/getzep.swagger.json"
+    },
+    "glama": {
+      "id": "glama",
+      "display_name": "Glama \u2014 model gateway",
+      "description": "You can route LLM calls via Glama.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://glama.ai/api/mcp/openapi.json"
+      },
+      "default_prompt_fragment": "You can route LLM calls via Glama.",
+      "url_hint": "https://glama.ai/api/mcp/openapi.json"
+    },
+    "netbox": {
+      "id": "netbox",
+      "display_name": "NetBox \u2014 network infra",
+      "description": "You can read + manage NetBox network inventory.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/netbox.dev/3.4/openapi.yaml",
+        "SERVER_URL_OVERRIDE": "http://localhost:8000/api",
+        "API_KEY": "${NETBOX_API_KEY}"
+      },
+      "default_prompt_fragment": "You can read + manage NetBox network inventory.",
+      "url_hint": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/netbox.dev/3.4/openapi.yaml"
+    },
+    "notion": {
+      "id": "notion",
+      "display_name": "Notion \u2014 pages + DBs",
+      "description": "You can read + write Notion pages and databases.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "API_KEY": "ntn_<your_key>",
+        "OPENAPI_SPEC_URL": "https://storage.googleapis.com/versori-assets/public-specs/20240214/NotionAPI.yml",
+        "SERVER_URL_OVERRIDE": "https://api.notion.com",
+        "EXTRA_HEADERS": "Notion-Version: 2022-06-28"
+      },
+      "default_prompt_fragment": "You can read + write Notion pages and databases.",
+      "url_hint": "https://storage.googleapis.com/versori-assets/public-specs/20240214/NotionAPI.yml"
+    },
+    "render": {
+      "id": "render",
+      "display_name": "Render \u2014 app hosting",
+      "description": "You can manage Render services + deploys.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://api-docs.render.com/openapi/6140fb3daeae351056086186",
+        "TOOL_WHITELIST": "/services,/maintenance",
+        "API_KEY": "your_render_token_here"
+      },
+      "default_prompt_fragment": "You can manage Render services + deploys.",
+      "url_hint": "https://api-docs.render.com/openapi/6140fb3daeae351056086186"
+    },
+    "slack": {
+      "id": "slack",
+      "display_name": "Slack \u2014 messaging",
+      "description": "You can post messages + read conversations on Slack.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/slackapi/slack-api-specs/master/web-api/slack_web_openapi_v2.json",
+        "SERVER_URL_OVERRIDE": "https://slack.com/api",
+        "TOOL_WHITELIST": "/chat,/bots,/conversations,/reminders,/files",
+        "API_KEY": "xoxb-your-bot-token-here",
+        "API_KEY_JMESPATH": "token"
+      },
+      "default_prompt_fragment": "You can post messages + read conversations on Slack.",
+      "url_hint": "https://raw.githubusercontent.com/slackapi/slack-api-specs/master/web-api/slack_web_openapi_v2.json"
+    },
+    "virustotal": {
+      "id": "virustotal",
+      "display_name": "VirusTotal \u2014 file/URL scan",
+      "description": "You can scan files + URLs + IPs for threats.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/matthewhand/mcp-openapi-proxy/refs/heads/main/examples/virustotal.openapi.yml",
+        "EXTRA_HEADERS": "x-apikey: ${VIRUSTOTAL_API_KEY}",
+        "OPENAPI_SPEC_FORMAT": "yaml"
+      },
+      "default_prompt_fragment": "You can scan files + URLs + IPs for threats.",
+      "url_hint": "https://raw.githubusercontent.com/matthewhand/mcp-openapi-proxy/refs/heads/main/examples/virustotal.openapi.yml"
+    },
+    "wolframalpha": {
+      "id": "wolframalpha",
+      "display_name": "Wolfram Alpha \u2014 knowledge",
+      "description": "You can ask Wolfram Alpha for facts, computations, conversions.",
+      "source": "preloaded",
+      "command": "uvx",
+      "args": [
+        "mcp-openapi-proxy"
+      ],
+      "env": {
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/wolframalpha.com/v0.1/openapi.yaml",
+        "API_KEY": "${WOLFRAM_LLM_APP_ID}"
+      },
+      "default_prompt_fragment": "You can ask Wolfram Alpha for facts, computations, conversions.",
+      "url_hint": "https://raw.githubusercontent.com/APIs-guru/openapi-directory/refs/heads/main/APIs/wolframalpha.com/v0.1/openapi.yaml"
+    }
+  }
+}

@@ -140,6 +140,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "A new web UI tab will let you register any spec URL plus a bearer token to spin up a bridge.",
         "Claude Desktop, our own MCP server, or any future agent can drive those tools.",
     ],
+    "M29.1": [
+        "Milestone twenty nine point one ships the MCP server registry.",
+        "Thirteen preloaded server configs from the openapi proxy examples, all disabled by default.",
+        "Toggle them on in the new MCP Bridges tab; each has a prompt fragment that augments the system prompt.",
+        "Enabled fragments aggregate, blank line separated, into a single addendum visible live.",
+        "Twenty two contract tests, test driven, all green.",
+    ],
     "M30": [
         "Milestone thirty adds three home assistant tools to the conversation profile.",
         "Get states, call service, and render template. The LLM can read or control any HA entity.",

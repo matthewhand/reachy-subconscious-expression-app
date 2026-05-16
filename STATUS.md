@@ -44,6 +44,7 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M28** | ⬜ | **Off-device TTS with stage directions + 3-step failover** | OpenAI-compatible URL + dramabox toggle; failover network → piper → espeak. |
 | **M29** | ⬜ | **OpenAPI → MCP bridges via mcp-openapi-proxy** | Cloned + installed + smoke-tested against HA (23 tools, 679 states). WebUI tab to register any OpenAPI spec → MCP tools. |
 | **M30** | ✅ | **HA tools in conv profile (TDD-first)** | 3 tools (`get_states`, `call_service`, `render_template`); 18 contract tests; live-verified against HA: 28 lights detected, template "10 lights on, 8 off" rendered. |
+| **M29.1** | ✅ | **MCP server registry + WebUI toggle + per-server prompt fragments** | 13 preloaded servers from mcp-openapi-proxy examples; toggle on/off + edit prompt fragment; aggregated addendum visible live in the new MCP Bridges tab. 22 contract tests, TDD-first. State at `external_profiles/.../mcp_servers_state.json`. |
 
 Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priority · ⚠️ rolled back.
 

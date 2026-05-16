@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>MCP Bridges</h2>
+  <p class="muted">
+    Pre-loaded server configs from <a href="https://github.com/matthewhand/mcp-openapi-proxy" target="_blank">matthewhand/mcp-openapi-proxy</a>'s examples.
+    Toggle one on, edit its prompt fragment, and the LLM gets those tools the next time the conscious thread starts.
+    Multiple enabled servers concatenate their prompt fragments into the system prompt.
+  </p>
+</section>
+
+<section>
+  <h3>Aggregated prompt addendum (live)</h3>
+  <pre class="ascii">{{ aggregated_prompt if aggregated_prompt else "(no servers enabled — addendum is empty)" }}</pre>
+</section>
+
+<table class="bridges">
+  <thead>
+    <tr><th></th><th>Server</th><th>Description</th><th>Spec / source</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for s in servers %}
+      <tr x-data="{ enabled: {{ 'true' if s.enabled else 'false' }}, fragment: {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }}, editing: false, saved: false }"
+          class="{{ 'selected' if s.enabled else '' }}">
+        <td>
+          <input type="checkbox" :checked="enabled" @change="
+            const fd = new FormData();
+            fd.append('server_id', '{{ s.id }}');
+            fd.append('enabled', $event.target.checked ? '1' : '0');
+            fetch('/mcp_bridges/toggle', { method: 'POST', body: fd })
+              .then(r => r.json()).then(d => { enabled = d.enabled; });
+          ">
+        </td>
+        <td>
+          <code>{{ s.id }}</code>
+          <div class="muted" style="font-size:11px">{{ s.display_name }}</div>
+        </td>
+        <td class="muted">{{ s.description }}</td>
+        <td><small class="muted">{{ s.url_hint or '—' }}</small></td>
+        <td>
+          <button @click="editing = !editing">edit prompt</button>
+        </td>
+        <tr x-show="editing" class="prompt-editor">
+          <td colspan="5">
+            <textarea x-model="fragment" rows="3" style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
+            <div class="actions">
+              <button @click="
+                const fd = new FormData();
+                fd.append('server_id', '{{ s.id }}');
+                fd.append('text', fragment);
+                fetch('/mcp_bridges/prompt_fragment', { method: 'POST', body: fd })
+                  .then(r => r.json()).then(d => { saved = d.ok; setTimeout(() => saved = false, 2000); });
+              ">save fragment</button>
+              <span class="saved-flash" x-show="saved" x-transition>✓ saved</span>
+            </div>
+          </td>
+        </tr>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<section style="margin-top:24px">
+  <h3>Notes</h3>
+  <ul class="muted" style="font-size:13px;line-height:1.6">
+    <li><strong>Preloaded</strong> servers ({{ servers|length }}) come from the matthewhand/mcp-openapi-proxy examples. They cannot be removed, only disabled.</li>
+    <li>When you enable a server, you also need to fill in real credentials in its <code>env</code> (e.g. <code>API_KEY</code>) — those aren't shipped in the seed. Edit at <code>~/reachy-subconscious-expression-app/external_profiles/subconscious_expression/mcp_servers_state.json</code> for now; a credential-editing UI is planned (M16).</li>
+    <li>The aggregated prompt addendum above will be appended to the conv-app system prompt on next chat-thread restart (after M11 brings the conv service back).</li>
+  </ul>
+</section>
+
+{% endblock %}

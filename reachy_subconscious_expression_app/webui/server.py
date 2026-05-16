@@ -43,6 +43,7 @@ NAV = [
     ("voice", "Voice"),
     ("tools", "Tools"),
     ("prompts", "Prompts"),
+    ("mcp_bridges", "MCP Bridges"),
     ("signals", "Signals"),
 ]
 
@@ -136,6 +137,36 @@ async def voice_preview(text: str = Form(...), engine: str = Form("")) -> JSONRe
     except Exception as e:
         log.exception("voice/preview failed")
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.get("/mcp_bridges", response_class=HTMLResponse)
+async def mcp_bridges(request: Request) -> HTMLResponse:
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    reg = MCPRegistry()
+    return _render(
+        request, "mcp_bridges",
+        servers=reg.list_all(),
+        aggregated_prompt=reg.aggregated_prompt_addendum(),
+    )
+
+
+@app.post("/mcp_bridges/toggle")
+async def mcp_bridges_toggle(server_id: str = Form(...),
+                             enabled: str = Form(...)) -> JSONResponse:
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    reg = MCPRegistry()
+    want = enabled.lower() in ("1", "true", "on", "yes")
+    ok = reg.enable(server_id) if want else reg.disable(server_id)
+    return JSONResponse({"ok": ok, "server_id": server_id, "enabled": want})
+
+
+@app.post("/mcp_bridges/prompt_fragment")
+async def mcp_bridges_prompt_fragment(server_id: str = Form(...),
+                                       text: str = Form("")) -> JSONResponse:
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    reg = MCPRegistry()
+    ok = reg.set_prompt_fragment(server_id, text)
+    return JSONResponse({"ok": ok, "server_id": server_id, "bytes": len(text)})
 
 
 @app.get("/signals", response_class=HTMLResponse)

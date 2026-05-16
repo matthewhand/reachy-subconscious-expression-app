@@ -64,11 +64,37 @@ def _title_for(mid: str) -> str:
     return "a milestone"
 
 
+SILENCE_FILE = Path("/tmp/reachy-notify-silence-until")
+
+
+def _silenced() -> tuple[bool, str]:
+    """If a future epoch timestamp is written in SILENCE_FILE, suppress announces."""
+    if not SILENCE_FILE.exists():
+        return False, ""
+    try:
+        until = int(SILENCE_FILE.read_text().strip().split()[0])
+    except Exception:
+        return False, ""
+    import time as _t
+    now = int(_t.time())
+    if until > now:
+        from datetime import datetime
+        remaining_h = (until - now) / 3600.0
+        return True, f"until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M} (~{remaining_h:.1f}h)"
+    return False, ""
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("milestone", help="e.g. M22.7")
     p.add_argument("--dry-run", action="store_true", help="print intended desires, don't enqueue")
+    p.add_argument("--force", action="store_true", help="ignore silence window")
     args = p.parse_args()
+
+    silenced, until = _silenced()
+    if silenced and not args.force:
+        log.info("notifications silenced (%s); skipping announce for %s", until, args.milestone)
+        return 0
 
     mid = args.milestone.strip()
     if not re.match(r"^M\d+(\.\d+)?$", mid):

@@ -1,0 +1,209 @@
+"""M29.1 — TDD contract tests for the MCP server registry.
+
+The registry holds preloaded MCP server configs (from
+mcp-openapi-proxy's examples/) plus user-added custom ones, with:
+  - enable/disable toggle per server
+  - per-server prompt fragment (LLM system-prompt addendum)
+  - aggregated prompt addendum from all enabled servers
+
+Persistence: a single JSON state file. Defaults: all preloaded → disabled.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from reachy_subconscious_expression_app.mcp_registry import (
+    MCPRegistry,
+    MCPServerConfig,
+)
+
+
+@pytest.fixture
+def state_path(tmp_path):
+    return tmp_path / "mcp_state.json"
+
+
+@pytest.fixture
+def registry(state_path):
+    return MCPRegistry(state_path=state_path)
+
+
+# ---- preload behaviour ----------------------------------------------------
+
+def test_preloaded_servers_count(registry):
+    all_servers = registry.list_all()
+    # We expect 13 preloaded from mcp-openapi-proxy examples
+    preloaded = [s for s in all_servers if s.source == "preloaded"]
+    assert len(preloaded) == 13
+
+
+def test_preloaded_servers_include_known_apis(registry):
+    ids = {s.id for s in registry.list_all()}
+    for expected in ("slack", "notion", "wolframalpha", "asana", "virustotal"):
+        assert expected in ids
+
+
+def test_preloaded_disabled_by_default(registry):
+    for s in registry.list_all():
+        if s.source == "preloaded":
+            assert s.enabled is False
+
+
+def test_preloaded_have_command_and_args(registry):
+    for s in registry.list_all():
+        if s.source == "preloaded":
+            assert s.command  # uvx
+            assert isinstance(s.args, list) and s.args
+
+
+def test_preloaded_have_env_with_spec_url(registry):
+    for s in registry.list_all():
+        if s.source == "preloaded":
+            assert "OPENAPI_SPEC_URL" in s.env
+
+
+def test_preloaded_have_display_name_and_description(registry):
+    for s in registry.list_all():
+        if s.source == "preloaded":
+            assert s.display_name
+            assert s.description
+
+
+# ---- toggle + state persistence ------------------------------------------
+
+def test_enable_persists(registry, state_path):
+    assert registry.enable("slack") is True
+    assert registry.get("slack").enabled is True
+    # Round-trip
+    fresh = MCPRegistry(state_path=state_path)
+    assert fresh.get("slack").enabled is True
+
+
+def test_disable_persists(registry, state_path):
+    registry.enable("slack")
+    registry.disable("slack")
+    fresh = MCPRegistry(state_path=state_path)
+    assert fresh.get("slack").enabled is False
+
+
+def test_enable_unknown_returns_false(registry):
+    assert registry.enable("not-a-real-server") is False
+
+
+def test_disable_unknown_returns_false(registry):
+    assert registry.disable("not-a-real-server") is False
+
+
+# ---- prompt fragments ----------------------------------------------------
+
+def test_set_prompt_fragment_persists(registry, state_path):
+    text = "When using Slack tools, prefer brief replies in DM channels."
+    assert registry.set_prompt_fragment("slack", text) is True
+    assert registry.get("slack").prompt_fragment == text
+    fresh = MCPRegistry(state_path=state_path)
+    assert fresh.get("slack").prompt_fragment == text
+
+
+def test_default_prompt_fragment_used_when_unset(registry):
+    """Preloaded server has a sensible default fragment; if user hasn't customized, use the default."""
+    s = registry.get("notion")
+    # The effective fragment = user override or default
+    eff = registry.effective_prompt_fragment("notion")
+    assert eff  # either user text or the seed default — never empty for known servers
+
+
+def test_user_override_wins_over_default(registry):
+    registry.set_prompt_fragment("notion", "custom override text")
+    assert registry.effective_prompt_fragment("notion") == "custom override text"
+
+
+def test_aggregated_prompt_empty_when_none_enabled(registry):
+    assert registry.aggregated_prompt_addendum() == ""
+
+
+def test_aggregated_prompt_single_enabled(registry):
+    registry.enable("slack")
+    out = registry.aggregated_prompt_addendum()
+    assert out  # non-empty
+    # contains the slack default fragment
+    assert "slack" in out.lower()
+
+
+def test_aggregated_prompt_concatenates_enabled(registry):
+    registry.enable("slack")
+    registry.enable("notion")
+    out = registry.aggregated_prompt_addendum()
+    assert "slack" in out.lower()
+    assert "notion" in out.lower()
+    # Each fragment separated by blank lines
+    assert "\n\n" in out
+
+
+def test_aggregated_prompt_skips_empty_fragments(registry):
+    registry.enable("slack")
+    registry.set_prompt_fragment("slack", "")  # empty
+    registry.enable("notion")
+    out = registry.aggregated_prompt_addendum()
+    # Only notion's fragment shows
+    assert "notion" in out.lower()
+
+
+# ---- custom server CRUD --------------------------------------------------
+
+def test_add_custom_server(registry):
+    custom = MCPServerConfig(
+        id="my-ha",
+        display_name="My HA bridge",
+        description="My local HA via mcp-openapi-proxy",
+        command="uvx",
+        args=["mcp-openapi-proxy"],
+        env={"OPENAPI_SPEC_URL": "file:///.../ha.yaml"},
+        source="custom",
+    )
+    assert registry.add_custom(custom) is True
+    assert registry.get("my-ha") is not None
+    assert registry.get("my-ha").source == "custom"
+
+
+def test_remove_custom_server(registry, state_path):
+    registry.add_custom(MCPServerConfig(
+        id="my-ha", display_name="My HA", description="x",
+        command="uvx", args=["mcp-openapi-proxy"], env={"OPENAPI_SPEC_URL": "x"},
+        source="custom",
+    ))
+    assert registry.remove("my-ha") is True
+    assert registry.get("my-ha") is None
+    fresh = MCPRegistry(state_path=state_path)
+    assert fresh.get("my-ha") is None
+
+
+def test_cannot_remove_preloaded(registry):
+    """Preloaded servers can be disabled but not removed."""
+    assert registry.remove("slack") is False
+    assert registry.get("slack") is not None
+
+
+def test_cannot_add_id_that_conflicts_with_preloaded(registry):
+    custom = MCPServerConfig(
+        id="slack",  # collides with preloaded
+        display_name="x", description="x", command="x", args=[], env={},
+        source="custom",
+    )
+    assert registry.add_custom(custom) is False
+
+
+# ---- to_mcp_servers_dict (for export to Claude Desktop format etc.) ------
+
+def test_export_to_mcp_servers_dict_only_enabled(registry):
+    registry.enable("slack")
+    out = registry.to_mcp_servers_dict()
+    assert "slack" in out
+    assert "notion" not in out
+    # Each entry has the canonical Claude-Desktop shape
+    assert "command" in out["slack"]
+    assert "args" in out["slack"]
+    assert "env" in out["slack"]

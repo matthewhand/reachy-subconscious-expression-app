@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "servers": {
+    "apis.guru": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "asana": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "box": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "elevenlabs": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "flyio": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "getzep": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "glama": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "netbox": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "notion": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "render": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "slack": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "virustotal": {
+      "enabled": false,
+      "prompt_fragment": ""
+    },
+    "wolframalpha": {
+      "enabled": false,
+      "prompt_fragment": ""
+    }
+  },
+  "custom": []
+}
