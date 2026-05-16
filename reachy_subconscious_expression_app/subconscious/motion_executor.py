@@ -108,24 +108,9 @@ def execute_desire(
 
 
 def _speak(text: str) -> None:
-    """Speak via espeak → plug:reachymini_audio_sink. Best-effort; never raises."""
-    import subprocess
-    import tempfile
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as t:
-        wav = t.name
+    """Speak via the configured TTS engine (M22). Best-effort; never raises."""
     try:
-        synth = subprocess.run(
-            ["espeak", "-s", "160", "-w", wav, text],
-            capture_output=True, text=True, timeout=10,
-        )
-        if synth.returncode != 0:
-            log.warning("espeak synth rc=%d: %s", synth.returncode, synth.stderr[:200])
-            return
-        play = subprocess.run(
-            ["aplay", "-q", "-D", "plug:reachymini_audio_sink", wav],
-            capture_output=True, text=True, timeout=30,
-        )
-        if play.returncode != 0:
-            log.warning("aplay rc=%d: %s", play.returncode, play.stderr[:200])
+        from ..tts import speak
+        speak(text)
     except Exception:
         log.exception("TTS failed (text=%r)", text[:50])

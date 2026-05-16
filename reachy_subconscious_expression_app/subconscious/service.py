@@ -20,6 +20,7 @@ from ..motor_lock import MotorLockHeld, motor_lock
 from ..primitives import default_registry
 from ..queue import DesiresQueue
 from .motion_executor import execute_desire
+from .motor_watchdog import MotorWatchdog
 from .state_machine import State, StateMachine
 
 log = logging.getLogger("subconscious")
@@ -57,16 +58,24 @@ class SubconsciousService:
                 reachy.wake_up()
                 log.info("subconscious connected + motors energized")
 
-                while not self._stop.is_set():
-                    desires = self.queue.drain()
-                    for d in desires:
-                        if self._stop.is_set():
-                            break
-                        try:
-                            execute_desire(d, reachy, self.registry)
-                        except Exception:
-                            log.exception("execute_desire raised; continuing")
-                    self._stop.wait(self.POLL_INTERVAL_S)
+                # M1.8: read-only watchdog observing motor positions.
+                watchdog = MotorWatchdog(reachy)
+                watchdog.start()
+                try:
+                    while not self._stop.is_set():
+                        desires = self.queue.drain()
+                        for d in desires:
+                            if self._stop.is_set():
+                                break
+                            try:
+                                watchdog.note_play_move_commanded()
+                                execute_desire(d, reachy, self.registry)
+                            except Exception:
+                                log.exception("execute_desire raised; continuing")
+                        self._stop.wait(self.POLL_INTERVAL_S)
+                finally:
+                    log.info("watchdog snapshot at shutdown: %s", watchdog.snapshot())
+                    watchdog.stop()
 
                 log.info("subconscious shutting down")
                 try:

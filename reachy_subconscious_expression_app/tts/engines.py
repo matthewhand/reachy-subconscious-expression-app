@@ -1,0 +1,327 @@
+"""TTS engines — espeak / piper / supertonic.
+
+All three implement the same `TTSEngine` Protocol:
+    synthesize_to_wav(text) -> Path
+    is_available() -> bool
+
+The top-level `speak(text)` picks the configured engine, synthesizes to a
+wav in /dev/shm (or /tmp), and plays via `aplay -D plug:reachymini_audio_sink`.
+No ReachyMini context required → motor-lock-safe.
+
+Engine selection precedence:
+  1. `engine_override` argument to speak()
+  2. file `/tmp/reachy-tts-engine.txt` (written by the WebUI)
+  3. env `REACHY_TTS_ENGINE`
+  4. DEFAULT_ENGINE (piper)
+  5. fall back to next available engine if chosen one fails on first synth
+  6. ultimate fallback: espeak (always available; documented as error-fallback)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Protocol
+
+log = logging.getLogger("tts")
+
+
+DEFAULT_ENGINE = "piper"
+DEFAULT_PIPER_VOICE = "en_US-lessac-low"
+DEFAULT_SUPERTONIC_VOICE = "M1"
+
+AUDIO_DEVICE = "plug:reachymini_audio_sink"
+
+# Picks /dev/shm if available (RAM-backed; cleaner) else /tmp.
+def _out_dir() -> Path:
+    for candidate in ("/dev/shm/reachy_tts", "/tmp/reachy_tts"):
+        try:
+            Path(candidate).mkdir(parents=True, exist_ok=True)
+            return Path(candidate)
+        except Exception:
+            continue
+    return Path(tempfile.gettempdir())
+
+
+def _checksum(text: str, extra: str = "") -> str:
+    return hashlib.sha256((text + "|" + extra).encode()).hexdigest()[:16]
+
+
+ENGINE_CONFIG_FILE = Path(os.environ.get(
+    "REACHY_TTS_ENGINE_FILE", "/tmp/reachy-tts-engine.txt"
+))
+
+
+# ---------- Protocol ------------------------------------------------------
+
+class TTSEngine(Protocol):
+    engine_id: str
+
+    def is_available(self) -> bool: ...
+    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None: ...
+
+
+# ---------- espeak (error fallback) ---------------------------------------
+
+class EspeakEngine:
+    engine_id = "espeak"
+
+    def is_available(self) -> bool:
+        from shutil import which
+        return which("espeak") is not None
+
+    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+        out = _out_dir() / f"espeak-{_checksum(text, voice or '')}.wav"
+        if out.exists():
+            return out
+        try:
+            rc = subprocess.run(
+                ["espeak", "-s", "160", "-w", str(out), text],
+                capture_output=True, text=True, timeout=15,
+            )
+        except Exception:
+            log.exception("espeak failed")
+            return None
+        if rc.returncode != 0:
+            log.warning("espeak rc=%d: %s", rc.returncode, rc.stderr[:200])
+            return None
+        return out
+
+
+# ---------- piper (neural) ------------------------------------------------
+
+class PiperEngine:
+    engine_id = "piper"
+    _voice_cache: dict = {}  # voice_id -> PiperVoice instance
+
+    def is_available(self) -> bool:
+        try:
+            import piper  # noqa
+            return True
+        except ImportError:
+            return False
+
+    def _load_voice(self, voice_id: str):
+        if voice_id in self._voice_cache:
+            return self._voice_cache[voice_id]
+        try:
+            from piper import PiperVoice
+            from huggingface_hub import hf_hub_download
+        except ImportError:
+            return None
+        parts = voice_id.split("-")
+        if len(parts) != 3:
+            log.warning("piper voice id %r must be LOCALE-NAME-STYLE", voice_id)
+            return None
+        locale, name, style = parts
+        short_lang = locale.split("_")[0] if "_" in locale else locale[:2].lower()
+        onnx_path = f"{short_lang}/{locale}/{name}/{style}/{voice_id}.onnx"
+        json_path = f"{short_lang}/{locale}/{name}/{style}/{voice_id}.onnx.json"
+        try:
+            onnx = hf_hub_download(repo_id="rhasspy/piper-voices", filename=onnx_path)
+            cfg = hf_hub_download(repo_id="rhasspy/piper-voices", filename=json_path)
+            voice = PiperVoice.load(onnx, config_path=cfg)
+            self._voice_cache[voice_id] = voice
+            return voice
+        except Exception as e:
+            log.warning("piper voice load failed for %r: %s", voice_id, e)
+            return None
+
+    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+        vid = voice or DEFAULT_PIPER_VOICE
+        v = self._load_voice(vid)
+        if v is None:
+            return None
+        out = _out_dir() / f"piper-{vid}-{_checksum(text, vid)}.wav"
+        if out.exists():
+            return out
+        try:
+            import wave
+            with wave.open(str(out), "wb") as wf:
+                v.synthesize_wav(text, wf)
+        except Exception:
+            log.exception("piper synthesize failed")
+            return None
+        if not out.exists() or out.stat().st_size == 0:
+            return None
+        return out
+
+
+# ---------- supertonic (neural) -------------------------------------------
+
+class SupertonicEngine:
+    engine_id = "supertonic"
+    _tts = None  # lazy-loaded singleton
+
+    def is_available(self) -> bool:
+        try:
+            import supertonic  # noqa
+            return True
+        except ImportError:
+            return False
+
+    def _load(self):
+        if self._tts is not None:
+            return self._tts
+        try:
+            from supertonic import TTS
+            self._tts = TTS(auto_download=True)
+            return self._tts
+        except Exception as e:
+            log.warning("supertonic load failed: %s", e)
+            return None
+
+    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+        vname = voice or DEFAULT_SUPERTONIC_VOICE
+        tts = self._load()
+        if tts is None:
+            return None
+        out = _out_dir() / f"supertonic-{vname}-{_checksum(text, vname)}.wav"
+        if out.exists():
+            return out
+        try:
+            style = tts.get_voice_style(voice_name=vname)
+            wav, _dur = tts.synthesize(text, voice_style=style, total_steps=5, speed=1.1)
+            tts.save_audio(wav, str(out))
+        except Exception:
+            log.exception("supertonic synthesize failed")
+            return None
+        if not out.exists() or out.stat().st_size == 0:
+            return None
+        return out
+
+
+# ---------- registry ------------------------------------------------------
+
+ENGINES: dict[str, TTSEngine] = {
+    "piper": PiperEngine(),
+    "supertonic": SupertonicEngine(),
+    "espeak": EspeakEngine(),  # last so it's tried as fallback last
+}
+
+# Curated short-list of voices the WebUI offers. Full piper catalog is huge;
+# we ship a handful with different voices/genders/styles. User can paste any
+# valid LOCALE-NAME-STYLE id manually if they want more.
+PIPER_VOICES = [
+    "en_US-lessac-low",      # default; clean female-ish
+    "en_US-lessac-medium",   # higher fidelity
+    "en_US-ryan-low",        # male
+    "en_US-ryan-medium",     # male
+    "en_US-amy-low",         # female
+    "en_US-amy-medium",      # female
+    "en_GB-alan-low",        # British male
+    "en_GB-jenny_dioco-medium",  # British female
+]
+SUPERTONIC_VOICES = ["M1", "M2", "F1", "F2"]  # supertonic exposes voice styles
+ESPEAK_VOICES: list[str] = []  # not configurable in our wrapper
+
+
+def list_voices(engine_id: str) -> list[str]:
+    if engine_id == "piper":
+        return list(PIPER_VOICES)
+    if engine_id == "supertonic":
+        return list(SUPERTONIC_VOICES)
+    return []
+
+
+# ---------- engine selection ----------------------------------------------
+
+def get_engine(engine_override: str | None = None) -> tuple[str, TTSEngine]:
+    """Pick an engine; falls back through available engines on unavailability."""
+    candidates: list[str] = []
+    if engine_override:
+        candidates.append(engine_override)
+    # File-configured selection from the WebUI
+    if ENGINE_CONFIG_FILE.exists():
+        try:
+            sel = ENGINE_CONFIG_FILE.read_text().strip().split("\n", 1)[0].strip()
+            if sel:
+                candidates.append(sel)
+        except Exception:
+            pass
+    env_sel = os.environ.get("REACHY_TTS_ENGINE")
+    if env_sel:
+        candidates.append(env_sel)
+    candidates.append(DEFAULT_ENGINE)
+    # Ensure espeak is always the final fallback
+    candidates.append("espeak")
+
+    seen: set[str] = set()
+    for c in candidates:
+        if c in seen:
+            continue
+        seen.add(c)
+        eng = ENGINES.get(c)
+        if eng is None:
+            continue
+        if eng.is_available():
+            return c, eng
+    # Should never happen — espeak is "always" available — but type-safe.
+    return "espeak", EspeakEngine()
+
+
+# ---------- top-level speak() ---------------------------------------------
+
+def speak(text: str, *, engine: str | None = None, voice: str | None = None) -> bool:
+    """Synthesize + play. Returns True on success."""
+    if not text:
+        return False
+    engine_id, eng = get_engine(engine)
+    log.info("speak engine=%s voice=%r text=%r", engine_id, voice, text[:60])
+    wav = eng.synthesize_to_wav(text, voice=voice)
+    if wav is None and engine_id != "espeak":
+        # Engine failed — fall through to espeak as last resort.
+        log.warning("engine %s returned no wav; falling back to espeak", engine_id)
+        wav = EspeakEngine().synthesize_to_wav(text)
+        engine_id = "espeak"
+    if wav is None:
+        log.error("all TTS engines failed for text=%r", text[:60])
+        return False
+    try:
+        rc = subprocess.run(
+            ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
+            capture_output=True, text=True, timeout=60,
+        )
+    except Exception:
+        log.exception("aplay failed")
+        return False
+    if rc.returncode != 0:
+        log.warning("aplay rc=%d stderr=%r", rc.returncode, rc.stderr[:200])
+        return False
+    return True
+
+
+# ---------- WebUI helpers -------------------------------------------------
+
+def current_selection() -> dict:
+    """For the WebUI Voice tab."""
+    engine_id, _ = get_engine()
+    voice = os.environ.get("REACHY_TTS_VOICE")
+    if not voice:
+        if engine_id == "piper":
+            voice = DEFAULT_PIPER_VOICE
+        elif engine_id == "supertonic":
+            voice = DEFAULT_SUPERTONIC_VOICE
+        else:
+            voice = ""
+    return {
+        "engine_id": engine_id,
+        "voice": voice,
+        "available_engines": [
+            {"id": eid, "available": e.is_available()}
+            for eid, e in ENGINES.items()
+        ],
+        "voices_by_engine": {
+            eid: list_voices(eid) for eid in ENGINES.keys()
+        },
+    }
+
+
+def set_selection(engine_id: str) -> None:
+    """Persist a chosen engine via the config file."""
+    ENGINE_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ENGINE_CONFIG_FILE.write_text(engine_id.strip() + "\n")

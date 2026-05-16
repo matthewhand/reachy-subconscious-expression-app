@@ -40,6 +40,7 @@ NAV = [
     ("overview", "Overview"),
     ("wake_words", "Wake words"),
     ("backends", "Backends"),
+    ("voice", "Voice"),
     ("tools", "Tools"),
     ("prompts", "Prompts"),
     ("signals", "Signals"),
@@ -103,6 +104,38 @@ async def save_prompt(name: str = Form(...), text: str = Form(...)) -> JSONRespo
                 log.exception("prompt save failed")
                 return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
     return JSONResponse({"ok": False, "error": f"unknown prompt {name!r}"}, status_code=404)
+
+
+@app.get("/voice", response_class=HTMLResponse)
+async def voice(request: Request) -> HTMLResponse:
+    from reachy_subconscious_expression_app.tts import engines as tts
+    return _render(request, "voice", sel=tts.current_selection())
+
+
+@app.post("/voice/select")
+async def voice_select(engine: str = Form(...)) -> JSONResponse:
+    try:
+        from reachy_subconscious_expression_app.tts import engines as tts
+        tts.set_selection(engine)
+        log.info("voice engine set to %r", engine)
+        return JSONResponse({"ok": True, "engine": engine})
+    except Exception as e:
+        log.exception("voice/select failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.post("/voice/preview")
+async def voice_preview(text: str = Form(...), engine: str = Form("")) -> JSONResponse:
+    try:
+        from reachy_subconscious_expression_app.tts import speak
+        from reachy_subconscious_expression_app.tts import engines as tts
+        chosen_engine = engine or None
+        ok = speak(text, engine=chosen_engine)
+        resolved_id, _ = tts.get_engine(chosen_engine)
+        return JSONResponse({"ok": ok, "engine_id": resolved_id})
+    except Exception as e:
+        log.exception("voice/preview failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 
 @app.get("/signals", response_class=HTMLResponse)

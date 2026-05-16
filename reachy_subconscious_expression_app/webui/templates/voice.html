@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Voice (TTS)</h2>
+  <p class="muted">Pick the engine + voice the robot uses for spoken announcements. Espeak is the ultimate error-fallback. Piper and Supertonic are neural and on-device.</p>
+</section>
+
+<section class="prompt-card" x-data="{ saved: false, savedAt: null, previewMsg: null }">
+  <h3>Engine</h3>
+  <div class="meta">
+    <div>Current: <code>{{ sel.engine_id }}</code></div>
+  </div>
+  <form @submit.prevent="
+    const fd = new FormData($el);
+    fetch('/voice/select', { method: 'POST', body: fd })
+      .then(r => r.json())
+      .then(d => { saved = d.ok; savedAt = new Date().toLocaleTimeString(); })
+  ">
+    <table class="backends">
+      <thead><tr><th></th><th>Engine</th><th>Available</th></tr></thead>
+      <tbody>
+        {% for e in sel.available_engines %}
+          <tr class="{{ 'selected' if e.id == sel.engine_id else '' }}">
+            <td>
+              <input type="radio" name="engine" value="{{ e.id }}" {% if e.id == sel.engine_id %}checked{% endif %}>
+            </td>
+            <td>
+              <code>{{ e.id }}</code>
+              {% if e.id == 'espeak' %}<span class="muted">— fallback only</span>{% endif %}
+            </td>
+            <td>
+              {% if e.available %}
+                <span class="badge on-device">🤖 on-device</span>
+              {% else %}
+                <span class="muted">not installed</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="actions">
+      <button type="submit">Save selection</button>
+      <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span></span>
+    </div>
+  </form>
+</section>
+
+<section class="prompt-card" x-data="{ previewing: false, previewResult: null }">
+  <h3>Preview</h3>
+  <form @submit.prevent="
+    previewing = true; previewResult = null;
+    const fd = new FormData($el);
+    fetch('/voice/preview', { method: 'POST', body: fd })
+      .then(r => r.json())
+      .then(d => { previewing = false; previewResult = d; })
+  ">
+    <input type="text" name="text" value="Hello, I am the Reachy Mini robot. How do I sound?" style="width:80%;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
+    <select name="engine" style="padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
+      <option value="">(current)</option>
+      {% for e in sel.available_engines %}{% if e.available %}
+        <option value="{{ e.id }}">{{ e.id }}</option>
+      {% endif %}{% endfor %}
+    </select>
+    <div class="actions">
+      <button type="submit" :disabled="previewing"><span x-text="previewing ? 'speaking...' : 'Speak'"></span></button>
+      <span class="muted" x-show="previewResult" x-text="previewResult ? (previewResult.ok ? '✓ ' + previewResult.engine_id : '✗ ' + (previewResult.error || 'failed')) : ''"></span>
+    </div>
+  </form>
+</section>
+
+<section>
+  <h3>Available voices per engine</h3>
+  <table>
+    <thead><tr><th>Engine</th><th>Voices</th></tr></thead>
+    <tbody>
+      {% for eid, vs in sel.voices_by_engine.items() %}
+        <tr>
+          <td><code>{{ eid }}</code></td>
+          <td>
+            {% if vs %}
+              {% for v in vs %}<code style="margin-right:8px">{{ v }}</code>{% endfor %}
+            {% else %}
+              <span class="muted">n/a</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">Piper has a much larger upstream catalog at <a href="https://huggingface.co/rhasspy/piper-voices" target="_blank">rhasspy/piper-voices</a>. Models are downloaded + cached on first use (~50 MB each).</p>
+</section>
+
+{% endblock %}
