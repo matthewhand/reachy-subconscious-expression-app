@@ -1,0 +1,245 @@
+"""Primitive registry — single source of truth for the dance + emotion catalog.
+
+Subconscious thread owns one instance; conscious thread queries it only via
+the discovery tools (`list_dances()`, `list_emotions()`).
+
+We do NOT bake the catalog into the chat system prompt — token cost is high
+and the catalog changes when libraries update. The LLM calls discovery tools
+when (and only when) it wants explicit primitive names.
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+from dataclasses import dataclass
+from typing import Iterable, Literal
+
+log = logging.getLogger("primitives")
+
+PrimitiveKind = Literal["dance", "emotion"]
+
+
+@dataclass(frozen=True)
+class Primitive:
+    """A single motion primitive entry."""
+    kind: PrimitiveKind
+    name: str
+    description: str
+    # duration_s is best-effort — emotions return the recorded length;
+    # dances are procedural so we use a sensible default until played.
+    duration_s: float
+
+
+# Hand-written intent→primitive mapping. Rule table v1 per DESIGN.md M4
+# decision. Each entry is (intent, prosody) → list of candidate primitive
+# names. The subconscious calls pick_for_intent(); it filters the candidates
+# by what's actually in the registry and returns one uniformly at random.
+#
+# Prosody=None means "any prosody". When a specific prosody match exists it
+# wins over the None fallback.
+INTENT_TO_PRIMITIVES: dict[tuple[str, str | None], list[str]] = {
+    # acknowledge — short, affirmative
+    ("acknowledge", None): ["understanding1", "understanding2", "yes1", "uh_huh_tilt"],
+    ("acknowledge", "warm"): ["understanding2", "yes1"],
+    ("acknowledge", "terse"): ["yeah_nod", "uh_huh_tilt"],
+
+    # answer — declarative finished
+    ("answer", None): ["understanding1", "yes1", "helpful1"],
+
+    # greet — hello
+    ("greet", None): ["welcoming1", "welcoming2", "helpful1"],
+    ("greet", "energetic"): ["welcoming1", "enthusiastic1"],
+    ("greet", "warm"): ["welcoming2", "helpful1"],
+
+    # decline — saying no
+    ("decline", None): ["no1", "no_sad1", "displeased1", "displeased2"],
+    ("decline", "energetic"): ["no_excited1", "displeased1"],
+    ("decline", "terse"): ["no1"],
+    ("decline", "serious"): ["displeased2", "no_sad1"],
+
+    # clarify — asking back
+    ("clarify", None): ["inquiring1", "inquiring2", "inquiring3", "confused1", "incomprehensible2"],
+    ("clarify", "terse"): ["inquiring3"],
+
+    # alert — surprise / sudden
+    ("alert", None): ["surprised1", "surprised2", "fear1"],
+    ("alert", "serious"): ["alert", "irritated1"],
+
+    # amused — laughing, playful
+    ("amused", None): ["laughing1", "laughing2", "cheerful1", "dance1"],
+    ("amused", "energetic"): ["laughing1", "dance1", "dance3", "enthusiastic1"],
+    ("amused", "warm"): ["cheerful1", "laughing2", "helpful1"],
+
+    # curious — looking around
+    ("curious", None): ["curious1", "inquiring2", "thoughtful1", "thoughtful2"],
+    ("curious", "calm"): ["thoughtful1", "thoughtful2"],
+
+    # calm — neutral, low-energy resting
+    ("calm", None): ["serenity1", "calming1", "indifferent1", "attentive1"],
+    ("calm", "calm"): ["serenity1", "calming1"],
+}
+
+# Hard-coded fallback if nothing in the table matches the live registry.
+# Should be a primitive everyone has (verified at startup).
+ULTIMATE_FALLBACK = "yeah_nod"
+
+
+# Default duration_s for a dance (procedural; real duration is move-dependent).
+_DEFAULT_DANCE_DURATION_S = 3.0
+
+
+class PrimitiveRegistry:
+    """Wraps the dance + emotion libraries with a uniform interface."""
+
+    def __init__(
+        self,
+        dances: dict[str, Primitive] | None = None,
+        emotions: dict[str, Primitive] | None = None,
+    ) -> None:
+        # Allow injection for tests; otherwise lazy-load from real libraries.
+        self._dances = dances
+        self._emotions = emotions
+
+    # ---- loading ---------------------------------------------------------
+
+    def _load_dances(self) -> dict[str, Primitive]:
+        if self._dances is not None:
+            return self._dances
+        try:
+            from reachy_mini_dances_library.collection.dance import AVAILABLE_MOVES
+        except ImportError as e:
+            log.warning("dance library import failed: %s; registry will be empty", e)
+            self._dances = {}
+            return self._dances
+        result: dict[str, Primitive] = {}
+        for name, (_func, _params, meta) in AVAILABLE_MOVES.items():
+            desc = (meta or {}).get("description", "")
+            result[name] = Primitive(
+                kind="dance", name=name, description=desc,
+                duration_s=_DEFAULT_DANCE_DURATION_S,
+            )
+        self._dances = result
+        log.info("loaded %d dances", len(result))
+        return result
+
+    def _load_emotions(self) -> dict[str, Primitive]:
+        if self._emotions is not None:
+            return self._emotions
+        try:
+            from reachy_mini.motion.recorded_move import RecordedMoves
+        except ImportError as e:
+            log.warning("emotion library import failed: %s; registry will be empty", e)
+            self._emotions = {}
+            return self._emotions
+        try:
+            moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
+            names = moves.list_moves()
+        except Exception as e:
+            log.warning("emotion library load failed: %s; registry will be empty", e)
+            self._emotions = {}
+            return self._emotions
+        result: dict[str, Primitive] = {}
+        for n in names:
+            try:
+                rec = moves.get(n)
+                desc = rec.description or ""
+                # The recorded move has duration via len()/sample-rate; SDK
+                # exposes it as `duration` attr on some versions; fall back.
+                dur = float(getattr(rec, "duration", 2.0))
+            except Exception as e:
+                log.warning("emotion %r metadata load failed: %s", n, e)
+                desc, dur = "", 2.0
+            result[n] = Primitive(kind="emotion", name=n, description=desc, duration_s=dur)
+        self._emotions = result
+        log.info("loaded %d emotions", len(result))
+        return result
+
+    # ---- public API ------------------------------------------------------
+
+    def dances(self) -> dict[str, Primitive]:
+        return self._load_dances()
+
+    def emotions(self) -> dict[str, Primitive]:
+        return self._load_emotions()
+
+    def all(self) -> dict[str, Primitive]:
+        return {**self._load_dances(), **self._load_emotions()}
+
+    def get(self, name: str) -> Primitive | None:
+        return self.all().get(name)
+
+    def validate_name(self, kind: PrimitiveKind, name: str) -> bool:
+        if kind == "dance":
+            return name in self._load_dances()
+        if kind == "emotion":
+            return name in self._load_emotions()
+        return False
+
+    def pick_for_intent(
+        self,
+        intent: str,
+        prosody: str | None = None,
+        recent_history: object | None = None,  # unused in v1; M9 may use it
+        rng: random.Random | None = None,
+    ) -> str:
+        """Return one primitive name for (intent, prosody).
+
+        v1: rule table over INTENT_TO_PRIMITIVES, filtered by live registry,
+        chosen uniformly at random. Always returns a name that exists in the
+        registry — even if it has to fall back to ULTIMATE_FALLBACK.
+        """
+        rng = rng or random
+        all_names = set(self.all())
+
+        # Try (intent, specific prosody) first, then (intent, None).
+        candidate_keys = [(intent, prosody), (intent, None)] if prosody else [(intent, None)]
+
+        for key in candidate_keys:
+            candidates = [c for c in INTENT_TO_PRIMITIVES.get(key, []) if c in all_names]
+            if candidates:
+                pick = rng.choice(candidates)
+                log.debug("pick_for_intent(%r, %r) -> %r from %s",
+                          intent, prosody, pick, key)
+                return pick
+
+        # No rule-table match. Try a name literally equal to the intent.
+        if intent in all_names:
+            return intent
+
+        # Final fallback.
+        if ULTIMATE_FALLBACK in all_names:
+            log.warning("pick_for_intent: no rule for (%r, %r); falling back to %r",
+                        intent, prosody, ULTIMATE_FALLBACK)
+            return ULTIMATE_FALLBACK
+        if all_names:
+            pick = rng.choice(sorted(all_names))
+            log.warning("pick_for_intent: no rule or fallback; random pick %r", pick)
+            return pick
+        raise RuntimeError("primitive registry is empty")
+
+    # ---- discovery-tool helpers (the conscious-side tools call these) ----
+
+    def list_dances_payload(self) -> list[dict]:
+        return [
+            {"name": p.name, "description": p.description}
+            for p in sorted(self._load_dances().values(), key=lambda x: x.name)
+        ]
+
+    def list_emotions_payload(self) -> list[dict]:
+        return [
+            {"name": p.name, "description": p.description}
+            for p in sorted(self._load_emotions().values(), key=lambda x: x.name)
+        ]
+
+
+# Lazy module-level singleton so tests can substitute. The subconscious will
+# construct + own its own instance for production.
+_default: PrimitiveRegistry | None = None
+
+
+def default_registry() -> PrimitiveRegistry:
+    global _default
+    if _default is None:
+        _default = PrimitiveRegistry()
+    return _default
