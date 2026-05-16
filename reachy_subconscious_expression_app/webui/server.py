@@ -79,7 +79,100 @@ async def wake_words(request: Request) -> HTMLResponse:
 
 @app.get("/backends", response_class=HTMLResponse)
 async def backends(request: Request) -> HTMLResponse:
-    return _render(request, "backends", backends=src.backends())
+    from reachy_subconscious_expression_app import llm_models
+    return _render(
+        request, "backends",
+        backends=src.backends(),
+        curated_models=llm_models.list_curated(),
+        current_model=llm_models.read_current_model(),
+    )
+
+
+@app.post("/backends/model")
+async def backends_set_model(model_id: str = Form(...)) -> JSONResponse:
+    """M31 — persist the active LLM model id (curated or freeform)."""
+    from reachy_subconscious_expression_app import llm_models
+    model_id = model_id.strip()
+    if not model_id:
+        return JSONResponse({"ok": False, "error": "model_id is required"}, status_code=400)
+    llm_models.write_current_model(model_id)
+    return JSONResponse({"ok": True, "model_id": model_id, "curated": llm_models.is_curated(model_id)})
+
+
+@app.post("/backends/model/test")
+async def backends_test_model(
+    model_id: str = Form(...),
+    with_tool: str = Form("true"),
+) -> JSONResponse:
+    """M31 — live probe a model: roundtrip + (optional) tool-call check.
+
+    Reads the HF token from `~/.cache/huggingface/token` (file produced by
+    `huggingface-cli login`). 30 s timeout.
+    """
+    import asyncio as _aio
+    import time as _time
+    from pathlib import Path as _Path
+    from openai import AsyncOpenAI
+
+    tok_file = _Path.home() / ".cache" / "huggingface" / "token"
+    if not tok_file.exists():
+        return JSONResponse(
+            {"ok": False, "error": "no HF token at ~/.cache/huggingface/token"},
+            status_code=400,
+        )
+    token = tok_file.read_text().strip()
+    want_tool = with_tool.lower() in ("1", "true", "yes", "on")
+
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get current weather for a city. Returns Celsius.",
+            "parameters": {"type": "object",
+                           "properties": {"city": {"type": "string"}},
+                           "required": ["city"]},
+        }
+    }] if want_tool else None
+
+    client = AsyncOpenAI(
+        api_key=token,
+        base_url="https://router.huggingface.co/v1",
+        timeout=30,
+    )
+
+    async def _probe():
+        t0 = _time.time()
+        msgs = (
+            [{"role": "user", "content": "What's the weather in Paris? Use the tool."}]
+            if want_tool else
+            [{"role": "user", "content": "Say the literal word OK and nothing else."}]
+        )
+        kwargs = dict(model=model_id, messages=msgs, max_tokens=200)
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+        r = await client.chat.completions.create(**kwargs)
+        dt_ms = int((_time.time() - t0) * 1000)
+        msg = r.choices[0].message
+        tcs = msg.tool_calls or []
+        return {
+            "ok": True,
+            "model_id": model_id,
+            "latency_ms": dt_ms,
+            "tool_called": bool(tcs),
+            "tool_name": tcs[0].function.name if tcs else None,
+            "tool_args": tcs[0].function.arguments if tcs else None,
+            "reply_text": msg.content,
+            "wanted_tool": want_tool,
+        }
+
+    try:
+        result = await _aio.wait_for(_probe(), timeout=35.0)
+    except _aio.TimeoutError:
+        return JSONResponse({"ok": False, "error": "probe timed out after 35s"}, status_code=504)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+    return JSONResponse(result)
 
 
 @app.get("/tools", response_class=HTMLResponse)

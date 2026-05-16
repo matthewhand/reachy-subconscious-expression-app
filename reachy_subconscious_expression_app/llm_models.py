@@ -1,0 +1,128 @@
+"""M31 — Curated LLM model catalog + current-selection persistence.
+
+The UI exposes:
+  - a dropdown of vetted "warm + tool-capable" model IDs (this file)
+  - a freeform text input for custom IDs
+  - a "Test" button that probes whichever ID is selected
+
+The catalog below is the result of a live audit on 2026-05-16 against the
+Hugging Face Inference Providers router (`router.huggingface.co/v1`) with
+the user's HF token. Every entry passed: (a) a 'reply OK' chat-completion
+roundtrip and (b) a tool-call probe that emitted a well-formed
+`tool_calls[0].function` in the OpenAI shape.
+
+`latency_ms` is the observed roundtrip from the audit. Cold start is
+worse; warm steady-state is generally faster. Treat these as ballpark.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+
+log = logging.getLogger("llm_models")
+
+
+@dataclass(frozen=True)
+class ModelEntry:
+    id: str
+    label: str
+    tier: str       # "fast" | "medium" | "slow" | "reasoning"
+    params: str     # eg "8B", "70B", "1.1T"
+    latency_ms: int
+    notes: str = ""
+
+
+# Audit date: 2026-05-16. All these passed live tool-call probes on HF router.
+CURATED_MODELS: tuple[ModelEntry, ...] = (
+    # ---- Fast tier (<1.5 s observed roundtrip on warm HF router) ----
+    ModelEntry("meta-llama/Llama-3.3-70B-Instruct",        "Llama 3.3 70B Instruct",      "fast", "70B",  650,
+               "Meta. Solid all-rounder, fast, well-tested for tool-calls."),
+    ModelEntry("openai/gpt-oss-20b",                       "OpenAI gpt-oss 20B",          "fast", "20B",  830,
+               "OpenAI open-weight. Light + quick."),
+    ModelEntry("google/gemma-4-26B-A4B-it",                "Gemma 4 26B-A4B Instruct",    "fast", "26B", 1010,
+               "Google. MoE."),
+    ModelEntry("Qwen/Qwen3-Coder-30B-A3B-Instruct",        "Qwen3 Coder 30B A3B",         "fast", "30B", 1280,
+               "Code-leaning; still handles general tool-calls fine."),
+    ModelEntry("moonshotai/Kimi-K2.6",                     "Kimi K2.6",                   "fast", "1.1T",1260,
+               "Moonshot. Massive params, surprisingly fast warm."),
+    ModelEntry("Qwen/Qwen3-4B-Instruct-2507",              "Qwen3 4B Instruct",           "fast", "4B",  1350,
+               "Tiny + fast. Good for the expression LLM."),
+
+    # ---- Medium tier (1.5-3 s) ----
+    ModelEntry("zai-org/GLM-5.1",                          "GLM 5.1",                     "medium", "754B", 1510,
+               "Zhipu. Big model, recent."),
+    ModelEntry("google/gemma-4-31B-it",                    "Gemma 4 31B Instruct",        "medium", "33B", 1590,
+               "Google."),
+    ModelEntry("Qwen/Qwen3-Coder-Next",                    "Qwen3 Coder Next",            "medium", "?",   1670,
+               "Frontier Qwen code model."),
+    ModelEntry("deepseek-ai/DeepSeek-V4-Flash",            "DeepSeek V4 Flash",           "medium", "158B",1840,
+               "DeepSeek's fast tier of V4."),
+    ModelEntry("Qwen/Qwen3.6-35B-A3B",                     "Qwen3.6 35B-A3B",             "medium", "36B", 1850,
+               "Qwen MoE."),
+    ModelEntry("openai/gpt-oss-120b",                      "OpenAI gpt-oss 120B",         "medium", "120B",2510,
+               "Larger open-weight from OpenAI."),
+    ModelEntry("stepfun-ai/Step-3.5-Flash",                "Step 3.5 Flash",              "medium", "?",   2830,
+               "StepFun."),
+
+    # ---- Slow tier (3-5 s) ----
+    ModelEntry("deepseek-ai/DeepSeek-V4-Pro",              "DeepSeek V4 Pro",             "slow", "862B",3130,
+               "DeepSeek frontier tier."),
+    ModelEntry("deepseek-ai/DeepSeek-V3.2",                "DeepSeek V3.2",               "slow", "?",   3750,
+               "Previous-gen DeepSeek; still strong at tools."),
+    ModelEntry("MiniMaxAI/MiniMax-M2.7",                   "MiniMax M2.7",                "slow", "?",   3860,
+               "MiniMax."),
+
+    # ---- Reasoning tier (slowest; emits chain-of-thought) ----
+    ModelEntry("deepseek-ai/DeepSeek-R1",                  "DeepSeek R1 (reasoning)",     "reasoning","?",15150,
+               "Reasoning model. Slow but very capable on hard tool-call planning."),
+)
+
+
+DEFAULT_MODEL_ID = "meta-llama/Llama-3.3-70B-Instruct"
+
+
+# ---- persistence ---------------------------------------------------------
+
+DEFAULT_STATE_FILE = (
+    Path.home() / "reachy-subconscious-expression-app"
+    / "external_profiles" / "subconscious_expression"
+    / "llm_model_state.json"
+)
+
+
+def read_current_model(state_path: Path | None = None) -> str:
+    """Returns the active model id. Order: env MODEL_NAME → state file → default."""
+    import os
+    env = os.environ.get("MODEL_NAME")
+    if env:
+        return env
+    p = state_path or DEFAULT_STATE_FILE
+    if p.exists():
+        try:
+            data = json.loads(p.read_text())
+            mid = data.get("model_id")
+            if mid:
+                return mid
+        except Exception:
+            log.warning("llm_model_state unreadable; using default")
+    return DEFAULT_MODEL_ID
+
+
+def write_current_model(model_id: str, state_path: Path | None = None) -> None:
+    """Persist `model_id` as the active selection. Free-form, no whitelist check."""
+    p = state_path or DEFAULT_STATE_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"model_id": model_id}, indent=2))
+
+
+def list_curated() -> list[dict]:
+    """Return curated catalog as list of dicts (JSON-friendly for templates)."""
+    return [asdict(m) for m in CURATED_MODELS]
+
+
+def is_curated(model_id: str) -> bool:
+    return any(m.id == model_id for m in CURATED_MODELS)
