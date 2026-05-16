@@ -15,10 +15,16 @@ from typing import Iterable
 
 HOME = Path.home()
 STATUS_MD = HOME / "reachy-subconscious-expression-app" / "STATUS.md"
-WAKEWORDS_DIR = (
+
+# Prefer our bundled wakeword models (M7) over the refs copy; fall back to refs.
+_BUNDLED_WAKEWORDS = (
+    Path(__file__).resolve().parent.parent / "wakewords" / "models"
+)
+_REFS_WAKEWORDS = (
     HOME / "refs" / "reachy_mini_home_assistant"
     / "reachy_mini_home_assistant" / "wakewords"
 )
+WAKEWORDS_DIR = _BUNDLED_WAKEWORDS if _BUNDLED_WAKEWORDS.exists() else _REFS_WAKEWORDS
 
 
 # ---------- milestones ----------------------------------------------------
