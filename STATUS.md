@@ -11,8 +11,8 @@ Last updated: 2026-05-16 (autonomous run starting after M1.5).
 | M2 | ✅ | WebUI on stock conv app | FastAPI + HTMX + Alpine, 6 tabs, port 8082. **Running as systemd service.** |
 | M3 | ✅ | Motion-desire schema + Pydantic | 24 contract tests; extra-fields forbidden; intensity/duration bounds. |
 | M4 | ✅ | Primitive registry + discovery tools | Rule-table v1 maps (intent, prosody) → primitive; 15 tests incl. live-lib smoke. |
-| M5 | 🔨 | External-profile with desire-emitting tools | |
-| M6 | ⬜ | Subconscious service v1 | |
+| M5 | ✅ | External-profile with desire-emitting tools | 6 tools (desire_intent/dance/emotion, list_dances/emotions, sleep) + JSON-line queue. Live conv-app integration deferred to M11. |
+| M6 | 🔨 | Subconscious service v1 | |
 | M7 | ⬜ | Wake-word integration | pymicro default. |
 | M8 | ⬜ | Guardian thread + sleep/wake lifecycle | |
 | M9 | ⬜ | Expression LLM | HF deployed backend. |

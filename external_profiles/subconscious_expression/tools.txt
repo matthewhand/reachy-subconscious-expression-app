@@ -1,0 +1,7 @@
+desire_intent
+desire_dance
+desire_emotion
+list_dances
+list_emotions
+sleep
+camera
