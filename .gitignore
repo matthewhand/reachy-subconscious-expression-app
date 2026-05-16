@@ -15,3 +15,4 @@ external_profiles/subconscious_expression/mcp_servers_state.json
 external_profiles/subconscious_expression/llm_latency_state.json
 external_profiles/subconscious_expression/mcp_servers_base.json
 external_profiles/subconscious_expression/mood_state.json
+external_profiles/subconscious_expression/agent_state.json

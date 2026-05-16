@@ -44,6 +44,7 @@ NAV = [
     ("personas", "Personas"),
     ("tools", "Tools"),
     ("skills", "Skills"),
+    ("agents", "Agents"),
     ("prompts", "Prompts"),
     ("mcp_bridges", "MCP Bridges"),
     ("signals", "Signals"),
@@ -576,6 +577,64 @@ async def notify_mark_delivered(id: str = Form(...)) -> JSONResponse:
     from reachy_subconscious_expression_app.notifications import default_queue
     changed = default_queue().mark_delivered(id)
     return JSONResponse({"ok": True, "changed": changed})
+
+
+@app.get("/agents", response_class=HTMLResponse)
+async def agents_tab(request: Request) -> HTMLResponse:
+    """M34 — pluggable background AI agents (none / hermes)."""
+    from reachy_subconscious_expression_app.agents import registry as ag_reg
+    from reachy_subconscious_expression_app.agents.hermes import (
+        HERMES_URL_ENV, HERMES_KEY_ENV, hermes_url,
+    )
+    import os as _os
+    return _render(
+        request, "agents",
+        agents=ag_reg.list_agents(),
+        hermes_url=hermes_url() or "",
+        hermes_key_present=bool(_os.environ.get(HERMES_KEY_ENV)),
+        url_env=HERMES_URL_ENV,
+        key_env=HERMES_KEY_ENV,
+    )
+
+
+@app.post("/agents/select")
+async def agents_select(name: str = Form(...)) -> JSONResponse:
+    from reachy_subconscious_expression_app.agents import registry as ag_reg
+    ok = ag_reg.set_selected(name)
+    return JSONResponse({"ok": ok, "name": name})
+
+
+@app.post("/agents/enabled")
+async def agents_enabled(name: str = Form(...), enabled: str = Form(...)) -> JSONResponse:
+    from reachy_subconscious_expression_app.agents import registry as ag_reg
+    want = enabled.lower() in ("1", "true", "on", "yes")
+    ok = ag_reg.set_enabled(name, want)
+    return JSONResponse({"ok": ok, "name": name, "enabled": want})
+
+
+@app.post("/agents/submit")
+async def agents_submit(input: str = Form(...),
+                         session_id: str = Form("")) -> JSONResponse:
+    """M34 — fire a one-shot agent run against the currently-selected agent.
+    Returns the run handle immediately; doesn't drive to completion (the
+    completion handler is meant to run in the subconscious thread)."""
+    from reachy_subconscious_expression_app.agents import registry as ag_reg
+    agent = ag_reg.selected_agent()
+    try:
+        handle = await agent.submit(input=input,
+                                     session_id=session_id or None)
+    except Exception as e:
+        return JSONResponse(
+            {"ok": False, "agent": agent.name, "error": str(e)},
+            status_code=400,
+        )
+    return JSONResponse({
+        "ok": True,
+        "agent": agent.name,
+        "run_id": handle.run_id,
+        "initial_status": handle.initial_status,
+        "submitted_at": handle.submitted_at,
+    })
 
 
 @app.get("/skills", response_class=HTMLResponse)
