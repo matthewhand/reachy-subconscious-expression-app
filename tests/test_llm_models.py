@@ -132,3 +132,94 @@ def test_test_route_400_when_no_hf_token(client, isolated_llm_state, monkeypatch
     r = client.post("/backends/model/test", data={"model_id": "any/model"})
     assert r.status_code == 400
     assert "no HF token" in r.json()["error"]
+
+
+# ---- measured-latency overlay (Wave 2) ----------------------------------
+
+def test_classify_tier_thresholds():
+    assert llm_models._classify_tier(0) == "fast"
+    assert llm_models._classify_tier(1499) == "fast"
+    assert llm_models._classify_tier(1500) == "medium"
+    assert llm_models._classify_tier(2999) == "medium"
+    assert llm_models._classify_tier(3000) == "slow"
+    assert llm_models._classify_tier(5999) == "slow"
+    assert llm_models._classify_tier(6000) == "reasoning"
+
+
+def test_read_measured_missing_returns_empty(tmp_path):
+    assert llm_models.read_measured_latencies(state_path=tmp_path / "missing.json") == {}
+
+
+def test_write_then_read_measured_roundtrip(tmp_path):
+    p = tmp_path / "m.json"
+    tier = llm_models.write_measured_latency("org/x", 2200, state_path=p)
+    assert tier == "medium"
+    data = llm_models.read_measured_latencies(p)
+    assert data["org/x"]["latency_ms"] == 2200
+    assert data["org/x"]["tier"] == "medium"
+    assert "measured_at" in data["org/x"]
+
+
+def test_list_curated_with_measurements_overlays(tmp_path):
+    p = tmp_path / "m.json"
+    target = llm_models.CURATED_MODELS[0].id
+    llm_models.write_measured_latency(target, 9999, state_path=p)
+    rows = llm_models.list_curated_with_measurements(state_path=p)
+    target_row = next(r for r in rows if r["id"] == target)
+    other_row = next(r for r in rows if r["id"] != target)
+    assert target_row["measured_latency_ms"] == 9999
+    assert target_row["measured_tier"] == "reasoning"
+    assert "measured_latency_ms" not in other_row
+
+
+def test_list_curated_with_measurements_handles_unreadable_state(tmp_path):
+    p = tmp_path / "broken.json"
+    p.write_text("not json {")
+    rows = llm_models.list_curated_with_measurements(state_path=p)
+    assert len(rows) == len(llm_models.CURATED_MODELS)
+
+
+def test_test_route_persists_measurement(client, isolated_llm_state, monkeypatch):
+    """The /test route, when it succeeds for a curated model, should record latency."""
+    # Stub the live HF call by monkeypatching AsyncOpenAI inside the route module
+    captured = {"called": False}
+    class _FakeResp:
+        choices = [type("C", (), {"message": type("M", (), {
+            "tool_calls": [type("T",(),{
+                "function": type("F",(),{"name":"get_weather","arguments":'{"city":"X"}'})()
+            })()],
+            "content": None,
+        })()})()]
+
+    class _FakeClient:
+        def __init__(self, **kw): captured["init"] = kw
+        class chat:
+            class completions:
+                @staticmethod
+                async def create(**kw):
+                    captured["called"] = True
+                    return _FakeResp()
+    monkeypatch.setattr("openai.AsyncOpenAI", _FakeClient)
+
+    # Need an HF token file for the route's prerequisite check
+    import pathlib, tempfile
+    home = pathlib.Path(tempfile.mkdtemp())
+    tok = home / ".cache" / "huggingface"
+    tok.mkdir(parents=True)
+    (tok / "token").write_text("fake-token")
+    monkeypatch.setattr("pathlib.Path.home", lambda: home)
+
+    # Also redirect latency state file into the same tmp dir
+    monkeypatch.setattr(llm_models, "LATENCY_STATE_FILE",
+                        isolated_llm_state / "latency.json")
+
+    target = llm_models.CURATED_MODELS[0].id
+    r = client.post("/backends/model/test",
+                    data={"model_id": target, "with_tool": "true"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"]
+    assert "measured_tier" in body
+    # And the latency state file now has an entry for it
+    persisted = llm_models.read_measured_latencies(isolated_llm_state / "latency.json")
+    assert target in persisted

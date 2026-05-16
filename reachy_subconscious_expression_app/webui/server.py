@@ -83,7 +83,7 @@ async def backends(request: Request) -> HTMLResponse:
     return _render(
         request, "backends",
         backends=src.backends(),
-        curated_models=llm_models.list_curated(),
+        curated_models=llm_models.list_curated_with_measurements(),
         current_model=llm_models.read_current_model(),
     )
 
@@ -172,7 +172,69 @@ async def backends_test_model(
         return JSONResponse({"ok": False, "error": "probe timed out after 35s"}, status_code=504)
     except Exception as e:
         return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+    # Record the measured latency so the UI tier display can self-update.
+    from reachy_subconscious_expression_app import llm_models as _lm
+    if _lm.is_curated(model_id):
+        result["measured_tier"] = _lm.write_measured_latency(model_id, result["latency_ms"])
     return JSONResponse(result)
+
+
+@app.post("/backends/model/probe_all")
+async def backends_probe_all() -> JSONResponse:
+    """M31 v2 — probe every curated model in parallel; persist latencies.
+
+    Returns {results: [{model_id, latency_ms, tier, ok, tool_called, error}]}.
+    Up to 60 s total (concurrent probes; each individually capped at 35 s).
+    """
+    import asyncio as _aio
+    import time as _time
+    from pathlib import Path as _Path
+    from openai import AsyncOpenAI
+    from reachy_subconscious_expression_app import llm_models as _lm
+
+    tok_file = _Path.home() / ".cache" / "huggingface" / "token"
+    if not tok_file.exists():
+        return JSONResponse(
+            {"ok": False, "error": "no HF token at ~/.cache/huggingface/token"},
+            status_code=400,
+        )
+    token = tok_file.read_text().strip()
+    client = AsyncOpenAI(api_key=token, base_url="https://router.huggingface.co/v1", timeout=35)
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get current weather for a city.",
+            "parameters": {"type": "object",
+                           "properties": {"city": {"type": "string"}},
+                           "required": ["city"]},
+        }
+    }]
+
+    async def _one(model_id: str) -> dict:
+        t0 = _time.time()
+        try:
+            r = await _aio.wait_for(
+                client.chat.completions.create(
+                    model=model_id,
+                    messages=[{"role": "user",
+                               "content": "What's the weather in Paris? Use the tool."}],
+                    tools=tools, tool_choice="auto", max_tokens=200,
+                ),
+                timeout=35.0,
+            )
+            dt = int((_time.time() - t0) * 1000)
+            tcs = r.choices[0].message.tool_calls or []
+            tier = _lm.write_measured_latency(model_id, dt)
+            return {"model_id": model_id, "ok": True, "latency_ms": dt,
+                    "tier": tier, "tool_called": bool(tcs)}
+        except Exception as e:
+            return {"model_id": model_id, "ok": False,
+                    "error": f"{type(e).__name__}: {str(e)[:120]}"}
+
+    coros = [_one(m.id) for m in _lm.CURATED_MODELS]
+    results = await _aio.gather(*coros, return_exceptions=False)
+    return JSONResponse({"ok": True, "results": results})
 
 
 @app.get("/tools", response_class=HTMLResponse)

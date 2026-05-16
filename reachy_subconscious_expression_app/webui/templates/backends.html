@@ -42,9 +42,8 @@
   <h2>LLM model</h2>
   <p class="muted">
     Pick a vetted model from the catalog or paste a custom Hugging Face model id.
-    All catalog entries were live-audited 2026-05-16 against the HF router with the user&apos;s token:
-    chat-completion roundtrip ✔ + tool-call probe ✔. Latency is observed warm time; cold start is slower.
-    Free-form ids are passed through verbatim — the backend will surface the HF error if the model isn&apos;t available.
+    Tiers (fast/medium/slow/reasoning) come from a static audit; click <em>Probe all</em> to remeasure every
+    model in parallel against your current HF token and re-tier dynamically. Per-row Test does the same for one model.
   </p>
 
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
@@ -54,12 +53,15 @@
 
   <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px">
     <label style="min-width:90px;padding-top:4px">Catalog:</label>
-    <select x-model="selected" style="min-width:520px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
+    <select x-model="selected" style="min-width:560px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
       {% for tier in ["fast", "medium", "slow", "reasoning"] %}
-        <optgroup label="{{ tier }} tier">
+        <optgroup label="{{ tier }} tier (audit)">
           {% for m in curated_models %}
-            {% if m.tier == tier %}
-              <option value="{{ m.id }}" title="{{ m.notes }}">{{ m.id }} &nbsp;·&nbsp; {{ m.params }} &nbsp;·&nbsp; ~{{ m.latency_ms }}ms</option>
+            {% set effective_tier = m.measured_tier if m.measured_tier else m.tier %}
+            {% if effective_tier == tier %}
+              {% set effective_latency = m.measured_latency_ms if m.measured_latency_ms else m.latency_ms %}
+              {% set freshness = '✓' if m.measured_latency_ms else '·' %}
+              <option value="{{ m.id }}" title="{{ m.notes }}">{{ m.id }} &nbsp;·&nbsp; {{ m.params }} &nbsp;{{ freshness }}&nbsp; {{ effective_latency }}ms</option>
             {% endif %}
           {% endfor %}
         </optgroup>
@@ -94,6 +96,13 @@
         .then(o => { testResult = o; testing = false; });
     " style="margin-left:24px">test (live probe + tool-call)</button>
     <span x-show="testing" class="muted">probing… up to 35 s</span>
+
+    <button :disabled="testing" @click="
+      testing = true; testResult = null;
+      fetch('/backends/model/probe_all', { method: 'POST' })
+        .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+        .then(o => { testResult = o; testing = false; if (o.ok) setTimeout(() => location.reload(), 1200); });
+    " style="margin-left:8px" title="Times every catalog model in parallel and re-tiers them.">probe all + retier</button>
   </div>
 
   <template x-if="testResult">

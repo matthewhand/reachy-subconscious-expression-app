@@ -130,3 +130,75 @@ def list_curated() -> list[dict]:
 
 def is_curated(model_id: str) -> bool:
     return any(m.id == model_id for m in CURATED_MODELS)
+
+
+# ---- measured-latency overlay --------------------------------------------
+
+LATENCY_STATE_FILE = (
+    Path.home() / "reachy-subconscious-expression-app"
+    / "external_profiles" / "subconscious_expression"
+    / "llm_latency_state.json"
+)
+
+
+def _classify_tier(latency_ms: int) -> str:
+    """Bucket a measured latency into a tier. The thresholds match the
+    catalog's hand-tiering: <1500 fast, <3000 medium, <6000 slow, else reasoning."""
+    if latency_ms < 1500:
+        return "fast"
+    if latency_ms < 3000:
+        return "medium"
+    if latency_ms < 6000:
+        return "slow"
+    return "reasoning"
+
+
+def read_measured_latencies(state_path: Path | None = None) -> dict[str, dict]:
+    """Return persisted {model_id: {latency_ms, tier, measured_at}} dict."""
+    p = state_path or LATENCY_STATE_FILE
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text()) or {}
+    except Exception:
+        return {}
+
+
+def write_measured_latency(
+    model_id: str,
+    latency_ms: int,
+    state_path: Path | None = None,
+) -> str:
+    """Record a fresh measurement; returns the assigned tier."""
+    import time as _t
+    p = state_path or LATENCY_STATE_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    data = read_measured_latencies(p)
+    tier = _classify_tier(latency_ms)
+    data[model_id] = {
+        "latency_ms": int(latency_ms),
+        "tier": tier,
+        "measured_at": int(_t.time()),
+    }
+    p.write_text(json.dumps(data, indent=2))
+    return tier
+
+
+def list_curated_with_measurements(state_path: Path | None = None) -> list[dict]:
+    """Catalog dicts overlaid with the latest measurement (if any).
+
+    The static `latency_ms`/`tier` from CURATED_MODELS becomes the *baseline*;
+    a `measured_latency_ms` / `measured_tier` / `measured_at` is added when
+    the user has hit Test on that model.
+    """
+    overlay = read_measured_latencies(state_path)
+    rows: list[dict] = []
+    for m in CURATED_MODELS:
+        row = asdict(m)
+        meas = overlay.get(m.id)
+        if meas:
+            row["measured_latency_ms"] = meas["latency_ms"]
+            row["measured_tier"] = meas["tier"]
+            row["measured_at"] = meas["measured_at"]
+        rows.append(row)
+    return rows
