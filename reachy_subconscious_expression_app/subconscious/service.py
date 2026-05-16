@@ -1,20 +1,24 @@
 """Subconscious service main loop.
 
-For M6 v1: a single thread that polls the desires queue every 100 ms,
-drains anything new, and runs each through the motion executor. Owns the
-ReachyMini handle exclusively.
+Polls the desires queue every 100 ms, drains anything new, runs each
+through the motion executor. Owns the ReachyMini handle exclusively
+(M1.7 motor_lock).
 
-Later milestones (M8) wrap this in the Guardian's lifecycle management so
-the service can be started/stopped on wake/sleep without losing state.
+**Auto-sleep (M6.5)**: when the queue stays empty for T_IDLE_MOTOR_SLEEP_S
+the service calls `reachy.goto_sleep()` + `reachy.disable_motors()` —
+motors de-energize, gravity rests the head. On the next incoming desire
+the service re-energizes + plays the wake_up gesture, then processes
+the desire. Saves power + motor wear, prevents "robot stares at user"
+when no work is queued.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import threading
 import time
-from typing import Optional
 
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..primitives import default_registry
@@ -26,8 +30,14 @@ from .state_machine import State, StateMachine
 log = logging.getLogger("subconscious")
 
 
+# Idle motor-sleep window. Tuned conservative: long enough that conversational
+# back-and-forth doesn't disengage between turns, short enough that the robot
+# doesn't sit energized while no work is happening.
+T_IDLE_MOTOR_SLEEP_S = float(os.environ.get("IDLE_MOTOR_SLEEP_S", "15"))
+
+
 class SubconsciousService:
-    """One ReachyMini + one queue drain loop."""
+    """One ReachyMini + one queue drain loop + auto-sleep."""
 
     POLL_INTERVAL_S = 0.1
 
@@ -49,7 +59,7 @@ class SubconsciousService:
     def run(self) -> int:
         from reachy_mini import ReachyMini
 
-        log.info("subconscious starting")
+        log.info("subconscious starting (T_idle=%.0fs)", T_IDLE_MOTOR_SLEEP_S)
         try:
             # M1.7: motor mutex. Refuse to start if another motor-owner is alive.
             with motor_lock(name="subconscious-body"), ReachyMini() as reachy:
@@ -60,34 +70,68 @@ class SubconsciousService:
 
                 # M1.8: read-only watchdog observing motor positions.
                 watchdog = MotorWatchdog(reachy)
-                # Make the watchdog reachable by motion_executor through reachy
-                # so it can ping precisely at play_move (not before).
                 reachy._subconscious_watchdog = watchdog  # type: ignore[attr-defined]
                 watchdog.start()
+
+                # M6.5 auto-sleep state
+                last_activity_ts = time.monotonic()
+                motors_at_rest = False
+
                 try:
                     while not self._stop.is_set():
                         desires = self.queue.drain()
-                        for d in desires:
-                            if self._stop.is_set():
-                                break
-                            try:
-                                execute_desire(d, reachy, self.registry)
-                            except Exception:
-                                log.exception("execute_desire raised; continuing")
+                        if desires:
+                            if motors_at_rest:
+                                log.info("waking motors for new desire(s)")
+                                try:
+                                    reachy.enable_motors()
+                                    reachy.wake_up()
+                                except Exception:
+                                    log.exception("wake_up on activity failed")
+                                motors_at_rest = False
+                            for d in desires:
+                                if self._stop.is_set():
+                                    break
+                                try:
+                                    execute_desire(d, reachy, self.registry)
+                                except Exception:
+                                    log.exception("execute_desire raised; continuing")
+                            last_activity_ts = time.monotonic()
+                        else:
+                            idle = time.monotonic() - last_activity_ts
+                            if not motors_at_rest and idle > T_IDLE_MOTOR_SLEEP_S:
+                                log.info(
+                                    "auto-sleep: idle %.0fs >= %.0fs — disengaging motors",
+                                    idle, T_IDLE_MOTOR_SLEEP_S,
+                                )
+                                try:
+                                    reachy.goto_sleep()
+                                except Exception:
+                                    log.exception("goto_sleep (idle) failed")
+                                try:
+                                    reachy.disable_motors()
+                                except Exception:
+                                    log.exception("disable_motors (idle) failed")
+                                motors_at_rest = True
                         self._stop.wait(self.POLL_INTERVAL_S)
                 finally:
-                    log.info("watchdog snapshot at shutdown: %s", watchdog.snapshot())
+                    log.info(
+                        "watchdog snapshot at shutdown: %s; motors_at_rest=%s",
+                        watchdog.snapshot(), motors_at_rest,
+                    )
                     watchdog.stop()
 
-                log.info("subconscious shutting down")
-                try:
-                    reachy.goto_sleep()
-                except Exception:
-                    log.exception("goto_sleep failed during shutdown")
-                try:
-                    reachy.disable_motors()
-                except Exception:
-                    log.exception("disable_motors failed during shutdown")
+                # Final shutdown: if already at rest, no-op; else disengage.
+                log.info("subconscious shutting down (motors_at_rest=%s)", motors_at_rest)
+                if not motors_at_rest:
+                    try:
+                        reachy.goto_sleep()
+                    except Exception:
+                        log.exception("goto_sleep failed during shutdown")
+                    try:
+                        reachy.disable_motors()
+                    except Exception:
+                        log.exception("disable_motors failed during shutdown")
 
         except MotorLockHeld as e:
             log.error("subconscious refusing to start — motor lock held: %s", e)
