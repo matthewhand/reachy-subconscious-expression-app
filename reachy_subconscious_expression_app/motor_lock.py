@@ -202,17 +202,22 @@ def motor_lock(name: str) -> Iterator[None]:
         raise MotorLockHeld(f"daemon-side lock not free: {reason}")
 
     # L2: fcntl flock — the hard guarantee.
+    # The try/finally wrapper around heartbeat ensures that if heartbeat
+    # construction or .start() raises, the file_lock is still released
+    # (previously this window leaked the lock fd).
     file_lock = _FileLock(LOCK_FILE)
     file_lock.__enter__()
-    heartbeat = _HeartbeatThread(name)
-    heartbeat.start()
-    log.info("motor_lock acquired by %r (pid=%d)", name, os.getpid())
     try:
-        yield
+        heartbeat = _HeartbeatThread(name)
+        heartbeat.start()
+        log.info("motor_lock acquired by %r (pid=%d)", name, os.getpid())
+        try:
+            yield
+        finally:
+            heartbeat.stop()
+            log.info("motor_lock released by %r", name)
     finally:
-        heartbeat.stop()
         file_lock.__exit__(None, None, None)
-        log.info("motor_lock released by %r", name)
 
 
 # ---------- diagnostic ----------------------------------------------------

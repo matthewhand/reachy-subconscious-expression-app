@@ -207,7 +207,7 @@ def execute_desire(
                 from ..tts.engines import AUDIO_DEVICE
                 subprocess.run(
                     ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
-                    capture_output=True, timeout=60,
+                    capture_output=True, text=True, timeout=60,
                 )
             except Exception:
                 log.exception("aplay failed")

@@ -72,3 +72,29 @@ def test_max_tracked_separately(tracker):
     tracker.record("piper:a", 1.0)
     snap = tracker.snapshot()
     assert snap["piper:a"]["max"] == 4.0
+
+
+def test_record_clamps_sub_100ms_latency_to_avoid_ema_collapse(tracker):
+    """Cache-hit synths return in <10ms; clamping floors them to 0.1s so
+    the EMA doesn't collapse toward zero and break headstart timing."""
+    # Many cache-hit-style records
+    for _ in range(20):
+        tracker.record("piper:cached", 0.001)
+    snap = tracker.snapshot()
+    # The recorded last value should be the floor, not the raw input
+    assert snap["piper:cached"]["last"] == 0.1
+    # EMA also floored (within float precision)
+    assert snap["piper:cached"]["ema"] >= 0.0999
+
+
+def test_record_clamps_zero_too(tracker):
+    tracker.record("piper:weird", 0.0)
+    snap = tracker.snapshot()
+    assert snap["piper:weird"]["last"] == 0.1
+
+
+def test_record_does_not_clamp_above_floor(tracker):
+    """Normal latencies pass through untouched."""
+    tracker.record("piper:normal", 1.7)
+    snap = tracker.snapshot()
+    assert snap["piper:normal"]["last"] == 1.7

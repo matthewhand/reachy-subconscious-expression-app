@@ -1,0 +1,7 @@
+{
+  "meta-llama/Llama-3.3-70B-Instruct": {
+    "latency_ms": 2601,
+    "tier": "medium",
+    "measured_at": 1778933050
+  }
+}

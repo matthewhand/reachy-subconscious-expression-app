@@ -96,3 +96,10 @@ def test_start_then_stop_clean():
     w.stop()
     # No leftover thread
     assert w._thread is None
+
+
+def test_silent_fail_window_constant_exists():
+    """The window upper bound got a proper name (was a magic '* 4')."""
+    import reachy_subconscious_expression_app.subconscious.motor_watchdog as mw
+    assert hasattr(mw, "SILENT_FAIL_WINDOW_S")
+    assert mw.SILENT_FAIL_WINDOW_S > mw.SILENT_FAIL_THRESHOLD_S

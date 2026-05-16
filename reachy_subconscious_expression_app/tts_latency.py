@@ -59,11 +59,16 @@ class TTSLatencyTracker:
     # ---- public API -----------------------------------------------------
 
     def record(self, voice_key: str, latency_s: float) -> None:
+        # Lower-clamp: cache-hit synths return in milliseconds and would
+        # collapse the EMA toward zero, causing future head-start logic to
+        # underestimate cold-synth duration. Treat anything sub-100ms as if
+        # it took 100ms — still preserves the "cache is fast" signal without
+        # degenerate behavior.
+        latency_s = max(float(latency_s), 0.1)
         with self._lock:
             ent = self._data.get(voice_key) or {
                 "ema": latency_s, "samples": 0, "max": 0.0, "last": 0.0,
             }
-            # Standard EMA — recent samples weight more.
             ent["ema"] = ALPHA * latency_s + (1 - ALPHA) * ent["ema"]
             ent["samples"] += 1
             ent["max"] = max(float(ent["max"]), latency_s)

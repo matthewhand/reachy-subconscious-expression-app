@@ -30,6 +30,9 @@ log = logging.getLogger("motor_watchdog")
 POSITION_EPS = 0.01  # radians; anything below is "no movement"
 POLL_INTERVAL_S = 0.5  # check positions every 500ms
 SILENT_FAIL_THRESHOLD_S = 2.5  # if commanded but no movement for this long → warn
+SILENT_FAIL_WINDOW_S = 10.0    # stop looking for silent fail after this much time
+                                # has passed since the command (else we keep
+                                # re-warning about old commands forever).
 
 
 class ReachyLike(Protocol):
@@ -139,7 +142,7 @@ class MotorWatchdog:
         with self._lock:
             last_cmd = self.state.last_play_move_ts
             last_mov = self.state.movement_detected_ts
-        if last_cmd > 0 and now - last_cmd < SILENT_FAIL_THRESHOLD_S * 4:
+        if last_cmd > 0 and now - last_cmd < SILENT_FAIL_WINDOW_S:
             # within the recent window
             if last_mov < last_cmd and now - last_cmd > SILENT_FAIL_THRESHOLD_S:
                 # commanded ≥ threshold seconds ago, still no movement

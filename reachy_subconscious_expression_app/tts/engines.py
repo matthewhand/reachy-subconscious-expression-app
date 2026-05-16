@@ -34,7 +34,7 @@ DEFAULT_ENGINE = "piper"
 DEFAULT_PIPER_VOICE = "en_US-lessac-low"
 DEFAULT_SUPERTONIC_VOICE = "M1"
 
-AUDIO_DEVICE = "plug:reachymini_audio_sink"
+AUDIO_DEVICE = os.environ.get("REACHY_TTS_AUDIO_SINK", "plug:reachymini_audio_sink")
 
 # Picks /dev/shm if available (RAM-backed; cleaner) else /tmp.
 def _out_dir() -> Path:
