@@ -43,18 +43,22 @@ STATE_FILE = Path(os.environ.get(
 INTERVAL_S = float(os.environ.get("NARRATOR_INTERVAL_S", "120"))
 
 
-# Mood → pool of primitives for the news beat. Each pool now mixes EMOTIONS
-# (which carry audio: laughs, sighs) with DANCES (procedural head motion).
-# The news beat is the energetic one, so it picks across both kinds.
+# Mood → primitive pool via the M27 mood-axes + tag system. The narrator
+# infers a discrete mood from STATUS.md, maps to a MoodAxes vector, then
+# uses primitive_tags.pool_for_mood to get the categorised primitive pool.
 import random
 
-MOOD_TO_PRIMITIVE_NEWS = {
-    "focused":     ["welcoming1", "simple_nod", "uh_huh_tilt", "helpful1"],
-    "energized":   ["enthusiastic2", "headbanger_combo", "dance1", "groovy_sway_and_roll"],
-    "reflective":  ["thoughtful1", "pendulum_swing", "side_glance_flick"],
-    "proud":       ["proud1", "yeah_nod", "success2", "chin_lead"],
+from ..primitive_tags import MoodAxes, pool_for_mood
+
+# Discrete-mood → mood-axes vectors (placeholder until M27 ships a live model).
+MOOD_TO_AXES: dict[str, MoodAxes] = {
+    "focused":    MoodAxes(valence=+0.2, arousal=-0.1, engagement=0.7),
+    "energized":  MoodAxes(valence=+0.6, arousal=+0.7, engagement=0.9),
+    "reflective": MoodAxes(valence=-0.1, arousal=-0.3, engagement=0.5),
+    "proud":      MoodAxes(valence=+0.7, arousal=+0.3, engagement=0.8),
 }
-# Dev + phil beats stay calmer (long monologues; dancing would compete).
+
+# Dev + phil beats stay calmer (long monologues; dances would compete).
 MOOD_TO_PRIMITIVE_DEV = {
     "focused":     "thoughtful1",
     "energized":   "curious1",
@@ -65,7 +69,10 @@ PHIL_PRIMITIVE = "serenity1"
 
 
 def pick_news_primitive(mood: str) -> str:
-    pool = MOOD_TO_PRIMITIVE_NEWS.get(mood) or MOOD_TO_PRIMITIVE_NEWS["focused"]
+    axes = MOOD_TO_AXES.get(mood, MOOD_TO_AXES["focused"])
+    pool = pool_for_mood(axes, top_n=3)
+    if not pool:
+        return "welcoming1"
     return random.choice(pool)
 
 

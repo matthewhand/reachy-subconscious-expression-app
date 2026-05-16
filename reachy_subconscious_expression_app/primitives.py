@@ -232,6 +232,28 @@ class PrimitiveRegistry:
             for p in sorted(self._load_emotions().values(), key=lambda x: x.name)
         ]
 
+    # ---- mood-driven selection (M27) ------------------------------------
+
+    def by_category(self, category: str) -> list[Primitive]:
+        """All primitives tagged with the given mood-category (from primitive_tags)."""
+        from .primitive_tags import primitives_for, Category  # local import: optional
+        names = primitives_for(category)  # type: ignore[arg-type]
+        return [p for p in self.all().values() if p.name in names]
+
+    def pick_for_mood(self, mood, top_n: int = 3, rng: random.Random | None = None) -> str | None:
+        """Pick one primitive whose tags overlap the top categories for `mood`.
+
+        Returns None only when both: rule table is empty AND every fallback
+        primitive happens to not be in the live registry.
+        """
+        from .primitive_tags import categories_for_mood, primitives_for_any
+        rng = rng or random
+        cats = categories_for_mood(mood, top_n=top_n)
+        pool = [n for n in primitives_for_any(*cats) if n in self.all()]
+        if not pool:
+            return None
+        return rng.choice(pool)
+
 
 # Lazy module-level singleton so tests can substitute. The subconscious will
 # construct + own its own instance for production.
