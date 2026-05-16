@@ -1,0 +1,142 @@
+"""FastAPI server for the Reachy Subconscious Expression WebUI.
+
+Six tabs: overview, wake_words, backends, tools, prompts, signals.
+Sidecar — does not modify the conv app. Reads-mostly in M2; writes for the
+prompts tab. Live updates come over /ws/state once M5+ writes real state.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from pathlib import Path
+
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, Form
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from . import state_source as src
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)-7s %(name)s | %(message)s",
+)
+log = logging.getLogger("webui")
+
+HERE = Path(__file__).resolve().parent
+TEMPLATES = Jinja2Templates(directory=str(HERE / "templates"))
+STATIC = HERE / "static"
+
+app = FastAPI(title="Reachy Subconscious Expression")
+app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+
+
+# ---------- helpers -------------------------------------------------------
+
+NAV = [
+    ("overview", "Overview"),
+    ("wake_words", "Wake words"),
+    ("backends", "Backends"),
+    ("tools", "Tools"),
+    ("prompts", "Prompts"),
+    ("signals", "Signals"),
+]
+
+
+def _render(request: Request, template: str, **ctx) -> HTMLResponse:
+    ctx.setdefault("nav", NAV)
+    ctx.setdefault("page", template)
+    return TEMPLATES.TemplateResponse(request, f"{template}.html", ctx)
+
+
+# ---------- routes --------------------------------------------------------
+
+@app.get("/", response_class=HTMLResponse)
+async def root(request: Request) -> HTMLResponse:
+    return RedirectResponse(url="/overview", status_code=307)
+
+
+@app.get("/overview", response_class=HTMLResponse)
+async def overview(request: Request) -> HTMLResponse:
+    return _render(
+        request, "overview",
+        milestones=src.milestones_from_status(),
+        current=src.current_milestone(),
+        legend=src.status_legend(),
+    )
+
+
+@app.get("/wake_words", response_class=HTMLResponse)
+async def wake_words(request: Request) -> HTMLResponse:
+    return _render(request, "wake_words", words=src.wake_words())
+
+
+@app.get("/backends", response_class=HTMLResponse)
+async def backends(request: Request) -> HTMLResponse:
+    return _render(request, "backends", backends=src.backends())
+
+
+@app.get("/tools", response_class=HTMLResponse)
+async def tools(request: Request) -> HTMLResponse:
+    return _render(request, "tools", tools=src.tools_by_thread())
+
+
+@app.get("/prompts", response_class=HTMLResponse)
+async def prompts(request: Request) -> HTMLResponse:
+    return _render(request, "prompts", prompts=src.prompts())
+
+
+@app.post("/prompts/save")
+async def save_prompt(name: str = Form(...), text: str = Form(...)) -> JSONResponse:
+    """Persist a prompt edit. `name` is one of the Prompt.name values."""
+    for p in src.prompts():
+        if p.name == name:
+            try:
+                p.path.parent.mkdir(parents=True, exist_ok=True)
+                p.path.write_text(text)
+                log.info("prompt %r saved (%d bytes)", name, len(text))
+                return JSONResponse({"ok": True, "bytes": len(text)})
+            except Exception as e:
+                log.exception("prompt save failed")
+                return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    return JSONResponse({"ok": False, "error": f"unknown prompt {name!r}"}, status_code=404)
+
+
+@app.get("/signals", response_class=HTMLResponse)
+async def signals(request: Request) -> HTMLResponse:
+    return _render(request, "signals", snap=src.signals_snapshot())
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {"ok": True, "ts": time.time()}
+
+
+# ---------- websocket: live state feed ------------------------------------
+
+@app.websocket("/ws/state")
+async def ws_state(ws: WebSocket) -> None:
+    """Push state snapshots at 1 Hz. M2 sends the announce-marker; later
+    milestones will broadcast the real desires queue + state-machine
+    transitions through this same channel."""
+    await ws.accept()
+    log.info("ws client connected")
+    try:
+        while True:
+            await ws.send_json({
+                "ts": time.time(),
+                "signals": src.signals_snapshot(),
+                "current_milestone": _milestone_payload(src.current_milestone()),
+            })
+            await asyncio.sleep(1.0)
+    except WebSocketDisconnect:
+        log.info("ws client disconnected")
+
+
+def _milestone_payload(m: src.Milestone | None) -> dict | None:
+    if m is None:
+        return None
+    return {"id": m.id, "status": m.status, "title": m.title, "one_line": m.one_line}

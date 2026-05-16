@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Live signals</h2>
+  <p class="muted">Live updates from <code>/ws/state</code>. M2 ships placeholder data; M5+ wires the real desires queue + state-machine transitions.</p>
+</section>
+
+<div class="signals-grid">
+  <section>
+    <h3>State + transitions</h3>
+    <div class="stat-row">
+      <span class="label">current state</span>
+      <span class="value" x-text="wsState ? wsState.signals.current_state : '...'"></span>
+    </div>
+    <p class="muted">Will show: SLEEPING / IDLE / LISTENING / THINKING / SPEAKING / MUTED — last 10 transitions with timestamps.</p>
+  </section>
+
+  <section>
+    <h3>Current motion</h3>
+    <div class="stat-row">
+      <span class="label">primitive</span>
+      <span class="value" x-text="wsState ? wsState.signals.current_motion : '...'"></span>
+    </div>
+    <p class="muted">M6+: primitive name · intensity · time remaining · interruptible. Refreshed @ 5 Hz.</p>
+  </section>
+
+  <section>
+    <h3>Recent desires</h3>
+    <p class="muted">M5+: tail of the last 10 motion desires with source (tool_call / reaction / ambient), intent, executed Y/N.</p>
+    <ul>
+      <template x-for="d in (wsState && wsState.signals.recent_desires) || []">
+        <li x-text="JSON.stringify(d)"></li>
+      </template>
+    </ul>
+  </section>
+
+  <section>
+    <h3>Last announce</h3>
+    <template x-if="wsState && wsState.signals.last_announce">
+      <div>
+        <div class="stat-row">
+          <span class="label">timestamp</span>
+          <span class="value" x-text="wsState.signals.last_announce.timestamp"></span>
+        </div>
+        <div class="stat-row">
+          <span class="label">message</span>
+          <span class="value" x-text="wsState.signals.last_announce.message"></span>
+        </div>
+      </div>
+    </template>
+    <p x-show="!wsState || !wsState.signals.last_announce" class="muted">No announce fired yet.</p>
+  </section>
+</div>
+
+{% endblock %}

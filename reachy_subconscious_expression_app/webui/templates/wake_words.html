@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Wake words</h2>
+  <p class="muted">All on-device. Read-only in M2; selectable from this tab once M6 lands.</p>
+</section>
+
+<table class="wake-words">
+  <thead>
+    <tr><th>Wake word</th><th>Library</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    {% for w in words %}
+      <tr class="{{ 'selected' if w.selected else '' }} {{ 'stop-word' if w.is_stop else '' }}">
+        <td><code>{{ w.name }}</code></td>
+        <td>{{ w.library }}</td>
+        <td>
+          <span class="badge on-device">🤖</span>
+          {% if w.is_stop %}stop-word (always on){% elif w.selected %}selected{% else %}available{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="3" class="muted">No wake-word models found (looked in ~/refs/reachy_mini_home_assistant/...). Once M6 lands we'll ship our own copies.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<section>
+  <h3>Background</h3>
+  <p>Two on-device libraries, same abstraction:</p>
+  <ul>
+    <li><strong><code>pymicro_wakeword</code></strong> — TFLite, designed for embedded/Pi. Default.</li>
+    <li><strong><code>pyopen_wakeword</code></strong> — ONNX, higher accuracy, more CPU.</li>
+  </ul>
+  <p>The HA app's bundled models (cloned to <code>~/refs/reachy_mini_home_assistant/.../wakewords/</code>) are what we list above.
+     Will be copied into this app's own data dir in M7.</p>
+</section>
+
+{% endblock %}

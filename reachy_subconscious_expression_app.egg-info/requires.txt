@@ -1,0 +1,10 @@
+fastapi
+jinja2
+uvicorn
+websockets
+pydantic>=2
+
+[dev]
+pytest
+pytest-asyncio
+httpx

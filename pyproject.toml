@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reachy_subconscious_expression_app"
+version = "0.0.1"
+description = "Reachy Mini conversation app with split chat / body-control / guardian threads"
+readme = "STATUS.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "pollen" }]
+
+# We intentionally do NOT pin heavy deps here. The app installs into the
+# Reachy Mini shared /venvs/apps_venv which already has fastapi, jinja2,
+# uvicorn, websockets, reachy-mini, the dance + emotion libraries, etc.
+dependencies = [
+    "fastapi",
+    "jinja2",
+    "uvicorn",
+    "websockets",
+    "pydantic>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio", "httpx"]
+
+[project.scripts]
+reachy-subconscious-expression-webui = "reachy_subconscious_expression_app.webui.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["reachy_subconscious_expression_app*"]
+
+[tool.setuptools.package-data]
+reachy_subconscious_expression_app = ["webui/templates/*.html", "webui/static/*", "webui/data/**/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

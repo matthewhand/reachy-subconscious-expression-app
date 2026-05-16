@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Prompts</h2>
+  <p class="muted">Two editable system prompts. Saving writes the file on disk.</p>
+</section>
+
+{% for p in prompts %}
+  <section class="prompt-card" x-data="{ saved: false, savedAt: null }">
+    <h3>{{ p.name }}</h3>
+    <div class="meta">
+      <div><strong>Used by:</strong> {{ p.used_by }}</div>
+      <div><strong>Path:</strong> <code>{{ p.path }}</code></div>
+      <div class="muted">{{ p.deploy_note }}</div>
+    </div>
+    <form @submit.prevent="
+      const fd = new FormData($el);
+      fetch('/prompts/save', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(d => { saved = d.ok; savedAt = new Date().toLocaleTimeString(); })
+    ">
+      <input type="hidden" name="name" value="{{ p.name }}">
+      <textarea name="text" rows="14">{{ p.text }}</textarea>
+      <div class="actions">
+        <button type="submit">Save</button>
+        <span class="saved-flash" x-show="saved" x-transition>
+          ✓ saved at <span x-text="savedAt"></span>
+        </span>
+      </div>
+    </form>
+  </section>
+{% endfor %}
+
+{% endblock %}

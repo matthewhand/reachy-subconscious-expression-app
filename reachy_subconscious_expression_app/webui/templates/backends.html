@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Backends</h2>
+  <p class="muted">Conscious thread's realtime LLM backend. Currently from <code>$BACKEND_PROVIDER</code> (default: huggingface).
+     Read-only in M2; will be writable via env-var + chat-thread restart in a later milestone.</p>
+</section>
+
+<table class="backends">
+  <thead>
+    <tr><th>Backend</th><th>Where</th><th>Notes</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    {% for b in backends %}
+      <tr class="{{ 'selected' if b.selected else '' }}">
+        <td><code>{{ b.name }}</code> &mdash; {{ b.label }}</td>
+        <td>
+          {% if b.on_device %}
+            <span class="badge on-device">🤖 on-device</span>
+          {% else %}
+            <span class="badge cloud">☁️ cloud</span>
+          {% endif %}
+        </td>
+        <td class="muted">
+          {{ b.notes }}
+          {% if b.needs_key %}<br><em>Requires API key.</em>{% endif %}
+        </td>
+        <td>{% if b.selected %}<strong>selected</strong>{% else %}available{% endif %}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% endblock %}

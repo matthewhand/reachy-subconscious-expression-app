@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Tools by thread</h2>
+  <p class="muted">Makes the architecture concrete. Conscious tools are LLM-callable. Subconscious owns motors. Guardian owns lifecycle.</p>
+</section>
+
+<div class="tools-grid">
+  {% for thread_name in ["conscious", "subconscious", "guardian"] %}
+    <section class="thread-col">
+      <h3>{{ thread_name|upper }}</h3>
+      <ul>
+        {% for t in tools[thread_name] %}
+          <li>
+            <code>{{ t.signature }}</code>
+            <span class="badge {% if t.badge == '🤖' %}on-device{% elif t.badge == '☁️' %}cloud{% else %}switch{% endif %}">{{ t.badge }}</span>
+            {% if t.note %}<div class="note muted">{{ t.note }}</div>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endfor %}
+</div>
+
+{% endblock %}

@@ -1,0 +1,299 @@
+"""Read-only state sources for the WebUI.
+
+All functions are pure read: parse files / env vars and return dicts the
+Jinja templates can iterate. No writes; no SDK calls. Side-effect free.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+
+HOME = Path.home()
+STATUS_MD = HOME / "reachy-subconscious-expression-app" / "STATUS.md"
+WAKEWORDS_DIR = (
+    HOME / "refs" / "reachy_mini_home_assistant"
+    / "reachy_mini_home_assistant" / "wakewords"
+)
+
+
+# ---------- milestones ----------------------------------------------------
+
+@dataclass
+class Milestone:
+    id: str
+    status: str  # "✅" | "🔨" | "⬜" | "🚧"
+    title: str
+    one_line: str
+
+
+_STATUS_LEGEND = {
+    "✅": ("done", "ok"),
+    "🔨": ("in-progress", "wip"),
+    "⬜": ("todo", "todo"),
+    "🚧": ("BLOCKED", "blocked"),
+}
+
+
+def status_legend() -> list[tuple[str, str, str]]:
+    """Return [(emoji, label, css_class), ...]."""
+    return [(emoji, label, css) for emoji, (label, css) in _STATUS_LEGEND.items()]
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"\*\*", "", text).strip()
+
+
+def milestones_from_status() -> list[Milestone]:
+    """Parse the canonical milestone table out of STATUS.md.
+
+    Tolerates absent file (returns empty list) and rows that don't match.
+    """
+    if not STATUS_MD.exists():
+        return []
+    rows: list[Milestone] = []
+    for line in STATUS_MD.read_text().splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        mid = _clean(cells[0])
+        # First cell must look like a milestone id (M1, M1.5, M19, etc).
+        if not re.match(r"^M\d+(\.\d+)?$", mid):
+            continue
+        status = _clean(cells[1])
+        title = _clean(cells[2])
+        one_line = _clean(cells[3]) if len(cells) > 3 else ""
+        if status not in _STATUS_LEGEND:
+            continue
+        rows.append(Milestone(id=mid, status=status, title=title, one_line=one_line))
+    return rows
+
+
+def current_milestone() -> Milestone | None:
+    """Return the first 🔨 in-progress milestone, or None."""
+    for m in milestones_from_status():
+        if m.status == "🔨":
+            return m
+    return None
+
+
+# ---------- wake-words ----------------------------------------------------
+
+@dataclass
+class WakeWord:
+    name: str
+    library: str  # "microWakeWord" | "openWakeWord"
+    selected: bool
+    is_stop: bool = False
+
+
+def _wakeword_library(json_path: Path) -> str:
+    """Read 'type' from a wakeword config json; default to microWakeWord."""
+    import json
+    try:
+        cfg = json.loads(json_path.read_text())
+        kind = cfg.get("type", "")
+        if kind in ("microWakeWord", "openWakeWord"):
+            return kind
+    except Exception:
+        pass
+    return "microWakeWord"
+
+
+def wake_words(selected_name: str = "okay_nabu") -> list[WakeWord]:
+    """List bundled wake words discovered in WAKEWORDS_DIR.
+
+    Each is a .json + .tflite pair. Names ending in 'stop' are stop-words.
+    """
+    if not WAKEWORDS_DIR.exists():
+        return []
+    items: list[WakeWord] = []
+    for json_path in sorted(WAKEWORDS_DIR.glob("*.json")):
+        name = json_path.stem
+        if name == "openWakeWord":
+            continue
+        lib = _wakeword_library(json_path)
+        items.append(WakeWord(
+            name=name,
+            library=lib,
+            selected=(name == selected_name),
+            is_stop=(name == "stop"),
+        ))
+    return items
+
+
+# ---------- backends ------------------------------------------------------
+
+@dataclass
+class Backend:
+    name: str
+    label: str
+    needs_key: bool
+    on_device: bool
+    selected: bool
+    notes: str
+
+
+def _selected_backend() -> str:
+    """Resolve currently-selected conv backend from env, default 'huggingface'."""
+    return (os.environ.get("BACKEND_PROVIDER") or "huggingface").strip().lower()
+
+
+def backends() -> list[Backend]:
+    sel = _selected_backend()
+    return [
+        Backend(
+            name="huggingface", label="Hugging Face (deployed)",
+            needs_key=False, on_device=False, selected=(sel == "huggingface"),
+            notes="Free; uses HF's hosted realtime server. Default."
+        ),
+        Backend(
+            name="openai", label="OpenAI Realtime",
+            needs_key=True, on_device=False, selected=(sel == "openai"),
+            notes="gpt-realtime-2. Requires OPENAI_API_KEY."
+        ),
+        Backend(
+            name="gemini", label="Gemini Live",
+            needs_key=True, on_device=False, selected=(sel == "gemini"),
+            notes="Requires GEMINI_API_KEY."
+        ),
+        Backend(
+            name="ollama", label="Local Ollama",
+            needs_key=False, on_device=True, selected=(sel == "ollama"),
+            notes="phi-3-mini / llama-3.2. Heavy on the Pi."
+        ),
+    ]
+
+
+# ---------- tools ---------------------------------------------------------
+
+@dataclass
+class Tool:
+    name: str
+    signature: str
+    badge: str  # "🤖" | "☁️" | "🔀"
+    note: str = ""
+
+
+def tools_by_thread() -> dict[str, list[Tool]]:
+    """The hard-coded tool inventory across three threads. Static for M2.
+
+    Source of truth is DESIGN.md; if you change tools there, mirror here.
+    """
+    return {
+        "conscious": [
+            Tool("desire_intent", "desire_intent(intent, prosody, intensity)", "🔀",
+                 "Preferred: high-level intent; subconscious picks the primitive."),
+            Tool("desire_dance", "desire_dance(name, intensity)", "🔀",
+                 "Specific dance by name. Validated server-side."),
+            Tool("desire_emotion", "desire_emotion(name, intensity)", "🔀",
+                 "Specific emotion by name. Validated server-side."),
+            Tool("list_dances", "list_dances() -> [{name, description}, ...]", "🤖",
+                 "Discovery: 20 entries from reachy_mini_dances_library."),
+            Tool("list_emotions", "list_emotions() -> [{name, description}, ...]", "🤖",
+                 "Discovery: 81 entries from pollen-robotics/reachy-mini-emotions-library."),
+            Tool("list_wake_words", "list_wake_words()", "🤖",
+                 "Bundled wake-words discoverable for runtime selection."),
+            Tool("camera", "camera() -> image", "☁️",
+                 "Frame sent to backend for vision."),
+            Tool("set_volume", "set_volume(level: 0..100)", "🤖", ""),
+            Tool("set_head_tracking", "set_head_tracking(enabled: bool)", "🤖",
+                 "Toggle the head-track loop (M18)."),
+            Tool("sleep", "sleep(reason: str)", "🤖",
+                 "Tear down conscious + subconscious; wake via wake-word."),
+        ],
+        "subconscious": [
+            Tool("drain_desires_queue", "drain_desires_queue()", "🤖",
+                 "FIFO, single-execution. Presence loop composes underneath."),
+            Tool("run_expression_llm", "run_expression_llm(history) -> MotionPlan", "☁️",
+                 "Gated: only when state ∈ {SPEAKING, THINKING}."),
+            Tool("registry.pick_for_intent", "pick_for_intent(intent, prosody, hist)", "🤖",
+                 "Rules v1; LLM later. Maps intent → primitive name."),
+            Tool("presence_loop_tick", "presence_loop_tick() @ 30 Hz", "🤖",
+                 "Breathing, micro-nods, gaze hold."),
+            Tool("execute_motion_plan", "execute_motion_plan(plan)", "🤖", ""),
+            Tool("compose_with_presence", "compose_with_presence(plan, presence)", "🤖", ""),
+            Tool("blend_to", "blend_to(pose, ms)", "🤖", ""),
+            Tool("face_track_step", "face_track_step()", "🤖", "M18 head-tracking."),
+            Tool("clamp_to_sdk_limits", "clamp_to_sdk_limits(pose)", "🤖",
+                 "Body yaw, head pitch/roll, |body_yaw - head_yaw| ≤ 65°."),
+        ],
+        "guardian": [
+            Tool("watch_inactivity", "watch_inactivity()", "🤖",
+                 "Sleeps if last_user_event_age > T_idle_sleep."),
+            Tool("on_wake_event", "on_wake_event(model_name)", "🤖",
+                 "Fired by the always-on wake-word listener."),
+            Tool("enter_sleeping", "enter_sleeping(reason)", "🤖",
+                 "Stops head-track, drains motion, de-energizes motors."),
+            Tool("wake_to_listening", "wake_to_listening()", "🤖",
+                 "Energize motors, spawn conscious + subconscious."),
+            Tool("spawn_conscious", "spawn_conscious()", "🤖", ""),
+            Tool("spawn_subconscious", "spawn_subconscious()", "🤖", ""),
+            Tool("stop_thread", "stop_thread(name, timeout)", "🤖", ""),
+            Tool("energize_motors", "energize_motors()", "🤖", "SDK enable_motors()."),
+            Tool("de_energize_motors", "de_energize_motors()", "🤖", "SDK disable_motors()."),
+        ],
+    }
+
+
+# ---------- prompts -------------------------------------------------------
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+CHAT_PROMPT_FILE = DATA_DIR / "prompts" / "chat_default.txt"
+EXPRESS_PROMPT_FILE = DATA_DIR / "prompts" / "express_default.txt"
+
+
+@dataclass
+class Prompt:
+    name: str
+    path: Path
+    text: str
+    used_by: str
+    deploy_note: str
+
+
+def prompts() -> list[Prompt]:
+    return [
+        Prompt(
+            name="Chat prompt",
+            path=CHAT_PROMPT_FILE,
+            text=CHAT_PROMPT_FILE.read_text() if CHAT_PROMPT_FILE.exists() else "",
+            used_by="backend realtime LLM (HF / OpenAI / Gemini)",
+            deploy_note="Takes effect on next chat-thread restart.",
+        ),
+        Prompt(
+            name="Express prompt",
+            path=EXPRESS_PROMPT_FILE,
+            text=EXPRESS_PROMPT_FILE.read_text() if EXPRESS_PROMPT_FILE.exists() else "",
+            used_by="expression LLM in subconscious thread (M9)",
+            deploy_note="Re-read every call — edits take effect immediately.",
+        ),
+    ]
+
+
+# ---------- live signals (placeholder until M5/M6/M8) ---------------------
+
+SIGNALS_FILE = Path("/tmp/announce/last.ts")
+
+
+def signals_snapshot() -> dict:
+    """Best-effort live view; M5+ will replace this with the desires-queue tail."""
+    last_announce = None
+    if SIGNALS_FILE.exists():
+        text = SIGNALS_FILE.read_text().strip().splitlines()
+        if len(text) >= 2:
+            last_announce = {"timestamp": text[0], "message": text[1]}
+    return {
+        "current_state": "(M5+) not yet wired",
+        "current_motion": "(M6+) not yet wired",
+        "recent_desires": [],
+        "recent_transitions": [],
+        "last_announce": last_announce,
+    }

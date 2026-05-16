@@ -8,8 +8,8 @@ Last updated: 2026-05-16 (autonomous run starting after M1.5).
 |---|---|---|---|
 | M1 | ✅ | Study | Survey refs/ + installed apps. |
 | **M1.5** | ✅ | **Motor smoke test (de-risk)** | All 3 phases passed on real hardware 2026-05-16 03:56. |
-| M2 | 🔨 | WebUI on stock conv app | FastAPI + HTMX + Alpine, 6 tabs, port 8082. |
-| M3 | ⬜ | Motion-desire schema + Pydantic | |
+| M2 | ✅ | WebUI on stock conv app | FastAPI + HTMX + Alpine, 6 tabs, port 8082. **Running as systemd service.** |
+| M3 | 🔨 | Motion-desire schema + Pydantic | |
 | M4 | ⬜ | Primitive registry + discovery tools | |
 | M5 | ⬜ | External-profile with desire-emitting tools | |
 | M6 | ⬜ | Subconscious service v1 | |
@@ -59,6 +59,39 @@ Script: `tests/smoke/motor_smoke.py`. Run with `/venvs/apps_venv/bin/python test
 - TTS coming from the actual conv-app realtime backend (HF / OpenAI / Gemini) — we used espeak as a smoke shortcut. This is M9 territory.
 - Camera / vision inference end-to-end — M19 work.
 - Wake-word detection — M7 work.
+
+## M2 — WebUI ✅
+
+Stack: FastAPI + Jinja2 + HTMX + Alpine.js (vanilla, CDN-loaded). Sidecar on port 8082. No conv-app modifications.
+
+| Sub | What | Result |
+|---|---|---|
+| M2.1 | FastAPI scaffold + websocket + Jinja + uvicorn entry | ✅ `python -m reachy_subconscious_expression_app.webui` |
+| M2.2 | Overview tab | ✅ ASCII diagram, badge legend, milestone table parsed from STATUS.md |
+| M2.3 | Wake-words tab | ✅ 9 wake-words listed (alexa, hey_luna, …) + 1 stop-word |
+| M2.4 | Backends tab | ✅ 4 backends (HF default, OpenAI, Gemini, Ollama) with badges |
+| M2.5 | Tools tab | ✅ 3-column split: conscious / subconscious / guardian, with badges |
+| M2.6 | Prompts tab | ✅ 2 editable textareas; POST /prompts/save writes to disk |
+| M2.7 | Live-signals tab | ✅ WebSocket `/ws/state` pushes 1 Hz; reads `/tmp/announce/last.ts` |
+| M2.8 | systemd unit | ✅ `reachy-subconscious-webui.service` enabled + active |
+
+**Tests**: `tests/test_webui.py` — 20 contract tests, all passing.
+
+**Visual inspection** (curl-based, no headless browser installed):
+- All 6 tabs return HTTP 200 with valid HTML.
+- CSS (5.4 KB) loads at /static/style.css.
+- HTMX + Alpine.js load from unpkg CDN.
+- POST /prompts/save round-trip verified — writes to disk and grep finds the change.
+- WebSocket /ws/state pushes JSON at 1 Hz including milestone status.
+
+**Quality bar conformance**:
+- All files <300 LOC. Longest: `state_source.py` 220 LOC.
+- Type hints on every public function.
+- Logger calls on prompt-save success and on errors.
+- try/except around IO (prompt file write, status parse).
+- 20 contract tests cover schema (Milestone, WakeWord, Backend, Tool, Prompt) + routes.
+
+**URL**: http://reachy-mini.local:8082/ (or http://10.0.0.x:8082/ from another device on the LAN).
 
 ## Plan for the rest of the autonomous run
 

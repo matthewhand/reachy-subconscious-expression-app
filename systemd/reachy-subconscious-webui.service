@@ -1,0 +1,16 @@
+[Unit]
+Description=Reachy Subconscious Expression — WebUI (sidecar dashboard, port 8082)
+After=network.target reachy-mini-daemon.service
+Wants=reachy-mini-daemon.service
+
+[Service]
+Type=simple
+User=pollen
+WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
+Environment="WEBUI_PORT=8082"
+ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.webui'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

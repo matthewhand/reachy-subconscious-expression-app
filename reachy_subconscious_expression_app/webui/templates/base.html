@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Reachy Subconscious Expression — {{ page|capitalize }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <script defer src="https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js"></script>
+</head>
+<body x-data="{ wsState: null }" x-init="
+  const ws = new WebSocket(`ws://${location.host}/ws/state`);
+  ws.onmessage = e => wsState = JSON.parse(e.data);
+  ws.onerror = () => console.warn('ws error');
+">
+  <header>
+    <div class="brand">
+      <h1>Reachy Subconscious Expression</h1>
+      <span class="version">v0.0.1</span>
+    </div>
+    <div class="live-state" x-show="wsState">
+      <span class="ws-dot"></span>
+      <span x-text="wsState ? `current: ${wsState.current_milestone ? wsState.current_milestone.id + ' — ' + wsState.current_milestone.title : 'idle'}` : ''"></span>
+    </div>
+  </header>
+
+  <nav>
+    {% for slug, label in nav %}
+      <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer>
+    <span>three threads: conscious · subconscious · guardian</span>
+    <span class="muted">design: ~/reachy-boot/DESIGN.md</span>
+  </footer>
+</body>
+</html>

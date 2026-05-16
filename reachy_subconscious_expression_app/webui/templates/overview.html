@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section class="hero">
+  <h2>Three threads, one shared queue, one shared state machine.</h2>
+  <p class="muted">Conscious chats. Subconscious owns motors. Guardian owns lifecycle.</p>
+</section>
+
+<section class="diagram">
+  <pre class="ascii">
+  ┌──────── GUARDIAN ────────────────────────────────────────────────┐
+  │  inactivity watchdog · wake-event listener · spawn/stop threads  │
+  └────────────────────────┬────────────────────────────────────────┘
+                           │
+              ┌────────────┴────────────────┐
+              ▼                             ▼
+   ┌────────────────────┐         ┌──────────────────────────────────┐
+   │   CONSCIOUS        │         │   SUBCONSCIOUS                   │
+   │   chat + tools     │ desires │   queue · state machine · motor  │
+   │   wake-word ─► HF  │ ──────► │   executor · presence loop 30Hz  │ ──► motors
+   │   sleep(reason)    │  queue  │   express LLM (gated SPEAK/THINK)│
+   └────────────────────┘         └──────────────────────────────────┘
+  </pre>
+</section>
+
+<section>
+  <h3>Device badges</h3>
+  <ul class="badge-legend">
+    {% for emoji, label, css in legend %}{% if False %}{% endif %}{% endfor %}
+    <li><span class="badge on-device">🤖 on-device</span> runs on the Pi, no network</li>
+    <li><span class="badge cloud">☁️ cloud</span> requires reachable backend API</li>
+    <li><span class="badge switch">🔀 switchable</span> configurable per call/setting</li>
+  </ul>
+</section>
+
+<section>
+  <h3>Roadmap status</h3>
+  {% if current %}
+    <p class="current">🔨 currently: <strong>{{ current.id }}</strong> — {{ current.title }}<br>
+       <span class="muted">{{ current.one_line }}</span></p>
+  {% else %}
+    <p class="muted">No milestone in progress.</p>
+  {% endif %}
+
+  <table class="milestones">
+    <thead><tr><th>#</th><th>Status</th><th>Milestone</th><th>One-line</th></tr></thead>
+    <tbody>
+    {% for m in milestones %}
+      <tr class="m-{{ {'✅':'ok','🔨':'wip','⬜':'todo','🚧':'blocked'}.get(m.status, 'todo') }}">
+        <td>{{ m.id }}</td>
+        <td>{{ m.status }}</td>
+        <td>{{ m.title }}</td>
+        <td class="one-line muted">{{ m.one_line }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% endblock %}
