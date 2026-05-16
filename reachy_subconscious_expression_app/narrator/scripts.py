@@ -133,6 +133,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "A three axis mood vector, valence, arousal, and engagement, scores the categories and picks a pool of fitting primitives.",
         "The live mood updates from chat events and idle time are still to come.",
     ],
+    "M29": [
+        "Milestone twenty nine adds OpenAPI to MCP bridges.",
+        "Using matthewhand's mcp openapi proxy, any documented REST API becomes a set of MCP tools.",
+        "We tested it against Home Assistant: twenty three endpoints parsed, six hundred and seventy nine entities reachable.",
+        "A new web UI tab will let you register any spec URL plus a bearer token to spin up a bridge.",
+        "Claude Desktop, our own MCP server, or any future agent can drive those tools.",
+    ],
     "M1.8": [
         "Milestone one point eight is the read only motor position watchdog.",
         "A thread inside the subconscious polls joint positions twice a second.",

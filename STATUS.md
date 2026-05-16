@@ -42,6 +42,7 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M26** | ⬜ | **Personas: name + attitude + voice + announce-on-switch** | Wake-word → persona mapping proposed in chat. |
 | **M27** | 🔨 | **Reachy mood model (valence / arousal / engagement)** | Foundation DONE: 12 categories + all 101 primitives tagged + `pool_for_mood`. Live mood updates from chat/idle still pending. |
 | **M28** | ⬜ | **Off-device TTS with stage directions + 3-step failover** | OpenAI-compatible URL + dramabox toggle; failover network → piper → espeak. |
+| **M29** | ⬜ | **OpenAPI → MCP bridges via mcp-openapi-proxy** | Cloned + installed + smoke-tested against HA (23 tools, 679 states). WebUI tab to register any OpenAPI spec → MCP tools. |
 
 Legend: ✅ done · 🔨 in progress · ⬜ todo · 🚧 BLOCKED · 🔥 priority · ⚠️ rolled back.
 
