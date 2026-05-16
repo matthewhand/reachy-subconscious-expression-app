@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import json
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from reachy_subconscious_expression_app.primitives import Primitive, PrimitiveRegistry
 from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.subconscious import motor_state
 from reachy_subconscious_expression_app.subconscious.motion_executor import (
     _resolve_primitive,
     execute_desire,
@@ -198,3 +200,156 @@ def test_start_asleep_env_var_parsing(monkeypatch):
     monkeypatch.delenv("REACHY_START_ASLEEP", raising=False)
     importlib.reload(svc_mod)
     assert svc_mod.START_ASLEEP is False  # default off
+
+
+# ---- M36 motor-state contract --------------------------------------------
+
+
+def test_motor_state_round_trip(tmp_path):
+    """Write then read should round-trip the schema fields."""
+    p = tmp_path / "state.json"
+    ok = motor_state.write_primitive_start(
+        "welcoming1", kind="emotion", duration_s=2.5, queue_depth=4, path=p,
+    )
+    assert ok is True
+    got = motor_state.read_state(p)
+    assert got is not None
+    assert got["current_primitive"] == "welcoming1"
+    assert got["kind"] == "emotion"
+    assert got["duration_s"] == 2.5
+    assert got["queue_depth"] == 4
+    assert got["motors_at_rest"] is False
+    assert got["started_at"] is not None
+
+
+def test_motor_state_read_missing_returns_none(tmp_path):
+    assert motor_state.read_state(tmp_path / "nope.json") is None
+
+
+def test_motor_state_read_corrupt_returns_none(tmp_path):
+    p = tmp_path / "state.json"
+    p.write_text("{this is not, json")
+    assert motor_state.read_state(p) is None
+
+
+def test_motor_state_completion_increments_counter(tmp_path, monkeypatch):
+    p = tmp_path / "state.json"
+    # Reset the in-process counter so this test is order-independent.
+    monkeypatch.setattr(motor_state, "_runtime_counter", {"n": -1})
+    motor_state.write_primitive_done(path=p)
+    s1 = motor_state.read_state(p)
+    motor_state.write_primitive_done(path=p)
+    s2 = motor_state.read_state(p)
+    assert s2["completed_count"] == s1["completed_count"] + 1
+
+
+def test_motor_state_atomic_write_no_partial_files(tmp_path):
+    """After a successful write the directory holds exactly the final file."""
+    p = tmp_path / "state.json"
+    motor_state.write_motor_wake(queue_depth=0, path=p)
+    files = [f.name for f in tmp_path.iterdir()]
+    assert "state.json" in files
+    # No leftover temp file from the atomic write.
+    assert not any(f.startswith(".motor-state.") for f in files)
+
+
+def test_execute_desire_writes_state_transitions(tmp_path, monkeypatch):
+    """End-to-end: a successful execute_desire writes wake → start → done."""
+    p = tmp_path / "state.json"
+    # Reset counter so we can assert specific values.
+    monkeypatch.setattr(motor_state, "_runtime_counter", {"n": -1})
+
+    reg = _stub_registry(emotions=["welcoming1"])
+    fake_reachy = MagicMock()
+
+    captured_writes: list[dict] = []
+    real_write = motor_state.write_state
+
+    def _capture(payload, path=None):
+        captured_writes.append(dict(payload))
+        return real_write(payload, path=p)  # always redirect to our tmp file
+
+    monkeypatch.setattr(motor_state, "write_state", _capture)
+
+    # Bypass build_move (avoids requiring the real RecordedMoves dep).
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor.build_move",
+        lambda name, kind: object(),
+    )
+
+    d = MotionDesire(source="tool_call", intent="greet", intensity=0.5)
+    wake = MagicMock()
+    plan = execute_desire(
+        d, fake_reachy, reg,
+        wake_motors_fn=wake,
+        motors_at_rest=True,
+        queue_depth=2,
+        motor_state_path=p,
+    )
+    assert plan is not None
+    wake.assert_called_once()
+    fake_reachy.play_move.assert_called_once()
+
+    # We expect at least three motor_state writes in order:
+    # motor_wake (motors_at_rest=False, no current), then primitive_start
+    # (current_primitive set), then primitive_done (current_primitive None).
+    primitives = [w.get("current_primitive") for w in captured_writes]
+    assert None in primitives  # wake + done
+    assert "welcoming1" in primitives  # start
+
+    # Final on-disk state: idle (post-done).
+    final = motor_state.read_state(p)
+    assert final is not None
+    assert final["current_primitive"] is None
+    assert final["completed_count"] >= 1
+    assert final["queue_depth"] == 2
+
+
+def test_execute_desire_clears_state_on_play_move_failure(tmp_path, monkeypatch):
+    """When play_move raises, the executor still writes a 'done' to clear the UI."""
+    p = tmp_path / "state.json"
+    monkeypatch.setattr(motor_state, "_runtime_counter", {"n": -1})
+
+    reg = _stub_registry(emotions=["welcoming1"])
+    fake_reachy = MagicMock()
+    fake_reachy.play_move.side_effect = RuntimeError("motor offline")
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor.build_move",
+        lambda name, kind: object(),
+    )
+
+    d = MotionDesire(source="tool_call", intent="greet", intensity=0.5)
+    plan = execute_desire(
+        d, fake_reachy, reg,
+        motors_at_rest=False,
+        queue_depth=0,
+        motor_state_path=p,
+    )
+    assert plan is None  # failure path
+    final = motor_state.read_state(p)
+    # Even on failure, the UI should not be stuck showing a "playing" primitive.
+    assert final is not None
+    assert final["current_primitive"] is None
+
+
+def test_execute_desire_safe_write_swallows_io_errors(monkeypatch):
+    """If motor_state writers raise, execute_desire still returns normally."""
+    reg = _stub_registry(emotions=["welcoming1"])
+    fake_reachy = MagicMock()
+
+    def _boom(*a, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(motor_state, "write_motor_wake", _boom)
+    monkeypatch.setattr(motor_state, "write_primitive_start", _boom)
+    monkeypatch.setattr(motor_state, "write_primitive_done", _boom)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor.build_move",
+        lambda name, kind: object(),
+    )
+
+    d = MotionDesire(source="tool_call", intent="greet", intensity=0.5)
+    plan = execute_desire(d, fake_reachy, reg, motors_at_rest=False, queue_depth=0)
+    # Even with all writes failing, motion executed and we got a plan back.
+    assert plan is not None
+    fake_reachy.play_move.assert_called_once()

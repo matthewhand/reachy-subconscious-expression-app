@@ -27,6 +27,7 @@ from typing import Callable, Optional, Protocol
 from ..primitives import PrimitiveKind, PrimitiveRegistry
 from ..schema import MotionDesire, MotionPlan, desire_to_plan
 from ..tts_latency import tracker as _latency_tracker
+from . import motor_state
 
 log = logging.getLogger("motion_exec")
 
@@ -86,6 +87,17 @@ def build_move(name: str, kind: PrimitiveKind):
     raise ValueError(f"unknown kind {kind!r}")
 
 
+def _safe_write(fn: Callable[..., bool], **kwargs) -> None:
+    """Invoke a motor_state writer; swallow + log any failure.
+
+    Motion is the load-bearing thing here; UI state is the cherry on top.
+    """
+    try:
+        fn(**kwargs)
+    except Exception:
+        log.debug("motor_state write failed (non-fatal)", exc_info=True)
+
+
 def execute_desire(
     desire: MotionDesire,
     reachy: ReachyLike,
@@ -93,6 +105,8 @@ def execute_desire(
     *,
     wake_motors_fn: Optional[Callable[[], None]] = None,
     motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
 ) -> MotionPlan | None:
     """Resolve + play with TTS parallelism + optional pre-wake headstart.
 
@@ -163,6 +177,12 @@ def execute_desire(
             wake_motors_fn()
         except Exception:
             log.exception("wake_motors_fn raised; continuing anyway")
+        # Write 1/3: motors just woke up.
+        _safe_write(
+            motor_state.write_motor_wake,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
 
     log.info(
         "executing desire %s -> %s/%s intensity=%.2f duration~%.1fs%s",
@@ -172,6 +192,15 @@ def execute_desire(
 
     # ---- 4. Play motion. Synth keeps running in parallel. ----
     motion_failed = False
+    # Write 2/3: primitive is about to start.
+    _safe_write(
+        motor_state.write_primitive_start,
+        name=primitive_name,
+        kind=kind,
+        duration_s=plan.duration_s,
+        queue_depth=queue_depth,
+        path=motor_state_path,
+    )
     try:
         move = build_move(primitive_name, kind)
         _notify_watchdog_if_attached(reachy)
@@ -183,6 +212,13 @@ def execute_desire(
         # presenting audio without the gesture would be confusing.
         if synth_future is not None and not synth_future.done():
             synth_future.cancel()
+        # Write 3/3 (failure variant): clear current primitive so UI doesn't
+        # show a stuck name. Still bump completed_count; the desire is done.
+        _safe_write(
+            motor_state.write_primitive_done,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
         return None
 
     # ---- 5. Finalize TTS: wait for wav (usually already done) + aplay. ----
@@ -217,6 +253,12 @@ def execute_desire(
                    engine=desire.announce_engine,
                    voice=desire.announce_voice)
 
+    # Write 3/3 (success): clear current primitive + bump counter.
+    _safe_write(
+        motor_state.write_primitive_done,
+        queue_depth=queue_depth,
+        path=motor_state_path,
+    )
     log.info("desire %s done", desire.id)
     return plan
 

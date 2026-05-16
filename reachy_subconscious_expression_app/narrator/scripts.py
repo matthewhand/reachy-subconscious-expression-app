@@ -167,6 +167,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "On the next desire it re energizes and processes the work, like nothing happened.",
         "You hear a small piper voice say going to rest when it fires.",
     ],
+    "M36": [
+        "Milestone thirty six surfaces the motor controller state in the web U I.",
+        "The subconscious body service writes a small JSON file at three transitions: motor wake, primitive start, and completion.",
+        "Atomic rewrites at slash tmp slash reachy motor state dot json — the U I never sees a torn read.",
+        "The signals tab now shows the current primitive name, kind, duration, remaining time, queue depth, motors at rest, and a lifetime completed count.",
+        "Layout headroom is reserved for a future three D model render right beside the numbers.",
+    ],
     "M14.1": [
         "Milestone fourteen point one wires the skill registry into the LLM tool surface.",
         "Two new tools land in the conversation profile: list skills and invoke skill.",

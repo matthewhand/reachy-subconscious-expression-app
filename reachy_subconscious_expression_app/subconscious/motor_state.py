@@ -1,0 +1,204 @@
+"""Motor-controller state contract (M36).
+
+A tiny file-backed pub/sub between the subconscious-body service and the
+WebUI. The writer (motion_executor + service) atomically rewrites a JSON
+blob at every interesting transition; the reader (signals_snapshot) does
+a best-effort read on every WS tick.
+
+Why a file, not a socket / shared queue:
+- The subconscious service and the WebUI run in separate processes
+  (separate systemd units). A file lives across restarts of either side.
+- Atomic write via os.replace() makes torn reads impossible.
+- Single small struct keeps reader/writer trivially correct.
+
+Schema (all keys present; nullable where noted):
+    {
+        "ts":                 float  - monotonic-clock-ish wall ts of write
+        "current_primitive":  str | None  - primitive name now playing, else null
+        "kind":               str | None  - "dance" | "emotion" | null
+        "started_at":         float | None  - wall-clock ts.monotonic() at play start
+        "duration_s":         float | None  - estimated play duration
+        "motors_at_rest":     bool   - whether motors are de-energized
+        "queue_depth":        int    - desires waiting after current
+        "completed_count":    int    - lifetime counter, bumps after each finish
+        "last_completed_at":  float | None - wall ts when last primitive finished
+    }
+
+Best-effort writes — failures are swallowed; nothing here should ever crash
+a motion execution path.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("motor_state")
+
+
+# Default contract path. Override via REACHY_MOTOR_STATE_FILE env (used by tests).
+DEFAULT_STATE_FILE = Path("/tmp/reachy-motor-state.json")
+
+
+def state_file() -> Path:
+    """Resolve the active state-file path. Env-overridable for tests."""
+    override = os.environ.get("REACHY_MOTOR_STATE_FILE")
+    if override:
+        return Path(override)
+    return DEFAULT_STATE_FILE
+
+
+def _empty_state() -> dict[str, Any]:
+    return {
+        "ts": 0.0,
+        "current_primitive": None,
+        "kind": None,
+        "started_at": None,
+        "duration_s": None,
+        "motors_at_rest": True,
+        "queue_depth": 0,
+        "completed_count": 0,
+        "last_completed_at": None,
+    }
+
+
+def read_state(path: Path | None = None) -> dict[str, Any] | None:
+    """Best-effort read. Returns None on missing or corrupt file."""
+    p = path or state_file()
+    try:
+        if not p.exists():
+            return None
+        data = json.loads(p.read_text())
+        if not isinstance(data, dict):
+            return None
+        # Backfill any missing fields against the schema so callers always
+        # see a uniform shape — but only if we got something resembling our
+        # schema.
+        base = _empty_state()
+        base.update({k: v for k, v in data.items() if k in base})
+        return base
+    except (OSError, ValueError, json.JSONDecodeError):
+        log.debug("read_state: failed for %s", p, exc_info=True)
+        return None
+
+
+def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
+    """os.replace() guarantees readers never see a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".motor-state.", suffix=".tmp", dir=str(path.parent),
+    )
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f)
+        os.replace(tmp, path)
+    except Exception:
+        # Clean up the tempfile if replace failed.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# In-process counter so each write of a completion bumps it. Reset to whatever
+# the file said on first read.
+_runtime_counter: dict[str, int] = {"n": -1}
+
+
+def _ensure_counter_seeded(path: Path) -> int:
+    if _runtime_counter["n"] >= 0:
+        return _runtime_counter["n"]
+    existing = read_state(path)
+    if existing and isinstance(existing.get("completed_count"), int):
+        _runtime_counter["n"] = existing["completed_count"]
+    else:
+        _runtime_counter["n"] = 0
+    return _runtime_counter["n"]
+
+
+def write_state(payload: dict[str, Any], path: Path | None = None) -> bool:
+    """Best-effort write. Returns True on success, False on any failure.
+
+    Caller passes a partial dict; missing keys are filled with the empty
+    schema defaults so the on-disk file is always complete.
+    """
+    p = path or state_file()
+    try:
+        base = _empty_state()
+        base.update(payload)
+        base["ts"] = time.time()
+        _atomic_write(p, base)
+        return True
+    except Exception:
+        log.debug("write_state: failed for %s", p, exc_info=True)
+        return False
+
+
+def write_motor_wake(*, queue_depth: int = 0, path: Path | None = None) -> bool:
+    """Called when motors wake up (energize + wake_up gesture)."""
+    return write_state({
+        "motors_at_rest": False,
+        "current_primitive": None,
+        "queue_depth": queue_depth,
+    }, path=path)
+
+
+def write_primitive_start(
+    name: str,
+    *,
+    kind: str,
+    duration_s: float,
+    queue_depth: int = 0,
+    path: Path | None = None,
+) -> bool:
+    """Called the instant before play_move() fires."""
+    p = path or state_file()
+    _ensure_counter_seeded(p)
+    return write_state({
+        "current_primitive": name,
+        "kind": kind,
+        "started_at": time.monotonic(),
+        "duration_s": duration_s,
+        "motors_at_rest": False,
+        "queue_depth": queue_depth,
+        "completed_count": _runtime_counter["n"],
+    }, path=p)
+
+
+def write_primitive_done(
+    *,
+    queue_depth: int = 0,
+    path: Path | None = None,
+) -> bool:
+    """Called after play_move() returns (+ any post-motion TTS play)."""
+    p = path or state_file()
+    n = _ensure_counter_seeded(p) + 1
+    _runtime_counter["n"] = n
+    return write_state({
+        "current_primitive": None,
+        "kind": None,
+        "started_at": None,
+        "duration_s": None,
+        "motors_at_rest": False,
+        "queue_depth": queue_depth,
+        "completed_count": n,
+        "last_completed_at": time.time(),
+    }, path=p)
+
+
+def write_motors_resting(*, path: Path | None = None) -> bool:
+    """Called when motors disengage (M6.5 auto-sleep)."""
+    return write_state({
+        "current_primitive": None,
+        "kind": None,
+        "started_at": None,
+        "duration_s": None,
+        "motors_at_rest": True,
+        "queue_depth": 0,
+    }, path=path)

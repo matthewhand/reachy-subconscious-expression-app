@@ -23,6 +23,7 @@ import time
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..primitives import default_registry
 from ..queue import DesiresQueue
+from . import motor_state
 from .motion_executor import execute_desire
 from .motor_watchdog import MotorWatchdog
 from .state_machine import State, StateMachine
@@ -121,14 +122,17 @@ class SubconsciousService:
                     while not self._stop.is_set():
                         desires = self.queue.drain()
                         if desires:
-                            for d in desires:
+                            for i, d in enumerate(desires):
                                 if self._stop.is_set():
                                     break
+                                # Remaining queue depth = items still after this one.
+                                remaining = len(desires) - i - 1
                                 try:
                                     execute_desire(
                                         d, reachy, self.registry,
                                         wake_motors_fn=_wake_motors,
                                         motors_at_rest=motors_at_rest,
+                                        queue_depth=remaining,
                                     )
                                 except Exception:
                                     log.exception("execute_desire raised; continuing")
@@ -158,6 +162,14 @@ class SubconsciousService:
                                 except Exception:
                                     log.exception("disable_motors (idle) failed")
                                 motors_at_rest = True
+                                # Surface auto-sleep to the UI (M36).
+                                try:
+                                    motor_state.write_motors_resting()
+                                except Exception:
+                                    log.debug(
+                                        "motor_state write_motors_resting failed",
+                                        exc_info=True,
+                                    )
                         self._stop.wait(self.POLL_INTERVAL_S)
                 finally:
                     log.info(

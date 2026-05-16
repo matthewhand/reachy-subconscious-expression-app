@@ -316,6 +316,31 @@ def signals_snapshot() -> dict:
         # Don't let mood-read crash the signals tab.
         pass
 
+    # M36 — motor-controller state. File-backed contract written by the
+    # subconscious-body service (`motion_executor` + `service.py`).
+    # Best-effort read; gracefully None if the service is off or the file
+    # hasn't been created yet.
+    motor_controller: dict | None = None
+    try:
+        from reachy_subconscious_expression_app.subconscious.motor_state import (
+            read_state as _read_motor_state,
+        )
+        motor_controller = _read_motor_state()
+        if motor_controller is not None:
+            # Derive a UI-friendly "remaining seconds" from started_at + duration_s.
+            started_at = motor_controller.get("started_at")
+            duration_s = motor_controller.get("duration_s")
+            if started_at is not None and duration_s is not None:
+                import time as _t
+                elapsed = max(0.0, _t.monotonic() - float(started_at))
+                remaining = max(0.0, float(duration_s) - elapsed)
+                motor_controller["remaining_s"] = round(remaining, 2)
+            else:
+                motor_controller["remaining_s"] = None
+    except Exception:
+        # Never let the motor-state read crash signals.
+        motor_controller = None
+
     return {
         "current_state": "(M5+) not yet wired",
         "current_motion": "(M6+) not yet wired",
@@ -323,4 +348,5 @@ def signals_snapshot() -> dict:
         "recent_transitions": [],
         "last_announce": last_announce,
         "mood": mood_block,
+        "motor_controller": motor_controller,
     }

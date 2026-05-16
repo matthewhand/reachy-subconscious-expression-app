@@ -99,6 +99,75 @@ def test_signals_tab_renders(client):
     assert "current state" in r.text.lower() or "current_state" in r.text
 
 
+def test_signals_tab_includes_motor_controller_panel(client):
+    """M36: the signals tab renders a Motor controller section with the new fields."""
+    r = client.get("/signals")
+    assert r.status_code == 200
+    assert "Motor controller" in r.text
+    # The Alpine bindings should reference the new motor_controller key.
+    assert "motor_controller" in r.text
+    # 3D placeholder leaves layout headroom for the planned widget.
+    assert "3D model" in r.text
+
+
+# --- M36 motor_controller in signals_snapshot ---
+
+
+def test_signals_snapshot_motor_controller_missing_file(monkeypatch, tmp_path):
+    """No state file → motor_controller is None, snapshot still returns."""
+    monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "absent.json"))
+    snap = src.signals_snapshot()
+    assert snap["motor_controller"] is None
+    # Other keys remain present.
+    assert "mood" in snap
+    assert "recent_desires" in snap
+
+
+def test_signals_snapshot_motor_controller_valid_file(monkeypatch, tmp_path):
+    """Valid JSON → fields parsed + remaining_s computed."""
+    import json
+    import time
+
+    path = tmp_path / "state.json"
+    started = time.monotonic() - 0.5  # half a second ago
+    path.write_text(json.dumps({
+        "ts": time.time(),
+        "current_primitive": "welcoming1",
+        "kind": "emotion",
+        "started_at": started,
+        "duration_s": 2.0,
+        "motors_at_rest": False,
+        "queue_depth": 3,
+        "completed_count": 7,
+        "last_completed_at": None,
+    }))
+    monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(path))
+
+    snap = src.signals_snapshot()
+    mc = snap["motor_controller"]
+    assert mc is not None
+    assert mc["current_primitive"] == "welcoming1"
+    assert mc["kind"] == "emotion"
+    assert mc["queue_depth"] == 3
+    assert mc["completed_count"] == 7
+    assert mc["motors_at_rest"] is False
+    # remaining_s ≈ 1.5 (within slop), clamped >= 0.
+    assert mc["remaining_s"] is not None
+    assert 0.0 <= mc["remaining_s"] <= 2.0
+
+
+def test_signals_snapshot_motor_controller_corrupt_file(monkeypatch, tmp_path):
+    """Corrupt JSON → falls back to None, snapshot still returns."""
+    path = tmp_path / "state.json"
+    path.write_text("{not valid json,,,")
+    monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(path))
+
+    snap = src.signals_snapshot()
+    assert snap["motor_controller"] is None
+    # And the rest of the snapshot still works.
+    assert "mood" in snap
+
+
 def test_health_endpoint(client):
     r = client.get("/health")
     assert r.status_code == 200
