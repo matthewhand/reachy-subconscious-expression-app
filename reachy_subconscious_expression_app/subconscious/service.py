@@ -21,6 +21,7 @@ import threading
 import time
 
 from ..motor_lock import MotorLockHeld, motor_lock
+from ..notifications import drain_notifications_to_desires
 from ..primitives import default_registry
 from ..queue import DesiresQueue
 from . import motor_state
@@ -120,6 +121,21 @@ class SubconsciousService:
                             log.exception("wake_up on activity failed")
 
                     while not self._stop.is_set():
+                        # M20.6 — last-mile notification → desire drain.
+                        # Runs BEFORE the desires drain so any pending HA/MQTT
+                        # notification becomes a desire and gets executed in
+                        # the same tick. Failures are swallowed: a broken
+                        # classifier or unreachable notification queue must
+                        # never crash the subconscious motor loop.
+                        try:
+                            drain_notifications_to_desires(
+                                desires_queue=self.queue,
+                            )
+                        except Exception:
+                            log.exception(
+                                "notification drainer raised; continuing tick"
+                            )
+
                         desires = self.queue.drain()
                         if desires:
                             for i, d in enumerate(desires):

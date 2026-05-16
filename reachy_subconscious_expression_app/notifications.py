@@ -431,3 +431,258 @@ def fallback_classification(req: NotificationRequest) -> NotificationClassificat
         spoken_announcement=text[:240],
         prosody="serious" if urgency == "critical" else "calm",
     )
+
+
+# ---- M20.6 — last-mile drainer: notifications → desires queue ------------
+#
+# The notification queue (JSONL or MQTT) accumulates. The desires queue is
+# what the subconscious motor loop actually pulls. Without a bridge,
+# notifications never reach the robot's body. This drainer runs once per
+# subconscious tick, picks at most one pending notification, classifies it,
+# and enqueues a MotionDesire.
+#
+# Safety properties (see DESIGN's "Notification → desire path"):
+#   1. Singleton enforcement is delegated to M1.7 motor_lock — only one
+#      subconscious process owns the motors, so only one drainer is ever
+#      running. No new mutex/thread.
+#   2. Rate cap (`max_per_tick`, default 1): even if 100 notifications are
+#      pending, only one becomes a desire per tick. The motor pipeline gets
+#      a smooth trickle, not a flood.
+#   3. Coalesce window (default 60s): identical (source, message) pairs
+#      fired in quick succession collapse to a single utterance. The
+#      duplicates are mark_delivered'd so they drain out without firing.
+#   4. Backpressure (default 5): if the desires queue is already deep,
+#      skip this tick entirely. Lets the motors catch up.
+#
+# Intent mapping (NotifyIntent → MotionDesire Intent):
+#   - alert / question → "alert" (high arousal, attention-grabbing)
+#   - celebrate        → "amused"
+#   - inform / reminder/ status → "curious" (calm engagement)
+# Prosody is passthrough — both schemas share the same Literal set.
+
+
+_NOTIFY_TO_DESIRE_INTENT = {
+    "alert":     "alert",
+    "question":  "alert",
+    "celebrate": "amused",
+    "inform":    "curious",
+    "reminder":  "curious",
+    "status":    "calm",
+}
+
+
+# Module-level coalesce state. A dict keyed by (source, message) → last_fired_at.
+# Tests pass their own dict via the coalesce_state kwarg for isolation.
+_COALESCE_STATE: dict[tuple[str, str], float] = {}
+
+
+def _hash_key(req: NotificationRequest) -> tuple[str, str]:
+    """Coalesce key. We use (source, message) verbatim — same source firing
+    the same message inside the window is the case we want to suppress."""
+    return ((req.source or ""), req.message)
+
+
+def drain_notifications_to_desires(
+    *,
+    notif_queue=None,            # NotificationQueue | MQTTNotificationQueue | None
+    desires_queue=None,          # DesiresQueue | None
+    max_per_tick: int = 1,
+    coalesce_window_s: float = 60.0,
+    backpressure_threshold: int = 5,
+    coalesce_state: dict | None = None,
+) -> dict:
+    """Pull at most `max_per_tick` pending notifications, classify each,
+    enqueue a MotionDesire onto `desires_queue`.
+
+    Returns a counters dict — fully introspectable, no side channels:
+      {drained, skipped_coalesced, skipped_backpressure, errors}
+
+    Called from the subconscious main loop BEFORE the desires drain so
+    notifications become desires immediately. Failure is non-fatal: the
+    caller catches exceptions and continues; we additionally track per-item
+    failures in the `errors` counter so the loop keeps making progress.
+
+    No singleton/mutex of our own: the subconscious motor_lock (M1.7) already
+    guarantees one drainer process per machine. No new threads here.
+    """
+    from .queue import DesiresQueue
+    from .schema import MotionDesire, MotionDesireContext
+
+    notif_q = notif_queue if notif_queue is not None else default_queue()
+    des_q = desires_queue if desires_queue is not None else DesiresQueue()
+    state = coalesce_state if coalesce_state is not None else _COALESCE_STATE
+
+    out = {
+        "drained": 0,
+        "skipped_coalesced": 0,
+        "skipped_backpressure": 0,
+        "errors": 0,
+    }
+
+    # Backpressure check: if the motor pipeline is already deep, skip this tick.
+    try:
+        depth = des_q.depth()
+    except Exception:
+        log.exception("drainer: desires_queue.depth() failed; assuming 0")
+        depth = 0
+    if depth >= backpressure_threshold:
+        out["skipped_backpressure"] = 1
+        log.info("drainer: skipping tick — desires depth=%d >= %d",
+                 depth, backpressure_threshold)
+        return out
+
+    try:
+        pending = notif_q.peek_due_for_announce()
+    except Exception:
+        log.exception("drainer: peek_due_for_announce failed")
+        out["errors"] += 1
+        return out
+
+    if not pending:
+        return out
+
+    now = time.time()
+    processed = 0
+
+    for queued in pending:
+        if processed >= max_per_tick:
+            break
+
+        try:
+            req = NotificationRequest.model_validate(queued.request)
+        except Exception:
+            log.exception("drainer: skipping malformed notification id=%s",
+                          getattr(queued, "id", "?"))
+            out["errors"] += 1
+            continue
+
+        key = _hash_key(req)
+        last = state.get(key)
+        if last is not None and (now - last) < coalesce_window_s:
+            out["skipped_coalesced"] += 1
+            log.info(
+                "drainer: coalescing duplicate (source=%s msg=%r); "
+                "last fired %.1fs ago — skipping + marking delivered",
+                req.source, req.message[:40], now - last,
+            )
+            try:
+                notif_q.mark_delivered(queued.id)
+            except Exception:
+                log.exception("drainer: mark_delivered (coalesce) failed")
+                out["errors"] += 1
+            continue
+
+        # Classify (LLM, with fallback)
+        classified = None
+        try:
+            # Honor a pre-classified payload in data.classified — avoids the LLM
+            # call entirely when an upstream HA automation has done it for us.
+            pre = (req.data or {}).get("classified") if req.data else None
+            if pre and isinstance(pre, dict):
+                classified = NotificationClassification.model_validate(pre)
+            else:
+                classified = classify_notification(req)
+        except Exception:
+            log.exception("drainer: classify_notification raised")
+            classified = None
+
+        if classified is None:
+            classified = fallback_classification(req)
+
+        # Build the desire
+        try:
+            desire = _build_desire_from_notification(req, classified)
+        except Exception:
+            log.exception("drainer: building MotionDesire failed for id=%s",
+                          queued.id)
+            out["errors"] += 1
+            continue
+
+        # Silent path: also append to pre-prompt so the next conv-thread
+        # leads with the pending message.
+        if should_signal_silently(req, classified):
+            try:
+                append_pre_prompt_entry(req, classified)
+            except Exception:
+                log.exception("drainer: append_pre_prompt_entry failed")
+                # Non-fatal; continue with the silent desire enqueue.
+
+        # Enqueue the desire
+        try:
+            des_q.enqueue(desire)
+        except Exception:
+            log.exception("drainer: enqueue desire failed id=%s", queued.id)
+            out["errors"] += 1
+            continue
+
+        # Mark delivered. For low/medium, this auto-ACKs (clears from
+        # peek_due_for_announce). For high/critical, the notification stays
+        # in the "delivered-but-unacked" set for re-announce until the
+        # explicit ACK fires — the subconscious will only re-announce on
+        # IDLE ticks (separate path, M21).
+        try:
+            notif_q.mark_delivered(queued.id)
+        except Exception:
+            log.exception("drainer: mark_delivered failed id=%s", queued.id)
+            out["errors"] += 1
+            # Still count as drained — the desire is queued.
+
+        state[key] = now
+        out["drained"] += 1
+        processed += 1
+        log.info("drainer: enqueued desire for notification id=%s "
+                 "urgency=%s intent=%s silent=%s",
+                 queued.id[:8] if isinstance(queued.id, str) else queued.id,
+                 classified.urgency, classified.intent,
+                 should_signal_silently(req, classified))
+
+    return out
+
+
+def _build_desire_from_notification(req: NotificationRequest,
+                                    classified: NotificationClassification):
+    """Construct a MotionDesire from a classified notification.
+
+    High/critical → loud desire (announce_text set, high-arousal primitive).
+    Low/medium    → silent signal (no announce_text, soft emotion primitive).
+    """
+    from .primitives import default_registry
+    from .primitive_tags import MoodAxes, pool_for_mood
+    from .schema import MotionDesire, MotionDesireContext
+
+    silent = should_signal_silently(req, classified)
+    desire_intent = _NOTIFY_TO_DESIRE_INTENT.get(classified.intent, "alert")
+
+    # Primitive selection.
+    if silent:
+        prim = primitive_for_silent_signal(req, classified)
+        primitives = [prim] if prim else []
+        announce_text = None
+        intensity = 0.4
+    else:
+        # High-arousal pool. Use the live registry as the source of truth —
+        # any primitive we pick MUST exist in it. Fall back gracefully if
+        # the pool is empty under whatever registry the caller installed.
+        reg = default_registry()
+        pool = [p for p in pool_for_mood(MoodAxes(arousal=0.8, valence=0.0))
+                if p in reg.all()]
+        prim = pool[0] if pool else None
+        primitives = [prim] if prim else []
+        announce_text = classified.spoken_announcement
+        intensity = 0.85
+
+    return MotionDesire(
+        source="reaction",
+        intent=desire_intent,           # type: ignore[arg-type]
+        prosody=classified.prosody,     # type: ignore[arg-type]
+        primitives=primitives,
+        intensity=intensity,
+        duration_hint_s=2.5,
+        # Critical notifications must not be preempted mid-utterance.
+        interruptible=(classified.urgency != "critical"),
+        announce_text=announce_text,
+        context=MotionDesireContext(
+            last_user_utterance=None,
+            tool_call_id=f"notify:{req.source or 'unknown'}",
+        ),
+    )

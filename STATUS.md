@@ -1,6 +1,6 @@
 # Build status — reachy_subconscious_expression_app
 
-Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
+Last updated: 2026-05-17 (live; subconscious-body active; narrator running).
 
 ## Canonical milestone tracker
 
@@ -33,6 +33,7 @@ Last updated: 2026-05-16 (live; subconscious-body active; narrator running).
 | **M20** | ⬜ | **Notifications API + chat/sleep integration** | `/notify` endpoint live; chat-inject path pending (needs M11 redo). |
 | **M21** | ⬜ | **Notifications importance + ACK lifecycle** | |
 | **M21.5** | ⬜ | **Non-urgent notify: silent signaling + chat-delivered** | Robot signals via emotions without TTS, CV-watches, excited-burst on detect, chat pre-prompt on engage. |
+| **M20.6** | ✅ | **Last-mile notification → desire drainer** | Bridges `NotificationQueue` → `DesiresQueue` inside the subconscious tick. Singleton via M1.7 motor_lock (no new threads); 1 desire/tick rate cap; 60s (source,msg) coalesce; depth≥5 backpressure. 12 contract tests. Activate physically with `bin/reachy-restart.sh`. |
 | **M22** | ✅ | **Better on-device TTS (piper + supertonic)** | WebUI Voice tab with engine selection + live preview. |
 | **M22.5** | ✅ | **Notification + paired aphorism transition** | Every /notify chains an aphorism in a *different* voice. |
 | **M22.6** | ✅ | **Volume max-on-start** | ALSA PCM set to 100% (was 62%). |

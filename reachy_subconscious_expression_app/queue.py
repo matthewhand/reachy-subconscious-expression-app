@@ -56,6 +56,13 @@ class DesiresQueue:
         with self.path.open() as f:
             return sum(1 for _ in f)
 
+    def depth(self) -> int:
+        """Public, read-only queue depth. Used by the notification drainer
+        (M20.6) for backpressure decisions: when the subconscious is already
+        backed up with desires, the drainer skips this tick instead of
+        piling more on. O(n) but n is tiny in practice."""
+        return self._approx_depth()
+
     def clear(self) -> None:
         """Truncate the queue. Tests and startup use this."""
         self.path.write_text("")

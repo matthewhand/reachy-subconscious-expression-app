@@ -182,6 +182,14 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Skills are prompts, not code. They live as markdown files with YAML frontmatter, the same shape as Claude Code skills.",
         "Ten contract tests cover metadata, the two bundled examples, the unknown name hint, and the tools dot t x t wiring.",
     ],
+    "M20.6": [
+        "Milestone twenty point six closes the last mile from notification to motion.",
+        "Before this, notifications landed on a queue and nothing pulled them. The motors never knew.",
+        "A small drainer now runs once per subconscious tick. It pulls at most one notification, classifies it, and turns it into a motion desire on the main queue.",
+        "Four safeguards keep it gentle: the motor lock from milestone one point seven guarantees only one drainer process, the rate cap is one per tick, identical messages within sixty seconds coalesce, and a deep desires queue causes the tick to skip.",
+        "Critical notifications fire a loud, non-interruptible utterance. Low and medium fire a silent emotion primitive and a pre-prompt the next conversation reads.",
+        "Twelve contract tests pin every safeguard. Physical activation needs a service restart.",
+    ],
 }
 
 
