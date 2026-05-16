@@ -243,3 +243,69 @@ def test_set_tool_filter_can_clear_back_to_none(registry):
     registry.set_tool_filter("slack", "whitelist", ["x"])
     assert registry.set_tool_filter("slack", "none", []) is True
     assert registry.get("slack").tool_filter == {"mode": "none", "tools": []}
+
+
+# ---- M29.6 — user-supplied base + aggregate -------------------------------
+
+def test_read_base_empty_when_no_file(registry):
+    assert registry.read_base_config() == {}
+
+
+def test_write_and_read_base_roundtrip(registry):
+    payload = {"mcpServers": {"foo": {"command": "uvx", "args": ["mcp-foo"]}}}
+    assert registry.write_base_config(payload) is True
+    again = registry.read_base_config()
+    assert "mcpServers" in again
+    assert "foo" in again["mcpServers"]
+
+
+def test_write_base_accepts_bare_servers_dict(registry):
+    """Users may paste a bare {id: {...}} without the mcpServers wrapper."""
+    bare = {"bar": {"command": "uvx"}}
+    assert registry.write_base_config(bare) is True
+    reread = registry.read_base_config()
+    assert reread == {"mcpServers": {"bar": {"command": "uvx"}}}
+
+
+def test_write_base_rejects_non_dict(registry):
+    assert registry.write_base_config(["not", "a", "dict"]) is False
+    assert registry.write_base_config("string payload") is False
+    assert registry.write_base_config(None) is False
+
+
+def test_write_base_rejects_entry_without_command(registry):
+    assert registry.write_base_config({"mcpServers": {"x": {"args": []}}}) is False
+
+
+def test_clear_base(registry):
+    registry.write_base_config({"foo": {"command": "uvx"}})
+    assert registry.clear_base_config() is True
+    assert registry.read_base_config() == {}
+    # clearing again is a no-op
+    assert registry.clear_base_config() is False
+
+
+def test_aggregate_with_base_only(registry):
+    """No registry servers enabled → aggregate = base."""
+    registry.write_base_config({"foo": {"command": "uvx", "args": []}})
+    agg = registry.aggregate_with_base()
+    assert agg == {"mcpServers": {"foo": {"command": "uvx", "args": []}}}
+
+
+def test_aggregate_enabled_wins_over_base(registry):
+    """If both define server `slack`, the enabled-registry value wins."""
+    registry.write_base_config({"mcpServers": {
+        "slack": {"command": "/custom/slack-cli", "args": []}
+    }})
+    registry.enable("slack")
+    agg = registry.aggregate_with_base()
+    # Whichever the registry says for slack should be present, NOT the base's /custom/slack-cli
+    assert agg["mcpServers"]["slack"]["command"] != "/custom/slack-cli"
+
+
+def test_aggregate_unions_distinct_ids(registry):
+    registry.write_base_config({"mcpServers": {"foo": {"command": "uvx"}}})
+    registry.enable("slack")
+    agg = registry.aggregate_with_base()
+    assert "foo" in agg["mcpServers"]
+    assert "slack" in agg["mcpServers"]

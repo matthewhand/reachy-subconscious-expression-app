@@ -14,6 +14,55 @@
   <pre class="ascii">{{ aggregated_prompt if aggregated_prompt else "(no servers enabled — addendum is empty)" }}</pre>
 </section>
 
+<section x-data='{
+  "baseText": {{ base_json | tojson }},
+  "aggregate": {{ aggregate_json | tojson }},
+  "aggregateCount": {{ aggregate_count }},
+  "saving": false,
+  "saved": false,
+  "error": null
+}' style="margin-top:20px">
+  <h3>Base launch config <span class="muted" style="font-size:12px;font-weight:normal">(Claude-Desktop-style mcpServers JSON; overlaid by enabled servers below)</span></h3>
+  <p class="muted" style="font-size:13px">
+    Paste a raw <code>{"mcpServers": {...}}</code> JSON. It becomes the foundation; any registry server you
+    toggle on overrides the matching id in the base. The final aggregate (rightmost panel) is what the
+    subprocess manager actually launches at next conv-thread restart.
+  </p>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+    <div>
+      <label style="font-size:11px;color:var(--muted)">your base (editable)</label>
+      <textarea x-model="baseText" rows="14"
+                placeholder='{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"], "env": {}}}}'
+                style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"></textarea>
+      <div class="actions" style="margin-top:4px">
+        <button :disabled="saving" @click="
+          saving = true; saved = false; error = null;
+          let data; try { data = JSON.parse(baseText || '{}'); } catch (e) { error = 'invalid JSON: ' + e.message; saving = false; return; }
+          const fd = new FormData(); fd.append('payload', baseText);
+          fetch('/mcp_bridges/base', { method: 'POST', body: fd })
+            .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+            .then(o => {
+              if (o.ok && o.body.ok) { saved = true; aggregateCount = o.body.aggregate_count; setTimeout(() => location.reload(), 600); }
+              else { error = o.body.error || 'save failed'; }
+              saving = false;
+            });
+        ">save base</button>
+        <button @click="
+          if (!confirm('Clear the base config?')) return;
+          fetch('/mcp_bridges/base/clear', { method: 'POST' })
+            .then(() => location.reload());
+        " style="color:#c66">clear</button>
+        <span x-show="saved" x-transition style="color:#7c7">✓ saved · reloading</span>
+        <span x-show="error" x-text="error" style="color:#c66"></span>
+      </div>
+    </div>
+    <div>
+      <label style="font-size:11px;color:var(--muted)">live aggregate (base ∪ enabled · enabled wins): <span x-text="aggregateCount"></span> server(s)</label>
+      <pre class="ascii" style="height:300px;overflow:auto;font-size:11px" x-text="JSON.stringify(aggregate, null, 2)"></pre>
+    </div>
+  </div>
+</section>
+
 <table class="bridges">
   <thead>
     <tr><th></th><th>Server</th><th>Description</th><th>Spec / source</th><th>Filter</th><th></th></tr>

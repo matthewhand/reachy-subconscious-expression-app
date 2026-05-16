@@ -308,12 +308,18 @@ async def personas(request: Request) -> HTMLResponse:
 
 @app.get("/mcp_bridges", response_class=HTMLResponse)
 async def mcp_bridges(request: Request) -> HTMLResponse:
+    import json as _json
     from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
     reg = MCPRegistry()
+    base = reg.read_base_config()
+    aggregate = reg.aggregate_with_base()
     return _render(
         request, "mcp_bridges",
         servers=reg.list_all(),
         aggregated_prompt=reg.aggregated_prompt_addendum(),
+        base_json=_json.dumps(base, indent=2) if base else "",
+        aggregate_json=_json.dumps(aggregate, indent=2),
+        aggregate_count=len(aggregate.get("mcpServers", {})),
     )
 
 
@@ -393,6 +399,47 @@ async def mcp_bridges_remove(server_id: str = Form(...)) -> JSONResponse:
     reg = MCPRegistry()
     ok = reg.remove(server_id)
     return JSONResponse({"ok": ok, "server_id": server_id})
+
+
+@app.get("/mcp_bridges/base")
+async def mcp_bridges_get_base() -> JSONResponse:
+    """M29.6 — return the user's base mcpServers JSON + the live aggregate."""
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    reg = MCPRegistry()
+    return JSONResponse({
+        "base": reg.read_base_config(),
+        "aggregate": reg.aggregate_with_base(),
+    })
+
+
+@app.post("/mcp_bridges/base")
+async def mcp_bridges_set_base(payload: str = Form(...)) -> JSONResponse:
+    """M29.6 — accept a Claude-Desktop-shaped mcpServers JSON (or a bare
+    `{id: {...}}` dict) as the launch base."""
+    import json as _json
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    try:
+        data = _json.loads(payload)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": f"invalid JSON: {e}"}, status_code=400)
+    reg = MCPRegistry()
+    if not reg.write_base_config(data):
+        return JSONResponse(
+            {"ok": False, "error": "shape must be {mcpServers: {id: {command, ...}}} or {id: {...}}"},
+            status_code=400,
+        )
+    return JSONResponse({
+        "ok": True,
+        "aggregate_count": len(reg.aggregate_with_base().get("mcpServers", {})),
+    })
+
+
+@app.post("/mcp_bridges/base/clear")
+async def mcp_bridges_clear_base() -> JSONResponse:
+    """M29.6 — remove the user-supplied base config."""
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    cleared = MCPRegistry().clear_base_config()
+    return JSONResponse({"ok": True, "cleared": cleared})
 
 
 @app.post("/mcp_bridges/test")

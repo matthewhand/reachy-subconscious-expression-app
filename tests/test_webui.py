@@ -286,3 +286,49 @@ def test_test_route_resolve_failure_returns_400(client, isolated_mcp_state, monk
     r = client.post("/mcp_bridges/test", data={"server_id": "needs_missing_var"})
     assert r.status_code == 400
     assert "resolve failed" in r.json()["error"]
+
+
+# ---- M29.6 base-config routes ---------------------------------------------
+
+def test_get_base_initially_empty(client, isolated_mcp_state):
+    r = client.get("/mcp_bridges/base")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["base"] == {}
+    assert "mcpServers" in body["aggregate"]
+
+
+def test_set_base_via_route(client, isolated_mcp_state):
+    payload = '{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"]}}}'
+    r = client.post("/mcp_bridges/base", data={"payload": payload})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+    r = client.get("/mcp_bridges/base")
+    assert "my-foo" in r.json()["base"]["mcpServers"]
+
+
+def test_set_base_rejects_invalid_json(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/base", data={"payload": "{not json"})
+    assert r.status_code == 400
+    assert "invalid JSON" in r.json()["error"]
+
+
+def test_set_base_rejects_invalid_shape(client, isolated_mcp_state):
+    r = client.post("/mcp_bridges/base", data={"payload": '{"mcpServers": {"x": {"args": []}}}'})
+    assert r.status_code == 400
+
+
+def test_clear_base_route(client, isolated_mcp_state):
+    client.post("/mcp_bridges/base", data={"payload": '{"foo": {"command": "uvx"}}'})
+    r = client.post("/mcp_bridges/base/clear")
+    assert r.json()["cleared"] is True
+    # second clear is a no-op
+    r = client.post("/mcp_bridges/base/clear")
+    assert r.json()["cleared"] is False
+
+
+def test_mcp_bridges_tab_shows_base_section(client, isolated_mcp_state):
+    r = client.get("/mcp_bridges")
+    assert "Base launch config" in r.text
+    assert "live aggregate" in r.text

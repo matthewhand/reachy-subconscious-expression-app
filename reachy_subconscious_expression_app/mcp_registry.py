@@ -232,3 +232,63 @@ class MCPRegistry:
     def to_mcp_servers_dict(self) -> dict:
         """Claude Desktop / Cursor mcpServers shape, only enabled servers."""
         return {s.id: s.to_mcp_dict() for s in self._servers.values() if s.enabled}
+
+    # ---- raw-base merge (M29.6) ----------------------------------------
+
+    @property
+    def base_config_path(self) -> Path:
+        """Adjacent to state_path. Holds a user-supplied {mcpServers: {...}} JSON."""
+        return self.state_path.parent / "mcp_servers_base.json"
+
+    def read_base_config(self) -> dict:
+        """Return the user-supplied base config (or empty)."""
+        p = self.base_config_path
+        if not p.exists():
+            return {}
+        try:
+            data = json.loads(p.read_text())
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            log.warning("base config unreadable; ignoring")
+        return {}
+
+    def write_base_config(self, payload: dict) -> bool:
+        """Persist the user-supplied base. Must be a dict with mcpServers key
+        OR a bare mcpServers-shaped dict; we normalize. Returns False on
+        invalid shape."""
+        if not isinstance(payload, dict):
+            return False
+        if "mcpServers" in payload:
+            servers = payload.get("mcpServers")
+        else:
+            servers = payload  # bare {id: {...}} also accepted
+        if not isinstance(servers, dict):
+            return False
+        for sid, cfg in servers.items():
+            if not isinstance(cfg, dict):
+                return False
+            if not cfg.get("command"):
+                return False
+        normalized = {"mcpServers": servers}
+        self.base_config_path.parent.mkdir(parents=True, exist_ok=True)
+        self.base_config_path.write_text(json.dumps(normalized, indent=2))
+        return True
+
+    def clear_base_config(self) -> bool:
+        p = self.base_config_path
+        if p.exists():
+            p.unlink()
+            return True
+        return False
+
+    def aggregate_with_base(self) -> dict:
+        """Compose the FINAL launch dict: user's base ∪ enabled registry servers.
+
+        Precedence: enabled registry servers WIN over base entries with the
+        same id. Rationale: if the user toggles a registry entry on in the
+        UI, that's their most recent explicit choice."""
+        base = (self.read_base_config().get("mcpServers") or {}) if self.read_base_config() else {}
+        enabled = self.to_mcp_servers_dict()
+        merged = {**base, **enabled}
+        return {"mcpServers": merged}
