@@ -117,6 +117,7 @@ class WakeWordListener:
 
     def _loop(self) -> None:
         try:
+            import numpy as np
             import sounddevice as sd
             from pymicro_features import MicroFrontend
         except ImportError as e:
@@ -184,14 +185,29 @@ class WakeWordListener:
                     # audio is (block_size, 1) int16; flatten to bytes for the frontend
                     pcm = audio.flatten().tobytes()
                     features = frontend.process_samples(pcm)
-                    if features is None or len(features) == 0:
+                    # pymicro_features 2.x returns a `MicroFrontendOutput`
+                    # wrapper with `.features` (a sequence of spectral values)
+                    # + `.samples_read`. pymicro_wakeword's process_streaming()
+                    # wants a numpy array reshaped to (1, 1, N) — see the
+                    # library's own helper at MicroWakeWordFeatures.process_streaming.
+                    # 1.x backward-compat: if `features` is already array-like,
+                    # use it directly + reshape.
+                    if features is None:
                         continue
+                    feat_arr = getattr(features, "features", features)
+                    if not feat_arr:
+                        # 2.x: empty MicroFrontendOutput.features means "not
+                        # enough audio yet"; skip until we have a full window.
+                        continue
+                    detector_input = np.array(feat_arr).reshape(
+                        (1, 1, len(feat_arr))
+                    )
                     # Fan the SAME features out to every loaded detector. First
                     # one that fires wins; the global cooldown blocks sibling
                     # hits on the same utterance.
                     for name, detector in detectors:
                         try:
-                            detected = detector.process_streaming(features)
+                            detected = detector.process_streaming(detector_input)
                         except Exception:
                             log.exception(
                                 "detector %r raised on chunk; continuing", name,
