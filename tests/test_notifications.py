@@ -319,6 +319,21 @@ def test_get_pending_lists_unsent(client):
     assert any(it["title"] == "T" for it in body["items"])
 
 
+def test_get_vocabulary_returns_enum_values(client):
+    """Clients can discover valid enum values for urgency/intent/prosody so
+    they don't get silently downgraded when sending unknown vocabulary
+    (e.g. intent='done' or prosody='excited' which a real agent tried)."""
+    r = client.get("/notify/vocabulary")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["urgency"] == ["low", "medium", "high", "critical"]
+    assert body["intent"] == ["alert", "inform", "celebrate", "reminder", "question", "status"]
+    assert body["prosody"] == ["calm", "warm", "energetic", "terse", "serious"]
+    # mood_category is optional (added in M20.11) — present iff that milestone shipped
+    if "mood_category" in body:
+        assert isinstance(body["mood_category"], list) and len(body["mood_category"]) >= 8
+
+
 def test_no_duplicate_notify_route():
     """Regression: there used to be two @app.post('/notify') handlers
     (M20 JSON-body and the older M22.5 narrator Form-body). FastAPI

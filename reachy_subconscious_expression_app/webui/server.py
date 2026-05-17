@@ -571,6 +571,24 @@ async def notify_list_pending() -> JSONResponse:
     })
 
 
+@app.get("/notify/vocabulary")
+async def notify_vocabulary() -> JSONResponse:
+    """Client discoverability — valid enum values for `urgency`, `intent`,
+    `prosody`, and `mood_category` fields. Senders should query this once
+    at start-up and validate locally so they don't get caught by the
+    silent fallback when sending values the receiver doesn't accept."""
+    from typing import get_args
+    from reachy_subconscious_expression_app import notifications as _n
+    out = {
+        "urgency": list(get_args(_n.Urgency)),
+        "intent": list(get_args(_n.NotifyIntent)),
+        "prosody": list(get_args(_n.Prosody)),
+    }
+    if hasattr(_n, "MoodCategory"):
+        out["mood_category"] = list(get_args(_n.MoodCategory))
+    return JSONResponse(out)
+
+
 @app.post("/notify/mark_delivered")
 async def notify_mark_delivered(id: str = Form(...)) -> JSONResponse:
     """M20 — let the subconscious mark a notification as delivered after it
@@ -739,6 +757,82 @@ async def notify_batch_summary_llm_clear() -> JSONResponse:
     )
     cleared = clear_batch_summary_llm()
     payload = _batch_summary_llm_payload()
+    payload["ok"] = True
+    payload["cleared"] = cleared
+    return JSONResponse(payload)
+
+
+# ---- M20.10 — intro attention pool toggle --------------------------------
+
+def _intro_pool_mode_payload() -> dict:
+    """Build the GET /notify/intro_pool_mode response body. `source` tells
+    the UI whether the active state comes from an explicit override file
+    ("file") or the default ("default")."""
+    from reachy_subconscious_expression_app.notifications import (
+        intro_pool_mode_active,
+        INTRO_POOL_MODES,
+        INTRO_POOL_MODE_FILE,
+        DEFAULT_INTRO_POOL_MODE,
+    )
+    return {
+        "mode": intro_pool_mode_active(),
+        "modes": list(INTRO_POOL_MODES),
+        "default": DEFAULT_INTRO_POOL_MODE,
+        "source": "file" if INTRO_POOL_MODE_FILE.exists() else "default",
+    }
+
+
+@app.get("/notify/intro_pool_mode")
+async def notify_intro_pool_mode_status() -> JSONResponse:
+    """M20.10 — current intro-attention-pool mode (fixed/by_source/random_pool)."""
+    return JSONResponse(_intro_pool_mode_payload())
+
+
+@app.post("/notify/intro_pool_mode")
+async def notify_intro_pool_mode_set(
+    request: Request, mode: str | None = None,
+) -> JSONResponse:
+    """M20.10 — set the intro-attention-pool mode.
+
+    Body `{"mode": "fixed"|"by_source"|"random_pool"}` or query `?mode=...`.
+    Unknown modes → 400 with the list of valid options.
+    """
+    from reachy_subconscious_expression_app.notifications import (
+        set_intro_pool_mode,
+        INTRO_POOL_MODES,
+    )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    chosen = (body.get("mode") if isinstance(body, dict) else None) or mode
+    if not chosen:
+        return JSONResponse(
+            {"ok": False, "error": "missing 'mode' in body or query",
+             "modes": list(INTRO_POOL_MODES)},
+            status_code=400,
+        )
+    try:
+        set_intro_pool_mode(chosen)
+    except ValueError as e:
+        return JSONResponse(
+            {"ok": False, "error": str(e), "modes": list(INTRO_POOL_MODES)},
+            status_code=400,
+        )
+    payload = _intro_pool_mode_payload()
+    payload["ok"] = True
+    return JSONResponse(payload)
+
+
+@app.delete("/notify/intro_pool_mode")
+async def notify_intro_pool_mode_clear() -> JSONResponse:
+    """M20.10 — revert the intro-pool mode to its default (by_source) by
+    deleting the override file."""
+    from reachy_subconscious_expression_app.notifications import (
+        clear_intro_pool_mode,
+    )
+    cleared = clear_intro_pool_mode()
+    payload = _intro_pool_mode_payload()
     payload["ok"] = True
     payload["cleared"] = cleared
     return JSONResponse(payload)
