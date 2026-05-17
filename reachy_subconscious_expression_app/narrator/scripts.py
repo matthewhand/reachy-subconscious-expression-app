@@ -234,6 +234,22 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The toggle is on by default. State lives in a single file at slash tmp slash reachy batch summary llm, holding a one or a zero. Three new HTTP routes let you flip it. The Signals tab gains a second one click toggle right under the quiet mode panel.",
         "Eight new drainer tests plus three new web UI route tests bring the full app suite from six hundred eighty three to six hundred ninety four.",
     ],
+    "M20.10": [
+        "Milestone twenty point ten gives notifications a pre announce wind up gesture, a notification of the notification.",
+        "Before this, every espeak intro played the same calm head tilt, thoughtful one. Now the intro primitive is sender shaped. A Home Assistant event gets curious. An agent message gets attentive. A weather or news feed gets thoughtful. Unknown senders fall back to attentive.",
+        "A note on safety: serious one is not in the live emotions library, so the system source falls back to attentive instead of crashing the drainer with a missing primitive.",
+        "A new file backed toggle at slash tmp slash reachy intro pool mode lets you switch between three modes. Fixed always uses thoughtful one. By source is the new default, sender shaped. Random pool picks uniformly from the deduplicated union of all attention primitives.",
+        "Three new HTTP routes let the web UI set the mode. The Signals tab gains a three button toggle with a current mode indicator.",
+        "Eight new drainer tests plus four new web UI route tests pin the contract.",
+    ],
+    "M20.11": [
+        "Milestone twenty point eleven matches the body language to the message, not just to the act of announcing.",
+        "Before this, every notification's content gesture was the same. A loud high arousal pool, regardless of meaning. Your dishwasher finished and the smoke alarm both fired the same primitive.",
+        "Now the classifier attaches a mood category alongside intent. The expression language model is asked to pick one of twelve categories: calm, curious, joy, excited, playful, proud, love, sad, angry, fearful, bored, shy. The rule based fallback derives one from intent. Alert maps to fearful. Inform maps to curious. Celebrate maps to joy. Status maps to calm.",
+        "The drainer then routes the content primitive through pool for mood category, validated against the live registry. Your dishwasher finished plays a cheerful gesture. The smoke alarm plays an anxious one.",
+        "The batched summary path from milestone twenty point nine also gets a content typed gesture, picked by the batch's dominant urgency. A backlog of low urgency notifications gestures calmly. A mix that includes a critical gestures fearfully.",
+        "Fifteen new drainer tests pin the mapping for every intent, every category, and every dominant urgency case.",
+    ],
 }
 
 

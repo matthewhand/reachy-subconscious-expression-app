@@ -486,3 +486,71 @@ def test_batch_summary_llm_delete_reverts_to_default(client, _batch_summary_llm_
     # Second DELETE is idempotent (cleared=False)
     r2 = client.delete("/notify/batch_summary_llm")
     assert r2.json()["cleared"] is False
+
+
+# ---- M20.10 — intro-attention-pool toggle routes -------------------------
+
+
+@pytest.fixture
+def _intro_pool_mode_isolation(tmp_path, monkeypatch):
+    """Redirect INTRO_POOL_MODE_FILE to a tmp path so the real /tmp file
+    (if any) doesn't leak state between test runs."""
+    from reachy_subconscious_expression_app import notifications as notif_mod
+    p = tmp_path / "reachy-intro-pool-mode"
+    monkeypatch.setattr(notif_mod, "INTRO_POOL_MODE_FILE", p)
+    return p
+
+
+def test_intro_pool_mode_get_defaults(client, _intro_pool_mode_isolation):
+    """GET with no file → mode='by_source', source='default'."""
+    r = client.get("/notify/intro_pool_mode")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mode"] == "by_source"
+    assert body["default"] == "by_source"
+    assert body["source"] == "default"
+    assert set(body["modes"]) == {"fixed", "by_source", "random_pool"}
+
+
+def test_intro_pool_mode_post_sets_mode(client, _intro_pool_mode_isolation):
+    """POST {mode: 'fixed'} flips state; GET reflects it."""
+    r = client.post("/notify/intro_pool_mode", json={"mode": "fixed"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["mode"] == "fixed"
+    assert body["source"] == "file"
+    assert _intro_pool_mode_isolation.read_text() == "fixed"
+
+    r2 = client.get("/notify/intro_pool_mode")
+    assert r2.json()["mode"] == "fixed"
+
+
+def test_intro_pool_mode_post_rejects_unknown_mode(
+    client, _intro_pool_mode_isolation,
+):
+    """POST with an unrecognised mode → 400, file NOT written."""
+    r = client.post("/notify/intro_pool_mode", json={"mode": "garbage"})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["ok"] is False
+    assert "modes" in body
+    assert not _intro_pool_mode_isolation.exists()
+
+
+def test_intro_pool_mode_delete_reverts_to_default(
+    client, _intro_pool_mode_isolation,
+):
+    """POST off then DELETE → file gone, GET back to default."""
+    client.post("/notify/intro_pool_mode", json={"mode": "random_pool"})
+    assert _intro_pool_mode_isolation.exists()
+
+    r = client.delete("/notify/intro_pool_mode")
+    body = r.json()
+    assert body["ok"] is True
+    assert body["cleared"] is True
+    assert body["mode"] == "by_source"
+    assert not _intro_pool_mode_isolation.exists()
+
+    r2 = client.delete("/notify/intro_pool_mode")
+    assert r2.json()["cleared"] is False   # idempotent

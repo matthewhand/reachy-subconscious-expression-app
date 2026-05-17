@@ -9,6 +9,7 @@
 <section x-data="{
     quiet: { active: false, until: null, until_iso: null, seconds_remaining: null },
     llmBatch: { active: true, source: 'default' },
+    introPool: { mode: 'by_source', modes: ['fixed','by_source','random_pool'], default: 'by_source', source: 'default' },
     ticker: null,
     async fetchQuiet() {
       try {
@@ -34,6 +35,24 @@
     async resetLlmBatch() {
       const r = await fetch('/notify/batch_summary_llm', { method: 'DELETE' });
       this.llmBatch = await r.json();
+    },
+    async fetchIntroPool() {
+      try {
+        const r = await fetch('/notify/intro_pool_mode');
+        this.introPool = await r.json();
+      } catch (e) { console.warn('introPool fetch failed', e); }
+    },
+    async setIntroPool(mode) {
+      const r = await fetch('/notify/intro_pool_mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      this.introPool = await r.json();
+    },
+    async resetIntroPool() {
+      const r = await fetch('/notify/intro_pool_mode', { method: 'DELETE' });
+      this.introPool = await r.json();
     },
     async enableQuiet() {
       const r = await fetch('/notify/quiet', {
@@ -61,6 +80,7 @@
   }" x-init="
     fetchQuiet();
     fetchLlmBatch();
+    fetchIntroPool();
     ticker = setInterval(() => {
       if (quiet.active && quiet.seconds_remaining !== null && quiet.seconds_remaining > 0) {
         quiet.seconds_remaining = Math.max(0, quiet.seconds_remaining - 1);
@@ -102,6 +122,34 @@
     <p class="muted" style="font-size:11px;margin-top:6px">
       Current: <strong x-text="llmBatch.active ? 'ON' : 'OFF'"></strong>
       (source: <span x-text="llmBatch.source"></span>)
+    </p>
+  </div>
+
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">👋 Intro attention pool (M20.10)</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Body language fires BEFORE the espeak intro line — Reachy "perks up"
+      first. Pick how the wind-up primitive is chosen:
+      <strong>fixed</strong> (always <code>thoughtful1</code>),
+      <strong>by_source</strong> (sender-shaped — <code>ha:</code>→curious,
+      <code>agent:</code>→attentive, etc.), or
+      <strong>random_pool</strong> (random from the union of all pools).
+    </p>
+    <template x-for="m in introPool.modes">
+      <button type="button"
+              @click="setIntroPool(m)"
+              :style="introPool.mode === m
+                      ? 'margin-right:6px;background:#1e4d2b;border:1px solid #2d7a44;'
+                      : 'margin-right:6px;'"
+              x-text="m"></button>
+    </template>
+    <button type="button" @click="resetIntroPool()" style="margin-left:6px">
+      Reset to default
+    </button>
+    <p class="muted" style="font-size:11px;margin-top:6px">
+      Current mode: <strong x-text="introPool.mode"></strong>
+      (default: <span x-text="introPool.default"></span>,
+      source: <span x-text="introPool.source"></span>)
     </p>
   </div>
 </section>

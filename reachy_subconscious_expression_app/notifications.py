@@ -773,6 +773,172 @@ def summarise_batch_with_llm(notifications: list,
         return None
 
 
+# ---- M20.10 — pre-announce wind-up gesture (intro attention pool) --------
+#
+# Before M20.10, the espeak intro desire's primitive was hardcoded to
+# `thoughtful1`. M20.10 turns that into a SOURCE-SHAPED choice so the body
+# language says "I have something to tell you" *before* the voice does —
+# attentive1 for an agent message, curious1 for an HA event, etc.
+#
+# A file-backed toggle at `/tmp/reachy-intro-pool-mode` controls how the
+# pool is consumed:
+#   "fixed"        → always use INTRO_FIXED_PRIMITIVE (M20.7 behaviour).
+#   "by_source"    → pick the source-mapped pool's first entry (default).
+#   "random_pool"  → pick a random entry from the union of all pools.
+# Missing file / unreadable / unknown value → defaults to "by_source".
+#
+# The drainer stays single-threaded inside the subconscious process; this
+# toggle is a tiny IPC so the WebUI (a separate process) can flip it. Same
+# pattern as the M20.8 quiet-mode + M20.9 batch-summary-llm toggles above.
+
+# Fallback primitive when a source isn't mapped or the chosen primitive
+# turns out not to be in the live registry. `attentive1` is a calm, neutral
+# attention-getter — confirmed present by the M3+M4 registry sweep
+# (2026-05-16). `serious1` is NOT in the live emotions library (per the
+# same sweep), so `system:` falls back to `attentive1` here.
+INTRO_FALLBACK_PRIMITIVE = "attentive1"
+
+# Backwards-compat constant: M20.7 hardcoded `thoughtful1`. The "fixed"
+# pool mode preserves that exact behaviour.
+INTRO_FIXED_PRIMITIVE = "thoughtful1"
+
+# M20.10.1 — sender-shaped intro pool. Source prefix → ordered list of
+# attention primitives. ALL names are validated against the live registry
+# at choose-time; unknowns fall back to INTRO_FALLBACK_PRIMITIVE so the
+# drainer never blocks on a missing primitive.
+INTRO_ATTENTION_POOL: dict[str, list[str]] = {
+    "agent":   ["attentive1"],
+    "ha":      ["curious1"],
+    "mcp":     ["curious1"],
+    "rss":     ["thoughtful1"],
+    "weather": ["thoughtful1"],
+    # `serious1` doesn't exist in the live emotions library (M3+M4 sweep);
+    # the closest in-spirit primitive that does exist is `attentive1`.
+    "system":  ["attentive1"],
+    "remote":  ["attentive1"],
+}
+
+INTRO_POOL_MODE_FILE = Path("/tmp/reachy-intro-pool-mode")
+INTRO_POOL_MODES = ("fixed", "by_source", "random_pool")
+DEFAULT_INTRO_POOL_MODE = "by_source"
+
+
+def _intro_pool_mode_file() -> Path:
+    """Indirection so tests can monkeypatch INTRO_POOL_MODE_FILE."""
+    return INTRO_POOL_MODE_FILE
+
+
+def intro_pool_mode_active() -> str:
+    """Return the active intro-pool mode ("fixed" / "by_source" / "random_pool").
+
+    Missing file, unreadable, or unrecognised value → DEFAULT_INTRO_POOL_MODE
+    ("by_source"). Trailing whitespace and case are tolerated.
+    """
+    p = _intro_pool_mode_file()
+    if not p.exists():
+        return DEFAULT_INTRO_POOL_MODE
+    try:
+        raw = p.read_text().strip().lower()
+    except Exception:
+        return DEFAULT_INTRO_POOL_MODE
+    if raw in INTRO_POOL_MODES:
+        return raw
+    return DEFAULT_INTRO_POOL_MODE
+
+
+def set_intro_pool_mode(mode: str) -> str:
+    """Write the chosen mode to the toggle file (creating parents).
+
+    Unknown values are rejected with a ValueError so the UI can show an
+    error instead of silently accepting garbage. Returns the persisted
+    mode for callers that want to echo it back.
+    """
+    mode_l = (mode or "").strip().lower()
+    if mode_l not in INTRO_POOL_MODES:
+        raise ValueError(
+            f"intro_pool_mode must be one of {INTRO_POOL_MODES}; got {mode!r}"
+        )
+    p = _intro_pool_mode_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(mode_l)
+    return mode_l
+
+
+def clear_intro_pool_mode() -> bool:
+    """Delete the toggle file, reverting to the default. Returns True iff
+    a file was actually removed."""
+    p = _intro_pool_mode_file()
+    if not p.exists():
+        return False
+    try:
+        p.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _source_prefix(source: str | None) -> str | None:
+    """Map a notification source string to its INTRO_ATTENTION_POOL key.
+
+    Inputs use a colon separator (`ha:binary_sensor.front_door`,
+    `agent:hermes`, etc.). Bare sources (no colon) return None so the
+    drainer falls back to INTRO_FALLBACK_PRIMITIVE.
+    """
+    if not source:
+        return None
+    if ":" not in source:
+        return None
+    prefix = source.split(":", 1)[0].strip().lower()
+    return prefix or None
+
+
+def _pick_intro_primitive(req: NotificationRequest, registry) -> str | None:
+    """M20.10 — pick the intro desire's primitive per the active pool mode.
+
+    Resolution:
+      - "fixed"       → INTRO_FIXED_PRIMITIVE if present, else fallback.
+      - "by_source"   → INTRO_ATTENTION_POOL[prefix][0] if present, else
+                        fallback. Unknown prefix → fallback.
+      - "random_pool" → uniform pick from the deduped union of all pool
+                        entries that exist in the registry, else fallback.
+
+    Returns None ONLY if every candidate (chosen + fallback) is absent from
+    the live registry — in that case the caller emits an intro desire with
+    no primitive (the espeak line still plays).
+    """
+    all_p = registry.all()
+
+    def _alive(name: str | None) -> str | None:
+        return name if name and name in all_p else None
+
+    mode = intro_pool_mode_active()
+
+    if mode == "fixed":
+        return _alive(INTRO_FIXED_PRIMITIVE) or _alive(INTRO_FALLBACK_PRIMITIVE)
+
+    if mode == "random_pool":
+        import random
+        union: list[str] = []
+        seen: set[str] = set()
+        for names in INTRO_ATTENTION_POOL.values():
+            for n in names:
+                if n not in seen and n in all_p:
+                    seen.add(n)
+                    union.append(n)
+        if union:
+            return random.choice(union)
+        return _alive(INTRO_FALLBACK_PRIMITIVE)
+
+    # default / "by_source"
+    prefix = _source_prefix(req.source)
+    if prefix is not None:
+        for name in INTRO_ATTENTION_POOL.get(prefix, []):
+            alive = _alive(name)
+            if alive:
+                return alive
+    return _alive(INTRO_FALLBACK_PRIMITIVE)
+
+
 # ---- M20.6 — last-mile drainer: notifications → desires queue ------------
 #
 # The notification queue (JSONL or MQTT) accumulates. The desires queue is
@@ -1216,6 +1382,42 @@ DEFAULT_CONTENT_ENGINE = "piper"
 BATCH_SUMMARY_MAX_ITEMS = 5
 
 
+# M20.11.3 — urgency-rank used to pick the dominant urgency from a batch.
+_URGENCY_RANK: dict[str, int] = {
+    "low": 0, "medium": 1, "high": 2, "critical": 3,
+}
+
+# Urgency → mood-category for the batch-summary content gesture. Critical
+# would mean the batch fired during quiet-mode (rare — criticals normally
+# bypass quiet), but we keep it complete + safe.
+BATCH_URGENCY_TO_MOOD: dict[str, MoodCategory] = {
+    "low":      "calm",
+    "medium":   "curious",      # tracker: matches "thoughtful pool" via curious
+    "high":     "curious",
+    "critical": "fearful",
+}
+
+
+def _dominant_urgency(items: list) -> str:
+    """Return the highest urgency string across `items` (list of
+    `(QueuedNotification, NotificationRequest)` tuples).
+
+    Items without an explicit urgency default to "medium" (matches the
+    schema's implicit fallback). Empty list → "medium".
+    """
+    if not items:
+        return "medium"
+    best = None
+    best_rank = -1
+    for _q, req in items:
+        urgency = (req.urgency or "medium")
+        rank = _URGENCY_RANK.get(urgency, 1)
+        if rank > best_rank:
+            best = urgency
+            best_rank = rank
+    return best or "medium"
+
+
 def _build_batch_summary_desire(items: list):
     """M20.8 — build ONE MotionDesire summarizing a list of non-critical
     notifications. `items` is a list of `(QueuedNotification, NotificationRequest)`
@@ -1226,11 +1428,13 @@ def _build_batch_summary_desire(items: list):
       capped at BATCH_SUMMARY_MAX_ITEMS named items, with a tail clause
       "… and M more." when truncated.
 
-    intent=alert, prosody=warm, intensity=0.5. Primitive comes from the
-    'thoughtful1' registry entry when present (calm head-tilt, mood-neutral
-    attention-getter — matches the spec).
+    intent=alert, prosody=warm, intensity=0.5. M20.11.3 — primitive is now
+    chosen by the batch's dominant urgency (critical→fearful, high→curious,
+    medium→curious, low→calm) via `primitives_for(category)`. Falls back
+    to `thoughtful1` if the category has no live primitives.
     """
     from .primitives import default_registry
+    from .primitive_tags import primitives_for
     from .schema import MotionDesire, MotionDesireContext
 
     n = len(items)
@@ -1269,8 +1473,15 @@ def _build_batch_summary_desire(items: list):
                 "falling back to rule-based concatenation",
             )
 
+    # M20.11.3 — content-typed gesture for the batch.
     reg = default_registry()
-    prim = "thoughtful1" if "thoughtful1" in reg.all() else None
+    urgency = _dominant_urgency(items)
+    category = BATCH_URGENCY_TO_MOOD.get(urgency, "curious")
+    pool = [p for p in primitives_for(category) if p in reg.all()]
+    if pool:
+        prim = pool[0]
+    else:
+        prim = "thoughtful1" if "thoughtful1" in reg.all() else None
 
     return MotionDesire(
         source="reaction",
@@ -1311,7 +1522,7 @@ def _build_desire_from_notification(req: NotificationRequest,
     of whether it yields 1 or 2 desires.
     """
     from .primitives import default_registry
-    from .primitive_tags import MoodAxes, pool_for_mood
+    from .primitive_tags import primitives_for
     from .schema import MotionDesire, MotionDesireContext
 
     silent = should_signal_silently(req, classified)
@@ -1323,11 +1534,12 @@ def _build_desire_from_notification(req: NotificationRequest,
 
     if want_intro:
         intro_line = req.intro_text or f"Message from {_intro_label(req)}."
-        # Use `thoughtful1` as a small attention-getter (calm head-tilt) —
-        # it's in the curated set, mood-neutral, and clearly distinct from
-        # the content primitive.
+        # M20.10 — pick the attention primitive from the per-source pool
+        # (or the random / fixed mode per the toggle). `_pick_intro_primitive`
+        # validates names against the live registry so we never enqueue a
+        # missing primitive.
         reg = default_registry()
-        intro_prim = "thoughtful1" if "thoughtful1" in reg.all() else None
+        intro_prim = _pick_intro_primitive(req, reg)
         intro_desire = MotionDesire(
             source="reaction",
             intent="acknowledge",
@@ -1355,13 +1567,18 @@ def _build_desire_from_notification(req: NotificationRequest,
         announce_text = None
         intensity = 0.4
     else:
-        # High-arousal pool. Use the live registry as the source of truth —
-        # any primitive we pick MUST exist in it. Fall back gracefully if
-        # the pool is empty under whatever registry the caller installed.
+        # M20.11.2 — content gesture matches the *content*, not just the
+        # act of announcing. The classifier attaches a `mood_category`;
+        # we resolve it through `primitives_for(category)` and validate
+        # against the live registry. Falls back to `thoughtful1` when the
+        # category has no live primitives (defence-in-depth).
         reg = default_registry()
-        pool = [p for p in pool_for_mood(MoodAxes(arousal=0.8, valence=0.0))
-                if p in reg.all()]
-        prim = pool[0] if pool else None
+        category = classified.mood_category or _mood_for_intent(classified.intent)
+        pool = [p for p in primitives_for(category) if p in reg.all()]
+        if pool:
+            prim = pool[0]
+        else:
+            prim = "thoughtful1" if "thoughtful1" in reg.all() else None
         primitives = [prim] if prim else []
         announce_text = classified.spoken_announcement
         intensity = 0.85

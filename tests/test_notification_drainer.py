@@ -1273,3 +1273,398 @@ def test_batch_desire_uses_rule_based_when_toggle_off(
     assert out["drained"] == 2
     d = desires_q.drain()[0]
     assert "You have 2 notifications" in d.announce_text
+
+
+# ---- M20.10 + M20.11 — expressive bookends around notifications ----------
+#
+# M20.10 — intro desire's primitive comes from a sender-shaped pool, with
+# a file-backed toggle to switch between fixed / by_source / random_pool.
+# M20.11 — content desire's primitive comes from `primitives_for(category)`
+# where the category is attached by the classifier (default by intent), and
+# the batch-summary path picks one based on the batch's dominant urgency.
+
+
+@pytest.fixture
+def _intro_pool_mode_isolation(tmp_path, monkeypatch):
+    """Redirect INTRO_POOL_MODE_FILE to a tmp path so the real /tmp file
+    (if any) doesn't leak between tests."""
+    p = tmp_path / "reachy-intro-pool-mode"
+    monkeypatch.setattr(notif_mod, "INTRO_POOL_MODE_FILE", p)
+    return p
+
+
+def _force_loud_for_intro(monkeypatch, *, mood: str | None = None):
+    """Helper: loud classification so the intro fires. Optional mood
+    category attached for M20.11 assertions."""
+    classified = NotificationClassification(
+        urgency="high", intent="alert",
+        spoken_announcement="Front door opened.",
+        prosody="serious",
+        mood_category=mood,  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    return classified
+
+
+# ---- M20.10.1/.2 — intro primitive varies by source ----------------------
+
+
+@pytest.mark.parametrize("source,expected_prim", [
+    ("agent:hermes", "attentive1"),
+    ("ha:binary_sensor.front_door", "curious1"),
+    ("system:health", "attentive1"),  # serious1 not in registry; falls back
+])
+def test_intro_primitive_varies_by_source(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation,
+    monkeypatch, source, expected_prim,
+):
+    """M20.10 — under the default by_source mode, the intro desire's
+    primitive matches the INTRO_ATTENTION_POOL[prefix][0] entry."""
+    _force_loud_for_intro(monkeypatch)
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source=source))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 2   # intro + content
+    intro = desires[0]
+    assert intro.announce_engine == "espeak"
+    assert intro.primitives == [expected_prim]
+
+
+def test_intro_primitive_unknown_source_falls_back_to_attentive1(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """M20.10 — a source with a prefix NOT in INTRO_ATTENTION_POOL falls
+    back to INTRO_FALLBACK_PRIMITIVE ('attentive1')."""
+    _force_loud_for_intro(monkeypatch)
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high",
+        source="unknown_prefix:whatever",
+        intro=True,  # bare prefix isn't in _REMOTE_SOURCE_PREFIXES, force intro
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert len(desires) == 2
+    assert desires[0].primitives == ["attentive1"]
+
+
+# ---- M20.10.3 — pool mode toggle contract --------------------------------
+
+
+def test_intro_pool_mode_default_is_by_source(_intro_pool_mode_isolation):
+    """Missing file → default 'by_source'."""
+    from reachy_subconscious_expression_app.notifications import (
+        intro_pool_mode_active,
+    )
+    assert not _intro_pool_mode_isolation.exists()
+    assert intro_pool_mode_active() == "by_source"
+
+
+def test_intro_pool_mode_fixed_uses_thoughtful1(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """Mode='fixed' → intro primitive is always 'thoughtful1' regardless
+    of source (M20.7 legacy behaviour)."""
+    from reachy_subconscious_expression_app.notifications import (
+        set_intro_pool_mode,
+    )
+    set_intro_pool_mode("fixed")
+    _force_loud_for_intro(monkeypatch)
+
+    # Use a source that under by_source would NOT pick thoughtful1
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source="agent:hermes"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    assert desires[0].primitives == ["thoughtful1"]
+
+
+def test_intro_pool_mode_random_pool_picks_from_union(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """Mode='random_pool' → intro primitive is a member of the deduped
+    union of all INTRO_ATTENTION_POOL entries."""
+    from reachy_subconscious_expression_app.notifications import (
+        INTRO_ATTENTION_POOL, set_intro_pool_mode,
+    )
+    set_intro_pool_mode("random_pool")
+    _force_loud_for_intro(monkeypatch)
+
+    # Pin random to a deterministic choice so the test is reproducible.
+    import random
+    monkeypatch.setattr(random, "choice", lambda seq: seq[0])
+
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source="ha:something"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    union = set()
+    for names in INTRO_ATTENTION_POOL.values():
+        union.update(names)
+    # Picked primitive must be SOME entry from the configured pools.
+    assert desires[0].primitives
+    assert desires[0].primitives[0] in union
+
+
+def test_intro_pool_mode_set_clear_roundtrip(_intro_pool_mode_isolation):
+    """set → file written; clear → file gone, default restored. Unknown
+    modes raise ValueError."""
+    from reachy_subconscious_expression_app.notifications import (
+        clear_intro_pool_mode,
+        intro_pool_mode_active,
+        set_intro_pool_mode,
+    )
+    assert intro_pool_mode_active() == "by_source"
+
+    set_intro_pool_mode("fixed")
+    assert _intro_pool_mode_isolation.exists()
+    assert _intro_pool_mode_isolation.read_text() == "fixed"
+    assert intro_pool_mode_active() == "fixed"
+
+    set_intro_pool_mode("random_pool")
+    assert intro_pool_mode_active() == "random_pool"
+
+    assert clear_intro_pool_mode() is True
+    assert not _intro_pool_mode_isolation.exists()
+    assert intro_pool_mode_active() == "by_source"
+    assert clear_intro_pool_mode() is False   # idempotent
+
+    with pytest.raises(ValueError):
+        set_intro_pool_mode("totally-not-a-mode")
+
+
+def test_intro_pool_mode_garbage_file_falls_back_to_default(
+    _intro_pool_mode_isolation,
+):
+    """A file with an unrecognised value reverts to the default rather
+    than crashing the drainer at choose-time."""
+    from reachy_subconscious_expression_app.notifications import (
+        intro_pool_mode_active,
+    )
+    _intro_pool_mode_isolation.write_text("garbage-value")
+    assert intro_pool_mode_active() == "by_source"
+
+
+# ---- M20.11.1 — classifier attaches mood_category ------------------------
+
+
+@pytest.mark.parametrize("intent,expected_mood", [
+    ("alert",     "fearful"),
+    ("inform",    "curious"),
+    ("celebrate", "joy"),
+    ("reminder",  "curious"),
+    ("question",  "curious"),
+    ("status",    "calm"),
+])
+def test_fallback_classification_attaches_mood_category(intent, expected_mood):
+    """fallback_classification (and `_mood_for_intent`) attaches the
+    spec'd mood_category for each NotifyIntent."""
+    from reachy_subconscious_expression_app.notifications import (
+        _mood_for_intent, fallback_classification,
+    )
+    assert _mood_for_intent(intent) == expected_mood
+    # fallback only emits "alert" or "inform" intents itself; for those we
+    # also assert the mood lands on the produced NotificationClassification.
+    if intent in ("alert", "inform"):
+        urgency = "high" if intent == "alert" else "medium"
+        c = fallback_classification(NotificationRequest(
+            message="x", urgency=urgency))
+        assert c.intent == intent
+        assert c.mood_category == expected_mood
+
+
+def test_classification_schema_accepts_mood_category():
+    """NotificationClassification validates with mood_category set."""
+    c = NotificationClassification(
+        urgency="medium", intent="celebrate",
+        spoken_announcement="Dishes are done.", prosody="warm",
+        mood_category="joy",
+    )
+    assert c.mood_category == "joy"
+
+
+# ---- M20.11.2 — content desire uses pool_for_mood ------------------------
+
+
+def test_content_desire_uses_pool_for_mood_celebrate(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """Classified mood_category='joy' → content desire's primitive is from
+    the 'joy' pool (e.g. cheerful1, success1, etc.)."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    classified = NotificationClassification(
+        urgency="high", intent="celebrate",
+        spoken_announcement="Dishes are done.", prosody="warm",
+        mood_category="joy",
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    notif_q.enqueue(NotificationRequest(
+        message="Dishes done", urgency="high",
+        source="ha:appliance.dishwasher"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    # intro + content; content is index 1
+    content = desires[-1]
+    assert content.announce_engine == "piper"
+    joy_pool = set(primitives_for("joy"))
+    assert content.primitives, "content desire must have a primitive"
+    assert content.primitives[0] in joy_pool
+
+
+def test_content_desire_uses_pool_for_mood_alert_fearful(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """alert → fearful pool by default → content desire picks from the
+    'fearful' category (anxiety1/fear1/scared1/...)."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    # Don't stub classify_notification — autouse stub returns None so
+    # fallback_classification runs, which attaches mood_category=fearful.
+    notif_q.enqueue(NotificationRequest(
+        message="Smoke alarm!", urgency="critical",
+        source="ha:smoke_detector.kitchen"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    content = desires[-1]
+    fearful_pool = set(primitives_for("fearful"))
+    assert content.primitives
+    assert content.primitives[0] in fearful_pool
+    # Critical → not interruptible (preserved from M20.7)
+    assert content.interruptible is False
+
+
+def test_content_desire_falls_back_when_mood_missing(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """If classification omits mood_category, the drainer derives a default
+    via `_mood_for_intent(intent)` and still picks a sensible pool."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    classified = NotificationClassification(
+        urgency="high", intent="inform",
+        spoken_announcement="Front door opened.", prosody="calm",
+        # mood_category intentionally omitted (None)
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    notif_q.enqueue(NotificationRequest(
+        message="Door opened", urgency="high",
+        source="ha:binary_sensor.front_door"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    content = desires[-1]
+    # inform → curious pool
+    curious_pool = set(primitives_for("curious"))
+    assert content.primitives
+    assert content.primitives[0] in curious_pool
+
+
+# ---- M20.11.3 — batch summary picks gesture by dominant urgency ----------
+
+
+@pytest.mark.parametrize("urgencies,expected_category", [
+    (["low",     "low"],          "calm"),
+    (["low",     "medium"],       "curious"),
+    (["medium",  "high"],         "curious"),
+    # Critical normally bypasses quiet mode, but if one slips into the batch
+    # path the gesture must still go to the fearful pool.
+    (["low",     "critical"],     "fearful"),
+])
+def test_batch_summary_content_gesture_by_dominant_urgency(
+    notif_q, desires_q, coalesce, _quiet_file_isolation, monkeypatch,
+    urgencies, expected_category,
+):
+    """The batch-summary desire's primitive comes from
+    `primitives_for(BATCH_URGENCY_TO_MOOD[dominant_urgency])`."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    # Force quiet to be just-expired so the batch path runs.
+    _quiet_file_isolation.write_text(str(time.time() - 1))
+    for i, u in enumerate(urgencies):
+        notif_q.enqueue(NotificationRequest(
+            message=f"Item {i}", urgency=u, source=f"ha:src{i}"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    # Note: critical items are EXCLUDED from the batch (they're loud by
+    # definition). With urgencies=["low","critical"] we have 1 non-critical
+    # → the batch path doesn't fire (needs 2+); the critical drains via the
+    # normal path. We still want to test that IF the batch fires under a
+    # mixed batch including critical (treated as the dominant urgency by
+    # _dominant_urgency), the right pool is picked. So patch the batch path
+    # to consider both.
+    # The drainer wraps non-critical-only items into the batch — so for the
+    # critical-mixed case we directly call _build_batch_summary_desire to
+    # exercise the dominant-urgency mapping.
+    if "critical" in urgencies:
+        # Direct unit-style assertion against _build_batch_summary_desire.
+        from reachy_subconscious_expression_app.notifications import (
+            _build_batch_summary_desire,
+        )
+        items = []
+        for i, u in enumerate(urgencies):
+            r = NotificationRequest(message=f"x{i}", urgency=u,
+                                     source=f"ha:src{i}")
+            # QueuedNotification stand-in — only `request` is read.
+            class _Q:
+                request = r.model_dump()
+                id = f"q{i}"
+            items.append((_Q(), r))
+        # Avoid LLM stub firing — toggle off explicitly via monkeypatch on
+        # batch_summary_llm_active. Already off-by-default thanks to the
+        # autouse fixture stubbing summarise_batch_with_llm to None, but the
+        # rule-based path runs either way.
+        d = _build_batch_summary_desire(items)
+        assert d.intent == "alert"
+        assert d.prosody == "warm"
+        pool = set(primitives_for(expected_category))
+        assert d.primitives
+        assert d.primitives[0] in pool
+        return
+
+    assert out["drained"] == len(urgencies)
+    d = desires_q.drain()[0]
+    # Spec preserved: alert/warm/0.5
+    assert d.intent == "alert"
+    assert d.prosody == "warm"
+    pool = set(primitives_for(expected_category))
+    assert d.primitives
+    assert d.primitives[0] in pool, (
+        f"expected primitive from {expected_category} pool, got {d.primitives}"
+    )
