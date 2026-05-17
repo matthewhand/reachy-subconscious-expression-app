@@ -529,12 +529,14 @@ def test_intro_pool_mode_post_sets_mode(client, _intro_pool_mode_isolation):
 def test_intro_pool_mode_post_rejects_unknown_mode(
     client, _intro_pool_mode_isolation,
 ):
-    """POST with an unrecognised mode → 400, file NOT written."""
+    """POST with an unrecognised mode → 422 (schema-layer rejection,
+    M49.1 — was 400 from a runtime check; the schema's enum now surfaces
+    the valid options to clients via /openapi.json), file NOT written."""
     r = client.post("/notify/intro_pool_mode", json={"mode": "garbage"})
-    assert r.status_code == 400
+    assert r.status_code == 422
+    # FastAPI's default 422 envelope: {detail: [...]}
     body = r.json()
-    assert body["ok"] is False
-    assert "modes" in body
+    assert "detail" in body
     assert not _intro_pool_mode_isolation.exists()
 
 

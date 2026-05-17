@@ -112,6 +112,44 @@ class NotificationClassification(BaseModel):
     mood_category: MoodCategory | None = None
 
 
+# ---- M49.1 — request bodies for the /notify family ----------------------
+#
+# These exist so FastAPI auto-generates a requestBody schema in /openapi.json
+# for the POST endpoints below. Without them the handlers accept a raw dict
+# and external clients (e.g. cc-dograh) can't validate locally / generate
+# typed SDKs — which lets unknown enum values silently fall back at the
+# receiver. extra="ignore" on NotificationRequest preserves the M20 HA-
+# notify.notify compatibility contract; these new ones are strict because
+# they're small + new and there's no historical caller to protect.
+
+
+class QuietRequest(BaseModel):
+    """M20.8 — POST /notify/quiet body. All fields optional; an empty body
+    means "use DEFAULT_QUIET_WINDOW_S (1800)"."""
+    model_config = ConfigDict(extra="ignore")
+    seconds: int | None = Field(default=None, ge=1)
+
+
+class BatchSummaryLLMRequest(BaseModel):
+    """M20.9 — POST /notify/batch_summary_llm body. `active` is required;
+    a missing body now surfaces as 422 from the schema layer instead of
+    silently defaulting to True (the old behaviour hid intent from the
+    UI when a sender forgot the body)."""
+    model_config = ConfigDict(extra="ignore")
+    active: bool
+
+
+IntroPoolMode = Literal["fixed", "by_source", "random_pool"]
+
+
+class IntroPoolModeRequest(BaseModel):
+    """M20.10 — POST /notify/intro_pool_mode body. Schema-level enum
+    rejection surfaces invalid modes as 422 instead of the old runtime
+    400 + "modes: [...]" payload."""
+    model_config = ConfigDict(extra="ignore")
+    mode: IntroPoolMode
+
+
 @dataclass
 class QueuedNotification:
     id: str

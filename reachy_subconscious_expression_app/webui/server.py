@@ -86,6 +86,37 @@ _ERR_404 = {"model": ErrorResponse, "description": "Resource not found."}
 _ERR_409 = {"model": ErrorResponse, "description": "State conflict."}
 
 
+# ---------- M49.1 — request-validation exception handler ----------------
+#
+# The legacy `POST /notify` returned `{ok: false, error: "bad payload: ...",
+# hint: "..."}` with status 400 on bad shape. With M49.1 the handler now
+# declares a Pydantic body (`req: NotificationRequest`) so the schema lands
+# in `components/schemas` — but FastAPI's default for body-validation
+# failures is a 422 with a different envelope, which would break the
+# legacy contract (and the tests). We intercept RequestValidationError for
+# /notify ONLY and map it back to the old 400 + hint shape. Every other
+# route keeps FastAPI's default 422 behaviour.
+
+@app.exception_handler(RequestValidationError)
+async def _notify_validation_handler(request: Request, exc: RequestValidationError):
+    """Map body-validation failures on `POST /notify` back to the pre-M49.1
+    `{ok: false, error, hint}` shape so the HA integration + existing
+    callers + tests don't break. The sibling routes (/notify/quiet,
+    /notify/batch_summary_llm, /notify/intro_pool_mode) and every other
+    route keep FastAPI's default 422 envelope — M49.1 explicitly wants
+    those to surface invalid bodies through the schema layer rather than
+    via custom 400 envelopes."""
+    from fastapi.exception_handlers import request_validation_exception_handler
+    if request.url.path != "/notify":
+        return await request_validation_exception_handler(request, exc)
+    return JSONResponse(
+        {"ok": False,
+         "error": f"bad payload: {exc.errors()}",
+         "hint": "Expected {message: str, title?: str, urgency?: low|medium|high|critical}"},
+        status_code=400,
+    )
+
+
 # ---------- helpers -------------------------------------------------------
 
 NAV = [
@@ -607,9 +638,21 @@ async def signals(request: Request) -> HTMLResponse:
     return _render(request, "signals", snap=src.signals_snapshot())
 
 
+# M49.1 — top-level imports so FastAPI can resolve the type hints on the
+# /notify-family route signatures + emit components/schemas entries at
+# /openapi.json. Late in the module so we don't risk circulars.
+from reachy_subconscious_expression_app.notifications import (  # noqa: E402
+    NotificationRequest as _NotificationRequest,
+    QuietRequest as _QuietRequest,
+    BatchSummaryLLMRequest as _BatchSummaryLLMRequest,
+    IntroPoolModeRequest as _IntroPoolModeRequest,
+    NotificationClassification as _NotificationClassification,
+)
+
+
 @app.post("/notify", tags=["notifications"],
           responses={400: _ERR_400})
-async def notify_endpoint(request: Request) -> JSONResponse:
+async def notify_endpoint(req: _NotificationRequest) -> JSONResponse:
     """M20 — HA-compatible notification endpoint.
 
     Accepts the HA notify.notify payload shape: {message, title?, data?}.
@@ -631,23 +674,13 @@ async def notify_endpoint(request: Request) -> JSONResponse:
           method: POST_JSON
           message_param_name: message
           title_param_name: title
-    """
-    from reachy_subconscious_expression_app.notifications import (
-        NotificationRequest, default_queue,
-    )
-    try:
-        body = await request.json()
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": f"invalid JSON: {e}"}, status_code=400)
-    try:
-        req = NotificationRequest.model_validate(body)
-    except Exception as e:
-        return JSONResponse(
-            {"ok": False, "error": f"bad payload: {e}",
-             "hint": "Expected {message: str, title?: str, urgency?: low|medium|high|critical}"},
-            status_code=400,
-        )
 
+    M49.1 — body now bound through the Pydantic model so the schema lands
+    in `components/schemas`. Invalid bodies still surface as 400 with the
+    legacy `{ok: false, error: "bad payload: ...", hint: "..."}` envelope
+    via the `_notify_validation_handler` exception handler above.
+    """
+    from reachy_subconscious_expression_app.notifications import default_queue
     item = default_queue().enqueue(req)
     return JSONResponse({
         "ok": True,
@@ -922,36 +955,26 @@ def _quiet_status_payload() -> dict:
 
 
 @app.post("/notify/quiet", tags=["notifications"],
-          responses={400: _ERR_400})
-async def notify_quiet_enable(request: Request) -> JSONResponse:
+          responses={400: _ERR_400, 422: _ERR_400})
+async def notify_quiet_enable(
+    req: _QuietRequest = Body(default_factory=_QuietRequest),
+) -> JSONResponse:
     """M20.8 — enable/extend quiet mode. Body `{seconds?: int}`. Defaults
-    to DEFAULT_QUIET_WINDOW_S (1800 = 30 min). Quiet mode causes the
-    drainer to skip non-critical notifications + batch them into one
-    summary announcement when the window expires.
+    to DEFAULT_QUIET_WINDOW_S (1800 = 30 min) when `seconds` is omitted or
+    the body is empty. Quiet mode causes the drainer to skip non-critical
+    notifications + batch them into one summary announcement when the
+    window expires.
 
-    Critical urgency ALWAYS bypasses quiet mode."""
+    Critical urgency ALWAYS bypasses quiet mode.
+
+    M49.1 — `req` is bound through `QuietRequest` so the requestBody schema
+    lands in `components/schemas`. `seconds` is constrained to `>= 1` via
+    the model; invalid values surface as 422 from the schema layer.
+    """
     from reachy_subconscious_expression_app.notifications import (
         DEFAULT_QUIET_WINDOW_S, set_quiet_window,
     )
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    seconds = body.get("seconds") if isinstance(body, dict) else None
-    if seconds is None:
-        seconds = DEFAULT_QUIET_WINDOW_S
-    try:
-        seconds = int(seconds)
-    except Exception:
-        return JSONResponse(
-            {"ok": False, "error": "seconds must be an integer"},
-            status_code=400,
-        )
-    if seconds <= 0:
-        return JSONResponse(
-            {"ok": False, "error": "seconds must be positive"},
-            status_code=400,
-        )
+    seconds = req.seconds if req.seconds is not None else DEFAULT_QUIET_WINDOW_S
     set_quiet_window(seconds)
     payload = _quiet_status_payload()
     payload["ok"] = True
@@ -1000,32 +1023,23 @@ async def notify_batch_summary_llm_status() -> JSONResponse:
     return JSONResponse(_batch_summary_llm_payload())
 
 
-@app.post("/notify/batch_summary_llm", tags=["notifications"])
+@app.post("/notify/batch_summary_llm", tags=["notifications"],
+          responses={422: _ERR_400})
 async def notify_batch_summary_llm_set(
-    request: Request, active: int | None = None,
+    req: _BatchSummaryLLMRequest,
 ) -> JSONResponse:
     """M20.9 — explicitly set the LLM-summarised-batch toggle.
 
-    Body `{"active": true|false}` or query `?active=0|1`. Defaults to
-    enabling (active=True) when neither is supplied — that's the typical
-    UI flow ("turn it on"). To disable, pass an explicit false/0 via body
-    or query, or use DELETE to revert to the default.
+    Body `{"active": true|false}` — required as of M49.1. The previous
+    "no body = default to enable" behaviour silently hid intent from the
+    UI (a sender that forgot the body still flipped the toggle on); a
+    missing body now surfaces as 422 from the schema layer. To revert to
+    the on-default, send `{"active": true}` explicitly or use DELETE.
     """
     from reachy_subconscious_expression_app.notifications import (
         set_batch_summary_llm,
     )
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    body_active = body.get("active") if isinstance(body, dict) else None
-    if body_active is None and active is None:
-        new_state = True
-    elif body_active is not None:
-        new_state = bool(body_active)
-    else:
-        new_state = bool(active)
-    set_batch_summary_llm(new_state)
+    set_batch_summary_llm(req.active)
     payload = _batch_summary_llm_payload()
     payload["ok"] = True
     return JSONResponse(payload)
@@ -1072,37 +1086,23 @@ async def notify_intro_pool_mode_status() -> JSONResponse:
 
 
 @app.post("/notify/intro_pool_mode", tags=["expression"],
-          responses={400: _ERR_400})
+          responses={422: _ERR_400})
 async def notify_intro_pool_mode_set(
-    request: Request, mode: str | None = None,
+    req: _IntroPoolModeRequest,
 ) -> JSONResponse:
     """M20.10 — set the intro-attention-pool mode.
 
-    Body `{"mode": "fixed"|"by_source"|"random_pool"}` or query `?mode=...`.
-    Unknown modes → 400 with the list of valid options.
+    Body `{"mode": "fixed"|"by_source"|"random_pool"}`.
+
+    M49.1 — `mode` is constrained at the schema layer via the
+    `IntroPoolModeRequest` model; invalid / missing modes surface as 422
+    from FastAPI's body validation instead of a custom 400. The schema
+    enumerates the valid modes so external clients catch this locally.
     """
     from reachy_subconscious_expression_app.notifications import (
         set_intro_pool_mode,
-        INTRO_POOL_MODES,
     )
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    chosen = (body.get("mode") if isinstance(body, dict) else None) or mode
-    if not chosen:
-        return JSONResponse(
-            {"ok": False, "error": "missing 'mode' in body or query",
-             "modes": list(INTRO_POOL_MODES)},
-            status_code=400,
-        )
-    try:
-        set_intro_pool_mode(chosen)
-    except ValueError as e:
-        return JSONResponse(
-            {"ok": False, "error": str(e), "modes": list(INTRO_POOL_MODES)},
-            status_code=400,
-        )
+    set_intro_pool_mode(req.mode)
     payload = _intro_pool_mode_payload()
     payload["ok"] = True
     return JSONResponse(payload)
@@ -1731,3 +1731,44 @@ def _milestone_payload(m: src.Milestone | None) -> dict | None:
     if m is None:
         return None
     return {"id": m.id, "status": m.status, "title": m.title, "one_line": m.one_line}
+
+
+# ---------- M49.1 — surface NotificationClassification in components/schemas
+#
+# `NotificationClassification` lives inside the optional `data.classified`
+# dict on a `NotificationRequest`. Because `data` is typed `dict | None`,
+# FastAPI's auto schema-discovery doesn't follow into it, so the class
+# wouldn't otherwise appear in components/schemas — leaving agents that
+# POST classifications with no source-of-truth schema to validate against.
+# We override `app.openapi` to inject the model explicitly the first time
+# /openapi.json is requested, and cache the result (same pattern FastAPI's
+# own `get_openapi` uses).
+
+def _custom_openapi():
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        openapi_version=app.openapi_version,
+        description=app.description,
+        routes=app.routes,
+        tags=app.openapi_tags,
+    )
+    schema.setdefault("components", {}).setdefault("schemas", {})
+    if "NotificationClassification" not in schema["components"]["schemas"]:
+        # Pydantic emits a self-contained JSON schema; merge any nested $defs
+        # into components so $ref resolution still works.
+        nc_schema = _NotificationClassification.model_json_schema(
+            ref_template="#/components/schemas/{model}",
+        )
+        nested = nc_schema.pop("$defs", {})
+        for name, sub in nested.items():
+            schema["components"]["schemas"].setdefault(name, sub)
+        schema["components"]["schemas"]["NotificationClassification"] = nc_schema
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = _custom_openapi
