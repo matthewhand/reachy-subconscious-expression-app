@@ -195,17 +195,31 @@ class MQTTNotificationQueue:
 
     def mark_delivered(self, notification_id: str) -> bool:
         """Mark delivered + increment announce_count + auto-ACK low/medium.
-        Parity with the JSONL queue's mark_delivered (M21)."""
+        Parity with the JSONL queue's mark_delivered (M21).
+
+        M21 fix (2026-05-17) — flips `burnedin` when announce_count hits
+        the MAX_REANNOUNCE_COUNT cap; preserves idempotency for already-
+        acked items (returns False without mutation) so legacy callers
+        keep working."""
+        from .notifications import MAX_REANNOUNCE_COUNT
         with self._lock:
             item = self._pending.get(notification_id)
             if item is None:
+                return False
+            was_delivered = bool(item.delivered)
+            if was_delivered and item.acknowledged:
+                # Already done — no-op for parity with the JSONL queue.
                 return False
             item.delivered = True
             item.delivered_at = time.time()
             item.announce_count = (item.announce_count or 0) + 1
             urgency = (item.request or {}).get("urgency") or "medium"
+            # M21 fix carve-out: `critical` urgency (smoke/leak/safety) MUST
+            # keep nagging until explicit ACK — never burns in. JSONL parity.
+            if urgency != "critical" and item.announce_count >= MAX_REANNOUNCE_COUNT:
+                item.burnedin = True
             # M21 — low/medium auto-ACK at delivery; high/critical need explicit ACK
-            auto_ack = urgency in ("low", "medium")
+            auto_ack = (not was_delivered) and urgency in ("low", "medium")
             if auto_ack:
                 item.acknowledged = True
                 item.acknowledged_at = item.delivered_at
@@ -247,10 +261,19 @@ class MQTTNotificationQueue:
 
     def peek_due_for_announce(self):
         """M21 — return items the subconscious should still announce:
-        pending OR (delivered urgent unacked). Parity with JSONL queue."""
+        pending OR (delivered urgent unacked). Parity with JSONL queue.
+
+        M21 fix (2026-05-17) — skip `burnedin` items (hit the re-announce
+        cap) and snoozed ids."""
+        from .notifications import snoozed_ids
+        snoozed = snoozed_ids()
         with self._lock:
             due = []
             for item in self._pending.values():
+                if item.id in snoozed:
+                    continue
+                if getattr(item, "burnedin", False):
+                    continue
                 if not item.delivered:
                     due.append(item)
                     continue
