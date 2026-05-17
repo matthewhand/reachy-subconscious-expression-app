@@ -45,6 +45,11 @@ EXPECTED_TOP_LEVEL_KEYS = {
     "current_persona",
     "current_voice_engine",
     "current_model_id",
+    # M50.3 — ambient-noise + auto-quiet history sub-blocks. Both always
+    # present (even when their producer file is missing) so the UI can
+    # rely on the keys.
+    "ambient_noise",
+    "auto_quiet_history",
 }
 
 
@@ -141,3 +146,143 @@ def test_state_subconscious_alive_flag_tracks_motor_state_freshness(
     sub2 = r2.json()["subconscious"]
     assert sub2 is not None
     assert sub2["alive"] is False
+
+
+# ---- M50.3 ambient noise + auto-quiet history -------------------------
+
+def _seed_ambient_file(tmp_path, monkeypatch, **overrides):
+    """Helper: write a representative ambient-noise file matching the
+    real M50.1 publisher contract (see wakewords/ambient_noise.py) into
+    tmp_path and point the reader at it. Returns the payload that was
+    written so the test can compare round-trip."""
+    payload = {
+        "ts": time.time(),
+        "rms_now": 0.42,
+        "rms_5min_avg": 0.18,
+        "rms_30min_avg": 0.12,
+        "classification": "normal",
+        "samples_n": 1200,
+        "suppressed": False,
+        "thresholds": {
+            "silent": 0.01, "quiet": 0.05, "normal": 0.15, "loud": 0.30,
+        },
+    }
+    payload.update(overrides)
+    p = tmp_path / "ambient.json"
+    p.write_text(json.dumps(payload))
+    monkeypatch.setenv("REACHY_AMBIENT_NOISE_FILE", str(p))
+    return payload
+
+
+def _seed_history_file(tmp_path, monkeypatch, entries):
+    """Helper: write a JSONL auto-quiet history at tmp_path and point the
+    reader at it. Each entry should match the M50.2 row contract."""
+    p = tmp_path / "history.jsonl"
+    p.write_text("\n".join(json.dumps(e) for e in entries) + "\n")
+    monkeypatch.setenv("REACHY_AUTO_QUIET_HISTORY_FILE", str(p))
+    return p
+
+
+def test_state_ambient_noise_sub_block_matches_m50_1_shape(
+    client, monkeypatch, tmp_path,
+):
+    """When the M50.1 file is present, /state surfaces every field the
+    Signals tab needs to draw the live meter — rms_now, the rolling
+    5/30-min averages, current classification, suppressed flag,
+    thresholds — without an extra fetch."""
+    written = _seed_ambient_file(tmp_path, monkeypatch)
+
+    r = client.get("/state")
+    assert r.status_code == 200
+    block = r.json()["ambient_noise"]
+    assert block is not None
+    assert block["rms_now"] == pytest.approx(written["rms_now"])
+    assert block["rms_5min_avg"] == pytest.approx(written["rms_5min_avg"])
+    assert block["rms_30min_avg"] == pytest.approx(written["rms_30min_avg"])
+    assert block["classification"] == "normal"
+    assert block["suppressed"] is False
+    assert block["samples_n"] == written["samples_n"]
+    assert block["thresholds"] == written["thresholds"]
+
+
+def test_state_ambient_noise_missing_file_is_null_not_500(
+    client, monkeypatch, tmp_path,
+):
+    """No M50.1 file yet (sensor hasn't booted) → block is null, response
+    is still 200. Failure isolation is the whole point of the aggregator."""
+    monkeypatch.setenv(
+        "REACHY_AMBIENT_NOISE_FILE", str(tmp_path / "does-not-exist.json"),
+    )
+    r = client.get("/state")
+    assert r.status_code == 200
+    assert r.json()["ambient_noise"] is None
+    # Other keys still present.
+    assert "auto_quiet_history" in r.json()
+
+
+def test_state_ambient_noise_suppressed_surfaces_correctly(
+    client, monkeypatch, tmp_path,
+):
+    """When the conv-app owns the mic, M50.1 sets `suppressed=true` and
+    the Signals tab renders "muted: conv active". /state must propagate
+    the flag without mutation."""
+    _seed_ambient_file(tmp_path, monkeypatch, suppressed=True)
+    r = client.get("/state")
+    assert r.status_code == 200
+    assert r.json()["ambient_noise"]["suppressed"] is True
+
+
+def test_state_auto_quiet_history_returns_last_10(
+    client, monkeypatch, tmp_path,
+):
+    """The history file is append-only; /state must return only the most
+    recent _AUTO_QUIET_HISTORY_TAIL entries so a long-running session
+    doesn't bloat the response."""
+    entries = [
+        {"ts": 1000.0 + i, "rms_avg_at_trigger": 0.7,
+         "duration_s": 60.0, "classification": "loud"}
+        for i in range(25)
+    ]
+    _seed_history_file(tmp_path, monkeypatch, entries)
+    r = client.get("/state")
+    assert r.status_code == 200
+    hist = r.json()["auto_quiet_history"]
+    assert len(hist) == server._AUTO_QUIET_HISTORY_TAIL
+    # The slice is the *tail* — last entry's ts wins.
+    assert hist[-1]["ts"] == pytest.approx(1000.0 + 24)
+
+
+def test_state_auto_quiet_history_missing_file_is_empty_list(
+    client, monkeypatch, tmp_path,
+):
+    """No history file (no auto-quiet has ever fired) → empty list, not
+    null and not 500. Lets the Signals tab safely iterate without a
+    None-check."""
+    monkeypatch.setenv(
+        "REACHY_AUTO_QUIET_HISTORY_FILE", str(tmp_path / "no-history.jsonl"),
+    )
+    r = client.get("/state")
+    assert r.status_code == 200
+    assert r.json()["auto_quiet_history"] == []
+
+
+def test_state_auto_quiet_history_malformed_lines_are_skipped(
+    client, monkeypatch, tmp_path,
+):
+    """If a writer crashes mid-line we get half-written JSON. Skip the
+    bad line, keep the good ones — the aggregator must never go silent
+    over a partial flush."""
+    p = tmp_path / "history.jsonl"
+    p.write_text(
+        json.dumps({"ts": 1.0, "rms_avg_at_trigger": 0.7,
+                    "duration_s": 30.0, "classification": "loud"}) + "\n"
+        + "{not-json\n"
+        + json.dumps({"ts": 2.0, "rms_avg_at_trigger": 0.8,
+                      "duration_s": 45.0, "classification": "very_loud"}) + "\n"
+    )
+    monkeypatch.setenv("REACHY_AUTO_QUIET_HISTORY_FILE", str(p))
+    r = client.get("/state")
+    assert r.status_code == 200
+    hist = r.json()["auto_quiet_history"]
+    assert len(hist) == 2
+    assert {h["ts"] for h in hist} == {1.0, 2.0}

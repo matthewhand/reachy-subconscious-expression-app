@@ -8,6 +8,7 @@ prompts tab. Live updates come over /ws/state once M5+ writes real state.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -1609,6 +1610,14 @@ _landing.register_landing(app, started_at=_STARTED_AT)
 _MOTOR_STATE_FRESH_S = 60.0
 _CONV_ALIVE_FRESH_S = 30.0
 
+# M50.3 — ambient-noise + auto-quiet history file paths. Both are produced
+# by other agents (M50.1 = ambient sensor, M50.2 = auto-quiet controller);
+# this aggregator only reads them. Paths env-overridable so the producers
+# can adopt the same default without code coupling.
+_AMBIENT_NOISE_FILE_DEFAULT = "/tmp/reachy-ambient-noise.json"
+_AUTO_QUIET_HISTORY_FILE_DEFAULT = "/tmp/reachy-auto-quiet-history.jsonl"
+_AUTO_QUIET_HISTORY_TAIL = 10  # /state surfaces only the last N entries
+
 
 class _StateSubconscious(BaseModel):
     alive: bool
@@ -1659,6 +1668,43 @@ class _StatePersona(BaseModel):
     name: str
 
 
+class _StateAmbientNoise(BaseModel):
+    """M50.3 — live ambient-noise snapshot read from the M50.1 file.
+
+    Fields mirror the M50.1 publisher contract documented in
+    ``wakewords/ambient_noise.py``:
+
+    * ``rms_now``: most recent ~500 ms RMS (0.0–1.0). ``None`` when
+      suppressed (mic owned by the conv app).
+    * ``rms_5min_avg`` / ``rms_30min_avg``: rolling means the auto-quiet
+      controller uses to decide sustained-loud triggers.
+    * ``classification``: one of silent / quiet / normal / loud / very_loud.
+    * ``suppressed``: ``true`` while the conv-app owns the mic — the
+      Signals tab renders "muted: conv active" instead of stale numbers.
+    * ``thresholds``: the {silent, quiet, normal, loud} cut-points so the
+      UI can draw the right tick marks even after env retuning.
+    * ``ts``: publisher's epoch timestamp at the snapshot.
+    * ``samples_n``: total RMS slots stored since the publisher started —
+      a "warmup" indicator (low sample counts mean averages are noisy).
+    """
+
+    ts: float | None
+    rms_now: float | None
+    rms_5min_avg: float | None
+    rms_30min_avg: float | None
+    classification: str  # silent | quiet | normal | loud | very_loud
+    suppressed: bool
+    samples_n: int | None
+    thresholds: dict[str, float] | None
+
+
+class _StateAutoQuietEntry(BaseModel):
+    ts: float
+    rms_avg_at_trigger: float
+    duration_s: float
+    classification: str
+
+
 class StateResponse(BaseModel):
     """M49.4 — aggregated live system state.
 
@@ -1683,6 +1729,11 @@ class StateResponse(BaseModel):
     current_persona: _StatePersona | None
     current_voice_engine: str | None
     current_model_id: str | None
+    # M50.3 — ambient noise + auto-quiet history sub-blocks. Both default
+    # to None / [] when their producer file is missing so the Signals tab
+    # can degrade gracefully (no sub-block → "sensor offline" hint).
+    ambient_noise: _StateAmbientNoise | None
+    auto_quiet_history: list[_StateAutoQuietEntry]
 
 
 def _state_subconscious() -> dict:
@@ -1856,6 +1907,96 @@ def _state_model_id() -> str | None:
     return llm_models.read_current_model()
 
 
+def _ambient_noise_file() -> Path:
+    """Env-overridable for tests and for keeping the M50.1 producer + this
+    reader in lockstep. Default mirrors the spec'd /tmp path."""
+    return Path(os.environ.get(
+        "REACHY_AMBIENT_NOISE_FILE", _AMBIENT_NOISE_FILE_DEFAULT,
+    ))
+
+
+def _auto_quiet_history_file() -> Path:
+    """Env-overridable; the M50.2 controller writes here, this reader
+    tails the last N lines. Coordinated via the
+    `REACHY_AUTO_QUIET_HISTORY_FILE` env var so producer + reader stay
+    in sync without a code import."""
+    return Path(os.environ.get(
+        "REACHY_AUTO_QUIET_HISTORY_FILE", _AUTO_QUIET_HISTORY_FILE_DEFAULT,
+    ))
+
+
+def _state_ambient_noise() -> dict | None:
+    """Live ambient-noise snapshot from the M50.1 file. Returns None when
+    the file is missing (sensor offline) — the aggregator preserves the
+    `ambient_noise` key but leaves it null so the UI can render an
+    "offline" state without crashing. Malformed JSON also degrades to
+    None rather than raising, so a half-written file mid-rotation never
+    takes /state down."""
+    path = _ambient_noise_file()
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+
+    def _as_float(key: str) -> float | None:
+        v = raw.get(key)
+        return float(v) if isinstance(v, (int, float)) else None
+
+    return {
+        "ts": _as_float("ts"),
+        "rms_now": _as_float("rms_now"),
+        "rms_5min_avg": _as_float("rms_5min_avg"),
+        "rms_30min_avg": _as_float("rms_30min_avg"),
+        "classification": str(raw.get("classification") or "silent"),
+        "suppressed": bool(raw.get("suppressed", False)),
+        "samples_n": (
+            int(raw["samples_n"])
+            if isinstance(raw.get("samples_n"), int) else None
+        ),
+        "thresholds": (
+            raw["thresholds"]
+            if isinstance(raw.get("thresholds"), dict) else None
+        ),
+    }
+
+
+def _state_auto_quiet_history() -> list[dict]:
+    """Tail of the M50.2 auto-quiet activation log. Returns the last
+    `_AUTO_QUIET_HISTORY_TAIL` entries, oldest-first within the slice so
+    the UI can render newest-at-top with a simple `.reverse()`. Missing
+    file → empty list (no activations yet); malformed lines are skipped
+    individually rather than dropping the whole tail."""
+    path = _auto_quiet_history_file()
+    if not path.exists():
+        return []
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    out: list[dict] = []
+    for line in lines[-_AUTO_QUIET_HISTORY_TAIL:]:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        out.append({
+            "ts": float(row.get("ts") or 0.0),
+            "rms_avg_at_trigger": float(row.get("rms_avg_at_trigger") or 0.0),
+            "duration_s": float(row.get("duration_s") or 0.0),
+            "classification": str(row.get("classification") or "loud"),
+        })
+    return out
+
+
 def _safe(fn, *, default=None):
     """Sub-block isolation primitive. Logs the exception (so failures are
     visible) but returns `default` instead of raising — that's how the
@@ -1890,6 +2031,10 @@ async def state_aggregator() -> StateResponse:
         current_persona=_safe(_state_persona),
         current_voice_engine=_safe(_state_voice_engine),
         current_model_id=_safe(_state_model_id),
+        # M50.3 — sensor + history sub-blocks. Both isolated; missing
+        # files yield null / [] rather than 500.
+        ambient_noise=_safe(_state_ambient_noise),
+        auto_quiet_history=_safe(_state_auto_quiet_history, default=[]) or [],
     )
 
 

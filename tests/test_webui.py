@@ -110,6 +110,22 @@ def test_signals_tab_includes_motor_controller_panel(client):
     assert 'id="reachy-3d"' in r.text
 
 
+def test_signals_tab_includes_ambient_noise_panel(client):
+    """M50.3: the signals tab renders the ambient-noise meter section.
+    Cheap content-grep — pins the panel heading + Alpine bindings against
+    the M50.3 /state fields so a rename can't silently break the UI."""
+    r = client.get("/signals")
+    assert r.status_code == 200
+    assert "Ambient noise" in r.text
+    # Alpine bindings reference the new /state fields.
+    assert "ambient_noise" in r.text
+    assert "auto_quiet_history" in r.text
+    # Suppression indicator text the operator should see.
+    assert "muted: conv active" in r.text
+    # Auto-quiet history heading.
+    assert "Auto-quiet history" in r.text
+
+
 # --- M36 motor_controller in signals_snapshot ---
 
 

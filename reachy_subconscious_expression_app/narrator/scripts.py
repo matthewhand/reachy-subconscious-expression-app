@@ -276,6 +276,15 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Five environment variables tune the behaviour. Reachy auto quiet on noise turns it off entirely. Reachy auto quiet sustained s controls the sustained duration, default three hundred. Reachy auto quiet cooldown s controls the manual cooldown, default thirty six hundred. Reachy auto quiet window s controls the auto activation length, default eighteen hundred. Reachy ambient noise file overrides the input path.",
         "Thirteen new contract tests pin every decision branch: disabled, sustained, not sustained, manual cooldown, expired cooldown, stale ambient file, missing ambient file, won't shorten longer window, source file shape, below threshold streak reset, and the manual post and delete hooks. Plus a thread plumbing smoke test.",
     ],
+    "M50.3": [
+        "Milestone fifty point three brings the room loudness sensor into the signals tab.",
+        "Before this, the milestone fifty point one ambient noise publisher was writing a small json file every five seconds, and nobody was looking at it. The milestone fifty point two auto quiet controller was the only reader.",
+        "Now the milestone forty nine point four slash state aggregator gains two new sub blocks. Ambient noise mirrors the publisher's snapshot directly. Auto quiet history surfaces the last ten times the controller flipped quiet mode on because the room got loud.",
+        "The signals tab renders a colour coded classification badge: silent gray, quiet green, normal blue, loud orange, very loud red. A horizontal r m s bar shows the current sample with the four threshold tick marks marked. A small sparkline tracks the last five minutes of polls.",
+        "When the conversation app holds the microphone, the panel reports muted, conv active, instead of showing stale numbers. That tells the operator the sensor is working but suspended on purpose.",
+        "Failure isolation per the milestone forty nine point four pattern: missing files yield null or empty list, never a five hundred. The aggregator stays green even when the sensor is not running yet.",
+        "Six new contract tests cover the shape, the suppressed surfacing, the missing file fallbacks, the history tail of ten entries, and malformed line skipping. One new web user interface test pins the panel headings and Alpine bindings.",
+    ],
     "M49.5": [
         "Milestone forty nine point five exposes the primitive catalog over HTTP, so external clients can pick names that actually exist.",
         "Before this, twenty dances, eighty one emotion primitives, and twelve mood categories, the project's actual content vocabulary, were not addressable over HTTP. The only way to discover valid primitive names was to read source or scrape the web user interface HTML.",

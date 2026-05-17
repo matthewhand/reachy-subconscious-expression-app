@@ -195,6 +195,190 @@
   </div>
 </section>
 
+<!-- M50.3 — live ambient noise meter + auto-quiet history -->
+<section x-data="{
+    amb: null,
+    hist: [],
+    trend: [],          /* client-side ring buffer of rms_now polls */
+    TREND_CAP: 60,      /* 60 samples @ 5 s poll = 5 min */
+    poll: null,
+    classColor(c) {
+      return ({
+        silent:   '#6b7280',  /* gray  */
+        quiet:    '#16a34a',  /* green */
+        normal:   '#2563eb',  /* blue  */
+        loud:     '#ea580c',  /* orange */
+        very_loud:'#dc2626',  /* red   */
+      })[c] || '#6b7280';
+    },
+    sparkPath(trend) {
+      if (!trend || trend.length === 0) return '';
+      const w = 240, h = 40, n = trend.length;
+      const step = n > 1 ? w / (n - 1) : 0;
+      let d = '';
+      trend.forEach((v, i) => {
+        const x = (i * step).toFixed(1);
+        const y = (h - Math.min(1, Math.max(0, v)) * h).toFixed(1);
+        d += (i === 0 ? 'M' : 'L') + x + ',' + y + ' ';
+      });
+      return d.trim();
+    },
+    fmtAgo(ts) {
+      if (!ts) return '—';
+      const s = Math.max(0, Math.floor(Date.now()/1000 - ts));
+      if (s < 60) return s + 's ago';
+      const m = Math.floor(s / 60);
+      if (m < 60) return m + 'm ' + (s % 60) + 's ago';
+      return Math.floor(m/60) + 'h ago';
+    },
+    fmtDuration(s) {
+      if (s == null) return '—';
+      if (s < 60) return s.toFixed(1) + 's';
+      const m = Math.floor(s / 60);
+      return m + 'm ' + Math.round(s - m*60) + 's';
+    },
+    fmtRms(v) {
+      return (v == null) ? '—' : v.toFixed(3);
+    },
+    rmsPct(v) {
+      const clamped = Math.min(1, Math.max(0, v == null ? 0 : v));
+      return (clamped * 100).toFixed(1) + '%';
+    },
+    async fetchState() {
+      try {
+        const r = await fetch('/state');
+        const body = await r.json();
+        this.amb = body.ambient_noise;
+        this.hist = (body.auto_quiet_history || []).slice().reverse();
+        /* Push rms_now onto the trend buffer (skip suppressed/null samples
+           so the sparkline reflects actual ambient, not muted gaps). */
+        if (this.amb && !this.amb.suppressed && this.amb.rms_now != null) {
+          this.trend.push(this.amb.rms_now);
+          if (this.trend.length > this.TREND_CAP) {
+            this.trend.splice(0, this.trend.length - this.TREND_CAP);
+          }
+        }
+      } catch (e) { console.warn('ambient fetch failed', e); }
+    },
+  }" x-init="
+    fetchState();
+    poll = setInterval(() => fetchState(), 5000);
+  ">
+  <h3>Ambient noise (M50.3)</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    Live room loudness measured by the M50.1 sensor. Loud sustained periods
+    auto-trigger quiet mode (M50.2). When the conversation app holds the
+    mic this panel reports <em>muted: conv active</em> instead of stale
+    numbers.
+  </p>
+
+  <template x-if="amb && amb.suppressed">
+    <div style="padding:8px 10px;background:#3b2a1a;border:1px solid #7c5a2b;
+                border-radius:4px;margin-bottom:10px;font-size:12px">
+      <strong>muted: conv active</strong>
+      — sensor suspended while the conversation app owns the microphone.
+    </div>
+  </template>
+
+  <template x-if="amb && !amb.suppressed">
+    <div>
+      <!-- classification badge -->
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+        <span style="font-size:11px;color:#888">classification:</span>
+        <span :style="'background:' + classColor(amb.classification) +
+                      ';color:#fff;padding:2px 10px;border-radius:10px;' +
+                      'font-size:12px;font-weight:600;letter-spacing:0.5px;'"
+              x-text="amb.classification"></span>
+        <span style="font-size:11px;color:#888;margin-left:auto"
+              x-text="'rms ' + fmtRms(amb.rms_now) + ' · ' + fmtAgo(amb.ts)"></span>
+      </div>
+
+      <!-- live RMS bar 0..1 with threshold ticks -->
+      <div style="position:relative;height:18px;background:#1a1a1a;
+                  border:1px solid #2a2a2a;border-radius:3px;overflow:hidden;
+                  margin-bottom:4px">
+        <div :style="'position:absolute;inset:0 auto 0 0;width:' + rmsPct(amb.rms_now) +
+                     ';background:' + classColor(amb.classification) + ';' +
+                     'transition:width 200ms linear;'"></div>
+        <!-- threshold tick marks -->
+        <template x-if="amb.thresholds">
+          <template x-for="[label, v] in Object.entries(amb.thresholds)">
+            <div :style="'position:absolute;top:0;bottom:0;width:1px;' +
+                         'background:#fff;opacity:0.4;left:' +
+                         (v * 100).toFixed(1) + '%;'"
+                 :title="label + ' threshold @ ' + v"></div>
+          </template>
+        </template>
+      </div>
+      <div style="display:flex;justify-content:space-between;
+                  font-size:10px;color:#666;margin-bottom:12px">
+        <span>0.0</span>
+        <template x-if="amb.thresholds">
+          <span>
+            silent <span x-text="amb.thresholds.silent"></span> ·
+            quiet <span x-text="amb.thresholds.quiet"></span> ·
+            normal <span x-text="amb.thresholds.normal"></span> ·
+            loud <span x-text="amb.thresholds.loud"></span>
+          </span>
+        </template>
+        <span>1.0</span>
+      </div>
+
+      <!-- rolling averages from the M50.1 publisher itself -->
+      <div style="display:flex;gap:14px;font-size:11px;color:#888;margin-bottom:10px">
+        <span>5-min avg: <strong x-text="fmtRms(amb.rms_5min_avg)"></strong></span>
+        <span>30-min avg: <strong x-text="fmtRms(amb.rms_30min_avg)"></strong></span>
+        <span x-show="amb.samples_n != null">samples: <span x-text="amb.samples_n"></span></span>
+      </div>
+
+      <!-- client-side 5-min sparkline of rms_now polls -->
+      <div style="font-size:11px;color:#888;margin-bottom:2px">
+        5-min trend (last <span x-text="trend.length"></span>/60 polls @ 5 s)
+      </div>
+      <svg width="240" height="40" viewBox="0 0 240 40"
+           style="background:#1a1a1a;border:1px solid #2a2a2a;border-radius:3px;display:block">
+        <path :d="sparkPath(trend)"
+              :stroke="classColor(amb.classification)"
+              stroke-width="1.5" fill="none"/>
+      </svg>
+    </div>
+  </template>
+
+  <p x-show="!amb" class="muted">
+    Ambient-noise sensor offline — M50.1 service not writing
+    <code>/tmp/reachy-ambient-noise.json</code>.
+  </p>
+
+  <!-- auto-quiet history -->
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">Auto-quiet history (last 10)</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Every time the M50.2 controller flips quiet mode on because the
+      room got loud, it logs a row here. Empty list = sensor never
+      auto-triggered (or M50.2 hasn't shipped yet).
+    </p>
+    <template x-if="hist.length === 0">
+      <p class="muted" style="font-size:11px">No auto-quiet activations recorded.</p>
+    </template>
+    <template x-if="hist.length > 0">
+      <ul style="list-style:none;padding:0;margin:0;font-size:12px">
+        <template x-for="(h, i) in hist" :key="i">
+          <li style="display:flex;gap:10px;padding:4px 0;border-bottom:1px solid #1a1a1a">
+            <span :style="'background:' + classColor(h.classification) +
+                          ';color:#fff;padding:1px 6px;border-radius:8px;' +
+                          'font-size:10px;font-weight:600;'"
+                  x-text="h.classification"></span>
+            <span style="color:#888" x-text="fmtAgo(h.ts)"></span>
+            <span x-text="'rms ' + h.rms_avg_at_trigger.toFixed(3)"></span>
+            <span style="margin-left:auto;color:#888"
+                  x-text="'for ' + fmtDuration(h.duration_s)"></span>
+          </li>
+        </template>
+      </ul>
+    </template>
+  </div>
+</section>
+
 <div class="signals-grid">
   <section>
     <h3>State + transitions</h3>
