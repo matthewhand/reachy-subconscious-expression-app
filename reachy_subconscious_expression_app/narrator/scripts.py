@@ -217,6 +217,14 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "State lives in a single file at slash tmp slash reachy quiet until, holding the expiry epoch. Three new HTTP routes let you toggle it. The Signals tab gains a one click button with a live countdown.",
         "Eight new contract tests bring the drainer suite from twenty two to thirty and the full app suite from six hundred seventy five to six hundred eighty three.",
     ],
+    "M20.9": [
+        "Milestone twenty point nine makes the batched summary sound like a person, not a robot reading a list.",
+        "When the quiet window expires with two or more queued items, the drainer used to concatenate a rule based string. You have three notifications, from this source colon, from that source colon, and so on.",
+        "Now the same backlog is fed to the expression language model, gemma four twenty six B A four B instruct, in instructor tools mode. It returns one natural sentence the text to speech speaks. For example: while you were heads down, the front door opened, your milk delivery is on its way, and a package went out for delivery.",
+        "If the language model fails, no token, network error, validation problem, the drainer silently falls back to the rule based string and logs a warning. There is never silence.",
+        "The toggle is on by default. State lives in a single file at slash tmp slash reachy batch summary llm, holding a one or a zero. Three new HTTP routes let you flip it. The Signals tab gains a second one click toggle right under the quiet mode panel.",
+        "Eight new drainer tests plus three new web UI route tests bring the full app suite from six hundred eighty three to six hundred ninety four.",
+    ],
 }
 
 

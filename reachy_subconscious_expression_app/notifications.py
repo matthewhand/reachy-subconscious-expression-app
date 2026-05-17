@@ -523,6 +523,149 @@ def _is_critical(req: NotificationRequest,
     return urgency == "critical"
 
 
+# ---- M20.9 — LLM-summarised batch toggle ---------------------------------
+#
+# When ON (default), the expiry-batch path feeds the queued non-critical
+# notifications to the expression LLM and uses the returned one-sentence
+# summary as the spoken `announce_text` for the batch desire. When OFF,
+# the rule-based concatenation in `_build_batch_summary_desire` is used.
+#
+# State lives in a single file at /tmp/reachy-batch-summary-llm. Missing
+# file → default (ON). "1"/"0" content toggles explicitly so the subconscious
+# (a separate process from the WebUI) can read the WebUI's toggle without
+# IPC. Tests substitute the path via the module-level `BATCH_SUMMARY_LLM_FILE`.
+
+BATCH_SUMMARY_LLM_FILE = Path("/tmp/reachy-batch-summary-llm")
+DEFAULT_BATCH_SUMMARY_LLM_ON = True
+
+
+def _batch_summary_llm_file() -> Path:
+    """Indirection so tests can monkeypatch BATCH_SUMMARY_LLM_FILE."""
+    return BATCH_SUMMARY_LLM_FILE
+
+
+def batch_summary_llm_active() -> bool:
+    """True if the LLM summariser is enabled.
+
+    Defaults to `DEFAULT_BATCH_SUMMARY_LLM_ON` (True) when the toggle file
+    is missing or unreadable. The file contains "1" (on) or "0" (off);
+    whitespace and case are tolerated.
+    """
+    p = _batch_summary_llm_file()
+    if not p.exists():
+        return DEFAULT_BATCH_SUMMARY_LLM_ON
+    try:
+        raw = p.read_text().strip().lower()
+    except Exception:
+        return DEFAULT_BATCH_SUMMARY_LLM_ON
+    if raw == "0":
+        return False
+    if raw == "1":
+        return True
+    return DEFAULT_BATCH_SUMMARY_LLM_ON
+
+
+def set_batch_summary_llm(active: bool) -> None:
+    """Write "1" or "0" into the toggle file (creating parents)."""
+    p = _batch_summary_llm_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("1" if active else "0")
+
+
+def clear_batch_summary_llm() -> bool:
+    """Delete the toggle file, reverting to the default. Returns True iff
+    a file was actually removed."""
+    p = _batch_summary_llm_file()
+    if not p.exists():
+        return False
+    try:
+        p.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+class BatchSummary(BaseModel):
+    """M20.9 — schema the expression LLM fills in for the batched announce."""
+    model_config = ConfigDict(extra="forbid")
+    summary: str = Field(
+        min_length=1, max_length=280,
+        description=(
+            "One natural-sounding sentence summarising the notifications; "
+            "ready to be spoken by TTS."
+        ),
+    )
+
+
+def summarise_batch_with_llm(notifications: list,
+                             *, model: str | None = None) -> str | None:
+    """M20.9 — feed the queued notifications to the expression LLM and
+    return ONE natural-sounding sentence the TTS can speak.
+
+    `notifications` is a list of `QueuedNotification`. We render each as
+    `"[urgency] from {label}: {message}"` (label via `_intro_label`) and
+    ask `gemma-4-26B-A4B-it` (the same instructor-tools setup as
+    `classify_notification`) for a `BatchSummary`.
+
+    Returns the summary string on success, `None` on any failure (missing
+    HF token, network error, validation failure, missing deps). Caller is
+    expected to fall back to the rule-based concatenation in that case.
+    """
+    try:
+        from .llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
+        import instructor
+        from openai import OpenAI
+    except Exception as e:
+        log.warning("summarise_batch_with_llm: missing deps: %s", e)
+        return None
+
+    token = hf_token()
+    if not token:
+        log.warning("summarise_batch_with_llm: no HF_TOKEN; skipping")
+        return None
+
+    if not notifications:
+        return None
+
+    # Render the backlog as a numbered list the LLM can chew on.
+    lines: list[str] = []
+    for i, q in enumerate(notifications, 1):
+        try:
+            req = NotificationRequest.model_validate(q.request)
+        except Exception:
+            continue
+        label = _intro_label(req)
+        urgency = (req.urgency or "medium")
+        msg = (req.message or "").strip()
+        lines.append(f"{i}. [{urgency}] from {label}: {msg}")
+    if not lines:
+        return None
+    user_msg = "\n".join(lines)
+
+    chosen_model = model or EXPRESSION_DEFAULT_MODEL_ID
+    try:
+        base = OpenAI(api_key=token, base_url=hf_router_base_url(), timeout=20.0)
+        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
+        result = client.chat.completions.create(
+            model=chosen_model,
+            response_model=BatchSummary,
+            messages=[
+                {"role": "system",
+                 "content":
+                    "You are summarising a backlog of household notifications "
+                    "for a voice assistant. Output ONE sentence, max 25 words, "
+                    "that conveys what the listener missed. Group related items. "
+                    "Be natural, not robotic. No greetings, no preamble."},
+                {"role": "user", "content": user_msg},
+            ],
+            max_retries=2,
+        )
+        return result.summary
+    except Exception as e:
+        log.warning("summarise_batch_with_llm failed: %s", e)
+        return None
+
+
 # ---- M20.6 — last-mile drainer: notifications → desires queue ------------
 #
 # The notification queue (JSONL or MQTT) accumulates. The desires queue is
@@ -999,6 +1142,25 @@ def _build_batch_summary_desire(items: list):
         )
     else:
         announce_text = f"You have {n} notifications: {body}."
+
+    # M20.9 — when the LLM-summariser toggle is ON (default), try to replace
+    # the rule-based concatenation with a natural-sounding sentence. Any
+    # failure (no HF token, network error, validation) silently falls back
+    # to the rule-based string we already built above.
+    if batch_summary_llm_active():
+        try:
+            queued_only = [q for q, _r in items]
+            llm_text = summarise_batch_with_llm(queued_only)
+        except Exception:
+            log.exception("batch summary: summarise_batch_with_llm raised")
+            llm_text = None
+        if llm_text:
+            announce_text = llm_text
+        else:
+            log.warning(
+                "batch summary: LLM summariser returned None — "
+                "falling back to rule-based concatenation",
+            )
 
     reg = default_registry()
     prim = "thoughtful1" if "thoughtful1" in reg.all() else None

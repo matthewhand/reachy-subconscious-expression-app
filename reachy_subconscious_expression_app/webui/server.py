@@ -676,6 +676,74 @@ async def notify_quiet_status() -> JSONResponse:
     return JSONResponse(_quiet_status_payload())
 
 
+# ---- M20.9 — LLM-summarised batch toggle --------------------------------
+
+def _batch_summary_llm_payload() -> dict:
+    """Build the GET /notify/batch_summary_llm response body. The `source`
+    field tells the UI whether the active state comes from an explicit file
+    write ("file") or from the default ("default"). The drainer always
+    reads through `batch_summary_llm_active()` regardless."""
+    from reachy_subconscious_expression_app.notifications import (
+        batch_summary_llm_active,
+        BATCH_SUMMARY_LLM_FILE,
+    )
+    return {
+        "active": batch_summary_llm_active(),
+        "source": "file" if BATCH_SUMMARY_LLM_FILE.exists() else "default",
+    }
+
+
+@app.get("/notify/batch_summary_llm")
+async def notify_batch_summary_llm_status() -> JSONResponse:
+    """M20.9 — current state of the LLM-summarised-batch toggle."""
+    return JSONResponse(_batch_summary_llm_payload())
+
+
+@app.post("/notify/batch_summary_llm")
+async def notify_batch_summary_llm_set(
+    request: Request, active: int | None = None,
+) -> JSONResponse:
+    """M20.9 — explicitly set the LLM-summarised-batch toggle.
+
+    Body `{"active": true|false}` or query `?active=0|1`. Defaults to
+    enabling (active=True) when neither is supplied — that's the typical
+    UI flow ("turn it on"). To disable, pass an explicit false/0 via body
+    or query, or use DELETE to revert to the default.
+    """
+    from reachy_subconscious_expression_app.notifications import (
+        set_batch_summary_llm,
+    )
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body_active = body.get("active") if isinstance(body, dict) else None
+    if body_active is None and active is None:
+        new_state = True
+    elif body_active is not None:
+        new_state = bool(body_active)
+    else:
+        new_state = bool(active)
+    set_batch_summary_llm(new_state)
+    payload = _batch_summary_llm_payload()
+    payload["ok"] = True
+    return JSONResponse(payload)
+
+
+@app.delete("/notify/batch_summary_llm")
+async def notify_batch_summary_llm_clear() -> JSONResponse:
+    """M20.9 — revert the LLM-summarised-batch toggle to its default by
+    deleting the override file."""
+    from reachy_subconscious_expression_app.notifications import (
+        clear_batch_summary_llm,
+    )
+    cleared = clear_batch_summary_llm()
+    payload = _batch_summary_llm_payload()
+    payload["ok"] = True
+    payload["cleared"] = cleared
+    return JSONResponse(payload)
+
+
 @app.get("/credentials", response_class=HTMLResponse)
 async def credentials_tab(request: Request) -> HTMLResponse:
     """M16 — manage known env-var credentials. Never sends sensitive values to the client."""

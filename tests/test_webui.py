@@ -429,3 +429,60 @@ def test_skills_get_body_returns_markdown(client):
 def test_skills_get_body_unknown_returns_404(client):
     r = client.get("/skills/no_such_skill")
     assert r.status_code == 404
+
+
+# ---- M20.9 — LLM-summarised-batch toggle routes --------------------------
+
+
+@pytest.fixture
+def _batch_summary_llm_isolation(tmp_path, monkeypatch):
+    """Redirect the LLM-summary toggle file to a tmp path. Without this,
+    the real /tmp/reachy-batch-summary-llm leaks state between test runs."""
+    from reachy_subconscious_expression_app import notifications as notif_mod
+    p = tmp_path / "reachy-batch-summary-llm"
+    monkeypatch.setattr(notif_mod, "BATCH_SUMMARY_LLM_FILE", p)
+    return p
+
+
+def test_batch_summary_llm_get_defaults_to_on(client, _batch_summary_llm_isolation):
+    """GET with no file present returns active=True, source='default'."""
+    r = client.get("/notify/batch_summary_llm")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["active"] is True
+    assert body["source"] == "default"
+
+
+def test_batch_summary_llm_post_disable_then_get(client, _batch_summary_llm_isolation):
+    """POST with body {active: false} flips to off + source=file; GET sees it."""
+    r = client.post("/notify/batch_summary_llm", json={"active": False})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["active"] is False
+    assert body["source"] == "file"
+    assert _batch_summary_llm_isolation.exists()
+    assert _batch_summary_llm_isolation.read_text() == "0"
+
+    # GET reflects the same state
+    r2 = client.get("/notify/batch_summary_llm")
+    assert r2.json() == {"active": False, "source": "file"}
+
+
+def test_batch_summary_llm_delete_reverts_to_default(client, _batch_summary_llm_isolation):
+    """POST off → DELETE → file gone, GET back to active=True."""
+    client.post("/notify/batch_summary_llm", json={"active": False})
+    assert _batch_summary_llm_isolation.exists()
+
+    r = client.delete("/notify/batch_summary_llm")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["cleared"] is True
+    assert body["active"] is True
+    assert body["source"] == "default"
+    assert not _batch_summary_llm_isolation.exists()
+
+    # Second DELETE is idempotent (cleared=False)
+    r2 = client.delete("/notify/batch_summary_llm")
+    assert r2.json()["cleared"] is False

@@ -59,11 +59,23 @@ def coalesce():
 @pytest.fixture(autouse=True)
 def _no_real_llm(monkeypatch):
     """Default: classify_notification returns None → fallback is used.
+    Also stubs `summarise_batch_with_llm` to None so the default-ON M20.9
+    toggle (`batch_summary_llm_active()` → True with no override file)
+    doesn't hit the real HF router during the test suite — batch tests
+    that want LLM behaviour override this stub explicitly. The original
+    function is stashed on `notif_mod._real_summarise_batch_with_llm` so
+    the direct unit tests for that function can recover it.
 
     Individual tests that want a specific classification override this.
     """
     monkeypatch.setattr(notif_mod, "classify_notification",
                         lambda req, **kw: None)
+    monkeypatch.setattr(
+        notif_mod, "_real_summarise_batch_with_llm",
+        notif_mod.summarise_batch_with_llm, raising=False,
+    )
+    monkeypatch.setattr(notif_mod, "summarise_batch_with_llm",
+                        lambda items, **kw: None)
 
 
 @pytest.fixture(autouse=True)
@@ -1043,3 +1055,221 @@ def test_set_quiet_window_then_clear(_quiet_file_isolation):
     assert quiet_mode_active() is False
     assert quiet_mode_until() is None
     assert clear_quiet_mode() is False   # idempotent
+
+
+# ---- M20.9 — LLM-summarised batch ----------------------------------------
+#
+# Eight tests pin the M20.9 contract:
+#   1. Default toggle state is ON when the file is missing.
+#   2. set→clear roundtrip flips state and reverts to default.
+#   3. summarise_batch_with_llm returns None when HF_TOKEN is missing.
+#   4. summarise_batch_with_llm returns the BatchSummary.summary on success.
+#   5. summarise_batch_with_llm returns None on exception.
+#   6. _build_batch_summary_desire uses LLM text when toggle on + LLM ok.
+#   7. _build_batch_summary_desire falls back to rule-based on None.
+#   8. _build_batch_summary_desire uses rule-based when toggle off.
+
+
+@pytest.fixture
+def _llm_toggle_isolation(tmp_path, monkeypatch):
+    """Redirect BATCH_SUMMARY_LLM_FILE to a tmp path so the real /tmp file
+    (if any) doesn't leak into the tests."""
+    p = tmp_path / "reachy-batch-summary-llm"
+    monkeypatch.setattr(notif_mod, "BATCH_SUMMARY_LLM_FILE", p)
+    return p
+
+
+def test_batch_summary_llm_default_on(_llm_toggle_isolation):
+    """No file present → batch_summary_llm_active returns True (default)."""
+    from reachy_subconscious_expression_app.notifications import (
+        batch_summary_llm_active,
+    )
+    assert not _llm_toggle_isolation.exists()
+    assert batch_summary_llm_active() is True
+
+
+def test_set_then_clear_toggle_roundtrip(_llm_toggle_isolation):
+    """set_batch_summary_llm(False) → False; clear → back to default True."""
+    from reachy_subconscious_expression_app.notifications import (
+        batch_summary_llm_active,
+        clear_batch_summary_llm,
+        set_batch_summary_llm,
+    )
+    assert batch_summary_llm_active() is True
+
+    set_batch_summary_llm(False)
+    assert _llm_toggle_isolation.exists()
+    assert _llm_toggle_isolation.read_text() == "0"
+    assert batch_summary_llm_active() is False
+
+    set_batch_summary_llm(True)
+    assert _llm_toggle_isolation.read_text() == "1"
+    assert batch_summary_llm_active() is True
+
+    assert clear_batch_summary_llm() is True
+    assert not _llm_toggle_isolation.exists()
+    assert batch_summary_llm_active() is True
+    assert clear_batch_summary_llm() is False   # idempotent
+
+
+def test_summarise_batch_with_llm_falls_back_to_none_without_hf_token(
+    notif_q, monkeypatch,
+):
+    """If `hf_token()` returns None, the summariser must abort gracefully."""
+    from reachy_subconscious_expression_app import llm_models
+    real = notif_mod._real_summarise_batch_with_llm
+    monkeypatch.setattr(llm_models, "hf_token", lambda: None)
+
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="low", source="ha:a"))
+    pending = notif_q.peek_undelivered()
+    assert real(pending) is None
+
+
+def test_summarise_batch_with_llm_returns_summary_when_instructor_succeeds(
+    notif_q, monkeypatch,
+):
+    """Mock the instructor client to return a BatchSummary; we get the
+    `summary` string back."""
+    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.notifications import BatchSummary
+    real = notif_mod._real_summarise_batch_with_llm
+    monkeypatch.setattr(llm_models, "hf_token", lambda: "fake-token")
+
+    # Fake the instructor pipeline. `instructor.from_openai(...).chat.
+    # completions.create(...)` returns a BatchSummary in the success path.
+    fake = MagicMock()
+    fake.chat.completions.create.return_value = BatchSummary(
+        summary="Three updates from Home Assistant — front door, milk, "
+                "and a package on its way.",
+    )
+    import instructor
+    monkeypatch.setattr(instructor, "from_openai", lambda *a, **kw: fake)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Front door opened", urgency="low",
+        source="ha:binary_sensor.front_door"))
+    notif_q.enqueue(NotificationRequest(
+        message="Milk on the way home", urgency="low",
+        source="ha:shopping"))
+    pending = notif_q.peek_undelivered()
+    out = real(pending)
+    assert out is not None
+    assert "front door" in out.lower()
+    # The mocked create() was called exactly once with the right response_model
+    assert fake.chat.completions.create.call_count == 1
+    kwargs = fake.chat.completions.create.call_args.kwargs
+    assert kwargs["response_model"] is BatchSummary
+
+
+def test_summarise_batch_with_llm_returns_none_on_exception(
+    notif_q, monkeypatch,
+):
+    """When the LLM call raises, summarise_batch_with_llm swallows and
+    returns None (caller will fall back to rule-based)."""
+    from reachy_subconscious_expression_app import llm_models
+    real = notif_mod._real_summarise_batch_with_llm
+    monkeypatch.setattr(llm_models, "hf_token", lambda: "fake-token")
+
+    fake = MagicMock()
+    fake.chat.completions.create.side_effect = RuntimeError("HF router 502")
+    import instructor
+    monkeypatch.setattr(instructor, "from_openai", lambda *a, **kw: fake)
+
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="low", source="ha:a"))
+    pending = notif_q.peek_undelivered()
+    assert real(pending) is None
+
+
+def test_batch_desire_uses_llm_summary_when_enabled_and_succeeds(
+    notif_q, desires_q, coalesce, _quiet_file_isolation,
+    _llm_toggle_isolation, monkeypatch,
+):
+    """End-to-end: toggle ON (default) + LLM returns a string → batch
+    desire's announce_text is the LLM string, NOT the rule-based concat."""
+    monkeypatch.setattr(
+        notif_mod, "summarise_batch_with_llm",
+        lambda items, **kw: "Two quiet updates: the front door opened and "
+                            "your milk delivery is on its way.",
+    )
+    _quiet_file_isolation.write_text(str(time.time() - 1))
+    notif_q.enqueue(NotificationRequest(
+        message="Front door opened", urgency="low",
+        source="ha:binary_sensor.front_door"))
+    notif_q.enqueue(NotificationRequest(
+        message="Milk on the way home", urgency="low",
+        source="ha:shopping"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 2
+    d = desires_q.drain()[0]
+    assert d.announce_text == (
+        "Two quiet updates: the front door opened and your milk delivery "
+        "is on its way."
+    )
+    # Sanity: rule-based marker is NOT present
+    assert "You have 2 notifications" not in d.announce_text
+
+
+def test_batch_desire_falls_back_to_rule_based_when_llm_returns_none(
+    notif_q, desires_q, coalesce, _quiet_file_isolation,
+    _llm_toggle_isolation, monkeypatch,
+):
+    """Toggle ON, but LLM returns None → use the existing rule-based string."""
+    monkeypatch.setattr(notif_mod, "summarise_batch_with_llm",
+                        lambda items, **kw: None)
+    _quiet_file_isolation.write_text(str(time.time() - 1))
+    notif_q.enqueue(NotificationRequest(
+        message="Front door opened", urgency="low",
+        source="ha:binary_sensor.front_door"))
+    notif_q.enqueue(NotificationRequest(
+        message="Milk on the way home", urgency="low",
+        source="ha:shopping"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 2
+    d = desires_q.drain()[0]
+    assert "You have 2 notifications" in d.announce_text
+    assert "Front door opened" in d.announce_text
+    assert "Milk on the way home" in d.announce_text
+
+
+def test_batch_desire_uses_rule_based_when_toggle_off(
+    notif_q, desires_q, coalesce, _quiet_file_isolation,
+    _llm_toggle_isolation, monkeypatch,
+):
+    """Toggle OFF: summariser MUST NOT be called; rule-based wins."""
+    from reachy_subconscious_expression_app.notifications import (
+        set_batch_summary_llm,
+    )
+    set_batch_summary_llm(False)
+
+    # If summarise_batch_with_llm is invoked, blow up — it must not run.
+    def _explode(*a, **kw):
+        raise AssertionError(
+            "summarise_batch_with_llm called while toggle is off",
+        )
+    monkeypatch.setattr(notif_mod, "summarise_batch_with_llm", _explode)
+
+    _quiet_file_isolation.write_text(str(time.time() - 1))
+    notif_q.enqueue(NotificationRequest(
+        message="Front door opened", urgency="low",
+        source="ha:binary_sensor.front_door"))
+    notif_q.enqueue(NotificationRequest(
+        message="Milk on the way home", urgency="low",
+        source="ha:shopping"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 2
+    d = desires_q.drain()[0]
+    assert "You have 2 notifications" in d.announce_text
