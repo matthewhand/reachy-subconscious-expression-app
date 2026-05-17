@@ -24,17 +24,28 @@ toward calm but spikes with events (wake, tool success, milestone done,
 user compliment / complaint) and biases which gesture the subconscious
 picks. The robot *feels* different in the morning vs. after a busy day.
 
-**3. Extensible without forking.** Three plug-in surfaces, all
-configurable from the WebUI on port 8082:
+**3. Extensible without forking.** Plug-in surfaces, all configurable
+from the WebUI on port 8082:
    - **MCP bridges**: drop any OpenAPI-described service in (Home
      Assistant, Slack, your own); the LLM gets tools for it
      automatically. Bundled bridges for HA + 13 popular APIs.
-   - **Skills**: filesystem-based — author a `skill.py` + `manifest.json`
-     under `skills/<name>/` and the WebUI invokes it.
+   - **Skills**: markdown playbooks with YAML frontmatter under
+     `skills/<name>.md` — the LLM reads + follows them inline
+     (Claude-Code-style). Bundled examples: announce_milestone,
+     handoff_to_persona.
    - **Async agents (Hermes)**: long-running AI tasks fire to an
      external Hermes API server, stream progress over SSE, and the
      result either injects into the live conversation or queues as a
      notification when the robot's next idle.
+   - **Event ingress channels**: external systems push notifications in
+     via (a) `POST /notify` (HTTP, HA-shaped), (b) MQTT — either as
+     **queue backend** (set `MQTT_HOST` and the queue itself swaps to
+     MQTT-backed storage) or as a **generic event-bus subscriber**
+     (M20.14, planned) where a background thread maps MQTT topics →
+     `NotificationRequest` via pluggable adapters. Home Assistant is
+     the canonical example adapter; the same pipeline serves
+     Zigbee2MQTT, openHAB, Tasmota, energy monitors, octoprint, or any
+     custom shop-floor sensor that speaks MQTT.
 
 ## Quick start
 
