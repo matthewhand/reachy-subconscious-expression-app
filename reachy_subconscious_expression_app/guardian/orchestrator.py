@@ -290,6 +290,28 @@ class Guardian:
             announce_text=_next_wake_greeting(),
         ))
 
+    def _enqueue_wake_ack_flick(self) -> None:
+        """M55.1: tiny gesture-only desire that fires within ~100ms of wake-word
+        detection. Visual debug signal that the listener actually heard. Distinct
+        from the full greet (M55.2) which speaks + does a larger emotion.
+
+        Pinned to ``attentive1`` — small, quick, antenna-leading primitive from
+        the live emotion library (also the canonical pick in
+        ``primitives.py`` for ``("alert", "serious")``). No dedicated
+        antenna primitive exists today; adding one is M4-registry work and
+        is out of scope for this commit.
+        """
+        log.debug("enqueue wake-ack flick (M55.1 pre-greet visual ack)")
+        self.queue.enqueue(MotionDesire(
+            source="reaction",
+            intent="alert",
+            prosody="energetic",
+            intensity=0.4,
+            duration_hint_s=0.5,
+            interruptible=True,
+            primitives=["attentive1"],
+        ))
+
     # ---- internals -------------------------------------------------------
 
     def _spawn_subconscious(self) -> None:
@@ -321,6 +343,11 @@ class Guardian:
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
         cur = self.state.current
+        if cur in (State.SLEEPING, State.IDLE):
+            # M55.1: instant antenna-flick BEFORE the full greet — visual debug
+            # ack that detection fired (the user sees motion within ~100 ms even
+            # if the full wake path takes longer to synth the spoken greeting).
+            self._enqueue_wake_ack_flick()
         if cur == State.SLEEPING:
             self.wake(reason=f"wakeword:{model_name}")
         elif cur == State.IDLE:

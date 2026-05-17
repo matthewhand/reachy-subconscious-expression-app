@@ -84,6 +84,10 @@ def test_wake_when_not_sleeping_is_ignored(queue):
 
 
 def test_wake_enqueues_greeting_desire(queue):
+    """Direct public ``wake()`` call only enqueues the greet — the M55.1
+    antenna pre-flick lives in ``_on_wake_event``, NOT in ``wake()``. Callers
+    that hit ``wake()`` directly (CLI / WebUI request file) get a single
+    desire, same as pre-M55.1."""
     g = Guardian(state=StateMachine(initial=State.SLEEPING),
                  queue=queue, conscious=RecordingHook())
     g._spawn_subconscious = lambda: None
@@ -116,7 +120,11 @@ def test_wake_event_from_listener_wakes_if_sleeping(queue):
 
 def test_wake_from_idle_re_enqueues_greet(queue, tmp_path, monkeypatch):
     """Wake-word fire while already IDLE: re-enqueue greet + start conv +
-    touch activity file. State stays IDLE (no transition)."""
+    touch activity file. State stays IDLE (no transition).
+
+    Post-M55.1: queue now contains TWO desires — the antenna-flick ack
+    (intent=alert, primitives=[attentive1]) followed by the greet.
+    """
     activity_file = tmp_path / "activity.ts"
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
@@ -127,17 +135,94 @@ def test_wake_from_idle_re_enqueues_greet(queue, tmp_path, monkeypatch):
                  queue=queue, conscious=hook)
     assert not activity_file.exists()
     g._on_wake_event("okay_nabu", 0.95)
-    # (a) queue has a new greet desire
+    # (a) queue has ack-flick THEN greet desire (M55.1 ordering contract)
     drained = queue.drain()
-    assert len(drained) == 1
-    assert drained[0].intent == "greet"
-    assert drained[0].source == "reaction"
+    assert len(drained) == 2
+    ack, greet = drained
+    assert ack.intent == "alert"
+    assert greet.intent == "greet"
+    assert greet.source == "reaction"
     # (b) conscious.start() was called
     assert "start" in hook.events
     # (c) state stays IDLE — no transition
     assert g.state.current == State.IDLE
     # (d) activity file touched
     assert activity_file.exists()
+
+
+# ---- M55.1: antenna pre-flick on wake-word -------------------------------
+
+def test_wake_from_sleeping_enqueues_ack_then_greet(queue):
+    """M55.1: wake-event from SLEEPING enqueues a tiny ack-flick (visual debug
+    feedback within ~100ms) BEFORE the full spoken greet. Ordering matters —
+    the subconscious-body drains FIFO, so the antenna lifts first, then the
+    full greet (with WAKE_GREETINGS line + larger gesture) follows."""
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    g._on_wake_event("okay_nabu", 0.97)
+    drained = queue.drain()
+    assert len(drained) == 2
+    ack, greet = drained
+    # Ack: tiny gesture-only, antenna-leading primitive, interruptible
+    assert ack.source == "reaction"
+    assert ack.intent == "alert"
+    assert ack.primitives == ["attentive1"]
+    assert ack.intensity == pytest.approx(0.4)
+    assert ack.interruptible is True
+    # Ack is gesture-only — no announce_text (greet handles the voice line)
+    assert not ack.announce_text
+    # Greet: standard wake utterance from WAKE_GREETINGS
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        WAKE_GREETINGS,
+    )
+    assert greet.intent == "greet"
+    assert greet.announce_text in WAKE_GREETINGS
+
+
+def test_wake_from_idle_enqueues_ack_then_re_greet(queue, tmp_path, monkeypatch):
+    """M55.1: wake-event from IDLE also gets the ack-flick before the re-greet.
+    State stays IDLE (no transition); activity file is touched."""
+    activity_file = tmp_path / "activity.ts"
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
+        activity_file,
+    )
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._on_wake_event("okay_nabu", 0.93)
+    drained = queue.drain()
+    assert len(drained) == 2
+    ack, greet = drained
+    assert ack.intent == "alert"
+    assert ack.primitives == ["attentive1"]
+    assert ack.intensity == pytest.approx(0.4)
+    assert ack.interruptible is True
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        WAKE_GREETINGS,
+    )
+    assert greet.intent == "greet"
+    assert greet.announce_text in WAKE_GREETINGS
+    # State unchanged (IDLE -> IDLE), activity bumped
+    assert g.state.current == State.IDLE
+    assert activity_file.exists()
+
+
+@pytest.mark.parametrize("state", [
+    State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED,
+])
+def test_wake_during_listening_no_ack(queue, state):
+    """M55.1: ack-flick must NOT fire during mid-interaction states. User
+    is already engaged; an unsolicited antenna lift would be visual noise
+    and could mask whatever motion the active intent is doing."""
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=state),
+                 queue=queue, conscious=hook)
+    g._on_wake_event("okay_nabu", 0.95)
+    # Queue stays empty — no ack, no greet
+    assert queue.drain() == []
+    assert "start" not in hook.events
+    assert g.state.current == state
 
 
 @pytest.mark.parametrize("state", [
