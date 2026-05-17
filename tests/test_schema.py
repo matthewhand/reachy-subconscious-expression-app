@@ -117,7 +117,7 @@ def test_plan_duration_positive_and_bounded():
     with pytest.raises(ValidationError):
         MotionPlan(primitive_name="simple_nod", intensity=0.5, duration_s=0)
     with pytest.raises(ValidationError):
-        MotionPlan(primitive_name="simple_nod", intensity=0.5, duration_s=11)
+        MotionPlan(primitive_name="simple_nod", intensity=0.5, duration_s=31)
 
 
 def test_plan_primitive_name_non_empty():

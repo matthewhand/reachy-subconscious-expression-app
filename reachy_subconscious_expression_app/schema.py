@@ -112,7 +112,7 @@ class MotionPlan(BaseModel):
 
     primitive_name: str
     intensity: float = Field(ge=0.0, le=1.0)
-    duration_s: float = Field(gt=0.0, le=10.0)
+    duration_s: float = Field(gt=0.0, le=30.0)
     interruptible: bool = True
 
     @field_validator("primitive_name")
