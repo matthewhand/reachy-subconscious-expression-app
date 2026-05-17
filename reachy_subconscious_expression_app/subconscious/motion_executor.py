@@ -53,7 +53,12 @@ def _resolve_primitive(
     desire: MotionDesire,
     registry: PrimitiveRegistry,
 ) -> tuple[str, PrimitiveKind] | None:
-    """Pick a concrete primitive for this desire. Returns (name, kind) or None."""
+    """Pick a concrete primitive for this desire. Returns (name, kind) or None.
+
+    Used by the single-stage path AND as the fallback when M20.13 sequence
+    resolution returns empty (e.g. desire.primitives is empty and the
+    intent-table picker has to fire).
+    """
     # Tier 2: explicit name in desire.primitives takes priority.
     for cand in desire.primitives:
         if registry.validate_name("dance", cand):
@@ -73,6 +78,38 @@ def _resolve_primitive(
         return (name, "emotion")
     log.warning("pick_for_intent returned %r which doesn't validate; dropping", name)
     return None
+
+
+def _resolve_primitive_sequence(
+    desire: MotionDesire,
+    registry: PrimitiveRegistry,
+) -> list[tuple[str, PrimitiveKind]]:
+    """M20.13 — resolve the FULL primitive list on `desire` in order.
+
+    Returns a list of (name, kind) pairs preserving the desire's order, with
+    any unknown names skipped (and warn-logged). When the desire's list is
+    empty, falls back to `_resolve_primitive` so the single-stage rule-table
+    path still works for non-notification desires.
+
+    Note: this does NOT enforce adjacent-dedupe — the builder side
+    (`_build_content_primitive_sequence` in notifications.py) is responsible
+    for the diversity guard. Doing it here too would risk silently dropping
+    a deliberately repeated stage some future caller might want.
+    """
+    out: list[tuple[str, PrimitiveKind]] = []
+    for cand in desire.primitives:
+        if registry.validate_name("dance", cand):
+            out.append((cand, "dance"))
+        elif registry.validate_name("emotion", cand):
+            out.append((cand, "emotion"))
+        else:
+            log.warning("desire primitive %r not in registry; skipping", cand)
+    if out:
+        return out
+    # No explicit names resolved → fall back to the single-stage picker so
+    # legacy desires that left `primitives=[]` still play something.
+    single = _resolve_primitive(desire, registry)
+    return [single] if single else []
 
 
 def build_move(name: str, kind: PrimitiveKind):
@@ -118,14 +155,26 @@ def execute_desire(
         log.info("calm/0.0 sentinel — no motion executed for desire %s", desire.id)
         return None
 
-    resolution = _resolve_primitive(desire, registry)
-    if resolution is None:
+    # M20.13 — resolve the FULL primitive list. When >1, we play each stage
+    # sequentially with TTS aplay running in parallel from stage 1 onward
+    # so the body looks alive for the duration of the announcement. When
+    # ==1 (the legacy path, also used for non-notification desires), the
+    # behaviour is identical to pre-M20.13: motion → aplay sequential.
+    sequence = _resolve_primitive_sequence(desire, registry)
+    if not sequence:
         log.warning("desire %s (intent=%s) had no resolvable primitive", desire.id, desire.intent)
         return None
-    primitive_name, kind = resolution
+    primitive_name, kind = sequence[0]
 
     prim = registry.get(primitive_name)
     duration = prim.duration_s if prim else 2.0
+    # Total motion budget across all stages — drives the TTS-headstart calc
+    # so the FIRST stage starts close to when synth finishes (rather than
+    # the whole sequence finishing before audio begins).
+    total_motion_s = 0.0
+    for n, _k in sequence:
+        p = registry.get(n)
+        total_motion_s += (p.duration_s if p else 2.0)
     plan = desire_to_plan(desire, chosen_primitive=primitive_name, duration_s=duration)
 
     # ---- 1. Kick off TTS synth in background, BEFORE motion. ----
@@ -157,17 +206,21 @@ def execute_desire(
             synth_future = None
 
     # ---- 2. Headstart logic: delay wake if synth >> motion. ----
+    # M20.13 — compare expected synth against TOTAL motion (sum across all
+    # stages), not just stage 1. With a 3-stage sequence the body is busy
+    # for ~6s; we should only delay wake if synth would still outrun the
+    # whole sequence by a clear margin.
     headstart_s = 0.0
     if (
         motors_at_rest and wake_motors_fn is not None
         and synth_future is not None
-        and expected_synth_s > duration + HEADSTART_MIN_MARGIN_S
+        and expected_synth_s > total_motion_s + HEADSTART_MIN_MARGIN_S
     ):
-        headstart_s = min(expected_synth_s - duration, HEADSTART_MAX_DELAY_S)
+        headstart_s = min(expected_synth_s - total_motion_s, HEADSTART_MAX_DELAY_S)
         log.info(
-            "TTS headstart: expected synth %.2fs > motion %.2fs; "
+            "TTS headstart: expected synth %.2fs > motion %.2fs (total across %d stages); "
             "sleeping %.2fs before wake_motors",
-            expected_synth_s, duration, headstart_s,
+            expected_synth_s, total_motion_s, len(sequence), headstart_s,
         )
         time.sleep(headstart_s)
 
@@ -185,70 +238,207 @@ def execute_desire(
         )
 
     log.info(
-        "executing desire %s -> %s/%s intensity=%.2f duration~%.1fs%s",
+        "executing desire %s -> %s/%s intensity=%.2f duration~%.1fs%s%s",
         desire.id, kind, primitive_name, plan.intensity, plan.duration_s,
         " (+TTS)" if desire.announce_text else "",
+        f" (+{len(sequence) - 1} more stage{'s' if len(sequence) > 2 else ''})"
+            if len(sequence) > 1 else "",
     )
 
-    # ---- 4. Play motion. Synth keeps running in parallel. ----
+    # ---- 4. Play motion. ----
+    # Single-stage path: keep the historical behaviour byte-for-byte (motion
+    # blocks, THEN aplay blocks). The multi-stage path below restarts aplay
+    # in parallel so the body looks alive while audio plays.
+    single_stage = (len(sequence) == 1)
+
+    aplay_proc: subprocess.Popen | None = None
+    wav: Path | str | None = None
+    aplay_started = False  # set once we've spawned aplay (multi-stage path)
+
+    def _start_aplay_if_ready() -> None:
+        """Spawn aplay if we have a wav, haven't already started it, and the
+        wav is still on disk. Idempotent — safe to call after every stage."""
+        nonlocal aplay_proc, aplay_started
+        if aplay_started or wav is None:
+            return
+        if not Path(wav).exists():
+            return
+        try:
+            from ..tts.engines import AUDIO_DEVICE
+            aplay_proc = subprocess.Popen(
+                ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            aplay_started = True
+        except Exception:
+            log.exception("aplay Popen failed; falling back to inline _speak")
+            aplay_proc = None
+            aplay_started = True  # don't retry on later stages
+
+    def _aplay_finished() -> bool:
+        """True iff aplay has been started AND has terminated (or never
+        started in the first place because TTS was absent / wav missing)."""
+        if not aplay_started:
+            return False
+        if aplay_proc is None:
+            return True
+        return aplay_proc.poll() is not None
+
     motion_failed = False
-    # Write 2/3: primitive is about to start.
-    _safe_write(
-        motor_state.write_primitive_start,
-        name=primitive_name,
-        kind=kind,
-        duration_s=plan.duration_s,
-        queue_depth=queue_depth,
-        path=motor_state_path,
-    )
-    try:
-        move = build_move(primitive_name, kind)
-        _notify_watchdog_if_attached(reachy)
-        reachy.play_move(move)
-    except Exception as e:
-        motion_failed = True
-        log.exception("play_move failed for %s/%s: %s", kind, primitive_name, e)
-        # Cancel any pending synth — no point speaking after a motion failure;
-        # presenting audio without the gesture would be confusing.
-        if synth_future is not None and not synth_future.done():
-            synth_future.cancel()
-        # Write 3/3 (failure variant): clear current primitive so UI doesn't
-        # show a stuck name. Still bump completed_count; the desire is done.
+    stages_played = 0
+    for stage_idx, (stage_name, stage_kind) in enumerate(sequence):
+        stage_prim = registry.get(stage_name)
+        stage_duration = stage_prim.duration_s if stage_prim else 2.0
+
+        # Write 2/3 (per stage in multi-stage): primitive is about to start.
         _safe_write(
-            motor_state.write_primitive_done,
+            motor_state.write_primitive_start,
+            name=stage_name,
+            kind=stage_kind,
+            duration_s=stage_duration,
             queue_depth=queue_depth,
             path=motor_state_path,
         )
-        return None
-
-    # ---- 5. Finalize TTS: wait for wav (usually already done) + aplay. ----
-    if synth_future is not None:
         try:
-            wav = synth_future.result(timeout=12)
-        except concurrent.futures.TimeoutError:
-            log.warning("synth wav not ready after 12s; skipping TTS")
-            wav = None
-        except Exception:
-            log.exception("synth future raised")
-            wav = None
-        synth_elapsed = time.monotonic() - synth_started_at
-        if voice_key:
-            _latency_tracker().record(voice_key, synth_elapsed)
-        log.info(
-            "synth done voice=%s actual=%.2fs (estimate was %.2fs, headstart=%.2fs)",
-            voice_key, synth_elapsed, expected_synth_s, headstart_s,
-        )
-        if wav is not None and Path(wav).exists():
-            try:
-                from ..tts.engines import AUDIO_DEVICE
-                subprocess.run(
-                    ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
-                    capture_output=True, text=True, timeout=60,
+            move = build_move(stage_name, stage_kind)
+            _notify_watchdog_if_attached(reachy)
+            reachy.play_move(move)
+        except Exception as e:
+            motion_failed = True
+            log.exception(
+                "play_move failed for %s/%s (stage %d/%d): %s",
+                stage_kind, stage_name, stage_idx + 1, len(sequence), e,
+            )
+            # Cancel any pending synth — no point speaking after a motion
+            # failure on the first stage. If aplay already started in a
+            # later stage, let it finish so the user still hears the
+            # message (the body just stops moving early).
+            if synth_future is not None and not synth_future.done():
+                synth_future.cancel()
+            # Write 3/3 (failure variant): clear current primitive so the
+            # UI doesn't show a stuck name. Still bump completed_count;
+            # the desire is done.
+            _safe_write(
+                motor_state.write_primitive_done,
+                queue_depth=queue_depth,
+                path=motor_state_path,
+            )
+            return None
+        stages_played += 1
+
+        # Multi-stage path: after stage 1, kick off aplay in parallel with
+        # the remaining stages. We DO want stage 1 to finish first so the
+        # opener primitive has rendered before the user hears the start of
+        # the sentence (otherwise the body looks "behind" the voice).
+        if not single_stage:
+            if synth_future is not None and wav is None:
+                # Stage 1 just finished — collect the synth wav now that
+                # motion has masked the synth latency.
+                if synth_future.done():
+                    try:
+                        wav = synth_future.result(timeout=0)
+                    except Exception:
+                        log.exception("synth future raised")
+                        wav = None
+                elif stage_idx == 0:
+                    # Stage 1 done but synth still cooking — wait a bounded
+                    # amount so we don't start the body sequence without
+                    # ever speaking. 12s matches the single-stage timeout.
+                    try:
+                        wav = synth_future.result(timeout=12)
+                    except concurrent.futures.TimeoutError:
+                        log.warning("synth wav not ready after 12s; skipping TTS")
+                        wav = None
+                    except Exception:
+                        log.exception("synth future raised")
+                        wav = None
+                if wav is not None:
+                    synth_elapsed = time.monotonic() - synth_started_at
+                    if voice_key:
+                        _latency_tracker().record(voice_key, synth_elapsed)
+                    log.info(
+                        "synth done voice=%s actual=%.2fs "
+                        "(estimate was %.2fs, headstart=%.2fs)",
+                        voice_key, synth_elapsed, expected_synth_s, headstart_s,
+                    )
+                _start_aplay_if_ready()
+
+            # M20.13 sequencing rule: if aplay has already finished and we
+            # still have more stages queued, STOP — don't truncate the
+            # current stage (already finished), but don't start the next
+            # one either. Closer "holding" past TTS is handled by the
+            # final wait-for-aplay block below; this branch handles the
+            # opposite case (TTS ends early).
+            if aplay_started and _aplay_finished() and stage_idx + 1 < len(sequence):
+                log.info(
+                    "M20.13 stop: aplay finished after stage %d/%d; "
+                    "skipping remaining stages",
+                    stage_idx + 1, len(sequence),
                 )
+                break
+
+    # ---- 5. Finalize TTS: aplay (single-stage) OR wait for parallel aplay. ----
+    if single_stage:
+        # Pre-M20.13 path — preserves historical semantics for non-notification
+        # desires and for content desires when REACHY_NOTIFY_ANIM_OFF=1.
+        if synth_future is not None:
+            try:
+                wav = synth_future.result(timeout=12)
+            except concurrent.futures.TimeoutError:
+                log.warning("synth wav not ready after 12s; skipping TTS")
+                wav = None
             except Exception:
-                log.exception("aplay failed")
-        elif desire.announce_text:
-            log.warning("no wav produced for desire %s; falling back to inline speak", desire.id)
+                log.exception("synth future raised")
+                wav = None
+            synth_elapsed = time.monotonic() - synth_started_at
+            if voice_key:
+                _latency_tracker().record(voice_key, synth_elapsed)
+            log.info(
+                "synth done voice=%s actual=%.2fs (estimate was %.2fs, headstart=%.2fs)",
+                voice_key, synth_elapsed, expected_synth_s, headstart_s,
+            )
+            if wav is not None and Path(wav).exists():
+                try:
+                    from ..tts.engines import AUDIO_DEVICE
+                    subprocess.run(
+                        ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
+                        capture_output=True, text=True, timeout=60,
+                    )
+                except Exception:
+                    log.exception("aplay failed")
+            elif desire.announce_text:
+                log.warning(
+                    "no wav produced for desire %s; falling back to inline speak",
+                    desire.id,
+                )
+                _speak(desire.announce_text,
+                       engine=desire.announce_engine,
+                       voice=desire.announce_voice)
+    else:
+        # Multi-stage path — the closer (last played stage) "holds" by
+        # waiting for the parallel aplay to drain. Bounded so a stuck
+        # aplay process can't pin the executor indefinitely.
+        if aplay_proc is not None:
+            try:
+                aplay_proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                log.warning("aplay still running after 60s; killing")
+                try:
+                    aplay_proc.kill()
+                    aplay_proc.wait(timeout=2)
+                except Exception:
+                    log.debug("aplay kill cleanup failed (non-fatal)", exc_info=True)
+            except Exception:
+                log.exception("aplay wait raised")
+        elif synth_future is not None and not aplay_started and desire.announce_text:
+            # Multi-stage but we never managed to spawn aplay (wav missing
+            # or Popen failed). Fall back to inline _speak so the user
+            # still hears the message — degraded but not silent.
+            log.warning(
+                "no wav produced for desire %s (multi-stage); falling back to inline speak",
+                desire.id,
+            )
             _speak(desire.announce_text,
                    engine=desire.announce_engine,
                    voice=desire.announce_voice)
@@ -259,7 +449,9 @@ def execute_desire(
         queue_depth=queue_depth,
         path=motor_state_path,
     )
-    log.info("desire %s done", desire.id)
+    log.info("desire %s done (played %d/%d stage%s)",
+             desire.id, stages_played, len(sequence),
+             "s" if len(sequence) != 1 else "")
     return plan
 
 

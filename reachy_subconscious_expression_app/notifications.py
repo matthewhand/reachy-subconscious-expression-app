@@ -1240,6 +1240,196 @@ def _pick_intro_primitive(req: NotificationRequest, registry) -> str | None:
     return _alive(INTRO_FALLBACK_PRIMITIVE)
 
 
+# ---- M20.13 — animated body during notification delivery -----------------
+#
+# Today the content desire picks ONE primitive and the body freezes for the
+# 5-30s of TTS playback. M20.13 replaces that with a 3-stage primitive
+# sequence cued to the TTS clip:
+#
+#   opener (~2s)  — attention-pool pick (same per-source pool M20.10 uses
+#                   for the intro desire). Re-uses the existing toggle so
+#                   user preferences flow through.
+#   body   (~2-3s)— mood-matched emotion from `pool_for_mood(category)`
+#                   (same picker M20.11 uses today).
+#   closer (~2s)  — resolution gesture from a small "settle" pool. Critical
+#                   urgency picks from a stricter pool instead of the gentle
+#                   settle so an emergency announcement doesn't end with a
+#                   reassuring nod.
+#
+# Sequencing semantics (enforced in motion_executor when len(primitives)>1):
+#   * TTS finishes BEFORE sequence completes → current stage finishes then
+#     stops (no mid-primitive truncation — looks jerky).
+#   * TTS finishes AFTER sequence → closer HOLDS (we wait for aplay on the
+#     final stage; no re-loop because re-looping feels neurotic).
+#   * No two adjacent same primitive: diversity guard re-rolls once with a
+#     same-name exclusion; accepts after one re-roll to bound work.
+#
+# Env opt-outs:
+#   * REACHY_NOTIFY_ANIM_OFF=1   → legacy single-primitive behaviour.
+#   * REACHY_NOTIFY_ANIM_MAX_STAGES=N (default 3) → caps stages. N=1 is
+#     effectively the same as ANIM_OFF.
+
+# Gentle resolution-gesture pool (used for non-critical content). Ordered:
+# preferred first, fall-throughs after. All names validated against the
+# live registry at pick-time; absent names are skipped silently.
+NOTIFY_CLOSER_POOL: list[str] = ["nod1", "settle1", "welcoming1", "thoughtful1"]
+
+# Stricter closer for `critical` urgency notifications. We don't want a
+# smoke-alarm announcement to end with a gentle "settle1" — picks something
+# that keeps the body on-watch through the end of the utterance.
+NOTIFY_CLOSER_POOL_CRITICAL: list[str] = ["attentive1", "irritated1", "surprised1"]
+
+# Defence-in-depth fallback if neither pool has a live primitive: use the
+# same ultimate fallback the intro picker uses, so the body still moves.
+NOTIFY_CLOSER_FALLBACK: str = "thoughtful1"
+
+
+def _notify_anim_off() -> bool:
+    """REACHY_NOTIFY_ANIM_OFF=1 (or true/yes/on) → revert to single-primitive
+    legacy behaviour. Anything else (including unset) → animated."""
+    import os
+    raw = (os.environ.get("REACHY_NOTIFY_ANIM_OFF") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def _notify_anim_max_stages() -> int:
+    """REACHY_NOTIFY_ANIM_MAX_STAGES caps the sequence length. Default 3.
+    Values <1 are clamped to 1; non-integer values fall back to the default."""
+    import os
+    raw = (os.environ.get("REACHY_NOTIFY_ANIM_MAX_STAGES") or "").strip()
+    if not raw:
+        return 3
+    try:
+        n = int(raw)
+    except ValueError:
+        return 3
+    return max(1, n)
+
+
+def _pick_closer_primitive(urgency: str | None, registry,
+                            avoid: str | None = None) -> str | None:
+    """Pick the resolution-gesture primitive for the content desire.
+
+    Critical urgency picks from NOTIFY_CLOSER_POOL_CRITICAL; everything else
+    uses NOTIFY_CLOSER_POOL. `avoid` is the name picked for the previous
+    (body) stage — we skip it on the first pass so adjacent stages don't
+    duplicate. If the entire pool collapses to the avoided name, we accept
+    it (per spec: re-roll ONCE, then accept).
+
+    Returns None only when BOTH the chosen pool and the fallback are absent
+    from the live registry — caller then drops the closer stage.
+    """
+    all_p = registry.all()
+    pool = (
+        NOTIFY_CLOSER_POOL_CRITICAL
+        if urgency == "critical"
+        else NOTIFY_CLOSER_POOL
+    )
+    # First pass: prefer pool entries that exist AND differ from `avoid`.
+    for name in pool:
+        if name in all_p and name != avoid:
+            return name
+    # Re-roll: every live pool entry equals `avoid` — accept it (still better
+    # than dropping the closer stage entirely).
+    for name in pool:
+        if name in all_p:
+            return name
+    # Fallback (also subject to the same accept-if-equal rule).
+    if NOTIFY_CLOSER_FALLBACK in all_p:
+        return NOTIFY_CLOSER_FALLBACK
+    return None
+
+
+def _build_content_primitive_sequence(
+    req: NotificationRequest,
+    classified: NotificationClassification,
+    *,
+    body_prim: str | None,
+) -> list[str]:
+    """M20.13 — assemble the [opener, body, closer] primitive list for the
+    content desire.
+
+    `body_prim` is the mood-matched primitive the caller has already chosen
+    (per M20.11). We tuck the opener BEFORE it and a closer AFTER, dropping
+    any stage whose primitive collapses to None.
+
+    Honours REACHY_NOTIFY_ANIM_OFF and REACHY_NOTIFY_ANIM_MAX_STAGES so
+    legacy users can pin the old single-primitive behaviour. Returns
+    `[body_prim]` (or `[]`) when animation is disabled, matching pre-M20.13.
+    """
+    from .primitives import default_registry
+
+    # Legacy mode: just return the body primitive (or empty), no opener/closer.
+    if _notify_anim_off():
+        return [body_prim] if body_prim else []
+
+    max_stages = _notify_anim_max_stages()
+    if max_stages <= 1:
+        return [body_prim] if body_prim else []
+
+    reg = default_registry()
+
+    # Opener — re-use the M20.10 intro picker so user toggles (fixed /
+    # by_source / random_pool) flow through to the content sequence too.
+    opener = _pick_intro_primitive(req, reg)
+    # Diversity guard: if opener == body, re-roll the opener against the
+    # source pool excluding the body. Falls back to attentive1 if every
+    # candidate collides; per spec we then accept the dupe rather than
+    # dropping the stage.
+    if opener and body_prim and opener == body_prim:
+        opener = _reroll_opener_excluding(req, reg, exclude=body_prim) or opener
+
+    seq: list[str] = []
+    if opener:
+        seq.append(opener)
+    if body_prim:
+        seq.append(body_prim)
+
+    if max_stages >= 3:
+        urgency = (classified.urgency if classified else None) or req.urgency
+        closer = _pick_closer_primitive(urgency, reg, avoid=body_prim)
+        if closer:
+            seq.append(closer)
+
+    # Final adjacent-dedupe sweep: in the (rare) case the body stage was
+    # absent and opener/closer ended up identical (or pool reorder produced
+    # adjacents), collapse adjacent dupes by dropping the later occurrence.
+    deduped: list[str] = []
+    for name in seq:
+        if deduped and deduped[-1] == name:
+            continue
+        deduped.append(name)
+    return deduped
+
+
+def _reroll_opener_excluding(
+    req: NotificationRequest, registry, *, exclude: str,
+) -> str | None:
+    """Pick an opener that is NOT `exclude`. Walks the same per-source pool
+    the intro picker uses, then falls back to the union of all pools, then
+    to INTRO_FALLBACK_PRIMITIVE. Returns None if every candidate matches
+    `exclude` (caller will then accept the dupe per the diversity-guard
+    spec)."""
+    all_p = registry.all()
+    prefix = _source_prefix(req.source)
+    if prefix is not None:
+        for name in INTRO_ATTENTION_POOL.get(prefix, []):
+            if name != exclude and name in all_p:
+                return name
+    # Union pass — any pool entry that differs from `exclude`.
+    seen: set[str] = set()
+    for names in INTRO_ATTENTION_POOL.values():
+        for n in names:
+            if n in seen:
+                continue
+            seen.add(n)
+            if n != exclude and n in all_p:
+                return n
+    if INTRO_FALLBACK_PRIMITIVE != exclude and INTRO_FALLBACK_PRIMITIVE in all_p:
+        return INTRO_FALLBACK_PRIMITIVE
+    return None
+
+
 # ---- M20.6 — last-mile drainer: notifications → desires queue ------------
 #
 # The notification queue (JSONL or MQTT) accumulates. The desires queue is
@@ -2207,6 +2397,9 @@ def _build_desire_from_notification(req: NotificationRequest,
     # Primitive selection for the content desire.
     if silent:
         prim = primitive_for_silent_signal(req, classified)
+        # Silent signals are short, single-gesture acknowledgements — they
+        # don't carry a long TTS clip, so the M20.13 multi-stage sequence
+        # would be both pointless and visually busy. Keep them single-prim.
         primitives = [prim] if prim else []
         announce_text = None
         intensity = 0.4
@@ -2220,10 +2413,17 @@ def _build_desire_from_notification(req: NotificationRequest,
         category = classified.mood_category or _mood_for_intent(classified.intent)
         pool = [p for p in primitives_for(category) if p in reg.all()]
         if pool:
-            prim = pool[0]
+            body_prim = pool[0]
         else:
-            prim = "thoughtful1" if "thoughtful1" in reg.all() else None
-        primitives = [prim] if prim else []
+            body_prim = "thoughtful1" if "thoughtful1" in reg.all() else None
+        # M20.13 — wrap the body-mood primitive in an [opener, body, closer]
+        # sequence cued to the TTS clip. Honours REACHY_NOTIFY_ANIM_OFF and
+        # REACHY_NOTIFY_ANIM_MAX_STAGES so legacy users can revert to the
+        # pre-M20.13 single-primitive behaviour. The motion executor walks
+        # the list sequentially while TTS plays in parallel.
+        primitives = _build_content_primitive_sequence(
+            req, classified, body_prim=body_prim,
+        )
         # M20.12 — when the per-notification LLM brief-mode toggle is ON
         # (default), ask the expression LLM to rephrase the notification as
         # a ≤140-char one-sentence spoken update. The interpreted text

@@ -1548,7 +1548,13 @@ def test_content_desire_uses_pool_for_mood_celebrate(
     assert content.announce_engine == "piper"
     joy_pool = set(primitives_for("joy"))
     assert content.primitives, "content desire must have a primitive"
-    assert content.primitives[0] in joy_pool
+    # M20.13 — content desire now plays a 3-stage [opener, body, closer]
+    # sequence. The mood-matched body is in the MIDDLE, not at index 0.
+    # Assert that *some* stage came from the joy pool (the body) — this
+    # preserves the M20.11.2 contract while accommodating M20.13's wrapping.
+    assert any(p in joy_pool for p in content.primitives), (
+        f"expected a primitive from joy pool {joy_pool} in {content.primitives}"
+    )
 
 
 def test_content_desire_uses_pool_for_mood_alert_fearful(
@@ -1572,7 +1578,11 @@ def test_content_desire_uses_pool_for_mood_alert_fearful(
     content = desires[-1]
     fearful_pool = set(primitives_for("fearful"))
     assert content.primitives
-    assert content.primitives[0] in fearful_pool
+    # M20.13 — body slot may be wrapped by an opener (index 0) and a closer
+    # (last). Assert *some* stage came from the fearful pool.
+    assert any(p in fearful_pool for p in content.primitives), (
+        f"expected a primitive from fearful pool in {content.primitives}"
+    )
     # Critical → not interruptible (preserved from M20.7)
     assert content.interruptible is False
 
@@ -1604,7 +1614,11 @@ def test_content_desire_falls_back_when_mood_missing(
     # inform → curious pool
     curious_pool = set(primitives_for("curious"))
     assert content.primitives
-    assert content.primitives[0] in curious_pool
+    # M20.13 — body slot may be wrapped by an opener + closer; assert *some*
+    # stage came from the curious pool.
+    assert any(p in curious_pool for p in content.primitives), (
+        f"expected a primitive from curious pool in {content.primitives}"
+    )
 
 
 # ---- M20.11.3 — batch summary picks gesture by dominant urgency ----------
@@ -2275,3 +2289,613 @@ def test_snooze_all_route_silences_all_pending(tmp_path, monkeypatch):
     # All hidden
     assert fresh_queue.peek_due_for_announce() == []
 
+
+# ---- M20.13 — animated body during notification delivery ----------------
+#
+# Today the content desire picks ONE primitive and the body freezes for the
+# 5-30s of TTS playback. M20.13 picks an opener (attention pool, sender-
+# keyed) -> body (mood-matched emotion) -> closer (settle pool). The
+# motion executor walks the list sequentially while TTS plays in parallel.
+#
+# Ten contract tests pin the behaviour:
+#   1. 3-stage sequence picked for celebrate intent — opener/body/closer
+#      all present + ordered.
+#   2. 3-stage sequence picked for alert (fearful body).
+#   3. 3-stage sequence picked for inform (curious body).
+#   4. Opener picked from INTRO_ATTENTION_POOL for the source prefix.
+#   5. Body picked from pool_for_mood(category).
+#   6. Closer picked from NOTIFY_CLOSER_POOL (non-critical) — gentle.
+#   7. Critical urgency picks closer from NOTIFY_CLOSER_POOL_CRITICAL —
+#      stricter (no settle1).
+#   8. Diversity guard: no two adjacent stages share a primitive (re-roll).
+#   9. REACHY_NOTIFY_ANIM_OFF=1 → only 1 primitive (legacy preserved).
+#  10. REACHY_NOTIFY_ANIM_MAX_STAGES=1 → only 1 primitive.
+#  11. REACHY_NOTIFY_ANIM_MAX_STAGES=2 → opener + body only (no closer).
+#  12. Silent (low-urgency) signals stay single-prim — sequence doesn't
+#      apply when there's no TTS to fill.
+
+
+def _force_content_loud(monkeypatch, *, mood: str | None = "joy",
+                         urgency: str = "high", intent: str = "celebrate",
+                         prosody: str = "warm"):
+    """Helper: build a high-urgency classified payload so the content
+    desire goes down the loud (sequenced) path with a known mood category."""
+    classified = NotificationClassification(
+        urgency=urgency, intent=intent,  # type: ignore[arg-type]
+        spoken_announcement="Test announcement.",
+        prosody=prosody,  # type: ignore[arg-type]
+        mood_category=mood,  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    return classified
+
+
+def test_m2013_celebrate_yields_three_stage_sequence(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """celebrate/joy → content desire has 3 stages: opener, body, closer.
+    Stage 1 (opener) is from the attention pool, stage 2 (body) is from the
+    joy pool, stage 3 (closer) is from the settle pool."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.notifications import (
+        INTRO_ATTENTION_POOL, NOTIFY_CLOSER_POOL,
+    )
+    _force_content_loud(monkeypatch, mood="joy",
+                        urgency="high", intent="celebrate", prosody="warm")
+    notif_q.enqueue(NotificationRequest(
+        message="Dishes done", urgency="high",
+        source="ha:appliance.dishwasher"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    content = desires[-1]
+    assert len(content.primitives) == 3, (
+        f"expected 3-stage sequence, got {content.primitives}"
+    )
+    opener, body, closer = content.primitives
+
+    # Opener — from the by_source pool for 'ha' (which is ['curious1'])
+    assert opener in INTRO_ATTENTION_POOL["ha"], opener
+    # Body — from the joy pool
+    assert body in set(primitives_for("joy")), body
+    # Closer — from the gentle (non-critical) settle pool
+    assert closer in NOTIFY_CLOSER_POOL, closer
+
+
+def test_m2013_alert_fearful_yields_three_stage_sequence(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """alert/fearful (non-critical) → 3-stage [opener, body, closer] with
+    body from the fearful pool and closer from the gentle settle pool."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.notifications import NOTIFY_CLOSER_POOL
+    _force_content_loud(monkeypatch, mood="fearful",
+                        urgency="high", intent="alert", prosody="serious")
+    notif_q.enqueue(NotificationRequest(
+        message="Front door opened.", urgency="high",
+        source="ha:binary_sensor.front_door"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    content = desires_q.drain()[-1]
+    assert len(content.primitives) == 3
+    _opener, body, closer = content.primitives
+    assert body in set(primitives_for("fearful"))
+    assert closer in NOTIFY_CLOSER_POOL  # non-critical → gentle
+
+
+def test_m2013_inform_curious_yields_three_stage_sequence(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """inform/curious → 3-stage with body from the curious pool."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    _force_content_loud(monkeypatch, mood="curious",
+                        urgency="high", intent="inform", prosody="calm")
+    notif_q.enqueue(NotificationRequest(
+        message="It's Tuesday.", urgency="high",
+        source="ha:calendar.daily"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    content = desires_q.drain()[-1]
+    assert len(content.primitives) == 3
+    _opener, body, _closer = content.primitives
+    assert body in set(primitives_for("curious"))
+
+
+def test_m2013_opener_matches_intro_attention_pool_for_source(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """The opener stage is picked the same way M20.10's intro picks: per
+    INTRO_ATTENTION_POOL[source_prefix]. For source 'ha:*' that's 'curious1'."""
+    from reachy_subconscious_expression_app.notifications import INTRO_ATTENTION_POOL
+    _force_content_loud(monkeypatch, mood="joy")
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source="ha:appliance.dishwasher"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    content = desires_q.drain()[-1]
+    assert content.primitives, "content desire must have a primitive sequence"
+    opener = content.primitives[0]
+    # INTRO_ATTENTION_POOL['ha'] = ['curious1'] — pinned to verify the
+    # opener uses the same picker as the intro desire (M20.10 contract).
+    assert opener in INTRO_ATTENTION_POOL["ha"]
+
+
+def test_m2013_critical_urgency_uses_strict_closer(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """Critical urgency must NOT end with a gentle settle1 — picks from
+    NOTIFY_CLOSER_POOL_CRITICAL instead, and never from the gentle pool."""
+    from reachy_subconscious_expression_app.notifications import (
+        NOTIFY_CLOSER_POOL, NOTIFY_CLOSER_POOL_CRITICAL,
+    )
+    _force_content_loud(monkeypatch, mood="fearful",
+                        urgency="critical", intent="alert", prosody="serious")
+    notif_q.enqueue(NotificationRequest(
+        message="Smoke alarm!", urgency="critical",
+        source="ha:smoke_detector.kitchen"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    content = desires_q.drain()[-1]
+    assert len(content.primitives) == 3
+    closer = content.primitives[-1]
+    # Must come from the stricter pool, NOT the gentle one. (If the
+    # registry happens to have both, the strict pool is preferred.)
+    assert closer in NOTIFY_CLOSER_POOL_CRITICAL, (
+        f"critical closer should come from {NOTIFY_CLOSER_POOL_CRITICAL}, got {closer}"
+    )
+    # Specifically: settle1 (the gentle reassuring nod) must NEVER be the
+    # last gesture of a critical announcement.
+    assert closer != "settle1"
+
+
+def test_m2013_no_two_adjacent_same_primitive(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """Diversity guard: opener and body must differ; body and closer must
+    differ. Exercised by an ha:* source whose default opener (curious1)
+    happens to also be in the curious pool — the re-roll must kick in."""
+    _force_content_loud(monkeypatch, mood="curious",
+                        urgency="high", intent="inform", prosody="calm")
+    # 'ha:*' source → opener pool = ['curious1']. Body mood is curious,
+    # which ALSO includes curious1 → without the re-roll the opener and
+    # body would collide. Verify they don't.
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source="ha:thermostat.temp"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    content = desires_q.drain()[-1]
+    # No adjacent dupes anywhere in the resolved sequence.
+    for i in range(len(content.primitives) - 1):
+        assert content.primitives[i] != content.primitives[i + 1], (
+            f"adjacent duplicate at index {i}: {content.primitives}"
+        )
+
+
+def test_m2013_anim_off_env_falls_back_to_single_primitive(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """REACHY_NOTIFY_ANIM_OFF=1 → legacy single-primitive content desire."""
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_OFF", "1")
+    _force_content_loud(monkeypatch, mood="joy")
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source="ha:appliance.dishwasher"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    content = desires_q.drain()[-1]
+    # Legacy: one primitive only (the body), no opener, no closer.
+    assert len(content.primitives) == 1
+
+
+def test_m2013_max_stages_1_equivalent_to_disabled(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """REACHY_NOTIFY_ANIM_MAX_STAGES=1 caps to body only."""
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "1")
+    _force_content_loud(monkeypatch, mood="joy")
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source="ha:appliance.dishwasher"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    content = desires_q.drain()[-1]
+    assert len(content.primitives) == 1
+
+
+def test_m2013_max_stages_2_drops_closer(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """REACHY_NOTIFY_ANIM_MAX_STAGES=2 → opener + body, no closer."""
+    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.notifications import (
+        INTRO_ATTENTION_POOL, NOTIFY_CLOSER_POOL,
+    )
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "2")
+    _force_content_loud(monkeypatch, mood="joy")
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="high", source="ha:appliance.dishwasher"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    content = desires_q.drain()[-1]
+    assert len(content.primitives) == 2
+    opener, body = content.primitives
+    assert opener in INTRO_ATTENTION_POOL.get("ha", [])
+    assert body in set(primitives_for("joy"))
+    # Specifically: no settle-pool primitive snuck in.
+    assert body not in NOTIFY_CLOSER_POOL or body in set(primitives_for("joy"))
+
+
+def test_m2013_silent_signals_stay_single_prim(
+    notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
+):
+    """Low-urgency notifications go down the silent path (no TTS) — the
+    M20.13 multi-stage sequence does NOT apply since there's no audio to
+    fill. Stays single-prim, matches pre-M20.13."""
+    classified = NotificationClassification(
+        urgency="low", intent="status",
+        spoken_announcement="ignored", prosody="calm",
+        mood_category="calm",
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    notif_q.enqueue(NotificationRequest(
+        message="x", urgency="low", source="ha:sensor.temp"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    content = desires_q.drain()[-1]
+    # Silent path: no announce_text, and primitives is the legacy 1-item list
+    assert content.announce_text is None
+    assert len(content.primitives) <= 1
+
+
+# ---- M20.13 — motion_executor sequencing semantics ----------------------
+#
+# Executor-side tests for the multi-stage path. The notification-side tests
+# above verify the LIST is built correctly; these verify the executor
+# actually walks it sequentially and honours the early-stop rule.
+
+
+def test_m2013_executor_walks_all_stages_when_no_tts(monkeypatch):
+    """Multi-primitive desire with NO announce_text → executor plays every
+    stage in order. No early-stop possible because there's no aplay to
+    finish first."""
+    from unittest.mock import MagicMock
+    from reachy_subconscious_expression_app.primitives import (
+        Primitive, PrimitiveRegistry,
+    )
+    from reachy_subconscious_expression_app.subconscious.motion_executor import (
+        execute_desire,
+    )
+    from reachy_subconscious_expression_app.schema import MotionDesire
+
+    reg = PrimitiveRegistry(
+        dances={},
+        emotions={
+            n: Primitive("emotion", n, "", 0.05)
+            for n in ("curious1", "cheerful1", "settle1", "nod1", "thoughtful1")
+        },
+    )
+    fake_reachy = MagicMock()
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor.build_move",
+        lambda name, kind: ("move", name),
+    )
+    d = MotionDesire(
+        source="reaction", intent="amused",
+        primitives=["curious1", "cheerful1", "settle1"],
+        intensity=0.5,
+        # No announce_text → no TTS, no aplay, no early-stop possible.
+    )
+    plan = execute_desire(d, fake_reachy, reg)
+    assert plan is not None
+    # All three stages played, in order.
+    played = [call.args[0][1] for call in fake_reachy.play_move.call_args_list]
+    assert played == ["curious1", "cheerful1", "settle1"]
+
+
+def test_m2013_executor_early_stops_when_tts_finishes_mid_sequence(
+    monkeypatch, tmp_path,
+):
+    """When TTS aplay finishes after stage 1 but BEFORE stage 3, the
+    executor must NOT start stage 3 (don't truncate mid-primitive). Stage 2
+    completes (it already started); stage 3 is skipped entirely."""
+    from unittest.mock import MagicMock
+    from reachy_subconscious_expression_app.primitives import (
+        Primitive, PrimitiveRegistry,
+    )
+    from reachy_subconscious_expression_app.subconscious.motion_executor import (
+        execute_desire,
+    )
+    from reachy_subconscious_expression_app.schema import MotionDesire
+
+    reg = PrimitiveRegistry(
+        dances={},
+        emotions={
+            n: Primitive("emotion", n, "", 0.05)
+            for n in ("curious1", "cheerful1", "settle1")
+        },
+    )
+    fake_reachy = MagicMock()
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor.build_move",
+        lambda name, kind: ("move", name),
+    )
+
+    # Pretend a wav was synthesised. The executor will then try to Popen
+    # aplay — we stub Popen to return a process that's "already finished"
+    # by the time we check it, so stage 3 must be skipped.
+    fake_wav = tmp_path / "fake.wav"
+    fake_wav.write_bytes(b"RIFF....WAVE")  # exists() check passes
+
+    class _FakeFinishedProc:
+        def __init__(self, *a, **kw):
+            pass
+        def poll(self):
+            return 0  # already exited
+        def wait(self, timeout=None):
+            return 0
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor"
+        ".subprocess.Popen",
+        _FakeFinishedProc,
+    )
+
+    # Stub the TTS pipeline: get_engine returns a fake engine whose
+    # synthesize_to_wav returns the fake wav path immediately.
+    class _FakeEngine:
+        def synthesize_to_wav(self, text, voice=None):
+            return str(fake_wav)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda engine_id=None: ("piper", _FakeEngine()),
+    )
+
+    d = MotionDesire(
+        source="reaction", intent="amused",
+        primitives=["curious1", "cheerful1", "settle1"],
+        intensity=0.5,
+        announce_text="hello world",
+        announce_engine="piper",
+    )
+    plan = execute_desire(d, fake_reachy, reg)
+    assert plan is not None
+    played = [call.args[0][1] for call in fake_reachy.play_move.call_args_list]
+    # Stage 1 plays unconditionally. Aplay is spawned right after stage 1
+    # with our fake-instantly-finished Popen; the executor then sees aplay
+    # finished and BREAKS before starting stage 2 (per the spec: "current
+    # stage finishes then stops"). The current stage here is stage 1; we
+    # don't truncate it (it already completed), but stages 2 and 3 are
+    # both dropped. Net: exactly 1 stage played.
+    assert played == ["curious1"], played
+    # Crucially we did NOT start the body or closer stages — proving the
+    # early-stop rule fires when aplay finishes between stages.
+    assert "cheerful1" not in played
+    assert "settle1" not in played
+
+
+def test_m2013_executor_closer_holds_when_tts_outlasts_sequence(
+    monkeypatch, tmp_path,
+):
+    """When TTS aplay is still running after the closer (final stage)
+    finishes, the executor WAITS for aplay to drain (closer "holds"). We
+    verify by spying on wait() — it must be called exactly once on the
+    Popen object after the last stage."""
+    from unittest.mock import MagicMock
+    from reachy_subconscious_expression_app.primitives import (
+        Primitive, PrimitiveRegistry,
+    )
+    from reachy_subconscious_expression_app.subconscious.motion_executor import (
+        execute_desire,
+    )
+    from reachy_subconscious_expression_app.schema import MotionDesire
+
+    reg = PrimitiveRegistry(
+        dances={},
+        emotions={
+            n: Primitive("emotion", n, "", 0.05)
+            for n in ("curious1", "cheerful1", "settle1")
+        },
+    )
+    fake_reachy = MagicMock()
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor.build_move",
+        lambda name, kind: ("move", name),
+    )
+
+    fake_wav = tmp_path / "fake.wav"
+    fake_wav.write_bytes(b"RIFF....WAVE")
+
+    wait_calls: list[float | None] = []
+
+    class _FakeLongProc:
+        def __init__(self, *a, **kw):
+            self._polled = 0
+        def poll(self):
+            # Stays None ("still running") for every poll during stages.
+            self._polled += 1
+            return None
+        def wait(self, timeout=None):
+            wait_calls.append(timeout)
+            return 0  # eventually drains
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor"
+        ".subprocess.Popen",
+        _FakeLongProc,
+    )
+
+    class _FakeEngine:
+        def synthesize_to_wav(self, text, voice=None):
+            return str(fake_wav)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda engine_id=None: ("piper", _FakeEngine()),
+    )
+
+    d = MotionDesire(
+        source="reaction", intent="amused",
+        primitives=["curious1", "cheerful1", "settle1"],
+        intensity=0.5,
+        announce_text="a much longer message",
+        announce_engine="piper",
+    )
+    plan = execute_desire(d, fake_reachy, reg)
+    assert plan is not None
+    played = [call.args[0][1] for call in fake_reachy.play_move.call_args_list]
+    # All three stages played because aplay never finished.
+    assert played == ["curious1", "cheerful1", "settle1"]
+    # Closer-hold: exactly one wait() call on the Popen.
+    assert len(wait_calls) == 1
+    assert wait_calls[0] == 60  # the bounded timeout the executor passes
+
+
+def test_m2013_executor_single_stage_preserves_legacy_aplay_path(
+    monkeypatch, tmp_path,
+):
+    """When desire.primitives has 1 entry (the legacy path), the executor
+    must NOT use the parallel Popen path — it must use the historical
+    blocking subprocess.run(['aplay', ...]) so single-stage callers
+    (e.g. intro desire, REACHY_NOTIFY_ANIM_OFF=1) don't change behaviour."""
+    from unittest.mock import MagicMock
+    from reachy_subconscious_expression_app.primitives import (
+        Primitive, PrimitiveRegistry,
+    )
+    from reachy_subconscious_expression_app.subconscious.motion_executor import (
+        execute_desire,
+    )
+    from reachy_subconscious_expression_app.schema import MotionDesire
+
+    reg = PrimitiveRegistry(
+        dances={},
+        emotions={n: Primitive("emotion", n, "", 0.05) for n in ("welcoming1",)},
+    )
+    fake_reachy = MagicMock()
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor.build_move",
+        lambda name, kind: ("move", name),
+    )
+
+    fake_wav = tmp_path / "fake.wav"
+    fake_wav.write_bytes(b"RIFF....WAVE")
+
+    popen_called = []
+    run_called = []
+
+    def _spy_popen(*a, **kw):
+        popen_called.append((a, kw))
+        raise AssertionError("single-stage path should NOT call Popen")
+
+    def _spy_run(*a, **kw):
+        run_called.append((a, kw))
+        # mimic CompletedProcess
+        cp = MagicMock()
+        cp.returncode = 0
+        return cp
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor"
+        ".subprocess.Popen",
+        _spy_popen,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motion_executor"
+        ".subprocess.run",
+        _spy_run,
+    )
+
+    class _FakeEngine:
+        def synthesize_to_wav(self, text, voice=None):
+            return str(fake_wav)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda engine_id=None: ("piper", _FakeEngine()),
+    )
+
+    d = MotionDesire(
+        source="reaction", intent="greet",
+        primitives=["welcoming1"],
+        intensity=0.5,
+        announce_text="hi",
+        announce_engine="piper",
+    )
+    plan = execute_desire(d, fake_reachy, reg)
+    assert plan is not None
+    # The historical sequential subprocess.run('aplay', ...) was called.
+    assert len(run_called) == 1
+    assert "aplay" in run_called[0][0][0]
+    # Popen was NEVER called — single-stage path must not touch the
+    # parallel branch.
+    assert popen_called == []
+
+
+# ---- M20.13 — env-toggle helpers contract -------------------------------
+
+
+def test_m2013_notify_anim_off_helper_env_parsing(monkeypatch):
+    """REACHY_NOTIFY_ANIM_OFF parses standard truthy/falsy values."""
+    from reachy_subconscious_expression_app.notifications import _notify_anim_off
+    for truthy in ("1", "true", "yes", "on", "TRUE", "Yes"):
+        monkeypatch.setenv("REACHY_NOTIFY_ANIM_OFF", truthy)
+        assert _notify_anim_off() is True, truthy
+    for falsy in ("0", "false", "no", "off", "", "anything-else"):
+        monkeypatch.setenv("REACHY_NOTIFY_ANIM_OFF", falsy)
+        assert _notify_anim_off() is False, falsy
+    monkeypatch.delenv("REACHY_NOTIFY_ANIM_OFF", raising=False)
+    assert _notify_anim_off() is False  # default off → animated
+
+
+def test_m2013_notify_anim_max_stages_helper_env_parsing(monkeypatch):
+    """REACHY_NOTIFY_ANIM_MAX_STAGES parses integers, clamps <1 to 1,
+    falls back to default 3 for missing/garbage values."""
+    from reachy_subconscious_expression_app.notifications import (
+        _notify_anim_max_stages,
+    )
+    monkeypatch.delenv("REACHY_NOTIFY_ANIM_MAX_STAGES", raising=False)
+    assert _notify_anim_max_stages() == 3  # default
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "2")
+    assert _notify_anim_max_stages() == 2
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "1")
+    assert _notify_anim_max_stages() == 1
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "0")
+    assert _notify_anim_max_stages() == 1  # clamped
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "-7")
+    assert _notify_anim_max_stages() == 1  # clamped
+    monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "abc")
+    assert _notify_anim_max_stages() == 3  # fallback to default
