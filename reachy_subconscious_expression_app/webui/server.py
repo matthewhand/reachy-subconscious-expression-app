@@ -1255,6 +1255,310 @@ async def health() -> dict:
     return {"ok": True, "ts": time.time()}
 
 
+# ---------- M49.4 — GET /state aggregator --------------------------------
+#
+# One-call introspection of the three-thread architecture. Previously a UI
+# had to hit /personas/current + /notify/quiet + /notify/intro_pool_mode +
+# the WebSocket + /tmp scrapes to learn what was going on; this collapses
+# all of that into one HTTP GET that returns a stable, documented shape.
+#
+# Design rule: a failing sub-block returns NULL for that block, never 500
+# for the whole call. The aggregator is the single most important
+# introspection surface for clients (and for "is the robot alive?" alerts);
+# it must never go silent because one optional file is missing.
+
+# Freshness windows for liveness probes. The motor service writes its state
+# file every tick (POLL_INTERVAL_S = 0.1s in subconscious/service.py); a 60s
+# window is generous but catches a hung loop. The conv-app heartbeat ages
+# at the same 30s threshold the completion_handler uses (CONV_ALIVE_MAX_AGE_S),
+# so /state and the agent router agree on what "conv alive" means.
+_MOTOR_STATE_FRESH_S = 60.0
+_CONV_ALIVE_FRESH_S = 30.0
+
+
+class _StateSubconscious(BaseModel):
+    alive: bool
+    tick_interval_s: float
+    queue_depth: int
+    current_primitive: str | None
+    kind: str | None
+    started_at: float | None
+    duration_s: float | None
+    completed_count: int
+    motors_at_rest: bool
+    holding_for_silence: bool | None  # M47 future; null until wired
+
+
+class _StateConscious(BaseModel):
+    alive: bool
+    last_heartbeat_ts: float | None
+    session_id: str | None
+
+
+class _StateGuardian(BaseModel):
+    state: str  # SLEEPING / IDLE / LISTENING / unknown
+    watching: str
+
+
+class _StateMood(BaseModel):
+    valence: float
+    arousal: float
+    engagement: float
+    last_decay_at: float | None
+
+
+class _StateQueue(BaseModel):
+    backend: str  # "jsonl" | "mqtt"
+    pending: int
+    delivered_count: int | None
+    urgent_pending: int
+
+
+class _StateQuiet(BaseModel):
+    active: bool
+    until: float | None
+    seconds_remaining: int | None
+
+
+class _StatePersona(BaseModel):
+    id: str
+    name: str
+
+
+class StateResponse(BaseModel):
+    """M49.4 — aggregated live system state.
+
+    One call instead of 5+ separate GETs. Surfaces the three-thread
+    architecture the project name promises but the URL tree previously hid
+    (subconscious, conscious, guardian — plus mood, notification queue,
+    quiet-mode, persona, voice, model).
+
+    Sub-block isolation: if any sub-helper raises, that block is `null`
+    instead of taking the whole response down. Clients can rely on
+    top-level keys always being present.
+    """
+
+    ts: str
+    subconscious: _StateSubconscious | None
+    conscious: _StateConscious | None
+    guardian: _StateGuardian | None
+    mood: _StateMood | None
+    queue: _StateQueue | None
+    quiet_mode: _StateQuiet | None
+    intro_pool_mode: str | None
+    current_persona: _StatePersona | None
+    current_voice_engine: str | None
+    current_model_id: str | None
+
+
+def _state_subconscious() -> dict:
+    """Liveness + current-primitive snapshot from the motor state file.
+
+    `alive` = motor-state file mtime within _MOTOR_STATE_FRESH_S. This is
+    the same file the Signals tab reads, so the indicator agrees with what
+    a human sees in the WebUI.
+    """
+    from reachy_subconscious_expression_app.subconscious import motor_state as ms
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+    path = ms.state_file()
+    alive = False
+    if path.exists():
+        try:
+            age = time.time() - path.stat().st_mtime
+            alive = age <= _MOTOR_STATE_FRESH_S
+        except OSError:
+            alive = False
+    state = ms.read_state(path) or ms._empty_state()
+    return {
+        "alive": alive,
+        "tick_interval_s": float(SubconsciousService.POLL_INTERVAL_S),
+        "queue_depth": int(state.get("queue_depth") or 0),
+        "current_primitive": state.get("current_primitive"),
+        "kind": state.get("kind"),
+        "started_at": state.get("started_at"),
+        "duration_s": state.get("duration_s"),
+        "completed_count": int(state.get("completed_count") or 0),
+        "motors_at_rest": bool(state.get("motors_at_rest", True)),
+        "holding_for_silence": None,  # M47 hook; null until wired
+    }
+
+
+def _state_conscious() -> dict:
+    """Conv-app liveness from the heartbeat file the completion handler
+    uses to decide LLM-inject vs notify routing. Same path + same window so
+    the two pieces of code agree on "alive"."""
+    from reachy_subconscious_expression_app.agents.completion_handler import (
+        CONV_ALIVE_FILE,
+    )
+    alive = False
+    last_ts: float | None = None
+    session_id: str | None = None
+    if CONV_ALIVE_FILE.exists():
+        try:
+            last_ts = CONV_ALIVE_FILE.stat().st_mtime
+            alive = (time.time() - last_ts) <= _CONV_ALIVE_FRESH_S
+        except OSError:
+            pass
+        # Best-effort: if the conv app drops a session id into the file,
+        # surface it. Today the file is empty/timestamp-only, so this stays
+        # None — but the contract is forward-compatible.
+        try:
+            txt = CONV_ALIVE_FILE.read_text().strip()
+            if txt and len(txt) < 200:
+                session_id = txt
+        except OSError:
+            pass
+    return {
+        "alive": alive,
+        "last_heartbeat_ts": last_ts,
+        "session_id": session_id,
+    }
+
+
+def _state_guardian() -> dict:
+    """Best-effort guardian read. The current guardian (M8) keeps its
+    StateMachine in-memory only — no file contract yet — so this returns
+    `"unknown"` rather than guessing. M-future will add a state-file
+    contract analogous to motor_state.py; once that lands this helper
+    starts reading it without changing the response shape.
+    """
+    return {
+        "state": "unknown",
+        "watching": "inactivity-timer",
+    }
+
+
+def _state_mood() -> dict:
+    """Live mood snapshot. If the singleton isn't initialised in this
+    process (common for the sidecar WebUI), fall back to the documented
+    baseline rather than constructing one — instantiating MoodState reads
+    disk and would change observable behavior on every /state call."""
+    from reachy_subconscious_expression_app import mood_state as ms
+    if ms._DEFAULT is None:
+        baseline = ms.BASELINE
+        return {
+            "valence": float(baseline.valence),
+            "arousal": float(baseline.arousal),
+            "engagement": float(baseline.engagement),
+            "last_decay_at": None,
+        }
+    snap = ms._DEFAULT.snapshot()
+    last_decay_at = getattr(ms._DEFAULT, "_last_decay_ts", None)
+    return {
+        "valence": float(snap.valence),
+        "arousal": float(snap.arousal),
+        "engagement": float(snap.engagement),
+        "last_decay_at": last_decay_at,
+    }
+
+
+def _state_queue() -> dict:
+    """Notification-queue stats. Backend = `"jsonl"` unless MQTT was picked
+    at startup. `urgent_pending` counts the still-pending high/critical
+    items the drainer will retry until the user ACKs them."""
+    from reachy_subconscious_expression_app.notifications import (
+        default_queue, NotificationQueue,
+    )
+    q = default_queue()
+    backend = "jsonl" if isinstance(q, NotificationQueue) else "mqtt"
+    stats = q.stats()
+    pending = int(stats.get("pending") or 0)
+    delivered = stats.get("delivered")
+    delivered_count = int(delivered) if isinstance(delivered, int) else None
+    urgent_pending = 0
+    try:
+        for item in q.peek_undelivered():
+            urg = (item.request or {}).get("urgency") or "medium"
+            if urg in ("high", "critical"):
+                urgent_pending += 1
+    except Exception:
+        urgent_pending = 0
+    return {
+        "backend": backend,
+        "pending": pending,
+        "delivered_count": delivered_count,
+        "urgent_pending": urgent_pending,
+    }
+
+
+def _state_quiet() -> dict:
+    """M20.8 quiet-mode block — shrunk to the three fields the aggregator
+    promises (active / until / seconds_remaining); the long-form `until_iso`
+    stays on the dedicated /notify/quiet endpoint."""
+    payload = _quiet_status_payload()
+    return {
+        "active": bool(payload.get("active")),
+        "until": payload.get("until"),
+        "seconds_remaining": payload.get("seconds_remaining"),
+    }
+
+
+def _state_intro_pool_mode() -> str:
+    from reachy_subconscious_expression_app.notifications import (
+        intro_pool_mode_active,
+    )
+    return str(intro_pool_mode_active())
+
+
+def _state_persona() -> dict:
+    from reachy_subconscious_expression_app.personas import current_persona
+    p = current_persona()
+    return {"id": p.id, "name": p.name}
+
+
+def _state_voice_engine() -> str | None:
+    """Just the engine id (e.g. "piper"). The full selection lives on /voice."""
+    from reachy_subconscious_expression_app.tts import engines as tts
+    sel = tts.current_selection()
+    if isinstance(sel, dict):
+        return sel.get("engine_id") or sel.get("engine") or sel.get("id")
+    return None
+
+
+def _state_model_id() -> str | None:
+    from reachy_subconscious_expression_app import llm_models
+    return llm_models.read_current_model()
+
+
+def _safe(fn, *, default=None):
+    """Sub-block isolation primitive. Logs the exception (so failures are
+    visible) but returns `default` instead of raising — that's how the
+    aggregator keeps returning 200 even when one piece is broken."""
+    try:
+        return fn()
+    except Exception:
+        log.exception("state: sub-block %s failed", fn.__name__)
+        return default
+
+
+@app.get("/state", response_model=StateResponse, tags=["state"])
+async def state_aggregator() -> StateResponse:
+    """M49.4 — one-call snapshot of the live system state.
+
+    Replaces a UI's previous fan-out (currently 5+ separate GETs +
+    /tmp scrapes) with one stable JSON shape. Sub-block failure is
+    isolated: a broken helper turns into a `null` field, never a 500.
+
+    See `StateResponse` for the full schema (visible in /docs).
+    """
+    from datetime import datetime, timezone
+    return StateResponse(
+        ts=datetime.now(tz=timezone.utc).isoformat(),
+        subconscious=_safe(_state_subconscious),
+        conscious=_safe(_state_conscious),
+        guardian=_safe(_state_guardian),
+        mood=_safe(_state_mood),
+        queue=_safe(_state_queue),
+        quiet_mode=_safe(_state_quiet),
+        intro_pool_mode=_safe(_state_intro_pool_mode),
+        current_persona=_safe(_state_persona),
+        current_voice_engine=_safe(_state_voice_engine),
+        current_model_id=_safe(_state_model_id),
+    )
+
+
 # ---------- guardian sleep/wake (M8) -------------------------------------
 
 @app.post("/sleep", tags=["control"],
