@@ -114,12 +114,48 @@ def test_wake_event_from_listener_wakes_if_sleeping(queue):
     assert g.state.current == State.LISTENING
 
 
-def test_wake_event_ignored_when_awake(queue):
+def test_wake_from_idle_re_enqueues_greet(queue, tmp_path, monkeypatch):
+    """Wake-word fire while already IDLE: re-enqueue greet + start conv +
+    touch activity file. State stays IDLE (no transition)."""
+    activity_file = tmp_path / "activity.ts"
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
+        activity_file,
+    )
+    hook = RecordingHook()
     g = Guardian(state=StateMachine(initial=State.IDLE),
-                 queue=queue, conscious=RecordingHook())
+                 queue=queue, conscious=hook)
+    assert not activity_file.exists()
     g._on_wake_event("okay_nabu", 0.95)
-    # Stays in IDLE
+    # (a) queue has a new greet desire
+    drained = queue.drain()
+    assert len(drained) == 1
+    assert drained[0].intent == "greet"
+    assert drained[0].source == "reaction"
+    # (b) conscious.start() was called
+    assert "start" in hook.events
+    # (c) state stays IDLE — no transition
     assert g.state.current == State.IDLE
+    # (d) activity file touched
+    assert activity_file.exists()
+
+
+@pytest.mark.parametrize("state", [
+    State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED,
+])
+def test_wake_during_listening_is_ignored(queue, state):
+    """Wake-word fire while user is mid-interaction (LISTENING/THINKING/
+    SPEAKING/MUTED): NO queue change, NO conscious.start, state unchanged."""
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=state),
+                 queue=queue, conscious=hook)
+    g._on_wake_event("okay_nabu", 0.95)
+    # No desire enqueued
+    assert queue.drain() == []
+    # No conscious.start call
+    assert "start" not in hook.events
+    # State unchanged
+    assert g.state.current == state
 
 
 # ---- last_user_event_age -------------------------------------------------

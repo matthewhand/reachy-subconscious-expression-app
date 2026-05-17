@@ -268,16 +268,27 @@ class Guardian:
         # WAKE_GREETINGS so adjacent wakes don't repeat the same line. Pre-fix
         # behaviour was a silent gesture only; user feedback was "have it say
         # something on wake".
-        self.queue.enqueue(MotionDesire(
-            source="reaction", intent="greet", prosody="warm",
-            intensity=0.4, duration_hint_s=1.0,
-            announce_text=_next_wake_greeting(),
-        ))
+        self._enqueue_greet_desire(reason=f"wake:{reason}")
         # 4. tell conscious to (re)start
         self.conscious.start()
         # 5. move to LISTENING
         self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
         return True
+
+    def _enqueue_greet_desire(self, reason: str) -> None:
+        """Enqueue the standard wake-greet desire (gesture + varied utterance).
+
+        Shared by ``wake()`` (SLEEPING -> IDLE -> LISTENING path) and by
+        ``_on_wake_event()`` when the state is already IDLE and the user is
+        re-summoning the robot. ``reason`` is currently only used in debug
+        logging; the desire payload itself is identical in both paths.
+        """
+        log.debug("enqueue greet desire (reason=%s)", reason)
+        self.queue.enqueue(MotionDesire(
+            source="reaction", intent="greet", prosody="warm",
+            intensity=0.4, duration_hint_s=1.0,
+            announce_text=_next_wake_greeting(),
+        ))
 
     # ---- internals -------------------------------------------------------
 
@@ -309,8 +320,25 @@ class Guardian:
         """Called by the wake-word listener thread on detection."""
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
-        if self.state.current == State.SLEEPING:
+        cur = self.state.current
+        if cur == State.SLEEPING:
             self.wake(reason=f"wakeword:{model_name}")
+        elif cur == State.IDLE:
+            # User is summoning while we're already awake-but-not-listening.
+            # Re-enqueue a greet desire (so they get audible acknowledgement)
+            # AND if conv-app isn't alive, (re)start it via ConsciousHook.
+            # Also bump the activity file so the inactivity timer resets —
+            # the user is clearly active. We deliberately do NOT change state
+            # here: IDLE already means "awake, ready to listen".
+            log.info("re-greet from IDLE (wake=%s)", model_name)
+            self._enqueue_greet_desire(reason=f"wakeword-idle:{model_name}")
+            self.conscious.start()
+            try:
+                self.touch_activity()
+            except Exception:
+                log.exception("touch_activity failed in IDLE wake branch")
+        # else: in LISTENING/THINKING/SPEAKING/MUTED — user is mid-interaction.
+        # Don't interrupt; just log. Future M11 work can decide policy.
 
     def _inactivity_loop(self) -> None:
         """**Inactivity timer**, not a liveness watchdog. Sleeps the system
