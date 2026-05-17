@@ -151,3 +151,48 @@ def test_activity_age_reflects_mtime(queue, tmp_path, monkeypatch):
 def test_systemd_hook_constructs():
     h = SystemdConsciousHook("some-service.service")
     assert h.service == "some-service.service"
+
+
+# ---- wake-model defaults + env override ----------------------------------
+
+def test_guardian_default_wake_models_is_okay_nabu_pair(queue, monkeypatch):
+    """Guardian with no env + no constructor arg → ["okay_nabu", "okay_computer"]."""
+    monkeypatch.delenv("REACHY_WAKE_MODELS", raising=False)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    assert g.wake_models == ["okay_nabu", "okay_computer"]
+    # Back-compat alias still exposes the first model.
+    assert g.wake_model == "okay_nabu"
+
+
+def test_guardian_env_override_single_model(queue, monkeypatch):
+    monkeypatch.setenv("REACHY_WAKE_MODELS", "hey_mycroft")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    assert g.wake_models == ["hey_mycroft"]
+    assert g.wake_model == "hey_mycroft"
+
+
+def test_guardian_env_override_csv_pair(queue, monkeypatch):
+    monkeypatch.setenv("REACHY_WAKE_MODELS", "okay_nabu,hey_luna")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    assert g.wake_models == ["okay_nabu", "hey_luna"]
+
+
+def test_guardian_explicit_string_constructor_backcompat(queue, monkeypatch):
+    """Old call-sites: passing wake_model=str still works (env ignored)."""
+    monkeypatch.setenv("REACHY_WAKE_MODELS", "hey_luna,okay_computer")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(),
+                 wake_model="okay_nabu")
+    assert g.wake_models == ["okay_nabu"]
+    assert g.wake_model == "okay_nabu"
+
+
+def test_guardian_explicit_list_constructor(queue, monkeypatch):
+    monkeypatch.delenv("REACHY_WAKE_MODELS", raising=False)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(),
+                 wake_model=["alexa", "hey_monster"])
+    assert g.wake_models == ["alexa", "hey_monster"]

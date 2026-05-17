@@ -114,3 +114,256 @@ def test_listener_run_handles_missing_audio_lib(monkeypatch):
 def test_listener_run_handles_unknown_model():
     listener = WakeWordListener("nonexistent_xyz", on_detected=lambda *a: None)
     listener._loop()  # should return cleanly, log the error
+
+
+# ---- multi-model wake-up (default pair: okay_nabu + okay_computer) -------
+
+def test_listener_single_string_backcompat():
+    """Old call-site: positional string is normalised into a 1-element list."""
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    assert listener.model_names == ["okay_nabu"]
+    # .model_name preserved for log scrapers / existing readers.
+    assert listener.model_name == "okay_nabu"
+
+
+def test_listener_accepts_list_of_models():
+    listener = WakeWordListener(
+        ["okay_nabu", "okay_computer"], on_detected=lambda *a: None,
+    )
+    assert listener.model_names == ["okay_nabu", "okay_computer"]
+    assert listener.model_name == "okay_nabu"  # first one wins for back-compat
+
+
+def test_listener_empty_list_raises():
+    with pytest.raises(ValueError):
+        WakeWordListener([], on_detected=lambda *a: None)
+
+
+class _FakeDetector:
+    """Deterministic detector: fires on the Nth process_streaming call."""
+
+    def __init__(self, fire_on: int | None = None):
+        self.calls = 0
+        self.fire_on = fire_on  # None → never fires
+
+    def process_streaming(self, features):
+        self.calls += 1
+        return self.fire_on is not None and self.calls >= self.fire_on
+
+
+def _run_loop_with_fake_audio(
+    listener: WakeWordListener,
+    detectors_by_name: dict[str, _FakeDetector],
+    n_frames: int = 5,
+    monkeypatch=None,
+) -> None:
+    """Drive _loop() with a fake mic/frontend and pre-baked detectors.
+
+    Stops itself after ``n_frames`` so the loop exits cleanly.
+    """
+    import sys
+    import types
+
+    import numpy as np
+
+    # Fake sounddevice with an InputStream context manager that yields
+    # n_frames before the listener flips its stop event.
+    frame_counter = {"n": 0}
+
+    class _FakeStream:
+        def __init__(self, *_a, **_kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *_a): return False
+        def read(self, block_size):
+            frame_counter["n"] += 1
+            if frame_counter["n"] >= n_frames:
+                listener._stop.set()
+            # Listener calls audio.flatten() + .tobytes(), so we need a
+            # numpy-shaped buffer (block_size, 1) of int16.
+            return (np.zeros((block_size, 1), dtype=np.int16), False)
+
+    fake_sd = types.ModuleType("sounddevice")
+    fake_sd.InputStream = _FakeStream  # type: ignore[attr-defined]
+
+    class _FakeFrontend:
+        def process_samples(self, pcm):
+            return [0.0] * 40  # non-empty features
+
+    fake_pmf = types.ModuleType("pymicro_features")
+    fake_pmf.MicroFrontend = _FakeFrontend  # type: ignore[attr-defined]
+
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
+    monkeypatch.setitem(sys.modules, "pymicro_features", fake_pmf)
+
+    # Stub the registry loader so each named model resolves to its fake.
+    def _fake_load(name, models_dir=None):
+        if name not in detectors_by_name:
+            raise ValueError(f"unknown wake model {name!r}")
+        return detectors_by_name[name]
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.wakewords.listener.wakeword_registry.load",
+        _fake_load,
+    )
+
+    # No-op ambient-noise publisher so we don't spawn its background thread.
+    class _NoopPublisher:
+        def start(self): pass
+        def stop(self): pass
+        def update_rms(self, rms): pass
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.wakewords.listener.ambient_noise.get_publisher",
+        lambda: _NoopPublisher(),
+    )
+
+    listener._loop()
+
+
+def test_listener_fans_features_to_all_loaded_detectors(monkeypatch):
+    """Both detectors must see process_streaming calls from the same loop."""
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        ["okay_nabu", "okay_computer"],
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    nabu = _FakeDetector(fire_on=None)
+    computer = _FakeDetector(fire_on=None)
+    _run_loop_with_fake_audio(
+        listener,
+        {"okay_nabu": nabu, "okay_computer": computer},
+        n_frames=4,
+        monkeypatch=monkeypatch,
+    )
+    # Each detector should have been called once per frame fed (no early exit
+    # since none fired). Allow off-by-one because the stop flips on frame N.
+    assert nabu.calls >= 2
+    assert computer.calls >= 2
+    assert fired == []  # neither detector fired
+
+
+def test_listener_passes_triggering_model_name_to_callback(monkeypatch):
+    """When okay_computer fires, callback must receive 'okay_computer'."""
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        ["okay_nabu", "okay_computer"],
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    # okay_nabu never fires; okay_computer fires on its 2nd call.
+    nabu = _FakeDetector(fire_on=None)
+    computer = _FakeDetector(fire_on=2)
+    _run_loop_with_fake_audio(
+        listener,
+        {"okay_nabu": nabu, "okay_computer": computer},
+        n_frames=6,
+        monkeypatch=monkeypatch,
+    )
+    assert any(name == "okay_computer" for name, _ in fired), \
+        f"expected okay_computer in {fired}"
+    assert all(name != "okay_nabu" for name, _ in fired), \
+        f"okay_nabu should not have fired: {fired}"
+
+
+def test_listener_warns_and_skips_one_failed_model(monkeypatch, caplog):
+    """1 valid + 1 unknown → loop continues with the valid one, no crash."""
+    fired: list = []
+    listener = WakeWordListener(
+        ["okay_nabu", "nonexistent_xyz"],
+        on_detected=lambda *a: fired.append(a),
+    )
+    nabu = _FakeDetector(fire_on=None)
+    # _fake_load raises for unknown names → that model is skipped.
+    with caplog.at_level("WARNING", logger="wakeword-listener"):
+        _run_loop_with_fake_audio(
+            listener,
+            {"okay_nabu": nabu},
+            n_frames=3,
+            monkeypatch=monkeypatch,
+        )
+    assert nabu.calls >= 1, "valid detector should still have run"
+    assert any("nonexistent_xyz" in rec.message for rec in caplog.records), \
+        "expected a WARN mentioning the skipped model"
+
+
+def test_listener_all_failed_models_exits_loop_cleanly(monkeypatch, caplog):
+    """If every model fails to load, _loop logs error + returns (no crash)."""
+    listener = WakeWordListener(
+        ["nonexistent_a", "nonexistent_b"],
+        on_detected=lambda *a: None,
+    )
+    with caplog.at_level("ERROR", logger="wakeword-listener"):
+        # detectors_by_name empty → _fake_load raises for every name.
+        _run_loop_with_fake_audio(
+            listener,
+            {},
+            n_frames=3,
+            monkeypatch=monkeypatch,
+        )
+    assert any("no wake models loaded" in rec.message for rec in caplog.records)
+
+
+def test_listener_global_cooldown_blocks_sibling_same_frame(monkeypatch):
+    """If both detectors fire in the same window, only one callback fires."""
+    fired: list = []
+    listener = WakeWordListener(
+        ["okay_nabu", "okay_computer"],
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    # Both fire on their first call; iteration order is the list order,
+    # so okay_nabu wins and okay_computer is suppressed by COOLDOWN_S.
+    nabu = _FakeDetector(fire_on=1)
+    computer = _FakeDetector(fire_on=1)
+    _run_loop_with_fake_audio(
+        listener,
+        {"okay_nabu": nabu, "okay_computer": computer},
+        n_frames=2,
+        monkeypatch=monkeypatch,
+    )
+    assert len(fired) == 1, f"expected exactly one callback, got {fired}"
+    assert fired[0][0] == "okay_nabu"
+
+
+# ---- env-driven REACHY_WAKE_MODELS resolution -----------------------------
+
+def test_resolve_wake_models_empty_returns_default_pair():
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        DEFAULT_WAKE_MODELS,
+        resolve_wake_models,
+    )
+    assert resolve_wake_models("") == list(DEFAULT_WAKE_MODELS)
+    assert resolve_wake_models("   ") == list(DEFAULT_WAKE_MODELS)
+
+
+def test_resolve_wake_models_single_value():
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        resolve_wake_models,
+    )
+    assert resolve_wake_models("hey_mycroft") == ["hey_mycroft"]
+
+
+def test_resolve_wake_models_csv_pair():
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        resolve_wake_models,
+    )
+    assert resolve_wake_models("okay_nabu, hey_luna") == [
+        "okay_nabu", "hey_luna",
+    ]
+
+
+def test_resolve_wake_models_unknown_name_warns_and_skips(caplog):
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        resolve_wake_models,
+    )
+    with caplog.at_level("WARNING", logger="guardian"):
+        out = resolve_wake_models("okay_nabu,not_a_real_model")
+    assert out == ["okay_nabu"]
+    assert any("not_a_real_model" in rec.message for rec in caplog.records)
+
+
+def test_resolve_wake_models_all_unknown_falls_back_to_default(caplog):
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        resolve_wake_models,
+    )
+    with caplog.at_level("WARNING", logger="guardian"):
+        out = resolve_wake_models("ghost_a,ghost_b")
+    assert out == ["okay_nabu"]

@@ -20,14 +20,33 @@ Format: microWakeWord (esphome / pymicro_features convention).
 
 ## Current runtime behaviour
 
-The guardian's `WakeWordListener` (per the M7 sweep) currently loads ONLY ONE
-model at a time — whichever is passed as the `wake_model` constructor arg,
-defaulting to `okay_nabu`. The other 8 models are bundled but inert until
-multi-model loading + per-wake-id persona routing is wired up. The M26 sweep
-flagged this as the "wake-word → persona binding promised in docstring but
-not implemented end-to-end" gap.
+The guardian's `WakeWordListener` accepts EITHER a single model name (legacy)
+OR a list of names, and loads **all configured models in parallel** off the
+same mic + feature-extraction pipeline (one `sounddevice.InputStream`, one
+`MicroFrontend`, one fan-out per audio frame). A single global
+`COOLDOWN_S = 1.5s` window suppresses double-fire across the whole detector
+pool — first model to trigger an utterance wins, and the actual triggering
+model name is passed to the `on_detected(model_name, score)` callback.
 
-The `stop` model is loaded by no runtime path despite shipping here.
+**Default pair**: `okay_nabu` + `okay_computer`. The pair exists so the user
+has a fallback wake phrase when their primary is hard to enunciate.
+
+**Override via env** (CSV):
+
+```
+REACHY_WAKE_MODELS=hey_mycroft,okay_nabu     # custom pair
+REACHY_WAKE_MODELS=hey_luna                   # single model
+REACHY_WAKE_MODELS=                           # unset / empty → default pair
+```
+
+Unknown names log a WARN and are dropped from the pool. If EVERY name in the
+CSV is unknown, the listener falls back to `okay_nabu` so it still starts.
+Per-model load failures (e.g. corrupt `.tflite`) are likewise warn + skip —
+one bad model never aborts the listener. If every model fails to load, the
+loop logs an error and exits.
+
+The `stop` model is still loaded by no runtime path despite shipping here
+(reserved for M8+ stop-on-voice).
 
 ## openWakeWord (not bundled, not currently used)
 

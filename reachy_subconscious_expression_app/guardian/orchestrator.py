@@ -14,10 +14,59 @@ from ..queue import DesiresQueue
 from ..schema import MotionDesire
 from ..subconscious.service import SubconsciousService
 from ..subconscious.state_machine import State, StateMachine
+from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
 
 log = logging.getLogger("guardian")
+
+
+# Default wake-word pair. Gives the user a fallback when their primary phrase
+# is hard to enunciate (e.g. "Okay Nabu" landing weirdly). Override via the
+# REACHY_WAKE_MODELS env var (CSV); unknown names warn + skip, all-unknown
+# falls back to [DEFAULT_WAKE] so the listener always starts.
+DEFAULT_WAKE_MODELS: list[str] = [DEFAULT_WAKE, "okay_computer"]
+
+
+def resolve_wake_models(
+    env_value: str | None = None,
+    available: dict | None = None,
+) -> list[str]:
+    """Parse REACHY_WAKE_MODELS (CSV) and validate names against the bundled set.
+
+    Empty / unset → ``DEFAULT_WAKE_MODELS``. Unknown names log WARN and are
+    dropped. If every name is unknown, falls back to ``[DEFAULT_WAKE]`` so the
+    listener can still start (better one model than none).
+    """
+    if env_value is None:
+        env_value = os.environ.get("REACHY_WAKE_MODELS", "")
+    raw = [tok.strip() for tok in env_value.split(",") if tok.strip()]
+    if not raw:
+        return list(DEFAULT_WAKE_MODELS)
+    if available is None:
+        try:
+            available = wakeword_registry.list_models()
+        except Exception:
+            log.exception("could not list wake models for validation; "
+                          "using requested set as-is")
+            return raw
+    known = set(available.keys())
+    valid: list[str] = []
+    for name in raw:
+        if name in known:
+            valid.append(name)
+        else:
+            log.warning(
+                "REACHY_WAKE_MODELS: unknown wake model %r — skipping "
+                "(have %s)", name, sorted(known),
+            )
+    if not valid:
+        log.warning(
+            "REACHY_WAKE_MODELS=%r had no valid names; falling back to [%s]",
+            env_value, DEFAULT_WAKE,
+        )
+        return [DEFAULT_WAKE]
+    return valid
 
 
 # Path the conscious thread (conv app, M11) writes to on every user/assistant
@@ -76,13 +125,24 @@ class Guardian:
         state: StateMachine | None = None,
         queue: DesiresQueue | None = None,
         conscious: ConsciousHook | None = None,
-        wake_model: str = DEFAULT_WAKE,
+        wake_model: str | list[str] | None = None,
         t_idle_sleep_s: float = DEFAULT_T_IDLE_SLEEP_S,
     ) -> None:
         self.state = state or StateMachine(initial=State.IDLE)
         self.queue = queue or DesiresQueue()
         self.conscious = conscious or ConsciousHook()
-        self.wake_model = wake_model
+        # wake_model: None → env-driven default pair; str → single model
+        # (back-compat); list → multi-model. resolve_wake_models() handles
+        # CSV parsing + validation when we read from env.
+        if wake_model is None:
+            self.wake_models: list[str] = resolve_wake_models()
+        elif isinstance(wake_model, str):
+            self.wake_models = [wake_model]
+        else:
+            self.wake_models = list(wake_model)
+        # Back-compat: expose the first model as .wake_model so existing
+        # callers that read it (e.g. log scrapers) keep working.
+        self.wake_model = self.wake_models[0]
         self.t_idle_sleep_s = t_idle_sleep_s
 
         self._stop = threading.Event()
@@ -98,9 +158,10 @@ class Guardian:
         log.info("guardian starting (initial state=%s)", self.state.current.value)
 
         # Wake-word listener is always alive — even while SLEEPING. That's the
-        # mic-driven path back to IDLE.
+        # mic-driven path back to IDLE. Pass the full list so all configured
+        # wake models load in parallel (default pair: okay_nabu + okay_computer).
         self._listener = WakeWordListener(
-            self.wake_model, on_detected=self._on_wake_event,
+            self.wake_models, on_detected=self._on_wake_event,
         )
         self._listener.start()
 
