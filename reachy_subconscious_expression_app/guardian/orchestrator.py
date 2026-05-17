@@ -10,10 +10,12 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from ..personas import current_persona, on_persona_changed
 from ..queue import DesiresQueue
 from ..schema import MotionDesire
 from ..subconscious.service import SubconsciousService
 from ..subconscious.state_machine import State, StateMachine
+from ..tts import wake_cache as _wake_cache
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
@@ -221,6 +223,30 @@ class Guardian:
         )
         self._request_thread.start()
 
+        # M55.2 — pre-synthesise every wake greeting under the current
+        # persona's voice so the first wake-event after boot doesn't pay
+        # the 1-3s piper synth cost. Daemon thread; failure of any single
+        # phrase doesn't block the others, and failure of the whole job
+        # just means the executor falls through to live synth (degraded
+        # but not broken).
+        self._wake_prebuild_thread = threading.Thread(
+            target=self._prebuild_wake_cache_worker,
+            name="guardian-wake-prebuild",
+            daemon=True,
+        )
+        self._wake_prebuild_thread.start()
+
+        # M55.2 — also subscribe to persona-change events. The wake-event
+        # path has a lazy re-synth too (covers cases where the persona was
+        # changed externally without going through set_current_persona),
+        # but listening here makes the WebUI Persona-tab switch fast:
+        # by the time the user hits "wake" the cache is already current.
+        try:
+            on_persona_changed(self._on_persona_changed)
+        except Exception:
+            log.exception("could not subscribe to persona-change events; "
+                          "wake-cache will rely on lazy re-synth only")
+
         # Initial transition based on starting state.
         if self.state.current != State.SLEEPING:
             self._spawn_subconscious()
@@ -342,6 +368,14 @@ class Guardian:
         """Called by the wake-word listener thread on detection."""
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
+        # M55.2 — lazy persona-change re-synth. Cheap when the persona
+        # hasn't moved; spawns a background rebuild when it has. We do
+        # this BEFORE enqueuing the greet desire so the motion executor
+        # sees an up-to-date `_last_prebuilt_voice` stamp.
+        try:
+            self.maybe_resynth_wake_cache()
+        except Exception:
+            log.debug("maybe_resynth_wake_cache raised (non-fatal)", exc_info=True)
         cur = self.state.current
         if cur in (State.SLEEPING, State.IDLE):
             # M55.1: instant antenna-flick BEFORE the full greet — visual debug
@@ -419,6 +453,86 @@ class Guardian:
                     log.warning("unknown guardian request action: %r", action)
             except Exception:
                 log.exception("request poll iteration failed")
+
+    # ---- M55.2 wake-greeting cache --------------------------------------
+
+    def _prebuild_wake_cache_worker(self) -> None:
+        """Background thread: synth every WAKE_GREETING under the current
+        persona's voice and store the WAV in the in-memory + on-disk cache.
+
+        Tolerant of every failure mode: missing piper engine, voice load
+        failure, disk-write failure. The motion executor falls through to
+        normal synth on cache miss, so the only consequence of a failed
+        prebuild is "first wake is slow" — exactly the pre-M55.2 status quo.
+        """
+        try:
+            from ..tts.engines import get_engine
+
+            engine_id, eng = get_engine("piper")
+            try:
+                persona = current_persona()
+                voice = persona.voice
+            except Exception:
+                log.exception("wake-cache: could not resolve current persona; aborting prebuild")
+                return
+
+            self._last_prebuilt_voice = voice  # persona-change detection
+
+            def _synth(text: str, vid: str):
+                return eng.synthesize_to_wav(text, voice=vid)
+
+            log.info("wake-cache prebuild starting (engine=%s voice=%s, %d phrases)",
+                     engine_id, voice, len(WAKE_GREETINGS))
+            _wake_cache.prebuild_wake_cache(WAKE_GREETINGS, voice, synth_fn=_synth)
+        except Exception:
+            log.exception("wake-cache prebuild worker crashed (degraded; "
+                          "first wakes will pay live-synth latency)")
+
+    def _on_persona_changed(self, new_persona) -> None:
+        """personas.on_persona_changed callback. Re-uses the lazy path."""
+        try:
+            self.maybe_resynth_wake_cache()
+        except Exception:
+            log.exception("_on_persona_changed: re-synth dispatch failed")
+
+    def maybe_resynth_wake_cache(self) -> bool:
+        """Re-synth the wake cache if the persona's voice has changed.
+
+        Lazy re-synth strategy: callers (the wake-event handler) invoke this
+        before serving a greeting; if the persona on disk now points to a
+        different voice than the one we prebuilt under, we clear + restart
+        the prebuild in a background thread. Returns True if a re-synth was
+        kicked off, False if the cache is already current.
+
+        Cheap to call from the hot path — only the persona-voice lookup
+        runs synchronously; the actual re-synth is async.
+        """
+        try:
+            persona = current_persona()
+            voice = persona.voice
+        except Exception:
+            log.debug("maybe_resynth_wake_cache: persona lookup failed", exc_info=True)
+            return False
+        last = getattr(self, "_last_prebuilt_voice", None)
+        if last == voice:
+            return False
+        log.info(
+            "wake-cache: persona voice changed (%s -> %s); clearing + re-synth",
+            last, voice,
+        )
+        try:
+            _wake_cache.clear_cache()
+        except Exception:
+            log.exception("wake-cache clear failed; continuing with rebuild anyway")
+        # Stamp the new voice immediately so a flurry of wakes during the
+        # in-flight rebuild doesn't spawn N parallel rebuilds.
+        self._last_prebuilt_voice = voice
+        threading.Thread(
+            target=self._prebuild_wake_cache_worker,
+            name="guardian-wake-rebuild",
+            daemon=True,
+        ).start()
+        return True
 
     # ---- helpers ---------------------------------------------------------
 

@@ -1,6 +1,6 @@
 """Motion executor — turns MotionDesires into actual SDK play_move calls.
 
-Pipeline per desire:
+Pipeline per desire (single-stage, non-notification, no cache hit):
   1. If desire has announce_text, kick off TTS synth in a thread pool now.
   2. Resolve primitive, estimate motion duration.
   3. **TTS headstart**: if motors are at rest AND expected synth latency
@@ -13,19 +13,33 @@ Pipeline per desire:
      play it via aplay.
   6. Record actual synth latency in the per-voice EMA tracker so the next
      desire's headstart calc gets more accurate.
+
+M55.2 / M55.3 fast paths:
+  - **Wake-greeting cache hit**: ``announce_text`` matches a phrase that
+    the guardian pre-synthesised for the current voice → load the cached
+    WAV from disk, skip synth, kick off motion + aplay in lockstep so the
+    user hears the greeting the instant motors wake.
+  - **Notification-source desire**: ``source`` (or ``context.tool_call_id``)
+    indicates the desire originated outside the conversation thread (ha:,
+    agent:, mcp:, …). Synth runs to completion FIRST, then motion + aplay
+    fire together. Trades a little latency-before-motion for the
+    elimination of silent-motion-followed-by-belated-TTS.
 """
 
 from __future__ import annotations
 
 import concurrent.futures
 import logging
+import os
 import subprocess
 import time
 from pathlib import Path
 from typing import Callable, Optional, Protocol
 
+from ..personas import current_persona
 from ..primitives import PrimitiveKind, PrimitiveRegistry
 from ..schema import MotionDesire, MotionPlan, desire_to_plan
+from ..tts import wake_cache as _wake_cache
 from ..tts_latency import tracker as _latency_tracker
 from . import motor_state
 
@@ -41,6 +55,83 @@ _synth_pool = concurrent.futures.ThreadPoolExecutor(
 # inherently noisy; only delay when the gap is clearly material.
 HEADSTART_MIN_MARGIN_S = 0.3
 HEADSTART_MAX_DELAY_S = 3.0  # cap so we never stall too long if estimate is wrong
+
+# M55.3 — sources that mark a desire as "notification-shaped" (i.e. driven
+# by an external event, not a chat-reply or a wake greeting). For these,
+# we run synth to completion BEFORE starting motion so the user never sees
+# motion-without-voice followed by belated TTS. The chat-reply path stays
+# on M22.7's parallel-headstart timing because responsiveness matters more
+# than perfect lockstep there.
+NOTIFICATION_SOURCES: tuple[str, ...] = (
+    "ha:", "agent:", "mcp:", "rss:", "weather:",
+    "system:", "remote:", "hermes:",
+)
+
+def _notif_tts_first_enabled() -> bool:
+    """Read the M55.3 toggle at call-time so tests + operators can flip it
+    without reimporting the module. Default ON ("1"). Truthy values:
+    ``1`` / ``true`` / ``yes`` / ``on`` (case-insensitive).
+    """
+    return os.environ.get("REACHY_NOTIF_TTS_FIRST", "1").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
+def _is_notification_source(source: str | None) -> bool:
+    """True iff ``source`` looks like an external-notification origin.
+
+    Pure prefix match; safe to call with ``None`` / empty. Used by the
+    M55.3 synth-first branch. Whitespace + case tolerant.
+    """
+    if not source:
+        return False
+    s = source.strip().lower()
+    return any(s.startswith(p) for p in NOTIFICATION_SOURCES)
+
+
+def _desire_is_notification(desire: MotionDesire) -> bool:
+    """Best-effort detector: is THIS desire a notification?
+
+    Checks two places, since the canonical MotionDesire ``source`` field
+    is a tight Literal that only accepts ``tool_call``/``reaction``/
+    ``ambient``:
+
+      1. ``desire.source`` directly (covers callers that bypass the
+         Literal — including the M55 test fixtures).
+      2. ``desire.context.tool_call_id`` with the production
+         ``notify:<orig-source>`` prefix that ``_build_desire_from_notification``
+         stamps on every notification-origin desire.
+    """
+    if _is_notification_source(getattr(desire, "source", None)):
+        return True
+    ctx = getattr(desire, "context", None)
+    tcid = getattr(ctx, "tool_call_id", None) if ctx else None
+    if isinstance(tcid, str) and tcid.startswith("notify:"):
+        # Strip the ``notify:`` layer + re-check against the prefix set.
+        # `notify:ha:smoke` → `ha:smoke` → matches `ha:` → True.
+        inner = tcid[len("notify:"):]
+        if _is_notification_source(inner):
+            return True
+        # Conservative fallback: any `notify:` tool_call_id is a
+        # notification, even if the inner origin string is bare (e.g.
+        # `notify:unknown`). Matches the spec's intent (notifications get
+        # synth-first regardless of which subsystem emitted them).
+        return True
+    return False
+
+
+def _persona_voice_or_none() -> str | None:
+    """Resolve the current persona's TTS voice, swallowing every failure.
+
+    Used by the wake-cache lookup so a missing or unreadable persona file
+    just disables the cache fast-path (the executor falls through to normal
+    synth) rather than raising mid-execute.
+    """
+    try:
+        return current_persona().voice
+    except Exception:
+        log.debug("could not resolve current persona voice", exc_info=True)
+        return None
 
 
 class ReachyLike(Protocol):
@@ -177,30 +268,96 @@ def execute_desire(
         total_motion_s += (p.duration_s if p else 2.0)
     plan = desire_to_plan(desire, chosen_primitive=primitive_name, duration_s=duration)
 
-    # ---- 1. Kick off TTS synth in background, BEFORE motion. ----
+    # ---- 1. Kick off TTS synth (or short-circuit via the wake cache). ----
     synth_future: Optional[concurrent.futures.Future] = None
     expected_synth_s = 0.0
     voice_key: Optional[str] = None
     synth_started_at: float = 0.0
+    # M55.2 — wake-greeting cache hit: ``announce_text`` was pre-synthesised
+    # under the current persona's voice by the guardian's startup worker.
+    # When this fires we resolve the cached WAV to a ready Future BEFORE
+    # the headstart calc so the executor sees "synth already done" + skips
+    # the wake-delay sleep entirely.
+    cache_hit_wav_path: Optional[Path] = None
+    # M55.3 — notification-source desires want synth-then-motion ordering
+    # instead of M22.7's parallel-headstart. Decided up-front so the
+    # downstream branches stay readable.
+    notif_synth_first = (
+        bool(desire.announce_text)
+        and _notif_tts_first_enabled()
+        and _desire_is_notification(desire)
+    )
+
     if desire.announce_text:
         try:
             from ..tts.engines import get_engine
             engine_id, eng = get_engine(desire.announce_engine)
             voice_key = f"{engine_id}:{desire.announce_voice or 'default'}"
             expected_synth_s = _latency_tracker().estimate(voice_key)
+
+            # M55.2 — try the wake-greeting cache first. Only applies when
+            # the executor's voice matches the cached voice (different voice
+            # = different waveform; falls through to live synth). The lookup
+            # is keyed on the EFFECTIVE voice: desire.announce_voice if the
+            # caller pinned one, else the current persona's voice (which is
+            # what the prebuild worker used).
+            cache_voice = desire.announce_voice or _persona_voice_or_none()
+            if cache_voice and engine_id == "piper":
+                cached_bytes = _wake_cache.get_cached_wav(
+                    desire.announce_text, cache_voice,
+                )
+                if cached_bytes is not None:
+                    # Materialise back to a Path so the rest of the executor
+                    # (which feeds `wav` to ``aplay``) doesn't need a
+                    # special bytes branch. The cache module guarantees the
+                    # disk file exists when the in-memory hit returns.
+                    cache_hit_wav_path = _wake_cache.cache_path(
+                        desire.announce_text, cache_voice,
+                    )
+                    log.info(
+                        "wake-cache HIT text=%r voice=%s (skipping synth)",
+                        desire.announce_text, cache_voice,
+                    )
+
             synth_started_at = time.monotonic()
             captured_text = desire.announce_text
             captured_voice = desire.announce_voice
 
-            def _do_synth():
-                try:
-                    return eng.synthesize_to_wav(captured_text, voice=captured_voice)
-                except Exception:
-                    log.exception("synth thread failed")
-                    return None
+            if cache_hit_wav_path is not None:
+                # Build a pre-completed Future holding the cached path so
+                # the existing collect logic (synth_future.result(...))
+                # works unchanged downstream. expected_synth_s = 0 disables
+                # the headstart delay.
+                f: concurrent.futures.Future = concurrent.futures.Future()
+                f.set_result(cache_hit_wav_path)
+                synth_future = f
+                expected_synth_s = 0.0
+            else:
+                def _do_synth():
+                    try:
+                        return eng.synthesize_to_wav(captured_text, voice=captured_voice)
+                    except Exception:
+                        log.exception("synth thread failed")
+                        return None
 
-            synth_future = _synth_pool.submit(_do_synth)
-            log.info("synth started voice=%s expected~%.2fs", voice_key, expected_synth_s)
+                if notif_synth_first:
+                    # M55.3 — block here so motion + aplay start in lockstep
+                    # once the wav is in hand. We DON'T use the thread pool
+                    # because there's no parallelism to exploit; running on
+                    # the executor thread keeps the sequencing obvious.
+                    log.info(
+                        "M55.3 notif synth-first: voice=%s expected~%.2fs "
+                        "(motion will wait)",
+                        voice_key, expected_synth_s,
+                    )
+                    wav_path = _do_synth()
+                    f = concurrent.futures.Future()
+                    f.set_result(wav_path)
+                    synth_future = f
+                else:
+                    synth_future = _synth_pool.submit(_do_synth)
+                    log.info("synth started voice=%s expected~%.2fs",
+                             voice_key, expected_synth_s)
         except Exception:
             log.exception("could not start synth in background; will fall back to inline _speak")
             synth_future = None

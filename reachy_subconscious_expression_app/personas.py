@@ -138,6 +138,21 @@ def current_persona() -> Persona:
     return p or default_persona()
 
 
+# M55.2 — observers notified after set_current_persona() succeeds. Wired
+# by the guardian to trigger a wake-cache re-synth without a hard import
+# the other way (guardian -> personas is the natural direction). Keep the
+# callback list narrow: subscribers should be fast + exception-tolerant
+# because we call them inline on the WebUI request thread.
+_persona_change_listeners: list = []
+
+
+def on_persona_changed(cb) -> None:
+    """Register a callback ``cb(new_persona: Persona) -> None`` that fires
+    every time ``set_current_persona`` succeeds. Best-effort: subscriber
+    exceptions are caught + logged but do not roll back the set."""
+    _persona_change_listeners.append(cb)
+
+
 def set_current_persona(name_or_id: str) -> Persona:
     """Write the selected persona to disk. Raises ValueError on unknown name."""
     p = persona_by_name(name_or_id) or WAKE_TO_PERSONA.get(name_or_id.strip())
@@ -148,6 +163,15 @@ def set_current_persona(name_or_id: str) -> Persona:
         )
     CURRENT_PERSONA_FILE.parent.mkdir(parents=True, exist_ok=True)
     CURRENT_PERSONA_FILE.write_text(p.name + "\n")
+    # M55.2 — notify observers (e.g. guardian wake-cache re-synth). Each
+    # listener is exception-isolated.
+    import logging as _logging
+    _log = _logging.getLogger("personas")
+    for cb in list(_persona_change_listeners):
+        try:
+            cb(p)
+        except Exception:
+            _log.exception("persona-change listener raised (ignoring)")
     return p
 
 
