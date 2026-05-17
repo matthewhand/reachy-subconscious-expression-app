@@ -250,6 +250,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The batched summary path from milestone twenty point nine also gets a content typed gesture, picked by the batch's dominant urgency. A backlog of low urgency notifications gestures calmly. A mix that includes a critical gestures fearfully.",
         "Fifteen new drainer tests pin the mapping for every intent, every category, and every dominant urgency case.",
     ],
+    "M49.5": [
+        "Milestone forty nine point five exposes the primitive catalog over HTTP, so external clients can pick names that actually exist.",
+        "Before this, twenty dances, eighty one emotion primitives, and twelve mood categories, the project's actual content vocabulary, were not addressable over HTTP. The only way to discover valid primitive names was to read source or scrape the web user interface HTML.",
+        "Now a single GET to slash primitives returns counts, the twelve mood categories in M four order, every dance, and every emotion. Each entry carries name, description, and primary mood category.",
+        "A bonus endpoint, GET slash primitives slash by mood slash category, returns the subset tagged for a given mood. Unknown categories get a four oh four with the list of valid names embedded in the error so the client can self correct.",
+        "Twenty three new contract tests cover counts, shape, sorting, the M four spec match, the four oh four envelope, and every documented category.",
+    ],
 }
 
 

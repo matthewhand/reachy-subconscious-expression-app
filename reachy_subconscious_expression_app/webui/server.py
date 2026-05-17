@@ -707,6 +707,141 @@ async def notify_queue_backend() -> JSONResponse:
     })
 
 
+# ---------- M49.5 — primitive + mood catalog ----------------------------
+#
+# Closes critic 5 of the wave-9 fan-out: "20 dances + 81 emotion
+# primitives + V/A/E mood model — the project's actual content
+# vocabulary — are not addressable over HTTP." Before this, the only
+# way to discover valid primitive names was to read source or scrape
+# the WebUI HTML. Now HA automation authors, agents, and the future
+# /express family can introspect the live catalog with one GET.
+
+class PrimitiveCatalogEntry(BaseModel):
+    """One entry in the GET /primitives `dances` or `emotions` list."""
+    name: str
+    description: str
+    mood_category: str | None = None
+
+
+class PrimitiveCatalogCounts(BaseModel):
+    """Shape of the `counts` field — three integer totals."""
+    dances: int
+    emotions: int
+    mood_categories: int
+
+
+class PrimitiveCatalogResponse(BaseModel):
+    """Shape of GET /primitives."""
+    counts: PrimitiveCatalogCounts
+    mood_categories: list[str]
+    dances: list[PrimitiveCatalogEntry]
+    emotions: list[PrimitiveCatalogEntry]
+
+
+class PrimitiveByMoodEntry(BaseModel):
+    """One entry in the GET /primitives/by_mood/{category} list."""
+    name: str
+    kind: str  # "dance" or "emotion"
+    description: str
+
+
+class PrimitiveByMoodResponse(BaseModel):
+    """Shape of GET /primitives/by_mood/{category}."""
+    mood_category: str
+    count: int
+    primitives: list[PrimitiveByMoodEntry]
+
+
+def _primary_mood_category(name: str) -> str | None:
+    """Return the first (primary) mood category tagged for `name`, or None."""
+    from reachy_subconscious_expression_app.primitive_tags import categories_for
+    cats = categories_for(name)
+    return cats[0] if cats else None
+
+
+@app.get("/primitives", tags=["primitives"], response_model=PrimitiveCatalogResponse)
+async def primitives_catalog() -> JSONResponse:
+    """Machine-readable catalog of every dance + emotion primitive plus the
+    12 M4 mood categories. Senders should query this at start-up and pick
+    names from it instead of hard-coding strings the receiver may not have.
+
+    Per-primitive `description` comes from the dance/emotion library; if
+    empty it's returned as the empty string (never omitted). Per-primitive
+    `mood_category` is the primary (first) category from the M27 tags table,
+    or null if the primitive is untagged.
+    """
+    from reachy_subconscious_expression_app.primitives import default_registry
+    from reachy_subconscious_expression_app.primitive_tags import CATEGORIES
+
+    reg = default_registry()
+    dances_sorted = sorted(reg.dances().values(), key=lambda p: p.name)
+    emos_sorted = sorted(reg.emotions().values(), key=lambda p: p.name)
+
+    dances_payload = [
+        {"name": p.name,
+         "description": p.description or "",
+         "mood_category": _primary_mood_category(p.name)}
+        for p in dances_sorted
+    ]
+    emos_payload = [
+        {"name": p.name,
+         "description": p.description or "",
+         "mood_category": _primary_mood_category(p.name)}
+        for p in emos_sorted
+    ]
+    mood_categories = list(CATEGORIES)
+
+    return JSONResponse({
+        "counts": {
+            "dances": len(dances_payload),
+            "emotions": len(emos_payload),
+            "mood_categories": len(mood_categories),
+        },
+        "mood_categories": mood_categories,
+        "dances": dances_payload,
+        "emotions": emos_payload,
+    })
+
+
+@app.get("/primitives/by_mood/{category}", tags=["primitives"],
+         response_model=PrimitiveByMoodResponse,
+         responses={404: _ERR_404})
+async def primitives_by_mood(category: str) -> JSONResponse:
+    """Subset of the catalog tagged with the given mood category. Convenience
+    wrapper around `primitives_for(category)` — filtered to names that
+    actually exist in the live registry, with kind + description attached.
+
+    Unknown category → 404 with the list of valid categories so the client
+    can self-correct.
+    """
+    from reachy_subconscious_expression_app.primitives import default_registry
+    from reachy_subconscious_expression_app.primitive_tags import (
+        CATEGORIES, primitives_for,
+    )
+
+    if category not in CATEGORIES:
+        return JSONResponse(
+            {"ok": False,
+             "error": (f"unknown mood category {category!r}; "
+                       f"valid: {list(CATEGORIES)}")},
+            status_code=404,
+        )
+
+    reg = default_registry()
+    all_primitives = reg.all()
+    names_in_category = primitives_for(category)  # type: ignore[arg-type]
+    items = [
+        {"name": n, "kind": all_primitives[n].kind,
+         "description": all_primitives[n].description or ""}
+        for n in sorted(names_in_category) if n in all_primitives
+    ]
+    return JSONResponse({
+        "mood_category": category,
+        "count": len(items),
+        "primitives": items,
+    })
+
+
 @app.post("/pre_prompts/consume", tags=["notifications"])
 async def pre_prompts_consume() -> JSONResponse:
     """Conv-app side of the M21.5 silent-signal pattern: read + clear any
