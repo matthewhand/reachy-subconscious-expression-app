@@ -1267,11 +1267,15 @@ async def notify_quiet_enable(
     lands in `components/schemas`. `seconds` is constrained to `>= 1` via
     the model; invalid values surface as 422 from the schema layer.
     """
+    from reachy_subconscious_expression_app.auto_quiet import record_quiet_source
     from reachy_subconscious_expression_app.notifications import (
         DEFAULT_QUIET_WINDOW_S, set_quiet_window,
     )
     seconds = req.seconds if req.seconds is not None else DEFAULT_QUIET_WINDOW_S
     set_quiet_window(seconds)
+    # M50.2 — stamp source="manual" so the auto-quiet controller honors
+    # its cooldown and the WebUI can label this window as user-toggled.
+    record_quiet_source("manual")
     payload = _quiet_status_payload()
     payload["ok"] = True
     return JSONResponse(payload)
@@ -1282,8 +1286,13 @@ async def notify_quiet_disable() -> JSONResponse:
     """M20.8 — clear quiet mode immediately. Any non-critical notifications
     that accumulated during the window will be delivered (or batched on the
     next tick, depending on count) per the drainer's normal logic."""
+    from reachy_subconscious_expression_app.auto_quiet import record_quiet_source
     from reachy_subconscious_expression_app.notifications import clear_quiet_mode
     cleared = clear_quiet_mode()
+    # M50.2 — a DELETE is also a manual action; mark the cooldown so the
+    # auto-quiet controller doesn't immediately re-activate a window the
+    # user just cleared.
+    record_quiet_source("manual")
     payload = _quiet_status_payload()
     payload["ok"] = True
     payload["cleared"] = cleared

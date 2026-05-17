@@ -20,6 +20,7 @@ import signal
 import threading
 import time
 
+from ..auto_quiet import spawn_default_controller
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..notifications import drain_notifications_to_desires
 from ..primitives import default_registry
@@ -98,6 +99,19 @@ class SubconsciousService:
                 watchdog = MotorWatchdog(reachy)
                 reachy._subconscious_watchdog = watchdog  # type: ignore[attr-defined]
                 watchdog.start()
+
+                # M50.2 — noise-aware auto-quiet controller. Daemon
+                # thread, 30 s poll, reads M50.1's ambient-noise file
+                # and auto-activates quiet mode on sustained loudness.
+                # All failures are swallowed inside the thread — never
+                # blocks the motor loop. Disabled by env REACHY_AUTO_QUIET_ON_NOISE=0.
+                try:
+                    auto_quiet_ctrl = spawn_default_controller()
+                except Exception:
+                    log.exception(
+                        "auto_quiet controller failed to start (non-fatal)"
+                    )
+                    auto_quiet_ctrl = None
 
                 # M6.5 auto-sleep state. With M12 START_ASLEEP, we begin in
                 # the at-rest state so the executor's wake_motors_fn fires
@@ -193,6 +207,11 @@ class SubconsciousService:
                         watchdog.snapshot(), motors_at_rest,
                     )
                     watchdog.stop()
+                    if auto_quiet_ctrl is not None:
+                        try:
+                            auto_quiet_ctrl.stop()
+                        except Exception:
+                            log.exception("auto_quiet stop failed (non-fatal)")
 
                 # Final shutdown: if already at rest, no-op; else disengage.
                 log.info("subconscious shutting down (motors_at_rest=%s)", motors_at_rest)
