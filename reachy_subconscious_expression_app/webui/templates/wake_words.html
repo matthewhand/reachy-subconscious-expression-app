@@ -3,9 +3,16 @@
 
 <section>
   <h2>Wake words</h2>
-  <p class="muted">All on-device. Read-only in M2; selectable from this tab once M6 lands.</p>
+  <p class="muted">9 wake-word models bundled, all on-device (pymicro_wakeword + pyopen_wakeword). The guardian's listener loads multiple models simultaneously and any of them can wake the robot.</p>
+  <p class="muted">
+    The active set is controlled by the <code>REACHY_WAKE_MODELS</code> env var (CSV of model names from the table below). Unset / empty falls back to the default pair: <code>okay_nabu</code> + <code>okay_computer</code>. <code>stop</code> is always loaded as a stop-word.
+  </p>
+  <p class="muted">
+    To change: edit <code>~/reachy-boot/.env</code> (e.g. <code>REACHY_WAKE_MODELS=okay_nabu,hey_luna</code>) then restart the guardian service. A UI control for live selection is not yet wired.
+  </p>
 </section>
 
+<div class="scroll-x">
 <table class="wake-words">
   <thead>
     <tr><th>Wake word</th><th>Library</th><th>Status</th></tr>
@@ -21,10 +28,11 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="3" class="muted">No wake-word models found (looked in ~/refs/reachy_mini_home_assistant/...). Once M6 lands we'll ship our own copies.</td></tr>
+      <tr><td colspan="3" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
     {% endfor %}
   </tbody>
 </table>
+</div>
 
 <section>
   <h3>Background</h3>
@@ -33,8 +41,8 @@
     <li><strong><code>pymicro_wakeword</code></strong> — TFLite, designed for embedded/Pi. Default.</li>
     <li><strong><code>pyopen_wakeword</code></strong> — ONNX, higher accuracy, more CPU.</li>
   </ul>
-  <p>The HA app's bundled models (cloned to <code>~/refs/reachy_mini_home_assistant/.../wakewords/</code>) are what we list above.
-     Will be copied into this app's own data dir in M7.</p>
+  <p>The models in the table above are bundled in this app's own data dir at
+     <code>reachy_subconscious_expression_app/wakewords/models/</code> (no external dependency on the HA refs).</p>
 </section>
 
 {% endblock %}

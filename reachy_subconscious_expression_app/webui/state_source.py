@@ -14,7 +14,12 @@ from typing import Iterable
 
 
 HOME = Path.home()
-STATUS_MD = HOME / "reachy-subconscious-expression-app" / "STATUS.md"
+# STATUS.md lives in ~/reachy-boot/ after the M51 org-tidy moves. Env-overridable
+# so tests + dev branches can point elsewhere without patching the module.
+STATUS_MD = Path(os.environ.get(
+    "REACHY_STATUS_MD",
+    str(HOME / "reachy-boot" / "STATUS.md"),
+))
 
 # Prefer our bundled wakeword models (M7) over the refs copy; fall back to refs.
 _BUNDLED_WAKEWORDS = (
