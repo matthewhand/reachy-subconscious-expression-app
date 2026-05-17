@@ -31,7 +31,6 @@ log = logging.getLogger("guardian")
 # today (M26 persona voice still applies to whichever line is picked).
 WAKE_GREETINGS: tuple[str, ...] = (
     "Yes?",
-    "Hmm?",
     "I'm here.",
     "What's up?",
     "Mm-hm?",

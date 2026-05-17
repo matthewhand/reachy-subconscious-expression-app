@@ -171,6 +171,16 @@ def prebuild_wake_cache(
                           wav_path)
             failed += 1
             continue
+        # Some piper voices silently produce a 0-byte WAV for short
+        # interjections like "Hmm?" — refuse to cache silence so the
+        # executor's miss-path falls through to live synth instead.
+        if not data:
+            log.warning(
+                "wake-cache prebuild: empty WAV for text=%r voice=%r — skipping",
+                text, voice,
+            )
+            failed += 1
+            continue
         try:
             stored = _store(text, voice, data, base=base)
         except Exception:
