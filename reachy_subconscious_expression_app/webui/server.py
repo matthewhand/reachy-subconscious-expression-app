@@ -2075,19 +2075,29 @@ async def state_aggregator() -> StateResponse:
 # ---------- M50.5 — ambient-noise history (time series) ------------------
 #
 # The M50.1 publisher only writes a point-in-time snapshot; M50.5 adds a
-# rolling JSONL the publisher appends to on every ~5 s tick (cap 3600 ≈
-# 5 h). This endpoint serves the tail since N seconds ago so the Signals
+# bounded in-memory deque (HISTORY_MAXLEN entries ≈ 5 h at 5 s cadence)
+# that the publisher rewrites WHOLE to a tmpfs JSON file every tick. This
+# endpoint reads that snapshot + filters by ``since_s`` so the Signals
 # tab can render a real time-series chart.
+#
+# History was originally a SD-card-resident append-JSONL; rewritten
+# 2026-05-17 per user correction "the serverside should just be in
+# memory i dont need it wearing out the disk for this". The tmpfs
+# snapshot at /tmp/reachy-ambient-noise-history.json is RAM-backed
+# (zero SD wear) and survives only as long as the publisher process —
+# accepted tradeoff. The endpoint contract (`{ts_now, since_s, count,
+# thresholds, samples[]}`) is unchanged.
 
 _AMBIENT_HISTORY_DEFAULT_SINCE_S = 3600   # 1 h
 _AMBIENT_HISTORY_MAX_SINCE_S = 18000      # 5 h — matches the publisher cap
 
 
 class _AmbientHistorySample(BaseModel):
-    """One row from the JSONL — mirrors the publisher's per-line shape.
+    """One entry from the in-memory deque — mirrors the publisher's
+    per-entry shape.
 
     `rms` is nullable because the publisher writes `null` when the conv
-    app owns the mic (`suppressed=true`). Keeping the row in the response
+    app owns the mic (`suppressed=true`). Keeping the entry in the response
     lets the UI render the suppression gap instead of inferring silence.
     """
     ts: float
@@ -2100,7 +2110,7 @@ class _AmbientHistoryResponse(BaseModel):
     """M50.5 — tail of the ambient-noise time series.
 
     `thresholds` is re-attached at the top level (rather than per-sample)
-    so the chart can draw threshold bands without per-line repetition.
+    so the chart can draw threshold bands without per-entry repetition.
     Read from the live snapshot file (so retuning shows up immediately);
     falls back to the publisher's defaults if the snapshot is missing.
     """
@@ -2112,14 +2122,15 @@ class _AmbientHistoryResponse(BaseModel):
 
 
 def _ambient_noise_history_file() -> Path:
-    """Resolve the M50.5 history JSONL. Lives in
-    ``state_paths.ambient_noise_history_path()`` so the producer
-    (wakewords/ambient_noise.py) and this reader cannot drift apart.
-    Env-overridable via REACHY_AMBIENT_NOISE_HISTORY_FILE."""
-    from reachy_subconscious_expression_app.state_paths import (
-        ambient_noise_history_path,
+    """Resolve the M50.5 in-memory history snapshot file. Delegates to
+    ``wakewords.ambient_noise.ambient_noise_history_file()`` so the
+    producer and this reader cannot drift apart. Env-overridable via
+    REACHY_AMBIENT_NOISE_HISTORY_FILE; default
+    ``/tmp/reachy-ambient-noise-history.json`` (tmpfs/RAM)."""
+    from reachy_subconscious_expression_app.wakewords.ambient_noise import (
+        ambient_noise_history_file,
     )
-    return ambient_noise_history_path()
+    return ambient_noise_history_file()
 
 
 def _ambient_history_thresholds() -> dict[str, float]:
@@ -2141,15 +2152,16 @@ def _ambient_history_thresholds() -> dict[str, float]:
 
 
 def _read_ambient_history(path: Path, since_ts: float) -> list[dict]:
-    """Filter the JSONL to entries with ``ts >= since_ts``.
+    """Filter the tmpfs snapshot (JSON array of entries) to those with
+    ``ts >= since_ts``.
 
-    Missing file → empty list (no 500). Malformed lines are skipped
-    individually rather than dropping the whole tail (same shape as
-    `_state_auto_quiet_history`).
+    Missing file → empty list (no 500). Malformed JSON → empty list
+    (same failure-isolation pattern as `_state_auto_quiet_history`).
 
-    Read forwards from the start of the file. For our cap (3600 lines ≈
-    300 KB of JSON), a full scan is well under a millisecond — no need
-    for a reverse-seek optimisation.
+    The whole file is one ``json.load`` because the publisher writes
+    the whole deque atomically (tmp+rename), so a partial read is
+    impossible — no need for the per-line skip logic the JSONL version
+    used to carry.
     """
     if not path.exists():
         return []
@@ -2157,15 +2169,14 @@ def _read_ambient_history(path: Path, since_ts: float) -> list[dict]:
         raw = path.read_text()
     except OSError:
         return []
+    try:
+        entries = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(entries, list):
+        return []
     out: list[dict] = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
+    for row in entries:
         if not isinstance(row, dict):
             continue
         ts = row.get("ts")
@@ -2196,12 +2207,12 @@ async def ambient_noise_history(
         description=(
             "How far back to return samples, in seconds. Default 3600 (1 h),"
             f" capped at {_AMBIENT_HISTORY_MAX_SINCE_S} (5 h — matches the"
-            " publisher's on-disk cap)."
+            " publisher's in-memory deque cap)."
         ),
     ),
 ) -> _AmbientHistoryResponse:
-    """M50.5 — tail of the ambient-noise time series from the JSONL the
-    M50.1 publisher appends to on every ~5 s tick.
+    """M50.5 — tail of the ambient-noise time series read from the
+    tmpfs snapshot the M50.1 publisher rewrites on every ~5 s tick.
 
     Failure-isolated: missing file → ``{count: 0, samples: []}`` rather
     than 500. Returned `thresholds` come from the live snapshot so the
@@ -2210,7 +2221,9 @@ async def ambient_noise_history(
     The Signals tab's chart calls this once per refresh and replays the
     full window each time — keeps the client stateless and lets the user
     flip between window pills (5 min / 30 min / 1 h / 6 h / 5 h-max)
-    without page reloads.
+    without page reloads. History does NOT survive publisher-process
+    restart (in-memory deque + tmpfs snapshot, both wiped on
+    restart/reboot) — accepted tradeoff per user correction 2026-05-17.
     """
     now = time.time()
     path = _ambient_noise_history_file()

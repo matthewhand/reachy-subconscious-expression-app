@@ -316,34 +316,47 @@ def test_singleton_returns_same_instance():
         ambient_noise.reset_publisher_for_tests()
 
 
-# ---- M50.5 — rolling history JSONL ---------------------------------------
+# ---- M50.5 — in-memory history deque + tmpfs snapshot --------------------
+#
+# Re-shaped 2026-05-17: the original cut wrote each tick to a
+# SD-card-resident append-JSONL. Per user correction ("the serverside
+# should just be in memory i dont need it wearing out the disk for
+# this") the publisher now keeps a bounded in-memory deque and rewrites
+# the WHOLE deque to a tmpfs JSON file every tick. These tests pin the
+# new shape; the original JSONL/prune tests are gone (the code they
+# guarded is gone too).
 
-def _read_history_lines(path: Path) -> list[dict]:
-    """Convenience: parse the JSONL file into a list of dicts."""
+
+def _read_history_snapshot(path: Path) -> list[dict]:
+    """Convenience: parse the tmpfs snapshot (JSON array of entries)."""
     if not path.exists():
         return []
-    out: list[dict] = []
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        out.append(json.loads(line))
-    return out
+    return json.loads(path.read_text())
 
 
 def test_history_file_path_env_override(monkeypatch, tmp_path):
-    """REACHY_AMBIENT_NOISE_HISTORY_FILE redirects the JSONL output."""
-    custom = tmp_path / "custom-history.jsonl"
+    """REACHY_AMBIENT_NOISE_HISTORY_FILE redirects the snapshot output."""
+    custom = tmp_path / "custom-history.json"
     monkeypatch.setenv("REACHY_AMBIENT_NOISE_HISTORY_FILE", str(custom))
     assert ambient_noise.ambient_noise_history_file() == custom
 
 
-def test_publish_once_appends_one_history_line(tmp_path, monkeypatch):
-    """Each publish_once() must append exactly one line with the
-    {ts, rms, classification, suppressed} contract."""
+def test_history_file_default_is_tmpfs(monkeypatch):
+    """Default lives on /tmp (tmpfs/RAM on the Pi) so per-tick rewrites
+    don't touch the SD card. Pin the default so a future refactor
+    doesn't accidentally point it back at ~/.local/state/reachy/."""
+    monkeypatch.delenv("REACHY_AMBIENT_NOISE_HISTORY_FILE", raising=False)
+    p = ambient_noise.ambient_noise_history_file()
+    assert str(p).startswith("/tmp/"), f"expected /tmp/ default, got {p}"
+
+
+def test_publish_once_appends_one_history_entry(tmp_path, monkeypatch):
+    """Each publish_once() must append exactly one entry with the
+    {ts, rms, classification, suppressed} contract to the in-memory
+    deque AND mirror the whole deque to the snapshot file."""
     monkeypatch.delenv("REACHY_AMBIENT_NOISE_THRESHOLDS", raising=False)
     snap_p = tmp_path / "ambient.json"
-    hist_p = tmp_path / "history.jsonl"
+    hist_p = tmp_path / "history.json"
     pub = ambient_noise.AmbientNoisePublisher(
         path=snap_p, sample_interval=99.0, history_path=hist_p,
     )
@@ -351,7 +364,7 @@ def test_publish_once_appends_one_history_line(tmp_path, monkeypatch):
     pub.publish_once()
     pub.update_rms(0.18)
     pub.publish_once()
-    rows = _read_history_lines(hist_p)
+    rows = _read_history_snapshot(hist_p)
     assert len(rows) == 2
     for r in rows:
         assert set(r.keys()) == {"ts", "rms", "classification", "suppressed"}
@@ -361,92 +374,115 @@ def test_publish_once_appends_one_history_line(tmp_path, monkeypatch):
     assert rows[0]["classification"] == "normal"
     assert rows[1]["rms"] == pytest.approx(0.18)
     assert rows[1]["classification"] == "loud"
+    # The in-memory deque and the on-disk snapshot agree.
+    in_memory = pub.history_snapshot()
+    assert in_memory == rows
 
 
-def test_history_append_does_not_break_snapshot_on_failure(
+def test_history_snapshot_failure_does_not_break_publish(
         tmp_path, monkeypatch):
-    """A broken history-append must NOT bubble up — the live snapshot
-    contract takes precedence. publish_once() still returns True."""
+    """A broken snapshot write must NOT bubble up — the live snapshot
+    contract takes precedence. publish_once() still returns True and
+    the in-memory deque still records the entry."""
     snap_p = tmp_path / "ambient.json"
     # Point history at a path whose parent dir is a regular FILE so
-    # _history_append_line's mkdir + open both blow up.
+    # _atomic_write_history's mkdir + open both blow up.
     blocker = tmp_path / "history-blocker"
     blocker.write_text("not a directory")
-    bad_history = blocker / "history.jsonl"
+    bad_history = blocker / "history.json"
     pub = ambient_noise.AmbientNoisePublisher(
         path=snap_p, sample_interval=99.0, history_path=bad_history,
     )
     pub.update_rms(0.04)
     assert pub.publish_once() is True   # snapshot still wrote
     assert snap_p.exists()
+    # The in-memory deque is the source of truth and is unaffected.
+    assert len(pub.history_snapshot()) == 1
 
 
-def test_history_append_records_suppression(tmp_path, monkeypatch):
+def test_history_records_suppression(tmp_path, monkeypatch):
     """A suppressed publish (conv app owns the mic) writes
-    {rms: null, suppressed: true} — the UI uses these rows to render
+    {rms: null, suppressed: true} — the UI uses these entries to render
     gaps in the line."""
     _set_conv_alive_age(monkeypatch, tmp_path, age_seconds=5.0)
     snap_p = tmp_path / "ambient.json"
-    hist_p = tmp_path / "history.jsonl"
+    hist_p = tmp_path / "history.json"
     pub = ambient_noise.AmbientNoisePublisher(
         path=snap_p, sample_interval=99.0, history_path=hist_p,
     )
     pub.update_rms(0.5)
     pub.publish_once()
-    rows = _read_history_lines(hist_p)
+    rows = _read_history_snapshot(hist_p)
     assert len(rows) == 1
     assert rows[0]["rms"] is None
     assert rows[0]["suppressed"] is True
     assert rows[0]["classification"] == "silent"
 
 
-def test_history_prune_trips_at_threshold(tmp_path, monkeypatch):
-    """When the file passes HISTORY_PRUNE_TRIGGER lines, the next publish
-    trims it back to HISTORY_KEEP_AFTER_PRUNE — amortised O(1) appends."""
+def test_history_deque_is_bounded(tmp_path):
+    """The in-memory deque caps at HISTORY_MAXLEN — feeding more entries
+    silently evicts the oldest. No SD wear; no prune trigger; no temp
+    files; nothing to garbage-collect."""
     snap_p = tmp_path / "ambient.json"
-    hist_p = tmp_path / "history.jsonl"
-    # Pre-seed with HISTORY_PRUNE_TRIGGER + 1 lines so the next publish
-    # crosses the threshold. We don't go via publish_once for the seed —
-    # we just synthesize lines so the test stays fast.
-    with hist_p.open("w") as f:
-        for i in range(ambient_noise.HISTORY_PRUNE_TRIGGER + 1):
-            f.write(json.dumps({
-                "ts": float(i),
-                "rms": 0.05,
-                "classification": "quiet",
-                "suppressed": False,
-            }) + "\n")
-    assert ambient_noise._history_line_count(hist_p) == \
-        ambient_noise.HISTORY_PRUNE_TRIGGER + 1
-
+    hist_p = tmp_path / "history.json"
     pub = ambient_noise.AmbientNoisePublisher(
         path=snap_p, sample_interval=99.0, history_path=hist_p,
     )
-    pub.update_rms(0.07)
-    pub.publish_once()  # adds one MORE line, then prunes
+    base = time.time()
+    n = ambient_noise.HISTORY_MAXLEN + 50
+    for i in range(n):
+        pub._record_history({
+            "ts": base + i,
+            "rms_now": 0.05,
+            "classification": "quiet",
+            "suppressed": False,
+        })
+    all_entries = pub.history_snapshot()
+    assert len(all_entries) == ambient_noise.HISTORY_MAXLEN
+    # The OLDEST entries fell off; only the tail survives.
+    assert all_entries[0]["ts"] == pytest.approx(base + 50)
+    assert all_entries[-1]["ts"] == pytest.approx(base + n - 1)
+    # And the on-disk snapshot matches — same bounded copy.
+    rows = _read_history_snapshot(hist_p)
+    assert len(rows) == ambient_noise.HISTORY_MAXLEN
 
-    n_after = ambient_noise._history_line_count(hist_p)
-    assert n_after == ambient_noise.HISTORY_KEEP_AFTER_PRUNE, \
-        f"expected {ambient_noise.HISTORY_KEEP_AFTER_PRUNE} after prune, got {n_after}"
-    # The newest line (just appended) must survive the prune.
-    rows = _read_history_lines(hist_p)
-    assert rows[-1]["rms"] == pytest.approx(0.07)
 
-
-def test_history_prune_leaves_no_tmp_leftovers(tmp_path):
-    """The prune uses tmp+rename atomic write — verify no .tmp files
-    survive a successful prune."""
-    hist_p = tmp_path / "history.jsonl"
-    with hist_p.open("w") as f:
-        for i in range(ambient_noise.HISTORY_PRUNE_TRIGGER + 50):
-            f.write(json.dumps({
-                "ts": float(i), "rms": 0.05,
-                "classification": "quiet", "suppressed": False,
-            }) + "\n")
-    kept = ambient_noise._history_prune(
-        hist_p, ambient_noise.HISTORY_KEEP_AFTER_PRUNE,
+def test_history_snapshot_filters_by_since_s(tmp_path):
+    """history_snapshot(since_s=...) drops entries older than the cutoff."""
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=tmp_path / "ambient.json", sample_interval=99.0,
+        history_path=tmp_path / "history.json",
     )
-    assert kept == ambient_noise.HISTORY_KEEP_AFTER_PRUNE
+    now = time.time()
+    # Seed entries directly via _record_history with explicit ts.
+    for ts in (now - 7200, now - 600, now - 30):
+        pub._record_history({
+            "ts": ts, "rms_now": 0.05,
+            "classification": "quiet", "suppressed": False,
+        })
+    # since_s=300 keeps only the now-30 entry.
+    filtered = pub.history_snapshot(since_s=300, now=now)
+    assert len(filtered) == 1
+    assert filtered[0]["ts"] == pytest.approx(now - 30)
+    # since_s=900 keeps the now-600 and now-30 entries.
+    filtered2 = pub.history_snapshot(since_s=900, now=now)
+    assert [e["ts"] for e in filtered2] == [pytest.approx(now - 600),
+                                            pytest.approx(now - 30)]
+    # since_s=None returns the full deque (3 entries).
+    assert len(pub.history_snapshot(since_s=None)) == 3
+
+
+def test_history_snapshot_leaves_no_tmp_leftovers(tmp_path):
+    """The snapshot rewrite uses tmp+rename atomic write — verify no
+    .tmp files survive."""
+    snap_p = tmp_path / "ambient.json"
+    hist_p = tmp_path / "history.json"
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=snap_p, sample_interval=99.0, history_path=hist_p,
+    )
+    for _ in range(5):
+        pub.update_rms(0.05)
+        pub.publish_once()
     leftover = [
         f.name for f in tmp_path.iterdir()
         if f.name.startswith(".ambient-noise-history.")
@@ -454,14 +490,10 @@ def test_history_prune_leaves_no_tmp_leftovers(tmp_path):
     assert leftover == [], f"tmp file leaked: {leftover}"
 
 
-def test_history_line_count_missing_file_is_zero(tmp_path):
-    assert ambient_noise._history_line_count(tmp_path / "nope.jsonl") == 0
-
-
-def test_history_append_creates_parent_dir(tmp_path):
-    """The append helper auto-creates the parent dir so the publisher
-    doesn't have to special-case first-boot."""
-    nested = tmp_path / "deep" / "nested" / "history.jsonl"
-    ambient_noise._history_append_line(nested, '{"x":1}')
+def test_history_snapshot_creates_parent_dir(tmp_path):
+    """The atomic-write helper auto-creates the parent dir so the
+    publisher doesn't have to special-case first-boot."""
+    nested = tmp_path / "deep" / "nested" / "history.json"
+    ambient_noise._atomic_write_history(nested, [{"x": 1}])
     assert nested.exists()
-    assert nested.read_text() == '{"x":1}\n'
+    assert json.loads(nested.read_text()) == [{"x": 1}]

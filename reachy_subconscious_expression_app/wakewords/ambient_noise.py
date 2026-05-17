@@ -47,12 +47,16 @@ Env knobs:
 - ``REACHY_AMBIENT_NOISE_SAMPLE_S`` — publish cadence (default 5.0).
 - ``REACHY_AMBIENT_NOISE_THRESHOLDS`` — CSV
   ``"silent,quiet,normal,loud"`` (default ``"0.01,0.05,0.15,0.30"``).
-- ``REACHY_AMBIENT_NOISE_HISTORY_FILE`` — M50.5 rolling JSONL of every
-  publish (default ``~/.local/state/reachy/ambient-noise-history.jsonl``).
-  One line per publish: ``{ts, rms, classification, suppressed}``. Capped
-  to the last 3600 entries (~5 h at 5 s cadence) — checked every tick,
-  pruned via atomic tmp+rename when the line count crosses 4000 so the
-  hot path stays a single appended line.
+- ``REACHY_AMBIENT_NOISE_HISTORY_FILE`` — M50.5 in-memory history
+  snapshot path (default ``/tmp/reachy-ambient-noise-history.json``).
+  The publisher keeps a bounded in-memory deque of the last
+  ``HISTORY_MAXLEN`` (3600) entries and rewrites the WHOLE deque to
+  this file every tick (atomic tmp+rename of a JSON blob — NOT an
+  append-JSONL). The default lives on tmpfs (RAM-backed) so steady
+  rewrites do not wear the SD card. History starts fresh on
+  publisher-process restart — accepted tradeoff per user correction
+  2026-05-17 ("the serverside should just be in memory i dont need
+  it wearing out the disk for this").
 
 Best-effort everywhere: any failure (no numpy, disk full, the conv-alive
 stat racing, …) logs at WARN/DEBUG and the listener carries on. Wake-word
@@ -92,14 +96,22 @@ SLOT_WIDTH_S = 0.5
 SLOTS_5_MIN = int(5 * 60 / SLOT_WIDTH_S)    # 600
 SLOTS_30_MIN = int(30 * 60 / SLOT_WIDTH_S)  # 3600
 
-# M50.5 — rolling history JSONL cap. Default cadence is 5 s, so 3600
-# entries is ~5 hours of time-series. We check the line count on every
-# publish; only when it crosses HISTORY_PRUNE_TRIGGER (>4000) do we
-# actually rewrite the file, keeping the last HISTORY_KEEP_AFTER_PRUNE
-# (3600) lines. That makes the append O(1) amortised — the prune is the
-# only O(n) step and only fires once every ~400 ticks (~33 minutes at 5s).
-HISTORY_KEEP_AFTER_PRUNE = 3600
-HISTORY_PRUNE_TRIGGER = 4000
+# M50.5 — in-memory history deque cap. Default cadence is 5 s, so 3600
+# entries is ~5 hours of time-series. The publisher appends one entry
+# per tick to a bounded deque (maxlen=HISTORY_MAXLEN), then rewrites
+# the WHOLE deque to the snapshot file on every tick. The deque bound
+# is the cap — there is no prune step, no append-JSONL, no SD-card
+# wear. Per user correction 2026-05-17 ("the serverside should just be
+# in memory i dont need it wearing out the disk for this") the default
+# history-file path lives on tmpfs (/tmp/reachy-ambient-noise-history.json)
+# so even the snapshot rewrite never touches the SD card.
+HISTORY_MAXLEN = 3600
+
+# Default M50.5 in-memory history snapshot path. /tmp is tmpfs (RAM-
+# backed) on the Pi, so rewriting ~70 KB of JSON every 5 s here is
+# zero-wear on the SD card. Env-overridable for tests via
+# REACHY_AMBIENT_NOISE_HISTORY_FILE.
+DEFAULT_HISTORY_FILE = Path("/tmp/reachy-ambient-noise-history.json")
 
 # Conv-alive heartbeat contract (matches agents/completion_handler.py).
 CONV_ALIVE_FILE = Path("/tmp/reachy-conv-alive")
@@ -115,17 +127,19 @@ def ambient_noise_file() -> Path:
 
 
 def ambient_noise_history_file() -> Path:
-    """Resolve the M50.5 rolling-history JSONL path.
+    """Resolve the M50.5 in-memory history snapshot path.
 
-    Delegates to ``state_paths.ambient_noise_history_path`` so the
+    Env-overridable via ``REACHY_AMBIENT_NOISE_HISTORY_FILE`` so tests
+    can redirect the per-tick snapshot rewrite to a tmp dir, and the
     publisher + the ``/ambient_noise/history`` endpoint share one
-    implementation and one env var
-    (``REACHY_AMBIENT_NOISE_HISTORY_FILE``). Imported lazily so a
-    ``state_paths`` import failure (e.g. during partial-install testing)
-    can't break the publisher — the caller catches and degrades gracefully.
+    implementation (they cannot drift). Default
+    ``/tmp/reachy-ambient-noise-history.json`` is tmpfs/RAM-backed on
+    the Pi — zero SD card wear per user correction 2026-05-17.
     """
-    from ..state_paths import ambient_noise_history_path
-    return ambient_noise_history_path()
+    override = os.environ.get("REACHY_AMBIENT_NOISE_HISTORY_FILE")
+    if override:
+        return Path(override)
+    return DEFAULT_HISTORY_FILE
 
 
 def sample_interval_s() -> float:
@@ -271,83 +285,25 @@ def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
-# ---- M50.5 — rolling history JSONL ---------------------------------------
+# ---- M50.5 — in-memory history snapshot ----------------------------------
 
-def _history_append_line(path: Path, line: str) -> None:
-    """Append a single JSON line atomically. The line is written in one
-    ``write()`` call under ``O_APPEND`` so concurrent readers/writers do
-    not see torn payloads (POSIX guarantees a single ``write`` under
-    O_APPEND is atomic up to PIPE_BUF; one ~80-byte JSON line is well
-    under that). Creates the parent dir on first call.
+def _atomic_write_history(path: Path, payload: list[dict[str, Any]]) -> None:
+    """Atomically rewrite the full in-memory history deque to ``path``.
 
-    Always terminates the line with ``\\n`` regardless of whether the
-    caller passed one — defensive: a half-written line at the tail is
-    the classic JSONL footgun.
+    Same tmp+rename pattern as :func:`_atomic_write` (readers never see
+    a torn blob). The whole deque goes out as a JSON array — at 3600
+    entries of ~80 bytes each this is ~300 KB max, rewritten every 5 s,
+    landing on tmpfs (RAM, not the SD card) by default. Negligible RAM
+    churn; zero disk wear.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = line if line.endswith("\n") else line + "\n"
-    # O_APPEND + single write keeps multi-process appenders honest. We
-    # don't fsync per line — durability across a power loss is not worth
-    # the wear on the Pi's SD card; the publisher rebuilds the trend on
-    # every restart anyway and the snapshot file (which is fsync-light
-    # too) carries the live state.
-    fd = os.open(
-        str(path),
-        os.O_WRONLY | os.O_CREAT | os.O_APPEND,
-        0o644,
-    )
-    try:
-        os.write(fd, payload.encode("utf-8"))
-    finally:
-        os.close(fd)
-
-
-def _history_line_count(path: Path) -> int:
-    """Count newline-terminated lines without loading the whole file into
-    memory. Returns 0 if the file is absent or unreadable.
-
-    Counts bytes equal to ``\\n`` — fast (binary-mode) and correct for
-    our writer that always terminates each line. A trailing partial line
-    (e.g. crashed mid-write) is undercounted by 1, which is fine: the
-    prune trigger has 400 lines of slack so we never trim too aggressively.
-    """
-    try:
-        with open(path, "rb") as f:
-            count = 0
-            while True:
-                chunk = f.read(65536)
-                if not chunk:
-                    return count
-                count += chunk.count(b"\n")
-    except FileNotFoundError:
-        return 0
-    except OSError:
-        return 0
-
-
-def _history_prune(path: Path, keep: int) -> int:
-    """Truncate ``path`` to the last ``keep`` lines via atomic tmp+rename.
-
-    Returns the number of lines kept (or 0 on any failure — the caller
-    logs and carries on; an unprune-able history is annoying but not
-    fatal).
-    """
-    try:
-        with open(path, "rb") as f:
-            lines = f.readlines()
-    except FileNotFoundError:
-        return 0
-    if len(lines) <= keep:
-        return len(lines)
-    tail = lines[-keep:]
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(
         prefix=".ambient-noise-history.", suffix=".tmp",
         dir=str(path.parent),
     )
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.writelines(tail)
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f)
         os.replace(tmp, path)
     except Exception:
         try:
@@ -355,7 +311,6 @@ def _history_prune(path: Path, keep: int) -> int:
         except OSError:
             pass
         raise
-    return len(tail)
 
 
 # ---- rolling window + publisher -------------------------------------------
@@ -390,22 +345,23 @@ class AmbientNoisePublisher:
             else sample_interval_s()
         )
         self.thresholds = thresholds_override or thresholds()
-        # M50.5 — rolling history JSONL. Resolved lazily from
-        # state_paths.ambient_noise_history_path() when no explicit path
-        # was passed, so test monkeypatches of XDG_STATE_HOME or
-        # REACHY_AMBIENT_NOISE_HISTORY_FILE take effect even when the
-        # publisher is built before env is set.
+        # M50.5 — in-memory history snapshot path. Resolved lazily so a
+        # test monkeypatch of REACHY_AMBIENT_NOISE_HISTORY_FILE takes
+        # effect even when the publisher is built before env is set.
         if history_path is not None:
             self.history_path: Optional[Path] = history_path
         else:
             try:
                 self.history_path = ambient_noise_history_file()
             except Exception:
-                # Defensive: an unreachable XDG dir should NOT take the
-                # snapshot publisher down — we just skip the JSONL.
+                # Defensive: an unreachable path resolver should NOT
+                # take the snapshot publisher down — we just skip the
+                # per-tick history snapshot rewrite. The in-memory
+                # deque keeps filling so an in-process reader still works.
                 log.warning(
                     "ambient-noise history path unresolvable; "
-                    "history-append disabled", exc_info=True,
+                    "tmpfs history-snapshot rewrite disabled",
+                    exc_info=True,
                 )
                 self.history_path = None
 
@@ -415,6 +371,20 @@ class AmbientNoisePublisher:
         self._latest_rms: Optional[float] = None
         self._samples_n: int = 0
         self._last_slot_ts: float = 0.0
+
+        # M50.5 in-memory history (replaces the original SD-card-resident
+        # JSONL per user correction 2026-05-17 "the serverside should
+        # just be in memory i dont need it wearing out the disk for
+        # this"). Each entry: {ts, rms, classification, suppressed}.
+        # Bounded deque = self-pruning, O(1) appends, O(n) snapshot copy
+        # under the lock — n <= HISTORY_MAXLEN so the upper bound on
+        # snapshot work is fixed.
+        self._history: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAXLEN)
+        # Reader lock for the deque. Writes happen on the timer thread
+        # in publish_once(); reads happen on whatever thread calls
+        # history_snapshot() (typically the FastAPI worker thread when
+        # the /ambient_noise/history endpoint fires).
+        self._history_lock = threading.Lock()
 
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -473,16 +443,21 @@ class AmbientNoisePublisher:
         }
 
     def publish_once(self, *, now: Optional[float] = None) -> bool:
-        """Write one JSON snapshot atomically AND append one history line.
+        """Write one JSON snapshot atomically AND refresh the in-memory
+        history deque + its tmpfs snapshot file.
 
         Two writes per tick:
 
-        1. The snapshot — atomic tmp+rename of the JSON blob (existing
-           contract, consumers read it as a whole-file).
-        2. The M50.5 history line — single ``write()`` under ``O_APPEND``
-           to the JSONL. Failure here is non-fatal (logs DEBUG and the
-           snapshot is still considered a success) because the time-series
-           is observability; the live snapshot is the contract.
+        1. The snapshot — atomic tmp+rename of the live-point JSON blob
+           (existing M50.1 contract, consumers read it as a whole-file).
+        2. The M50.5 history — append one entry to the bounded in-memory
+           deque, then atomic tmp+rename rewrite the WHOLE deque as a
+           JSON array to ``self.history_path`` (default
+           ``/tmp/reachy-ambient-noise-history.json`` on tmpfs/RAM —
+           zero SD card wear per user correction 2026-05-17). Failure
+           here is non-fatal (logs DEBUG and the snapshot is still
+           considered a success) because the time-series is
+           observability; the live snapshot is the contract.
 
         Both happen on the publisher's OWN timer thread, never on the
         audio callback — the audio thread's <0.1 ms-per-sample budget is
@@ -495,56 +470,77 @@ class AmbientNoisePublisher:
             log.debug("ambient-noise publish failed for %s", self.path,
                       exc_info=True)
             return False
-        # History append is best-effort and isolated from the snapshot's
-        # success signal — a broken history file must never block the
-        # live-snapshot contract.
-        self._append_history(payload)
+        # History maintenance is best-effort and isolated from the
+        # snapshot's success signal — a broken history file must never
+        # block the live-snapshot contract.
+        self._record_history(payload)
         return True
 
-    def _append_history(self, payload: dict[str, Any]) -> None:
-        """Best-effort: append one ``{ts, rms, classification, suppressed}``
-        line and prune when the file grows past HISTORY_PRUNE_TRIGGER.
+    def _record_history(self, payload: dict[str, Any]) -> None:
+        """Append one ``{ts, rms, classification, suppressed}`` entry to
+        the in-memory deque and rewrite the tmpfs snapshot file with
+        the whole deque.
 
         Why this is the right shape:
 
         - We drop the rolling averages — they're derived from `rms` and
-          would just bloat the file (and they're already in the snapshot).
-        - We drop `thresholds` — they live in the snapshot and the
-          /ambient_noise/history endpoint re-attaches the current ones
-          so the chart can re-render bands without per-line repetition.
+          would just bloat the snapshot (and they're already in the
+          live-point file).
+        - We drop `thresholds` — they live in the live-point snapshot
+          and the /ambient_noise/history endpoint re-attaches the
+          current ones so the chart can re-render bands without
+          per-entry repetition.
         - We KEEP `suppressed` so the UI can render gaps where the conv
           app owned the mic (instead of misreading them as silence).
         """
-        if self.history_path is None:
-            return
-        line = json.dumps({
+        entry = {
             "ts": payload.get("ts"),
             "rms": payload.get("rms_now"),  # may be None when suppressed
             "classification": payload.get("classification"),
             "suppressed": bool(payload.get("suppressed", False)),
-        })
+        }
+        with self._history_lock:
+            self._history.append(entry)
+            # Snapshot under the same lock so the file we write matches
+            # the deque a concurrent history_snapshot() reader would see.
+            snapshot = list(self._history)
+        if self.history_path is None:
+            return
         try:
-            _history_append_line(self.history_path, line)
+            _atomic_write_history(self.history_path, snapshot)
         except Exception:
             log.debug(
-                "ambient-noise history append failed for %s",
+                "ambient-noise history snapshot write failed for %s",
                 self.history_path, exc_info=True,
             )
-            return
-        # Prune check is amortised O(1): we only count lines, and only
-        # rewrite the file when count > HISTORY_PRUNE_TRIGGER. At the
-        # default 5 s cadence + 3600-keep / 4000-trigger spread, the
-        # prune runs once every ~33 minutes.
-        try:
-            n = _history_line_count(self.history_path)
-            if n > HISTORY_PRUNE_TRIGGER:
-                kept = _history_prune(self.history_path, HISTORY_KEEP_AFTER_PRUNE)
-                log.info(
-                    "ambient-noise history pruned: %d -> %d lines (%s)",
-                    n, kept, self.history_path,
-                )
-        except Exception:
-            log.debug("ambient-noise history prune failed", exc_info=True)
+
+    def history_snapshot(
+        self, since_s: Optional[float] = None,
+        *, now: Optional[float] = None,
+    ) -> list[dict[str, Any]]:
+        """Return a copy of the in-memory history deque, optionally
+        filtered to entries with ``ts >= now - since_s``.
+
+        ``since_s=None`` returns the full deque. Cheap (O(n) copy under
+        the lock); the deque is bounded so n <= HISTORY_MAXLEN.
+
+        Exposed for in-process readers (tests, future same-process
+        consumers). The cross-process ``/ambient_noise/history``
+        endpoint reads the tmpfs snapshot file instead — see
+        :func:`ambient_noise_history_file`.
+        """
+        cutoff = (
+            ((now if now is not None else time.time()) - since_s)
+            if since_s is not None else None
+        )
+        with self._history_lock:
+            entries = list(self._history)
+        if cutoff is None:
+            return entries
+        return [
+            e for e in entries
+            if isinstance(e.get("ts"), (int, float)) and e["ts"] >= cutoff
+        ]
 
     # ---- lifecycle ------------------------------------------------------
 
