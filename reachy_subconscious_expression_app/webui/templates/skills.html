@@ -14,7 +14,7 @@
 
 {% if errors %}
 <section>
-  <h3 style="color:#c66">Skills that failed to load</h3>
+  <h3 class="t-danger">Skills that failed to load</h3>
   <table>
     <thead><tr><th>file</th><th>reason</th></tr></thead>
     <tbody>
@@ -45,12 +45,12 @@
         </p>
       {% endif %}
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
-        <button @click="
+        <button class="btn btn--ghost" @click="
           if (showBody) { showBody = false; return; }
           busy = true;
           fetch('/skills/{{ s.frontmatter.name }}')
             .then(r => r.json()).then(d => { body = d.body || d.error; busy = false; showBody = true; });
-        " x-text="showBody ? 'hide body' : 'preview body (what the LLM sees)'"></button>
+        " x-text="showBody ? 'Hide body' : 'Preview body (what the LLM sees)'"></button>
       </div>
       <template x-if="showBody">
         <pre class="ascii" style="font-size:11px;margin-top:6px;max-height:360px;overflow:auto" x-text="body"></pre>

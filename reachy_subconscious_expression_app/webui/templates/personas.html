@@ -8,6 +8,7 @@
   </p>
 </section>
 
+<div class="scroll-x">
 <table class="personas">
   <thead>
     <tr><th>Wake-word</th><th>Persona</th><th>Voice</th><th>Wake emotion</th><th>Attitude</th></tr>
@@ -30,6 +31,7 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 
 <section style="margin-top:24px">
   <h3>Tools available to all personas (current build)</h3>
@@ -53,6 +55,7 @@
 
 <section style="margin-top:24px">
   <h3>Summary mapping</h3>
+  <div class="scroll-x">
   <table>
     <thead><tr><th>Wake</th><th>→</th><th>Persona</th><th>+</th><th>Voice</th><th>+</th><th>Wake emotion</th></tr></thead>
     <tbody>
@@ -69,6 +72,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 
 {% endblock %}

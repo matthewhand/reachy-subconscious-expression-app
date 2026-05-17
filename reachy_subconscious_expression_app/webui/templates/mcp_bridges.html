@@ -28,14 +28,14 @@
     toggle on overrides the matching id in the base. The final aggregate (rightmost panel) is what the
     subprocess manager actually launches at next conv-thread restart.
   </p>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+  <div class="grid-2col-md" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
     <div>
       <label style="font-size:11px;color:var(--muted)">your base (editable)</label>
       <textarea x-model="baseText" rows="14"
                 placeholder='{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"], "env": {}}}}'
                 style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"></textarea>
       <div class="actions" style="margin-top:4px">
-        <button :disabled="saving" @click="
+        <button class="btn btn--primary" :disabled="saving" @click="
           saving = true; saved = false; error = null;
           let data; try { data = JSON.parse(baseText || '{}'); } catch (e) { error = 'invalid JSON: ' + e.message; saving = false; return; }
           const fd = new FormData(); fd.append('payload', baseText);
@@ -46,14 +46,14 @@
               else { error = o.body.error || 'save failed'; }
               saving = false;
             });
-        ">save base</button>
-        <button @click="
+        ">Save</button>
+        <button class="btn btn--danger" @click="
           if (!confirm('Clear the base config?')) return;
           fetch('/mcp_bridges/base/clear', { method: 'POST' })
             .then(() => location.reload());
-        " style="color:#c66">clear</button>
-        <span x-show="saved" x-transition style="color:#7c7">✓ saved · reloading</span>
-        <span x-show="error" x-text="error" style="color:#c66"></span>
+        ">Clear</button>
+        <span x-show="saved" x-transition class="t-ok">✓ saved · reloading</span>
+        <span x-show="error" x-text="error" class="t-danger"></span>
       </div>
     </div>
     <div>
@@ -63,6 +63,7 @@
   </div>
 </section>
 
+<div class="scroll-x">
 <table class="bridges">
   <thead>
     <tr><th></th><th>Server</th><th>Description</th><th>Spec / source</th><th>Filter</th><th></th></tr>
@@ -102,8 +103,8 @@
           </template>
         </td>
         <td>
-          <button @click="editing = !editing">edit</button>
-          <button @click="
+          <button class="btn btn--ghost btn--small" @click="editing = !editing">Edit</button>
+          <button class="btn btn--small" @click="
             testing = true; testResult = null;
             const fd = new FormData();
             fd.append('server_id', '{{ s.id }}');
@@ -111,14 +112,14 @@
               .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
               .then(o => { testResult = o; testing = false; })
               .catch(e => { testResult = { ok: false, body: { error: String(e) } }; testing = false; });
-          ">test</button>
+          ">Test</button>
           {% if s.source == 'custom' %}
-            <button @click="
-              if (!confirm('Remove custom bridge {{ s.id }}?')) return;
+            <button class="btn btn--danger btn--small" @click="
+              if (!confirm('Delete custom bridge {{ s.id }}?')) return;
               const fd = new FormData(); fd.append('server_id', '{{ s.id }}');
               fetch('/mcp_bridges/remove', { method: 'POST', body: fd })
                 .then(() => location.reload());
-            " style="color:#c66">remove</button>
+            ">Delete</button>
           {% endif %}
         </td>
       </tr>
@@ -129,13 +130,13 @@
             <textarea x-model="fragment" rows="3"
                       style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
             <div class="actions">
-              <button @click="
+              <button class="btn btn--primary" @click="
                 const fd = new FormData();
                 fd.append('server_id', '{{ s.id }}');
                 fd.append('text', fragment);
                 fetch('/mcp_bridges/prompt_fragment', { method: 'POST', body: fd })
                   .then(r => r.json()).then(d => { saved = d.ok; setTimeout(() => saved = false, 2000); });
-              ">save fragment</button>
+              ">Save</button>
               <span class="saved-flash" x-show="saved" x-transition>✓ saved</span>
             </div>
 
@@ -150,14 +151,14 @@
                    style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"
                    :disabled="filterMode === 'none'">
             <div class="actions">
-              <button @click="
+              <button class="btn btn--primary" @click="
                 const fd = new FormData();
                 fd.append('server_id', '{{ s.id }}');
                 fd.append('mode', filterMode);
                 fd.append('tools', filterTools);
                 fetch('/mcp_bridges/tool_filter', { method: 'POST', body: fd })
                   .then(r => r.json()).then(d => { saved = d.ok; setTimeout(() => saved = false, 2000); });
-              ">save filter</button>
+              ">Save</button>
             </div>
 
             <template x-if="testing">
@@ -166,7 +167,7 @@
             <template x-if="testResult">
               <div style="font-size:12px">
                 <strong x-text="testResult.ok ? '✓ bridge probe succeeded' : '✗ bridge probe failed'"
-                        :style="{color: testResult.ok ? '#7c7' : '#c66'}"></strong>
+                        :class="testResult.ok ? 't-ok' : 't-danger'"></strong>
                 <template x-if="testResult.ok">
                   <div class="muted">
                     discovered <span x-text="testResult.body.tool_count_discovered"></span> tools
@@ -185,6 +186,7 @@
     </tbody>
     {% endfor %}
 </table>
+</div>
 
 <section style="margin-top:24px">
   <h3>Add a custom MCP bridge</h3>
@@ -194,7 +196,7 @@
                  command: 'uvx', args: 'mcp-openapi-proxy',
                  env_json: '{\n  \042OPENAPI_SPEC_URL\042: \042https://...\042\n}',
                  prompt_fragment: '' }">
-    <button @click="formOpen = !formOpen" x-text="formOpen ? 'cancel' : '+ add custom bridge'"></button>
+    <button class="btn btn--ghost" @click="formOpen = !formOpen" x-text="formOpen ? 'Cancel' : '+ Add custom bridge'"></button>
     <div x-show="formOpen" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:12px;border:1px solid var(--border);background:var(--bg-2)">
       <label>id (unique) <input x-model="server_id" placeholder="my_api" style="width:100%"></label>
       <label>display name <input x-model="display_name" placeholder="My API" style="width:100%"></label>
@@ -204,7 +206,7 @@
       <label>env (JSON; use <code>${VAR}</code> for secrets) <textarea x-model="env_json" rows="6" style="width:100%;font-family:var(--mono);font-size:12px"></textarea></label>
       <label>prompt fragment <textarea x-model="prompt_fragment" rows="2" style="width:100%"></textarea></label>
       <div class="actions">
-        <button :disabled="busy || !server_id" @click="
+        <button class="btn btn--primary" :disabled="busy || !server_id" @click="
           busy = true; result = null;
           const fd = new FormData();
           fd.append('server_id', server_id);
@@ -217,9 +219,9 @@
           fetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
             .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
             .then(o => { result = o; busy = false; if (o.body.ok) setTimeout(() => location.reload(), 800); });
-        ">save</button>
+        ">Save</button>
         <template x-if="result">
-          <span :style="{color: result.body.ok ? '#7c7' : '#c66'}"
+          <span :class="result.body.ok ? 't-ok' : 't-danger'"
                 x-text="result.body.ok ? '✓ added' : ('✗ ' + (result.body.error || 'collision with preloaded'))"></span>
         </template>
       </div>

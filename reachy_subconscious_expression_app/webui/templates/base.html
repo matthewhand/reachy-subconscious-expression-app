@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Reachy Subconscious Expression — {{ page|capitalize }}</title>
   <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/vendor/htmx.min.js"></script>
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body x-data="{ wsState: null }" x-init="
@@ -20,13 +19,34 @@
     </div>
     <div class="live-state" x-show="wsState">
       <span class="ws-dot"></span>
-      <span x-text="wsState ? `current: ${wsState.current_milestone ? wsState.current_milestone.id + ' — ' + wsState.current_milestone.title : 'idle'}` : ''"></span>
+      <template x-if="wsState && wsState.signals && wsState.signals.current_state && wsState.signals.current_state !== '(M5+) not yet wired'">
+        <span class="chip"
+              :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
+              x-text="wsState.signals.current_state.toLowerCase()"></span>
+      </template>
+      <template x-if="wsState && wsState.header && wsState.header.persona">
+        <span class="chip chip--persona" x-text="wsState.header.persona.name || wsState.header.persona.id"></span>
+      </template>
+      <template x-if="wsState && wsState.header && wsState.header.voice_engine">
+        <span class="chip chip--voice" x-text="wsState.header.voice_engine"></span>
+      </template>
+      <template x-if="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
+        <span class="chip chip--quiet" title="Quiet mode active">quiet</span>
+      </template>
+      <template x-if="wsState && wsState.current_milestone">
+        <span class="chip chip--milestone"
+              x-text="wsState.current_milestone.id + ' — ' + wsState.current_milestone.title"></span>
+      </template>
     </div>
   </header>
 
   <nav>
-    {% for slug, label in nav %}
-      <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}">{{ label }}</a>
+    {% for group_label, group_items in nav_groups %}
+      <span class="nav-group-label">{{ group_label }}</span>
+      {% for slug, label in group_items %}
+        <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}">{{ label }}</a>
+      {% endfor %}
+      {% if not loop.last %}<span class="nav-sep">|</span>{% endif %}
     {% endfor %}
   </nav>
 

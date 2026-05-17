@@ -33,6 +33,7 @@
 
 <section>
   <h3>Available agents</h3>
+  <div class="scroll-x">
   <table>
     <thead><tr><th></th><th>Agent</th><th>Configured</th><th>Enabled</th><th>Selected</th></tr></thead>
     <tbody>
@@ -51,7 +52,7 @@
           </td>
           <td>
             {% if a.configured %}
-              <span style="color:#7c7">✓ configured</span>
+              <span class="t-ok">✓ configured</span>
             {% else %}
               <span class="muted">unconfigured</span>
             {% endif %}
@@ -76,6 +77,7 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 
 <section x-data='{
@@ -88,11 +90,11 @@
   <p class="muted" style="font-size:13px">Fires one run against the currently-selected agent. Returns the run handle immediately — the completion handler (subconscious thread) drives the SSE stream and routes the final output.</p>
   <textarea x-model="input" rows="3"
             style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
-  <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+  <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
     <label style="font-size:11px;color:var(--muted)">session_id (optional):</label>
     <input type="text" x-model="session"
            style="flex:1;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:4px;font-family:var(--mono);font-size:11px">
-    <button :disabled="busy" @click="
+    <button class="btn btn--primary" :disabled="busy" @click="
       busy = true; result = null;
       const fd = new FormData();
       fd.append('input', input);
@@ -100,7 +102,7 @@
       fetch('/agents/submit', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => { result = o; busy = false; });
-    ">submit run</button>
+    ">Run</button>
   </div>
   <template x-if="result">
     <pre class="ascii" style="font-size:11px;margin-top:8px" x-text="JSON.stringify(result, null, 2)"></pre>

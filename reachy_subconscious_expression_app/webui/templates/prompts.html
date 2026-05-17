@@ -23,7 +23,7 @@
       <input type="hidden" name="name" value="{{ p.name }}">
       <textarea name="text" rows="14">{{ p.text }}</textarea>
       <div class="actions">
-        <button type="submit">Save</button>
+        <button type="submit" class="btn btn--primary">Save</button>
         <span class="saved-flash" x-show="saved" x-transition>
           ✓ saved at <span x-text="savedAt"></span>
         </span>

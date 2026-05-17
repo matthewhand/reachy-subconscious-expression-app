@@ -23,18 +23,35 @@ html, body {
 header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--bg-2);
+  flex-wrap: wrap; gap: 8px;
 }
 .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
 .brand .version { color: var(--muted); font-size: 12px; margin-left: 6px; font-family: var(--mono); }
-.live-state { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+.live-state { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ws-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
   box-shadow: 0 0 8px var(--ok); animation: pulse 2s infinite; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 
-nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+/* header live-state chips */
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 10px; font-family: var(--mono);
+  font-size: 11px; background: var(--bg-3); border: 1px solid var(--border);
+  color: var(--fg);
+}
+.chip--awake { color: var(--ok); border-color: #2d5a35; }
+.chip--sleeping { color: var(--muted); }
+.chip--quiet { color: var(--accent); border-color: var(--accent-dim); }
+.chip--persona { color: #7eb6ff; border-color: #2d4a6a; }
+.chip--voice { color: var(--fg); }
+.chip--milestone { color: var(--wip); border-color: #5f4a30; }
+
+nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--border); background: var(--bg-2); flex-wrap: wrap; align-items: center; }
 nav a { padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; font-size: 14px; }
 nav a:hover { color: var(--fg); }
 nav a.active { color: var(--accent); border-bottom-color: var(--accent); }
+nav .nav-group-label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px; padding: 10px 6px 10px 10px; opacity: 0.6; }
+nav .nav-sep { color: var(--border); padding: 10px 4px; user-select: none; }
 
 main { padding: 24px; max-width: 1100px; margin: 0 auto; }
 section { margin-bottom: 24px; }
@@ -75,6 +92,9 @@ table tr.m-todo td { color: var(--muted); }
 table tr.m-blocked td:nth-child(2) { color: var(--blocked); }
 .milestones .one-line { font-size: 13px; }
 
+/* horizontal-scroll wrapper for wide tables on narrow viewports */
+.scroll-x { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
 .current {
   padding: 10px 14px; background: rgba(249, 198, 107, 0.08);
   border-left: 3px solid var(--wip); border-radius: 4px;
@@ -110,12 +130,7 @@ table tr.m-blocked td:nth-child(2) { color: var(--blocked); }
   width: 100%; background: var(--bg-3); color: var(--fg); border: 1px solid var(--border);
   border-radius: 4px; font-family: var(--mono); font-size: 12px; padding: 10px;
 }
-.prompt-card .actions { margin-top: 8px; display: flex; align-items: center; gap: 12px; }
-.prompt-card button {
-  background: var(--accent); color: var(--bg); border: none; padding: 6px 14px;
-  border-radius: 4px; font-weight: 600; cursor: pointer;
-}
-.prompt-card button:hover { filter: brightness(1.1); }
+.prompt-card .actions { margin-top: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .saved-flash { color: var(--ok); font-size: 13px; }
 
 /* signals */
@@ -126,4 +141,88 @@ table tr.m-blocked td:nth-child(2) { color: var(--blocked); }
 .stat-row .value { color: var(--accent); }
 @media (max-width: 900px) {
   .signals-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- buttons ---------- */
+/* `.btn` is the canonical base; variants layer colour + emphasis on top.
+   Inline `style="..."` button overrides across templates have been retired
+   in favour of these classes so the design tokens (--ok, --blocked,
+   --accent) stay in one place. */
+
+.btn,
+button {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-3);
+  color: var(--fg);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, filter 120ms ease;
+  line-height: 1.3;
+}
+.btn:hover,
+button:hover { filter: brightness(1.15); border-color: var(--muted); }
+.btn:focus,
+button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn:disabled,
+button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
+
+.btn--primary {
+  background: var(--accent); color: var(--bg);
+  border-color: var(--accent); font-weight: 600;
+}
+.btn--primary:hover { filter: brightness(1.1); }
+
+.btn--danger {
+  color: var(--blocked); border-color: var(--blocked);
+  background: transparent;
+}
+.btn--danger:hover { background: rgba(255, 107, 122, 0.1); }
+
+.btn--success {
+  color: var(--ok); border-color: var(--ok);
+  background: transparent;
+}
+.btn--success:hover { background: rgba(132, 214, 138, 0.1); }
+
+.btn--ghost {
+  background: transparent; color: var(--fg);
+  border-color: var(--border);
+}
+.btn--ghost:hover { border-color: var(--muted); }
+
+.btn--small { padding: 3px 8px; font-size: 11px; }
+
+/* --- semantic text colours (replaces raw #c66 / #7c7 inline hex) --- */
+.t-ok { color: var(--ok); }
+.t-danger { color: var(--blocked); }
+.t-muted { color: var(--muted); }
+
+/* ---------- mobile breakpoint (M50 polish) ---------- */
+/* Single small-viewport rule. Desktop layout untouched.
+   Goals: tables don't blow out the page width, two-column grids
+   collapse to one column, full-width inputs/selects don't horizontally
+   overflow inside their inline `min-width` constraints. */
+@media (max-width: 600px) {
+  main { padding: 16px; }
+  header { padding: 12px 16px; }
+  nav { padding: 0 8px; gap: 0; }
+  nav a { padding: 8px 10px; font-size: 13px; }
+  nav .nav-group-label { display: none; }
+  footer { padding: 12px 16px; flex-direction: column; gap: 4px; }
+
+  /* All tables inside main get horizontal scroll wrappers in templates
+     via .scroll-x, but as a safety net any bare table also scrolls. */
+  table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* mcp_bridges: base/aggregate two-up collapses to one column. */
+  .grid-2col-md { grid-template-columns: 1fr !important; }
+
+  /* backends: select + custom-id input have desktop min-widths that
+     overflow on phones. Force them full-width. */
+  .form-wide select,
+  .form-wide input[type="text"] { min-width: 0 !important; width: 100% !important; flex: 1 1 100% !important; }
+  .form-wide label { min-width: 0 !important; }
 }

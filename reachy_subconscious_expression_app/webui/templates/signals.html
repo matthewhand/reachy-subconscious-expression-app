@@ -112,11 +112,11 @@
   <h3>Quiet mode (M20.8)</h3>
   <p class="muted">When active, the robot skips non-critical notifications and batches them into one summary announcement after the window expires. Critical urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode.</p>
   <template x-if="!quiet.active">
-    <button type="button" @click="enableQuiet()">Enable quiet (30 min)</button>
+    <button type="button" class="btn btn--primary" @click="enableQuiet()">Enable quiet (30 min)</button>
   </template>
   <template x-if="quiet.active">
     <div>
-      <button type="button" @click="cancelQuiet()">
+      <button type="button" class="btn btn--danger" @click="cancelQuiet()">
         Cancel quiet (<span x-text="fmtRemaining()"></span> remaining)
       </button>
       <p class="muted" style="font-size:11px;margin-top:6px">
@@ -134,10 +134,10 @@
       <code>"You have N notifications: from L1: m1; …"</code> concat. Falls
       back to the rule-based string on any LLM failure.
     </p>
-    <button type="button" @click="toggleLlmBatch()">
+    <button type="button" class="btn" @click="toggleLlmBatch()">
       <span x-text="llmBatch.active ? 'Disable LLM summary' : 'Enable LLM summary'"></span>
     </button>
-    <button type="button" @click="resetLlmBatch()" style="margin-left:6px">
+    <button type="button" class="btn btn--ghost" @click="resetLlmBatch()" style="margin-left:6px">
       Reset to default (on)
     </button>
     <p class="muted" style="font-size:11px;margin-top:6px">
@@ -154,10 +154,10 @@
       <code>spoken_announcement</code> so brevity wins. Falls back to the
       original on any LLM failure.
     </p>
-    <button type="button" @click="toggleLlmInterpret()">
+    <button type="button" class="btn" @click="toggleLlmInterpret()">
       <span x-text="llmInterpret.active ? 'Disable LLM brief mode' : 'Enable LLM brief mode'"></span>
     </button>
-    <button type="button" @click="resetLlmInterpret()" style="margin-left:6px">
+    <button type="button" class="btn btn--ghost" @click="resetLlmInterpret()" style="margin-left:6px">
       Reset to default (on)
     </button>
     <p class="muted" style="font-size:11px;margin-top:6px">
@@ -178,13 +178,13 @@
     </p>
     <template x-for="m in introPool.modes">
       <button type="button"
+              class="btn"
+              :class="introPool.mode === m ? 'btn--success' : ''"
               @click="setIntroPool(m)"
-              :style="introPool.mode === m
-                      ? 'margin-right:6px;background:#1e4d2b;border:1px solid #2d7a44;'
-                      : 'margin-right:6px;'"
+              style="margin-right:6px"
               x-text="m"></button>
     </template>
-    <button type="button" @click="resetIntroPool()" style="margin-left:6px">
+    <button type="button" class="btn btn--ghost" @click="resetIntroPool()" style="margin-left:6px">
       Reset to default
     </button>
     <p class="muted" style="font-size:11px;margin-top:6px">

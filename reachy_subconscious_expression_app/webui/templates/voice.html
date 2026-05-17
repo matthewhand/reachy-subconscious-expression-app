@@ -62,7 +62,7 @@ REACHY_TTS_NETWORK_INSTRUCTIONS=speak warmly   # optional stage-direction (gpt-4
       </tbody>
     </table>
     <div class="actions">
-      <button type="submit">Save selection</button>
+      <button type="submit" class="btn btn--primary">Save</button>
       <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span></span>
     </div>
   </form>
@@ -85,7 +85,7 @@ REACHY_TTS_NETWORK_INSTRUCTIONS=speak warmly   # optional stage-direction (gpt-4
       {% endif %}{% endfor %}
     </select>
     <div class="actions">
-      <button type="submit" :disabled="previewing"><span x-text="previewing ? 'speaking...' : 'Speak'"></span></button>
+      <button type="submit" class="btn btn--primary" :disabled="previewing"><span x-text="previewing ? 'speaking...' : 'Speak'"></span></button>
       <span class="muted" x-show="previewResult" x-text="previewResult ? (previewResult.ok ? '✓ ' + previewResult.engine_id : '✗ ' + (previewResult.error || 'failed')) : ''"></span>
     </div>
   </form>

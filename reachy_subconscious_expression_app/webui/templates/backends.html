@@ -6,6 +6,7 @@
   <p class="muted">The conscious thread's realtime LLM backend (provider + endpoint). Today driven by <code>$BACKEND_PROVIDER</code>; defaults to <code>huggingface</code>.</p>
 </section>
 
+<div class="scroll-x">
 <table class="backends">
   <thead>
     <tr><th>Backend</th><th>Where</th><th>Notes</th><th>Status</th></tr>
@@ -30,8 +31,9 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 
-<section style="margin-top:32px" x-data='{
+<section class="form-wide" style="margin-top:32px" x-data='{
   "selected": {{ current_model | tojson }},
   "custom": "",
   "saving": false,
@@ -74,19 +76,19 @@
     <input type="text" x-model="custom"
            placeholder="e.g. org/Model-Name (overrides catalog when non-empty)"
            style="flex:1;min-width:280px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
-    <button @click="if (custom.trim()) { selected = custom.trim(); custom = ''; }">use this</button>
+    <button class="btn btn--ghost" @click="if (custom.trim()) { selected = custom.trim(); custom = ''; }">Apply</button>
   </div>
 
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
-    <button :disabled="saving" @click="
+    <button class="btn btn--primary" :disabled="saving" @click="
       saving = true; saved = false;
       const fd = new FormData(); fd.append('model_id', selected);
       fetch('/backends/model', { method: 'POST', body: fd })
         .then(r => r.json()).then(d => { saved = d.ok; saving = false; setTimeout(() => saved = false, 2000); });
-    ">save selection</button>
-    <span x-show="saved" x-transition style="color:#7c7">✓ saved</span>
+    ">Save</button>
+    <span x-show="saved" x-transition class="t-ok">✓ saved</span>
 
-    <button :disabled="testing" @click="
+    <button class="btn" :disabled="testing" @click="
       testing = true; testResult = null;
       const fd = new FormData();
       fd.append('model_id', selected);
@@ -94,22 +96,22 @@
       fetch('/backends/model/test', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => { testResult = o; testing = false; });
-    " style="margin-left:24px">test (live probe + tool-call)</button>
+    " style="margin-left:24px">Test (live probe + tool-call)</button>
     <span x-show="testing" class="muted">probing… up to 35 s</span>
 
-    <button :disabled="testing" @click="
+    <button class="btn" :disabled="testing" @click="
       testing = true; testResult = null;
       fetch('/backends/model/probe_all', { method: 'POST' })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => { testResult = o; testing = false; if (o.ok) setTimeout(() => location.reload(), 1200); });
-    " style="margin-left:8px" title="Times every catalog model in parallel and re-tiers them.">probe all + retier</button>
+    " style="margin-left:8px" title="Times every catalog model in parallel and re-tiers them.">Probe all + retier</button>
   </div>
 
   <template x-if="testResult">
     <div style="margin-top:12px;padding:10px;border:1px solid var(--border);background:var(--bg-2);font-size:13px;border-radius:4px">
       <template x-if="testResult.body.ok">
         <div>
-          <strong style="color:#7c7" x-text="testResult.body.tool_called ? '✓ chat + tool-call OK' : '⚠ chat OK but no tool_call returned'"></strong>
+          <strong class="t-ok" x-text="testResult.body.tool_called ? '✓ chat + tool-call OK' : '⚠ chat OK but no tool_call returned'"></strong>
           <div class="muted">
             model: <code x-text="testResult.body.model_id"></code> ·
             latency: <span x-text="testResult.body.latency_ms"></span> ms
@@ -127,7 +129,7 @@
       </template>
       <template x-if="!testResult.body.ok">
         <div>
-          <strong style="color:#c66">✗ probe failed</strong>
+          <strong class="t-danger">✗ probe failed</strong>
           <div class="muted" x-text="testResult.body.error || 'unknown error'"></div>
         </div>
       </template>
