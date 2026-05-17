@@ -64,7 +64,24 @@ def _title_for(mid: str) -> str:
     return "a milestone"
 
 
-SILENCE_FILE = Path("/tmp/reachy-notify-silence-until")
+def _silence_file_path() -> Path:
+    """M51 — operator's milestone-announce silence window survives Pi reboots
+    now (XDG state dir). Falls back to ``REACHY_NOTIFY_SILENCE_UNTIL_FILE`` env
+    when set so tests / advanced ops can still redirect."""
+    import os
+    override = os.environ.get("REACHY_NOTIFY_SILENCE_UNTIL_FILE")
+    if override:
+        return Path(override)
+    try:
+        from reachy_subconscious_expression_app.state_paths import state_dir
+        return state_dir() / "notify-silence-until"
+    except Exception:
+        # Defensive: the announcer script must keep working even if the
+        # main package isn't importable in the runtime env.
+        return Path("/tmp/reachy-notify-silence-until")
+
+
+SILENCE_FILE = _silence_file_path()
 
 
 def _silenced() -> tuple[bool, str]:

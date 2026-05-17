@@ -292,6 +292,15 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "A bonus endpoint, GET slash primitives slash by mood slash category, returns the subset tagged for a given mood. Unknown categories get a four oh four with the list of valid names embedded in the error so the client can self correct.",
         "Twenty three new contract tests cover counts, shape, sorting, the M four spec match, the four oh four envelope, and every documented category.",
     ],
+    "M51": [
+        "Milestone fifty one moves persistent state off the t m p directory and into a proper x d g state directory under the home folder.",
+        "Before this, every notification ever delivered, every quiet window, every snoozed identifier, and even the operator's t t s engine choice was written to slash t m p slash reachy dash whatever. On Raspberry Pi OS, slash t m p is RAM backed; a reboot wiped it all. The operator would come back to a fresh history and an empty queue, with no memory of what the robot had said yesterday.",
+        "Now twelve persistent files live under tilde slash dot local slash state slash reachy. The notifications log, the pending non urgent queue, the coalesce dedupe map, the per identifier snooze map, the quiet until epoch, the batch summary toggle, the interpret mode toggle, the intro pool mode, the quiet source tracker, the auto quiet history, the t t s engine choice, and the conv app inject inbox. Plus the milestone announce silence window from the announce script.",
+        "Ephemeral files stay on slash t m p where they belong. Motor state, joint positions, motor heartbeat, the motor lock file, the narrator state, the in process desires queue, the conv alive heartbeat, the ambient noise snapshot, and the t t s latency moving average. All of these are rewritten every few seconds by the running process; persisting them would be wasteful.",
+        "A new state paths module owns the move. It exposes a state directory helper that honours x d g state home, a persistent path resolver that every constant uses, and an auto migrate from t m p one shot that copies any pre existing slash t m p slash reachy dash whatever file into the new home on first start. The original is left as a backup so a botched copy can not lose data.",
+        "Every path remains environment overridable. The reachy notifications path environment variable still wins, the reachy quiet file environment variable still wins, the reachy t t s engine file environment variable still wins. Test isolation is unchanged. Advanced operators can still redirect individual files without touching the rest.",
+        "The migration helper is wired into both the subconscious service main loop and the f a s t a p i web user interface module import. Whichever process starts first heals the install. The full suite remains at nine hundred sixty passing.",
+    ],
 }
 
 

@@ -35,7 +35,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 log = logging.getLogger("notifications")
 
-DEFAULT_QUEUE_PATH = Path("/tmp/reachy-notifications.jsonl")
+# M51 — persistent state moved off /tmp (tmpfs) onto ~/.local/state/reachy/.
+# Env override (REACHY_NOTIFICATIONS_PATH) still wins so tests + advanced
+# operators can redirect individual files without touching the rest.
+from .state_paths import persistent_path as _persistent_path  # noqa: E402
+
+DEFAULT_QUEUE_PATH = _persistent_path("REACHY_NOTIFICATIONS_PATH", "notifications.jsonl")
 
 
 # ---- M21 fix (2026-05-17) — re-announce cap + exponential backoff -------
@@ -604,7 +609,9 @@ def primitive_for_silent_signal(req: NotificationRequest,
     }.get(intent, "welcoming1")
 
 
-PRE_PROMPT_FILE = Path("/tmp/reachy-pending-notifications.jsonl")
+PRE_PROMPT_FILE = _persistent_path(
+    "REACHY_PENDING_NOTIFICATIONS_PATH", "pending-notifications.jsonl"
+)
 
 
 def append_pre_prompt_entry(req: NotificationRequest,
@@ -704,11 +711,11 @@ def fallback_classification(req: NotificationRequest) -> NotificationClassificat
 # instead of the usual one-per-tick. All batched items are then marked
 # delivered+ack'd and a fresh quiet window is opened.
 #
-# State lives in a single epoch-int file at /tmp/reachy-quiet-until. If
-# missing, quiet mode is OFF. If present + > now, drainer is in quiet mode.
-# Tests substitute the path via the module-level QUIET_FILE.
+# State lives in a single epoch-int file (M51: ~/.local/state/reachy/quiet-until;
+# env REACHY_QUIET_FILE wins). If missing, quiet mode is OFF. If present + > now,
+# drainer is in quiet mode. Tests substitute the path via the module-level QUIET_FILE.
 
-QUIET_FILE = Path("/tmp/reachy-quiet-until")
+QUIET_FILE = _persistent_path("REACHY_QUIET_FILE", "quiet-until")
 DEFAULT_QUIET_WINDOW_S = 1800   # 30 minutes
 
 
@@ -776,12 +783,15 @@ def _is_critical(req: NotificationRequest,
 # summary as the spoken `announce_text` for the batch desire. When OFF,
 # the rule-based concatenation in `_build_batch_summary_desire` is used.
 #
-# State lives in a single file at /tmp/reachy-batch-summary-llm. Missing
-# file → default (ON). "1"/"0" content toggles explicitly so the subconscious
-# (a separate process from the WebUI) can read the WebUI's toggle without
-# IPC. Tests substitute the path via the module-level `BATCH_SUMMARY_LLM_FILE`.
+# State lives in a single file (M51: ~/.local/state/reachy/batch-summary-llm;
+# env REACHY_BATCH_SUMMARY_LLM_FILE wins). Missing file → default (ON).
+# "1"/"0" content toggles explicitly so the subconscious (a separate process
+# from the WebUI) can read the WebUI's toggle without IPC. Tests substitute
+# the path via the module-level `BATCH_SUMMARY_LLM_FILE`.
 
-BATCH_SUMMARY_LLM_FILE = Path("/tmp/reachy-batch-summary-llm")
+BATCH_SUMMARY_LLM_FILE = _persistent_path(
+    "REACHY_BATCH_SUMMARY_LLM_FILE", "batch-summary-llm"
+)
 DEFAULT_BATCH_SUMMARY_LLM_ON = True
 
 
@@ -922,13 +932,16 @@ def summarise_batch_with_llm(notifications: list,
 # falls back to the existing `spoken_announcement` (or `message` if
 # absent) and logs WARN — never silence.
 #
-# State lives in a single file at /tmp/reachy-interpret-mode, mirroring
-# the M20.9 batch_summary_llm file contract. Missing file → default ON.
-# "1"/"0" content toggles explicitly so the subconscious (separate process
-# from the WebUI) can read the WebUI's toggle without IPC. Tests substitute
-# the path via the module-level `INTERPRET_MODE_FILE`.
+# State lives in a single file (M51: ~/.local/state/reachy/interpret-mode;
+# env REACHY_INTERPRET_MODE_FILE wins), mirroring the M20.9 batch_summary_llm
+# file contract. Missing file → default ON. "1"/"0" content toggles explicitly
+# so the subconscious (separate process from the WebUI) can read the WebUI's
+# toggle without IPC. Tests substitute the path via the module-level
+# `INTERPRET_MODE_FILE`.
 
-INTERPRET_MODE_FILE = Path("/tmp/reachy-interpret-mode")
+INTERPRET_MODE_FILE = _persistent_path(
+    "REACHY_INTERPRET_MODE_FILE", "interpret-mode"
+)
 DEFAULT_INTERPRET_MODE_ON = True
 
 
@@ -1119,7 +1132,9 @@ INTRO_ATTENTION_POOL: dict[str, list[str]] = {
     "remote":  ["attentive1"],
 }
 
-INTRO_POOL_MODE_FILE = Path("/tmp/reachy-intro-pool-mode")
+INTRO_POOL_MODE_FILE = _persistent_path(
+    "REACHY_INTRO_POOL_MODE_FILE", "intro-pool-mode"
+)
 INTRO_POOL_MODES = ("fixed", "by_source", "random_pool")
 DEFAULT_INTRO_POOL_MODE = "by_source"
 
@@ -1569,9 +1584,10 @@ def _validate_piper_voice(voice: str | None) -> str | None:
 #     (long-message near-dupes from two HA sensors).
 
 # File-backed coalesce state. Env-overridable for tests.
-COALESCE_STATE_FILE = Path(
-    os.environ.get("REACHY_COALESCE_STATE_FILE",
-                   "/tmp/reachy-coalesce-state.json"))
+# M51: default lives in ~/.local/state/reachy/ rather than /tmp tmpfs.
+COALESCE_STATE_FILE = _persistent_path(
+    "REACHY_COALESCE_STATE_FILE", "coalesce-state.json"
+)
 
 # Cap on persisted entries beyond which we prune. Kept generous; the
 # pruner sweeps anything older than max(coalesce_window) * 2.
@@ -1742,9 +1758,9 @@ def _should_log_coalesce_skip(key: tuple[str, str], *,
 # reads `snoozed_ids()` and filters them out of peek_due_for_announce.
 # Snooze entries expire automatically (file is rewritten on every set).
 
-NOTIFY_SNOOZE_FILE = Path(
-    os.environ.get("REACHY_NOTIFY_SNOOZE_FILE",
-                   "/tmp/reachy-notify-snooze.json"))
+NOTIFY_SNOOZE_FILE = _persistent_path(
+    "REACHY_NOTIFY_SNOOZE_FILE", "notify-snooze.json"
+)
 DEFAULT_SNOOZE_S = 3600           # 1 hour
 DEFAULT_SNOOZE_ALL_S = 1800       # 30 minutes
 

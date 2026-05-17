@@ -42,6 +42,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from .state_paths import persistent_path as _persistent_path
+
 log = logging.getLogger("auto_quiet")
 
 # ---- env-tunable knobs --------------------------------------------------
@@ -68,19 +70,19 @@ DEFAULT_POLL_S = 30.0          # how often the thread wakes (cheap)
 DEFAULT_STALE_S = 60.0         # ambient file mtime older than this → ignore
 
 # Module-level paths so tests can monkeypatch them between calls.
+# AMBIENT_NOISE_FILE stays on /tmp by design — M50.1 re-publishes it every
+# 5 s, no value in persisting a stale snapshot across reboots.
 AMBIENT_NOISE_FILE = Path(
     os.environ.get("REACHY_AMBIENT_NOISE_FILE", "/tmp/reachy-ambient-noise.json")
 )
-QUIET_SOURCE_FILE = Path(
-    os.environ.get("REACHY_QUIET_SOURCE_FILE", "/tmp/reachy-quiet-source.json")
+# M51 — these two carry state that should survive a Pi reboot:
+#   QUIET_SOURCE_FILE         drives the manual-vs-auto cooldown decision
+#   AUTO_QUIET_HISTORY_FILE   feeds the Signals-tab history widget
+QUIET_SOURCE_FILE = _persistent_path(
+    "REACHY_QUIET_SOURCE_FILE", "quiet-source.json"
 )
-# M50.3 consumes this — append-only JSONL of every auto-activation
-# (one row per fire) so the Signals tab can render a recent-history log.
-AUTO_QUIET_HISTORY_FILE = Path(
-    os.environ.get(
-        "REACHY_AUTO_QUIET_HISTORY_FILE",
-        "/tmp/reachy-auto-quiet-history.jsonl",
-    )
+AUTO_QUIET_HISTORY_FILE = _persistent_path(
+    "REACHY_AUTO_QUIET_HISTORY_FILE", "auto-quiet-history.jsonl"
 )
 
 

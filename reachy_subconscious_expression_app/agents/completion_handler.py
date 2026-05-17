@@ -26,14 +26,22 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import Agent, AgentEvent, AgentRunHandle, TERMINAL_EVENT_TYPES
+from ..state_paths import persistent_path as _persistent_path
 
 
 log = logging.getLogger("agents.completion")
 
 # Best-effort flag the conv app drops to signal "I'm alive right now".
 # When present + recent, route to-LLM-inject. Otherwise, route to /notify.
+# Ephemeral — recreated every conv-app start — so it stays on /tmp tmpfs.
 CONV_ALIVE_FILE = Path("/tmp/reachy-conv-alive")
 CONV_ALIVE_MAX_AGE_S = 30.0
+
+# M51 — conv-app's inbound system-note inbox. Carries pending messages
+# from completion_handler runs that finished while the conv app was alive;
+# losing this on a reboot drops queued context, so it persists.
+# Env REACHY_CONV_INJECT_FILE wins for test isolation.
+CONV_INJECT_FILE = _persistent_path("REACHY_CONV_INJECT_FILE", "conv-inject.jsonl")
 
 
 def conv_app_is_active() -> bool:
@@ -140,7 +148,7 @@ def _inject_into_live_conv(text: str) -> None:
     open → write → flush → close so each line lands atomically. On
     platforms without fcntl (Windows), we fall back to the plain append —
     this file is only consumed on Linux."""
-    inj = Path("/tmp/reachy-conv-inject.jsonl")
+    inj = CONV_INJECT_FILE
     inj.parent.mkdir(parents=True, exist_ok=True)
     import json as _json
     line = _json.dumps({"role": "system", "content": text, "ts": time.time()})

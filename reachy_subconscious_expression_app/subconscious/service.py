@@ -25,6 +25,7 @@ from ..motor_lock import MotorLockHeld, motor_lock
 from ..notifications import drain_notifications_to_desires
 from ..primitives import default_registry
 from ..queue import DesiresQueue
+from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate
 from . import motor_state
 from .motion_executor import execute_desire
 from .motor_watchdog import MotorWatchdog
@@ -69,6 +70,17 @@ class SubconsciousService:
 
     def run(self) -> int:
         from reachy_mini import ReachyMini
+
+        # M51 — one-shot copy of /tmp/reachy-* legacy state into the new
+        # XDG dir. Runs BEFORE any module reads its persistent-state path
+        # (notifications.py, auto_quiet.py, tts/engines.py, etc.) so a Pi
+        # reboot pre-cutover doesn't lose history. Idempotent.
+        try:
+            n = _m51_auto_migrate()
+            if n:
+                log.info("M51: auto-migrated %d state file(s) from /tmp", n)
+        except Exception:
+            log.exception("M51 auto-migrate raised (non-fatal)")
 
         log.info("subconscious starting (T_idle=%.0fs)", T_IDLE_MOTOR_SLEEP_S)
         try:

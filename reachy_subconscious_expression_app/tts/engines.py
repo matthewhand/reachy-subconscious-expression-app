@@ -52,9 +52,12 @@ def _checksum(text: str, extra: str = "") -> str:
     return hashlib.sha256((text + "|" + extra).encode()).hexdigest()[:16]
 
 
-ENGINE_CONFIG_FILE = Path(os.environ.get(
-    "REACHY_TTS_ENGINE_FILE", "/tmp/reachy-tts-engine.txt"
-))
+# M51 — operator's TTS engine choice persists across Pi reboots now.
+# Env override REACHY_TTS_ENGINE_FILE still wins (for tests and the rare
+# advanced operator who wants to redirect this file).
+from ..state_paths import persistent_path as _persistent_path  # noqa: E402
+
+ENGINE_CONFIG_FILE = _persistent_path("REACHY_TTS_ENGINE_FILE", "tts-engine.txt")
 
 
 # ---------- Protocol ------------------------------------------------------

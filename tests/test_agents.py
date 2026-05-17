@@ -374,18 +374,10 @@ def test_inject_into_live_conv_concurrent_appends_atomic(tmp_path, monkeypatch):
     from reachy_subconscious_expression_app.agents import completion_handler
 
     inj_path = tmp_path / "inject.jsonl"
-    # Redirect the hard-coded /tmp path inside the function. We monkeypatch
-    # the Path class at the call site by re-pointing the function's local
-    # path — but since the path is constructed inside the function from a
-    # literal, the cleanest hook is to monkeypatch Path inside the module.
-    real_path = completion_handler.Path
-
-    def _path_redirect(p, *a, **kw):
-        if str(p) == "/tmp/reachy-conv-inject.jsonl":
-            return real_path(inj_path)
-        return real_path(p, *a, **kw)
-
-    monkeypatch.setattr(completion_handler, "Path", _path_redirect)
+    # M51 — the path now lives behind the module-level CONV_INJECT_FILE
+    # constant (was a literal inside the function pre-M51). Monkeypatch
+    # the constant directly for test isolation.
+    monkeypatch.setattr(completion_handler, "CONV_INJECT_FILE", inj_path)
 
     import threading
     N_THREADS = 2

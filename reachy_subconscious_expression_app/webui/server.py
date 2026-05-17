@@ -101,6 +101,21 @@ app = FastAPI(
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
 
+# M51 — one-shot copy of /tmp/reachy-* legacy state into the new XDG
+# state dir. Runs at module-import time so it completes BEFORE any route
+# handler (or downstream import) touches a persistent state path. Belt-
+# and-braces with subconscious/service.py so whichever process starts
+# first heals the install; idempotent if both run. Logged at INFO inside
+# the helper; failures swallowed (we never block startup).
+try:
+    from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate
+    _m51_migrated = _m51_auto_migrate()
+    if _m51_migrated:
+        log.info("M51: auto-migrated %d state file(s) from /tmp", _m51_migrated)
+except Exception:
+    log.exception("M51 auto-migrate raised at webui import (non-fatal)")
+
+
 # ---------- M49.9 — CORS middleware --------------------------------------
 #
 # Critic 4 (wave-9 fan-out): "No CORS config → simple form POSTs are NOT
@@ -2132,7 +2147,10 @@ async def request_notify(
     queue.enqueue(aph_desire)
 
     # History log for the WebUI signals tab.
-    history = Path("/tmp/reachy-notifications.jsonl")
+    # M51 — same persistent path the M20 notifications use, so the
+    # narrator-history log survives Pi reboots like the rest of the queue.
+    from reachy_subconscious_expression_app.notifications import DEFAULT_QUEUE_PATH
+    history = DEFAULT_QUEUE_PATH
     history.parent.mkdir(parents=True, exist_ok=True)
     with history.open("a") as f:
         f.write(_json.dumps({
