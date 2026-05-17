@@ -21,6 +21,15 @@ def test_is_enabled_env_parsing(monkeypatch, v, expected):
     assert cold_start.is_enabled() is expected
 
 
+@pytest.mark.parametrize("v", [
+    "1\n", " 1", "1 ", "  1\n", "\ttrue\t", " yes\n", "ON ", "\nTrue\n",
+])
+def test_is_enabled_tolerates_whitespace_around_truthy(monkeypatch, v):
+    """Trailing newlines/spaces from .env files shouldn't silently disable preload."""
+    monkeypatch.setenv("REACHY_COLD_START_PRELOAD", v)
+    assert cold_start.is_enabled() is True
+
+
 def test_preamble_empty_when_disabled(monkeypatch):
     monkeypatch.setenv("REACHY_COLD_START_PRELOAD", "0")
     assert cold_start.cold_start_preamble() == ""

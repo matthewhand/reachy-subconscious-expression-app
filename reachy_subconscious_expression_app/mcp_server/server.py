@@ -4,6 +4,7 @@ Exposes:
   - tool   `get_state()` → returns the current robot state + last desire
   - tool   `enqueue_intent(intent, prosody?, intensity?)` → like desire_intent
   - resource `reachy://state` → same state info as a JSON resource
+  - resource `reachy://capabilities` → static list of intents/prosodies/etc.
 
 Run:  python -m reachy_subconscious_expression_app.mcp_server
 This binds to stdio for use with Claude Desktop or `mcp` CLI.

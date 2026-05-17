@@ -24,7 +24,7 @@ log = logging.getLogger("cold_start")
 
 
 def is_enabled() -> bool:
-    return os.environ.get("REACHY_COLD_START_PRELOAD", "1").lower() in (
+    return os.environ.get("REACHY_COLD_START_PRELOAD", "1").strip().lower() in (
         "1", "true", "yes", "on",
     )
 
