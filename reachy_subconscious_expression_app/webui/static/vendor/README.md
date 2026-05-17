@@ -1,13 +1,16 @@
-# WebUI vendor — third-party JS for the Signals tab 3D widget
+# WebUI vendor — third-party JS
 
-Frozen copies of the libraries needed by `static/robot_3d.js` (M41). No build
-step, no `npm install` — every file here is fetched verbatim from a public CDN
-and committed to the repo.
+Frozen copies of the libraries needed by the WebUI base layout (HTMX + Alpine)
+and by `static/robot_3d.js` (the Signals tab 3D widget, M41). No build step,
+no `npm install` — every file here is fetched verbatim from a public CDN and
+committed to the repo so the LAN-first robot works fully offline.
 
 ## Manifest
 
 | Path                                                  | Source                                                                                            | Version | License        |
 |-------------------------------------------------------|---------------------------------------------------------------------------------------------------|---------|----------------|
+| `htmx.min.js`                                          | https://unpkg.com/htmx.org@1.9.12/dist/htmx.min.js                                                  | 1.9.12  | BSD 2-Clause   |
+| `alpine.min.js`                                        | https://unpkg.com/alpinejs@3.13.5/dist/cdn.min.js                                                   | 3.13.5  | MIT            |
 | `three/three.module.min.js`                            | https://unpkg.com/three@0.181.0/build/three.module.min.js                                          | 0.181.0 | MIT            |
 | `three/three.core.min.js`                              | https://unpkg.com/three@0.181.0/build/three.core.min.js                                            | 0.181.0 | MIT            |
 | `three/examples/jsm/loaders/STLLoader.js`              | https://unpkg.com/three@0.181.0/examples/jsm/loaders/STLLoader.js                                   | 0.181.0 | MIT            |
