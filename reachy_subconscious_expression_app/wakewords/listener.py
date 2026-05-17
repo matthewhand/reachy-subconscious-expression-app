@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import ambient_noise
 from . import registry as wakeword_registry
 
 log = logging.getLogger("wakeword-listener")
@@ -106,6 +107,18 @@ class WakeWordListener:
         log.info("listening on default input @ %d Hz, blocksize=%d",
                  self.sample_rate, self.block_size)
 
+        # M50.1 — start the ambient-noise rolling-RMS publisher alongside
+        # the wake-word loop. Reuses our mic frames (no second stream).
+        # Best-effort: never let the publisher take down detection.
+        try:
+            publisher = ambient_noise.get_publisher()
+            publisher.start()
+        except Exception:
+            log.exception(
+                "ambient-noise publisher failed to start — continuing without it",
+            )
+            publisher = None  # type: ignore[assignment]
+
         try:
             with sd.InputStream(
                 samplerate=self.sample_rate,
@@ -115,6 +128,17 @@ class WakeWordListener:
             ) as stream:
                 while not self._stop.is_set():
                     audio, _ = stream.read(self.block_size)
+                    # M50.1 — compute + record RMS BEFORE feature extraction
+                    # so even cheap-RMS failures cannot break wake detection.
+                    if publisher is not None:
+                        try:
+                            rms = ambient_noise.compute_rms(audio.flatten())
+                            publisher.update_rms(rms)
+                        except Exception:
+                            log.warning(
+                                "ambient-noise RMS update failed; continuing",
+                                exc_info=True,
+                            )
                     # audio is (block_size, 1) int16; flatten to bytes for the frontend
                     pcm = audio.flatten().tobytes()
                     features = frontend.process_samples(pcm)
@@ -138,3 +162,12 @@ class WakeWordListener:
                         log.exception("on_detected callback raised")
         except Exception:
             log.exception("audio stream error")
+        finally:
+            # M50.1 — stop the publisher cleanly when the listener exits.
+            # Belt-and-braces try/except so a publisher hiccup can never
+            # leak past the loop teardown.
+            if publisher is not None:
+                try:
+                    publisher.stop()
+                except Exception:
+                    log.exception("ambient-noise publisher stop raised")

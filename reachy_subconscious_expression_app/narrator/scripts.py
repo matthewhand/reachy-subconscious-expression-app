@@ -193,6 +193,15 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Verified head tuple width is seven: yaw body plus six stewart legs, exactly matching the desktop app's joint map.",
         "Deferred for now: passive joints, theming, idle camera tween. Leg rods will float at extreme head poses until we port the kinematics closure.",
     ],
+    "M50.1": [
+        "Milestone fifty point one is the ambient noise substrate.",
+        "The wake word listener already keeps the microphone open all day. We piggy back on its audio callback to compute the root mean square of every frame, before the wake word features even run.",
+        "Each five hundred milliseconds of audio collapses into one rolling slot. Six hundred slots cover five minutes, three thousand six hundred cover thirty minutes.",
+        "A background thread atomically rewrites slash tmp slash reachy ambient noise dot json every five seconds, with the latest reading, both rolling averages, a classification band from silent to very loud, and a suppressed flag.",
+        "When the conversation app is alive, the microphone belongs to it. We set suppressed true and stop publishing readings, so the auto quiet controller and the signals meter know to wait.",
+        "Three environment variables let you change the file path, the publish cadence, and the four threshold cut points.",
+        "Zero new microphone contention. Twenty four contract tests pin the math, the rolling windows, atomicity, and every suppression branch. Consumers: milestone fifty point two for auto quiet, fifty point three for the signals meter, and forty seven for per utterance wait for silence.",
+    ],
     "M14.1": [
         "Milestone fourteen point one wires the skill registry into the LLM tool surface.",
         "Two new tools land in the conversation profile: list skills and invoke skill.",
@@ -258,6 +267,14 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The fix normalizes the coalesce key by case folding the source and stripping whitespace from both sides of the message. State is persisted to a file at slash tmp slash reachy coalesce state json, so a flood pre restart does not restart fresh. A parallel content hash map gives cross source observability: two sensors firing the same news within five minutes get a warning log, but never block. Coalesce skip logs are throttled to the first plus every tenth, hundredth, thousandth inside a ten second window, with the cumulative count carried in the line so nothing is silently swallowed.",
         "Two new endpoints land. POST slash notify slash snooze slash id hides one notification for an hour by default. POST slash notify slash snooze all silences every pending notification for thirty minutes. Both file backed at slash tmp slash reachy notify snooze json with automatic expiry.",
         "Ten new contract tests cover the cap, the backoff schedule, key normalization, persistent state across a simulated restart, content hash observability, log throttling, and both snooze endpoints. The full suite stays green at eight hundred eighty six.",
+    ],
+    "M50.2": [
+        "Milestone fifty point two teaches the robot to quiet itself when the room is sustained loud, no human toggle required.",
+        "A new daemon thread inside the subconscious body wakes every thirty seconds, reads the ambient noise file that milestone fifty point one publishes, and checks one rule: if the five minute rolling RMS average has stayed above the loud threshold for at least five minutes, and the user has not manually toggled quiet mode in the last hour, auto activate quiet mode for thirty minutes.",
+        "The behaviour is intentionally asymmetric. A noisy room means the robot adapts. A silent room means the user is in charge. The controller never auto deactivates quiet mode, and never shortens an existing longer quiet window.",
+        "Manual versus auto activations are distinguished by a tiny source tracker file at slash tmp slash reachy quiet source json. The web UI post and delete handlers stamp the source as manual; the controller stamps the source as ambient noise auto. The web UI can now show, on the signals tab, whether the active quiet window was user toggled or noise driven.",
+        "Five environment variables tune the behaviour. Reachy auto quiet on noise turns it off entirely. Reachy auto quiet sustained s controls the sustained duration, default three hundred. Reachy auto quiet cooldown s controls the manual cooldown, default thirty six hundred. Reachy auto quiet window s controls the auto activation length, default eighteen hundred. Reachy ambient noise file overrides the input path.",
+        "Thirteen new contract tests pin every decision branch: disabled, sustained, not sustained, manual cooldown, expired cooldown, stale ambient file, missing ambient file, won't shorten longer window, source file shape, below threshold streak reset, and the manual post and delete hooks. Plus a thread plumbing smoke test.",
     ],
     "M49.5": [
         "Milestone forty nine point five exposes the primitive catalog over HTTP, so external clients can pick names that actually exist.",
