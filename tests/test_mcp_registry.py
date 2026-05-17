@@ -73,6 +73,41 @@ def test_preloaded_have_display_name_and_description(registry):
             assert s.description
 
 
+# ---- invariant: secret-bearing fields must use ${ENVVAR} pattern ---------
+#
+# Regression guard for M29.x: 4 preloaded entries (flyio, render, notion,
+# slack) shipped with literal placeholder values like
+# "your_flyio_token_here" instead of "${FLY_API_TOKEN}". Those silently
+# bypassed `MissingEnvVar` and would have been sent verbatim to the API,
+# yielding opaque 401s. This invariant ensures any future seed entry that
+# carries a secret-shaped field references an env var instead of inlining
+# a literal.
+
+SECRET_FIELDS = ("API_KEY", "API_SECRET", "BEARER_TOKEN", "AUTH_TOKEN")
+
+
+def test_seed_api_keys_use_envvar_pattern(registry):
+    """Every secret-bearing env field on a preloaded server must either be
+    absent or use the ${VAR} reference pattern — never a literal placeholder.
+    """
+    import re
+    envvar_re = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
+    offenders: list[str] = []
+    for s in registry.list_all():
+        if s.source != "preloaded":
+            continue
+        for field in SECRET_FIELDS:
+            val = s.env.get(field)
+            if val is None:
+                continue
+            if not envvar_re.match(val):
+                offenders.append(f"{s.id}.env[{field}]={val!r}")
+    assert not offenders, (
+        "Preloaded seed entries must reference secrets via ${ENVVAR}, "
+        "not literal placeholders. Offenders: " + ", ".join(offenders)
+    )
+
+
 # ---- toggle + state persistence ------------------------------------------
 
 def test_enable_persists(registry, state_path):

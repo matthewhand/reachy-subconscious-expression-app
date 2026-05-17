@@ -96,7 +96,7 @@
       ],
       "env": {
         "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/abhiaagarwal/peristera/refs/heads/main/fly-machines-gen/fixed_spec.json",
-        "API_KEY": "your_flyio_token_here"
+        "API_KEY": "${FLY_API_TOKEN}"
       },
       "default_prompt_fragment": "You can manage Fly.io apps + machines.",
       "url_hint": "https://raw.githubusercontent.com/abhiaagarwal/peristera/refs/heads/main/fly-machines-gen/fixed_spec.json"
@@ -161,7 +161,7 @@
         "mcp-openapi-proxy"
       ],
       "env": {
-        "API_KEY": "ntn_<your_key>",
+        "API_KEY": "${NOTION_API_KEY}",
         "OPENAPI_SPEC_URL": "https://storage.googleapis.com/versori-assets/public-specs/20240214/NotionAPI.yml",
         "SERVER_URL_OVERRIDE": "https://api.notion.com",
         "EXTRA_HEADERS": "Notion-Version: 2022-06-28"
@@ -181,7 +181,7 @@
       "env": {
         "OPENAPI_SPEC_URL": "https://api-docs.render.com/openapi/6140fb3daeae351056086186",
         "TOOL_WHITELIST": "/services,/maintenance",
-        "API_KEY": "your_render_token_here"
+        "API_KEY": "${RENDER_API_KEY}"
       },
       "default_prompt_fragment": "You can manage Render services + deploys.",
       "url_hint": "https://api-docs.render.com/openapi/6140fb3daeae351056086186"
@@ -199,7 +199,7 @@
         "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/slackapi/slack-api-specs/master/web-api/slack_web_openapi_v2.json",
         "SERVER_URL_OVERRIDE": "https://slack.com/api",
         "TOOL_WHITELIST": "/chat,/bots,/conversations,/reminders,/files",
-        "API_KEY": "xoxb-your-bot-token-here",
+        "API_KEY": "${SLACK_BOT_TOKEN}",
         "API_KEY_JMESPATH": "token"
       },
       "default_prompt_fragment": "You can post messages + read conversations on Slack.",
