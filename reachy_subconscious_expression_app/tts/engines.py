@@ -323,6 +323,8 @@ def get_engine(engine_override: str | None = None) -> tuple[str, TTSEngine]:
     if env_sel:
         candidates.append(env_sel)
     candidates.append(DEFAULT_ENGINE)
+    # Documented fallback cascade: piper → supertonic → espeak.
+    candidates.append("supertonic")
     # Ensure espeak is always the final fallback
     candidates.append("espeak")
 

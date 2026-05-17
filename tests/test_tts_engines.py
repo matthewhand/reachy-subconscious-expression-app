@@ -215,3 +215,42 @@ def test_get_engine_falls_through_when_network_unavailable(monkeypatch):
 def test_network_engine_in_registry():
     from reachy_subconscious_expression_app.tts.engines import ENGINES
     assert "network" in ENGINES
+
+
+# ---- M22 cascade: piper → supertonic → espeak ------------------------------
+
+
+def _isolate_selection(monkeypatch, tmp_path):
+    """Strip env + WebUI file selections so get_engine() walks pure defaults."""
+    for var in (
+        "REACHY_TTS_ENGINE",
+        "REACHY_TTS_NETWORK_URL",
+        "REACHY_TTS_NETWORK_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(tts, "ENGINE_CONFIG_FILE", tmp_path / "no-such.txt")
+
+
+def test_get_engine_falls_back_to_supertonic_when_piper_unavailable(
+    monkeypatch, tmp_path
+):
+    """If piper.is_available()=False but supertonic.is_available()=True,
+    the default cascade must pick supertonic (not skip straight to espeak)."""
+    _isolate_selection(monkeypatch, tmp_path)
+    monkeypatch.setattr(tts.ENGINES["piper"], "is_available", lambda: False)
+    monkeypatch.setattr(tts.ENGINES["supertonic"], "is_available", lambda: True)
+    name, eng = tts.get_engine()
+    assert name == "supertonic", (
+        f"expected supertonic fallback after piper, got {name!r}"
+    )
+
+
+def test_get_engine_falls_back_to_espeak_when_piper_and_supertonic_unavailable(
+    monkeypatch, tmp_path
+):
+    """When both neural engines are unavailable, espeak is the final fallback."""
+    _isolate_selection(monkeypatch, tmp_path)
+    monkeypatch.setattr(tts.ENGINES["piper"], "is_available", lambda: False)
+    monkeypatch.setattr(tts.ENGINES["supertonic"], "is_available", lambda: False)
+    name, _eng = tts.get_engine()
+    assert name == "espeak"
