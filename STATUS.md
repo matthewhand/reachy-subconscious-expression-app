@@ -26,7 +26,7 @@ Last updated: 2026-05-17 (live; subconscious-body active; narrator running).
 | M14 | ✅ | Skills system (markdown + YAML frontmatter, Claude-Code-style) | Filesystem-based registry; ships `announce_milestone` + `handoff_to_persona`. Skills are prompts the LLM reads + follows (not executable code). |
 | **M14.1** | ✅ | **`list_skills` + `invoke_skill` tools in conv profile** | Two read-only tools wired via `external_profiles/.../tools.txt`; harness dry-run reports 12 LLM-visible tools; 10 contract tests in `tests/test_skill_tools.py`. |
 | M15 | ⬜ | ~~Sandbox for skills~~ — OBSOLETE | Skills are markdown, not code; nothing to sandbox. Replaced by M14.1 / M14.2. |
-| M16 | ⬜ | WebUI cred management *(P3)* | |
+| M16 | ⚠️ PARTIAL | WebUI cred management *(P3)* | 2026-05-17 Wave-5 QA fix: added `EnvironmentFile=-/home/pollen/reachy-boot/.env` to all 3 systemd units (body/webui/guardian) so credentials saved via `/credentials/set` actually reach `os.environ` for in-process consumers. Previously only subprocesses calling `parse_dotenv()` saw them. Requires `sudo cp systemd/reachy-subconscious-*.service /etc/systemd/system/ && sudo systemctl daemon-reload`. Broader cred-management UX still pending. |
 | M17 | ⬜ | Cold-start primitive preload toggle | |
 | M18 | ⬜ | Head-tracking subsystem | |
 | M19 | ⬜ | Person-detect-on-wake "Human" greeting | |

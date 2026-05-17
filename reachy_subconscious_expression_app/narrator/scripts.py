@@ -95,6 +95,15 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "External agents like claude desktop can drive the robot through it.",
         "It is the foundation for the home assistant integration milestone.",
     ],
+    "M16": [
+        "Milestone sixteen got a partial fix in wave five.",
+        "All three subconscious systemd units now load credentials from the boot dot env file.",
+        "Before, credentials saved through the web user interface only reached subprocesses that explicitly parsed the dot env.",
+        "In process consumers like the expression llm never saw them and silently ran without a token.",
+        "Now the body, web user interface, and guardian services all import the file at start with environment file equals dash slash home slash pollen slash reachy boot slash dot env.",
+        "The leading dash makes it safe on a fresh checkout when the file does not yet exist.",
+        "A daemon reload is required for the change to take effect.",
+    ],
     "M22": [
         "Milestone twenty two replaced espeak with piper.",
         "Both piper and supertonic were already installed in the venv.",
