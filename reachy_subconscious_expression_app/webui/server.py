@@ -311,6 +311,7 @@ app.add_middleware(NotifyRateLimitMiddleware)
 
 # Short alias for the most common error-response declaration.
 _ERR_400 = {"model": ErrorResponse, "description": "Bad request (validation or shape error)."}
+_ERR_403 = {"model": ErrorResponse, "description": "Forbidden (policy refused; not an auth failure)."}
 _ERR_404 = {"model": ErrorResponse, "description": "Resource not found."}
 _ERR_409 = {"model": ErrorResponse, "description": "State conflict."}
 
@@ -1468,24 +1469,42 @@ async def notify_intro_pool_mode_clear() -> JSONResponse:
 @app.get("/credentials", response_class=HTMLResponse, tags=["webui"],
          dependencies=_ADMIN)
 async def credentials_tab(request: Request) -> HTMLResponse:
-    """M16 — manage known env-var credentials. Never sends sensitive values to the client."""
-    from reachy_subconscious_expression_app.credentials import list_credentials, DEFAULT_ENV_FILE
+    """M16 — manage env-var credentials (known + custom). Never sends
+    sensitive values to the client by default; the reveal endpoint is
+    loopback-only."""
+    from reachy_subconscious_expression_app.credentials import (
+        list_credentials, list_custom_credentials, DEFAULT_ENV_FILE,
+    )
+    # The reveal button is only meaningful when the operator is at
+    # 127.0.0.1 (direct localhost or SSH-forwarded). Pass the bool so
+    # the template can disable the buttons + show a hint for LAN users.
+    client_host = request.client.host if request.client else ""
+    reveal_allowed = client_host in ("127.0.0.1", "::1", "localhost")
     return _render(
         request, "credentials",
         credentials=list_credentials(),
+        custom_credentials=list_custom_credentials(),
         env_path=str(DEFAULT_ENV_FILE),
+        reveal_allowed=reveal_allowed,
+        client_host=client_host,
     )
 
 
 @app.post("/credentials/set", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def credentials_set(key: str = Form(...), value: str = Form(...)) -> JSONResponse:
-    """M16 — write a known key into the .env file. Refuses unknown keys."""
-    from reachy_subconscious_expression_app.credentials import known_keys, write_env_file
-    if key not in known_keys():
+    """M16 — write a credential into the .env file.
+
+    Accepts any key that passes :func:`is_safe_key` (regex shape +
+    blocklist of process-execution hijack vectors like PATH/LD_PRELOAD).
+    Known keys get rich UI; custom keys land in the 'custom' section.
+    """
+    from reachy_subconscious_expression_app.credentials import is_safe_key, write_env_file
+    if not is_safe_key(key):
         return JSONResponse(
-            {"ok": False, "error": f"unknown credential key {key!r}",
-             "hint": "known keys are listed on the Credentials tab"},
+            {"ok": False, "error": f"unsafe credential key {key!r}",
+             "hint": "Keys must match ^[A-Z_][A-Z0-9_]*$ and not be in the "
+                     "blocklist (PATH/LD_PRELOAD/HOME/etc.)."},
             status_code=400,
         )
     try:
@@ -1505,15 +1524,53 @@ async def credentials_set(key: str = Form(...), value: str = Form(...)) -> JSONR
 @app.post("/credentials/clear", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def credentials_clear(key: str = Form(...)) -> JSONResponse:
-    """M16 — remove a key from the .env file. Refuses unknown keys."""
-    from reachy_subconscious_expression_app.credentials import known_keys, write_env_file
-    if key not in known_keys():
+    """M16 — remove a key from the .env file. Same safe-key gate as set."""
+    from reachy_subconscious_expression_app.credentials import is_safe_key, write_env_file
+    if not is_safe_key(key):
         return JSONResponse(
-            {"ok": False, "error": f"unknown credential key {key!r}"},
+            {"ok": False, "error": f"unsafe credential key {key!r}"},
             status_code=400,
         )
     changed = write_env_file({key: None})
     return JSONResponse({"ok": True, "key": key, "removed": changed > 0})
+
+
+@app.get("/credentials/reveal", tags=["admin"], dependencies=_ADMIN,
+         responses={400: _ERR_400, 403: _ERR_403, 404: _ERR_404})
+async def credentials_reveal(request: Request, key: str) -> JSONResponse:
+    """Return the plaintext value for ``key`` — loopback callers only.
+
+    The Credentials tab calls this when the operator clicks the reveal
+    eye-icon next to a "(set, N chars)" badge. A LAN browser (anyone
+    not 127.0.0.1 / ::1) gets 403; this is the second layer of defense
+    after the admin-tier auth gate. SSH local-port-forward to the Pi's
+    8082 counts as loopback (the forwarded request originates locally).
+    """
+    from reachy_subconscious_expression_app.credentials import (
+        is_safe_key, get_env_value,
+    )
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1", "localhost"):
+        return JSONResponse(
+            {"ok": False, "error": "reveal is loopback-only",
+             "hint": f"request from {client_host!r}; use SSH -L 8082:localhost:8082 "
+                     "if you want to reveal from elsewhere"},
+            status_code=403,
+        )
+    if not is_safe_key(key):
+        return JSONResponse(
+            {"ok": False, "error": f"unsafe credential key {key!r}"},
+            status_code=400,
+        )
+    val = get_env_value(key)
+    if val is None:
+        return JSONResponse(
+            {"ok": False, "error": f"credential {key!r} is unset"},
+            status_code=404,
+        )
+    log.info("credential REVEAL key=%s len=%d client=%s",
+             key, len(val), client_host)
+    return JSONResponse({"ok": True, "key": key, "value": val})
 
 
 # Agents tab is ADMIN — it exposes hermes URL + key-present flag and

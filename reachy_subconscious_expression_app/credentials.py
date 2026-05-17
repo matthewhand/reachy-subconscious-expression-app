@@ -1,16 +1,28 @@
 """M16 — managed credentials for env vars the WebUI needs to write.
 
-For day-1 we manage the user's `.env` file with a curated catalog of
-"known" keys (HF_TOKEN, HA_*, OPENAI_*, REACHY_TTS_NETWORK_*, MQTT_*,
-HERMES_*). The WebUI shows which are set + lets the user paste a value
-+ writes the file. The running process doesn't see the new value
-until restart — by design, so secret rotation is explicit.
+We manage the user's `.env` file with TWO surfaces:
+
+  1. ``KNOWN_CREDENTIALS`` — a curated catalog (HF_TOKEN, HA_*, OPENAI_*,
+     REACHY_TTS_NETWORK_*, MQTT_*, HERMES_*, PLEX_*). These get rich UI
+     rows with descriptions, examples, sensitivity flags, display order.
+  2. **Custom env vars** — any key passing :func:`is_safe_key`. The UI
+     shows them in a separate "custom" section below the curated rows.
+     The write path validates the key shape; values are persisted to
+     the same .env file with the same atomic-write semantics.
+
+The running process doesn't see new values until restart — by design,
+so secret rotation is explicit.
 
 Security stance:
   - .env is gitignored
   - file mode 0600 enforced on write
   - GET endpoints redact values to a "set / not set" badge + length hint
-  - the actual secret string is never sent back to the browser
+  - Reveal of the actual value is gated to loopback-only requests
+    (see the WebUI's ``/credentials/reveal`` route), so a LAN attacker
+    or shoulder-surfer at the operator's browser can't pull secrets
+    even with admin-tier auth.
+  - :data:`BLOCKED_KEYS` blocks process-execution hijack vectors
+    (PATH, LD_PRELOAD, etc.) from being written via this surface.
 
 This is the "P3" milestone — appropriate for a single-user home robot;
 not appropriate for multi-tenant.
@@ -20,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -29,6 +42,59 @@ log = logging.getLogger("credentials")
 
 
 DEFAULT_ENV_FILE = Path.home() / "reachy-boot" / ".env"
+
+
+# Env-var keys must look like a normal POSIX identifier. This excludes
+# leading digits, whitespace, '=', NULs, lowercase letters. We deliberately
+# require uppercase: the platform-wide convention is SHOUTING_SNAKE_CASE
+# for env vars, so anything else is almost certainly a typo.
+_SAFE_KEY_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+
+# Writing these via the WebUI could let a network attacker pivot to RCE on
+# the next subprocess spawn. Refuse them even with admin auth — they are
+# never something we legitimately want to set from a browser. Extend via
+# :data:`REACHY_CREDENTIAL_BLOCKLIST` (comma-separated; additive only —
+# the defaults always apply).
+BLOCKED_KEYS: frozenset[str] = frozenset({
+    # Loader / execution path hijack
+    "PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES",
+    "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "PERL5LIB", "PERL5OPT",
+    "RUBYLIB", "NODE_PATH", "NODE_OPTIONS",
+    # Shell / session
+    "SHELL", "BASH_ENV", "ENV", "IFS", "PS1", "PS2", "PS4", "PROMPT_COMMAND",
+    # Identity / home
+    "HOME", "USER", "LOGNAME", "UID", "GID", "EUID",
+    # tmp / config hijack
+    "TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+})
+
+
+def is_safe_key(key: str) -> bool:
+    """Return True iff ``key`` is a safe env-var to expose via the WebUI.
+
+    Three checks: regex shape, not in :data:`BLOCKED_KEYS`, not starting
+    with a known shell-internal prefix (``BASH_``, ``ZSH_``, ``_``).
+    """
+    if not isinstance(key, str) or not key:
+        return False
+    if not _SAFE_KEY_RE.match(key):
+        return False
+    if key in _effective_blocklist():
+        return False
+    # Shell-internal prefixes — overwriting these can break the next subprocess
+    # spawn or the user's interactive shell if the .env is sourced manually.
+    if key.startswith(("BASH_", "ZSH_", "_")):
+        return False
+    return True
+
+
+def _effective_blocklist() -> frozenset[str]:
+    """Default blocklist plus any extras from
+    ``REACHY_CREDENTIAL_BLOCKLIST`` (comma-separated). Defaults always
+    apply — env can only extend, never restrict."""
+    extra = os.environ.get("REACHY_CREDENTIAL_BLOCKLIST", "")
+    extras = {e.strip() for e in extra.split(",") if e.strip()}
+    return BLOCKED_KEYS | extras
 
 
 @dataclass(frozen=True)
@@ -81,6 +147,13 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
                    sensitive=False, example="http://10.0.0.30"),
     CredentialSpec("HERMES_API_KEY", "Hermes API key",
                    "Bearer for Hermes runs (optional during integration).",
+                   example="…"),
+    # Plex
+    CredentialSpec("PLEX_URL", "Plex server base URL",
+                   "Base URL of your Plex Media Server (no trailing /).",
+                   sensitive=False, example="http://proxmox2:32400"),
+    CredentialSpec("PLEX_TOKEN", "Plex X-Plex-Token",
+                   "From any Plex Web Get Info → View XML URL (after X-Plex-Token=).",
                    example="…"),
 )
 
@@ -229,3 +302,54 @@ def list_credentials(env_file: Path | None = None) -> list[CredentialStatus]:
 
 def known_keys() -> set[str]:
     return {s.key for s in KNOWN_CREDENTIALS}
+
+
+def list_custom_credentials(env_file: Path | None = None) -> list[CredentialStatus]:
+    """Return statuses for env vars present in `.env` (or current process
+    env) that are NOT covered by any :data:`KNOWN_CREDENTIALS` row AND
+    pass :func:`is_safe_key`.
+
+    Used by the WebUI's "Custom env vars" section so operators can manage
+    integrations (e.g. PLEX_*, NETBOX_*, future tools) without an upstream
+    spec edit. Each row is treated as `sensitive=True` since we have no
+    spec hint to say otherwise — display preview uses the same "(set, N
+    chars)" pattern as a known sensitive credential.
+    """
+    file_env = read_env_file(env_file)
+    known = known_keys()
+    # Merge with os.environ so vars exported via the unit's EnvironmentFile
+    # but absent from the file (edge case during migrations) still surface.
+    all_keys = set(file_env.keys()) | {
+        k for k in os.environ.keys()
+        # Limit os.environ scan to keys also present in .env OR that LOOK
+        # like custom credential keys (avoid surfacing every PATH/SHELL/
+        # ssh-agent slot the shell injected). The file is the canonical
+        # source — os.environ adds nothing the user wrote here.
+        if k in file_env
+    }
+    rows: list[CredentialStatus] = []
+    for k in sorted(all_keys - known):
+        if not is_safe_key(k):
+            continue
+        val = os.environ.get(k) or file_env.get(k) or ""
+        is_set = bool(val)
+        spec = CredentialSpec(
+            key=k, label=k, purpose="(custom)", sensitive=True, example="",
+        )
+        preview = "(unset)" if not is_set else f"(set, {len(val)} chars)"
+        rows.append(CredentialStatus(
+            spec=spec, set=is_set, length=len(val), preview=preview,
+        ))
+    return rows
+
+
+def get_env_value(key: str, env_file: Path | None = None) -> str | None:
+    """Return the raw value for ``key`` from .env or current process env.
+
+    Caller is responsible for confirming the request is loopback-only
+    BEFORE invoking this — there is no auth gate here, this is just the
+    lookup. Returns ``None`` if the key is unset.
+    """
+    file_env = read_env_file(env_file)
+    val = os.environ.get(key) or file_env.get(key)
+    return val if val else None

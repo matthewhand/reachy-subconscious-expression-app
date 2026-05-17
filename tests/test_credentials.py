@@ -174,6 +174,16 @@ def client():
     return TestClient(server.app)
 
 
+@pytest.fixture
+def localhost_client():
+    """TestClient whose ASGI scope reports client=('127.0.0.1', N) so the
+    reveal route's loopback-check passes. Default TestClient uses the
+    synthetic host 'testclient' which is treated as LAN."""
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app.webui import server
+    return TestClient(server.app, client=("127.0.0.1", 50000))
+
+
 def test_credentials_tab_renders(client):
     r = client.get("/credentials")
     assert r.status_code == 200
@@ -190,10 +200,33 @@ def test_set_known_key(client, monkeypatch, tmp_path):
     assert "test123" in (tmp_path / ".env").read_text()
 
 
-def test_set_unknown_key_400(client):
-    r = client.post("/credentials/set", data={"key": "NOT_A_KNOWN_KEY", "value": "x"})
+def test_set_safe_custom_key_accepted(client, monkeypatch, tmp_path):
+    """Custom safe keys (not in KNOWN_CREDENTIALS but passing is_safe_key)
+    are accepted now — that's the whole point of the M16.1 generic editor."""
+    p = tmp_path / ".env"
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
+    r = client.post("/credentials/set",
+                    data={"key": "MY_CUSTOM_INTEGRATION_TOKEN", "value": "x"})
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+    assert 'MY_CUSTOM_INTEGRATION_TOKEN="x"' in p.read_text()
+
+
+def test_set_unsafe_key_rejected(client):
+    """Keys failing the shape regex or hitting BLOCKED_KEYS are refused."""
+    # blocklisted process-execution-hijack vector
+    r = client.post("/credentials/set", data={"key": "PATH", "value": "x"})
     assert r.status_code == 400
-    assert "unknown credential" in r.json()["error"]
+    assert "unsafe credential key" in r.json()["error"]
+    # bad shape (lowercase)
+    r = client.post("/credentials/set", data={"key": "lowercase_key", "value": "x"})
+    assert r.status_code == 400
+    # bad shape (starts with digit)
+    r = client.post("/credentials/set", data={"key": "1FOO", "value": "x"})
+    assert r.status_code == 400
+    # shell-internal prefix
+    r = client.post("/credentials/set", data={"key": "BASH_ENV_OVERRIDE", "value": "x"})
+    assert r.status_code == 400
 
 
 def test_clear_key_removes_from_file(client, monkeypatch, tmp_path):
@@ -205,8 +238,11 @@ def test_clear_key_removes_from_file(client, monkeypatch, tmp_path):
     assert "HF_TOKEN" not in p.read_text()
 
 
-def test_clear_unknown_key_400(client):
-    r = client.post("/credentials/clear", data={"key": "NOT_A_KNOWN_KEY"})
+def test_clear_unsafe_key_rejected(client):
+    """Same shape gate on clear as on set."""
+    r = client.post("/credentials/clear", data={"key": "PATH"})
+    assert r.status_code == 400
+    r = client.post("/credentials/clear", data={"key": "lowercase"})
     assert r.status_code == 400
 
 
@@ -229,3 +265,123 @@ def test_set_route_400_on_value_with_newline(client, monkeypatch, tmp_path):
                     data={"key": "HF_TOKEN", "value": "line1\nline2"})
     assert r.status_code == 400
     assert "newline" in r.json()["error"]
+
+
+# ---- M16.1: is_safe_key + BLOCKED_KEYS + custom-keys helpers ------------
+
+
+def test_is_safe_key_accepts_normal_shapes():
+    for k in ("HF_TOKEN", "MY_VAR", "_LEADING_UNDER_ALLOWED_BY_REGEX_BUT_BLOCKED_BY_PREFIX",
+              "NETBOX_API_KEY", "PLEX_URL", "A", "A1"):
+        result = creds.is_safe_key(k)
+        # _LEADING_UNDER... starts with "_" → blocked by prefix rule
+        expected = not k.startswith("_")
+        assert result is expected, f"{k}: got {result}, expected {expected}"
+
+
+def test_is_safe_key_rejects_bad_shapes():
+    for k in ("", "1FOO", "lower", "with space", "with=equals", "with\nnewline",
+              "FOO!BAR", "a.b", None, 42):
+        assert creds.is_safe_key(k) is False, f"{k!r} should be unsafe"
+
+
+def test_is_safe_key_rejects_blocklist():
+    for k in ("PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "HOME", "SHELL",
+              "PYTHONPATH", "TMPDIR"):
+        assert creds.is_safe_key(k) is False, f"{k} should be blocked"
+
+
+def test_is_safe_key_rejects_shell_internal_prefixes():
+    for k in ("BASH_ENV", "BASH_VERSION", "ZSH_HISTFILE", "_FOO"):
+        assert creds.is_safe_key(k) is False, f"{k} should be blocked"
+
+
+def test_effective_blocklist_extends_via_env(monkeypatch):
+    monkeypatch.setenv("REACHY_CREDENTIAL_BLOCKLIST", "MY_BAD_KEY,ANOTHER_ONE")
+    assert "MY_BAD_KEY" in creds._effective_blocklist()
+    assert "ANOTHER_ONE" in creds._effective_blocklist()
+    # defaults still apply
+    assert "PATH" in creds._effective_blocklist()
+
+
+def test_list_custom_credentials_surfaces_unknown_safe_keys(monkeypatch, tmp_path):
+    p = tmp_path / ".env"
+    p.write_text(
+        'HF_TOKEN="known"\n'
+        'MY_INTEGRATION_TOKEN="custom1"\n'
+        'NETBOX_API_KEY="custom2"\n'
+    )
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
+    custom = creds.list_custom_credentials()
+    keys = {c.spec.key for c in custom}
+    assert keys == {"MY_INTEGRATION_TOKEN", "NETBOX_API_KEY"}
+    # All custom rows are treated as sensitive (no spec hint to say otherwise)
+    for c in custom:
+        assert c.spec.sensitive is True
+        assert c.preview == f"(set, {c.length} chars)"
+
+
+def test_list_custom_credentials_skips_unsafe_keys(monkeypatch, tmp_path):
+    """If a stray PATH= line somehow lands in .env (manual edit), we don't
+    surface it on the UI — it'd be a foot-gun. The blocklist applies to
+    DISPLAY as well as write."""
+    p = tmp_path / ".env"
+    p.write_text('PATH="/tmp/bad"\nMY_FINE_VAR="ok"\n')
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
+    custom = creds.list_custom_credentials()
+    keys = {c.spec.key for c in custom}
+    assert "PATH" not in keys
+    assert "MY_FINE_VAR" in keys
+
+
+def test_get_env_value_reads_from_file(monkeypatch, tmp_path):
+    p = tmp_path / ".env"
+    p.write_text('PLEX_TOKEN="secret-value-123"\n')
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
+    # Clear from process env so we hit the file path
+    monkeypatch.delenv("PLEX_TOKEN", raising=False)
+    assert creds.get_env_value("PLEX_TOKEN") == "secret-value-123"
+
+
+def test_get_env_value_returns_none_when_unset(monkeypatch, tmp_path):
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", tmp_path / ".env")
+    monkeypatch.delenv("NEVER_SET_KEY", raising=False)
+    assert creds.get_env_value("NEVER_SET_KEY") is None
+
+
+# ---- M16.1 reveal route: loopback-only ---------------------------------
+
+
+def test_reveal_route_allows_localhost(localhost_client, monkeypatch, tmp_path):
+    """Happy path: request from 127.0.0.1 + key is set → returns the value."""
+    p = tmp_path / ".env"
+    p.write_text('PLEX_TOKEN="plex-secret"\n')
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
+    monkeypatch.delenv("PLEX_TOKEN", raising=False)
+    r = localhost_client.get("/credentials/reveal?key=PLEX_TOKEN")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["value"] == "plex-secret"
+
+
+def test_reveal_route_404_when_unset(localhost_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", tmp_path / ".env")
+    monkeypatch.delenv("NOTHING_HERE", raising=False)
+    r = localhost_client.get("/credentials/reveal?key=NOTHING_HERE")
+    assert r.status_code == 404
+    assert "unset" in r.json()["error"]
+
+
+def test_reveal_route_400_on_unsafe_key(localhost_client):
+    r = localhost_client.get("/credentials/reveal?key=PATH")
+    assert r.status_code == 400
+    assert "unsafe credential key" in r.json()["error"]
+
+
+def test_reveal_route_403_when_not_loopback(client):
+    """Default TestClient appears as host='testclient' — NOT loopback. Even
+    with a valid key + admin auth, the reveal route must refuse with 403."""
+    r = client.get("/credentials/reveal?key=PLEX_TOKEN")
+    assert r.status_code == 403, r.text
+    assert "loopback-only" in r.json()["error"]
