@@ -67,8 +67,15 @@ def hf_llm(
         log.warning("huggingface_hub not importable: %s", e)
         return None
 
-    model = model or os.environ.get(
-        "EXPRESS_HF_MODEL", "meta-llama/Llama-3.2-3B-Instruct"
+    # Align with the curated expression default (see llm_models.py). The
+    # instructor backend uses the same source-of-truth; keeping hf_llm on
+    # its own hardcoded model meant `EXPRESS_LLM_MODE=hf` silently picked
+    # a different (smaller, older) model than `EXPRESS_LLM_MODE=instructor`.
+    from .. import llm_models
+    model = (
+        model
+        or os.environ.get("EXPRESS_HF_MODEL")
+        or llm_models.EXPRESSION_DEFAULT_MODEL_ID
     )
     token = os.environ.get("HF_TOKEN") or None
 
@@ -190,16 +197,35 @@ def instructor_llm(
         return desire
 
 
+_RECOGNIZED_LLM_MODES = ("instructor", "hf", "noop")
+
+
 def make_default_llm() -> LLMCallable:
     """Resolve the production LLM based on env. Falls back to no-op."""
-    mode = os.environ.get("EXPRESS_LLM_MODE", "noop").lower()
+    raw_mode = os.environ.get("EXPRESS_LLM_MODE")
+    mode = (raw_mode or "noop").lower()
     if mode == "instructor":
         log.info("expression-llm: using instructor + HF router backend")
         return instructor_llm
     if mode == "hf":
         log.info("expression-llm: using legacy HF inference backend")
         return hf_llm
-    log.info("expression-llm: using noop backend (set EXPRESS_LLM_MODE=instructor to enable)")
+    if mode == "noop" and (raw_mode is None or raw_mode == ""):
+        # Unset → expected default for fresh installs / tests.
+        log.info("expression-llm: using noop backend (set EXPRESS_LLM_MODE=instructor to enable)")
+        return noop_llm
+    if mode == "noop":
+        # Explicit opt-in to noop — still INFO, the operator meant it.
+        log.info("expression-llm: using noop backend (EXPRESS_LLM_MODE=noop)")
+        return noop_llm
+    # Set to something we don't recognise — almost certainly a typo
+    # (e.g. EXPRESS_LLM_MODE=instuctor). Make it loud so it doesn't
+    # silently degrade in prod.
+    log.warning(
+        "expression-llm: EXPRESS_LLM_MODE=%r is not recognised; "
+        "falling back to noop backend. Recognised values: %s",
+        raw_mode, ", ".join(_RECOGNIZED_LLM_MODES),
+    )
     return noop_llm
 
 

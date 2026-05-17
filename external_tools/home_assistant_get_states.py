@@ -23,7 +23,9 @@ class HomeAssistantGetStates(Tool):
     description = (
         "Get the current state of Home Assistant entities. Optionally filter by "
         "an entity_id prefix (e.g. 'light.' for only lights, 'switch.' for switches). "
-        "Returns a list of {entity_id, state, attributes} objects."
+        "Returns a list of {entity_id, state, attributes} objects. "
+        "Prefer `home_assistant_find_entity` first to discover entity_ids from "
+        "natural-language descriptions instead of guessing them."
     )
     parameters_schema = {
         "type": "object",

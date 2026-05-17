@@ -23,7 +23,9 @@ class HomeAssistantCallService(Tool):
     description = (
         "Call a Home Assistant service. Pattern: domain.service(entity_id, ...service_data). "
         "Examples: domain='light' service='turn_on' entity_id='light.kitchen' with "
-        "service_data={'brightness': 200}. Returns the list of state changes."
+        "service_data={'brightness': 200}. Returns the list of state changes. "
+        "Prefer `home_assistant_find_entity` first to discover entity_ids from "
+        "natural-language descriptions instead of guessing them."
     )
     parameters_schema = {
         "type": "object",

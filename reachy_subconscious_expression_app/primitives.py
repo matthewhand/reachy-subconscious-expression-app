@@ -64,7 +64,10 @@ INTENT_TO_PRIMITIVES: dict[tuple[str, str | None], list[str]] = {
 
     # alert — surprise / sudden
     ("alert", None): ["surprised1", "surprised2", "fear1"],
-    ("alert", "serious"): ["alert", "irritated1"],
+    # Was ["alert", "irritated1"] — "alert" is not a primitive name in the
+    # live reachy-mini-emotions-library. `attentive1` is the closest live
+    # match for "serious + on-watch" (vigilant posture).
+    ("alert", "serious"): ["attentive1", "irritated1"],
 
     # amused — laughing, playful
     ("amused", None): ["laughing1", "laughing2", "cheerful1", "dance1"],
