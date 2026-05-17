@@ -120,3 +120,29 @@ def persistent_path(env_var: str, basename: str) -> Path:
     if override:
         return Path(override)
     return state_dir() / basename
+
+
+# ---- M50.5 — persistent ambient-noise history ---------------------------
+
+# The point-in-time ambient-noise snapshot stays ephemeral on /tmp (it is
+# rewritten every ~5s and has no value across reboots) — see M51's
+# _MIGRATION_PAIRS comment for the exclusion. But the *time-series* of
+# RMS samples IS worth keeping across reboots: M50.5's Signals-tab chart
+# needs to render the last 1h–5h of room loudness, and the publisher
+# itself only writes the snapshot. So we add a sibling JSONL whose path
+# lives here, in lockstep with the rest of the persistent state.
+#
+# Default lives next to the other XDG state files. Env-overridable for
+# tests (the publisher and the /ambient_noise/history endpoint both
+# resolve through this constant so they cannot drift).
+def ambient_noise_history_path() -> Path:
+    """Resolve the M50.5 history-JSONL path. Env-overridable via
+    ``REACHY_AMBIENT_NOISE_HISTORY_FILE`` (test isolation + advanced ops).
+
+    Returns a function rather than a module-level Path so test
+    monkeypatching of ``XDG_STATE_HOME`` mid-process still takes effect —
+    same shape as :func:`state_paths.state_dir`.
+    """
+    return persistent_path(
+        "REACHY_AMBIENT_NOISE_HISTORY_FILE", "ambient-noise-history.jsonl",
+    )

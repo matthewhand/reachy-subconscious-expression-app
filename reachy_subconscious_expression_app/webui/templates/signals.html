@@ -199,8 +199,6 @@
 <section x-data="{
     amb: null,
     hist: [],
-    trend: [],          /* client-side ring buffer of rms_now polls */
-    TREND_CAP: 60,      /* 60 samples @ 5 s poll = 5 min */
     poll: null,
     classColor(c) {
       return ({
@@ -210,18 +208,6 @@
         loud:     '#ea580c',  /* orange */
         very_loud:'#dc2626',  /* red   */
       })[c] || '#6b7280';
-    },
-    sparkPath(trend) {
-      if (!trend || trend.length === 0) return '';
-      const w = 240, h = 40, n = trend.length;
-      const step = n > 1 ? w / (n - 1) : 0;
-      let d = '';
-      trend.forEach((v, i) => {
-        const x = (i * step).toFixed(1);
-        const y = (h - Math.min(1, Math.max(0, v)) * h).toFixed(1);
-        d += (i === 0 ? 'M' : 'L') + x + ',' + y + ' ';
-      });
-      return d.trim();
     },
     fmtAgo(ts) {
       if (!ts) return '—';
@@ -250,19 +236,19 @@
         const body = await r.json();
         this.amb = body.ambient_noise;
         this.hist = (body.auto_quiet_history || []).slice().reverse();
-        /* Push rms_now onto the trend buffer (skip suppressed/null samples
-           so the sparkline reflects actual ambient, not muted gaps). */
-        if (this.amb && !this.amb.suppressed && this.amb.rms_now != null) {
-          this.trend.push(this.amb.rms_now);
-          if (this.trend.length > this.TREND_CAP) {
-            this.trend.splice(0, this.trend.length - this.TREND_CAP);
-          }
-        }
       } catch (e) { console.warn('ambient fetch failed', e); }
     },
   }" x-init="
     fetchState();
     poll = setInterval(() => fetchState(), 5000);
+    /* M50.5 — mount the inline-SVG time-series chart that hits
+       GET /ambient_noise/history. Replaces the M50.3 client-side
+       5-min ring-buffer sparkline (which lost its trend on every
+       page reload). The module self-manages refresh + pills. */
+    import('/static/ambient_chart.js').then(m => {
+      const el = document.getElementById('ambient-chart');
+      if (el) m.mount(el, { sinceS: 3600 });
+    }).catch(e => console.warn('ambient_chart load failed', e));
   ">
   <h3>Ambient noise (M50.3)</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
@@ -331,18 +317,17 @@
         <span x-show="amb.samples_n != null">samples: <span x-text="amb.samples_n"></span></span>
       </div>
 
-      <!-- client-side 5-min sparkline of rms_now polls -->
-      <div style="font-size:11px;color:#888;margin-bottom:2px">
-        5-min trend (last <span x-text="trend.length"></span>/60 polls @ 5 s)
-      </div>
-      <svg width="240" height="40" viewBox="0 0 240 40"
-           style="background:#1a1a1a;border:1px solid #2a2a2a;border-radius:3px;display:block">
-        <path :d="sparkPath(trend)"
-              :stroke="classColor(amb.classification)"
-              stroke-width="1.5" fill="none"/>
-      </svg>
     </div>
   </template>
+
+  <!-- M50.5 — persistent time-series chart fed by /ambient_noise/history.
+       Lives OUTSIDE the suppression-template fork so the chart is visible
+       even when the snapshot reports suppressed=true (suppressed gaps are
+       drawn as line breaks). The chart module mounts itself on x-init. -->
+  <div style="font-size:11px;color:#888;margin:8px 0 4px 0">
+    Time-series (server-backed; window-selectable)
+  </div>
+  <div id="ambient-chart"></div>
 
   <p x-show="!amb" class="muted">
     Ambient-noise sensor offline — M50.1 service not writing

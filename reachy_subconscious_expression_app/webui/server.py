@@ -22,7 +22,7 @@ import os
 import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect, Form, Body
+from fastapi import Depends, FastAPI, Query, Request, WebSocket, WebSocketDisconnect, Form, Body
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -348,24 +348,35 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 
 # ---------- helpers -------------------------------------------------------
 
-NAV = [
-    ("overview", "Overview"),
-    ("wake_words", "Wake words"),
-    ("backends", "Backends"),
-    ("voice", "Voice"),
-    ("personas", "Personas"),
-    ("tools", "Tools"),
-    ("skills", "Skills"),
-    ("agents", "Agents"),
-    ("credentials", "Credentials"),
-    ("prompts", "Prompts"),
-    ("mcp_bridges", "MCP Bridges"),
-    ("signals", "Signals"),
+# Visual grouping for the top nav (12 flat tabs → 3 buckets) — purely
+# presentational. `NAV` (flat) is kept as a derived list so any older
+# callers / tests that still reference the flat shape continue to work.
+NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
+    ("Live", [
+        ("overview", "Overview"),
+        ("signals", "Signals"),
+    ]),
+    ("Configure", [
+        ("backends", "Backends"),
+        ("voice", "Voice"),
+        ("personas", "Personas"),
+        ("wake_words", "Wake words"),
+        ("credentials", "Credentials"),
+        ("prompts", "Prompts"),
+    ]),
+    ("Extend", [
+        ("tools", "Tools"),
+        ("skills", "Skills"),
+        ("agents", "Agents"),
+        ("mcp_bridges", "MCP Bridges"),
+    ]),
 ]
+NAV = [item for _, items in NAV_GROUPS for item in items]
 
 
 def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("nav", NAV)
+    ctx.setdefault("nav_groups", NAV_GROUPS)
     ctx.setdefault("page", template)
     return TEMPLATES.TemplateResponse(request, f"{template}.html", ctx)
 
@@ -2061,6 +2072,163 @@ async def state_aggregator() -> StateResponse:
     )
 
 
+# ---------- M50.5 — ambient-noise history (time series) ------------------
+#
+# The M50.1 publisher only writes a point-in-time snapshot; M50.5 adds a
+# rolling JSONL the publisher appends to on every ~5 s tick (cap 3600 ≈
+# 5 h). This endpoint serves the tail since N seconds ago so the Signals
+# tab can render a real time-series chart.
+
+_AMBIENT_HISTORY_DEFAULT_SINCE_S = 3600   # 1 h
+_AMBIENT_HISTORY_MAX_SINCE_S = 18000      # 5 h — matches the publisher cap
+
+
+class _AmbientHistorySample(BaseModel):
+    """One row from the JSONL — mirrors the publisher's per-line shape.
+
+    `rms` is nullable because the publisher writes `null` when the conv
+    app owns the mic (`suppressed=true`). Keeping the row in the response
+    lets the UI render the suppression gap instead of inferring silence.
+    """
+    ts: float
+    rms: float | None
+    classification: str
+    suppressed: bool
+
+
+class _AmbientHistoryResponse(BaseModel):
+    """M50.5 — tail of the ambient-noise time series.
+
+    `thresholds` is re-attached at the top level (rather than per-sample)
+    so the chart can draw threshold bands without per-line repetition.
+    Read from the live snapshot file (so retuning shows up immediately);
+    falls back to the publisher's defaults if the snapshot is missing.
+    """
+    ts_now: float
+    since_s: int
+    count: int
+    thresholds: dict[str, float]
+    samples: list[_AmbientHistorySample]
+
+
+def _ambient_noise_history_file() -> Path:
+    """Resolve the M50.5 history JSONL. Lives in
+    ``state_paths.ambient_noise_history_path()`` so the producer
+    (wakewords/ambient_noise.py) and this reader cannot drift apart.
+    Env-overridable via REACHY_AMBIENT_NOISE_HISTORY_FILE."""
+    from reachy_subconscious_expression_app.state_paths import (
+        ambient_noise_history_path,
+    )
+    return ambient_noise_history_path()
+
+
+def _ambient_history_thresholds() -> dict[str, float]:
+    """Read the live thresholds from the snapshot file so the chart
+    bands match what the publisher is currently using. Falls back to the
+    publisher defaults if the snapshot is unreadable."""
+    from reachy_subconscious_expression_app.wakewords.ambient_noise import (
+        DEFAULT_THRESHOLDS,
+    )
+    snap = _safe(_state_ambient_noise)
+    if isinstance(snap, dict):
+        th = snap.get("thresholds")
+        if isinstance(th, dict) and th:
+            try:
+                return {k: float(v) for k, v in th.items()}
+            except (TypeError, ValueError):
+                pass
+    return dict(DEFAULT_THRESHOLDS)
+
+
+def _read_ambient_history(path: Path, since_ts: float) -> list[dict]:
+    """Filter the JSONL to entries with ``ts >= since_ts``.
+
+    Missing file → empty list (no 500). Malformed lines are skipped
+    individually rather than dropping the whole tail (same shape as
+    `_state_auto_quiet_history`).
+
+    Read forwards from the start of the file. For our cap (3600 lines ≈
+    300 KB of JSON), a full scan is well under a millisecond — no need
+    for a reverse-seek optimisation.
+    """
+    if not path.exists():
+        return []
+    try:
+        raw = path.read_text()
+    except OSError:
+        return []
+    out: list[dict] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        ts = row.get("ts")
+        if not isinstance(ts, (int, float)):
+            continue
+        if ts < since_ts:
+            continue
+        rms = row.get("rms")
+        out.append({
+            "ts": float(ts),
+            "rms": (float(rms) if isinstance(rms, (int, float)) else None),
+            "classification": str(row.get("classification") or "silent"),
+            "suppressed": bool(row.get("suppressed", False)),
+        })
+    return out
+
+
+@app.get(
+    "/ambient_noise/history",
+    response_model=_AmbientHistoryResponse,
+    tags=["state"],
+    responses={400: _ERR_400},
+)
+async def ambient_noise_history(
+    since_s: int = Query(
+        _AMBIENT_HISTORY_DEFAULT_SINCE_S,
+        ge=1, le=_AMBIENT_HISTORY_MAX_SINCE_S,
+        description=(
+            "How far back to return samples, in seconds. Default 3600 (1 h),"
+            f" capped at {_AMBIENT_HISTORY_MAX_SINCE_S} (5 h — matches the"
+            " publisher's on-disk cap)."
+        ),
+    ),
+) -> _AmbientHistoryResponse:
+    """M50.5 — tail of the ambient-noise time series from the JSONL the
+    M50.1 publisher appends to on every ~5 s tick.
+
+    Failure-isolated: missing file → ``{count: 0, samples: []}`` rather
+    than 500. Returned `thresholds` come from the live snapshot so the
+    chart's band lines match the publisher's current cutpoints.
+
+    The Signals tab's chart calls this once per refresh and replays the
+    full window each time — keeps the client stateless and lets the user
+    flip between window pills (5 min / 30 min / 1 h / 6 h / 5 h-max)
+    without page reloads.
+    """
+    now = time.time()
+    path = _ambient_noise_history_file()
+    since_ts = now - float(since_s)
+    samples_raw = _safe(
+        lambda: _read_ambient_history(path, since_ts),
+        default=[],
+    ) or []
+    samples = [_AmbientHistorySample(**s) for s in samples_raw]
+    return _AmbientHistoryResponse(
+        ts_now=now,
+        since_s=since_s,
+        count=len(samples),
+        thresholds=_ambient_history_thresholds(),
+        samples=samples,
+    )
+
+
 # ---------- guardian sleep/wake (M8) -------------------------------------
 
 @app.post("/sleep", tags=["control"], dependencies=_FAMILY,
@@ -2200,7 +2368,11 @@ async def request_wake(reason: str = Form("webui")) -> JSONResponse:
 async def ws_state(ws: WebSocket) -> None:
     """Push state snapshots at 1 Hz. M2 sends the announce-marker; later
     milestones will broadcast the real desires queue + state-machine
-    transitions through this same channel."""
+    transitions through this same channel.
+
+    Also pushes a small ``header`` block (persona / voice engine /
+    quiet-mode) so the global header chips can stay live without a
+    second polling loop. Each sub-block is isolated via `_safe()`."""
     await ws.accept()
     log.info("ws client connected")
     try:
@@ -2209,6 +2381,11 @@ async def ws_state(ws: WebSocket) -> None:
                 "ts": time.time(),
                 "signals": src.signals_snapshot(),
                 "current_milestone": _milestone_payload(src.current_milestone()),
+                "header": {
+                    "persona": _safe(_state_persona),
+                    "voice_engine": _safe(_state_voice_engine),
+                    "quiet_mode": _safe(_state_quiet),
+                },
             })
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:

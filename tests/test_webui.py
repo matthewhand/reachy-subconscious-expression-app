@@ -126,6 +126,27 @@ def test_signals_tab_includes_ambient_noise_panel(client):
     assert "Auto-quiet history" in r.text
 
 
+def test_signals_tab_includes_m505_history_chart(client):
+    """M50.5: the signals tab mounts the server-backed time-series chart
+    (replacing M50.3's client-side ring-buffer sparkline)."""
+    r = client.get("/signals")
+    assert r.status_code == 200
+    # The container div the JS module mounts into.
+    assert 'id="ambient-chart"' in r.text
+    # The module path that gets dynamically imported by x-init.
+    assert "/static/ambient_chart.js" in r.text
+
+
+def test_ambient_chart_module_is_servable(client):
+    """The chart module must be a real static file the browser can
+    fetch — guards against a typo in the template's import path."""
+    r = client.get("/static/ambient_chart.js")
+    assert r.status_code == 200
+    # Sanity-grep the public API + a constant from the module.
+    assert "export function mount" in r.text
+    assert "ambient_noise/history" in r.text
+
+
 # --- M36 motor_controller in signals_snapshot ---
 
 

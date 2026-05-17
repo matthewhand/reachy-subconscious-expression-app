@@ -314,3 +314,154 @@ def test_singleton_returns_same_instance():
         assert a is b
     finally:
         ambient_noise.reset_publisher_for_tests()
+
+
+# ---- M50.5 — rolling history JSONL ---------------------------------------
+
+def _read_history_lines(path: Path) -> list[dict]:
+    """Convenience: parse the JSONL file into a list of dicts."""
+    if not path.exists():
+        return []
+    out: list[dict] = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        out.append(json.loads(line))
+    return out
+
+
+def test_history_file_path_env_override(monkeypatch, tmp_path):
+    """REACHY_AMBIENT_NOISE_HISTORY_FILE redirects the JSONL output."""
+    custom = tmp_path / "custom-history.jsonl"
+    monkeypatch.setenv("REACHY_AMBIENT_NOISE_HISTORY_FILE", str(custom))
+    assert ambient_noise.ambient_noise_history_file() == custom
+
+
+def test_publish_once_appends_one_history_line(tmp_path, monkeypatch):
+    """Each publish_once() must append exactly one line with the
+    {ts, rms, classification, suppressed} contract."""
+    monkeypatch.delenv("REACHY_AMBIENT_NOISE_THRESHOLDS", raising=False)
+    snap_p = tmp_path / "ambient.json"
+    hist_p = tmp_path / "history.jsonl"
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=snap_p, sample_interval=99.0, history_path=hist_p,
+    )
+    pub.update_rms(0.07)
+    pub.publish_once()
+    pub.update_rms(0.18)
+    pub.publish_once()
+    rows = _read_history_lines(hist_p)
+    assert len(rows) == 2
+    for r in rows:
+        assert set(r.keys()) == {"ts", "rms", "classification", "suppressed"}
+        assert isinstance(r["ts"], (int, float))
+        assert r["suppressed"] is False
+    assert rows[0]["rms"] == pytest.approx(0.07)
+    assert rows[0]["classification"] == "normal"
+    assert rows[1]["rms"] == pytest.approx(0.18)
+    assert rows[1]["classification"] == "loud"
+
+
+def test_history_append_does_not_break_snapshot_on_failure(
+        tmp_path, monkeypatch):
+    """A broken history-append must NOT bubble up — the live snapshot
+    contract takes precedence. publish_once() still returns True."""
+    snap_p = tmp_path / "ambient.json"
+    # Point history at a path whose parent dir is a regular FILE so
+    # _history_append_line's mkdir + open both blow up.
+    blocker = tmp_path / "history-blocker"
+    blocker.write_text("not a directory")
+    bad_history = blocker / "history.jsonl"
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=snap_p, sample_interval=99.0, history_path=bad_history,
+    )
+    pub.update_rms(0.04)
+    assert pub.publish_once() is True   # snapshot still wrote
+    assert snap_p.exists()
+
+
+def test_history_append_records_suppression(tmp_path, monkeypatch):
+    """A suppressed publish (conv app owns the mic) writes
+    {rms: null, suppressed: true} — the UI uses these rows to render
+    gaps in the line."""
+    _set_conv_alive_age(monkeypatch, tmp_path, age_seconds=5.0)
+    snap_p = tmp_path / "ambient.json"
+    hist_p = tmp_path / "history.jsonl"
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=snap_p, sample_interval=99.0, history_path=hist_p,
+    )
+    pub.update_rms(0.5)
+    pub.publish_once()
+    rows = _read_history_lines(hist_p)
+    assert len(rows) == 1
+    assert rows[0]["rms"] is None
+    assert rows[0]["suppressed"] is True
+    assert rows[0]["classification"] == "silent"
+
+
+def test_history_prune_trips_at_threshold(tmp_path, monkeypatch):
+    """When the file passes HISTORY_PRUNE_TRIGGER lines, the next publish
+    trims it back to HISTORY_KEEP_AFTER_PRUNE — amortised O(1) appends."""
+    snap_p = tmp_path / "ambient.json"
+    hist_p = tmp_path / "history.jsonl"
+    # Pre-seed with HISTORY_PRUNE_TRIGGER + 1 lines so the next publish
+    # crosses the threshold. We don't go via publish_once for the seed —
+    # we just synthesize lines so the test stays fast.
+    with hist_p.open("w") as f:
+        for i in range(ambient_noise.HISTORY_PRUNE_TRIGGER + 1):
+            f.write(json.dumps({
+                "ts": float(i),
+                "rms": 0.05,
+                "classification": "quiet",
+                "suppressed": False,
+            }) + "\n")
+    assert ambient_noise._history_line_count(hist_p) == \
+        ambient_noise.HISTORY_PRUNE_TRIGGER + 1
+
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=snap_p, sample_interval=99.0, history_path=hist_p,
+    )
+    pub.update_rms(0.07)
+    pub.publish_once()  # adds one MORE line, then prunes
+
+    n_after = ambient_noise._history_line_count(hist_p)
+    assert n_after == ambient_noise.HISTORY_KEEP_AFTER_PRUNE, \
+        f"expected {ambient_noise.HISTORY_KEEP_AFTER_PRUNE} after prune, got {n_after}"
+    # The newest line (just appended) must survive the prune.
+    rows = _read_history_lines(hist_p)
+    assert rows[-1]["rms"] == pytest.approx(0.07)
+
+
+def test_history_prune_leaves_no_tmp_leftovers(tmp_path):
+    """The prune uses tmp+rename atomic write — verify no .tmp files
+    survive a successful prune."""
+    hist_p = tmp_path / "history.jsonl"
+    with hist_p.open("w") as f:
+        for i in range(ambient_noise.HISTORY_PRUNE_TRIGGER + 50):
+            f.write(json.dumps({
+                "ts": float(i), "rms": 0.05,
+                "classification": "quiet", "suppressed": False,
+            }) + "\n")
+    kept = ambient_noise._history_prune(
+        hist_p, ambient_noise.HISTORY_KEEP_AFTER_PRUNE,
+    )
+    assert kept == ambient_noise.HISTORY_KEEP_AFTER_PRUNE
+    leftover = [
+        f.name for f in tmp_path.iterdir()
+        if f.name.startswith(".ambient-noise-history.")
+    ]
+    assert leftover == [], f"tmp file leaked: {leftover}"
+
+
+def test_history_line_count_missing_file_is_zero(tmp_path):
+    assert ambient_noise._history_line_count(tmp_path / "nope.jsonl") == 0
+
+
+def test_history_append_creates_parent_dir(tmp_path):
+    """The append helper auto-creates the parent dir so the publisher
+    doesn't have to special-case first-boot."""
+    nested = tmp_path / "deep" / "nested" / "history.jsonl"
+    ambient_noise._history_append_line(nested, '{"x":1}')
+    assert nested.exists()
+    assert nested.read_text() == '{"x":1}\n'
