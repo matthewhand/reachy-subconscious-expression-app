@@ -365,6 +365,53 @@ async def test_completion_dropped_on_failure(tmp_path, monkeypatch):
     assert not report.succeeded
 
 
+def test_inject_into_live_conv_concurrent_appends_atomic(tmp_path, monkeypatch):
+    """Two threads hammering _inject_into_live_conv must produce a file where
+    every line independently parses as JSON — flock(LOCK_EX) guarantees no
+    interleaved bytes within a line. Skipped on platforms without fcntl."""
+    pytest.importorskip("fcntl")
+
+    from reachy_subconscious_expression_app.agents import completion_handler
+
+    inj_path = tmp_path / "inject.jsonl"
+    # Redirect the hard-coded /tmp path inside the function. We monkeypatch
+    # the Path class at the call site by re-pointing the function's local
+    # path — but since the path is constructed inside the function from a
+    # literal, the cleanest hook is to monkeypatch Path inside the module.
+    real_path = completion_handler.Path
+
+    def _path_redirect(p, *a, **kw):
+        if str(p) == "/tmp/reachy-conv-inject.jsonl":
+            return real_path(inj_path)
+        return real_path(p, *a, **kw)
+
+    monkeypatch.setattr(completion_handler, "Path", _path_redirect)
+
+    import threading
+    N_THREADS = 2
+    N_PER_THREAD = 50
+    # Use a chonky payload so an interleave would actually corrupt a line.
+    payload = "x" * 4096
+
+    def _worker():
+        for _ in range(N_PER_THREAD):
+            completion_handler._inject_into_live_conv(payload)
+
+    threads = [threading.Thread(target=_worker) for _ in range(N_THREADS)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    lines = inj_path.read_text().splitlines()
+    assert len(lines) == N_THREADS * N_PER_THREAD
+    for ln in lines:
+        # Each line must independently parse — no interleaving.
+        obj = json.loads(ln)
+        assert obj["role"] == "system"
+        assert obj["content"] == payload
+
+
 @pytest.mark.asyncio
 async def test_completion_falls_back_to_final_when_stream_drops(tmp_path, monkeypatch):
     """SSE never emits a terminal event → handler must still call final()

@@ -132,13 +132,37 @@ async def drive_to_completion(
 
 def _inject_into_live_conv(text: str) -> None:
     """Drop a system-note for the live conv app to pick up. The conv app
-    side will tail this file and inject contents as a system role message."""
+    side will tail this file and inject contents as a system role message.
+
+    Concurrent writers (multiple completion_handler coroutines today; the
+    M48.2 drainer soon) could interleave bytes within a JSONL line if we
+    just opened in append mode. We hold an fcntl.flock(LOCK_EX) across
+    open → write → flush → close so each line lands atomically. On
+    platforms without fcntl (Windows), we fall back to the plain append —
+    this file is only consumed on Linux."""
     inj = Path("/tmp/reachy-conv-inject.jsonl")
     inj.parent.mkdir(parents=True, exist_ok=True)
     import json as _json
     line = _json.dumps({"role": "system", "content": text, "ts": time.time()})
-    with inj.open("a") as f:
-        f.write(line + "\n")
+    try:
+        import fcntl as _fcntl
+    except ImportError:
+        _fcntl = None
+    f = inj.open("a")
+    try:
+        if _fcntl is not None:
+            _fcntl.flock(f, _fcntl.LOCK_EX)
+        try:
+            f.write(line + "\n")
+            f.flush()
+        finally:
+            if _fcntl is not None:
+                try:
+                    _fcntl.flock(f, _fcntl.LOCK_UN)
+                except Exception:
+                    pass
+    finally:
+        f.close()
     log.info("injected %d-char output into live conv", len(text))
 
 
