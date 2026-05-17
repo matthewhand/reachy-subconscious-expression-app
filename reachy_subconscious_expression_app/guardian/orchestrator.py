@@ -193,6 +193,17 @@ class Guardian:
         )
         self._listener.start()
 
+        # Bootstrap the activity file mtime to "now" so the inactivity timer
+        # starts counting from boot, not from "infinity ago" — without this,
+        # a fresh guardian that has no /tmp/reachy-activity.ts immediately
+        # sleeps the system on the first inactivity-loop tick (
+        # last_user_event_age() returns +inf for a missing file).
+        try:
+            self.touch_activity()
+        except Exception:
+            log.exception("could not touch activity file at startup; "
+                          "inactivity timer may sleep immediately")
+
         # Inactivity timer (NOT a liveness watchdog — see _inactivity_loop
         # docstring). Runs while NOT SLEEPING.
         self._inactivity_thread = threading.Thread(
