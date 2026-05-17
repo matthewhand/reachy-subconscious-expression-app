@@ -104,11 +104,15 @@ class Guardian:
         )
         self._listener.start()
 
-        # Inactivity watchdog runs while NOT SLEEPING.
-        self._watchdog_thread = threading.Thread(
-            target=self._watchdog_loop, name="guardian-watchdog", daemon=True,
+        # Inactivity timer (NOT a liveness watchdog — see _inactivity_loop
+        # docstring). Runs while NOT SLEEPING.
+        self._inactivity_thread = threading.Thread(
+            target=self._inactivity_loop, name="guardian-inactivity-timer",
+            daemon=True,
         )
-        self._watchdog_thread.start()
+        self._inactivity_thread.start()
+        # Backwards-compat alias so existing references still resolve.
+        self._watchdog_thread = self._inactivity_thread
 
         # WebUI POST /sleep + /wake drop a request file we poll. Cheap IPC for
         # the sidecar UI -> in-process guardian path.
@@ -203,9 +207,19 @@ class Guardian:
         if self.state.current == State.SLEEPING:
             self.wake(reason=f"wakeword:{model_name}")
 
-    def _watchdog_loop(self) -> None:
-        """Inactivity watchdog. Sleeps the system after T_idle_sleep_s."""
-        log.info("watchdog started (T_idle_sleep=%.0fs)", self.t_idle_sleep_s)
+    def _inactivity_loop(self) -> None:
+        """**Inactivity timer**, not a liveness watchdog. Sleeps the system
+        when no user activity has been seen for ``t_idle_sleep_s``.
+
+        Naming note: the prior name `_watchdog_loop` (and the
+        `guardian-watchdog` thread name) misled readers into thinking this
+        method also watched the subconscious THREAD for liveness — it does
+        not. The subconscious thread's liveness is delegated to systemd's
+        `Restart=on-failure`; there is no in-process poll of
+        `_subconscious_thread.is_alive()` today. Renamed in M51-era cleanup
+        to honor the M8 sweep finding (org-audit weak-point #5).
+        """
+        log.info("inactivity-timer started (T_idle_sleep=%.0fs)", self.t_idle_sleep_s)
         while not self._stop.is_set():
             self._stop.wait(min(self.t_idle_sleep_s / 5, 30.0))
             if self._stop.is_set():
@@ -214,9 +228,14 @@ class Guardian:
                 continue
             age = self.last_user_event_age()
             if age > self.t_idle_sleep_s:
-                log.info("watchdog: idle for %.0fs > %.0fs — sleeping",
+                log.info("inactivity-timer: idle for %.0fs > %.0fs — sleeping",
                          age, self.t_idle_sleep_s)
-                self.sleep(reason="watchdog")
+                self.sleep(reason="inactivity-timer")
+
+    # Backwards-compat alias so any external caller (tests, other modules)
+    # that still references _watchdog_loop keeps working. Schedule for
+    # removal after one release cycle.
+    _watchdog_loop = _inactivity_loop
 
     def _request_poll_loop(self) -> None:
         """Poll /tmp/reachy-guardian-request.txt for sleep/wake commands from WebUI."""

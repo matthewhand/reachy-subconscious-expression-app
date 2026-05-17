@@ -43,11 +43,25 @@ class WakeModel:
 
 
 def _classify_library(json_path: Path) -> Library:
+    """Map the JSON `type` field to one of our two supported library tags.
+
+    Bundled models ship with `type: "micro"` (esphome / pymicro_features
+    convention) and the openWakeWord export uses `type: "openWakeWord"`.
+    Older microWakeWord exports might use `type: "microWakeWord"`. All three
+    short forms map cleanly here; anything else logs WARN + defaults to
+    microWakeWord (the safer fallback since that's what the bundled set is).
+    """
     try:
         cfg = json.loads(json_path.read_text())
-        kind = cfg.get("type")
-        if kind in ("microWakeWord", "openWakeWord"):
-            return kind  # type: ignore[return-value]
+        kind = (cfg.get("type") or "").strip()
+        if kind in ("micro", "microWakeWord"):
+            return "microWakeWord"
+        if kind in ("open", "openWakeWord"):
+            return "openWakeWord"
+        log.warning(
+            "unknown type=%r in %s — defaulting to microWakeWord",
+            kind, json_path,
+        )
     except Exception as e:
         log.warning("could not parse %s: %s", json_path, e)
     return "microWakeWord"
