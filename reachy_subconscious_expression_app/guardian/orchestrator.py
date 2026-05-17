@@ -21,6 +21,34 @@ from ..wakewords.registry import DEFAULT_WAKE
 log = logging.getLogger("guardian")
 
 
+# Short, varied utterances the robot speaks on wake so it doesn't become
+# the same "Hello." every single time. Kept tight (<=4 syllables) so the
+# user gets the ack fast — the goal is "I heard you", not a speech.
+# Sequenced via the module-level _GREETING_CURSOR so adjacent wakes pick
+# different lines; on every wake we advance one position. Persona-agnostic
+# today (M26 persona voice still applies to whichever line is picked).
+WAKE_GREETINGS: tuple[str, ...] = (
+    "Yes?",
+    "Hmm?",
+    "I'm here.",
+    "What's up?",
+    "Mm-hm?",
+    "Go ahead.",
+    "Listening.",
+    "Yeah?",
+)
+_GREETING_CURSOR: list[int] = [0]  # mutable container so module-level updates persist
+
+
+def _next_wake_greeting() -> str:
+    """Pick the next greeting in sequence. Module-level cursor advances on
+    each call so adjacent wakes pick different lines (cheaper than tracking
+    "last shown" + random-with-exclusion). Wraps around the tuple."""
+    idx = _GREETING_CURSOR[0] % len(WAKE_GREETINGS)
+    _GREETING_CURSOR[0] = (idx + 1) % len(WAKE_GREETINGS)
+    return WAKE_GREETINGS[idx]
+
+
 # Default wake-word pair. Gives the user a fallback when their primary phrase
 # is hard to enunciate (e.g. "Okay Nabu" landing weirdly). Override via the
 # REACHY_WAKE_MODELS env var (CSV); unknown names warn + skip, all-unknown
@@ -224,10 +252,15 @@ class Guardian:
             return False
         # 2. respawn subconscious; motors will be re-energized on connect
         self._spawn_subconscious()
-        # 3. enqueue a wake intent so the user knows we heard them
+        # 3. enqueue a wake intent so the user knows we heard them — gesture
+        # PLUS a short varied utterance. The greeting cycles through
+        # WAKE_GREETINGS so adjacent wakes don't repeat the same line. Pre-fix
+        # behaviour was a silent gesture only; user feedback was "have it say
+        # something on wake".
         self.queue.enqueue(MotionDesire(
             source="reaction", intent="greet", prosody="warm",
             intensity=0.4, duration_hint_s=1.0,
+            announce_text=_next_wake_greeting(),
         ))
         # 4. tell conscious to (re)start
         self.conscious.start()
