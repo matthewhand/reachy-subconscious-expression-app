@@ -522,7 +522,15 @@ async def mcp_bridges_add_custom(
         default_prompt_fragment=description,
     )
     reg = MCPRegistry()
-    ok = reg.add_custom(cfg)
+    try:
+        ok = reg.add_custom(cfg)
+    except ValueError as e:
+        # M49.7 — command allowlist rejection.
+        return JSONResponse(
+            {"ok": False, "error": str(e),
+             "hint": "Set REACHY_MCP_COMMAND_ALLOWLIST to extend"},
+            status_code=400,
+        )
     return JSONResponse({"ok": ok, "server_id": server_id})
 
 
@@ -558,7 +566,16 @@ async def mcp_bridges_set_base(payload: str = Form(...)) -> JSONResponse:
     except Exception as e:
         return JSONResponse({"ok": False, "error": f"invalid JSON: {e}"}, status_code=400)
     reg = MCPRegistry()
-    if not reg.write_base_config(data):
+    try:
+        wrote = reg.write_base_config(data)
+    except ValueError as e:
+        # M49.7 — command allowlist rejection (all-or-nothing).
+        return JSONResponse(
+            {"ok": False, "error": str(e),
+             "hint": "Set REACHY_MCP_COMMAND_ALLOWLIST to extend"},
+            status_code=400,
+        )
+    if not wrote:
         return JSONResponse(
             {"ok": False, "error": "shape must be {mcpServers: {id: {command, ...}}} or {id: {...}}"},
             status_code=400,
