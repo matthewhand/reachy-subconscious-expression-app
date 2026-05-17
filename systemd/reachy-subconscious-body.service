@@ -12,6 +12,11 @@ Type=simple
 User=pollen
 WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
 Environment="REACHY_DESIRES_PATH=/tmp/reachy-desires.jsonl"
+# M22.6: max ALSA PCM at start so notification TTS is audible. Helper
+# always exits 0 (amixer may be absent on test boxes). Set
+# REACHY_TTS_VOLUME_OPTOUT=1 in this Environment= line to skip when
+# using headphones — see bin/maybe-max-pcm.sh.
+ExecStartPre=/home/pollen/reachy-subconscious-expression-app/bin/maybe-max-pcm.sh
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.subconscious'
 Restart=on-failure
 RestartSec=5
