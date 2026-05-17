@@ -1955,6 +1955,39 @@ def test_max_reannounce_cap_stops_loop_after_three(
     assert notif_q.mark_acknowledged(item.id) is True
 
 
+def test_critical_urgency_never_burns_in(
+    notif_q, desires_q, coalesce, monkeypatch, _snooze_file_isolation,
+):
+    """M21 fix carve-out: `critical` urgency (smoke/leak/safety) MUST keep
+    re-firing until explicit ACK — never gets `burnedin`. The cap that
+    silences cc-dograh-style routine high-urgency floods would silence
+    fire alarms too if applied blindly, so critical is exempt."""
+    _force_high_classification(monkeypatch)
+    # Override to critical urgency post-classify (the helper forces high; we
+    # need critical at the QueuedNotification level so mark_delivered sees it).
+    item = notif_q.enqueue(NotificationRequest(
+        message="Smoke detected in kitchen", urgency="critical",
+        source="ha:smoke.kitchen",
+    ))
+    # Drain N>MAX_REANNOUNCE_COUNT times with fresh coalesce state each tick.
+    for _ in range(notif_mod.MAX_REANNOUNCE_COUNT + 2):
+        drain_notifications_to_desires(
+            notif_queue=notif_q, desires_queue=desires_q,
+            coalesce_state={},
+        )
+    raw_lines = [l for l in notif_q.path.read_text().splitlines() if l.strip()]
+    d = json.loads(raw_lines[0])
+    # Critical: still NOT burnedin even after 5 plays.
+    assert d.get("burnedin") is False or d.get("burnedin") is None, (
+        f"critical notification was marked burnedin (announce_count={d['announce_count']})"
+    )
+    # And peek_due_for_announce keeps surfacing it for re-fire.
+    due = notif_q.peek_due_for_announce()
+    assert any(it.id == item.id for it in due), (
+        "critical notification disappeared from peek_due_for_announce"
+    )
+
+
 def test_next_reannounce_delay_schedule():
     """Backoff schedule: 0, 60s, 180s, 540s for announce_count 0..3."""
     from reachy_subconscious_expression_app.notifications import (

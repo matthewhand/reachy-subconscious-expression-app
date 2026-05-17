@@ -335,7 +335,9 @@ class NotificationQueue:
                                 d["acknowledged_at"] = d["delivered_at"]
                             # M21 fix — first delivery may already hit the cap
                             # if MAX_REANNOUNCE_COUNT is set to 1.
-                            if d["announce_count"] >= MAX_REANNOUNCE_COUNT:
+                            # Carve-out: `critical` (fire/leak/safety) MUST
+                            # keep nagging until explicit ACK — never burns in.
+                            if urgency != "critical" and d["announce_count"] >= MAX_REANNOUNCE_COUNT:
                                 d["burnedin"] = True
                             changed = True
                         elif not was_acked:
@@ -347,7 +349,10 @@ class NotificationQueue:
                             # acknowledged rows (those return False).
                             d["delivered_at"] = time.time()
                             d["announce_count"] = (d.get("announce_count") or 0) + 1
-                            if d["announce_count"] >= MAX_REANNOUNCE_COUNT:
+                            urgency = (d.get("request") or {}).get("urgency") or "medium"
+                            # Carve-out: `critical` (fire/leak/safety) MUST
+                            # keep nagging until explicit ACK — never burns in.
+                            if urgency != "critical" and d["announce_count"] >= MAX_REANNOUNCE_COUNT:
                                 d["burnedin"] = True
                             changed = True
                         # else: delivered + already acked → no-op (idempotent).
