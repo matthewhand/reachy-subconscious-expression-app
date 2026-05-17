@@ -312,6 +312,29 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Every path remains environment overridable. The reachy notifications path environment variable still wins, the reachy quiet file environment variable still wins, the reachy t t s engine file environment variable still wins. Test isolation is unchanged. Advanced operators can still redirect individual files without touching the rest.",
         "The migration helper is wired into both the subconscious service main loop and the f a s t a p i web user interface module import. Whichever process starts first heals the install. The full suite remains at nine hundred sixty passing.",
     ],
+    "M55.1": [
+        "Milestone fifty five point one closes the visual acknowledgement gap on wake word fire.",
+        "Before this, the robot would hear the wake word, then spend one to three seconds synthesising a greeting and starting the conscious thread, with no outward sign anything was happening. The operator could not tell whether their wake word had landed or not. Often they would repeat it, and confuse the listener.",
+        "Now the very first line of the wake event handler enqueues a tiny gesture only desire. An attentive one primitive, no text, no synth. The motor executor flicks the antenna within about a hundred milliseconds of the wake word firing. The greeting and the conscious thread still follow as before; the ack just runs ahead.",
+        "Both branches of the wake handler get the ack. From the sleeping state, the robot flicks then greets then chats. From the idle state, mid conversation, the robot flicks then re greets. Either way the operator gets immediate visual feedback that the wake landed.",
+        "The ack is fire and forget. If the motor executor is busy, the ack is skipped rather than queued. A back to back wake still works because the second wake's ack races independently. No new threads, no motor lock churn, no behavioural regression in the slower greeting path that follows.",
+    ],
+    "M55.2": [
+        "Milestone fifty five point two stops the wake greeting from being synthesised on every wake.",
+        "Piper synthesis of a short wake greeting costs about a second on the pi. After the antenna flick from milestone fifty five point one, the operator still waited that second before hearing the greeting. The cause was not the engine, the cause was running it on demand every single wake.",
+        "Now a new t t s wake cache module pre synthesises every wake greeting at guardian startup. Seven phrases. Yes. I am here. What is up. Em em. Go ahead. Listening. Yeah. All seven get rendered to disk and into a memory dict before the listener ever fires.",
+        "The cache is two tier. An in memory dict keyed on text and voice serves the fast path. A tmpfs directory under slash t m p slash reachy dash wake dash greetings serves the on disk fallback when the process restarts within the same boot. Both tiers are populated together at prebuild time. The motor executor checks the cache first on every wake greeting desire and skips synthesis entirely on a hit.",
+        "Persona change re synthesises the cache. An observer pattern fires from the personas module to a callback that clears the cache and rebuilds against the new voice. The wake event handler also defensively re prebuilds when an externally modified persona file is detected. A last prebuilt voice guard prevents parallel rebuilds.",
+        "An empty wave guard was added in a followup. Piper's e n US lessac low voice silently produced a zero byte file for the phrase em em, which would have played silently on one in eight wakes. The phrase was dropped from the pool, and the cache now refuses to store empty bytes so any future engine that fails silently falls through to the on demand synth path.",
+    ],
+    "M55.3": [
+        "Milestone fifty five point three inverts the t t s ordering for notifications.",
+        "Milestone twenty two point seven introduced parallel synthesis. The motor executor would start the gesture immediately and run the t t s engine in a worker thread alongside it, joining at speak time. For conversational replies this is correct, the motion sells the prosody, and any synth stall just means a quieter gesture.",
+        "For notifications it is the wrong choice. A notification is out of band. If synthesis fails or stalls, the operator gets a visible flick with no audio and no context. They can not tell whether the robot is announcing something or just twitching. Misleading.",
+        "Now the motor executor detects notification shaped desires by source prefix and by the notify tool call identifier that the notifications module already stamps. On a hit, synthesis runs blocking on the executor thread before the motion fires. A pre completed future is plugged back into the existing collect logic so the dispatch path stays single. Either the operator hears the message and sees the gesture together, or they get nothing and the synth failure logs cleanly. No more silent flicks.",
+        "Conversational replies, identified by source equal to tool call or reaction without the notify prefix, still use the parallel headstart path. The change is scoped tight to notifications. An environment variable reachy notif t t s first lets operators opt out per call; it is read on every invocation so the toggle takes effect without a process restart.",
+        "Sixteen contract tests in test motion executor cover source prefix detection, environment opt out, cache hit and miss interaction with milestone fifty five point two, voice mismatch behaviour, non piper engine handling, the notification synth first ordering verified via threading events, and confirmation that the chat reply parallel headstart path is preserved unchanged.",
+    ],
 }
 
 
