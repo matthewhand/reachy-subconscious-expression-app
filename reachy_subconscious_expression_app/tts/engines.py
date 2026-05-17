@@ -1,6 +1,6 @@
-"""TTS engines — espeak / piper / supertonic.
+"""TTS engines — espeak / piper / supertonic / network.
 
-All three implement the same `TTSEngine` Protocol:
+All implement the same `TTSEngine` Protocol:
     synthesize_to_wav(text) -> Path
     is_available() -> bool
 
@@ -14,6 +14,7 @@ Engine selection precedence:
   3. env `REACHY_TTS_ENGINE`
   4. DEFAULT_ENGINE (piper)
   5. fall back to next available engine if chosen one fails on first synth
+     (auto-cascade: piper → supertonic → espeak)
   6. ultimate fallback: espeak (always available; documented as error-fallback)
 """
 
