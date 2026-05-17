@@ -1,8 +1,16 @@
 """FastAPI server for the Reachy Subconscious Expression WebUI.
 
-Six tabs: overview, wake_words, backends, tools, prompts, signals.
-Sidecar — does not modify the conv app. Reads-mostly in M2; writes for the
-prompts tab. Live updates come over /ws/state once M5+ writes real state.
+Twelve HTML nav tabs: overview, wake_words, backends, voice, personas, tools,
+skills, agents, credentials, prompts, mcp_bridges, signals. Plus a JSON
+discovery surface — /api (landing), /state (aggregator), /primitives,
+/primitives/by_mood/{cat}, /notify/vocabulary, /notify/queue_backend.
+
+Sidecar — does not modify the conv app. Reads-mostly + writes for prompts,
+credentials, MCP bridges, persona / voice / agent selection, notification
+toggles (quiet, batch_summary_llm, intro_pool_mode, interpret_mode), and
+the /notify ingress for HA-compatible events.
+
+Live updates come over the WebSocket at /ws/state.
 """
 
 from __future__ import annotations
