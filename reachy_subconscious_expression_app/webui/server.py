@@ -203,7 +203,7 @@ async def backends_probe_all() -> JSONResponse:
              "hint": "Run `huggingface-cli login` or set HF_TOKEN env var."},
             status_code=400,
         )
-    client = AsyncOpenAI(api_key=token, base_url=llm_models.hf_router_base_url(), timeout=35)
+    client = AsyncOpenAI(api_key=token, base_url=_lm.hf_router_base_url(), timeout=35)
     tools = [{
         "type": "function",
         "function": {
