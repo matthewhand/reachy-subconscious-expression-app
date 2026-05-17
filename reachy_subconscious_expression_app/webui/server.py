@@ -32,6 +32,12 @@ HERE = Path(__file__).resolve().parent
 TEMPLATES = Jinja2Templates(directory=str(HERE / "templates"))
 STATIC = HERE / "static"
 
+# M49.3 — process start time for the /api landing endpoint's `uptime_s` /
+# `started_at` fields. Captured at module-import time so it survives config
+# reloads but resets across process restarts (which is the intent: uptime
+# means "since the server came up").
+_STARTED_AT = time.time()
+
 
 # ---------- M49.2 — OpenAPI tags + shared error schema ------------------
 
@@ -1253,6 +1259,17 @@ async def skills_get_body(name: str) -> JSONResponse:
 @app.get("/health", tags=["state"])
 async def health() -> dict:
     return {"ok": True, "ts": time.time()}
+
+
+# ---------- M49.3 — GET /api self-describing landing endpoint -----------
+#
+# Defined in webui/landing.py to keep server.py from sprawling; registered
+# here so it lives near the other top-level routes in the router table.
+# Uses the module-level `_STARTED_AT` captured at import time so reloads /
+# hot restarts reset the uptime counter as users expect.
+
+from . import landing as _landing  # noqa: E402  (intentional placement)
+_landing.register_landing(app, started_at=_STARTED_AT)
 
 
 # ---------- M49.4 — GET /state aggregator --------------------------------
