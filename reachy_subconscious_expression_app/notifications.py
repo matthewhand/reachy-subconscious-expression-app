@@ -19,6 +19,7 @@ generates a MotionDesire, and TTS-speaks the announcement.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -35,6 +36,54 @@ from pydantic import BaseModel, ConfigDict, Field
 log = logging.getLogger("notifications")
 
 DEFAULT_QUEUE_PATH = Path("/tmp/reachy-notifications.jsonl")
+
+
+# ---- M21 fix (2026-05-17) — re-announce cap + exponential backoff -------
+#
+# Production bug: notification id 9c7c8f1c from agent:cc-dograh (urgency=
+# high) replayed every 60s for 30+ minutes until manually ACKed. Root
+# cause: `peek_due_for_announce` re-surfaces unACKed high/critical items
+# indefinitely; the 60s `(source, message)` coalesce window gated the
+# inter-fire interval but never stopped it.
+#
+# Cap: high/critical notifications stop auto-re-firing after
+# `MAX_REANNOUNCE_COUNT` plays. They remain in pending (still ACKable via
+# /notify/ack) but the drainer filters them out. A `burnedin` flag is
+# attached to the queued record once the cap hits so the UI can surface it.
+#
+# Backoff: instead of a fixed 60s inter-fire interval for re-fires, we
+# space them out geometrically: 60s after 1st, 180s after 2nd, 540s after
+# 3rd (ratio 3). The FIRST fire is immediate; backoff only applies to
+# RE-fires of the same id.
+
+MAX_REANNOUNCE_COUNT = int(os.environ.get("REACHY_MAX_REANNOUNCE", "3"))
+
+# Backoff schedule for RE-fires of the same notification id (in seconds).
+# Geometric ratio 3 starting at 60s. announce_count=1 means the next fire
+# is the 2nd fire, so we use schedule[0]=60s for the gap after the 1st
+# fire. After we've exhausted the list, the cap (MAX_REANNOUNCE_COUNT)
+# takes over and filters the item from peek_due_for_announce entirely.
+_REANNOUNCE_BACKOFF_S: tuple[float, ...] = (60.0, 180.0, 540.0)
+
+
+def _next_reannounce_delay(announce_count: int) -> float:
+    """Return the minimum delay (seconds) before the next re-fire of a
+    notification that has been announced `announce_count` times.
+
+    announce_count==0 → 0.0 (first fire is always immediate).
+    announce_count==1 → 60.0 (gap before the 2nd fire).
+    announce_count==2 → 180.0 (gap before the 3rd fire).
+    announce_count==3 → 540.0 (gap before the 4th fire — but the cap
+                                normally prevents this from happening).
+    Beyond the schedule, returns the last entry (defensive — cap should
+    have filtered before this point).
+    """
+    if announce_count <= 0:
+        return 0.0
+    idx = announce_count - 1
+    if idx < len(_REANNOUNCE_BACKOFF_S):
+        return _REANNOUNCE_BACKOFF_S[idx]
+    return _REANNOUNCE_BACKOFF_S[-1]
 
 Urgency = Literal["low", "medium", "high", "critical"]
 NotifyIntent = Literal["alert", "inform", "celebrate", "reminder", "question", "status"]
@@ -150,6 +199,13 @@ class IntroPoolModeRequest(BaseModel):
     mode: IntroPoolMode
 
 
+class SnoozeRequest(BaseModel):
+    """M21 fix — POST /notify/snooze/{id} + /notify/snooze_all body.
+    Empty body / missing field → default snooze window (1h / 30min)."""
+    model_config = ConfigDict(extra="ignore")
+    seconds: int | None = Field(default=None, ge=1)
+
+
 @dataclass
 class QueuedNotification:
     id: str
@@ -165,6 +221,10 @@ class QueuedNotification:
     acknowledged: bool = False
     acknowledged_at: float | None = None
     announce_count: int = 0           # how many times the subconscious has spoken it
+    # M21 fix — flipped to True once announce_count >= MAX_REANNOUNCE_COUNT.
+    # The notification stays in `pending` (still ACKable) but the drainer
+    # filters it out of `peek_due_for_announce`. UI surfaces this state.
+    burnedin: bool = False
 
 
 class NotificationQueue:
@@ -203,7 +263,8 @@ class NotificationQueue:
             return []
         known = {"id", "received_at", "request", "classified",
                  "delivered", "delivered_at",
-                 "acknowledged", "acknowledged_at", "announce_count"}
+                 "acknowledged", "acknowledged_at", "announce_count",
+                 "burnedin"}
         out: list[QueuedNotification] = []
         with self._lock:
             for line in self.path.read_text().splitlines():
@@ -258,16 +319,38 @@ class NotificationQueue:
                     rewritten.append(line)
                     continue
                 if d.get("id") == notification_id:
-                    if delivered and not d.get("delivered"):
-                        d["delivered"] = True
-                        d["delivered_at"] = time.time()
-                        d["announce_count"] = (d.get("announce_count") or 0) + 1
-                        urgency = (d.get("request") or {}).get("urgency") or "medium"
-                        # Auto-ACK low/medium; high/critical needs explicit ACK
-                        if urgency in ("low", "medium"):
-                            d["acknowledged"] = True
-                            d["acknowledged_at"] = d["delivered_at"]
-                        changed = True
+                    if delivered:
+                        was_delivered = bool(d.get("delivered"))
+                        was_acked = bool(d.get("acknowledged"))
+                        if not was_delivered:
+                            # First delivery: flip delivered, init
+                            # announce_count, auto-ACK low/medium.
+                            d["delivered"] = True
+                            d["delivered_at"] = time.time()
+                            d["announce_count"] = (d.get("announce_count") or 0) + 1
+                            urgency = (d.get("request") or {}).get("urgency") or "medium"
+                            # Auto-ACK low/medium; high/critical needs explicit ACK
+                            if urgency in ("low", "medium"):
+                                d["acknowledged"] = True
+                                d["acknowledged_at"] = d["delivered_at"]
+                            # M21 fix — first delivery may already hit the cap
+                            # if MAX_REANNOUNCE_COUNT is set to 1.
+                            if d["announce_count"] >= MAX_REANNOUNCE_COUNT:
+                                d["burnedin"] = True
+                            changed = True
+                        elif not was_acked:
+                            # M21 fix — re-fire of an urgent (still-unacked)
+                            # notification. Bump announce_count + delivered_at
+                            # so the drainer can enforce MAX_REANNOUNCE_COUNT
+                            # and the exponential backoff schedule. Preserves
+                            # the legacy idempotency contract for already-
+                            # acknowledged rows (those return False).
+                            d["delivered_at"] = time.time()
+                            d["announce_count"] = (d.get("announce_count") or 0) + 1
+                            if d["announce_count"] >= MAX_REANNOUNCE_COUNT:
+                                d["burnedin"] = True
+                            changed = True
+                        # else: delivered + already acked → no-op (idempotent).
                     if acknowledged and not d.get("acknowledged"):
                         d["acknowledged"] = True
                         d["acknowledged_at"] = time.time()
@@ -279,15 +362,25 @@ class NotificationQueue:
     def peek_due_for_announce(self) -> list[QueuedNotification]:
         """M21 — return notifications that still need attention:
         urgent + unacknowledged (re-announce on next idle tick), OR
-        pending (never delivered)."""
+        pending (never delivered).
+
+        M21 fix (2026-05-17):
+          - Filters out notifications where `burnedin` is True (hit the
+            MAX_REANNOUNCE_COUNT cap).
+          - Filters out notifications currently snoozed via the per-id
+            snooze list (see `snooze_notification` / `snoozed_ids`).
+            They stay in pending / still ACKable; the auto-re-fire path
+            just ignores them until the snooze expires.
+        """
         all_items = self.peek_undelivered()
-        # Also include delivered-but-unacked urgents
+        snoozed = snoozed_ids()
         if not self.path.exists():
-            return all_items
+            return [it for it in all_items if it.id not in snoozed]
         urgent_unacked: list[QueuedNotification] = []
         known = {"id", "received_at", "request", "classified",
                  "delivered", "delivered_at",
-                 "acknowledged", "acknowledged_at", "announce_count"}
+                 "acknowledged", "acknowledged_at", "announce_count",
+                 "burnedin"}
         with self._lock:
             for line in self.path.read_text().splitlines():
                 line = line.strip()
@@ -301,6 +394,8 @@ class NotificationQueue:
                     continue   # already in all_items
                 if d.get("acknowledged"):
                     continue   # done
+                if d.get("burnedin"):
+                    continue   # hit re-announce cap; quiescent until ACK
                 # Only urgent ones loop until ACK
                 urgency = (d.get("request") or {}).get("urgency") or "medium"
                 if urgency not in ("high", "critical"):
@@ -311,7 +406,8 @@ class NotificationQueue:
                         urgent_unacked.append(QueuedNotification(**filtered))
                     except Exception:
                         continue
-        return all_items + urgent_unacked
+        combined = all_items + urgent_unacked
+        return [it for it in combined if it.id not in snoozed]
 
     def stats(self) -> dict:
         if not self.path.exists():
@@ -811,6 +907,168 @@ def summarise_batch_with_llm(notifications: list,
         return None
 
 
+# ---- M20.12 — per-notification LLM brief mode ----------------------------
+#
+# When ON (default), every notification's spoken text is run through the
+# expression LLM to produce a brief ≤140-char one-sentence rephrase before
+# TTS. The interpreted text REPLACES any sender-provided
+# `spoken_announcement` so brevity wins over verbosity. Any LLM failure
+# (missing HF token, network error, validation, missing deps) silently
+# falls back to the existing `spoken_announcement` (or `message` if
+# absent) and logs WARN — never silence.
+#
+# State lives in a single file at /tmp/reachy-interpret-mode, mirroring
+# the M20.9 batch_summary_llm file contract. Missing file → default ON.
+# "1"/"0" content toggles explicitly so the subconscious (separate process
+# from the WebUI) can read the WebUI's toggle without IPC. Tests substitute
+# the path via the module-level `INTERPRET_MODE_FILE`.
+
+INTERPRET_MODE_FILE = Path("/tmp/reachy-interpret-mode")
+DEFAULT_INTERPRET_MODE_ON = True
+
+
+def _interpret_mode_file() -> Path:
+    """Indirection so tests can monkeypatch INTERPRET_MODE_FILE."""
+    return INTERPRET_MODE_FILE
+
+
+def interpret_mode_active() -> bool:
+    """True if the per-notification LLM brevity rephrase is enabled.
+
+    Defaults to `DEFAULT_INTERPRET_MODE_ON` (True) when the toggle file is
+    missing or unreadable. The file contains "1" (on) or "0" (off);
+    whitespace and case are tolerated.
+    """
+    p = _interpret_mode_file()
+    if not p.exists():
+        return DEFAULT_INTERPRET_MODE_ON
+    try:
+        raw = p.read_text().strip().lower()
+    except Exception:
+        return DEFAULT_INTERPRET_MODE_ON
+    if raw == "0":
+        return False
+    if raw == "1":
+        return True
+    return DEFAULT_INTERPRET_MODE_ON
+
+
+def set_interpret_mode(active: bool) -> None:
+    """Write "1" or "0" into the toggle file (creating parents)."""
+    p = _interpret_mode_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("1" if active else "0")
+
+
+def clear_interpret_mode() -> bool:
+    """Delete the toggle file, reverting to the default. Returns True iff
+    a file was actually removed."""
+    p = _interpret_mode_file()
+    if not p.exists():
+        return False
+    try:
+        p.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+class InterpretModeRequest(BaseModel):
+    """M20.12 — POST /notify/interpret_mode body. `active` is required;
+    a missing body surfaces as 422 from the schema layer (mirrors the
+    M20.9 / M49.1 convention for /notify-family toggles)."""
+    model_config = ConfigDict(extra="ignore")
+    active: bool
+
+
+class InterpretedNotification(BaseModel):
+    """M20.12 — schema the expression LLM fills in for the brief rephrase.
+
+    Single field `text` ≤140 chars: one natural-sounding sentence ready for
+    TTS. Sender-supplied spoken_announcement is replaced by this when the
+    interpret_mode toggle is ON.
+    """
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(
+        min_length=1, max_length=140,
+        description=(
+            "One natural-sounding sentence (≤140 chars) summarising the "
+            "notification for TTS playback. No CLI/technical noise. Do not "
+            "add information not present in the input."
+        ),
+    )
+
+
+def interpret_notification_with_llm(
+    req: NotificationRequest,
+    classified: NotificationClassification | None,
+    *, model: str | None = None,
+) -> str | None:
+    """M20.12 — ask the expression LLM to rephrase a single notification as
+    one brief spoken sentence (≤140 chars).
+
+    Inputs: `message + title + source + urgency + intent` (classified.intent
+    when available). Output: the brief `text` string, or `None` on any
+    failure (missing HF token, network, validation, missing deps). Caller
+    is expected to fall back to `classified.spoken_announcement` (or
+    `req.message`) in that case.
+    """
+    try:
+        from .llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
+        import instructor
+        from openai import OpenAI
+    except Exception as e:
+        log.warning("interpret_notification_with_llm: missing deps: %s", e)
+        return None
+
+    token = hf_token()
+    if not token:
+        log.warning("interpret_notification_with_llm: no HF_TOKEN; skipping")
+        return None
+
+    intent = (classified.intent if classified else None) or "unknown"
+    urgency = (
+        (classified.urgency if classified else None)
+        or req.urgency
+        or "medium"
+    )
+    title = (req.title or "(none)").strip() or "(none)"
+    message = (req.message or "").strip()
+    source = req.source or "(unknown)"
+
+    user_msg = (
+        f"Source: {source}\n"
+        f"Urgency: {urgency}\n"
+        f"Intent: {intent}\n"
+        f"Title: {title}\n"
+        f"Message: {message}\n"
+    )
+
+    chosen_model = model or EXPRESSION_DEFAULT_MODEL_ID
+    try:
+        base = OpenAI(api_key=token, base_url=hf_router_base_url(), timeout=20.0)
+        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
+        result = client.chat.completions.create(
+            model=chosen_model,
+            response_model=InterpretedNotification,
+            messages=[
+                {"role": "system",
+                 "content":
+                    "Rewrite the notification as ONE brief spoken sentence "
+                    "(≤140 chars). Keep the key information; drop CLI / "
+                    "technical noise; use natural spoken English. Do NOT "
+                    "add information that is not in the input. No greetings, "
+                    "no preamble."},
+                {"role": "user", "content": user_msg},
+            ],
+            max_retries=2,
+        )
+        return result.text.strip()
+    except Exception as e:
+        log.warning("interpret_notification_with_llm failed: %s", e)
+        return None
+
+
 # ---- M20.10 — pre-announce wind-up gesture (intro attention pool) --------
 #
 # Before M20.10, the espeak intro desire's primitive was hardcoded to
@@ -1101,15 +1359,303 @@ def _validate_piper_voice(voice: str | None) -> str | None:
     return None
 
 
-# Module-level coalesce state. A dict keyed by (source, message) → last_fired_at.
-# Tests pass their own dict via the coalesce_state kwarg for isolation.
+# ---- M21 fix — persistent + normalized coalesce state -------------------
+#
+# Pre-fix: a module-level dict keyed by (source, message) verbatim. Reset
+# on every subconscious restart; case-sensitive on source; whitespace-
+# sensitive on message; no protection against same-content-different-id
+# floods.
+#
+# Post-fix: same dict shape but
+#   - keys are normalized: source.strip().lower() + message.strip();
+#   - state is loaded from / written to a JSON file so a flood pre-restart
+#     doesn't restart fresh (defends against MQTT-replay storms);
+#   - a parallel content-hash map gives observability across sources
+#     (long-message near-dupes from two HA sensors).
+
+# File-backed coalesce state. Env-overridable for tests.
+COALESCE_STATE_FILE = Path(
+    os.environ.get("REACHY_COALESCE_STATE_FILE",
+                   "/tmp/reachy-coalesce-state.json"))
+
+# Cap on persisted entries beyond which we prune. Kept generous; the
+# pruner sweeps anything older than max(coalesce_window) * 2.
+_COALESCE_PRUNE_MAX_AGE_S = max(_REANNOUNCE_BACKOFF_S) * 2  # 1080s default
+
+
+def _coalesce_state_file() -> Path:
+    """Indirection so tests can monkeypatch COALESCE_STATE_FILE between
+    calls (or env-override via REACHY_COALESCE_STATE_FILE)."""
+    return COALESCE_STATE_FILE
+
+
+def _str_key(source_norm: str, message_norm: str) -> str:
+    """Serialize a normalized (source, message) tuple to a single string
+    for on-disk persistence. \\x1f (unit separator) avoids any plausible
+    collision with characters appearing inside source or message."""
+    return f"{source_norm}\x1f{message_norm}"
+
+
+def _load_persisted_coalesce() -> dict[str, float]:
+    """Best-effort load of the persisted coalesce dict. Returns {} on
+    missing / unreadable / bad-JSON file. Never raises."""
+    p = _coalesce_state_file()
+    if not p.exists():
+        return {}
+    try:
+        raw = p.read_text()
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return {}
+        out: dict[str, float] = {}
+        for k, v in data.items():
+            try:
+                out[str(k)] = float(v)
+            except Exception:
+                continue
+        return out
+    except Exception:
+        return {}
+
+
+def _save_persisted_coalesce(state: dict) -> None:
+    """Atomic write of the coalesce dict via tmp+rename. Best-effort:
+    swallows all errors so a write failure can never crash the drainer.
+    Also opportunistically prunes entries older than
+    `_COALESCE_PRUNE_MAX_AGE_S` so the file doesn't grow unbounded."""
+    p = _coalesce_state_file()
+    try:
+        to_dump: dict[str, float] = {}
+        now = time.time()
+        for k, v in state.items():
+            try:
+                ts = float(v)
+            except Exception:
+                continue
+            if (now - ts) > _COALESCE_PRUNE_MAX_AGE_S:
+                continue
+            if isinstance(k, tuple):
+                ks = _str_key(*k)
+            else:
+                ks = str(k)
+            to_dump[ks] = ts
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(json.dumps(to_dump))
+        tmp.replace(p)
+    except Exception:
+        log.debug("coalesce-state: persist failed", exc_info=True)
+
+
+# Module-level coalesce state. A dict keyed by NORMALIZED (source, message)
+# tuples → last_fired_at. Tests pass their own dict via the coalesce_state
+# kwarg for isolation; production reads/writes the persisted file at the
+# COALESCE_STATE_FILE path.
 _COALESCE_STATE: dict[tuple[str, str], float] = {}
+# Hydrate the module-level state once at import so a restart inherits the
+# pre-restart window. Failures are silently swallowed (file may not exist).
+try:
+    for _k, _v in _load_persisted_coalesce().items():
+        if "\x1f" in _k:
+            _src, _msg = _k.split("\x1f", 1)
+            _COALESCE_STATE[(_src, _msg)] = _v
+except Exception:
+    pass
+
+# Content-hash dedupe (observability only). Maps content hash → (last_ts, id).
+# A *different* id whose hash matches a recent entry triggers a WARN log
+# but does NOT block delivery. Catches "same news from two HA sensors".
+CONTENT_HASH_OBSERVE_WINDOW_S = 300.0   # 5 minutes
+_CONTENT_HASH_STATE: dict[str, tuple[float, str]] = {}
+
+
+def _content_hash(source: str, message: str) -> str:
+    """SHA-256 truncated to 16 hex chars over normalized source+message.
+    Stable + collision-resistant enough for cross-source observability."""
+    h = hashlib.sha256()
+    h.update((source + "\n" + message).encode("utf-8", errors="replace"))
+    return h.hexdigest()[:16]
+
+
+def _normalize_source(source: str | None) -> str:
+    """Case-fold + strip the source for coalesce-key comparison."""
+    return (source or "").strip().lower()
+
+
+def _normalize_message(message: str) -> str:
+    """Strip leading/trailing whitespace. Conservative: we deliberately do
+    NOT collapse internal whitespace so "Power on at 3" doesn't collide
+    with "Power on at 30"."""
+    return (message or "").strip()
 
 
 def _hash_key(req: NotificationRequest) -> tuple[str, str]:
-    """Coalesce key. We use (source, message) verbatim — same source firing
-    the same message inside the window is the case we want to suppress."""
-    return ((req.source or ""), req.message)
+    """Coalesce key. Post-fix: NORMALIZED (source, message) — case-fold
+    the source, strip whitespace from both sides. This catches the
+    `"Doorbell"` vs `"Doorbell "` and `"HA:foo"` vs `"ha:foo"` cases
+    that escaped pre-fix."""
+    return (_normalize_source(req.source), _normalize_message(req.message))
+
+
+# ---- M21 fix — log throttle for coalesce-skip ----------------------------
+#
+# Pre-fix: every coalesce-skip emitted a separate INFO line. A flood of
+# 50 identical notifications produced 50 lines, even though they were
+# correctly collapsed to 1 spoken message. Operators reported "looks like
+# the notification is repeating" purely from the log shape.
+#
+# Post-fix: the first skip for a key always logs at INFO. Subsequent
+# skips within `_LOG_THROTTLE_WINDOW_S` are counted; we re-log at INFO
+# every Nth (1, 10, 100, 1000, …). Outside the window, the counter resets.
+# The cumulative count is included in the throttled line so nothing is
+# silently swallowed.
+
+_LOG_THROTTLE_WINDOW_S = 10.0
+_COALESCE_LOG_STATE: dict[tuple[str, str], tuple[float, int]] = {}
+
+
+def _should_log_coalesce_skip(key: tuple[str, str], *,
+                              now: float | None = None) -> tuple[bool, int]:
+    """Return (should_log_at_info, cumulative_count_in_window).
+
+    The first skip in a fresh window always logs. After that, every 10th,
+    100th, 1000th, etc. logs at INFO; the rest get demoted to DEBUG. The
+    window resets after `_LOG_THROTTLE_WINDOW_S` of inactivity for the key.
+    """
+    n = now if now is not None else time.time()
+    prev = _COALESCE_LOG_STATE.get(key)
+    if prev is None or (n - prev[0]) > _LOG_THROTTLE_WINDOW_S:
+        _COALESCE_LOG_STATE[key] = (n, 1)
+        return (True, 1)
+    last_ts, count = prev
+    count += 1
+    _COALESCE_LOG_STATE[key] = (n, count)
+    if count == 1:
+        return (True, count)
+    if count >= 10:
+        threshold = 10
+        while threshold * 10 <= count:
+            threshold *= 10
+        if count % threshold == 0:
+            return (True, count)
+    return (False, count)
+
+
+# ---- M21 fix — per-id snooze list ---------------------------------------
+#
+# `/notify/snooze/{id}` and `/notify/snooze_all` write here. The drainer
+# reads `snoozed_ids()` and filters them out of peek_due_for_announce.
+# Snooze entries expire automatically (file is rewritten on every set).
+
+NOTIFY_SNOOZE_FILE = Path(
+    os.environ.get("REACHY_NOTIFY_SNOOZE_FILE",
+                   "/tmp/reachy-notify-snooze.json"))
+DEFAULT_SNOOZE_S = 3600           # 1 hour
+DEFAULT_SNOOZE_ALL_S = 1800       # 30 minutes
+
+
+def _snooze_file() -> Path:
+    """Indirection so tests can monkeypatch NOTIFY_SNOOZE_FILE."""
+    return NOTIFY_SNOOZE_FILE
+
+
+def _load_snooze_map() -> dict[str, float]:
+    """Read the on-disk {id: snooze_until_ts} map. Best-effort: returns
+    {} on missing / unreadable / bad-JSON. Expired entries are dropped on
+    read so callers see a clean view."""
+    p = _snooze_file()
+    if not p.exists():
+        return {}
+    try:
+        raw = p.read_text()
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return {}
+    except Exception:
+        return {}
+    now = time.time()
+    out: dict[str, float] = {}
+    for k, v in data.items():
+        try:
+            ts = float(v)
+        except Exception:
+            continue
+        if ts > now:
+            out[str(k)] = ts
+    return out
+
+
+def _save_snooze_map(m: dict[str, float]) -> None:
+    """Atomic write of the snooze map via tmp+rename. Best-effort."""
+    p = _snooze_file()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(json.dumps(m))
+        tmp.replace(p)
+    except Exception:
+        log.debug("snooze map persist failed", exc_info=True)
+
+
+def snoozed_ids() -> set[str]:
+    """Return the set of notification ids currently snoozed (ts in the
+    future). Auto-prunes expired entries from disk as a side effect when
+    any have lapsed since the file was last written."""
+    m = _load_snooze_map()
+    return set(m.keys())
+
+
+def snooze_notification(notification_id: str,
+                        seconds: int = DEFAULT_SNOOZE_S) -> float:
+    """Snooze a single notification id for `seconds`. Returns the new
+    `snooze_until` epoch."""
+    m = _load_snooze_map()
+    until = time.time() + float(seconds)
+    m[str(notification_id)] = until
+    _save_snooze_map(m)
+    log.info("notify snoozed: id=%s until=%.0f (%ds)",
+             notification_id[:8] if isinstance(notification_id, str)
+             else notification_id, until, seconds)
+    return until
+
+
+def snooze_all_pending(seconds: int = DEFAULT_SNOOZE_ALL_S,
+                       *, notif_queue=None) -> tuple[int, float]:
+    """Snooze every currently-due notification for `seconds`. Returns
+    `(count_snoozed, snooze_until)`. Uses the default_queue() unless a
+    notif_queue is passed explicitly (tests pass their own queue)."""
+    q = notif_queue if notif_queue is not None else default_queue()
+    try:
+        due = q.peek_due_for_announce()
+    except Exception:
+        log.exception("snooze_all: peek_due_for_announce failed")
+        return (0, time.time())
+    m = _load_snooze_map()
+    until = time.time() + float(seconds)
+    count = 0
+    for item in due:
+        if item.id in m and m[item.id] >= until:
+            continue
+        m[item.id] = until
+        count += 1
+    _save_snooze_map(m)
+    log.info("notify snoozed_all: count=%d until=%.0f (%ds)",
+             count, until, seconds)
+    return (count, until)
+
+
+def clear_snooze(notification_id: str | None = None) -> int:
+    """Clear snooze for one id, or (if id is None) every id. Returns the
+    number of entries removed."""
+    m = _load_snooze_map()
+    if notification_id is None:
+        n = len(m)
+        m.clear()
+    else:
+        n = 1 if str(notification_id) in m else 0
+        m.pop(str(notification_id), None)
+    _save_snooze_map(m)
+    return n
 
 
 def drain_notifications_to_desires(
@@ -1239,6 +1785,10 @@ def drain_notifications_to_desires(
                 log.exception("drainer: mark critical delivered failed")
                 out["errors"] += 1
             state[_hash_key(req)] = now
+            try:
+                _save_persisted_coalesce(state)
+            except Exception:
+                log.debug("drainer: persist coalesce failed", exc_info=True)
             out["drained"] += 1
             log.info("drainer: quiet-mode CRITICAL bypass drained id=%s",
                      queued.id[:8] if isinstance(queued.id, str) else queued.id)
@@ -1318,19 +1868,66 @@ def drain_notifications_to_desires(
 
         key = _hash_key(req)
         last = state.get(key)
-        if last is not None and (now - last) < coalesce_window_s:
+        # M21 fix — exponential backoff for RE-fires of the same id.
+        # Previously a fixed 60s window applied uniformly. Now we use
+        # max(coalesce_window_s, _next_reannounce_delay(announce_count))
+        # so re-fires get spaced out 60→180→540s while first-time same-
+        # content-from-different-id still collapses on the 60s window.
+        effective_window = coalesce_window_s
+        try:
+            ac = int(getattr(queued, "announce_count", 0) or 0)
+        except Exception:
+            ac = 0
+        if ac > 0:
+            effective_window = max(coalesce_window_s,
+                                   _next_reannounce_delay(ac))
+        if last is not None and (now - last) < effective_window:
             out["skipped_coalesced"] += 1
-            log.info(
+            should_log, total_in_window = _should_log_coalesce_skip(key, now=now)
+            log_fn = log.info if should_log else log.debug
+            log_fn(
                 "drainer: coalescing duplicate (source=%s msg=%r); "
-                "last fired %.1fs ago — skipping + marking delivered",
+                "last fired %.1fs ago — skipping + marking delivered "
+                "[count_in_window=%d window=%.0fs]",
                 req.source, req.message[:40], now - last,
+                total_in_window, effective_window,
             )
             try:
                 notif_q.mark_delivered(queued.id)
             except Exception:
                 log.exception("drainer: mark_delivered (coalesce) failed")
                 out["errors"] += 1
+            try:
+                _save_persisted_coalesce(state)
+            except Exception:
+                log.debug("drainer: persist coalesce failed", exc_info=True)
             continue
+
+        # M21 fix — content-hash observability (NEW, in addition to
+        # source+message). For long messages (>500 chars) the (source,
+        # message) tuple is brittle; the SHA-256 of normalized content
+        # gives a *second* defense that ALSO crosses sources. We never
+        # block on this — it's a WARN log so an operator can spot
+        # "same news from two HA sensors" while debugging.
+        try:
+            chash = _content_hash(_normalize_source(req.source),
+                                  _normalize_message(req.message))
+            prev_hash = _CONTENT_HASH_STATE.get(chash)
+            if prev_hash is not None:
+                prev_ts, prev_id = prev_hash
+                if (now - prev_ts) <= CONTENT_HASH_OBSERVE_WINDOW_S \
+                        and prev_id != queued.id:
+                    log.warning(
+                        "drainer: content-hash near-dupe observed "
+                        "(hash=%s prev_id=%s this_id=%s gap=%.0fs); "
+                        "not blocking — both will be processed",
+                        chash, prev_id[:8] if isinstance(prev_id, str) else prev_id,
+                        queued.id[:8] if isinstance(queued.id, str) else queued.id,
+                        now - prev_ts,
+                    )
+            _CONTENT_HASH_STATE[chash] = (now, queued.id)
+        except Exception:
+            log.debug("drainer: content-hash observe failed", exc_info=True)
 
         # Classify (LLM, with fallback)
         classified = None
@@ -1402,6 +1999,10 @@ def drain_notifications_to_desires(
             # Still count as drained — the desire is queued.
 
         state[key] = now
+        try:
+            _save_persisted_coalesce(state)
+        except Exception:
+            log.debug("drainer: persist coalesce failed", exc_info=True)
         out["drained"] += 1
         processed += 1
         log.info("drainer: enqueued desire for notification id=%s "
@@ -1618,7 +2219,39 @@ def _build_desire_from_notification(req: NotificationRequest,
         else:
             prim = "thoughtful1" if "thoughtful1" in reg.all() else None
         primitives = [prim] if prim else []
-        announce_text = classified.spoken_announcement
+        # M20.12 — when the per-notification LLM brief-mode toggle is ON
+        # (default), ask the expression LLM to rephrase the notification as
+        # a ≤140-char one-sentence spoken update. The interpreted text
+        # REPLACES any sender-supplied spoken_announcement so brevity wins
+        # over verbosity. Any LLM failure (no HF token, network, validation)
+        # silently falls back to spoken_announcement → message; we WARN-log
+        # but never go silent.
+        interpreted: str | None = None
+        if interpret_mode_active():
+            try:
+                interpreted = interpret_notification_with_llm(req, classified)
+            except Exception:
+                log.exception(
+                    "drainer: interpret_notification_with_llm raised — "
+                    "falling back to spoken_announcement"
+                )
+                interpreted = None
+            if interpreted:
+                log.info(
+                    "drainer: LLM-interpreted notification "
+                    "(was %d chars, now %d chars)",
+                    len(req.message or ""), len(interpreted),
+                )
+            else:
+                log.warning(
+                    "drainer: interpret_notification_with_llm returned None "
+                    "— falling back to spoken_announcement / message"
+                )
+        announce_text = (
+            interpreted
+            or (classified.spoken_announcement if classified else None)
+            or req.message
+        )
         intensity = 0.85
 
     content_voice = _validate_piper_voice(req.voice)

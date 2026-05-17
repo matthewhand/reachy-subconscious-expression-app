@@ -9,6 +9,7 @@
 <section x-data="{
     quiet: { active: false, until: null, until_iso: null, seconds_remaining: null },
     llmBatch: { active: true, source: 'default' },
+    llmInterpret: { active: true, source: 'default' },
     introPool: { mode: 'by_source', modes: ['fixed','by_source','random_pool'], default: 'by_source', source: 'default' },
     ticker: null,
     async fetchQuiet() {
@@ -35,6 +36,25 @@
     async resetLlmBatch() {
       const r = await fetch('/notify/batch_summary_llm', { method: 'DELETE' });
       this.llmBatch = await r.json();
+    },
+    async fetchLlmInterpret() {
+      try {
+        const r = await fetch('/notify/interpret_mode');
+        this.llmInterpret = await r.json();
+      } catch (e) { console.warn('llmInterpret fetch failed', e); }
+    },
+    async toggleLlmInterpret() {
+      const next = !this.llmInterpret.active;
+      const r = await fetch('/notify/interpret_mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: next }),
+      });
+      this.llmInterpret = await r.json();
+    },
+    async resetLlmInterpret() {
+      const r = await fetch('/notify/interpret_mode', { method: 'DELETE' });
+      this.llmInterpret = await r.json();
     },
     async fetchIntroPool() {
       try {
@@ -80,6 +100,7 @@
   }" x-init="
     fetchQuiet();
     fetchLlmBatch();
+    fetchLlmInterpret();
     fetchIntroPool();
     ticker = setInterval(() => {
       if (quiet.active && quiet.seconds_remaining !== null && quiet.seconds_remaining > 0) {
@@ -122,6 +143,26 @@
     <p class="muted" style="font-size:11px;margin-top:6px">
       Current: <strong x-text="llmBatch.active ? 'ON' : 'OFF'"></strong>
       (source: <span x-text="llmBatch.source"></span>)
+    </p>
+  </div>
+
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">🗣️ LLM brief mode (M20.12, default on)</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Each notification is rephrased by the expression LLM into a shorter
+      spoken version (≤140 chars). Replaces any sender-provided
+      <code>spoken_announcement</code> so brevity wins. Falls back to the
+      original on any LLM failure.
+    </p>
+    <button type="button" @click="toggleLlmInterpret()">
+      <span x-text="llmInterpret.active ? 'Disable LLM brief mode' : 'Enable LLM brief mode'"></span>
+    </button>
+    <button type="button" @click="resetLlmInterpret()" style="margin-left:6px">
+      Reset to default (on)
+    </button>
+    <p class="muted" style="font-size:11px;margin-top:6px">
+      Current: <strong x-text="llmInterpret.active ? 'ON' : 'OFF'"></strong>
+      (source: <span x-text="llmInterpret.source"></span>)
     </p>
   </div>
 

@@ -536,6 +536,60 @@ def test_batch_summary_llm_delete_reverts_to_default(client, _batch_summary_llm_
     assert r2.json()["cleared"] is False
 
 
+# ---- M20.12 — per-notification LLM brief-mode toggle routes --------------
+
+
+@pytest.fixture
+def _interpret_mode_isolation(tmp_path, monkeypatch):
+    """Redirect the M20.12 interpret-mode toggle file to a tmp path.
+    Without this, the real /tmp/reachy-interpret-mode leaks state between
+    test runs."""
+    from reachy_subconscious_expression_app import notifications as notif_mod
+    p = tmp_path / "reachy-interpret-mode"
+    monkeypatch.setattr(notif_mod, "INTERPRET_MODE_FILE", p)
+    return p
+
+
+def test_interpret_mode_get_defaults_to_on(client, _interpret_mode_isolation):
+    """GET with no file present returns active=True, source='default'."""
+    r = client.get("/notify/interpret_mode")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["active"] is True
+    assert body["source"] == "default"
+
+
+def test_interpret_mode_post_disable_then_get(client, _interpret_mode_isolation):
+    """POST {active: false} flips to off + source=file; GET sees it."""
+    r = client.post("/notify/interpret_mode", json={"active": False})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["active"] is False
+    assert body["source"] == "file"
+    assert _interpret_mode_isolation.exists()
+    assert _interpret_mode_isolation.read_text() == "0"
+
+    # GET reflects the same state
+    r2 = client.get("/notify/interpret_mode")
+    assert r2.json() == {"active": False, "source": "file"}
+
+
+def test_interpret_mode_delete_reverts_to_default(client, _interpret_mode_isolation):
+    """POST off → DELETE → file gone, GET back to active=True."""
+    client.post("/notify/interpret_mode", json={"active": False})
+    assert _interpret_mode_isolation.exists()
+
+    r = client.delete("/notify/interpret_mode")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["cleared"] is True
+    assert body["active"] is True
+    assert body["source"] == "default"
+    assert not _interpret_mode_isolation.exists()
+
+
 # ---- M20.10 — intro-attention-pool toggle routes -------------------------
 
 

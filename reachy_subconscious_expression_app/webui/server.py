@@ -9,17 +9,37 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, Form, Body
+from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect, Form, Body
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.middleware.base import BaseHTTPMiddleware
 
+from . import rate_limit as _rl
 from . import state_source as src
+from .auth import require_tier
+
+# M49.6 — sensitivity-tier dependency lists used on each route decorator.
+# Three tiers per critic 4's sensitivity matrix:
+#   - PUBLIC: no token required (HTML root, /api, /state, /health,
+#     /notify/vocabulary, /notify/queue_backend, /primitives*, /ws/state,
+#     /docs, /redoc, /openapi.json, /static/*)
+#   - FAMILY: token required, basic ops (HTML tabs, /notify POSTs, ack,
+#     persona/voice select, sleep/wake, GET /notify/quiet, etc.)
+#   - ADMIN: admin token, dangerous ops (credentials, MCP bridges,
+#     agents, backends/model). Falls back to family token when
+#     REACHY_ADMIN_TOKEN is unset — see auth.py for the resolver.
+# Loopback (127.0.0.1) clients always pass regardless of tier so on-box
+# curl + the in-process TestClient keep working without a token.
+_FAMILY = [Depends(require_tier("family"))]
+_ADMIN = [Depends(require_tier("admin"))]
 
 
 logging.basicConfig(
@@ -78,6 +98,191 @@ app = FastAPI(
     openapi_tags=tags_metadata,
 )
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+
+
+# ---------- M49.9 — CORS middleware --------------------------------------
+#
+# Critic 4 (wave-9 fan-out): "No CORS config → simple form POSTs are NOT
+# preflighted and ARE sent → CSRF via any malicious tab on the family
+# laptop." Default to an empty allow-list so cross-origin requests fail
+# the same-origin check; operators add origins via REACHY_CORS_ORIGINS
+# (comma-separated). The HA URL is the canonical entry; future browser
+# integrations get added the same way.
+#
+# `allow_credentials=False` because we use a bearer token in a header,
+# not session cookies — so we never need the browser to forward
+# credentials, and disallowing them lets us safely allow specific
+# origins without opening the CSRF door.
+
+def _cors_origins_from_env() -> list[str]:
+    raw = os.environ.get("REACHY_CORS_ORIGINS", "")
+    return [o.strip() for o in raw.split(",") if o.strip()]
+
+
+_CORS_ORIGINS = _cors_origins_from_env()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Reachy-Token"],
+)
+
+if _CORS_ORIGINS:
+    log.info("CORS: whitelisting origins=%s", _CORS_ORIGINS)
+else:
+    log.info(
+        "CORS: no origins whitelisted (REACHY_CORS_ORIGINS empty); "
+        "all cross-origin requests will be blocked by the browser"
+    )
+
+
+# ---------- M49.9 — JSON Content-Type enforcement (option B) -------------
+#
+# Strategy: exempt the legacy HTMX/Alpine form-submission routes
+# (anything in _FORM_EXEMPT_PATHS); everything else POST/PUT/DELETE
+# with a body must declare `application/json`. The win: cross-origin
+# form POSTs (`application/x-www-form-urlencoded`) are NOT preflighted
+# by browsers, so without this check an attacker's tab on the family
+# laptop could fire `/notify` silently. Forcing JSON elsewhere makes
+# the browser preflight, which CORS then blocks.
+#
+# The exempt set is exactly the routes that still bind `Form(...)` —
+# the admin tabs' AJAX submits send `multipart/form-data` from
+# `FormData`, and we can't break those without rewriting the front-end.
+# New mutating endpoints should default to JSON bodies, not Form, so
+# this list shrinks rather than grows over time.
+
+_FORM_EXEMPT_PATHS = frozenset({
+    "/backends/model",
+    "/backends/model/test",
+    "/backends/model/probe_all",
+    "/prompts/save",
+    "/voice/select",
+    "/voice/preview",
+    "/personas/select",
+    "/mcp_bridges/toggle",
+    "/mcp_bridges/prompt_fragment",
+    "/mcp_bridges/tool_filter",
+    "/mcp_bridges/add_custom",
+    "/mcp_bridges/remove",
+    "/mcp_bridges/base",
+    "/mcp_bridges/base/clear",
+    "/mcp_bridges/test",
+    "/notify/mark_delivered",
+    "/notify/ack",
+    "/notify/narrator",
+    "/credentials/set",
+    "/credentials/clear",
+    "/agents/select",
+    "/agents/enabled",
+    "/agents/submit",
+    "/sleep",
+    "/wake",
+})
+
+_MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE"})
+
+
+class JSONContentTypeMiddleware(BaseHTTPMiddleware):
+    """Reject non-JSON POST/PUT/DELETE bodies on non-exempt routes.
+
+    Skipped when:
+      - method is not mutating (GET/HEAD/OPTIONS)
+      - path is in the form-exempt set (HTMX/Alpine admin tabs)
+      - request has no body (Content-Length=0, or absent w/o chunked)
+      - Content-Type starts with `application/json` (the happy path)
+
+    Everything else -> 415 Unsupported Media Type with the standard
+    `{ok, error, hint}` envelope.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        method = request.method.upper()
+        if method not in _MUTATING_METHODS:
+            return await call_next(request)
+        if request.url.path in _FORM_EXEMPT_PATHS:
+            return await call_next(request)
+        clen = request.headers.get("content-length")
+        if clen is not None and clen.strip() == "0":
+            return await call_next(request)
+        if clen is None and "transfer-encoding" not in request.headers:
+            return await call_next(request)
+        ctype = (request.headers.get("content-type") or "").lower()
+        if ctype.startswith("application/json"):
+            return await call_next(request)
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": (
+                    f"Unsupported Content-Type {ctype!r}: this endpoint "
+                    "requires application/json"
+                ),
+                "hint": (
+                    "Set `Content-Type: application/json` and send a JSON "
+                    "body. Form-encoded posts are accepted only on the "
+                    "legacy HTMX admin endpoints."
+                ),
+            },
+            status_code=415,
+        )
+
+
+app.add_middleware(JSONContentTypeMiddleware)
+
+
+# ---------- M49.8 — sliding-window rate-limit on /notify -----------------
+#
+# Closes critic 4: unauthenticated, unrate-limited /notify lets a bad
+# tab on the LAN drain the queue / blast the TTS speaker. The limiter
+# defaults to 10/min per (source, ip); env REACHY_NOTIFY_RATE_LIMIT_PER_MIN
+# tunes the limit, REACHY_RATE_LIMIT_MODE=enforce flips it on. Localhost
+# always bypasses so the on-box subconscious + the in-process TestClient
+# keep working.
+
+# Routes the limiter watches. /notify is the critical one (free-text
+# TTS + LLM input); /notify/ack and /notify/mark_delivered also touch
+# the queue and are cheap to throttle the same way.
+_RATE_LIMITED_PATHS = frozenset({
+    "/notify",
+    "/notify/ack",
+    "/notify/mark_delivered",
+})
+
+
+class NotifyRateLimitMiddleware(BaseHTTPMiddleware):
+    """Per-(source, ip) sliding window on /notify-family POSTs.
+
+    No-op unless REACHY_RATE_LIMIT_MODE=enforce; loopback IPs always
+    bypass. On deny: 429 with `Retry-After` seconds + the standard
+    `{ok, error, hint}` envelope.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method.upper() != "POST":
+            return await call_next(request)
+        if request.url.path not in _RATE_LIMITED_PATHS:
+            return await call_next(request)
+        if not _rl._enforce_mode():
+            return await call_next(request)
+        ip = _rl.client_ip(request)
+        if _rl.is_localhost(ip) or ip == "testclient":
+            return await call_next(request)
+        source = await _rl.extract_source(request)
+        allowed, count, limit, retry_after = _rl.get_limiter().check(source, ip)
+        if allowed:
+            return await call_next(request)
+        body = _rl.too_many_requests_payload(
+            count=count, limit=limit, source=source, ip=ip,
+        )
+        return JSONResponse(
+            body,
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+app.add_middleware(NotifyRateLimitMiddleware)
 
 
 # Short alias for the most common error-response declaration.
@@ -145,10 +350,13 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
 
 @app.get("/", response_class=HTMLResponse, tags=["webui"])
 async def root(request: Request) -> HTMLResponse:
+    # PUBLIC — root redirect must always work (no token) so a browser
+    # bookmark survives even when REACHY_TOKEN is unset.
     return RedirectResponse(url="/overview", status_code=307)
 
 
-@app.get("/overview", response_class=HTMLResponse, tags=["webui"])
+@app.get("/overview", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def overview(request: Request) -> HTMLResponse:
     return _render(
         request, "overview",
@@ -158,12 +366,14 @@ async def overview(request: Request) -> HTMLResponse:
     )
 
 
-@app.get("/wake_words", response_class=HTMLResponse, tags=["webui"])
+@app.get("/wake_words", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def wake_words(request: Request) -> HTMLResponse:
     return _render(request, "wake_words", words=src.wake_words())
 
 
-@app.get("/backends", response_class=HTMLResponse, tags=["webui"])
+@app.get("/backends", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def backends(request: Request) -> HTMLResponse:
     from reachy_subconscious_expression_app import llm_models
     return _render(
@@ -174,7 +384,7 @@ async def backends(request: Request) -> HTMLResponse:
     )
 
 
-@app.post("/backends/model", tags=["admin"],
+@app.post("/backends/model", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def backends_set_model(model_id: str = Form(...)) -> JSONResponse:
     """M31 — persist the active LLM model id (curated or freeform)."""
@@ -186,7 +396,7 @@ async def backends_set_model(model_id: str = Form(...)) -> JSONResponse:
     return JSONResponse({"ok": True, "model_id": model_id, "curated": llm_models.is_curated(model_id)})
 
 
-@app.post("/backends/model/test", tags=["admin"],
+@app.post("/backends/model/test", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400,
                      502: {"model": ErrorResponse, "description": "Upstream LLM call failed."},
                      504: {"model": ErrorResponse, "description": "Upstream LLM probe timed out."}})
@@ -270,7 +480,7 @@ async def backends_test_model(
     return JSONResponse(result)
 
 
-@app.post("/backends/model/probe_all", tags=["admin"],
+@app.post("/backends/model/probe_all", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def backends_probe_all() -> JSONResponse:
     """M31 v2 — probe every curated model in parallel; persist latencies.
@@ -329,17 +539,23 @@ async def backends_probe_all() -> JSONResponse:
     return JSONResponse({"ok": True, "results": results})
 
 
-@app.get("/tools", response_class=HTMLResponse, tags=["webui"])
+@app.get("/tools", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def tools(request: Request) -> HTMLResponse:
     return _render(request, "tools", tools=src.tools_by_thread())
 
 
-@app.get("/prompts", response_class=HTMLResponse, tags=["webui"])
+@app.get("/prompts", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def prompts(request: Request) -> HTMLResponse:
     return _render(request, "prompts", prompts=src.prompts())
 
 
-@app.post("/prompts/save", tags=["admin"],
+# /prompts/save is FAMILY per critic 4's sensitivity matrix (operator
+# prompt edits are not a critical action; prompt text is consumed by the
+# LLM, not executable config). Tagged `admin` in OpenAPI for grouping but
+# the actual sensitivity is family.
+@app.post("/prompts/save", tags=["admin"], dependencies=_FAMILY,
           responses={404: _ERR_404,
                      500: {"model": ErrorResponse, "description": "Disk write failure."}})
 async def save_prompt(name: str = Form(...), text: str = Form(...)) -> JSONResponse:
@@ -357,13 +573,14 @@ async def save_prompt(name: str = Form(...), text: str = Form(...)) -> JSONRespo
     return JSONResponse({"ok": False, "error": f"unknown prompt {name!r}"}, status_code=404)
 
 
-@app.get("/voice", response_class=HTMLResponse, tags=["webui"])
+@app.get("/voice", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def voice(request: Request) -> HTMLResponse:
     from reachy_subconscious_expression_app.tts import engines as tts
     return _render(request, "voice", sel=tts.current_selection())
 
 
-@app.post("/voice/select", tags=["expression"],
+@app.post("/voice/select", tags=["expression"], dependencies=_FAMILY,
           responses={500: {"model": ErrorResponse, "description": "Engine selection failed."}})
 async def voice_select(engine: str = Form(...)) -> JSONResponse:
     try:
@@ -376,7 +593,7 @@ async def voice_select(engine: str = Form(...)) -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 
-@app.post("/voice/preview", tags=["expression"],
+@app.post("/voice/preview", tags=["expression"], dependencies=_FAMILY,
           responses={500: {"model": ErrorResponse, "description": "TTS preview failed."}})
 async def voice_preview(text: str = Form(...), engine: str = Form("")) -> JSONResponse:
     try:
@@ -391,7 +608,8 @@ async def voice_preview(text: str = Form(...), engine: str = Form("")) -> JSONRe
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 
-@app.get("/personas", response_class=HTMLResponse, tags=["webui"])
+@app.get("/personas", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def personas(request: Request) -> HTMLResponse:
     from reachy_subconscious_expression_app.personas import list_personas, default_persona
     return _render(
@@ -402,7 +620,7 @@ async def personas(request: Request) -> HTMLResponse:
     )
 
 
-@app.get("/personas/current", tags=["expression"])
+@app.get("/personas/current", tags=["expression"], dependencies=_FAMILY)
 async def personas_current() -> JSONResponse:
     """Read the currently-selected persona (file-backed, persists across restarts).
 
@@ -418,7 +636,7 @@ async def personas_current() -> JSONResponse:
     })
 
 
-@app.post("/personas/select", tags=["expression"],
+@app.post("/personas/select", tags=["expression"], dependencies=_FAMILY,
           responses={400: _ERR_400})
 async def personas_select(name: str = Form(...)) -> JSONResponse:
     """Set the live persona by display name or wake-id. Persists to disk so
@@ -432,14 +650,18 @@ async def personas_select(name: str = Form(...)) -> JSONResponse:
     return JSONResponse({"ok": True, "id": p.id, "name": p.name})
 
 
-@app.delete("/personas/current", tags=["expression"])
+@app.delete("/personas/current", tags=["expression"], dependencies=_FAMILY)
 async def personas_clear() -> JSONResponse:
     """Forget the persisted pick. Next /personas/current returns the default."""
     from reachy_subconscious_expression_app.personas import clear_current_persona
     return JSONResponse({"ok": True, "cleared": clear_current_persona()})
 
 
-@app.get("/mcp_bridges", response_class=HTMLResponse, tags=["webui"])
+# Render the bridges tab as admin — viewing it is the first step in
+# registering a command=/bin/sh shell-exec bridge (the unauth-RCE vector
+# critic 4 flagged). Whole /mcp_bridges family is admin.
+@app.get("/mcp_bridges", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_ADMIN)
 async def mcp_bridges(request: Request) -> HTMLResponse:
     import json as _json
     from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
@@ -456,7 +678,7 @@ async def mcp_bridges(request: Request) -> HTMLResponse:
     )
 
 
-@app.post("/mcp_bridges/toggle", tags=["admin"])
+@app.post("/mcp_bridges/toggle", tags=["admin"], dependencies=_ADMIN)
 async def mcp_bridges_toggle(server_id: str = Form(...),
                              enabled: str = Form(...)) -> JSONResponse:
     from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
@@ -466,7 +688,7 @@ async def mcp_bridges_toggle(server_id: str = Form(...),
     return JSONResponse({"ok": ok, "server_id": server_id, "enabled": want})
 
 
-@app.post("/mcp_bridges/prompt_fragment", tags=["admin"])
+@app.post("/mcp_bridges/prompt_fragment", tags=["admin"], dependencies=_ADMIN)
 async def mcp_bridges_prompt_fragment(server_id: str = Form(...),
                                        text: str = Form("")) -> JSONResponse:
     from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
@@ -475,7 +697,7 @@ async def mcp_bridges_prompt_fragment(server_id: str = Form(...),
     return JSONResponse({"ok": ok, "server_id": server_id, "bytes": len(text)})
 
 
-@app.post("/mcp_bridges/tool_filter", tags=["admin"])
+@app.post("/mcp_bridges/tool_filter", tags=["admin"], dependencies=_ADMIN)
 async def mcp_bridges_tool_filter(
     server_id: str = Form(...),
     mode: str = Form("none"),
@@ -489,7 +711,7 @@ async def mcp_bridges_tool_filter(
     return JSONResponse({"ok": ok, "server_id": server_id, "mode": mode, "count": len(names)})
 
 
-@app.post("/mcp_bridges/add_custom", tags=["admin"],
+@app.post("/mcp_bridges/add_custom", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def mcp_bridges_add_custom(
     server_id: str = Form(...),
@@ -534,7 +756,7 @@ async def mcp_bridges_add_custom(
     return JSONResponse({"ok": ok, "server_id": server_id})
 
 
-@app.post("/mcp_bridges/remove", tags=["admin"])
+@app.post("/mcp_bridges/remove", tags=["admin"], dependencies=_ADMIN)
 async def mcp_bridges_remove(server_id: str = Form(...)) -> JSONResponse:
     """M29.4 — remove a custom server (preloaded servers cannot be removed)."""
     from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
@@ -543,7 +765,7 @@ async def mcp_bridges_remove(server_id: str = Form(...)) -> JSONResponse:
     return JSONResponse({"ok": ok, "server_id": server_id})
 
 
-@app.get("/mcp_bridges/base", tags=["admin"])
+@app.get("/mcp_bridges/base", tags=["admin"], dependencies=_ADMIN)
 async def mcp_bridges_get_base() -> JSONResponse:
     """M29.6 — return the user's base mcpServers JSON + the live aggregate."""
     from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
@@ -554,7 +776,7 @@ async def mcp_bridges_get_base() -> JSONResponse:
     })
 
 
-@app.post("/mcp_bridges/base", tags=["admin"],
+@app.post("/mcp_bridges/base", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def mcp_bridges_set_base(payload: str = Form(...)) -> JSONResponse:
     """M29.6 — accept a Claude-Desktop-shaped mcpServers JSON (or a bare
@@ -586,7 +808,7 @@ async def mcp_bridges_set_base(payload: str = Form(...)) -> JSONResponse:
     })
 
 
-@app.post("/mcp_bridges/base/clear", tags=["admin"])
+@app.post("/mcp_bridges/base/clear", tags=["admin"], dependencies=_ADMIN)
 async def mcp_bridges_clear_base() -> JSONResponse:
     """M29.6 — remove the user-supplied base config."""
     from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
@@ -594,7 +816,7 @@ async def mcp_bridges_clear_base() -> JSONResponse:
     return JSONResponse({"ok": True, "cleared": cleared})
 
 
-@app.post("/mcp_bridges/test", tags=["admin"],
+@app.post("/mcp_bridges/test", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400, 404: _ERR_404,
                      502: {"model": ErrorResponse, "description": "Bridge launch failed."},
                      504: {"model": ErrorResponse, "description": "Bridge probe timed out."}})
@@ -650,7 +872,8 @@ async def mcp_bridges_test(server_id: str = Form(...)) -> JSONResponse:
     return JSONResponse(result)
 
 
-@app.get("/signals", response_class=HTMLResponse, tags=["webui"])
+@app.get("/signals", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def signals(request: Request) -> HTMLResponse:
     return _render(request, "signals", snap=src.signals_snapshot())
 
@@ -662,12 +885,14 @@ from reachy_subconscious_expression_app.notifications import (  # noqa: E402
     NotificationRequest as _NotificationRequest,
     QuietRequest as _QuietRequest,
     BatchSummaryLLMRequest as _BatchSummaryLLMRequest,
+    InterpretModeRequest as _InterpretModeRequest,
     IntroPoolModeRequest as _IntroPoolModeRequest,
     NotificationClassification as _NotificationClassification,
+    SnoozeRequest as _SnoozeRequest,
 )
 
 
-@app.post("/notify", tags=["notifications"],
+@app.post("/notify", tags=["notifications"], dependencies=_FAMILY,
           responses={400: _ERR_400})
 async def notify_endpoint(req: _NotificationRequest) -> JSONResponse:
     """M20 — HA-compatible notification endpoint.
@@ -707,7 +932,7 @@ async def notify_endpoint(req: _NotificationRequest) -> JSONResponse:
     })
 
 
-@app.get("/notify/pending", tags=["notifications"])
+@app.get("/notify/pending", tags=["notifications"], dependencies=_FAMILY)
 async def notify_list_pending() -> JSONResponse:
     """M20 — debug: see what's queued."""
     from reachy_subconscious_expression_app.notifications import default_queue
@@ -898,7 +1123,7 @@ async def primitives_by_mood(category: str) -> JSONResponse:
     })
 
 
-@app.post("/pre_prompts/consume", tags=["notifications"])
+@app.post("/pre_prompts/consume", tags=["notifications"], dependencies=_FAMILY)
 async def pre_prompts_consume() -> JSONResponse:
     """Conv-app side of the M21.5 silent-signal pattern: read + clear any
     pending pre-prompt entries (silent low/medium notifications that should
@@ -919,7 +1144,7 @@ async def pre_prompts_consume() -> JSONResponse:
     })
 
 
-@app.post("/notify/mark_delivered", tags=["notifications"],
+@app.post("/notify/mark_delivered", tags=["notifications"], dependencies=_FAMILY,
           responses={404: _ERR_404})
 async def notify_mark_delivered(id: str = Form(...)) -> JSONResponse:
     """M20 — let the subconscious mark a notification as delivered after it
@@ -931,7 +1156,7 @@ async def notify_mark_delivered(id: str = Form(...)) -> JSONResponse:
     return JSONResponse({"ok": True, "changed": changed})
 
 
-@app.post("/notify/ack", tags=["notifications"],
+@app.post("/notify/ack", tags=["notifications"], dependencies=_FAMILY,
           responses={404: _ERR_404})
 async def notify_ack(id: str = Form(...)) -> JSONResponse:
     """M21 — explicit acknowledgment for urgent notifications. The LLM
@@ -941,6 +1166,60 @@ async def notify_ack(id: str = Form(...)) -> JSONResponse:
     from reachy_subconscious_expression_app.notifications import default_queue
     changed = default_queue().mark_acknowledged(id)
     return JSONResponse({"ok": True, "acknowledged": changed})
+
+
+# ---- M21 fix — snooze routes (pragmatic dismissal without full ACK) -----
+#
+# `/notify/snooze/{id}` hides one notification from peek_due_for_announce
+# for the snooze window (default 1h). `/notify/snooze_all` silences every
+# pending/unACKed notification for the window (default 30min).
+# File-backed at `/tmp/reachy-notify-snooze.json`; entries expire
+# automatically (filtered on every read).
+
+@app.post("/notify/snooze/{id}", tags=["notifications"], dependencies=_FAMILY,
+          responses={422: _ERR_400})
+async def notify_snooze(
+    id: str,
+    req: _SnoozeRequest = Body(default_factory=_SnoozeRequest),
+) -> JSONResponse:
+    """M21 fix — snooze a single notification id for `seconds` (default
+    1h). Snoozed ids are filtered from `peek_due_for_announce` until the
+    snooze_until epoch passes."""
+    from datetime import datetime, timezone
+    from reachy_subconscious_expression_app.notifications import (
+        DEFAULT_SNOOZE_S, snooze_notification,
+    )
+    seconds = req.seconds if req.seconds is not None else DEFAULT_SNOOZE_S
+    until = snooze_notification(id, seconds=seconds)
+    return JSONResponse({
+        "ok": True,
+        "id": id,
+        "snooze_until": until,
+        "snooze_until_iso": datetime.fromtimestamp(until, tz=timezone.utc).isoformat(),
+        "seconds": seconds,
+    })
+
+
+@app.post("/notify/snooze_all", tags=["notifications"], dependencies=_FAMILY,
+          responses={422: _ERR_400})
+async def notify_snooze_all(
+    req: _SnoozeRequest = Body(default_factory=_SnoozeRequest),
+) -> JSONResponse:
+    """M21 fix — snooze every currently-due notification for `seconds`
+    (default 30min). Returns `{snoozed: count, until: iso}`."""
+    from datetime import datetime, timezone
+    from reachy_subconscious_expression_app.notifications import (
+        DEFAULT_SNOOZE_ALL_S, snooze_all_pending,
+    )
+    seconds = req.seconds if req.seconds is not None else DEFAULT_SNOOZE_ALL_S
+    count, until = snooze_all_pending(seconds=seconds)
+    return JSONResponse({
+        "ok": True,
+        "snoozed": count,
+        "until": until,
+        "until_iso": datetime.fromtimestamp(until, tz=timezone.utc).isoformat(),
+        "seconds": seconds,
+    })
 
 
 # ---- M20.8 — quiet-mode routes ------------------------------------------
@@ -971,7 +1250,7 @@ def _quiet_status_payload() -> dict:
     }
 
 
-@app.post("/notify/quiet", tags=["notifications"],
+@app.post("/notify/quiet", tags=["notifications"], dependencies=_FAMILY,
           responses={400: _ERR_400, 422: _ERR_400})
 async def notify_quiet_enable(
     req: _QuietRequest = Body(default_factory=_QuietRequest),
@@ -998,7 +1277,7 @@ async def notify_quiet_enable(
     return JSONResponse(payload)
 
 
-@app.delete("/notify/quiet", tags=["notifications"])
+@app.delete("/notify/quiet", tags=["notifications"], dependencies=_FAMILY)
 async def notify_quiet_disable() -> JSONResponse:
     """M20.8 — clear quiet mode immediately. Any non-critical notifications
     that accumulated during the window will be delivered (or batched on the
@@ -1011,7 +1290,7 @@ async def notify_quiet_disable() -> JSONResponse:
     return JSONResponse(payload)
 
 
-@app.get("/notify/quiet", tags=["notifications"])
+@app.get("/notify/quiet", tags=["notifications"], dependencies=_FAMILY)
 async def notify_quiet_status() -> JSONResponse:
     """M20.8 — current quiet-mode state for the WebUI countdown panel."""
     return JSONResponse(_quiet_status_payload())
@@ -1034,13 +1313,13 @@ def _batch_summary_llm_payload() -> dict:
     }
 
 
-@app.get("/notify/batch_summary_llm", tags=["notifications"])
+@app.get("/notify/batch_summary_llm", tags=["notifications"], dependencies=_FAMILY)
 async def notify_batch_summary_llm_status() -> JSONResponse:
     """M20.9 — current state of the LLM-summarised-batch toggle."""
     return JSONResponse(_batch_summary_llm_payload())
 
 
-@app.post("/notify/batch_summary_llm", tags=["notifications"],
+@app.post("/notify/batch_summary_llm", tags=["notifications"], dependencies=_FAMILY,
           responses={422: _ERR_400})
 async def notify_batch_summary_llm_set(
     req: _BatchSummaryLLMRequest,
@@ -1062,7 +1341,7 @@ async def notify_batch_summary_llm_set(
     return JSONResponse(payload)
 
 
-@app.delete("/notify/batch_summary_llm", tags=["notifications"])
+@app.delete("/notify/batch_summary_llm", tags=["notifications"], dependencies=_FAMILY)
 async def notify_batch_summary_llm_clear() -> JSONResponse:
     """M20.9 — revert the LLM-summarised-batch toggle to its default by
     deleting the override file."""
@@ -1096,13 +1375,13 @@ def _intro_pool_mode_payload() -> dict:
     }
 
 
-@app.get("/notify/intro_pool_mode", tags=["expression"])
+@app.get("/notify/intro_pool_mode", tags=["expression"], dependencies=_FAMILY)
 async def notify_intro_pool_mode_status() -> JSONResponse:
     """M20.10 — current intro-attention-pool mode (fixed/by_source/random_pool)."""
     return JSONResponse(_intro_pool_mode_payload())
 
 
-@app.post("/notify/intro_pool_mode", tags=["expression"],
+@app.post("/notify/intro_pool_mode", tags=["expression"], dependencies=_FAMILY,
           responses={422: _ERR_400})
 async def notify_intro_pool_mode_set(
     req: _IntroPoolModeRequest,
@@ -1125,7 +1404,7 @@ async def notify_intro_pool_mode_set(
     return JSONResponse(payload)
 
 
-@app.delete("/notify/intro_pool_mode", tags=["expression"])
+@app.delete("/notify/intro_pool_mode", tags=["expression"], dependencies=_FAMILY)
 async def notify_intro_pool_mode_clear() -> JSONResponse:
     """M20.10 — revert the intro-pool mode to its default (by_source) by
     deleting the override file."""
@@ -1139,7 +1418,11 @@ async def notify_intro_pool_mode_clear() -> JSONResponse:
     return JSONResponse(payload)
 
 
-@app.get("/credentials", response_class=HTMLResponse, tags=["webui"])
+# Credentials tab is ADMIN — even a read of the page exposes which env-var
+# keys are configured; coupled with `/credentials/set` it forms the
+# credential-management surface that critic 4 flagged as highest-risk.
+@app.get("/credentials", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_ADMIN)
 async def credentials_tab(request: Request) -> HTMLResponse:
     """M16 — manage known env-var credentials. Never sends sensitive values to the client."""
     from reachy_subconscious_expression_app.credentials import list_credentials, DEFAULT_ENV_FILE
@@ -1150,7 +1433,7 @@ async def credentials_tab(request: Request) -> HTMLResponse:
     )
 
 
-@app.post("/credentials/set", tags=["admin"],
+@app.post("/credentials/set", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def credentials_set(key: str = Form(...), value: str = Form(...)) -> JSONResponse:
     """M16 — write a known key into the .env file. Refuses unknown keys."""
@@ -1175,7 +1458,7 @@ async def credentials_set(key: str = Form(...), value: str = Form(...)) -> JSONR
     })
 
 
-@app.post("/credentials/clear", tags=["admin"],
+@app.post("/credentials/clear", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def credentials_clear(key: str = Form(...)) -> JSONResponse:
     """M16 — remove a key from the .env file. Refuses unknown keys."""
@@ -1189,7 +1472,11 @@ async def credentials_clear(key: str = Form(...)) -> JSONResponse:
     return JSONResponse({"ok": True, "key": key, "removed": changed > 0})
 
 
-@app.get("/agents", response_class=HTMLResponse, tags=["webui"])
+# Agents tab is ADMIN — it exposes hermes URL + key-present flag and
+# offers /agents/select + /agents/submit which can drive arbitrary tool
+# calls through the LLM.
+@app.get("/agents", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_ADMIN)
 async def agents_tab(request: Request) -> HTMLResponse:
     """M34 — pluggable background AI agents (none / hermes)."""
     from reachy_subconscious_expression_app.agents import registry as ag_reg
@@ -1207,14 +1494,14 @@ async def agents_tab(request: Request) -> HTMLResponse:
     )
 
 
-@app.post("/agents/select", tags=["admin"])
+@app.post("/agents/select", tags=["admin"], dependencies=_ADMIN)
 async def agents_select(name: str = Form(...)) -> JSONResponse:
     from reachy_subconscious_expression_app.agents import registry as ag_reg
     ok = ag_reg.set_selected(name)
     return JSONResponse({"ok": ok, "name": name})
 
 
-@app.post("/agents/enabled", tags=["admin"])
+@app.post("/agents/enabled", tags=["admin"], dependencies=_ADMIN)
 async def agents_enabled(name: str = Form(...), enabled: str = Form(...)) -> JSONResponse:
     from reachy_subconscious_expression_app.agents import registry as ag_reg
     want = enabled.lower() in ("1", "true", "on", "yes")
@@ -1222,7 +1509,7 @@ async def agents_enabled(name: str = Form(...), enabled: str = Form(...)) -> JSO
     return JSONResponse({"ok": ok, "name": name, "enabled": want})
 
 
-@app.post("/agents/submit", tags=["admin"],
+@app.post("/agents/submit", tags=["admin"], dependencies=_ADMIN,
           responses={400: _ERR_400})
 async def agents_submit(input: str = Form(...),
                          session_id: str = Form("")) -> JSONResponse:
@@ -1248,7 +1535,8 @@ async def agents_submit(input: str = Form(...),
     })
 
 
-@app.get("/skills", response_class=HTMLResponse, tags=["webui"])
+@app.get("/skills", response_class=HTMLResponse, tags=["webui"],
+         dependencies=_FAMILY)
 async def skills_tab(request: Request) -> HTMLResponse:
     """List discovered markdown skills + any load errors."""
     from reachy_subconscious_expression_app.skills_registry import SkillRegistry
@@ -1260,7 +1548,10 @@ async def skills_tab(request: Request) -> HTMLResponse:
     )
 
 
-@app.get("/skills/{name}", tags=["admin"],
+# /skills/{name} GET is a read of markdown content — family-tier per the
+# matrix's "every other GET" rule (tagged admin in OpenAPI for grouping,
+# but the actual sensitivity is family).
+@app.get("/skills/{name}", tags=["admin"], dependencies=_FAMILY,
          responses={404: _ERR_404})
 async def skills_get_body(name: str) -> JSONResponse:
     """Return the full markdown body of a skill — what the LLM gets when
@@ -1595,7 +1886,7 @@ async def state_aggregator() -> StateResponse:
 
 # ---------- guardian sleep/wake (M8) -------------------------------------
 
-@app.post("/sleep", tags=["control"],
+@app.post("/sleep", tags=["control"], dependencies=_FAMILY,
           responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
 async def request_sleep(reason: str = Form("webui")) -> JSONResponse:
     """Signal guardian (if running in same process) OR write a marker file."""
@@ -1632,7 +1923,7 @@ _APHORISMS = [
 ]
 
 
-@app.post("/notify/narrator", tags=["expression"])
+@app.post("/notify/narrator", tags=["expression"], dependencies=_FAMILY)
 async def request_notify(
     title: str = Form(""),
     body: str = Form(...),
@@ -1709,7 +2000,7 @@ async def request_notify(
     })
 
 
-@app.post("/wake", tags=["control"],
+@app.post("/wake", tags=["control"], dependencies=_FAMILY,
           responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
 async def request_wake(reason: str = Form("webui")) -> JSONResponse:
     try:
@@ -1789,3 +2080,69 @@ def _custom_openapi():
 
 
 app.openapi = _custom_openapi
+
+
+# ---- M20.12 — per-notification LLM brief mode toggle --------------------
+#
+# Mirrors the M20.9 batch_summary_llm shape. When ON (default), each
+# notification's spoken text is rephrased by the expression LLM into a
+# ≤140-char brief before TTS. The drainer reads `interpret_mode_active()`
+# directly via the file-backed toggle; these routes are just the WebUI
+# affordance. Registered at the bottom of the module so concurrent agents
+# landing neighbouring edits on the M20.x route blocks don't collide —
+# the FastAPI route table doesn't care about source order.
+
+def _interpret_mode_payload() -> dict:
+    """Build the GET /notify/interpret_mode response body. `source` tells
+    the UI whether the active state comes from an explicit file write
+    ("file") or from the default ("default"). The drainer always reads
+    through `interpret_mode_active()` regardless."""
+    from reachy_subconscious_expression_app.notifications import (
+        interpret_mode_active,
+        INTERPRET_MODE_FILE,
+    )
+    return {
+        "active": interpret_mode_active(),
+        "source": "file" if INTERPRET_MODE_FILE.exists() else "default",
+    }
+
+
+@app.get("/notify/interpret_mode", tags=["notifications"])
+async def notify_interpret_mode_status() -> JSONResponse:
+    """M20.12 — current state of the per-notification LLM brief-mode toggle."""
+    return JSONResponse(_interpret_mode_payload())
+
+
+@app.post("/notify/interpret_mode", tags=["notifications"],
+          responses={422: _ERR_400})
+async def notify_interpret_mode_set(
+    req: _InterpretModeRequest,
+) -> JSONResponse:
+    """M20.12 — explicitly set the per-notification LLM brief-mode toggle.
+
+    Body `{"active": true|false}` — required. When ON (default), each
+    notification's spoken text is run through the expression LLM to
+    produce a ≤140-char brief rephrase before TTS. Falls back silently to
+    the original spoken_announcement on any LLM failure.
+    """
+    from reachy_subconscious_expression_app.notifications import (
+        set_interpret_mode,
+    )
+    set_interpret_mode(req.active)
+    payload = _interpret_mode_payload()
+    payload["ok"] = True
+    return JSONResponse(payload)
+
+
+@app.delete("/notify/interpret_mode", tags=["notifications"])
+async def notify_interpret_mode_clear() -> JSONResponse:
+    """M20.12 — revert the per-notification LLM brief-mode toggle to its
+    default by deleting the override file."""
+    from reachy_subconscious_expression_app.notifications import (
+        clear_interpret_mode,
+    )
+    cleared = clear_interpret_mode()
+    payload = _interpret_mode_payload()
+    payload["ok"] = True
+    payload["cleared"] = cleared
+    return JSONResponse(payload)

@@ -59,12 +59,13 @@ def coalesce():
 @pytest.fixture(autouse=True)
 def _no_real_llm(monkeypatch):
     """Default: classify_notification returns None → fallback is used.
-    Also stubs `summarise_batch_with_llm` to None so the default-ON M20.9
-    toggle (`batch_summary_llm_active()` → True with no override file)
-    doesn't hit the real HF router during the test suite — batch tests
-    that want LLM behaviour override this stub explicitly. The original
-    function is stashed on `notif_mod._real_summarise_batch_with_llm` so
-    the direct unit tests for that function can recover it.
+    Also stubs `summarise_batch_with_llm` and (M20.12)
+    `interpret_notification_with_llm` to None so the default-ON toggles
+    (`batch_summary_llm_active()` / `interpret_mode_active()` → True with
+    no override file) don't hit the real HF router during the test suite
+    — tests that want LLM behaviour override these stubs explicitly. The
+    original functions are stashed on `notif_mod._real_*` so direct unit
+    tests can recover them.
 
     Individual tests that want a specific classification override this.
     """
@@ -76,6 +77,18 @@ def _no_real_llm(monkeypatch):
     )
     monkeypatch.setattr(notif_mod, "summarise_batch_with_llm",
                         lambda items, **kw: None)
+    # M20.12 — same treatment for the per-notification interpret LLM.
+    # `raising=False` keeps this fixture forward-compatible if the symbol
+    # ever moves or is renamed.
+    if hasattr(notif_mod, "interpret_notification_with_llm"):
+        monkeypatch.setattr(
+            notif_mod, "_real_interpret_notification_with_llm",
+            notif_mod.interpret_notification_with_llm, raising=False,
+        )
+        monkeypatch.setattr(
+            notif_mod, "interpret_notification_with_llm",
+            lambda req, classified=None, **kw: None,
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -1668,3 +1681,564 @@ def test_batch_summary_content_gesture_by_dominant_urgency(
     assert d.primitives[0] in pool, (
         f"expected primitive from {expected_category} pool, got {d.primitives}"
     )
+
+
+# ---- M20.12 — per-notification LLM brief mode ----------------------------
+#
+# Eight tests pin the M20.12 contract:
+#   1. File missing → interpret_mode_active returns True (default ON).
+#   2. File "0" → False.
+#   3. File "1" → True.
+#   4. set_interpret_mode(True) writes "1".
+#   5. Drainer with interpret_mode=on + LLM returns "brief" → announce_text
+#      is "brief" (replacing classified.spoken_announcement).
+#   6. Drainer with interpret_mode=on + LLM returns None → falls back to
+#      classified.spoken_announcement.
+#   7. Drainer with interpret_mode=on + LLM None + no spoken_announcement
+#      (classified=None via fallback path) → falls back to req.message.
+#   8. Drainer with interpret_mode=off → LLM is NOT called; announce_text
+#      is classified.spoken_announcement verbatim.
+
+
+@pytest.fixture
+def _interpret_mode_isolation(tmp_path, monkeypatch):
+    """Redirect INTERPRET_MODE_FILE to a tmp path so the real /tmp file
+    (if any) doesn't leak into the tests."""
+    p = tmp_path / "reachy-interpret-mode"
+    monkeypatch.setattr(notif_mod, "INTERPRET_MODE_FILE", p)
+    return p
+
+
+def test_interpret_mode_active_default_on_when_file_missing(
+    _interpret_mode_isolation,
+):
+    """No file present → interpret_mode_active returns True (default ON)."""
+    from reachy_subconscious_expression_app.notifications import (
+        interpret_mode_active,
+    )
+    assert not _interpret_mode_isolation.exists()
+    assert interpret_mode_active() is True
+
+
+def test_interpret_mode_active_false_when_file_zero(
+    _interpret_mode_isolation,
+):
+    """File contents "0" → False."""
+    from reachy_subconscious_expression_app.notifications import (
+        interpret_mode_active,
+    )
+    _interpret_mode_isolation.write_text("0")
+    assert interpret_mode_active() is False
+
+
+def test_interpret_mode_active_true_when_file_one(_interpret_mode_isolation):
+    """File contents "1" → True."""
+    from reachy_subconscious_expression_app.notifications import (
+        interpret_mode_active,
+    )
+    _interpret_mode_isolation.write_text("1")
+    assert interpret_mode_active() is True
+
+
+def test_set_interpret_mode_writes_one(_interpret_mode_isolation):
+    """set_interpret_mode(True) writes the literal "1"."""
+    from reachy_subconscious_expression_app.notifications import (
+        set_interpret_mode,
+    )
+    set_interpret_mode(True)
+    assert _interpret_mode_isolation.exists()
+    assert _interpret_mode_isolation.read_text() == "1"
+
+
+def test_drainer_uses_llm_brief_when_interpret_mode_on_and_llm_succeeds(
+    notif_q, desires_q, coalesce, _interpret_mode_isolation,
+    pre_prompt_redirect, monkeypatch,
+):
+    """Toggle ON (default) + LLM returns "brief" → content desire's
+    announce_text is "brief" (NOT classified.spoken_announcement)."""
+    _force_loud_classification(monkeypatch)
+    monkeypatch.setattr(
+        notif_mod, "interpret_notification_with_llm",
+        lambda req, classified=None, **kw: "Brief.",
+    )
+
+    notif_q.enqueue(NotificationRequest(
+        message="Long-form raw message that nobody wants to hear out loud "
+                "in its entirety because it's full of CLI noise.",
+        urgency="high", source="ha:binary_sensor.front_door",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    desires = desires_q.drain()
+    # Content desire is the LAST one (intro may also be in front for remote)
+    content = desires[-1]
+    assert content.announce_text == "Brief."
+
+
+def test_drainer_falls_back_to_spoken_announcement_on_llm_none(
+    notif_q, desires_q, coalesce, _interpret_mode_isolation,
+    pre_prompt_redirect, monkeypatch,
+):
+    """Toggle ON, LLM returns None → fall back to classified.spoken_announcement."""
+    _force_loud_classification(monkeypatch)   # spoken_announcement="Front door opened."
+    monkeypatch.setattr(
+        notif_mod, "interpret_notification_with_llm",
+        lambda req, classified=None, **kw: None,
+    )
+
+    notif_q.enqueue(NotificationRequest(
+        message="raw msg",
+        urgency="high", source="ha:binary_sensor.front_door",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    content = desires_q.drain()[-1]
+    assert content.announce_text == "Front door opened."
+
+
+def test_drainer_falls_back_to_message_when_llm_none_and_no_spoken(
+    notif_q, desires_q, coalesce, _interpret_mode_isolation,
+    pre_prompt_redirect, monkeypatch,
+):
+    """Toggle ON, LLM returns None, classified.spoken_announcement is
+    None (achievable via a hand-built classification with empty announce —
+    we simulate the absence via a stub returning a classification with
+    spoken_announcement == req.message, then assert that message survives
+    as the announce_text). Realistic absence path: classified=None means
+    the fallback classification is constructed which uses message[:240]
+    as spoken_announcement — so the message *content* still survives."""
+    # No `classify_notification` stub override → it returns None (autouse
+    # default) → fallback_classification kicks in (spoken_announcement =
+    # truncated message). LLM returns None → caller falls back to
+    # spoken_announcement which IS the message in fallback case.
+    monkeypatch.setattr(
+        notif_mod, "interpret_notification_with_llm",
+        lambda req, classified=None, **kw: None,
+    )
+
+    notif_q.enqueue(NotificationRequest(
+        message="Hello from a sender that supplied no classification.",
+        urgency="high", source="ha:binary_sensor.front_door",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    content = desires_q.drain()[-1]
+    # The message text survives — either via fallback_classification's
+    # spoken_announcement or via the final-fallback to req.message.
+    assert content.announce_text is not None
+    assert "Hello from a sender" in content.announce_text
+
+
+def test_drainer_skips_llm_when_interpret_mode_off(
+    notif_q, desires_q, coalesce, _interpret_mode_isolation,
+    pre_prompt_redirect, monkeypatch,
+):
+    """Toggle OFF → interpret_notification_with_llm is NOT called;
+    announce_text is classified.spoken_announcement verbatim."""
+    _interpret_mode_isolation.write_text("0")
+    _force_loud_classification(monkeypatch)
+
+    call_count = {"n": 0}
+
+    def _explode(*a, **kw):
+        call_count["n"] += 1
+        return "WOULD-BE-LLM-OUTPUT"
+
+    monkeypatch.setattr(
+        notif_mod, "interpret_notification_with_llm", _explode,
+    )
+
+    notif_q.enqueue(NotificationRequest(
+        message="raw msg",
+        urgency="high", source="ha:binary_sensor.front_door",
+    ))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    assert out["drained"] == 1
+    content = desires_q.drain()[-1]
+    # LLM was NOT called
+    assert call_count["n"] == 0
+    # spoken_announcement carried through verbatim
+    assert content.announce_text == "Front door opened."
+
+
+# ---- M21 fix (2026-05-17) — re-announce cap, backoff, dedupe ------------
+#
+# Production bug: high/critical notification id 9c7c8f1c (agent:cc-dograh)
+# re-fired every 60s for 30+ minutes until manually ACKed. The cap + the
+# exponential backoff fix the loop; key normalization + persistent state +
+# content-hash observability + log throttle + per-id snooze tighten the
+# dedupe layer broadly. The 8 tests below pin the contract.
+
+
+@pytest.fixture
+def _coalesce_state_isolation(tmp_path, monkeypatch):
+    """Redirect the persistent coalesce-state file to a tmp path so the
+    real `/tmp/reachy-coalesce-state.json` (if any) doesn't leak."""
+    p = tmp_path / "coalesce-state.json"
+    monkeypatch.setattr(notif_mod, "COALESCE_STATE_FILE", p)
+    return p
+
+
+@pytest.fixture
+def _snooze_file_isolation(tmp_path, monkeypatch):
+    """Redirect the snooze map file to a tmp path so the real
+    `/tmp/reachy-notify-snooze.json` (if any) doesn't leak."""
+    p = tmp_path / "notify-snooze.json"
+    monkeypatch.setattr(notif_mod, "NOTIFY_SNOOZE_FILE", p)
+    return p
+
+
+def _force_high_classification(monkeypatch, text: str = "Urgent."):
+    """High-urgency classification stub — keeps the spoken_announcement
+    stable so the re-fire tests can assert announce_count without the LLM
+    interfering."""
+    classified = NotificationClassification(
+        urgency="high", intent="alert",
+        spoken_announcement=text,
+        prosody="serious",
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    return classified
+
+
+def test_max_reannounce_cap_stops_loop_after_three(
+    notif_q, desires_q, coalesce, monkeypatch, _snooze_file_isolation,
+):
+    """M21 fix bug 1: with MAX_REANNOUNCE_COUNT=3 (default), four
+    drainer ticks on the SAME high/critical id should yield exactly 3
+    plays. After the 3rd play the row goes `burnedin=True` and
+    peek_due_for_announce filters it out (still ACKable via /notify/ack)."""
+    _force_high_classification(monkeypatch)
+    # Enqueue ONE high notification
+    item = notif_q.enqueue(NotificationRequest(
+        message="Door forced open", urgency="high",
+        source="agent:cc-dograh",
+    ))
+
+    play_count = 0
+    for i in range(5):
+        # Use a fresh coalesce dict for each tick so the 60s window
+        # never blocks (we're testing the cap, not the backoff here).
+        out = drain_notifications_to_desires(
+            notif_queue=notif_q, desires_queue=desires_q,
+            coalesce_state={},
+        )
+        play_count += out["drained"]
+
+    assert play_count == notif_mod.MAX_REANNOUNCE_COUNT == 3
+    # The notification stays in the on-disk row marked burnedin.
+    raw_lines = [l for l in notif_q.path.read_text().splitlines() if l.strip()]
+    assert len(raw_lines) == 1
+    d = json.loads(raw_lines[0])
+    assert d["burnedin"] is True
+    assert d["announce_count"] >= notif_mod.MAX_REANNOUNCE_COUNT
+    # And peek_due_for_announce no longer surfaces it.
+    assert notif_q.peek_due_for_announce() == []
+    # But ACK still works (it's not in peek, but it's still in pending row).
+    assert notif_q.mark_acknowledged(item.id) is True
+
+
+def test_next_reannounce_delay_schedule():
+    """Backoff schedule: 0, 60s, 180s, 540s for announce_count 0..3."""
+    from reachy_subconscious_expression_app.notifications import (
+        _next_reannounce_delay,
+    )
+    assert _next_reannounce_delay(0) == 0.0
+    assert _next_reannounce_delay(1) == 60.0
+    assert _next_reannounce_delay(2) == 180.0
+    assert _next_reannounce_delay(3) == 540.0
+    # Beyond the schedule, returns the last entry (defence in depth; the
+    # cap would normally prevent us from getting here).
+    assert _next_reannounce_delay(99) == 540.0
+
+
+def test_coalesce_key_normalization_collapses_case_and_whitespace(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+):
+    """M21 fix Bug 2: ("HA:doorbell", "Doorbell ") and ("ha:doorbell",
+    "Doorbell") must hash to the SAME coalesce key so a second post
+    within the window is suppressed."""
+    _force_high_classification(monkeypatch, text="Doorbell.")
+    state: dict = {}
+    notif_q.enqueue(NotificationRequest(
+        message="Doorbell ", source="HA:doorbell", urgency="medium"))
+    out1 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=state,
+    )
+    assert out1["drained"] == 1
+    # Now post a "different-looking" but normalization-equivalent
+    notif_q.enqueue(NotificationRequest(
+        message="Doorbell", source="ha:doorbell", urgency="medium"))
+    out2 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=state,
+    )
+    assert out2["drained"] == 0
+    assert out2["skipped_coalesced"] == 1
+
+
+def test_persistent_coalesce_state_survives_re_import(
+    notif_q, desires_q, _coalesce_state_isolation, _snooze_file_isolation,
+    monkeypatch,
+):
+    """M21 fix: write a coalesce entry, save the persisted state, then
+    re-load (simulating a subconscious restart) and confirm the entry is
+    honored (next drainer call coalesces, doesn't re-fire)."""
+    _force_high_classification(monkeypatch, text="Hello.")
+
+    # First tick — establishes the coalesce entry in state + persists it
+    notif_q.enqueue(NotificationRequest(
+        message="Hello", source="ha:test", urgency="medium"))
+    state: dict = {}
+    out1 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=state,
+    )
+    assert out1["drained"] == 1
+    assert _coalesce_state_isolation.exists(), "coalesce state file should be persisted"
+
+    # Simulate process restart: fresh dict, hydrated from disk.
+    from reachy_subconscious_expression_app.notifications import (
+        _load_persisted_coalesce, _str_key, _normalize_source, _normalize_message,
+    )
+    hydrated = _load_persisted_coalesce()
+    fresh_state: dict = {}
+    for k, v in hydrated.items():
+        if "\x1f" in k:
+            src, msg = k.split("\x1f", 1)
+            fresh_state[(src, msg)] = v
+    key = (_normalize_source("ha:test"), _normalize_message("Hello"))
+    assert key in fresh_state, (
+        f"hydrated state must contain {key!r}; got {list(fresh_state)}"
+    )
+
+    # Second tick after "restart" — same notification should coalesce.
+    notif_q.enqueue(NotificationRequest(
+        message="Hello", source="ha:test", urgency="medium"))
+    out2 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=fresh_state,
+    )
+    assert out2["drained"] == 0
+    assert out2["skipped_coalesced"] == 1
+
+
+def test_content_hash_observability_logs_warn_without_blocking(
+    notif_q, desires_q, monkeypatch, caplog, _snooze_file_isolation,
+):
+    """M21 fix: two DIFFERENT ids with hashable-near-dupe content within
+    5 min trigger a WARN log but both still process (observability, not
+    enforcement)."""
+    _force_high_classification(monkeypatch, text="Same news, different sender.")
+
+    # Hermetic — clear the module-level hash state so other tests don't
+    # leak entries that would change the "is this a dupe" decision here.
+    notif_mod._CONTENT_HASH_STATE.clear()
+
+    state: dict = {}
+    # Two distinct sources but identical (normalized) message → SAME
+    # content_hash. We use the exact same source-string in both — the
+    # ids differ because the queue assigns a fresh uuid on each enqueue.
+    notif_q.enqueue(NotificationRequest(
+        message="Smoke detected in kitchen", urgency="medium",
+        source="ha:smoke_sensor"))
+    notif_q.enqueue(NotificationRequest(
+        message="Smoke detected in kitchen", urgency="medium",
+        source="ha:smoke_sensor"))
+
+    import logging as _logging
+    with caplog.at_level(_logging.WARNING, logger="notifications"):
+        # Tick 1 — first notification, establishes hash. Use a fresh
+        # coalesce state so it doesn't interfere.
+        drain_notifications_to_desires(
+            notif_queue=notif_q, desires_queue=desires_q,
+            coalesce_state={}, max_per_tick=1,
+        )
+        # Tick 2 — second notification, brand-new coalesce dict so the
+        # (source, message) coalesce branch can't fire. The content-hash
+        # observer SHOULD then notice the prior hash + log WARN, but the
+        # notification still processes.
+        out2 = drain_notifications_to_desires(
+            notif_queue=notif_q, desires_queue=desires_q,
+            coalesce_state={}, max_per_tick=1,
+        )
+
+    # Second one DID process (observability, not enforcement)
+    assert out2["drained"] == 1
+    # WARN log mentioning content-hash near-dupe
+    near_dupe_warns = [
+        r for r in caplog.records
+        if r.levelno == _logging.WARNING and "near-dupe" in r.message
+    ]
+    assert near_dupe_warns, (
+        f"expected a content-hash WARN; got: "
+        f"{[(r.levelname, r.message) for r in caplog.records]}"
+    )
+
+
+def test_coalesce_log_throttle_collapses_flood(
+    notif_q, desires_q, monkeypatch, caplog, _snooze_file_isolation,
+):
+    """M21 fix: 12 coalesce-skips for the same key should emit FAR fewer
+    than 12 INFO log lines (1st + every 10th). DEBUG path absorbs the
+    rest — never silently swallowed."""
+    _force_high_classification(monkeypatch, text="Spam.")
+    state: dict = {}
+    # Prime the state so every drainer call hits the coalesce branch
+    key = notif_mod._hash_key(NotificationRequest(
+        message="Spam", source="ha:spammer"))
+    state[key] = time.time()
+    # Also reset throttle state so this test is hermetic
+    notif_mod._COALESCE_LOG_STATE.clear()
+
+    import logging as _logging
+    # Capture both INFO and DEBUG so we can verify nothing is silently dropped
+    with caplog.at_level(_logging.INFO, logger="notifications"):
+        for i in range(12):
+            # Need a fresh enqueue each tick so peek returns a row
+            notif_q.enqueue(NotificationRequest(
+                message="Spam", source="ha:spammer", urgency="medium"))
+            drain_notifications_to_desires(
+                notif_queue=notif_q, desires_queue=desires_q,
+                coalesce_state=state,
+            )
+
+    info_coalesce_lines = [
+        r for r in caplog.records
+        if r.levelno == _logging.INFO and "coalescing duplicate" in r.message
+    ]
+    # First skip + every 10th → at most ~2 lines for 12 skips
+    assert len(info_coalesce_lines) < 12, (
+        f"expected throttled INFO log lines (<12); got {len(info_coalesce_lines)}"
+    )
+    assert len(info_coalesce_lines) >= 1, "the first skip must still log at INFO"
+
+
+def test_snooze_one_hides_from_peek_until_expiry(
+    notif_q, _snooze_file_isolation,
+):
+    """POST /notify/snooze/{id} equivalent — snoozed id disappears from
+    peek_due_for_announce; manual file edit to expire it brings it back."""
+    from reachy_subconscious_expression_app.notifications import (
+        clear_snooze, snooze_notification,
+    )
+    a = notif_q.enqueue(NotificationRequest(
+        message="critical alert", urgency="critical", source="ha:test"))
+    assert any(d.id == a.id for d in notif_q.peek_due_for_announce())
+
+    snooze_notification(a.id, seconds=3600)
+    assert not any(d.id == a.id for d in notif_q.peek_due_for_announce())
+
+    # Clear the snooze — it re-surfaces
+    cleared = clear_snooze(a.id)
+    assert cleared == 1
+    assert any(d.id == a.id for d in notif_q.peek_due_for_announce())
+
+
+def test_snooze_all_then_partial_expiry(
+    notif_q, _snooze_file_isolation,
+):
+    """POST /notify/snooze_all equivalent — every pending id is hidden;
+    individually clearing one brings it back, others stay hidden."""
+    from reachy_subconscious_expression_app.notifications import (
+        clear_snooze, snooze_all_pending,
+    )
+    ids = []
+    for i in range(5):
+        a = notif_q.enqueue(NotificationRequest(
+            message=f"msg{i}", urgency="high", source=f"ha:src{i}"))
+        ids.append(a.id)
+    assert len(notif_q.peek_due_for_announce()) == 5
+
+    count, until = snooze_all_pending(seconds=1800, notif_queue=notif_q)
+    assert count == 5
+    assert until > time.time()
+    assert notif_q.peek_due_for_announce() == []
+
+    # Expire one (by clearing) — it re-surfaces, the other 4 stay hidden
+    clear_snooze(ids[0])
+    due = notif_q.peek_due_for_announce()
+    assert len(due) == 1
+    assert due[0].id == ids[0]
+
+
+# ---- M21 fix — HTTP routes ----------------------------------------------
+
+
+def test_snooze_route_hides_id_from_pending(tmp_path, monkeypatch):
+    """End-to-end: POST /notify/snooze/{id} → id disappears from the
+    drainer's view. Body `{seconds: N}` overrides the default."""
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app import notifications as nm
+    from reachy_subconscious_expression_app.webui import server
+
+    snz = tmp_path / "snooze.json"
+    monkeypatch.setattr(nm, "NOTIFY_SNOOZE_FILE", snz)
+    fresh_queue = NotificationQueue(path=tmp_path / "notif.jsonl")
+    monkeypatch.setattr(nm, "_DEFAULT_QUEUE", fresh_queue)
+
+    client = TestClient(server.app)
+    posted = client.post("/notify", json={
+        "message": "critical alert", "urgency": "critical"}).json()
+    assert any(d.id == posted["id"] for d in fresh_queue.peek_due_for_announce())
+
+    r = client.post(f"/notify/snooze/{posted['id']}", json={"seconds": 60})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["id"] == posted["id"]
+    assert body["seconds"] == 60
+    assert body["snooze_until"] > time.time()
+
+    # Now invisible to the drainer
+    assert not any(d.id == posted["id"]
+                   for d in fresh_queue.peek_due_for_announce())
+
+
+def test_snooze_all_route_silences_all_pending(tmp_path, monkeypatch):
+    """End-to-end: POST /notify/snooze_all silences every pending id.
+    Returns `{snoozed: count, until: iso}`."""
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app import notifications as nm
+    from reachy_subconscious_expression_app.webui import server
+
+    snz = tmp_path / "snooze.json"
+    monkeypatch.setattr(nm, "NOTIFY_SNOOZE_FILE", snz)
+    fresh_queue = NotificationQueue(path=tmp_path / "notif.jsonl")
+    monkeypatch.setattr(nm, "_DEFAULT_QUEUE", fresh_queue)
+
+    client = TestClient(server.app)
+    for i in range(3):
+        client.post("/notify", json={
+            "message": f"msg{i}", "urgency": "high",
+            "source": f"ha:src{i}"})
+    assert len(fresh_queue.peek_due_for_announce()) == 3
+
+    r = client.post("/notify/snooze_all", json={"seconds": 600})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["snoozed"] == 3
+    assert body["seconds"] == 600
+    assert "until_iso" in body
+    # All hidden
+    assert fresh_queue.peek_due_for_announce() == []
+
