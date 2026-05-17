@@ -50,3 +50,16 @@ curl -fsSL "https://unpkg.com/urdf-loader@${urdf}/src/URDFClasses.js" -o urdf-lo
 ```
 
 No further processing required.
+
+## Related: 3D robot assets
+
+The URDF + 41 STL meshes loaded by `robot_3d.js` live in a sibling directory,
+`static/robot-3d/`, not here — they're Apache-2.0 assets vendored from the
+`reachy-mini-desktop-app` project rather than from a JS CDN. Attribution
+metadata for those files is colocated with them:
+
+- `../robot-3d/NOTICE`  — upstream source, URL, commit hash, copyright line
+- `../robot-3d/LICENSE` — verbatim Apache License 2.0 text
+
+If you refresh or replace those assets, update `NOTICE` accordingly.
+

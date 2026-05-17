@@ -1,0 +1,27 @@
+Reachy Mini 3D assets — third-party attribution
+================================================
+
+The contents of this directory (`static/robot-3d/`) — namely:
+
+  - `reachy-mini.urdf`               (URDF kinematic description)
+  - `meshes/*.stl`                   (41 STL meshes)
+
+are vendored verbatim from the upstream `reachy-mini-desktop-app` project,
+under that project's `src/assets/robot-3d/` directory tree.
+
+Upstream project : reachy-mini-desktop-app
+Upstream URL     : https://github.com/pollen-robotics/reachy-mini-desktop-app
+Upstream commit  : 7e4859165cb54a5b475bebe3dcfa9d069c729503  (tag: v0.9.30)
+Upstream license : Apache License, Version 2.0
+Copyright        : Copyright 2025 Pollen Robotics
+
+The full Apache-2.0 license text is included alongside this file as
+`LICENSE` (per Apache-2.0 Section 4(a)).
+
+Upstream did not ship a separate `NOTICE` file at the snapshot above; this
+NOTICE exists in the downstream project to satisfy Apache-2.0 Section 4(c)
+attribution requirements for redistributing the assets.
+
+The assets are unmodified.  They were imported in commit
+2506a0e001ba7f9d90dcba13f47f80f55b4e74db ("M41: live 3D Reachy Mini in the
+Signals tab") of `reachy-subconscious-expression-app`.
