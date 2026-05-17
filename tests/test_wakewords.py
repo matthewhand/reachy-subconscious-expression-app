@@ -192,8 +192,20 @@ def _run_loop_with_fake_audio(
     fake_pmf = types.ModuleType("pymicro_features")
     fake_pmf.MicroFrontend = _FakeFrontend  # type: ignore[attr-defined]
 
+    # The listener now uses pymicro_wakeword.MicroWakeWordFeatures (a
+    # generator that wraps the frontend + handles 10ms buffering + the
+    # (1, 1, N) reshape). Stub it to yield ONE feature per call so tests
+    # produce predictable detector-call counts.
+    class _FakeFeaturesGen:
+        def process_streaming(self, pcm):
+            yield np.zeros((1, 1, 40), dtype=np.float32)
+
+    fake_pmw = types.ModuleType("pymicro_wakeword")
+    fake_pmw.MicroWakeWordFeatures = _FakeFeaturesGen  # type: ignore[attr-defined]
+
     monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
     monkeypatch.setitem(sys.modules, "pymicro_features", fake_pmf)
+    monkeypatch.setitem(sys.modules, "pymicro_wakeword", fake_pmw)
 
     # Stub the registry loader so each named model resolves to its fake.
     def _fake_load(name, models_dir=None):

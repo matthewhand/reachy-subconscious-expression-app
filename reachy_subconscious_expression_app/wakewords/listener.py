@@ -30,6 +30,7 @@ the stop hook is wired in M8.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -115,11 +116,59 @@ class WakeWordListener:
         except Exception:
             log.exception("listener thread crashed")
 
+    @staticmethod
+    def _pick_audio_device(sd_module) -> int | str | None:
+        """Resolve which input device sounddevice should open.
+
+        Precedence:
+          1. Env ``REACHY_WAKE_AUDIO_DEVICE``: an integer index OR a substring
+             matched (case-insensitive) against device names. Set explicitly =
+             win the lottery.
+          2. Auto-detect: the first device with ``max_input_channels > 0``
+             whose name contains "reachymini" (the on-board Reachy Mini mic).
+             Prevents the default-pipewire-with-44.1kHz-resample trap that
+             yields features the wake-word detector can't classify.
+          3. Fall back to ``None`` (sounddevice's default device).
+        """
+        override = os.environ.get("REACHY_WAKE_AUDIO_DEVICE")
+        if override:
+            try:
+                return int(override)
+            except ValueError:
+                # treat as substring; matched in the scan below
+                pass
+        try:
+            devices = sd_module.query_devices()
+        except Exception:
+            log.exception("could not query audio devices; using sounddevice default")
+            return None
+        for idx, info in enumerate(devices):
+            name = (info.get("name") or "").lower()
+            inputs = info.get("max_input_channels", 0)
+            if inputs <= 0:
+                continue
+            if override and override.lower() in name:
+                log.info("REACHY_WAKE_AUDIO_DEVICE matched: device=%d (%s)",
+                         idx, info.get("name"))
+                return idx
+            if not override and "reachymini" in name:
+                log.info(
+                    "auto-detected reachy-mini hardware mic: device=%d (%s)",
+                    idx, info.get("name"),
+                )
+                return idx
+        return None
+
     def _loop(self) -> None:
         try:
             import numpy as np
             import sounddevice as sd
-            from pymicro_features import MicroFrontend
+            # Use the library's own helper instead of MicroFrontend directly —
+            # it handles 10ms-chunk buffering, samples_read accounting, AND the
+            # (1, 1, N) reshape that the detector expects. We were doing this
+            # by hand and getting subtle stream-alignment bugs that prevented
+            # any wake detection from firing (user-reported 2026-05-17).
+            from pymicro_wakeword import MicroWakeWordFeatures
         except ImportError as e:
             log.error("required lib missing: %s — listener cannot run", e)
             return
@@ -146,8 +195,22 @@ class WakeWordListener:
             "wake detectors active: %s", [name for name, _ in detectors],
         )
 
-        frontend = MicroFrontend()
-        log.info("listening on default input @ %d Hz, blocksize=%d",
+        # MicroWakeWordFeatures internally owns the 10ms-chunk buffer + the
+        # MicroFrontend. process_streaming(audio_bytes) is a generator that
+        # yields properly-shaped (1, 1, N) numpy frames whenever enough audio
+        # has accumulated. Zero or more per audio block; we pass each to every
+        # loaded detector.
+        features_gen = MicroWakeWordFeatures()
+
+        # Pick the audio input device. Default to sounddevice's default (None)
+        # but PREFER an explicit reachy-mini hardware mic if one is present —
+        # the default is often pipewire @ 44.1 kHz which then resamples our
+        # 16 kHz request, producing numerically-degenerate features that the
+        # wake-word detector silently can't classify. Explicit env override:
+        # REACHY_WAKE_AUDIO_DEVICE (int index or device-name substring).
+        audio_device = self._pick_audio_device(sd)
+        log.info("listening on device=%s @ %d Hz, blocksize=%d",
+                 audio_device if audio_device is not None else "(sd default)",
                  self.sample_rate, self.block_size)
 
         # M50.1 — start the ambient-noise rolling-RMS publisher alongside
@@ -168,6 +231,7 @@ class WakeWordListener:
                 blocksize=self.block_size,
                 dtype=DTYPE,
                 channels=1,
+                device=audio_device,
             ) as stream:
                 while not self._stop.is_set():
                     audio, _ = stream.read(self.block_size)
@@ -182,53 +246,42 @@ class WakeWordListener:
                                 "ambient-noise RMS update failed; continuing",
                                 exc_info=True,
                             )
-                    # audio is (block_size, 1) int16; flatten to bytes for the frontend
+                    # audio is (block_size, 1) int16; flatten to bytes for the
+                    # feature generator. MicroWakeWordFeatures yields 0..N
+                    # properly-shaped (1, 1, N) frames per audio block; fan
+                    # each frame out to every loaded detector. The library
+                    # handles 10ms-chunk buffering + samples_read accounting,
+                    # which is what we were doing wrong by hand before.
                     pcm = audio.flatten().tobytes()
-                    features = frontend.process_samples(pcm)
-                    # pymicro_features 2.x returns a `MicroFrontendOutput`
-                    # wrapper with `.features` (a sequence of spectral values)
-                    # + `.samples_read`. pymicro_wakeword's process_streaming()
-                    # wants a numpy array reshaped to (1, 1, N) — see the
-                    # library's own helper at MicroWakeWordFeatures.process_streaming.
-                    # 1.x backward-compat: if `features` is already array-like,
-                    # use it directly + reshape.
-                    if features is None:
-                        continue
-                    feat_arr = getattr(features, "features", features)
-                    if not feat_arr:
-                        # 2.x: empty MicroFrontendOutput.features means "not
-                        # enough audio yet"; skip until we have a full window.
-                        continue
-                    detector_input = np.array(feat_arr).reshape(
-                        (1, 1, len(feat_arr))
-                    )
-                    # Fan the SAME features out to every loaded detector. First
-                    # one that fires wins; the global cooldown blocks sibling
-                    # hits on the same utterance.
-                    for name, detector in detectors:
-                        try:
-                            detected = detector.process_streaming(detector_input)
-                        except Exception:
-                            log.exception(
-                                "detector %r raised on chunk; continuing", name,
-                            )
-                            continue
-                        if not detected:
-                            continue
-                        now = time.monotonic()
-                        if now - self._last_detection_ts < COOLDOWN_S:
-                            # Another detector (or this one) just fired; suppress.
+                    for detector_input in features_gen.process_streaming(pcm):
+                        # Fan the SAME features out to every loaded detector.
+                        # First one that fires wins; the global cooldown blocks
+                        # sibling hits on the same utterance.
+                        for name, detector in detectors:
+                            try:
+                                detected = detector.process_streaming(detector_input)
+                            except Exception:
+                                log.exception(
+                                    "detector %r raised on chunk; continuing", name,
+                                )
+                                continue
+                            if not detected:
+                                continue
+                            now = time.monotonic()
+                            if now - self._last_detection_ts < COOLDOWN_S:
+                                # Another detector (or this one) just fired
+                                # within the cooldown — suppress sibling hits
+                                # on the same utterance.
+                                break
+                            self._last_detection_ts = now
+                            log.info("WAKE: %s", name)
+                            try:
+                                self.on_detected(name, 1.0)
+                            except Exception:
+                                log.exception("on_detected callback raised")
+                            # Stop scanning further detectors for this frame —
+                            # we've already fired.
                             break
-                        self._last_detection_ts = now
-                        log.info("WAKE: %s", name)
-                        try:
-                            self.on_detected(name, 1.0)
-                        except Exception:
-                            log.exception("on_detected callback raised")
-                        # Stop scanning further detectors for this frame —
-                        # we've already fired and the global cooldown will
-                        # gate the next utterance anyway.
-                        break
         except Exception:
             log.exception("audio stream error")
         finally:
