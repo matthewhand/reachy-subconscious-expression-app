@@ -310,6 +310,42 @@ async def personas(request: Request) -> HTMLResponse:
     )
 
 
+@app.get("/personas/current")
+async def personas_current() -> JSONResponse:
+    """Read the currently-selected persona (file-backed, persists across restarts).
+
+    Returns the full persona record so callers don't need a second lookup."""
+    from reachy_subconscious_expression_app.personas import current_persona, CURRENT_PERSONA_FILE
+    p = current_persona()
+    return JSONResponse({
+        "id": p.id, "name": p.name, "voice": p.voice,
+        "attitude": p.attitude, "wake_emotion": p.wake_emotion,
+        "description": p.description,
+        "source_file": str(CURRENT_PERSONA_FILE),
+        "is_default": not CURRENT_PERSONA_FILE.exists(),
+    })
+
+
+@app.post("/personas/select")
+async def personas_select(name: str = Form(...)) -> JSONResponse:
+    """Set the live persona by display name or wake-id. Persists to disk so
+    the next conv session + the subconscious thread pick it up on restart.
+    Returns 400 on unknown name."""
+    from reachy_subconscious_expression_app.personas import set_current_persona
+    try:
+        p = set_current_persona(name)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    return JSONResponse({"ok": True, "id": p.id, "name": p.name})
+
+
+@app.delete("/personas/current")
+async def personas_clear() -> JSONResponse:
+    """Forget the persisted pick. Next /personas/current returns the default."""
+    from reachy_subconscious_expression_app.personas import clear_current_persona
+    return JSONResponse({"ok": True, "cleared": clear_current_persona()})
+
+
 @app.get("/mcp_bridges", response_class=HTMLResponse)
 async def mcp_bridges(request: Request) -> HTMLResponse:
     import json as _json
@@ -587,6 +623,47 @@ async def notify_vocabulary() -> JSONResponse:
     if hasattr(_n, "MoodCategory"):
         out["mood_category"] = list(get_args(_n.MoodCategory))
     return JSONResponse(out)
+
+
+@app.get("/notify/queue_backend")
+async def notify_queue_backend() -> JSONResponse:
+    """Introspection — which queue implementation is live (JSONL or MQTT)?
+
+    Closes an M20.5 observability gap: env-based picker selects MQTT when
+    MQTT_HOST is set + connects successfully, else falls back to JSONL.
+    Callers should be able to verify which path is live without reading
+    server logs."""
+    import os
+    from reachy_subconscious_expression_app.notifications import default_queue
+    q = default_queue()
+    backend = type(q).__name__
+    return JSONResponse({
+        "backend": backend,
+        "kind": "mqtt" if "MQTT" in backend else "jsonl",
+        "mqtt_host_env_set": bool(os.environ.get("MQTT_HOST")),
+        "jsonl_path": str(getattr(q, "path", "")),
+    })
+
+
+@app.post("/pre_prompts/consume")
+async def pre_prompts_consume() -> JSONResponse:
+    """Conv-app side of the M21.5 silent-signal pattern: read + clear any
+    pending pre-prompt entries (silent low/medium notifications that should
+    surface as context in the next conversation rather than as TTS).
+
+    DESTRUCTIVE: returns the entries AND removes them from the file in one
+    call, so the conv app can poll on session start without double-consuming.
+    Returns `{count, entries, prompt_block}` — prompt_block is a formatted
+    string ready to splice into a system prompt."""
+    from reachy_subconscious_expression_app.notifications import (
+        consume_pre_prompt, format_pre_prompt_block,
+    )
+    entries = consume_pre_prompt()
+    return JSONResponse({
+        "count": len(entries),
+        "entries": entries,
+        "prompt_block": format_pre_prompt_block(entries) if entries else "",
+    })
 
 
 @app.post("/notify/mark_delivered")

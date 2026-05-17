@@ -113,3 +113,48 @@ def default_persona() -> Persona:
 
 def list_personas() -> list[Persona]:
     return list(PERSONAS)
+
+
+# ---------- live persona selection ----------------------------------------
+# File-backed singleton so the WebUI process and the subconscious / conv
+# threads share the user's current pick across restarts.
+
+import os
+from pathlib import Path
+
+CURRENT_PERSONA_FILE = Path(
+    os.environ.get("REACHY_CURRENT_PERSONA_FILE")
+    or (Path.home() / ".config" / "reachy" / "current_persona.txt")
+)
+
+
+def current_persona() -> Persona:
+    """Read the currently-selected persona from disk; default if missing/bad."""
+    try:
+        name = CURRENT_PERSONA_FILE.read_text().strip()
+    except (FileNotFoundError, OSError):
+        return default_persona()
+    p = persona_by_name(name) or WAKE_TO_PERSONA.get(name)
+    return p or default_persona()
+
+
+def set_current_persona(name_or_id: str) -> Persona:
+    """Write the selected persona to disk. Raises ValueError on unknown name."""
+    p = persona_by_name(name_or_id) or WAKE_TO_PERSONA.get(name_or_id.strip())
+    if p is None:
+        raise ValueError(
+            f"unknown persona '{name_or_id}'; "
+            f"valid names: {[x.name for x in PERSONAS]}"
+        )
+    CURRENT_PERSONA_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CURRENT_PERSONA_FILE.write_text(p.name + "\n")
+    return p
+
+
+def clear_current_persona() -> bool:
+    """Forget the persisted pick (next `current_persona()` returns default)."""
+    try:
+        CURRENT_PERSONA_FILE.unlink()
+        return True
+    except FileNotFoundError:
+        return False
