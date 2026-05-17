@@ -1,57 +1,117 @@
 {
   "version": 1,
   "servers": {
+    "home_assistant": {
+      "enabled": false,
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
+    },
     "apis.guru": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "asana": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "box": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "elevenlabs": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "flyio": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "getzep": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "glama": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "netbox": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "notion": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "render": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "slack": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "virustotal": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     },
     "wolframalpha": {
       "enabled": false,
-      "prompt_fragment": ""
+      "prompt_fragment": "",
+      "tool_filter": {
+        "mode": "none",
+        "tools": []
+      }
     }
   },
   "custom": []
