@@ -82,7 +82,7 @@ PERSONAS: list[Persona] = [
         description="Hype, casual, energetic.",
     ),
     Persona(
-        id="hey__monster",
+        id="hey_monster",
         name="Boris",
         voice="en_US-lessac-medium",
         attitude="You are Boris — theatrical monster, growly and silly. Lean into the camp. Mid-sentence dramatic pauses are encouraged.",

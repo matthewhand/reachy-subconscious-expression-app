@@ -93,9 +93,33 @@ class CredentialStatus:
     preview: str   # safe display: "(unset)" / "(set, 32 chars)" / unredacted if non-sensitive
 
 
+def _unescape_double_quoted(s: str) -> str:
+    """Reverse of the write-side escaping for double-quoted values.
+
+    write_env_file escapes ``\\`` → ``\\\\`` and ``"`` → ``\\"``. Walk the
+    string left-to-right so we never double-unescape (e.g. ``\\\\"`` is a
+    literal backslash followed by a closing quote, NOT an escaped quote).
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and i + 1 < len(s) and s[i + 1] in ("\\", '"'):
+            out.append(s[i + 1])
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def read_env_file(path: Path | None = None) -> dict[str, str]:
     """Read a .env file (KEY=value lines) into a dict. Returns empty if absent.
-    Strips matching outer quotes. Tolerates comments + blank lines."""
+    Strips matching outer quotes. Tolerates comments + blank lines.
+
+    Double-quoted values are also un-escaped (``\\\\`` → ``\\``, ``\\"`` → ``"``)
+    so that round-tripping through write_env_file is lossless.
+    Single-quoted values are taken verbatim (POSIX-style, no escapes)."""
     p = path or DEFAULT_ENV_FILE
     if not p.exists():
         return {}
@@ -109,7 +133,9 @@ def read_env_file(path: Path | None = None) -> dict[str, str]:
         k, _, v = line.partition("=")
         k = k.strip()
         v = v.strip()
-        if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+        if v.startswith('"') and v.endswith('"') and len(v) >= 2:
+            v = _unescape_double_quoted(v[1:-1])
+        elif v.startswith("'") and v.endswith("'") and len(v) >= 2:
             v = v[1:-1]
         if k:
             out[k] = v
@@ -158,7 +184,7 @@ def write_env_file(updates: dict[str, str], path: Path | None = None) -> int:
                 changed += 1
                 seen.add(k)
                 continue
-            quoted = '"' + new_val.replace('"', '\\"') + '"' if new_val else ""
+            quoted = '"' + new_val.replace("\\", "\\\\").replace('"', '\\"') + '"' if new_val else ""
             out.append(f'{k}={quoted}')
             changed += 1
             seen.add(k)
@@ -169,7 +195,7 @@ def write_env_file(updates: dict[str, str], path: Path | None = None) -> int:
     for k, v in updates.items():
         if k in seen or v is None:
             continue
-        quoted = '"' + v.replace('"', '\\"') + '"' if v else ""
+        quoted = '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"' if v else ""
         out.append(f'{k}={quoted}')
         changed += 1
 

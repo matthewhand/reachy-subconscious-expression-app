@@ -209,7 +209,6 @@ def tools_by_thread() -> dict[str, list[Tool]]:
                  "Bundled wake-words discoverable for runtime selection."),
             Tool("camera", "camera() -> image", "☁️",
                  "Frame sent to backend for vision."),
-            Tool("set_volume", "set_volume(level: 0..100)", "🤖", ""),
             Tool("set_head_tracking", "set_head_tracking(enabled: bool)", "🤖",
                  "Toggle the head-track loop (M18)."),
             Tool("sleep", "sleep(reason: str)", "🤖",

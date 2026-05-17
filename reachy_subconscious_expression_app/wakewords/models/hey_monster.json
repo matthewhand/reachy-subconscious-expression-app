@@ -2,7 +2,7 @@
   "type": "micro",
   "wake_word": "hey monster",
   "author": "Axel",
-  "model": "hey__monster.tflite",
+  "model": "hey_monster.tflite",
   "version": 1,
   "micro": {
     "probability_cutoff": 0.97,

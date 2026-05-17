@@ -102,6 +102,24 @@ def test_write_escapes_quotes_in_value(tmp_path):
     assert "\\\"" in text  # escaped quote
 
 
+@pytest.mark.parametrize("value", [
+    r"plain",
+    r"with a \ backslash",
+    r"two \\ backslashes",
+    r'with a " quote',
+    r'mixed \" escape sequence',
+    r'trailing backslash\\',
+    r'\both " kinds \\ together "',
+])
+def test_round_trip_preserves_backslashes_and_quotes(tmp_path, value):
+    """Wave 5 fix: write_env_file + read_env_file must be a lossless pair
+    for values containing backslashes, quotes, and combinations thereof."""
+    p = tmp_path / ".env"
+    creds.write_env_file({"K": value}, path=p)
+    out = creds.read_env_file(p)
+    assert out["K"] == value, f"round-trip corrupted value: wrote {value!r}, read {out['K']!r}"
+
+
 def test_write_sets_file_mode_0600(tmp_path):
     p = tmp_path / ".env"
     creds.write_env_file({"FOO": "bar"}, path=p)

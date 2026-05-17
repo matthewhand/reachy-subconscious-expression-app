@@ -54,7 +54,7 @@ def test_persona_for_unknown_wake_returns_none():
 def test_persona_by_name_is_case_insensitive():
     assert persona_by_name("Nabu").id == "okay_nabu"
     assert persona_by_name("nabu").id == "okay_nabu"
-    assert persona_by_name("BORIS").id == "hey__monster"
+    assert persona_by_name("BORIS").id == "hey_monster"
 
 
 def test_persona_by_name_unknown_returns_none():

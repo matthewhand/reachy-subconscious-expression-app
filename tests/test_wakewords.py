@@ -23,7 +23,7 @@ def test_list_models_returns_all_bundled():
     # We bundled 9 models (8 wake + 1 stop) from the HA app refs.
     expected = {"okay_nabu", "alexa", "hey_luna", "hey_mycroft",
                 "okay_computer", "hey_home_assistant",
-                "choo_choo_homie", "hey__monster", "stop"}
+                "choo_choo_homie", "hey_monster", "stop"}
     assert expected.issubset(set(models)), \
         f"missing wake models: {expected - set(models)}"
 
