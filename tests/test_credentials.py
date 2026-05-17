@@ -174,14 +174,6 @@ def client():
     return TestClient(server.app)
 
 
-@pytest.fixture
-def localhost_client():
-    """TestClient whose ASGI scope reports client=('127.0.0.1', N) so the
-    reveal route's loopback-check passes. Default TestClient uses the
-    synthetic host 'testclient' which is treated as LAN."""
-    from fastapi.testclient import TestClient
-    from reachy_subconscious_expression_app.webui import server
-    return TestClient(server.app, client=("127.0.0.1", 50000))
 
 
 def test_credentials_tab_renders(client):
@@ -334,54 +326,9 @@ def test_list_custom_credentials_skips_unsafe_keys(monkeypatch, tmp_path):
     assert "MY_FINE_VAR" in keys
 
 
-def test_get_env_value_reads_from_file(monkeypatch, tmp_path):
-    p = tmp_path / ".env"
-    p.write_text('PLEX_TOKEN="secret-value-123"\n')
-    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
-    # Clear from process env so we hit the file path
-    monkeypatch.delenv("PLEX_TOKEN", raising=False)
-    assert creds.get_env_value("PLEX_TOKEN") == "secret-value-123"
-
-
-def test_get_env_value_returns_none_when_unset(monkeypatch, tmp_path):
-    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", tmp_path / ".env")
-    monkeypatch.delenv("NEVER_SET_KEY", raising=False)
-    assert creds.get_env_value("NEVER_SET_KEY") is None
-
-
-# ---- M16.1 reveal route: loopback-only ---------------------------------
-
-
-def test_reveal_route_allows_localhost(localhost_client, monkeypatch, tmp_path):
-    """Happy path: request from 127.0.0.1 + key is set → returns the value."""
-    p = tmp_path / ".env"
-    p.write_text('PLEX_TOKEN="plex-secret"\n')
-    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
-    monkeypatch.delenv("PLEX_TOKEN", raising=False)
-    r = localhost_client.get("/credentials/reveal?key=PLEX_TOKEN")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["ok"] is True
-    assert body["value"] == "plex-secret"
-
-
-def test_reveal_route_404_when_unset(localhost_client, monkeypatch, tmp_path):
-    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", tmp_path / ".env")
-    monkeypatch.delenv("NOTHING_HERE", raising=False)
-    r = localhost_client.get("/credentials/reveal?key=NOTHING_HERE")
-    assert r.status_code == 404
-    assert "unset" in r.json()["error"]
-
-
-def test_reveal_route_400_on_unsafe_key(localhost_client):
-    r = localhost_client.get("/credentials/reveal?key=PATH")
-    assert r.status_code == 400
-    assert "unsafe credential key" in r.json()["error"]
-
-
-def test_reveal_route_403_when_not_loopback(client):
-    """Default TestClient appears as host='testclient' — NOT loopback. Even
-    with a valid key + admin auth, the reveal route must refuse with 403."""
-    r = client.get("/credentials/reveal?key=PLEX_TOKEN")
-    assert r.status_code == 403, r.text
-    assert "loopback-only" in r.json()["error"]
+def test_no_reveal_endpoint(client):
+    """The Credentials surface is strictly write-only by policy. There is
+    no /credentials/reveal route — verifying a key requires overwriting it,
+    or going back to the original source."""
+    r = client.get("/credentials/reveal?key=HF_TOKEN")
+    assert r.status_code == 404, "reveal endpoint must not exist"

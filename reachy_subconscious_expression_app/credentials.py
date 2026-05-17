@@ -17,10 +17,12 @@ Security stance:
   - .env is gitignored
   - file mode 0600 enforced on write
   - GET endpoints redact values to a "set / not set" badge + length hint
-  - Reveal of the actual value is gated to loopback-only requests
-    (see the WebUI's ``/credentials/reveal`` route), so a LAN attacker
-    or shoulder-surfer at the operator's browser can't pull secrets
-    even with admin-tier auth.
+  - **Strictly write-only**: the server NEVER returns stored values to
+    the browser. To verify a value the operator must overwrite it (the
+    write path confirms with a length-changed response); to recover an
+    old value go back to the original source. No reveal endpoint exists
+    by design — the verification utility is not worth the LAN-visibility
+    risk, even with localhost-gating.
   - :data:`BLOCKED_KEYS` blocks process-execution hijack vectors
     (PATH, LD_PRELOAD, etc.) from being written via this surface.
 
@@ -343,13 +345,3 @@ def list_custom_credentials(env_file: Path | None = None) -> list[CredentialStat
     return rows
 
 
-def get_env_value(key: str, env_file: Path | None = None) -> str | None:
-    """Return the raw value for ``key`` from .env or current process env.
-
-    Caller is responsible for confirming the request is loopback-only
-    BEFORE invoking this — there is no auth gate here, this is just the
-    lookup. Returns ``None`` if the key is unset.
-    """
-    file_env = read_env_file(env_file)
-    val = os.environ.get(key) or file_env.get(key)
-    return val if val else None
