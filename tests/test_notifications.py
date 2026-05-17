@@ -470,3 +470,130 @@ def test_format_pre_prompt_caps_at_10_entries():
     # Only last 10 should be present
     assert "msg19" in out
     assert "msg9" not in out
+
+
+# ---- M20.5 — env-aware default_queue() picker ----------------------------
+#
+# Three cases per spec: unset → JSONL; set + connect success → MQTT; set +
+# connect failure → JSONL fallback with a WARN log. Each test resets the
+# singleton before AND after so it can't leak into siblings.
+
+
+@pytest.fixture
+def reset_default_queue():
+    """Force `default_queue()` to re-pick on next call, both before and
+    after the test runs. Prevents singleton bleed between tests."""
+    from reachy_subconscious_expression_app.notifications import (
+        _reset_default_queue_for_testing,
+    )
+    _reset_default_queue_for_testing()
+    yield
+    _reset_default_queue_for_testing()
+
+
+def test_default_queue_uses_jsonl_when_mqtt_host_unset(
+    monkeypatch, reset_default_queue
+):
+    """The legacy default — no MQTT_HOST — must return a JSONL queue.
+    Locks in the no-regression contract for the 105 existing tests."""
+    from reachy_subconscious_expression_app.notifications import (
+        NotificationQueue,
+        default_queue,
+    )
+
+    monkeypatch.delenv("MQTT_HOST", raising=False)
+    q = default_queue()
+    assert isinstance(q, NotificationQueue)
+    # And the singleton is sticky — second call returns the same instance.
+    assert default_queue() is q
+
+
+def test_default_queue_picks_mqtt_when_host_set_and_connect_succeeds(
+    monkeypatch, reset_default_queue
+):
+    """MQTT_HOST set + connect() returns True → MQTT queue is selected
+    and cached as the singleton."""
+    from reachy_subconscious_expression_app import notifications_mqtt
+    from reachy_subconscious_expression_app.notifications import default_queue
+
+    monkeypatch.setenv("MQTT_HOST", "test-broker.local")
+
+    # Patch connect() to a no-op success — avoids any real network.
+    monkeypatch.setattr(
+        notifications_mqtt.MQTTNotificationQueue, "connect",
+        lambda self, timeout_s=5.0: True,
+    )
+    # And stub the paho Client so __init__ doesn't try to import/run paho
+    # for real — keeps the test hermetic on machines without paho-mqtt.
+    class _StubClient:
+        def __init__(self, client_id=None):
+            self.on_connect = self.on_message = self.on_disconnect = None
+        def username_pw_set(self, *a, **kw): pass
+        def connect(self, *a, **kw): pass
+        def disconnect(self): pass
+        def loop_start(self): pass
+        def loop_stop(self): pass
+        def publish(self, *a, **kw): pass
+        def subscribe(self, *a, **kw): pass
+
+    # Swap mqtt.Client in the imported paho module so the queue's
+    # `self._client_factory or mqtt.Client` resolves to our stub.
+    import paho.mqtt.client as paho_client_mod
+    monkeypatch.setattr(paho_client_mod, "Client", _StubClient)
+
+    q = default_queue()
+    assert isinstance(q, notifications_mqtt.MQTTNotificationQueue)
+    # Singleton sticky
+    assert default_queue() is q
+
+
+def test_default_queue_falls_back_to_jsonl_when_mqtt_connect_fails(
+    monkeypatch, reset_default_queue, caplog
+):
+    """MQTT_HOST set + connect() returns False → JSONL fallback + WARN log.
+    This is the resilience contract: a dead broker must NOT brick the
+    robot."""
+    import logging as _logging
+    from reachy_subconscious_expression_app import notifications_mqtt
+    from reachy_subconscious_expression_app.notifications import (
+        NotificationQueue,
+        default_queue,
+    )
+
+    monkeypatch.setenv("MQTT_HOST", "unreachable.invalid")
+
+    # connect() returns False (the spec'd "soft failure" signal).
+    monkeypatch.setattr(
+        notifications_mqtt.MQTTNotificationQueue, "connect",
+        lambda self, timeout_s=5.0: False,
+    )
+    # Stub paho.Client so __init__ doesn't fail on missing paho-mqtt or try
+    # to network. Same shape as the success-case stub.
+    class _StubClient:
+        def __init__(self, client_id=None):
+            self.on_connect = self.on_message = self.on_disconnect = None
+        def username_pw_set(self, *a, **kw): pass
+        def connect(self, *a, **kw): pass
+        def disconnect(self): pass
+        def loop_start(self): pass
+        def loop_stop(self): pass
+        def publish(self, *a, **kw): pass
+        def subscribe(self, *a, **kw): pass
+
+    import paho.mqtt.client as paho_client_mod
+    monkeypatch.setattr(paho_client_mod, "Client", _StubClient)
+
+    with caplog.at_level(_logging.WARNING, logger="notifications"):
+        q = default_queue()
+
+    assert isinstance(q, NotificationQueue)
+    assert not isinstance(q, notifications_mqtt.MQTTNotificationQueue)
+    # WARN must mention the fallback so on-call operators can spot it.
+    fallback_warns = [
+        r for r in caplog.records
+        if r.levelno == _logging.WARNING and "falling back to JSONL" in r.message
+    ]
+    assert fallback_warns, (
+        f"expected a fallback WARN log; got: "
+        f"{[(r.levelname, r.message) for r in caplog.records]}"
+    )

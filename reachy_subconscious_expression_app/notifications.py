@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -64,13 +65,51 @@ class NotificationRequest(BaseModel):
     intro_text: str | None = None
 
 
+# M20.11 — the 12 mood categories `pool_for_mood` knows about (mirrors
+# `primitive_tags.Category`). Kept in sync with the M4 sweep finding.
+MoodCategory = Literal[
+    "calm", "curious", "joy", "excited", "playful", "proud",
+    "love", "sad", "angry", "fearful", "bored", "shy",
+]
+
+
+# M20.11.1 — default intent → mood-category mapping used by the classifier
+# and by the rule-based fallback when the LLM doesn't fill `mood_category`
+# in. Keep the keys in sync with `NotifyIntent`.
+INTENT_TO_MOOD: dict[str, MoodCategory] = {
+    "alert":     "fearful",
+    "inform":    "curious",
+    "celebrate": "joy",
+    "reminder":  "curious",
+    "question":  "curious",
+    "status":    "calm",
+}
+
+
+def _mood_for_intent(intent: str) -> MoodCategory:
+    """Default mood category for a `NotifyIntent`. Falls back to 'curious'
+    for any value not in the explicit mapping (forward-compatible with new
+    intents added to NotifyIntent)."""
+    return INTENT_TO_MOOD.get(intent, "curious")
+
+
 class NotificationClassification(BaseModel):
-    """Schema the expression LLM (or a hand override) fills in."""
+    """Schema the expression LLM (or a hand override) fills in.
+
+    M20.11 — gained `mood_category`, a `pool_for_mood`-compatible label that
+    the drainer uses to pick the **content** desire's primitive. When the
+    LLM doesn't supply it (older callers, hand-built classifications), the
+    drainer derives a default via `_mood_for_intent(intent)`.
+    """
     model_config = ConfigDict(extra="forbid")
     urgency: Urgency
     intent: NotifyIntent
     spoken_announcement: str = Field(min_length=1, max_length=240)
     prosody: Prosody = "calm"
+    # M20.11 — optional. Drainer derives a sensible default from `intent`
+    # when not supplied so old callers (and the rule-based fallback) keep
+    # working without code change.
+    mood_category: MoodCategory | None = None
 
 
 @dataclass
@@ -257,15 +296,67 @@ class NotificationQueue:
         return {"total": total, "pending": pending, "delivered": delivered}
 
 
-# Singleton for the running app
-_DEFAULT_QUEUE: NotificationQueue | None = None
+# Singleton for the running app. Typed loosely (object) because the env-aware
+# picker below may return an MQTTNotificationQueue (a structural-parity class
+# living in `notifications_mqtt`) — we don't want a hard import here and a
+# straight `NotificationQueue | None` annotation would lie to type-checkers.
+_DEFAULT_QUEUE: "NotificationQueue | None" = None
 
 
-def default_queue() -> NotificationQueue:
+def default_queue() -> "NotificationQueue":
+    """Return the process-wide notification queue (singleton).
+
+    M20.5 — env-aware picker:
+      * `MQTT_HOST` UNSET (the default) → JSONL queue, exactly as before.
+        No new imports, no behavior change for the 105 existing tests.
+      * `MQTT_HOST` SET → attempt to construct + connect an
+        `MQTTNotificationQueue`. On success it becomes the singleton.
+        On any failure (paho missing, connect timeout, broker refusal),
+        log a WARN and fall back to JSONL so the robot keeps working.
+
+    The selection happens ONCE at first call. If MQTT was picked at
+    startup and the broker later dies, paho's `loop_start` will keep
+    auto-reconnecting under us — we do NOT swap queues mid-process.
+    Tests that need to re-pick (e.g. they set `MQTT_HOST` mid-run) must
+    call `_reset_default_queue_for_testing()`.
+    """
     global _DEFAULT_QUEUE
-    if _DEFAULT_QUEUE is None:
-        _DEFAULT_QUEUE = NotificationQueue()
+    if _DEFAULT_QUEUE is not None:
+        return _DEFAULT_QUEUE
+
+    if os.environ.get("MQTT_HOST"):
+        try:
+            # Local import: keeps the JSONL-only happy path free of any
+            # paho dependency at module import time.
+            from .notifications_mqtt import MQTTNotificationQueue
+            mq = MQTTNotificationQueue(connect=False)
+            if mq.connect():
+                log.info("default_queue: using MQTT (host=%s)",
+                         os.environ.get("MQTT_HOST"))
+                _DEFAULT_QUEUE = mq
+                return _DEFAULT_QUEUE
+            log.warning(
+                "default_queue: MQTT_HOST=%s set but connect() returned False; "
+                "falling back to JSONL queue",
+                os.environ.get("MQTT_HOST"),
+            )
+        except Exception as e:
+            log.warning(
+                "default_queue: MQTT_HOST=%s set but MQTT setup raised %s; "
+                "falling back to JSONL queue",
+                os.environ.get("MQTT_HOST"), e,
+            )
+
+    _DEFAULT_QUEUE = NotificationQueue()
     return _DEFAULT_QUEUE
+
+
+def _reset_default_queue_for_testing() -> None:
+    """Clear the cached singleton so the next `default_queue()` re-picks
+    based on the current environment. Test-only helper — production code
+    has no reason to call this."""
+    global _DEFAULT_QUEUE
+    _DEFAULT_QUEUE = None
 
 
 # ---- LLM classifier ------------------------------------------------------
@@ -302,7 +393,7 @@ def classify_notification(req: NotificationRequest, *,
     try:
         base = OpenAI(api_key=token, base_url=hf_router_base_url(), timeout=20.0)
         client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
-        return client.chat.completions.create(
+        result = client.chat.completions.create(
             model=chosen_model,
             response_model=NotificationClassification,
             messages=[
@@ -310,11 +401,21 @@ def classify_notification(req: NotificationRequest, *,
                  "content":
                     "Classify household notifications for a Reachy Mini robot.\n"
                     "spoken_announcement: what the robot says aloud — be brief, "
-                    "natural, in second person. Max 80 chars when possible."},
+                    "natural, in second person. Max 80 chars when possible.\n"
+                    "mood_category (M20.11): the body-language category the "
+                    "robot should express WHILE speaking. Pick ONE of: "
+                    "calm, curious, joy, excited, playful, proud, love, sad, "
+                    "angry, fearful, bored, shy. Examples — fire/leak → fearful; "
+                    "dishwasher finished → joy; doorbell → curious; idle status "
+                    "→ calm; ack/confirmation → calm."},
                 {"role": "user", "content": user_msg},
             ],
             max_retries=2,
         )
+        # M20.11 — backfill `mood_category` if the model omitted it.
+        if result.mood_category is None:
+            result.mood_category = _mood_for_intent(result.intent)
+        return result
     except Exception as e:
         log.warning("notification classify failed: %s", e)
         return None
@@ -433,16 +534,22 @@ def format_pre_prompt_block(entries: list[dict]) -> str:
 
 
 def fallback_classification(req: NotificationRequest) -> NotificationClassification:
-    """When the LLM is unavailable, build a sensible default."""
+    """When the LLM is unavailable, build a sensible default.
+
+    M20.11 — also fills `mood_category` from `_mood_for_intent(intent)` so
+    the drainer can still pick a content-typed gesture without an LLM.
+    """
     text = req.message
     if req.title:
         text = f"{req.title}. {req.message}"
     urgency: Urgency = req.urgency or "medium"
+    intent: NotifyIntent = "alert" if urgency in ("high", "critical") else "inform"
     return NotificationClassification(
         urgency=urgency,
-        intent="alert" if urgency in ("high", "critical") else "inform",
+        intent=intent,
         spoken_announcement=text[:240],
         prosody="serious" if urgency == "critical" else "calm",
+        mood_category=_mood_for_intent(intent),
     )
 
 
