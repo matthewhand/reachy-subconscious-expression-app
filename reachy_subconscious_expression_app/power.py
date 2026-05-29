@@ -361,3 +361,18 @@ def read_power_state(path: Optional[Path] = None) -> Optional[dict]:
         return json.loads(p.read_text())
     except Exception:
         return None
+
+
+def profile_from_contract(path: Optional[Path] = None) -> FeatureProfile:
+    """The feature profile per the file-backed contract (for cross-process
+    consumers that don't own a controller). Falls back to AC's profile if the
+    contract is missing/malformed — the same safe default the controller uses,
+    so a consumer never needlessly cripples itself before the controller's
+    first tick."""
+    data = read_power_state(path)
+    if isinstance(data, dict):
+        try:
+            return profile_for(PowerSource(data.get("source")))
+        except Exception:
+            pass
+    return profile_for(PowerSource.AC)

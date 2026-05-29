@@ -363,6 +363,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The controller owns the live power source and ripples changes to subscribers. Each tick resolves the source once. On a change, it writes a small file backed contract that the web u i and other processes can read, and it notifies every in process subscriber with the old source, the new source, and the new feature profile. Late subscribers can ask to fire immediately so they sync up. Nothing here touches the motors directly; consumers read the current profile and gate themselves.",
         "Twenty seven tests cover the profile mapping, the manual override round trip including atomic writes and garbage rejection, each detector, and the controller's change detection, subscriber ripple, contract file, and override re resolution.",
     ],
+    "M69": [
+        "Milestone sixty nine gives the robot a listening ear. When it is awake but idle, one antenna rises in proportion to how loud the room is, as if it is leaning in to listen.",
+        "It picks one antenna at random, left or right, and sticks with that choice. The antenna stays the chosen one until a wake word or other activity happens, at which point it forgets the choice and re randomises for the next quiet stretch. That makes the gesture read as deliberate attention rather than a nervous twitch.",
+        "The animation is a toggle, on by default, and the setting is persistent so an operator's choice to silence it survives a reboot. It is also tied to power. The listening pose only plays when the active power profile allows it, which means on wall power. On battery the robot holds its antennas still to save energy.",
+        "The design keeps the motor safety rule sacred. The antenna controller is pure: it reads the ambient noise level and computes a target pose, but it never touches the motors itself. The single motor owner thread, the subconscious loop, is the only place that commands the antennas, and it does so only in its idle branch, throttled to about once a second so the lean in is slow and smooth.",
+        "Eighteen tests cover the toggle round trip and its default on behaviour, the noise to angle mapping including floor, ceiling, and midpoint, reading the ambient file with staleness and garbage handling, and the pick one and stick behaviour with reset re randomising the choice.",
+    ],
 }
 
 

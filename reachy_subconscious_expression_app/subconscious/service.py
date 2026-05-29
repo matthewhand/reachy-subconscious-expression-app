@@ -20,6 +20,8 @@ import signal
 import threading
 import time
 
+from .. import antenna as antenna_mod
+from .. import power as power_mod
 from ..auto_quiet import spawn_default_controller
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..notifications import drain_notifications_to_desires
@@ -46,6 +48,11 @@ T_IDLE_MOTOR_SLEEP_S = float(os.environ.get("IDLE_MOTOR_SLEEP_S", "15"))
 # what tells operators the service started cleanly.
 START_ASLEEP = (os.environ.get("REACHY_START_ASLEEP", "0").lower()
                 in ("1", "true", "yes", "on"))
+
+# M69 — how often to refresh the antenna-listening pose. The motor loop ticks
+# every 100 ms but re-reading the ambient file + re-commanding antennas that
+# often is wasteful and twitchy; ~1 s reads as a slow, deliberate "lean-in".
+ANTENNA_UPDATE_S = float(os.environ.get("REACHY_ANTENNA_UPDATE_S", "1.0"))
 
 
 class SubconsciousService:
@@ -144,6 +151,22 @@ class SubconsciousService:
                     )
                     auto_quiet_ctrl = None
 
+                # M70 — power-state controller. Writes the file-backed power
+                # contract (source + feature profile) that this loop and other
+                # processes read to gate "superior" features. Daemon thread;
+                # all failures swallowed so it never blocks the motor loop.
+                try:
+                    power_ctrl = power_mod.PowerController()
+                    power_ctrl.start()
+                except Exception:
+                    log.exception("power controller failed to start (non-fatal)")
+                    power_ctrl = None
+
+                # M69 — antenna-listening idle animation. Pure controller; the
+                # pose is only ever applied below on THIS (motor-owner) thread.
+                antenna_listener = antenna_mod.AntennaListener()
+                antenna_last_ts = 0.0
+
                 # M6.5 auto-sleep state. With M12 START_ASLEEP, we begin in
                 # the at-rest state so the executor's wake_motors_fn fires
                 # on the first desire instead of after T_IDLE_MOTOR_SLEEP_S.
@@ -230,7 +253,33 @@ class SubconsciousService:
                                 except Exception:
                                     log.exception("execute_desire raised; continuing")
                             last_activity_ts = time.monotonic()
+                            # M69 — activity (a wake greeting, a response, etc.)
+                            # is the "event" that re-anchors the listening
+                            # antenna: forget the current choice so the next
+                            # idle stretch re-randomises which ear leans in.
+                            antenna_listener.reset()
                         else:
+                            # M69 — antenna-listening idle animation. Only while
+                            # motors are awake, the toggle is on (default), and
+                            # the active power profile allows it (AC; off on
+                            # battery to save energy). Throttled to ANTENNA_UPDATE_S.
+                            now_mono = time.monotonic()
+                            if (
+                                not motors_at_rest
+                                and (now_mono - antenna_last_ts) >= ANTENNA_UPDATE_S
+                                and antenna_mod.enabled()
+                                and power_mod.profile_from_contract().antenna_listening
+                            ):
+                                antenna_last_ts = now_mono
+                                try:
+                                    reachy.set_target(
+                                        antennas=antenna_listener.pose_for_current_noise()
+                                    )
+                                except Exception:
+                                    log.debug(
+                                        "antenna-listening set_target failed",
+                                        exc_info=True,
+                                    )
                             idle = time.monotonic() - last_activity_ts
                             if not motors_at_rest and idle > T_IDLE_MOTOR_SLEEP_S:
                                 log.info(
@@ -275,6 +324,11 @@ class SubconsciousService:
                             auto_quiet_ctrl.stop()
                         except Exception:
                             log.exception("auto_quiet stop failed (non-fatal)")
+                    if power_ctrl is not None:
+                        try:
+                            power_ctrl.stop()
+                        except Exception:
+                            log.exception("power controller stop failed (non-fatal)")
 
                 # Final shutdown: if already at rest, no-op; else disengage.
                 log.info("subconscious shutting down (motors_at_rest=%s)", motors_at_rest)
