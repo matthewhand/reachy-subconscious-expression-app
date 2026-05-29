@@ -4,14 +4,14 @@
 <section>
   <h2>Personas</h2>
   <p class="muted">
-    Eight personas, one per bundled wake-word. Saying a wake-word summons the matching persona — name, voice, attitude, and a wake gesture. Mid-conversation switching via a future <code>switch_to_persona(name)</code> tool (M26 enhancement).
+    One persona per bundled wake-word. Saying a wake-word summons the matching persona — it announces itself in its own voice ("Nabu here.") and starts listening, so you always know who you're talking to. Some personas are built for specific jobs (see Role). Mid-conversation switching via a future <code>switch_to_persona(name)</code> tool (M26 enhancement).
   </p>
 </section>
 
 <div class="scroll-x">
 <table class="personas">
   <thead>
-    <tr><th>Wake-word</th><th>Persona</th><th>Voice</th><th>Wake emotion</th><th>Attitude</th></tr>
+    <tr><th>Wake-word</th><th>Persona</th><th>Role</th><th>Voice</th><th>Says on wake</th><th>Gesture</th><th>Attitude</th></tr>
   </thead>
   <tbody>
     {% for p in personas %}
@@ -24,7 +24,9 @@
           <strong>{{ p.name }}</strong>
           <div class="muted" style="font-size:11px">{{ p.description }}</div>
         </td>
+        <td class="muted" style="font-size:12px">{{ p.role }}</td>
         <td><code>{{ p.voice }}</code></td>
+        <td class="muted" style="font-size:12px">&ldquo;{{ p.greeting }}&rdquo;</td>
         <td><code>{{ p.wake_emotion }}</code></td>
         <td class="muted" style="font-size:12px">{{ p.attitude }}</td>
       </tr>

@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Callable
 
 from .. import live_contracts
-from ..personas import current_persona, on_persona_changed
+from ..personas import (
+    current_persona,
+    on_persona_changed,
+    persona_for_wake,
+    set_current_persona,
+)
 from ..queue import DesiresQueue
 from ..schema import MotionDesire
 from ..subconscious.service import SubconsciousService
@@ -52,11 +57,26 @@ def _next_wake_greeting() -> str:
     return WAKE_GREETINGS[idx]
 
 
-# Default wake-word pair. Gives the user a fallback when their primary phrase
-# is hard to enunciate (e.g. "Okay Nabu" landing weirdly). Override via the
-# REACHY_WAKE_MODELS env var (CSV); unknown names warn + skip, all-unknown
-# falls back to [DEFAULT_WAKE] so the listener always starts.
-DEFAULT_WAKE_MODELS: list[str] = [DEFAULT_WAKE, "okay_computer"]
+# Default armed wake-word set. Per user direction (2026-05-29) we arm every
+# persona wake-word EXCEPT `alexa` — each phrase summons a distinct persona
+# (see personas.WAKE_TO_PERSONA) with its own voice + self-announcing greeting.
+# `stop` is the stop-word (not a persona summon) and is excluded here.
+# Override via the REACHY_WAKE_MODELS env var (CSV); unknown names warn + skip,
+# all-unknown falls back to [DEFAULT_WAKE] so the listener always starts.
+DEFAULT_WAKE_MODELS: list[str] = [
+    DEFAULT_WAKE,           # okay_nabu  -> Nabu   (default)
+    "okay_computer",       # okay_computer -> Computer
+    "hey_luna",            # -> Luna
+    "hey_mycroft",         # -> Mycroft
+    "hey_home_assistant",  # -> Casey
+    "choo_choo_homie",     # -> Homie
+    # NOTE: `hey_monster` (-> Boris) is intentionally NOT armed. Its bundled
+    # .tflite is incompatible with the pymicro_wakeword runtime — every audio
+    # chunk raises `ValueError: can only convert an array of size 1 to a Python
+    # scalar` (output tensor size != 1), so it can never fire and floods the
+    # log. Boris stays selectable manually on the Personas tab; re-arm once a
+    # working model ships (tracked in STATUS M67 notes).
+]
 
 
 def resolve_wake_models(
@@ -351,19 +371,56 @@ class Guardian:
         return True
 
     def _enqueue_greet_desire(self, reason: str) -> None:
-        """Enqueue the standard wake-greet desire (gesture + varied utterance).
+        """Enqueue the wake-greet desire — the active persona *announcing itself*.
 
         Shared by ``wake()`` (SLEEPING -> IDLE -> LISTENING path) and by
         ``_on_wake_event()`` when the state is already IDLE and the user is
         re-summoning the robot. ``reason`` is currently only used in debug
-        logging; the desire payload itself is identical in both paths.
+        logging.
+
+        Since 2026-05-29 each wake-word summons a distinct persona (see
+        ``_activate_persona_for_wake``), so the greeting is the persona's
+        *self-announcing* line ("Nabu here." / "Boris is awake...") spoken in
+        that persona's own voice — the user immediately knows who they woke.
+        Falls back to a generic ``WAKE_GREETINGS`` line if the persona has no
+        greeting configured.
         """
-        log.debug("enqueue greet desire (reason=%s)", reason)
+        try:
+            p = current_persona()
+        except Exception:
+            log.exception("current_persona() failed; using generic greeting")
+            p = None
+        text = (p.greeting if p and getattr(p, "greeting", None) else _next_wake_greeting())
+        voice = p.voice if p else None
+        log.debug("enqueue greet desire (reason=%s persona=%s voice=%s)",
+                  reason, getattr(p, "name", "?"), voice)
         self.queue.enqueue(MotionDesire(
             source="reaction", intent="greet", prosody="warm",
             intensity=0.4, duration_hint_s=1.0,
-            announce_text=_next_wake_greeting(),
+            announce_text=text,
+            announce_voice=voice,
         ))
+
+    def _activate_persona_for_wake(self, model_name: str) -> None:
+        """Switch the live persona to the one mapped to ``model_name``.
+
+        Each armed wake-word maps 1:1 to a persona (``personas.WAKE_TO_PERSONA``).
+        On wake we make that persona current so (a) the self-announce greeting +
+        voice come from the right character and (b) the conv session that starts
+        next inherits the right attitude/voice. No-op when the wake-word has no
+        persona mapping or the persona is already current (avoids a redundant
+        file write + wake-cache re-synth). Best-effort: never raises into the
+        wake path.
+        """
+        p = persona_for_wake(model_name)
+        if p is None:
+            return
+        try:
+            if current_persona().id != p.id:
+                set_current_persona(p.name)
+                log.info("wake switched persona -> %s (wake=%s)", p.name, model_name)
+        except Exception:
+            log.exception("could not switch persona on wake (model=%s)", model_name)
 
     def _enqueue_wake_ack_flick(self) -> None:
         """M55.1: tiny gesture-only desire that fires within ~100ms of wake-word
@@ -417,6 +474,13 @@ class Guardian:
         """Called by the wake-word listener thread on detection."""
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
+        # 2026-05-29 — whichever wake-word fired selects its persona FIRST, so
+        # the greeting text + voice + the about-to-start conv session all match
+        # the character the user summoned. Must run before the re-synth (so the
+        # cache rebuilds against the new voice) and before any greet enqueue.
+        cur_state = self.state.current
+        if cur_state in (State.SLEEPING, State.IDLE):
+            self._activate_persona_for_wake(model_name)
         # M55.2 — lazy persona-change re-synth. Cheap when the persona
         # hasn't moved; spawns a background rebuild when it has. We do
         # this BEFORE enqueuing the greet desire so the motion executor

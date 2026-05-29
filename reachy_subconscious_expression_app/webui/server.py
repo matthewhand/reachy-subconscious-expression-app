@@ -395,11 +395,19 @@ async def root(request: Request) -> HTMLResponse:
 @app.get("/overview", response_class=HTMLResponse, tags=["webui"],
          dependencies=_FAMILY)
 async def overview(request: Request) -> HTMLResponse:
+    from reachy_subconscious_expression_app.personas import (
+        list_personas, default_persona, current_persona,
+    )
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        resolve_wake_models,
+    )
+    armed = set(resolve_wake_models())
     return _render(
         request, "overview",
-        milestones=src.milestones_from_status(),
-        current=src.current_milestone(),
-        legend=src.status_legend(),
+        personas=list_personas(),
+        default_id=default_persona().id,
+        current_id=current_persona().id,
+        armed=armed,
     )
 
 

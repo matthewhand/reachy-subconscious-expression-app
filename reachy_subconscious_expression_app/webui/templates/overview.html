@@ -2,58 +2,81 @@
 {% block content %}
 
 <section class="hero">
-  <h2>Three threads, one shared queue, one shared state machine.</h2>
-  <p class="muted">Conscious chats. Subconscious owns motors. Guardian owns lifecycle.</p>
-</section>
-
-<section class="diagram">
-  <pre class="ascii">
-  ┌──────── GUARDIAN ────────────────────────────────────────────────┐
-  │  inactivity watchdog · wake-event listener · spawn/stop threads  │
-  └────────────────────────┬────────────────────────────────────────┘
-                           │
-              ┌────────────┴────────────────┐
-              ▼                             ▼
-   ┌────────────────────┐         ┌──────────────────────────────────┐
-   │   CONSCIOUS        │         │   SUBCONSCIOUS                   │
-   │   chat + tools     │ desires │   queue · state machine · motor  │
-   │   wake-word ─► HF  │ ──────► │   executor · presence loop 30Hz  │ ──► motors
-   │   sleep(reason)    │  queue  │   express LLM (gated SPEAK/THINK)│
-   └────────────────────┘         └──────────────────────────────────┘
-  </pre>
+  <h2>Reachy, present.</h2>
+  <p class="muted">Say a wake-word and the matching persona wakes, announces itself in its own voice, and starts listening. Each persona has its own attitude, voice, and the jobs it's built for.</p>
 </section>
 
 <section>
-  <h3>Device badges</h3>
-  <ul class="badge-legend">
-    {% for emoji, label, css in legend %}{% if False %}{% endif %}{% endfor %}
-    <li><span class="badge on-device">🤖 on-device</span> runs on the Pi, no network</li>
-    <li><span class="badge cloud">☁️ cloud</span> requires reachable backend API</li>
-    <li><span class="badge switch">🔀 switchable</span> configurable per call/setting</li>
-  </ul>
+  <h3>Live</h3>
+  <div style="min-height:260px">
+    <canvas id="reachy-3d" width="640" height="260"></canvas>
+  </div>
+  <p class="muted" style="font-size:11px">Live URDF render mirroring the head + antenna joints over <code>/ws/state</code>. Drag to orbit.</p>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/static/vendor/three/three.module.min.js",
+      "three/": "/static/vendor/three/",
+      "three/addons/": "/static/vendor/three/examples/jsm/",
+      "three/examples/jsm/": "/static/vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module" src="/static/vendor/three.min.js"></script>
+  <script type="module" src="/static/vendor/STLLoader.js"></script>
+  <script type="module" src="/static/vendor/urdf-loader.js"></script>
+  <script type="module" src="/static/robot_3d.js"></script>
 </section>
 
-<section>
-  <h3>Roadmap status</h3>
-  {% if current %}
-    <p class="current">🔨 currently: <strong>{{ current.id }}</strong> — {{ current.title }}<br>
-       <span class="muted">{{ current.one_line }}</span></p>
-  {% else %}
-    <p class="muted">No milestone in progress.</p>
-  {% endif %}
+<section style="margin-top:24px">
+  <h3>Personas &amp; wake-words</h3>
+  <p class="muted">
+    Whichever wake-word you say summons that persona — armed words are live now.
+    <code>alexa</code> is intentionally not armed; <code>stop</code> is the stop-word.
+    Manage the full set on the <a href="/personas">Personas</a> and <a href="/wake_words">Wake Words</a> tabs.
+  </p>
 
-  <div class="scroll-x">
-  <table class="milestones">
-    <thead><tr><th>#</th><th>Status</th><th>Milestone</th><th>One-line</th></tr></thead>
-    <tbody>
-    {% for m in milestones %}
-      <tr class="m-{{ {'✅':'ok','🔨':'wip','⬜':'todo','🚧':'blocked'}.get(m.status, 'todo') }}">
-        <td>{{ m.id }}</td>
-        <td>{{ m.status }}</td>
-        <td>{{ m.title }}</td>
-        <td class="one-line muted">{{ m.one_line }}</td>
-      </tr>
+  <div class="persona-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:12px">
+    {% for p in personas %}
+      <div class="persona-card{{ ' selected' if p.id == current_id else '' }}"
+           style="border:1px solid var(--border,#333);border-radius:10px;padding:14px;
+                  {% if p.id == current_id %}box-shadow:0 0 0 2px var(--accent,#4a9eff);{% endif %}
+                  {% if p.id not in armed %}opacity:.55;{% endif %}">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+          <strong style="font-size:16px">{{ p.name }}</strong>
+          <span>
+            {% if p.id == current_id %}<span class="badge on-device">active now</span>{% endif %}
+            {% if p.id == default_id %}<span class="badge switch">default</span>{% endif %}
+            {% if p.id in armed %}<span class="badge on-device">armed</span>{% else %}<span class="badge cloud">off</span>{% endif %}
+          </span>
+        </div>
+        <div class="muted" style="font-size:12px;margin:4px 0 8px">{{ p.role }}</div>
+        <table style="width:100%;font-size:12px">
+          <tr><td class="muted" style="width:80px">wake-word</td><td><code>{{ p.id }}</code></td></tr>
+          <tr><td class="muted">voice</td><td><code>{{ p.voice }}</code></td></tr>
+          <tr><td class="muted">on wake</td><td>&ldquo;{{ p.greeting }}&rdquo;</td></tr>
+          <tr><td class="muted">gesture</td><td><code>{{ p.wake_emotion }}</code></td></tr>
+        </table>
+      </div>
     {% endfor %}
+  </div>
+</section>
+
+<section style="margin-top:24px">
+  <h3>Wake-word &rarr; persona &rarr; voice (quick map)</h3>
+  <div class="scroll-x">
+  <table class="personas">
+    <thead><tr><th>Say&hellip;</th><th>Wakes</th><th>Role</th><th>Voice</th><th>Armed</th></tr></thead>
+    <tbody>
+      {% for p in personas %}
+        <tr class="{{ 'selected' if p.id == current_id else '' }}">
+          <td><code>{{ p.id }}</code></td>
+          <td><strong>{{ p.name }}</strong></td>
+          <td class="muted">{{ p.role }}</td>
+          <td><code>{{ p.voice }}</code></td>
+          <td>{% if p.id in armed %}✅{% else %}—{% endif %}</td>
+        </tr>
+      {% endfor %}
     </tbody>
   </table>
   </div>

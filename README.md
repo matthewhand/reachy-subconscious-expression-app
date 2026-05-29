@@ -23,8 +23,14 @@ silence after each reply, more natural turn-taking.
 
 **2. The robot has a real personality model, not just a system prompt.**
 8 wake-word-summoned personas (Nabu, Lex, Luna, Mycroft, Computer,
-Casey, Homie, Boris), each with its own voice, attitude, and signature
-greeting gesture. A live mood (valence / arousal / engagement) decays
+Casey, Homie, Boris), each with its own voice, attitude, role, and
+signature greeting gesture. Whichever wake-word you say switches to that
+persona and it **announces itself in its own voice** ("Nabu here." /
+"Boris is awake…"), so you always know who you're talking to. 6 are
+armed by default (`alexa` is off by choice; `hey_monster`/Boris is off
+because its bundled wake-model is incompatible with the on-device
+runtime — still selectable manually). A live mood (valence / arousal /
+engagement) decays
 toward calm but spikes with events (wake, tool success, milestone done,
 user compliment / complaint) and biases which gesture the subconscious
 picks. The robot *feels* different in the morning vs. after a busy day.
@@ -61,7 +67,9 @@ from the WebUI on port 8082:
     --host 0.0.0.0 --port 8082
 ```
 
-Open `http://<robot-ip>:8082` — you'll land on the Overview tab. The
+Open `http://<robot-ip>:8082` — you'll land on the Overview tab (live 3D
+Reachy + the persona / wake-word map: who wakes from which word, in which
+voice). The
 [user guide in the docs repo](../reachy-boot/USER_GUIDE.md) walks all
 12 tabs with screenshots + common workflows.
 

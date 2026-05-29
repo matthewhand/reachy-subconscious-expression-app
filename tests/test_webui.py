@@ -33,13 +33,21 @@ def test_all_six_tabs_render_html(client, path):
     assert 'href="/overview"' in r.text
 
 
-def test_overview_contains_milestone_table_if_status_exists(client):
+def test_overview_shows_3d_and_persona_wakeword_map(client):
+    """2026-05-29 redesign: the Overview tab shows the live 3D Reachy plus the
+    persona / wake-word map (who wakes from which word, with which voice),
+    instead of the old architecture diagram + roadmap table."""
     r = client.get("/overview")
     assert r.status_code == 200
-    assert "three threads" in r.text.lower()
-    # M1.5 should be there given it's already in STATUS.md
-    if src.STATUS_MD.exists():
-        assert "M1.5" in r.text or "Motor smoke" in r.text
+    # live 3D canvas present
+    assert 'id="reachy-3d"' in r.text
+    # persona + wake-word mapping present
+    assert "Nabu" in r.text
+    assert "okay_nabu" in r.text
+    # a persona voice id surfaces (proves the voice column renders)
+    assert "en_US-lessac-low" in r.text
+    # self-announce greeting copy renders
+    assert "Boris is awake" in r.text
 
 
 def test_wake_words_lists_at_least_the_default(client):

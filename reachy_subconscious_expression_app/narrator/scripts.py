@@ -335,6 +335,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Conversational replies, identified by source equal to tool call or reaction without the notify prefix, still use the parallel headstart path. The change is scoped tight to notifications. An environment variable reachy notif t t s first lets operators opt out per call; it is read on every invocation so the toggle takes effect without a process restart.",
         "Sixteen contract tests in test motion executor cover source prefix detection, environment opt out, cache hit and miss interaction with milestone fifty five point two, voice mismatch behaviour, non piper engine handling, the notification synth first ordering verified via threading events, and confirmation that the chat reply parallel headstart path is preserved unchanged.",
     ],
+    "M26.1": [
+        "Milestone twenty six point one makes each wake word summon its own persona, and makes that persona introduce itself.",
+        "Before this, every wake word triggered the same generic greeting in whatever voice happened to be current. Eight personas existed, but saying hey luna or okay computer changed nothing about who answered. The operator could not tell which character they had woken.",
+        "Now the guardian wake handler resolves the wake word to its persona and switches the live persona before greeting. The greeting is the persona announcing itself in its own voice. Nabu here. Luna is listening. Boris is awake, what do you seek. Each persona gained a greeting line and a role describing what it is built for. The greet desire now carries both the persona's text and the persona's voice.",
+        "The armed wake word set grew from two to six. Every persona except Lex is armed by default. Lex is off by choice. Boris is off because its bundled wake model is incompatible with the on device runtime and floods the log with errors on every audio chunk; Boris stays selectable by hand until a working model ships. All eight persona voices were verified installed and distinct.",
+        "The overview tab was rebuilt around presence. Out went the ascii architecture diagram and the roadmap table. In came the live three d Reachy mirroring the head and antenna joints, a card for each persona showing its voice, its self announce line, and whether it is armed and active, and a quick map reading say this, wakes that, in this voice.",
+    ],
 }
 
 

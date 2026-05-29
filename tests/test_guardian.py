@@ -168,16 +168,17 @@ def test_wake_from_sleeping_enqueues_ack_then_greet(queue):
     assert ack.source == "reaction"
     assert ack.intent == "alert"
     assert ack.primitives == ["attentive1"]
-    assert ack.intensity == pytest.approx(0.4)
+    assert abs(ack.intensity - 0.4) < 1e-6  # plain cmp: dodge numpy lazy-import flake
     assert ack.interruptible is True
     # Ack is gesture-only — no announce_text (greet handles the voice line)
     assert not ack.announce_text
-    # Greet: standard wake utterance from WAKE_GREETINGS
-    from reachy_subconscious_expression_app.guardian.orchestrator import (
-        WAKE_GREETINGS,
-    )
+    # Greet: persona self-announce in the persona's voice. okay_nabu -> Nabu,
+    # so the wake event makes Nabu current and speaks Nabu's greeting/voice.
+    from reachy_subconscious_expression_app.personas import persona_for_wake
+    nabu = persona_for_wake("okay_nabu")
     assert greet.intent == "greet"
-    assert greet.announce_text in WAKE_GREETINGS
+    assert greet.announce_text == nabu.greeting
+    assert greet.announce_voice == nabu.voice
 
 
 def test_wake_from_idle_enqueues_ack_then_re_greet(queue, tmp_path, monkeypatch):
@@ -196,16 +197,48 @@ def test_wake_from_idle_enqueues_ack_then_re_greet(queue, tmp_path, monkeypatch)
     ack, greet = drained
     assert ack.intent == "alert"
     assert ack.primitives == ["attentive1"]
-    assert ack.intensity == pytest.approx(0.4)
+    assert abs(ack.intensity - 0.4) < 1e-6  # plain cmp: dodge numpy lazy-import flake
     assert ack.interruptible is True
-    from reachy_subconscious_expression_app.guardian.orchestrator import (
-        WAKE_GREETINGS,
-    )
+    from reachy_subconscious_expression_app.personas import persona_for_wake
+    nabu = persona_for_wake("okay_nabu")
     assert greet.intent == "greet"
-    assert greet.announce_text in WAKE_GREETINGS
+    assert greet.announce_text == nabu.greeting
+    assert greet.announce_voice == nabu.voice
     # State unchanged (IDLE -> IDLE), activity bumped
     assert g.state.current == State.IDLE
     assert activity_file.exists()
+
+
+def test_wake_switches_persona_and_self_announces(queue, tmp_path, monkeypatch):
+    """2026-05-29: each wake-word summons its mapped persona. Firing a NON-default
+    wake-word (hey_monster -> Boris) must (a) make that persona current and
+    (b) speak that persona's self-announce greeting in that persona's voice.
+
+    Monkeypatches the persona file to a tmp path so the test doesn't touch the
+    operator's real ~/.config/reachy/current_persona.txt.
+    """
+    import reachy_subconscious_expression_app.personas as personas
+    persona_file = tmp_path / "current_persona.txt"
+    monkeypatch.setattr(personas, "CURRENT_PERSONA_FILE", persona_file)
+    # also reset the inactivity/activity file so the IDLE branch is clean
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
+        tmp_path / "activity.ts",
+    )
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    g._on_wake_event("hey_monster", 0.95)
+    # persona is now Boris (file written under tmp)
+    boris = personas.persona_for_wake("hey_monster")
+    assert personas.current_persona().id == "hey_monster"
+    assert personas.current_persona().name == boris.name
+    # greet desire = ack-flick then Boris self-announce in Boris's voice
+    drained = queue.drain()
+    ack, greet = drained[0], drained[-1]
+    assert greet.intent == "greet"
+    assert greet.announce_text == boris.greeting
+    assert greet.announce_voice == boris.voice
 
 
 @pytest.mark.parametrize("state", [
@@ -276,13 +309,28 @@ def test_systemd_hook_constructs():
 
 # ---- wake-model defaults + env override ----------------------------------
 
-def test_guardian_default_wake_models_is_okay_nabu_pair(queue, monkeypatch):
-    """Guardian with no env + no constructor arg → ["okay_nabu", "okay_computer"]."""
+def test_guardian_default_wake_models_arms_all_personas_except_alexa(queue, monkeypatch):
+    """Guardian with no env + no constructor arg arms every persona wake-word
+    EXCEPT `alexa` (2026-05-29 user direction). `stop` is the stop-word, not a
+    persona summon, so it's excluded too. `okay_nabu` stays first (the default)."""
+    from reachy_subconscious_expression_app.guardian.orchestrator import (
+        DEFAULT_WAKE_MODELS,
+    )
     monkeypatch.delenv("REACHY_WAKE_MODELS", raising=False)
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook())
-    assert g.wake_models == ["okay_nabu", "okay_computer"]
-    # Back-compat alias still exposes the first model.
+    assert g.wake_models == list(DEFAULT_WAKE_MODELS)
+    expected = {
+        "okay_nabu", "okay_computer", "hey_luna", "hey_mycroft",
+        "hey_home_assistant", "choo_choo_homie",
+    }
+    assert set(g.wake_models) == expected
+    assert "alexa" not in g.wake_models
+    assert "stop" not in g.wake_models
+    # hey_monster's bundled .tflite is incompatible with the pymicro runtime,
+    # so it's excluded from the armed default (Boris stays manually selectable).
+    assert "hey_monster" not in g.wake_models
+    # Back-compat alias still exposes the first model (the default persona).
     assert g.wake_model == "okay_nabu"
 
 
