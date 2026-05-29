@@ -547,6 +547,9 @@ def test_run_startup_publish_reports_wake_word_armed(queue, lc_paths, monkeypatc
         def stop(self):
             pass
 
+        def is_armed(self):
+            return True
+
     monkeypatch.setattr(orch, "WakeWordListener", _StubListener)
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook())
@@ -640,6 +643,71 @@ def test_terminate_conv_from_listening_stays_listening(queue, lc_paths, monkeypa
                  queue=queue, conscious=RecordingHook())
     assert g.terminate_conv("test") is True
     assert g.state.current == State.LISTENING
+
+
+# ---- M59.7: disarm the wake-word during a conversation -------------------
+
+class _ArmTrackingListener:
+    """Fake WakeWordListener that only records arm/disarm calls."""
+    def __init__(self) -> None:
+        self.armed = True
+    def pause(self) -> None:
+        self.armed = False
+    def resume(self) -> None:
+        self.armed = True
+    def is_armed(self) -> bool:
+        return self.armed
+
+
+def test_wake_disarms_wake_word(queue, lc_paths):
+    """wake() starts a conversation, so it must disarm the wake-word and
+    publish wake_word_armed=False with the LISTENING state."""
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    g._listener = _ArmTrackingListener()
+    assert g.wake("test") is True
+    assert g.state.current == State.LISTENING
+    assert g._listener.is_armed() is False
+    assert g._wake_word_armed() is False
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "LISTENING"
+    assert pub["wake_word_armed"] is False
+
+
+def test_sleep_rearms_wake_word(queue, lc_paths):
+    """sleep() ends the conversation, so it must re-arm the wake-word and
+    publish wake_word_armed=True with the SLEEPING state."""
+    g = Guardian(state=StateMachine(initial=State.LISTENING),
+                 queue=queue, conscious=RecordingHook())
+    g._stop_subconscious = lambda: None
+    g._listener = _ArmTrackingListener()
+    g._listener.pause()  # was disarmed mid-conversation
+    assert g.sleep("test") is True
+    assert g.state.current == State.SLEEPING
+    assert g._listener.is_armed() is True
+    assert g._wake_word_armed() is True
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "SLEEPING"
+    assert pub["wake_word_armed"] is True
+
+
+def test_terminate_conv_rearms_wake_word(queue, lc_paths, monkeypatch):
+    """terminate_conv() kills the conversation, so it must re-arm the
+    wake-word so the user can re-summon by voice."""
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
+        lambda pid, sig: None,
+    )
+    g = Guardian(state=StateMachine(initial=State.THINKING),
+                 queue=queue, conscious=RecordingHook())
+    g._listener = _ArmTrackingListener()
+    g._listener.pause()  # disarmed during the conversation
+    assert g.terminate_conv("test") is True
+    assert g.state.current == State.LISTENING
+    assert g._listener.is_armed() is True
+    pub = live_contracts.read_guardian_state()
+    assert pub["wake_word_armed"] is True
 
 
 # ---- M59.4 / M59.5 verb dispatch (poll-loop seam) ------------------------

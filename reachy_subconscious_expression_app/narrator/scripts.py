@@ -385,6 +385,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The overview tab now carries a colour coded state badge that updates every three seconds. It reads the same shared state contract the signals tab uses, the one the guardian publishes on every transition, so it shows the real state: sleeping in gray, idle in blue, listening in green, thinking in purple, speaking in orange, or muted in red. Beside it a small indicator says whether the wake word is armed, and a second badge shows which persona is currently active. If the guardian is not running, the badge reads offline rather than guessing.",
         "Nothing new was added on the server. The badge simply polls the existing state endpoint, so it carries no extra cost and degrades gracefully when the file is missing. A new web interface test confirms the badge element, the state fetch, and the live polling are all present on the overview page.",
     ],
+    "M59.7": [
+        "Milestone fifty nine point seven disarms the wake word while a conversation is running.",
+        "Until now the wake word listener fed every microphone frame to the detectors in every state, even mid conversation. That meant the robot's own speech could trip its own wake word, and the overview badge that said wake word disarmed was not actually true. Now, during a conversation, the listener simply stops handing frames to the detectors.",
+        "The listener gained three new controls: pause, resume, and is armed. When paused, the audio loop still keeps reading the microphone, so the operating system buffer never overflows and the ambient noise meter keeps updating, but it skips feature extraction and detection entirely. On the moment it is armed again it rebuilds its feature generator, so audio captured before the pause cannot produce a false detection on resume.",
+        "The guardian ties arming to the conversation itself, not to a single state name, because the listening state means two different things: in a conversation, and awake but idle and still summonable. So waking disarms the wake word right after the conscious side starts, and going to sleep or terminating the conversation re arms it. Each of those happens just before the state is published, so the armed flag on the badge is always honest. A robot that boots awake but idle stays armed, because an idle robot should still answer its name.",
+        "This is the don't route frames to the detector during a conversation behaviour we had planned for the single source audio router, landed early as a standalone improvement. Four new listener tests and three new guardian tests cover it, and seventy nine guardian and wake word tests pass.",
+    ],
 }
 
 

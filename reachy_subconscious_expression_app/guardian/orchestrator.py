@@ -228,12 +228,41 @@ class Guardian:
     def _wake_word_armed(self) -> bool:
         """True iff the wake-word listener can currently fire.
 
-        The listener is alive in every state (even SLEEPING — it's the
-        mic-driven path back to IDLE), so this is True whenever the listener
-        exists and the guardian hasn't been told to stop. Exposed as a method
-        so the publish path always reports the live value.
+        The listener thread is alive in every state, but M59.7 lets us *disarm*
+        it (stop routing mic frames to the detectors) while a conversation is
+        active — the conv backend's own VAD is listening to the user then, and
+        the robot's own TTS would otherwise false-trigger the wake-word. So the
+        armed value is: listener exists, guardian not stopping, AND the listener
+        is not paused. Exposed as a method so the publish path always reports
+        the live value.
         """
-        return self._listener is not None and not self._stop.is_set()
+        return (
+            self._listener is not None
+            and not self._stop.is_set()
+            and self._listener.is_armed()
+        )
+
+    def _disarm_wake_word(self) -> None:
+        """M59.7 — pause the wake-word listener (conversation active).
+
+        Best-effort: a missing listener (tests / pre-run()) or a pause hiccup
+        must never break a lifecycle transition.
+        """
+        if self._listener is None:
+            return
+        try:
+            self._listener.pause()
+        except Exception:
+            log.debug("disarm wake-word failed (non-fatal)", exc_info=True)
+
+    def _arm_wake_word(self) -> None:
+        """M59.7 — resume the wake-word listener (no conversation active)."""
+        if self._listener is None:
+            return
+        try:
+            self._listener.resume()
+        except Exception:
+            log.debug("arm wake-word failed (non-fatal)", exc_info=True)
 
     def _publish_state(self, state_value: str | None = None) -> None:
         """Best-effort publish of the current lifecycle state (M59.1).
@@ -330,7 +359,11 @@ class Guardian:
             log.exception("could not subscribe to persona-change events; "
                           "wake-cache will rely on lazy re-synth only")
 
-        # Initial transition based on starting state.
+        # Initial transition based on starting state. NOTE: we deliberately do
+        # NOT disarm the wake-word here. A boot-into-awake guardian is "awake
+        # but idle" — the wake-word stays armed (and the panel must report it
+        # so, per the M59.1 regression). Disarm happens only on an actual
+        # wake() that kicks off a conversation; re-arm on sleep()/terminate_conv.
         if self.state.current != State.SLEEPING:
             self._spawn_subconscious()
             self.conscious.start()
@@ -364,7 +397,12 @@ class Guardian:
             self.conscious.stop()
             # 2. graceful stop subconscious
             self._stop_subconscious()
-            # 3. mark state
+            # 3. M59.7 — the conversation is gone: re-arm the wake-word so
+            # SLEEPING is once again the mic-driven path back to IDLE. Re-arm
+            # BEFORE the transition so the published state carries
+            # wake_word_armed=True.
+            self._arm_wake_word()
+            # 4. mark state
             return self.state.transition(State.SLEEPING, reason=f"sleep:{reason}")
 
     def wake(self, reason: str = "manual") -> bool:
@@ -392,7 +430,13 @@ class Guardian:
             self._enqueue_greet_desire(reason=f"wake:{reason}")
             # 4. tell conscious to (re)start
             self.conscious.start()
-            # 5. move to LISTENING
+            # 5. M59.7 — the conversation is now active: disarm the wake-word
+            # so mic frames stop being routed to the detectors (the conv
+            # backend's VAD listens to the user from here; our own TTS would
+            # otherwise false-trigger it). Disarm BEFORE the LISTENING
+            # transition so the state it publishes carries wake_word_armed=False.
+            self._disarm_wake_word()
+            # 6. move to LISTENING
             self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
             return True
 
@@ -692,6 +736,11 @@ class Guardian:
                 log.info("terminate_conv: conv pid=%d already gone", pid)
             except Exception:
                 log.exception("terminate_conv: os.kill(%s) failed", pid)
+        # M59.7 — the conversation process is dead, so re-arm the wake-word
+        # (route mic frames to the detectors again) — this is terminate_conv's
+        # whole purpose: let the user re-summon by voice. Do it before the
+        # re-arm transitions so the published state carries wake_word_armed=True.
+        self._arm_wake_word()
         # Re-arm: normalise to a listening state if we're awake. From a
         # mid-interaction state (LISTENING/THINKING/SPEAKING) drop back to
         # IDLE first (the only legal common ancestor), then to LISTENING.

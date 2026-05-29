@@ -83,6 +83,16 @@ class WakeWordListener:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._last_detection_ts: float = 0.0
+        # M59.7 — "armed" gate. The audio loop ALWAYS keeps reading the stream
+        # (so the OS capture buffer never overflows + ambient-noise RMS keeps
+        # updating), but when this is cleared it stops routing frames to the
+        # wake detectors — effectively disarming the wake-word. Used to disarm
+        # during an active conversation: the conversation backend's own VAD is
+        # listening to the user from there, and the robot's own TTS would
+        # otherwise false-trigger the detector. Armed by default — the
+        # listener's primary job is the mic-driven path out of SLEEPING.
+        self._armed = threading.Event()
+        self._armed.set()
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -107,6 +117,36 @@ class WakeWordListener:
             log.warning("listener did not stop cleanly within %.1fs", timeout)
         self._thread = None
         log.info("listener stopped")
+
+    # ---- arm / disarm (M59.7) -------------------------------------------
+
+    def pause(self) -> None:
+        """Disarm the wake-word: stop routing mic frames to the detectors.
+
+        The audio stream keeps draining (no overflow) and ambient-noise RMS
+        keeps publishing, but feature-extraction + detection are skipped so the
+        wake-word cannot fire. Used while a conversation is active. Idempotent;
+        safe to call from any thread (it only sets an Event, never joins), so a
+        wake-event callback can disarm itself mid-flight.
+        """
+        if self._armed.is_set():
+            log.info("wake-word disarmed (frames no longer routed to detectors)")
+        self._armed.clear()
+
+    def resume(self) -> None:
+        """Re-arm the wake-word: resume routing mic frames to the detectors.
+
+        Idempotent. On the disarm→arm edge the loop rebuilds its feature
+        generator so audio buffered before the pause can't produce a spurious
+        detection on resume.
+        """
+        if not self._armed.is_set():
+            log.info("wake-word armed (frames routed to detectors again)")
+        self._armed.set()
+
+    def is_armed(self) -> bool:
+        """True iff mic frames are currently routed to the wake detectors."""
+        return self._armed.is_set()
 
     # ---- internal --------------------------------------------------------
 
@@ -225,6 +265,9 @@ class WakeWordListener:
             )
             publisher = None  # type: ignore[assignment]
 
+        # M59.7 — track the disarm→arm edge so we can rebuild features_gen
+        # (drop stale buffered audio) when the wake-word is re-armed.
+        was_paused = False
         try:
             with sd.InputStream(
                 samplerate=self.sample_rate,
@@ -246,6 +289,19 @@ class WakeWordListener:
                                 "ambient-noise RMS update failed; continuing",
                                 exc_info=True,
                             )
+                    # M59.7 — disarmed: keep draining the stream (done above —
+                    # the OS buffer won't overflow + ambient RMS stays live) but
+                    # DON'T route frames to the detectors, so the wake-word
+                    # can't fire during a conversation.
+                    if not self._armed.is_set():
+                        was_paused = True
+                        continue
+                    # On the disarm→arm edge, rebuild the feature generator so
+                    # audio captured before the pause can't yield a spurious
+                    # detection on the first armed frame.
+                    if was_paused:
+                        features_gen = MicroWakeWordFeatures()
+                        was_paused = False
                     # audio is (block_size, 1) int16; flatten to bytes for the
                     # feature generator. MicroWakeWordFeatures yields 0..N
                     # properly-shaped (1, 1, N) frames per audio block; fan

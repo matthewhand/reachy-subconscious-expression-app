@@ -335,6 +335,48 @@ def test_listener_global_cooldown_blocks_sibling_same_frame(monkeypatch):
     assert fired[0][0] == "okay_nabu"
 
 
+# ---- M59.7: arm / disarm (wake-word pause during conversation) ------------
+
+def test_listener_armed_by_default():
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    assert listener.is_armed() is True
+
+
+def test_listener_pause_resume_toggles_armed():
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    listener.pause()
+    assert listener.is_armed() is False
+    listener.resume()
+    assert listener.is_armed() is True
+
+
+def test_listener_pause_resume_are_idempotent():
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    listener.pause()
+    listener.pause()
+    assert listener.is_armed() is False
+    listener.resume()
+    listener.resume()
+    assert listener.is_armed() is True
+
+
+def test_disarmed_loop_does_not_route_frames_to_detectors(monkeypatch):
+    """While paused, the loop keeps draining the stream but must NOT call the
+    detectors — so a detector that would otherwise fire never does."""
+    fired: list = []
+    listener = WakeWordListener(
+        "okay_nabu", on_detected=lambda name, score: fired.append((name, score)),
+    )
+    # Would fire on its first call if it were ever reached.
+    nabu = _FakeDetector(fire_on=1)
+    listener.pause()  # disarm before the loop runs
+    _run_loop_with_fake_audio(
+        listener, {"okay_nabu": nabu}, n_frames=5, monkeypatch=monkeypatch,
+    )
+    assert nabu.calls == 0, "paused listener must not call detectors"
+    assert fired == [], "paused listener must not fire the wake callback"
+
+
 # ---- env-driven REACHY_WAKE_MODELS resolution -----------------------------
 
 def test_resolve_wake_models_empty_returns_default_pair():
