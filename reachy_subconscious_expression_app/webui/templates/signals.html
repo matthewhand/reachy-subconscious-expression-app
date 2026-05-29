@@ -6,6 +6,180 @@
   <p class="muted">Live updates from <code>/ws/state</code>. M2 ships placeholder data; M5+ wires the real desires queue + state-machine transitions.</p>
 </section>
 
+<!-- M59 — live conversation pipeline: listening state, motion state,
+     heard-text + categorisation feed, realtime-API identity, e-stop controls -->
+<section x-data="{
+    guardian: null,
+    convBackend: null,
+    transcript: [],
+    modelId: null,
+    motor: null,
+    poll: null,
+    busy: false,
+    lastAction: null,
+    stateColor(s) {
+      return ({
+        SLEEPING:  '#6b7280',  /* gray   */
+        IDLE:      '#2563eb',  /* blue   */
+        LISTENING: '#16a34a',  /* green  */
+        THINKING:  '#7c3aed',  /* purple */
+        SPEAKING:  '#ea580c',  /* orange */
+        MUTED:     '#dc2626',  /* red    */
+      })[s] || '#6b7280';
+    },
+    motionLabel() {
+      /* Map the M36 motor-state kind into init / express / dance. */
+      if (!this.motor) return 'offline';
+      if (this.motor.motors_at_rest || !this.motor.current_primitive) return 'init / idle';
+      if (this.motor.kind === 'dance') return 'dance';
+      if (this.motor.kind === 'emotion') return 'express';
+      return this.motor.kind || 'express';
+    },
+    fmtTime(ts) {
+      if (!ts) return '';
+      return new Date(ts * 1000).toLocaleTimeString();
+    },
+    async fetchAll() {
+      try {
+        const r = await fetch('/state');
+        const body = await r.json();
+        this.guardian = body.guardian;
+        this.convBackend = body.conv_backend;
+        this.transcript = (body.transcript || []).slice().reverse();
+        this.modelId = body.current_model_id;
+        this.motor = (body.subconscious) || null;
+      } catch (e) { console.warn('M59 /state fetch failed', e); }
+    },
+    async fetchTranscript() {
+      try {
+        const r = await fetch('/transcript?limit=20');
+        const body = await r.json();
+        this.transcript = (body.events || []).slice().reverse();
+        this.modelId = body.model_id;
+      } catch (e) { console.warn('transcript fetch failed', e); }
+    },
+    async terminate(kind) {
+      const url = kind === 'motors'
+        ? '/control/terminate_motors'
+        : '/control/terminate_conversation';
+      const label = kind === 'motors' ? 'motors' : 'conversation';
+      if (!window.confirm('Terminate ' + label + ' now? This signals the guardian to stop immediately (no animation).')) return;
+      this.busy = true;
+      try {
+        const r = await fetch(url, { method: 'POST' });
+        const body = await r.json();
+        this.lastAction = body.ok ? ('sent: ' + body.verb) : ('failed: ' + (body.error || '?'));
+      } catch (e) {
+        this.lastAction = 'failed: ' + e;
+      } finally {
+        this.busy = false;
+      }
+    },
+  }" x-init="
+    fetchAll();
+    fetchTranscript();
+    poll = setInterval(() => { fetchAll(); fetchTranscript(); }, 3000);
+  ">
+  <h3>Conversation pipeline (M59)</h3>
+
+  <!-- listening badge + wake-word-armed indicator -->
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+    <span style="font-size:11px;color:#888">listening:</span>
+    <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
+                  ';color:#fff;padding:3px 12px;border-radius:12px;' +
+                  'font-size:13px;font-weight:700;letter-spacing:0.5px;'"
+          x-text="guardian ? guardian.state : 'unknown'"
+          data-testid="listening-badge"></span>
+    <span x-show="guardian && guardian.wake_word_armed === true"
+          style="font-size:11px;color:#16a34a;font-weight:600">wake word ARMED</span>
+    <span x-show="guardian && guardian.wake_word_armed === false"
+          style="font-size:11px;color:#dc2626;font-weight:600">wake word disarmed</span>
+    <span x-show="!guardian || guardian.wake_word_armed === null"
+          style="font-size:11px;color:#888">wake word: unknown</span>
+
+    <!-- realtime-API badge for the conversation backend -->
+    <span style="margin-left:auto;font-size:11px;color:#888">realtime API:</span>
+    <span x-show="convBackend"
+          style="background:#1f3a5f;color:#cde;padding:3px 10px;border-radius:10px;font-size:12px;font-weight:600"
+          data-testid="realtime-api-badge"
+          x-text="convBackend ? (convBackend.display || convBackend.backend) : ''"></span>
+    <span x-show="!convBackend" style="font-size:11px;color:#666">conv app offline</span>
+  </div>
+
+  <!-- motion state: init / express / dance -->
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+    <span style="font-size:11px;color:#888">motion:</span>
+    <span style="background:#2a2a2a;color:#eee;padding:2px 10px;border-radius:10px;font-size:12px;font-weight:600"
+          data-testid="motion-state"
+          x-text="motionLabel()"></span>
+    <span x-show="motor && motor.current_primitive" style="font-size:11px;color:#888"
+          x-text="'primitive: ' + (motor ? motor.current_primitive : '')"></span>
+  </div>
+
+  <!-- transcript + categorisation feed -->
+  <div style="margin-top:6px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+      <h4 style="margin:0">Heard &rarr; categorisation</h4>
+      <span style="font-size:11px;color:#888">expression model:</span>
+      <span style="background:#2d2d3a;color:#ccd;padding:1px 8px;border-radius:8px;font-size:11px;font-weight:600"
+            data-testid="expression-model-badge"
+            x-text="modelId || '—'"></span>
+    </div>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Each utterance the conv app hears, paired with the expression LLM's
+      categorisation (intent / primitives / intensity). Fed by
+      <code>GET /transcript</code>.
+    </p>
+    <template x-if="transcript.length === 0">
+      <p class="muted" style="font-size:11px">No transcript events yet.</p>
+    </template>
+    <template x-if="transcript.length > 0">
+      <ul style="list-style:none;padding:0;margin:0;font-size:12px">
+        <template x-for="(t, i) in transcript" :key="i">
+          <li style="padding:6px 0;border-bottom:1px solid #1a1a1a">
+            <div style="display:flex;gap:8px;align-items:baseline">
+              <span style="color:#666;font-size:10px" x-text="fmtTime(t.ts)"></span>
+              <span style="color:#888;font-size:10px" x-text="t.role || 'user'"></span>
+              <span x-text="t.text"></span>
+            </div>
+            <div style="margin-top:2px;display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:#9ab">
+              <span x-show="t.intent" x-text="'intent: ' + t.intent"></span>
+              <span x-show="t.primitives && t.primitives.length"
+                    x-text="'primitives: ' + (t.primitives || []).join(', ')"></span>
+              <span x-show="t.intensity != null"
+                    x-text="'intensity: ' + (t.intensity != null ? t.intensity.toFixed(2) : '')"></span>
+            </div>
+          </li>
+        </template>
+      </ul>
+    </template>
+  </div>
+
+  <!-- destructive e-stop controls (M59.4 / M59.5) -->
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">Emergency controls</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      These signal the guardian to stop <strong>immediately, with no
+      animation</strong>. Destructive — use only when needed.
+    </p>
+    <button type="button" class="btn btn--danger"
+            data-testid="terminate-motors-btn"
+            :disabled="busy"
+            @click="terminate('motors')">
+      Terminate motors (no animation)
+    </button>
+    <button type="button" class="btn btn--danger"
+            data-testid="terminate-conversation-btn"
+            :disabled="busy"
+            @click="terminate('conversation')"
+            style="margin-left:8px">
+      Terminate conversation (no animation)
+    </button>
+    <p class="muted" style="font-size:11px;margin-top:6px" x-show="lastAction"
+       x-text="'last control action — ' + lastAction"></p>
+  </div>
+</section>
+
 <section x-data="{
     quiet: { active: false, until: null, until_iso: null, seconds_remaining: null },
     llmBatch: { active: true, source: 'default' },

@@ -31,6 +31,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from .. import live_contracts
 from . import rate_limit as _rl
 from . import state_source as src
 from .auth import require_tier
@@ -1690,7 +1691,36 @@ class _StateConscious(BaseModel):
 
 class _StateGuardian(BaseModel):
     state: str  # SLEEPING / IDLE / LISTENING / unknown
-    watching: str
+    wake_word_armed: bool | None  # null when the guardian file is missing
+
+
+class _StateConvBackend(BaseModel):
+    """M59.3 — which realtime API the conversation app is using.
+
+    Populated from ``live_contracts.read_conv_backend()`` (written by the
+    conv app); ``None`` for the whole sub-block when the file is missing.
+    """
+
+    backend: str
+    display: str | None
+    model: str | None
+    connection_mode: str | None
+
+
+class _StateTranscriptEvent(BaseModel):
+    """M59.2 — one heard-utterance + its LLM categorisation, as surfaced
+    in the compact recent slice inside /state. Mirrors the
+    ``live_contracts.read_transcript_events`` row shape."""
+
+    ts: float | None
+    role: str | None
+    text: str | None
+    intent: str | None
+    primitives: list[str]
+    intensity: float | None
+    model: str | None
+    latency_s: float | None
+    announce_text: str | None
 
 
 class _StateMood(BaseModel):
@@ -1784,6 +1814,17 @@ class StateResponse(BaseModel):
     # can degrade gracefully (no sub-block → "sensor offline" hint).
     ambient_noise: _StateAmbientNoise | None
     auto_quiet_history: list[_StateAutoQuietEntry]
+    # M59 — live conversation-pipeline sub-blocks. `conv_backend` is the
+    # realtime-API identity; `transcript` is a compact tail of the
+    # heard-text + categorisation feed (full feed lives on GET /transcript).
+    # Both degrade to None / [] when their producer file is missing.
+    conv_backend: _StateConvBackend | None
+    transcript: list[_StateTranscriptEvent]
+
+
+# M59.2 — how many recent transcript rows /state inlines. The full feed
+# (with since_s / limit query params) lives on GET /transcript.
+_STATE_TRANSCRIPT_TAIL = 10
 
 
 def _state_subconscious() -> dict:
@@ -1853,16 +1894,76 @@ def _state_conscious() -> dict:
 
 
 def _state_guardian() -> dict:
-    """Best-effort guardian read. The current guardian (M8) keeps its
-    StateMachine in-memory only — no file contract yet — so this returns
-    `"unknown"` rather than guessing. M-future will add a state-file
-    contract analogous to motor_state.py; once that lands this helper
-    starts reading it without changing the response shape.
+    """M59.1 — read the guardian's live lifecycle state from the
+    ``live_contracts`` file the guardian/body service publishes.
+
+    Returns the real ``state`` (SLEEPING / IDLE / LISTENING / THINKING /
+    SPEAKING / MUTED) and ``wake_word_armed`` flag. When the file is
+    missing (guardian not running / not yet writing) we fall back to
+    ``{"state": "unknown", "wake_word_armed": null}`` rather than guessing,
+    so the Signals badge can render an "offline" state.
     """
+    snap = live_contracts.read_guardian_state()
+    if not isinstance(snap, dict):
+        return {"state": "unknown", "wake_word_armed": None}
+    state = snap.get("state")
+    armed = snap.get("wake_word_armed")
     return {
-        "state": "unknown",
-        "watching": "inactivity-timer",
+        "state": str(state) if state else "unknown",
+        "wake_word_armed": bool(armed) if armed is not None else None,
     }
+
+
+def _state_conv_backend() -> dict | None:
+    """M59.3 — realtime-API identity of the conversation app, read from
+    ``live_contracts.read_conv_backend()``. None when the file is missing
+    (conv app offline) so the whole sub-block degrades gracefully."""
+    snap = live_contracts.read_conv_backend()
+    if not isinstance(snap, dict):
+        return None
+    backend = snap.get("backend")
+    if not backend:
+        return None
+    return {
+        "backend": str(backend),
+        "display": (str(snap["display"]) if snap.get("display") else None),
+        "model": (str(snap["model"]) if snap.get("model") else None),
+        "connection_mode": (
+            str(snap["connection_mode"]) if snap.get("connection_mode") else None
+        ),
+    }
+
+
+def _normalise_transcript_event(ev: dict) -> dict:
+    """Coerce one ``read_transcript_events`` row into the
+    ``_StateTranscriptEvent`` shape (defensive against partial rows)."""
+    prims = ev.get("primitives")
+    return {
+        "ts": float(ev["ts"]) if isinstance(ev.get("ts"), (int, float)) else None,
+        "role": str(ev["role"]) if ev.get("role") else None,
+        "text": str(ev["text"]) if ev.get("text") is not None else None,
+        "intent": str(ev["intent"]) if ev.get("intent") else None,
+        "primitives": [str(p) for p in prims] if isinstance(prims, list) else [],
+        "intensity": (
+            float(ev["intensity"])
+            if isinstance(ev.get("intensity"), (int, float)) else None
+        ),
+        "model": str(ev["model"]) if ev.get("model") else None,
+        "latency_s": (
+            float(ev["latency_s"])
+            if isinstance(ev.get("latency_s"), (int, float)) else None
+        ),
+        "announce_text": (
+            str(ev["announce_text"]) if ev.get("announce_text") else None
+        ),
+    }
+
+
+def _state_transcript() -> list[dict]:
+    """M59.2 — compact tail of the transcript feed for the /state inline
+    slice. Most-recent `_STATE_TRANSCRIPT_TAIL` events, oldest→newest."""
+    events = live_contracts.read_transcript_events(limit=_STATE_TRANSCRIPT_TAIL)
+    return [_normalise_transcript_event(e) for e in events]
 
 
 def _state_mood() -> dict:
@@ -2085,6 +2186,53 @@ async def state_aggregator() -> StateResponse:
         # files yield null / [] rather than 500.
         ambient_noise=_safe(_state_ambient_noise),
         auto_quiet_history=_safe(_state_auto_quiet_history, default=[]) or [],
+        # M59 — conversation-pipeline sub-blocks (guardian state above is
+        # already real via _state_guardian). Both isolated: missing files
+        # yield null / [] rather than 500.
+        conv_backend=_safe(_state_conv_backend),
+        transcript=_safe(_state_transcript, default=[]) or [],
+    )
+
+
+# ---------- M59.2 — transcript + categorisation feed ---------------------
+#
+# The full heard-text + LLM-categorisation feed. /state inlines only a
+# compact tail (_STATE_TRANSCRIPT_TAIL); this endpoint exposes the whole
+# ring with since_s / limit filtering so the Signals tab can poll it
+# independently. `model_id` is the currently-selected expression LLM so
+# the UI can show which model produced the categorisations.
+
+class TranscriptResponse(BaseModel):
+    """Shape of GET /transcript."""
+    model_id: str | None
+    count: int
+    events: list[_StateTranscriptEvent]
+
+
+@app.get("/transcript", response_model=TranscriptResponse, tags=["state"])
+async def transcript_feed(
+    since_s: float | None = Query(
+        None, description="Keep only events within the last N seconds."
+    ),
+    limit: int | None = Query(
+        None, ge=0, description="Keep only the most recent N events."
+    ),
+) -> TranscriptResponse:
+    """M59.2 — heard-utterance + LLM-categorisation feed (oldest→newest).
+
+    Each row pairs the heard text with the expression LLM's categorisation
+    (intent / primitives / intensity). `model_id` names the model that
+    produced those categorisations. Missing transcript file → empty list
+    (never 500)."""
+    events = _safe(
+        lambda: live_contracts.read_transcript_events(since_s=since_s, limit=limit),
+        default=[],
+    ) or []
+    rows = [_normalise_transcript_event(e) for e in events]
+    return TranscriptResponse(
+        model_id=_safe(_state_model_id),
+        count=len(rows),
+        events=rows,
     )
 
 
@@ -2274,6 +2422,60 @@ async def request_sleep(reason: str = Form("webui")) -> JSONResponse:
         return JSONResponse({"ok": True, "action": "sleep", "reason": reason})
     except Exception as e:
         log.exception("sleep request failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+# ---------- M59.4 / M59.5 — e-stop control verbs -------------------------
+#
+# Two destructive controls that SIGNAL the guardian rather than touching
+# hardware here: the WebUI writes a verb to the shared control channel
+# (live_contracts.write_guardian_request) and the guardian poll-loop
+# executes it. The WebUI is a sidecar with no motor handle, so it must
+# never disable motors / kill the conv process directly.
+#
+# Auth tier: FAMILY, matching the /sleep + /wake controls (same control
+# channel, same "operator in the room" trust model). See the report note
+# — these are destructive enough that an operator may want to promote them
+# to ADMIN; flip `_TERMINATE_TIER` to `_ADMIN` if so.
+_TERMINATE_TIER = _FAMILY
+
+
+@app.post("/control/terminate_motors", tags=["control"],
+          dependencies=_TERMINATE_TIER,
+          responses={500: {"model": ErrorResponse,
+                           "description": "Guardian request file write failed."}})
+async def control_terminate_motors() -> JSONResponse:
+    """M59.4 — signal the guardian to disable motors NOW (no goto_sleep
+    animation). Writes the `kill_motors` verb to the shared control channel;
+    the guardian executes it. The WebUI never touches motors directly."""
+    try:
+        ok = live_contracts.write_guardian_request(live_contracts.VERB_KILL_MOTORS)
+        if not ok:
+            raise RuntimeError("write_guardian_request returned False")
+        log.info("control: terminate_motors verb written")
+        return JSONResponse({"ok": True, "verb": live_contracts.VERB_KILL_MOTORS})
+    except Exception as e:
+        log.exception("terminate_motors request failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.post("/control/terminate_conversation", tags=["control"],
+          dependencies=_TERMINATE_TIER,
+          responses={500: {"model": ErrorResponse,
+                           "description": "Guardian request file write failed."}})
+async def control_terminate_conversation() -> JSONResponse:
+    """M59.5 — signal the guardian to kill the conv LLM process and re-arm
+    the wake word. Writes the `terminate_conv` verb to the shared control
+    channel; the guardian executes it. The WebUI never kills the process
+    directly."""
+    try:
+        ok = live_contracts.write_guardian_request(live_contracts.VERB_TERMINATE_CONV)
+        if not ok:
+            raise RuntimeError("write_guardian_request returned False")
+        log.info("control: terminate_conversation verb written")
+        return JSONResponse({"ok": True, "verb": live_contracts.VERB_TERMINATE_CONV})
+    except Exception as e:
+        log.exception("terminate_conversation request failed")
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 

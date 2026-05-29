@@ -63,10 +63,29 @@ class SubconsciousService:
         self.state = state_machine or StateMachine(initial=State.IDLE)
         self.registry = registry or default_registry()
         self._stop = threading.Event()
+        # M59.4 — e-stop signal. The guardian poll-loop sets this when the
+        # WebUI/operator sends the ``kill_motors`` verb; the motor-owning
+        # run() loop observes it on its next tick and disables motors with
+        # NO goto_sleep animation. Using an Event (not a direct disable call)
+        # keeps M1.7 intact: only the thread holding the single ReachyMini
+        # ever touches the motors. request_kill_motors() may be called from
+        # any thread; the actual disable happens on the owner thread.
+        self._kill_motors = threading.Event()
         self._reachy = None  # set on start()
 
     def stop(self) -> None:
         self._stop.set()
+
+    def request_kill_motors(self) -> None:
+        """Signal the motor-owning loop to disable motors immediately.
+
+        Thread-safe; may be called from the guardian poll-loop thread. The
+        actual ``disable_motors()`` happens on the run() thread (M1.7 single
+        owner). Idempotent — re-arming an already-set event is harmless.
+        """
+        log.warning("E-STOP: kill_motors requested — motors will disable "
+                    "on next motor-loop tick (no goto_sleep animation)")
+        self._kill_motors.set()
 
     def run(self) -> int:
         from reachy_mini import ReachyMini
@@ -147,6 +166,38 @@ class SubconsciousService:
                             log.exception("wake_up on activity failed")
 
                     while not self._stop.is_set():
+                        # M59.4 — e-stop: kill motors NOW, no animation.
+                        # Checked FIRST so a pending kill pre-empts the whole
+                        # tick (drain, execute, auto-sleep). This is the SINGLE
+                        # motor owner (M1.7), so disabling here is the only
+                        # safe place to do it. Contrast the `sleep` verb which
+                        # animates via goto_sleep before disabling.
+                        if self._kill_motors.is_set():
+                            log.warning(
+                                "E-STOP executing on motor-owner thread: "
+                                "clearing queue + disable_motors() "
+                                "(NO goto_sleep)"
+                            )
+                            try:
+                                self.queue.clear()
+                            except Exception:
+                                log.exception("e-stop queue clear failed")
+                            try:
+                                reachy.disable_motors()
+                            except Exception:
+                                log.exception("e-stop disable_motors failed")
+                            motors_at_rest = True
+                            try:
+                                motor_state.write_motors_resting()
+                            except Exception:
+                                log.debug(
+                                    "motor_state write_motors_resting failed",
+                                    exc_info=True,
+                                )
+                            self._kill_motors.clear()
+                            self._stop.wait(self.POLL_INTERVAL_S)
+                            continue
+
                         # M20.6 — last-mile notification → desire drain.
                         # Runs BEFORE the desires drain so any pending HA/MQTT
                         # notification becomes a desire and gets executed in

@@ -317,3 +317,158 @@ def test_guardian_explicit_list_constructor(queue, monkeypatch):
                  queue=queue, conscious=RecordingHook(),
                  wake_model=["alexa", "hey_monster"])
     assert g.wake_models == ["alexa", "hey_monster"]
+
+
+# ---- M59.1: guardian publishes its live state ----------------------------
+
+import reachy_subconscious_expression_app.live_contracts as live_contracts  # noqa: E402
+
+
+@pytest.fixture
+def lc_paths(tmp_path, monkeypatch):
+    """Redirect all live_contracts files into tmp_path."""
+    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "request.txt"))
+    monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
+    return tmp_path
+
+
+def test_publish_state_on_transition_writes_file(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g.state.transition(State.LISTENING, reason="test")
+    pub = live_contracts.read_guardian_state()
+    assert pub is not None
+    assert pub["state"] == "LISTENING"
+    # No listener wired => wake_word_armed reflects _wake_word_armed() = False
+    # here (listener is None until run()), but the key must exist.
+    assert "wake_word_armed" in pub
+
+
+def test_publish_state_explicit_call(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._publish_state()
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "SLEEPING"
+
+
+def test_sleep_wake_publish_live_state(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    g.wake("test")
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "LISTENING"
+    g._stop_subconscious = lambda: None
+    g.sleep("test")
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "SLEEPING"
+
+
+# ---- M59.5: terminate_conv → SIGTERM + re-arm wakeword -------------------
+
+def test_terminate_conv_sends_sigterm_and_rearms(queue, lc_paths, monkeypatch):
+    # Fake pidfile with a PID; monkeypatch os.kill so we never touch a process.
+    live_contracts.write_conv_pid(424242)
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
+        lambda pid, sig: killed.append((pid, sig)),
+    )
+    g = Guardian(state=StateMachine(initial=State.THINKING),
+                 queue=queue, conscious=RecordingHook())
+    assert g.terminate_conv("test") is True
+    # SIGTERM sent to the recorded pid
+    import signal as _signal
+    assert killed == [(424242, _signal.SIGTERM)]
+    # Re-armed: ends in LISTENING
+    assert g.state.current == State.LISTENING
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "LISTENING"
+    assert pub["wake_word_armed"] is True or pub["wake_word_armed"] is False
+
+
+def test_terminate_conv_no_pid_is_tolerated(queue, lc_paths, monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
+        lambda pid, sig: called.append((pid, sig)),
+    )
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    # No pidfile written -> read_conv_pid() is None -> no os.kill
+    assert g.terminate_conv("test") is True
+    assert called == []
+
+
+def test_terminate_conv_dead_process_is_tolerated(queue, lc_paths, monkeypatch):
+    live_contracts.write_conv_pid(999999)
+
+    def _boom(pid, sig):
+        raise ProcessLookupError("no such process")
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
+        _boom,
+    )
+    g = Guardian(state=StateMachine(initial=State.SPEAKING),
+                 queue=queue, conscious=RecordingHook())
+    # Must not raise; re-arm still happens.
+    assert g.terminate_conv("test") is True
+    assert g.state.current == State.LISTENING
+
+
+def test_terminate_conv_from_listening_stays_listening(queue, lc_paths, monkeypatch):
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
+        lambda pid, sig: None,
+    )
+    g = Guardian(state=StateMachine(initial=State.LISTENING),
+                 queue=queue, conscious=RecordingHook())
+    assert g.terminate_conv("test") is True
+    assert g.state.current == State.LISTENING
+
+
+# ---- M59.4 / M59.5 verb dispatch (poll-loop seam) ------------------------
+
+def test_handle_verb_kill_motors_delegates_to_subconscious(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+
+    class _FakeSubc:
+        def __init__(self): self.kill_calls = 0
+        def request_kill_motors(self): self.kill_calls += 1
+
+    fake = _FakeSubc()
+    g._subconscious = fake
+    g._handle_request_verb(live_contracts.VERB_KILL_MOTORS, "ui")
+    assert fake.kill_calls == 1
+    # No state change on kill_motors (it's a motor e-stop, not a sleep)
+    assert g.state.current == State.IDLE
+
+
+def test_kill_motors_no_subconscious_returns_false(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._subconscious = None
+    assert g.kill_motors("ui") is False
+
+
+def test_handle_unknown_verb_does_not_raise(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    # Must be a no-op, never raise.
+    g._handle_request_verb("frobnicate", "ui")
+    assert g.state.current == State.IDLE
+
+
+def test_handle_verb_terminate_conv_dispatch(queue, lc_paths, monkeypatch):
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
+        lambda pid, sig: None,
+    )
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._handle_request_verb(live_contracts.VERB_TERMINATE_CONV, "ui")
+    assert g.state.current == State.LISTENING

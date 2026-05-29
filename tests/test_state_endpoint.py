@@ -50,6 +50,9 @@ EXPECTED_TOP_LEVEL_KEYS = {
     # rely on the keys.
     "ambient_noise",
     "auto_quiet_history",
+    # M59 — conversation-pipeline sub-blocks.
+    "conv_backend",
+    "transcript",
 }
 
 

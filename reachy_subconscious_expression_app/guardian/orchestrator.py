@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Callable
 
+from .. import live_contracts
 from ..personas import current_persona, on_persona_changed
 from ..queue import DesiresQueue
 from ..schema import MotionDesire
@@ -180,11 +182,54 @@ class Guardian:
         self._listener: WakeWordListener | None = None
         self._watchdog_thread: threading.Thread | None = None
 
+        # M59.1 — publish the live state on every transition so the WebUI's
+        # _state_guardian() can report the real listening/sleeping state
+        # (it was hardcoded to "unknown" before this). on_change fires
+        # synchronously inside StateMachine.transition() after the lock is
+        # released; our listener is best-effort and never raises.
+        self.state.on_change(self._on_state_change)
+
     # ---- public API ------------------------------------------------------
+
+    def _wake_word_armed(self) -> bool:
+        """True iff the wake-word listener can currently fire.
+
+        The listener is alive in every state (even SLEEPING — it's the
+        mic-driven path back to IDLE), so this is True whenever the listener
+        exists and the guardian hasn't been told to stop. Exposed as a method
+        so the publish path always reports the live value.
+        """
+        return self._listener is not None and not self._stop.is_set()
+
+    def _publish_state(self, state_value: str | None = None) -> None:
+        """Best-effort publish of the current lifecycle state (M59.1).
+
+        Wrapped so a write failure (e.g. /tmp not writable) can never crash a
+        transition or the poll loop. ``write_guardian_state`` is itself
+        no-raise, but the State→str conversion + listener invocation are
+        belt-and-braces guarded here too.
+        """
+        try:
+            cur = state_value if state_value is not None else self.state.current.value
+            live_contracts.write_guardian_state(
+                cur, wake_word_armed=self._wake_word_armed(),
+            )
+        except Exception:
+            log.debug("publish guardian state failed (non-fatal)", exc_info=True)
+
+    def _on_state_change(self, from_state, to_state) -> None:
+        """StateMachine.on_change listener — publish the new state (M59.1)."""
+        try:
+            self._publish_state(to_state.value)
+        except Exception:
+            log.debug("on_state_change publish failed (non-fatal)", exc_info=True)
 
     def run(self) -> int:
         """Blocking; runs until stopped."""
         log.info("guardian starting (initial state=%s)", self.state.current.value)
+        # M59.1 — publish once at startup so the WebUI shows the real state
+        # before any transition happens (e.g. boot-into-IDLE).
+        self._publish_state()
 
         # Wake-word listener is always alive — even while SLEEPING. That's the
         # mic-driven path back to IDLE. Pass the full list so all configured
@@ -431,11 +476,25 @@ class Guardian:
     _watchdog_loop = _inactivity_loop
 
     def _request_poll_loop(self) -> None:
-        """Poll /tmp/reachy-guardian-request.txt for sleep/wake commands from WebUI."""
-        request_file = Path("/tmp/reachy-guardian-request.txt")
+        """Poll the guardian-request file for control verbs from the WebUI.
+
+        Verbs (M8 sleep/wake + M59 e-stop pair):
+          * ``sleep``         — animate to rest, then disable (existing M8).
+          * ``wake``          — leave SLEEPING, re-energize (existing M8).
+          * ``kill_motors``   — M59.4: disable motors NOW, no goto_sleep.
+          * ``terminate_conv``— M59.5: SIGTERM the conv process, re-arm wakeword.
+
+        Path is env-overridable (REACHY_GUARDIAN_REQUEST_FILE) via
+        live_contracts. We read the file ourselves (not consume_guardian_request)
+        so the legacy two-line ``action\\nreason`` payload the WebUI writes
+        still parses; the first token is the verb.
+        """
         while not self._stop.is_set():
             self._stop.wait(1.0)
-            if self._stop.is_set() or not request_file.exists():
+            if self._stop.is_set():
+                continue
+            request_file = live_contracts.guardian_request_file()
+            if not request_file.exists():
                 continue
             try:
                 lines = request_file.read_text().splitlines()
@@ -444,14 +503,96 @@ class Guardian:
                     continue
                 action = lines[0].strip()
                 reason = lines[1].strip() if len(lines) > 1 else "request"
-                if action == "sleep":
-                    self.sleep(reason=f"request:{reason}")
-                elif action == "wake":
-                    self.wake(reason=f"request:{reason}")
-                else:
-                    log.warning("unknown guardian request action: %r", action)
+                self._handle_request_verb(action, reason)
             except Exception:
                 log.exception("request poll iteration failed")
+
+    def _handle_request_verb(self, action: str, reason: str = "request") -> None:
+        """Dispatch a single control verb. Never raises (caller is the loop)."""
+        try:
+            if action == live_contracts.VERB_SLEEP:
+                self.sleep(reason=f"request:{reason}")
+            elif action == live_contracts.VERB_WAKE:
+                self.wake(reason=f"request:{reason}")
+            elif action == live_contracts.VERB_KILL_MOTORS:
+                self.kill_motors(reason=f"request:{reason}")
+            elif action == live_contracts.VERB_TERMINATE_CONV:
+                self.terminate_conv(reason=f"request:{reason}")
+            else:
+                log.warning("unknown guardian request action: %r", action)
+        except Exception:
+            log.exception("handling verb %r failed", action)
+
+    # ---- M59.4 / M59.5 e-stop verbs -------------------------------------
+
+    def kill_motors(self, reason: str = "manual") -> bool:
+        """M59.4 — disable motors NOW with NO goto_sleep animation.
+
+        Delegates the actual ``disable_motors()`` to the subconscious motor
+        owner (M1.7 single owner: we must NOT open a second ReachyMini). The
+        owner clears the desires queue + disables on its next loop tick. We
+        do NOT change the lifecycle state here — kill_motors is a motor
+        e-stop, not a sleep; the state machine stays where it is so a
+        subsequent desire/wake still routes normally.
+        """
+        log.warning("kill_motors verb (reason=%s): signalling motor owner "
+                    "to disable (no animation)", reason)
+        subc = self._subconscious
+        if subc is None:
+            log.warning("kill_motors: no subconscious running; nothing to disable")
+            return False
+        try:
+            subc.request_kill_motors()
+        except Exception:
+            log.exception("kill_motors: request_kill_motors raised")
+            return False
+        return True
+
+    def terminate_conv(self, reason: str = "manual") -> bool:
+        """M59.5 — kill the conversation process, then re-arm the wakeword.
+
+        Reads the conv PID from the live-contracts pidfile and sends SIGTERM
+        (tolerating a missing PID or an already-dead process). Then ensures
+        the guardian is in a listening/wakeword-armed state and publishes it,
+        so the user can immediately re-summon by voice. The wake-word listener
+        itself is always alive; this just normalises the lifecycle state and
+        re-publishes wake_word_armed=True.
+        """
+        log.warning("terminate_conv verb (reason=%s)", reason)
+        pid = live_contracts.read_conv_pid()
+        if pid is None:
+            log.warning("terminate_conv: no conv PID on file; nothing to kill")
+        else:
+            try:
+                os.kill(pid, signal.SIGTERM)
+                log.warning("terminate_conv: sent SIGTERM to conv pid=%d", pid)
+            except ProcessLookupError:
+                log.info("terminate_conv: conv pid=%d already gone", pid)
+            except Exception:
+                log.exception("terminate_conv: os.kill(%s) failed", pid)
+        # Re-arm: normalise to a listening state if we're awake. From a
+        # mid-interaction state (LISTENING/THINKING/SPEAKING) drop back to
+        # IDLE first (the only legal common ancestor), then to LISTENING.
+        try:
+            cur = self.state.current
+            if cur == State.SLEEPING:
+                # Asleep: nothing to re-arm beyond re-publishing armed state.
+                pass
+            elif cur == State.LISTENING:
+                pass  # already armed + listening
+            else:
+                if cur != State.IDLE:
+                    self.state.transition(State.IDLE, reason=f"terminate_conv:{reason}")
+                self.state.transition(
+                    State.LISTENING, reason=f"terminate_conv:{reason}:rearm",
+                )
+        except Exception:
+            log.exception("terminate_conv: re-arm transition failed")
+        # Belt-and-braces explicit publish (transitions already publish via
+        # the listener, but if we took no transition we still want a fresh
+        # wake_word_armed=True heartbeat out).
+        self._publish_state()
+        return True
 
     # ---- M55.2 wake-greeting cache --------------------------------------
 
