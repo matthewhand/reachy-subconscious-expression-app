@@ -327,8 +327,10 @@ def test_sleep_acquires_lifecycle_lock(queue):
         assert not done.wait(0.25), "sleep() ran without acquiring the lifecycle lock"
     finally:
         g._lifecycle_lock.release()
-    # Released — sleep() now proceeds to SLEEPING.
-    assert done.wait(2.0)
+    # Released — sleep() now proceeds to SLEEPING. Generous timeout: this only
+    # has to confirm sleep() eventually completes (the *blocking* guarantee is
+    # the 0.25s assert above). A tight bound here flakes on a loaded machine.
+    assert done.wait(10.0)
     assert g.state.current == State.SLEEPING
     t.join(timeout=1.0)
 
@@ -347,7 +349,9 @@ def test_wake_acquires_lifecycle_lock(queue):
         assert not done.wait(0.25), "wake() ran without acquiring the lifecycle lock"
     finally:
         g._lifecycle_lock.release()
-    assert done.wait(2.0)
+    # Generous timeout — see test_sleep_acquires_lifecycle_lock; the blocking
+    # guarantee is the 0.25s assert above, this only confirms eventual completion.
+    assert done.wait(10.0)
     assert g.state.current == State.LISTENING
     t.join(timeout=1.0)
 
