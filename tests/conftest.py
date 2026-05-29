@@ -31,3 +31,25 @@ def _disable_security_middleware_by_default(monkeypatch):
     """
     monkeypatch.setenv("REACHY_RATE_LIMIT_MODE", "off")
     monkeypatch.setenv("REACHY_CORS_ORIGINS", "")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_live_contract_files(monkeypatch, tmp_path):
+    """Redirect every ``live_contracts`` tmpfs path into the test's tmp dir.
+
+    These contracts (guardian-state, transcript, conv-backend, conv pidfile,
+    guardian-request) resolve their location from an env var at call time and
+    default to a *real* ``/tmp/reachy-*`` path shared with the running robot.
+    Tests that construct a ``Guardian`` and call ``wake()``/``sleep()`` invoke
+    ``write_guardian_state`` — which, without this fixture, clobbers the live
+    robot's guardian-state file (observed 2026-05-29: a test run left the
+    Overview/Signals badge stuck reading "LISTENING" while the real guardian
+    was asleep). Redirecting per-test keeps the suite hermetic and the live
+    robot's contracts untouched. Tests needing a specific path still override
+    the relevant env var inside their own body.
+    """
+    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian-state.json"))
+    monkeypatch.setenv("REACHY_TRANSCRIPT_FILE", str(tmp_path / "transcript.jsonl"))
+    monkeypatch.setenv("REACHY_CONV_BACKEND_FILE", str(tmp_path / "conv-backend.json"))
+    monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
+    monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "guardian-request.txt"))
