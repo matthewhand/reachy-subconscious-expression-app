@@ -366,6 +366,57 @@ def test_sleep_wake_publish_live_state(queue, lc_paths):
     assert pub["state"] == "SLEEPING"
 
 
+def test_run_startup_publish_reports_wake_word_armed(queue, lc_paths, monkeypatch):
+    """Regression (live 2026-05-29): the startup _publish_state() in run()
+    must execute AFTER the wake-word listener is assigned. The first cut
+    published before assigning self._listener, so a boot-into-IDLE guardian
+    wrote wake_word_armed=false and — with no subsequent transition — never
+    corrected it, making the WebUI panel claim the mic was disarmed while it
+    was actually listening.
+    """
+    from reachy_subconscious_expression_app.guardian import orchestrator as orch
+
+    class _StubListener:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(orch, "WakeWordListener", _StubListener)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    # Keep run() off the motors + heavy startup threads.
+    monkeypatch.setattr(g, "_spawn_subconscious", lambda: None)
+    monkeypatch.setattr(g, "_prebuild_wake_cache_worker", lambda: None)
+    monkeypatch.setattr(g, "_inactivity_loop", lambda: None)
+    monkeypatch.setattr(g, "_request_poll_loop", lambda: None)
+
+    # Spy the startup publish: capture wake_word_armed at the exact call site
+    # (the regression was the listener not yet being assigned there), then
+    # stop the run-loop so run() returns on the first tick.
+    captured: dict[str, object] = {}
+    orig_publish = g._publish_state
+
+    def _spy_publish() -> None:
+        captured["armed_at_publish"] = g._wake_word_armed()
+        orig_publish()
+        g._stop.set()
+
+    monkeypatch.setattr(g, "_publish_state", _spy_publish)
+
+    assert g.run() == 0
+    # Listener must already be wired when the startup publish fires.
+    assert captured["armed_at_publish"] is True
+    pub = live_contracts.read_guardian_state()
+    assert pub is not None
+    assert pub["state"] == "IDLE"
+    assert pub["wake_word_armed"] is True
+
+
 # ---- M59.5: terminate_conv → SIGTERM + re-arm wakeword -------------------
 
 def test_terminate_conv_sends_sigterm_and_rearms(queue, lc_paths, monkeypatch):

@@ -227,9 +227,6 @@ class Guardian:
     def run(self) -> int:
         """Blocking; runs until stopped."""
         log.info("guardian starting (initial state=%s)", self.state.current.value)
-        # M59.1 — publish once at startup so the WebUI shows the real state
-        # before any transition happens (e.g. boot-into-IDLE).
-        self._publish_state()
 
         # Wake-word listener is always alive — even while SLEEPING. That's the
         # mic-driven path back to IDLE. Pass the full list so all configured
@@ -238,6 +235,14 @@ class Guardian:
             self.wake_models, on_detected=self._on_wake_event,
         )
         self._listener.start()
+
+        # M59.1 — publish once at startup so the WebUI shows the real state
+        # before any transition happens (e.g. boot-into-IDLE). MUST come
+        # AFTER the listener is assigned + started: _wake_word_armed() reads
+        # self._listener, so publishing earlier reports wake_word_armed=false,
+        # and with no subsequent transition in IDLE that stale value would
+        # never get corrected.
+        self._publish_state()
 
         # Bootstrap the activity file mtime to "now" so the inactivity timer
         # starts counting from boot, not from "infinity ago" — without this,
