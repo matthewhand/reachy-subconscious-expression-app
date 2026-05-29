@@ -1,0 +1,89 @@
+"""M74 — spoken capability announcement + the 'help' action-wakeword binding.
+
+Turns the armed wake-word set into a natural-language announcement the robot
+can speak — on boot (full enumeration) and on demand via the *help* word.
+
+This is the first concrete step toward M64 (wakeword → mode routing): it
+introduces a single **action wake-word** (the help word) that triggers an
+ ANNOUNCE action instead of the usual persona-switch + conversation. Today
+there is exactly one non-chat action (help/announce); M64 generalises this to
+a file-backed, WebUI-editable wakeword→mode table.
+
+Help-word binding: we have no dedicated ``reachy_help`` / ``hey_reachy``
+microWakeWord ONNX yet, so the help action is temporarily bound to the
+existing ``okay_computer`` model (the closest shipped word to the user's
+"hey computer"). Swapping to a real model later is a one-line change here —
+no call-site touches. While bound this way, ``okay_computer`` no longer
+voice-wakes the "Computer" persona (still reachable via the WebUI / the
+simulate-wake control).
+"""
+
+from __future__ import annotations
+
+from . import personas
+
+# Temporary help-word binding — see module docstring. Change this one constant
+# (and re-arm the model) once a dedicated 'reachy help' ONNX is trained.
+HELP_WAKE_MODEL = "okay_computer"
+
+# The listener's stop-word (M8). Spoken in the announcement so users know how
+# to end a conversation.
+STOP_WORD = "stop"
+
+
+def humanize_wake_id(wake_id: str) -> str:
+    """``"okay_nabu"`` -> ``"okay nabu"`` so TTS reads it as words, not an id."""
+    return wake_id.replace("_", " ").strip()
+
+
+def _spoken_role(role: str) -> str:
+    """Make a persona ``role`` (a UI hint) read cleanly as speech.
+
+    Drops any parenthetical, turns ``/`` into "or", ``-`` into a space, and
+    lower-cases. ``"Home Assistant / smart-home"`` -> ``"home assistant or
+    smart home"``; ``"General assistant (default)"`` -> ``"general assistant"``.
+    """
+    r = role.split("(")[0]
+    r = r.replace("/", " or ").replace("-", " ")
+    return " ".join(r.split()).lower()
+
+
+def build_capability_announcement(
+    armed_models: list[str],
+    *,
+    help_model: str = HELP_WAKE_MODEL,
+    stop_word: str = STOP_WORD,
+) -> str:
+    """Build the spoken "here's what you can say" announcement.
+
+    Enumerates each armed wake-word that maps to a persona (skipping the help
+    word, which is an action not a persona), then tells the user about the help
+    word and the stop word. Words are humanised for TTS. Returns a single
+    space-joined string; never raises (a missing persona mapping is skipped).
+    """
+    parts: list[str] = ["Reachy online."]
+
+    persona_lines: list[str] = []
+    for wid in armed_models:
+        if wid == help_model:
+            continue  # the help word is an action, announced separately below
+        p = personas.persona_for_wake(wid)
+        if p is None:
+            continue
+        persona_lines.append(
+            f"Say {humanize_wake_id(wid)} to wake {p.name}, "
+            f"{_spoken_role(p.role)}."
+        )
+
+    if persona_lines:
+        parts.append("Here is what you can say.")
+        parts.extend(persona_lines)
+
+    if help_model in armed_models:
+        parts.append(
+            f"Say {humanize_wake_id(help_model)} any time to hear this list "
+            f"again."
+        )
+
+    parts.append(f"And say {stop_word} to end a conversation.")
+    return " ".join(parts)

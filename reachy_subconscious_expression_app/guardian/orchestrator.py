@@ -12,8 +12,10 @@ from pathlib import Path
 from typing import Callable
 
 from .. import live_contracts
+from ..capabilities import HELP_WAKE_MODEL, build_capability_announcement
 from ..personas import (
     current_persona,
+    default_persona,
     on_persona_changed,
     persona_for_wake,
     set_current_persona,
@@ -367,6 +369,18 @@ class Guardian:
         if self.state.current != State.SLEEPING:
             self._spawn_subconscious()
             self.conscious.start()
+            # M74 — on boot (awake), wake-animate + announce the full set of
+            # available wake-words and what each one does. Best-effort: a
+            # failure here must never block the run loop. The subconscious we
+            # just spawned drains these desires once it has energised the
+            # motors + connected.
+            try:
+                self._enqueue_wake_ack_flick()
+                self._enqueue_announce_desire(
+                    self._capability_announcement(), reason="boot",
+                )
+            except Exception:
+                log.exception("boot announce enqueue failed (non-fatal)")
 
         # Main loop just waits; the work happens in event handlers.
         while not self._stop.is_set():
@@ -514,6 +528,74 @@ class Guardian:
             primitives=["attentive1"],
         ))
 
+    # ---- M74: capability announcement + 'help' action-wakeword ----------
+
+    def _capability_announcement(self) -> str:
+        """The spoken "here's what you can say" line, built from the armed
+        wake-word set. Pure text; never raises into a wake/boot path."""
+        try:
+            return build_capability_announcement(self.wake_models)
+        except Exception:
+            log.exception("building capability announcement failed; using stub")
+            return "Reachy online. Say okay nabu to wake me."
+
+    def _enqueue_announce_desire(self, text: str, *, reason: str) -> None:
+        """Enqueue a spoken-announcement desire (gesture + TTS), in the default
+        persona's neutral voice — used for the boot announce and the help word.
+
+        Distinct from ``_enqueue_greet_desire`` (a persona self-announcing on
+        wake): this is *Reachy itself* listing what it can do, so it always
+        uses the default persona's voice + welcoming gesture regardless of
+        which character is current.
+        """
+        try:
+            p = default_persona()
+            voice = p.voice
+            gesture = p.wake_emotion
+        except Exception:
+            log.exception("default_persona() failed; announcing without voice/gesture")
+            voice = None
+            gesture = None
+        log.info("enqueue announce desire (reason=%s, %d chars)", reason, len(text))
+        kwargs = dict(
+            source="reaction", intent="greet", prosody="warm",
+            intensity=0.5, duration_hint_s=2.0,
+            announce_text=text, announce_voice=voice,
+        )
+        if gesture:
+            kwargs["primitives"] = [gesture]
+        self.queue.enqueue(MotionDesire(**kwargs))
+
+    def _handle_help_wake(self, model_name: str) -> None:
+        """M74 — the 'help' action-wakeword: animate + announce capabilities
+        WITHOUT switching persona or starting a conversation.
+
+        From SLEEPING it wakes just enough to speak (energise + go IDLE) but
+        deliberately does NOT call ``conscious.start()`` (no conversation) and
+        does NOT disarm the wake-word — so after the announce the inactivity
+        timer will return it to sleep on its own. From IDLE it just animates +
+        announces. Mid-interaction states are ignored (the mic is disarmed
+        during a conversation per M59.7, so we normally won't even get here).
+        """
+        with self._lifecycle_lock:
+            cur = self.state.current
+            if cur in (State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED):
+                log.info("help wake ignored mid-interaction (state=%s)", cur.value)
+                return
+            if cur == State.SLEEPING:
+                log.info("help wake from SLEEPING: waking to announce (no conv)")
+                if not self.state.transition(State.IDLE, reason=f"help:{model_name}"):
+                    return
+                self._spawn_subconscious()
+            self._enqueue_wake_ack_flick()
+            self._enqueue_announce_desire(
+                self._capability_announcement(), reason=f"help:{model_name}",
+            )
+        try:
+            self.touch_activity()
+        except Exception:
+            log.exception("touch_activity failed in help wake")
+
     # ---- internals -------------------------------------------------------
 
     def _spawn_subconscious(self) -> None:
@@ -556,6 +638,12 @@ class Guardian:
         """Called by the wake-word listener thread on detection."""
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
+        # M74 — the 'help' action-wakeword does NOT switch persona or start a
+        # conversation; it just animates + announces the available wake-words.
+        # Bound to okay_computer for now (see capabilities.HELP_WAKE_MODEL).
+        if model_name == HELP_WAKE_MODEL:
+            self._handle_help_wake(model_name)
+            return
         # 2026-05-29 — whichever wake-word fired selects its persona FIRST, so
         # the greeting text + voice + the about-to-start conv session all match
         # the character the user summoned. Must run before the re-synth (so the

@@ -752,3 +752,122 @@ def test_handle_verb_terminate_conv_dispatch(queue, lc_paths, monkeypatch):
                  queue=queue, conscious=RecordingHook())
     g._handle_request_verb(live_contracts.VERB_TERMINATE_CONV, "ui")
     assert g.state.current == State.LISTENING
+
+
+# ---- M74: boot capability announce + 'help' action-wakeword --------------
+
+from reachy_subconscious_expression_app.capabilities import (  # noqa: E402
+    HELP_WAKE_MODEL,
+)
+
+
+def test_help_wake_from_idle_announces_without_conversation(queue, tmp_path, monkeypatch):
+    """The help word from IDLE must animate + announce the capability list
+    WITHOUT switching persona and WITHOUT starting a conversation. State
+    stays IDLE; activity is touched."""
+    activity_file = tmp_path / "activity.ts"
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
+        activity_file,
+    )
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=hook)
+    # Spy: the help word must NOT route through persona activation.
+    switched: list[str] = []
+    g._activate_persona_for_wake = lambda m: switched.append(m)
+
+    g._on_wake_event(HELP_WAKE_MODEL, 0.95)
+
+    # No persona switch, no conversation started, state unchanged.
+    assert switched == []
+    assert "start" not in hook.events
+    assert g.state.current == State.IDLE
+    assert activity_file.exists()
+    # The queue holds the ack-flick then the capability announcement.
+    drained = queue.drain()
+    assert len(drained) == 2
+    ack, announce = drained
+    assert ack.intent == "alert"
+    assert announce.announce_text.startswith("Reachy online.")
+    assert "okay nabu" in announce.announce_text
+
+
+def test_help_wake_from_sleeping_wakes_to_idle_keeps_armed(queue, lc_paths, monkeypatch):
+    """The help word from SLEEPING wakes just enough to speak (energise +
+    IDLE), enqueues the announcement, does NOT start a conversation, and
+    keeps the wake-word ARMED (no conv => no disarm)."""
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
+        lc_paths / "activity.ts",
+    )
+    spawned: list[bool] = []
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=hook)
+    g._spawn_subconscious = lambda: spawned.append(True)
+    g._listener = _ArmTrackingListener()
+
+    g._on_wake_event(HELP_WAKE_MODEL, 0.95)
+
+    # Woke to IDLE (not LISTENING — no conversation), subconscious spawned.
+    assert g.state.current == State.IDLE
+    assert spawned == [True]
+    # No conversation hook fired, wake-word still armed.
+    assert "start" not in hook.events
+    assert g._listener.is_armed() is True
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "IDLE"
+    assert pub["wake_word_armed"] is True
+    # Announcement enqueued.
+    drained = queue.drain()
+    assert any(d.announce_text and d.announce_text.startswith("Reachy online.")
+               for d in drained)
+
+
+@pytest.mark.parametrize("state", [
+    State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED,
+])
+def test_help_wake_ignored_mid_interaction(queue, state):
+    """Mid-interaction the help word is a no-op (the mic is disarmed during a
+    conversation anyway per M59.7, but belt-and-braces)."""
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=state),
+                 queue=queue, conscious=hook)
+    g._on_wake_event(HELP_WAKE_MODEL, 0.95)
+    assert queue.drain() == []
+    assert "start" not in hook.events
+    assert g.state.current == state
+
+
+def test_run_enqueues_boot_announce(queue, lc_paths, monkeypatch):
+    """On boot into an awake state, run() must enqueue a capability
+    announcement (the spoken "here's what you can say" list)."""
+    from reachy_subconscious_expression_app.guardian import orchestrator as orch
+
+    class _StubListener:
+        def __init__(self, *a, **k): pass
+        def start(self): pass
+        def stop(self): pass
+        def is_armed(self): return True
+
+    monkeypatch.setattr(orch, "WakeWordListener", _StubListener)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    monkeypatch.setattr(g, "_spawn_subconscious", lambda: None)
+    monkeypatch.setattr(g, "_prebuild_wake_cache_worker", lambda: None)
+    monkeypatch.setattr(g, "_inactivity_loop", lambda: None)
+    monkeypatch.setattr(g, "_request_poll_loop", lambda: None)
+    # Stop the run loop on the first publish so run() returns promptly.
+    orig_publish = g._publish_state
+
+    def _spy_publish() -> None:
+        orig_publish()
+        g._stop.set()
+
+    monkeypatch.setattr(g, "_publish_state", _spy_publish)
+
+    assert g.run() == 0
+    drained = queue.drain()
+    assert any(d.announce_text and d.announce_text.startswith("Reachy online.")
+               for d in drained)
