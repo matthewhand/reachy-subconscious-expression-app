@@ -356,6 +356,9 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The wake event handler also used to read the lifecycle state twice, once to pick the persona and once to choose the branch, with a synthesis step in between during which the state could shift. It now takes one snapshot for the whole decision, and wake re validates that the robot is sleeping inside the lock, so the branch is safe even if the state changes after the snapshot.",
         "Three new tests prove sleep and wake actually acquire the lock by holding it from the test thread and confirming the call blocks until release, and prove the lock is re entrant by running the real spawn path inside wake without deadlocking. Forty six guardian tests green.",
     ],
+    "M72": [
+        "Milestone seventy two closes a high severity race in the desires queue, the file many separate processes use to signal the subconscious. Every desire append and the drainer's read then truncate now serialise on an f control file lock held on a sidecar lock file, so a wake greeting or notification can no longer be silently dropped when a writer lands between the reader's read and its truncate. A concurrency test that hammers eight writer threads and four writer processes against a draining reader confirms the union of everything drained exactly equals everything enqueued, with nothing lost and nothing doubled.",
+    ],
 }
 
 
