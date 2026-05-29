@@ -1,5 +1,10 @@
 # reachy-subconscious-expression-app
 
+> **Reachy, present.** A Reachy Mini that listens, reacts, and moves on
+> its own — its subconscious reads the conversation in real time and
+> expresses the mood through its body, so it always feels alive and
+> present, not just a talking head.
+
 A drop-in replacement for the stock Reachy Mini conversation app. **Same
 mic + speaker + motors + LLM** — but with three key differences that
 make conversations feel snappier, richer, and easier to extend.
