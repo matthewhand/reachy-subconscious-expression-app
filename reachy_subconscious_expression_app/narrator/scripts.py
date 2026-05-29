@@ -370,6 +370,9 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The design keeps the motor safety rule sacred. The antenna controller is pure: it reads the ambient noise level and computes a target pose, but it never touches the motors itself. The single motor owner thread, the subconscious loop, is the only place that commands the antennas, and it does so only in its idle branch, throttled to about once a second so the lean in is slow and smooth.",
         "Eighteen tests cover the toggle round trip and its default on behaviour, the noise to angle mapping including floor, ceiling, and midpoint, reading the ambient file with staleness and garbage handling, and the pick one and stick behaviour with reset re randomising the choice.",
     ],
+    "M72": [
+        "Milestone seventy two closes a high severity race in the desires queue, the file many separate processes use to signal the subconscious. Every desire append and the drainer's read then truncate now serialise on an f control file lock held on a sidecar lock file, so a wake greeting or notification can no longer be silently dropped when a writer lands between the reader's read and its truncate. A concurrency test that hammers eight writer threads and four writer processes against a draining reader confirms the union of everything drained exactly equals everything enqueued, with nothing lost and nothing doubled.",
+    ],
 }
 
 
