@@ -307,6 +307,44 @@ def test_systemd_hook_constructs():
     assert h.service == "some-service.service"
 
 
+def test_main_builds_systemd_hook_by_default(monkeypatch):
+    """Production entry point must wire the REAL systemd hook so a wake-word
+    actually starts the conversation service. The 2026-05-29 bug was that
+    `Guardian()` defaulted to the no-op hook, so wake flicked the motors but
+    never started talking."""
+    from reachy_subconscious_expression_app.guardian.__main__ import (
+        _build_conscious_hook,
+    )
+
+    monkeypatch.delenv("REACHY_CONSCIOUS_HOOK", raising=False)
+    h = _build_conscious_hook()
+    assert isinstance(h, SystemdConsciousHook)
+    assert h.service == "reachy-mini-conversation.service"
+
+
+def test_main_noop_hook_when_env_set(monkeypatch):
+    """REACHY_CONSCIOUS_HOOK=noop lets guardian run standalone (no conv app)."""
+    from reachy_subconscious_expression_app.guardian.__main__ import (
+        _build_conscious_hook,
+    )
+
+    monkeypatch.setenv("REACHY_CONSCIOUS_HOOK", "noop")
+    h = _build_conscious_hook()
+    assert type(h) is ConsciousHook  # exact no-op base, not the systemd subclass
+
+
+def test_main_respects_custom_conv_service(monkeypatch):
+    from reachy_subconscious_expression_app.guardian.__main__ import (
+        _build_conscious_hook,
+    )
+
+    monkeypatch.delenv("REACHY_CONSCIOUS_HOOK", raising=False)
+    monkeypatch.setenv("REACHY_CONV_SERVICE", "custom-conv.service")
+    h = _build_conscious_hook()
+    assert isinstance(h, SystemdConsciousHook)
+    assert h.service == "custom-conv.service"
+
+
 # ---- wake-model defaults + env override ----------------------------------
 
 def test_guardian_default_wake_models_arms_all_personas_except_alexa(queue, monkeypatch):

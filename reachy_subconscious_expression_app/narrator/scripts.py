@@ -342,6 +342,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The armed wake word set grew from two to six. Every persona except Lex is armed by default. Lex is off by choice. Boris is off because its bundled wake model is incompatible with the on device runtime and floods the log with errors on every audio chunk; Boris stays selectable by hand until a working model ships. All eight persona voices were verified installed and distinct.",
         "The overview tab was rebuilt around presence. Out went the ascii architecture diagram and the roadmap table. In came the live three d Reachy mirroring the head and antenna joints, a card for each persona showing its voice, its self announce line, and whether it is armed and active, and a quick map reading say this, wakes that, in this voice.",
     ],
+    "M11.1": [
+        "Milestone eleven point one fixes the bug where waking the robot never actually started a conversation.",
+        "The symptom was clear. You said the wake word, the motors flicked and the robot greeted you, and then a few minutes later it just went back to sleep. It heard you, but it never started talking. Two separate faults were stacked on top of each other.",
+        "The first fault was in the guardian's entry point. The guardian talks to the conversation app through a thing called a conscious hook. There are two implementations: a real one that starts the conversation service, and a no op one that only writes a log line, used during development. The production entry point built the guardian with no hook argument, so it silently fell back to the no op. Every wake called start on a hook that did nothing. A new factory now wires the real systemd hook by default, with an environment variable to fall back to the no op for bench testing.",
+        "The second fault was in the operating system permissions. Even with the real hook wired, the command it runs, start the conversation service without a password, was not allowed. The passwordless sudo rule only covered restarting the body and web u i services. So the start command quietly failed. The sudoers file gained narrow permission to start and stop only the conversation service, was reinstalled, and passed the syntax check.",
+        "There is no motor conflict from this. The conversation app runs a motorless profile that only fires desires into the queue; the guardian's own subconscious still owns the motors. The sometimes missing sleep animation turned out to be harmless, a race between two idle timers, and it becomes irrelevant once a real conversation keeps the inactivity timer from firing.",
+    ],
 }
 
 
