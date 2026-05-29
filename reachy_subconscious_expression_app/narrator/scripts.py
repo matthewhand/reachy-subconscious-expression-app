@@ -356,6 +356,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The wake event handler also used to read the lifecycle state twice, once to pick the persona and once to choose the branch, with a synthesis step in between during which the state could shift. It now takes one snapshot for the whole decision, and wake re validates that the robot is sleeping inside the lock, so the branch is safe even if the state changes after the snapshot.",
         "Three new tests prove sleep and wake actually acquire the lock by holding it from the test thread and confirming the call blocks until release, and prove the lock is re entrant by running the real spawn path inside wake without deadlocking. Forty six guardian tests green.",
     ],
+    "M70": [
+        "Milestone seventy adds a power state controller, so the robot can behave differently on wall power versus battery.",
+        "The idea is a ripple. When the robot is plugged in we can afford superior features: the antenna listening idle animation, the fuller wake word set, higher quality text to speech, and free motor movement. On battery we trim those to save energy, but motor control always stays on, because a robot that can not move is just a paperweight. One mapping, called the feature profile, drives every consumer, so a policy change is a one line edit instead of a hunt through the code.",
+        "Real power sensing is blocked on today's hardware. The Pi exposes no power supply node under the system filesystem, no upower or a c p i, and the daemon a p i carries no battery field. So the controller is built around a pluggable detector chain: a manual override set from the web u i or by an operator, then a best effort system filesystem reader that returns nothing on today's board but slots in with zero changes the instant a real sensor appears, and finally a safe fallback to wall power.",
+        "The controller owns the live power source and ripples changes to subscribers. Each tick resolves the source once. On a change, it writes a small file backed contract that the web u i and other processes can read, and it notifies every in process subscriber with the old source, the new source, and the new feature profile. Late subscribers can ask to fire immediately so they sync up. Nothing here touches the motors directly; consumers read the current profile and gate themselves.",
+        "Twenty seven tests cover the profile mapping, the manual override round trip including atomic writes and garbage rejection, each detector, and the controller's change detection, subscriber ripple, contract file, and override re resolution.",
+    ],
 }
 
 
