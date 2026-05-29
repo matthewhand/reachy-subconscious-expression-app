@@ -202,6 +202,20 @@ class Guardian:
         self._listener: WakeWordListener | None = None
         self._watchdog_thread: threading.Thread | None = None
 
+        # M73 — lifecycle lock (HIGH race fix from the 2026-05-29 audit).
+        # wake()/sleep()/_spawn_subconscious()/_stop_subconscious() are reached
+        # from THREE threads concurrently: the wake-word listener
+        # (_on_wake_event), the inactivity timer (_inactivity_loop -> sleep), and
+        # the request poll loop (_handle_request_verb -> sleep/wake). Without a
+        # lock, an inactivity sleep() tearing the subconscious down can interleave
+        # with a wake() spawning it back up — orphaning a live thread (its stop()
+        # ref nulled) or spawning a second one that crash-loops on MotorLockHeld.
+        # Re-entrant so wake()->_spawn and sleep()->_stop can take it while the
+        # public method already holds it. Held only around the cheap
+        # state-transition + thread start/stop bookkeeping (never around blocking
+        # mic/LLM work), so contention is negligible.
+        self._lifecycle_lock = threading.RLock()
+
         # M59.1 — publish the live state on every transition so the WebUI's
         # _state_guardian() can report the real listening/sleeping state
         # (it was hardcoded to "unknown" before this). on_change fires
@@ -335,40 +349,52 @@ class Guardian:
         self._stop.set()
 
     def sleep(self, reason: str = "manual") -> bool:
-        """Transition to SLEEPING."""
-        if self.state.current == State.SLEEPING:
-            log.info("sleep: already SLEEPING")
-            return True
-        log.info("sleep: entering SLEEPING (reason=%s)", reason)
-        # 1. tell conscious to close (no-op in default hook)
-        self.conscious.stop()
-        # 2. graceful stop subconscious
-        self._stop_subconscious()
-        # 3. mark state
-        return self.state.transition(State.SLEEPING, reason=f"sleep:{reason}")
+        """Transition to SLEEPING.
+
+        M73: serialised under ``_lifecycle_lock`` so it can't interleave with a
+        concurrent ``wake()`` from the wake-word thread (which would otherwise
+        respawn the subconscious we're tearing down).
+        """
+        with self._lifecycle_lock:
+            if self.state.current == State.SLEEPING:
+                log.info("sleep: already SLEEPING")
+                return True
+            log.info("sleep: entering SLEEPING (reason=%s)", reason)
+            # 1. tell conscious to close (no-op in default hook)
+            self.conscious.stop()
+            # 2. graceful stop subconscious
+            self._stop_subconscious()
+            # 3. mark state
+            return self.state.transition(State.SLEEPING, reason=f"sleep:{reason}")
 
     def wake(self, reason: str = "manual") -> bool:
-        """Transition out of SLEEPING into LISTENING (with subconscious back up)."""
-        if self.state.current != State.SLEEPING:
-            log.info("wake: not SLEEPING (current=%s); ignoring", self.state.current.value)
-            return False
-        log.info("wake: leaving SLEEPING (reason=%s)", reason)
-        # 1. transition state first
-        if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
-            return False
-        # 2. respawn subconscious; motors will be re-energized on connect
-        self._spawn_subconscious()
-        # 3. enqueue a wake intent so the user knows we heard them — gesture
-        # PLUS a short varied utterance. The greeting cycles through
-        # WAKE_GREETINGS so adjacent wakes don't repeat the same line. Pre-fix
-        # behaviour was a silent gesture only; user feedback was "have it say
-        # something on wake".
-        self._enqueue_greet_desire(reason=f"wake:{reason}")
-        # 4. tell conscious to (re)start
-        self.conscious.start()
-        # 5. move to LISTENING
-        self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
-        return True
+        """Transition out of SLEEPING into LISTENING (with subconscious back up).
+
+        M73: serialised under ``_lifecycle_lock``. The SLEEPING guard is now
+        re-checked *inside* the lock so two wake events (or a wake racing a
+        sleep) can't both pass the check and double-spawn the subconscious.
+        """
+        with self._lifecycle_lock:
+            if self.state.current != State.SLEEPING:
+                log.info("wake: not SLEEPING (current=%s); ignoring", self.state.current.value)
+                return False
+            log.info("wake: leaving SLEEPING (reason=%s)", reason)
+            # 1. transition state first
+            if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
+                return False
+            # 2. respawn subconscious; motors will be re-energized on connect
+            self._spawn_subconscious()
+            # 3. enqueue a wake intent so the user knows we heard them — gesture
+            # PLUS a short varied utterance. The greeting cycles through
+            # WAKE_GREETINGS so adjacent wakes don't repeat the same line. Pre-fix
+            # behaviour was a silent gesture only; user feedback was "have it say
+            # something on wake".
+            self._enqueue_greet_desire(reason=f"wake:{reason}")
+            # 4. tell conscious to (re)start
+            self.conscious.start()
+            # 5. move to LISTENING
+            self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
+            return True
 
     def _enqueue_greet_desire(self, reason: str) -> None:
         """Enqueue the wake-greet desire — the active persona *announcing itself*.
@@ -447,28 +473,40 @@ class Guardian:
     # ---- internals -------------------------------------------------------
 
     def _spawn_subconscious(self) -> None:
-        if self._subconscious_thread is not None and self._subconscious_thread.is_alive():
-            log.warning("_spawn_subconscious: already running")
-            return
-        self._subconscious = SubconsciousService(queue=self.queue, state_machine=self.state)
-        self._subconscious_thread = threading.Thread(
-            target=self._subconscious.run, name="subconscious", daemon=True,
-        )
-        self._subconscious_thread.start()
-        log.info("subconscious thread spawned")
+        # M73: re-entrant lock — safe whether called bare (boot path in run())
+        # or from wake() which already holds it. The is_alive() guard now runs
+        # inside the lock so it can't race a concurrent _stop_subconscious()
+        # nulling the thread between the check and the spawn.
+        with self._lifecycle_lock:
+            if self._subconscious_thread is not None and self._subconscious_thread.is_alive():
+                log.warning("_spawn_subconscious: already running")
+                return
+            self._subconscious = SubconsciousService(queue=self.queue, state_machine=self.state)
+            self._subconscious_thread = threading.Thread(
+                target=self._subconscious.run, name="subconscious", daemon=True,
+            )
+            self._subconscious_thread.start()
+            log.info("subconscious thread spawned")
 
     def _stop_subconscious(self) -> None:
-        if self._subconscious is None:
-            return
-        log.info("stopping subconscious...")
-        self._subconscious.stop()
-        if self._subconscious_thread:
-            self._subconscious_thread.join(timeout=DEFAULT_T_SHUTDOWN_S)
-            if self._subconscious_thread.is_alive():
-                log.warning("subconscious thread did not exit within %ds", DEFAULT_T_SHUTDOWN_S)
-        self._subconscious = None
-        self._subconscious_thread = None
-        log.info("subconscious stopped")
+        # M73: hold the lock across the ENTIRE stop, including the join. The old
+        # subconscious holds the file-based motor_lock until its thread exits, so
+        # we must not let a concurrent _spawn start a new one until the join
+        # completes (else the new thread crash-loops on MotorLockHeld). Blocking
+        # a racing wake for up to DEFAULT_T_SHUTDOWN_S is the correct, intended
+        # serialisation — you cannot wake mid-teardown.
+        with self._lifecycle_lock:
+            if self._subconscious is None:
+                return
+            log.info("stopping subconscious...")
+            self._subconscious.stop()
+            if self._subconscious_thread:
+                self._subconscious_thread.join(timeout=DEFAULT_T_SHUTDOWN_S)
+                if self._subconscious_thread.is_alive():
+                    log.warning("subconscious thread did not exit within %ds", DEFAULT_T_SHUTDOWN_S)
+            self._subconscious = None
+            self._subconscious_thread = None
+            log.info("subconscious stopped")
 
     def _on_wake_event(self, model_name: str, score: float) -> None:
         """Called by the wake-word listener thread on detection."""
@@ -478,8 +516,13 @@ class Guardian:
         # the greeting text + voice + the about-to-start conv session all match
         # the character the user summoned. Must run before the re-synth (so the
         # cache rebuilds against the new voice) and before any greet enqueue.
-        cur_state = self.state.current
-        if cur_state in (State.SLEEPING, State.IDLE):
+        # M73: take ONE state snapshot for the whole dispatch decision. The
+        # prior code read self.state.current twice (cur_state then cur) with a
+        # re-synth in between, so the state could shift mid-handler. wake() below
+        # re-validates SLEEPING under the lifecycle lock, so basing the branch on
+        # this single snapshot is safe even if the state changes after we read.
+        state0 = self.state.current
+        if state0 in (State.SLEEPING, State.IDLE):
             self._activate_persona_for_wake(model_name)
         # M55.2 — lazy persona-change re-synth. Cheap when the persona
         # hasn't moved; spawns a background rebuild when it has. We do
@@ -489,15 +532,14 @@ class Guardian:
             self.maybe_resynth_wake_cache()
         except Exception:
             log.debug("maybe_resynth_wake_cache raised (non-fatal)", exc_info=True)
-        cur = self.state.current
-        if cur in (State.SLEEPING, State.IDLE):
+        if state0 in (State.SLEEPING, State.IDLE):
             # M55.1: instant antenna-flick BEFORE the full greet — visual debug
             # ack that detection fired (the user sees motion within ~100 ms even
             # if the full wake path takes longer to synth the spoken greeting).
             self._enqueue_wake_ack_flick()
-        if cur == State.SLEEPING:
+        if state0 == State.SLEEPING:
             self.wake(reason=f"wakeword:{model_name}")
-        elif cur == State.IDLE:
+        elif state0 == State.IDLE:
             # User is summoning while we're already awake-but-not-listening.
             # Re-enqueue a greet desire (so they get audible acknowledgement)
             # AND if conv-app isn't alive, (re)start it via ConsciousHook.

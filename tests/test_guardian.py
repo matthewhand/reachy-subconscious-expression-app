@@ -5,6 +5,7 @@ Uses a fake subconscious + fake conscious-hook so we don't need motors.
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -305,6 +306,76 @@ def test_activity_age_reflects_mtime(queue, tmp_path, monkeypatch):
 def test_systemd_hook_constructs():
     h = SystemdConsciousHook("some-service.service")
     assert h.service == "some-service.service"
+
+
+# ---- M73: guardian lifecycle lock (HIGH race fix) -------------------------
+
+def test_sleep_acquires_lifecycle_lock(queue):
+    """M73: sleep() must serialise under _lifecycle_lock so it can't interleave
+    with a concurrent wake()/_spawn from the wake-word thread. Proven by holding
+    the lock from the test thread and asserting sleep() blocks until released."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._stop_subconscious = lambda: None
+    done = threading.Event()
+
+    g._lifecycle_lock.acquire()
+    try:
+        t = threading.Thread(target=lambda: (g.sleep("t"), done.set()))
+        t.start()
+        # While we hold the lock, sleep() cannot make progress.
+        assert not done.wait(0.25), "sleep() ran without acquiring the lifecycle lock"
+    finally:
+        g._lifecycle_lock.release()
+    # Released — sleep() now proceeds to SLEEPING.
+    assert done.wait(2.0)
+    assert g.state.current == State.SLEEPING
+    t.join(timeout=1.0)
+
+
+def test_wake_acquires_lifecycle_lock(queue):
+    """M73: same guarantee for wake()."""
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    done = threading.Event()
+
+    g._lifecycle_lock.acquire()
+    try:
+        t = threading.Thread(target=lambda: (g.wake("t"), done.set()))
+        t.start()
+        assert not done.wait(0.25), "wake() ran without acquiring the lifecycle lock"
+    finally:
+        g._lifecycle_lock.release()
+    assert done.wait(2.0)
+    assert g.state.current == State.LISTENING
+    t.join(timeout=1.0)
+
+
+def test_lifecycle_lock_is_reentrant(queue):
+    """M73: wake()->_spawn_subconscious and sleep()->_stop_subconscious both take
+    the lock while the public method already holds it, so it MUST be re-entrant."""
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    # Don't stub _spawn — let the real (lock-taking) method run, but stub the
+    # actual thread creation so we don't import ReachyMini.
+    spawned = []
+
+    class _FakeThread:
+        def __init__(self, *a, **k): pass
+        def start(self): spawned.append(True)
+        def is_alive(self): return False
+
+    class _FakeService:
+        def run(self): pass
+        def stop(self): pass
+
+    with patch("reachy_subconscious_expression_app.guardian.orchestrator.threading.Thread",
+               _FakeThread), \
+         patch("reachy_subconscious_expression_app.guardian.orchestrator.SubconsciousService",
+               lambda **k: _FakeService()):
+        assert g.wake("t") is True  # would deadlock here if the lock weren't re-entrant
+    assert spawned == [True]
 
 
 def test_main_builds_systemd_hook_by_default(monkeypatch):
