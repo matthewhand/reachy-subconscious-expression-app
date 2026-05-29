@@ -204,6 +204,8 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/agents/submit",
     "/sleep",
     "/wake",
+    "/simulate/wake",   # M71 — form POST from the signals-tab Alpine controls
+    "/simulate/text",   # M71
 })
 
 _MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE"})
@@ -920,7 +922,18 @@ async def mcp_bridges_test(server_id: str = Form(...)) -> JSONResponse:
 @app.get("/signals", response_class=HTMLResponse, tags=["webui"],
          dependencies=_FAMILY)
 async def signals(request: Request) -> HTMLResponse:
-    return _render(request, "signals", snap=src.signals_snapshot())
+    # M71 — the armed wake models feed the "simulate wake" picker so an
+    # operator can fire any armed wake-word without being in the room.
+    try:
+        from reachy_subconscious_expression_app.guardian.orchestrator import (
+            resolve_wake_models,
+        )
+        wake_models = list(resolve_wake_models())
+    except Exception:
+        log.debug("resolve_wake_models failed for signals page", exc_info=True)
+        wake_models = []
+    return _render(request, "signals", snap=src.signals_snapshot(),
+                   wake_models=wake_models)
 
 
 # M49.1 — top-level imports so FastAPI can resolve the type hints on the
@@ -2598,6 +2611,72 @@ async def request_wake(reason: str = Form("webui")) -> JSONResponse:
         return JSONResponse({"ok": True, "action": "wake", "reason": reason})
     except Exception as e:
         log.exception("wake request failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+# ---------- M71: WebUI simulation controls --------------------------------
+#
+# Two operator-convenience controls so the robot can be exercised without
+# being in the room: simulate a wake-word hit, and inject a typed turn into
+# the live conversation. Both SIGNAL the live processes (guardian / conv app)
+# via the existing file contracts; the WebUI never drives motors or the mic.
+# Auth tier: FAMILY, matching the other control routes.
+
+@app.post("/simulate/wake", tags=["control"], dependencies=_FAMILY,
+          responses={500: {"model": ErrorResponse,
+                           "description": "Guardian request file write failed."}})
+async def simulate_wake(model: str = Form("")) -> JSONResponse:
+    """M71 — simulate a wake-word detection for ``model``, as if the mic heard
+    it. Writes the ``simulate_wake:<model>`` verb to the shared control
+    channel; the guardian's poll-loop runs the full wake path (persona switch
+    + ack-flick + greet + conv start). An empty model lets the guardian pick
+    its first armed model."""
+    try:
+        arg = (model or "").strip() or None
+        ok = live_contracts.write_guardian_request(
+            live_contracts.VERB_SIMULATE_WAKE, arg=arg)
+        if not ok:
+            raise RuntimeError("write_guardian_request returned False")
+        log.info("simulate_wake verb written (model=%r)", arg)
+        return JSONResponse({
+            "ok": True,
+            "verb": live_contracts.VERB_SIMULATE_WAKE,
+            "model": arg,
+        })
+    except Exception as e:
+        log.exception("simulate_wake request failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.post("/simulate/text", tags=["control"], dependencies=_FAMILY,
+          responses={400: _ERR_400,
+                     500: {"model": ErrorResponse,
+                           "description": "Inject-file write failed."}})
+async def simulate_text(text: str = Form(...),
+                        role: str = Form("user")) -> JSONResponse:
+    """M71 — deliver typed text to the live conversation as if spoken. Writes
+    a JSONL line to the conv-inject inbox (``conv-inject.jsonl``) that the conv
+    app tails. ``role`` defaults to ``"user"`` so the realtime LLM processes +
+    responds (a real-time query); ``"system"`` injects a passive context note.
+
+    See report: the conv-side tail consumer must honour ``role:"user"`` for the
+    realtime response to fire end-to-end."""
+    body = (text or "").strip()
+    if not body:
+        return JSONResponse({"ok": False, "error": "text must not be empty"},
+                            status_code=400)
+    role_norm = (role or "user").strip().lower()
+    if role_norm not in ("user", "system"):
+        role_norm = "user"
+    try:
+        from reachy_subconscious_expression_app.agents.completion_handler import (
+            _inject_into_live_conv,
+        )
+        _inject_into_live_conv(body, role=role_norm)
+        log.info("simulate_text injected (%d chars, role=%s)", len(body), role_norm)
+        return JSONResponse({"ok": True, "role": role_norm, "chars": len(body)})
+    except Exception as e:
+        log.exception("simulate_text request failed")
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 

@@ -703,3 +703,93 @@ def test_intro_pool_mode_delete_reverts_to_default(
 
     r2 = client.delete("/notify/intro_pool_mode")
     assert r2.json()["cleared"] is False   # idempotent
+
+
+# ---- M71: WebUI simulation controls --------------------------------------
+
+
+@pytest.fixture
+def _sim_request_isolation(tmp_path, monkeypatch):
+    """Redirect the shared guardian-request channel into tmp so /simulate/wake
+    doesn't write the real /tmp control file."""
+    p = tmp_path / "guardian-request.txt"
+    monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(p))
+    return p
+
+
+@pytest.fixture
+def _sim_inject_isolation(tmp_path, monkeypatch):
+    """Redirect the conv-inject inbox into tmp so /simulate/text doesn't write
+    the real persistent file."""
+    from reachy_subconscious_expression_app.agents import completion_handler as ch
+    p = tmp_path / "conv-inject.jsonl"
+    monkeypatch.setattr(ch, "CONV_INJECT_FILE", p)
+    return p
+
+
+def test_signals_renders_simulation_panel(client):
+    """The signals tab carries the M71 simulation buttons + model picker."""
+    r = client.get("/signals")
+    assert r.status_code == 200
+    assert 'data-testid="simulate-wake-btn"' in r.text
+    assert 'data-testid="simulate-text-btn"' in r.text
+    assert 'data-testid="sim-text-input"' in r.text
+
+
+def test_simulate_wake_writes_verb_with_model(client, _sim_request_isolation):
+    """POST /simulate/wake writes simulate_wake:<model> to the control channel."""
+    from reachy_subconscious_expression_app import live_contracts as lc
+    r = client.post("/simulate/wake", data={"model": "okay_nabu"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["verb"] == "simulate_wake"
+    assert body["model"] == "okay_nabu"
+    # the guardian poll-loop will read this exact file
+    verb, arg = lc.consume_guardian_request_full(_sim_request_isolation)
+    assert verb == "simulate_wake"
+    assert arg == "okay_nabu"
+
+
+def test_simulate_wake_empty_model_writes_argless(client, _sim_request_isolation):
+    """An empty model → bare verb, guardian falls back to its default."""
+    from reachy_subconscious_expression_app import live_contracts as lc
+    r = client.post("/simulate/wake", data={"model": ""})
+    assert r.status_code == 200
+    assert r.json()["model"] is None
+    verb, arg = lc.consume_guardian_request_full(_sim_request_isolation)
+    assert verb == "simulate_wake"
+    assert arg is None
+
+
+def test_simulate_text_injects_user_turn(client, _sim_inject_isolation):
+    """POST /simulate/text defaults role=user and writes one JSONL line."""
+    import json
+    r = client.post("/simulate/text", data={"text": "what time is it?"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["role"] == "user"
+    lines = _sim_inject_isolation.read_text().splitlines()
+    assert len(lines) == 1
+    obj = json.loads(lines[0])
+    assert obj["role"] == "user"
+    assert obj["content"] == "what time is it?"
+
+
+def test_simulate_text_system_role(client, _sim_inject_isolation):
+    """role=system is honoured (passive note path preserved)."""
+    import json
+    r = client.post("/simulate/text",
+                    data={"text": "ambient note", "role": "system"})
+    assert r.status_code == 200
+    assert r.json()["role"] == "system"
+    obj = json.loads(_sim_inject_isolation.read_text().splitlines()[0])
+    assert obj["role"] == "system"
+
+
+def test_simulate_text_rejects_empty(client, _sim_inject_isolation):
+    """Empty/whitespace text → 400, nothing written."""
+    r = client.post("/simulate/text", data={"text": "   "})
+    assert r.status_code == 400
+    assert not _sim_inject_isolation.exists()

@@ -17,6 +17,42 @@
     poll: null,
     busy: false,
     lastAction: null,
+    /* M71 — simulation controls (operator not in the room) */
+    simBusy: false,
+    simModel: {{ (wake_models[0] | tojson) if wake_models else '""' }},
+    simText: '',
+    simRole: 'user',
+    simResult: null,
+    async simulateWake() {
+      this.simBusy = true; this.simResult = null;
+      try {
+        const fd = new FormData();
+        fd.append('model', this.simModel || '');
+        const r = await fetch('/simulate/wake', { method: 'POST', body: fd });
+        const body = await r.json();
+        this.simResult = body.ok
+          ? ('wake simulated: ' + (body.model || '(default)'))
+          : ('failed: ' + (body.error || '?'));
+      } catch (e) { this.simResult = 'failed: ' + e; }
+      finally { this.simBusy = false; }
+    },
+    async simulateText() {
+      const t = (this.simText || '').trim();
+      if (!t) { this.simResult = 'enter some text first'; return; }
+      this.simBusy = true; this.simResult = null;
+      try {
+        const fd = new FormData();
+        fd.append('text', t);
+        fd.append('role', this.simRole);
+        const r = await fetch('/simulate/text', { method: 'POST', body: fd });
+        const body = await r.json();
+        this.simResult = body.ok
+          ? ('sent ' + body.chars + ' chars as role=' + body.role)
+          : ('failed: ' + (body.error || '?'));
+        if (body.ok) this.simText = '';
+      } catch (e) { this.simResult = 'failed: ' + e; }
+      finally { this.simBusy = false; }
+    },
     stateColor(s) {
       return ({
         SLEEPING:  '#6b7280',  /* gray   */
@@ -153,6 +189,58 @@
         </template>
       </ul>
     </template>
+  </div>
+
+  <!-- M71 — simulation controls (test wake + text→query without being present) -->
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">Simulation (M71)</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Drive the robot remotely — no need to be in the room. Simulate a
+      wake-word hit (full wake path: persona switch, greeting, conversation
+      start) or send typed text into the live conversation as a spoken-style
+      turn.
+    </p>
+
+    <!-- simulate wake-word -->
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <label style="font-size:12px;color:#aaa">wake model:</label>
+      <select x-model="simModel" data-testid="sim-wake-model"
+              style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+        {% for m in wake_models %}
+        <option value="{{ m }}">{{ m }}</option>
+        {% endfor %}
+        {% if not wake_models %}
+        <option value="">(no armed models — guardian default)</option>
+        {% endif %}
+      </select>
+      <button type="button" class="btn btn--primary"
+              data-testid="simulate-wake-btn"
+              :disabled="simBusy"
+              @click="simulateWake()">
+        Simulate wake-word
+      </button>
+    </div>
+
+    <!-- send text into live conversation -->
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <input type="text" x-model="simText" data-testid="sim-text-input"
+             placeholder="Type a message to send to Reachy…"
+             @keydown.enter.prevent="simulateText()"
+             style="flex:1;min-width:220px;background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:5px 8px;font-size:13px">
+      <select x-model="simRole" data-testid="sim-text-role"
+              style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+        <option value="user">as user (LLM responds)</option>
+        <option value="system">as system note</option>
+      </select>
+      <button type="button" class="btn btn--primary"
+              data-testid="simulate-text-btn"
+              :disabled="simBusy"
+              @click="simulateText()">
+        Send text
+      </button>
+    </div>
+    <p class="muted" style="font-size:11px;margin-top:6px" x-show="simResult"
+       x-text="'simulation — ' + simResult"></p>
   </div>
 
   <!-- destructive e-stop controls (M59.4 / M59.5) -->

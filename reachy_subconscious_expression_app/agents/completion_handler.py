@@ -138,9 +138,20 @@ async def drive_to_completion(
 # ---- routing -------------------------------------------------------------
 
 
-def _inject_into_live_conv(text: str) -> None:
-    """Drop a system-note for the live conv app to pick up. The conv app
-    side will tail this file and inject contents as a system role message.
+def _inject_into_live_conv(text: str, *, role: str = "system") -> None:
+    """Drop a note for the live conv app to pick up. The conv app side tails
+    this file and injects each line into the realtime session.
+
+    ``role`` (M71) selects how the conv side should treat the line:
+      * ``"system"`` (default) — passive context note, no LLM response forced.
+        This is the agent-completion routing behaviour (M34) and is preserved.
+      * ``"user"`` — a turn spoken *as the user*, so the realtime LLM
+        processes it and responds. This is what the M71 WebUI "send text"
+        button writes so an operator can drive a query without speaking.
+        The realtime backends support this via
+        ``conversation.item.create(role="user", input_text=...)`` followed by
+        a ``create_response`` — see report: the conv-side tail consumer must
+        honour ``role:"user"`` for this to fire a live response end-to-end.
 
     Concurrent writers (multiple completion_handler coroutines today; the
     M48.2 drainer soon) could interleave bytes within a JSONL line if we
@@ -151,7 +162,7 @@ def _inject_into_live_conv(text: str) -> None:
     inj = CONV_INJECT_FILE
     inj.parent.mkdir(parents=True, exist_ok=True)
     import json as _json
-    line = _json.dumps({"role": "system", "content": text, "ts": time.time()})
+    line = _json.dumps({"role": str(role), "content": text, "ts": time.time()})
     try:
         import fcntl as _fcntl
     except ImportError:
@@ -171,7 +182,7 @@ def _inject_into_live_conv(text: str) -> None:
                     pass
     finally:
         f.close()
-    log.info("injected %d-char output into live conv", len(text))
+    log.info("injected %d-char %s-role note into live conv", len(text), role)
 
 
 def _enqueue_as_notification(text: str, *, agent_name: str) -> None:

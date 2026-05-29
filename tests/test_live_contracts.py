@@ -165,6 +165,31 @@ def test_known_verbs_present():
     assert lc.VERB_TERMINATE_CONV in lc.KNOWN_VERBS
     assert lc.VERB_SLEEP in lc.KNOWN_VERBS
     assert lc.VERB_WAKE in lc.KNOWN_VERBS
+    assert lc.VERB_SIMULATE_WAKE in lc.KNOWN_VERBS  # M71
+
+
+def test_simulate_wake_arg_roundtrip():
+    """M71 — verb + model arg survives write → consume_full."""
+    assert lc.write_guardian_request(lc.VERB_SIMULATE_WAKE, arg="okay_nabu")
+    verb, arg = lc.consume_guardian_request_full()
+    assert verb == "simulate_wake"
+    assert arg == "okay_nabu"
+    # consumed → gone
+    assert lc.consume_guardian_request_full() == (None, None)
+
+
+def test_simulate_wake_bare_verb_via_legacy_consume():
+    """The bare-verb consumer strips the inline arg (back-compat shape)."""
+    assert lc.write_guardian_request(lc.VERB_SIMULATE_WAKE, arg="hey_luna")
+    assert lc.consume_guardian_request() == "simulate_wake"
+
+
+def test_argless_write_has_no_colon():
+    """The 4 legacy verbs (no arg) round-trip unchanged through consume_full."""
+    assert lc.write_guardian_request(lc.VERB_KILL_MOTORS)
+    verb, arg = lc.consume_guardian_request_full()
+    assert verb == "kill_motors"
+    assert arg is None
 
 
 # --- atomicity / no tmp leak --------------------------------------------
