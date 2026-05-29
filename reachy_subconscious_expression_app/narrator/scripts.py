@@ -380,6 +380,11 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "One caveat worth stating plainly. The real time backends do support a user turn through conversation item create, but the conversation side consumer that tails the inject file must honour role user for the live response to fire end to end. If it currently only treats lines as system notes, a small follow up on the conversation app is needed to complete the round trip.",
         "New route tests cover both buttons writing the right request, and a contract test proves the simulate wake verb round trips through write and consume with its model argument intact. The four legacy verbs are unaffected.",
     ],
+    "M59.6": [
+        "Milestone fifty nine point six puts the robot's live lifecycle state right on the landing page.",
+        "The overview tab now carries a colour coded state badge that updates every three seconds. It reads the same shared state contract the signals tab uses, the one the guardian publishes on every transition, so it shows the real state: sleeping in gray, idle in blue, listening in green, thinking in purple, speaking in orange, or muted in red. Beside it a small indicator says whether the wake word is armed. If the guardian is not running, the badge reads offline rather than guessing.",
+        "Nothing new was added on the server. The badge simply polls the existing state endpoint, so it carries no extra cost and degrades gracefully when the file is missing. A new web interface test confirms the badge element, the state fetch, and the live polling are all present on the overview page.",
+    ],
 }
 
 

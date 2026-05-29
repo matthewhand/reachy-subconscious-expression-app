@@ -50,6 +50,19 @@ def test_overview_shows_3d_and_persona_wakeword_map(client):
     assert "Boris is awake" in r.text
 
 
+def test_overview_shows_live_state_badge(client):
+    """The Overview tab carries a live lifecycle-state badge that polls the
+    shared /state contract (same guardian-state the Signals tab reads), so you
+    can see SLEEPING/IDLE/LISTENING/… live without leaving the landing page."""
+    r = client.get("/overview")
+    assert r.status_code == 200
+    # the badge element + its data wiring
+    assert 'data-testid="overview-state-badge"' in r.text
+    assert "fetch('/state')" in r.text
+    # polls live (re-uses the Signals 3s cadence)
+    assert "setInterval" in r.text
+
+
 def test_wake_words_lists_at_least_the_default(client):
     r = client.get("/wake_words")
     assert r.status_code == 200

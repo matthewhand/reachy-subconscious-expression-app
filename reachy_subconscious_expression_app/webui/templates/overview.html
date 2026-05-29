@@ -8,6 +8,46 @@
 
 <section>
   <h3>Live</h3>
+
+  <!-- Live lifecycle state — same /state contract the Signals tab reads
+       (M59.1 guardian-state). Polls every 3s. -->
+  <div x-data="{
+        guardian: null,
+        poll: null,
+        stateColor(s) {
+          return ({
+            SLEEPING:  '#6b7280',  /* gray   */
+            IDLE:      '#2563eb',  /* blue   */
+            LISTENING: '#16a34a',  /* green  */
+            THINKING:  '#7c3aed',  /* purple */
+            SPEAKING:  '#ea580c',  /* orange */
+            MUTED:     '#dc2626',  /* red    */
+          })[s] || '#6b7280';
+        },
+        async fetchState() {
+          try {
+            const r = await fetch('/state');
+            const body = await r.json();
+            this.guardian = body.guardian;
+          } catch (e) { console.warn('overview /state fetch failed', e); }
+        },
+      }"
+      x-init="fetchState(); poll = setInterval(() => fetchState(), 3000)"
+      style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+    <span style="font-size:11px;color:#888">state:</span>
+    <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
+                  ';color:#fff;padding:3px 14px;border-radius:12px;' +
+                  'font-size:14px;font-weight:700;letter-spacing:0.5px;'"
+          x-text="guardian ? guardian.state : 'offline'"
+          data-testid="overview-state-badge"></span>
+    <span x-show="guardian && guardian.wake_word_armed === true"
+          style="font-size:11px;color:#16a34a;font-weight:600">wake word ARMED</span>
+    <span x-show="guardian && guardian.wake_word_armed === false"
+          style="font-size:11px;color:#dc2626;font-weight:600">wake word disarmed</span>
+    <span x-show="!guardian || guardian.wake_word_armed === null"
+          style="font-size:11px;color:#888">wake word: unknown</span>
+  </div>
+
   <div style="min-height:260px">
     <canvas id="reachy-3d" width="640" height="260"></canvas>
   </div>
