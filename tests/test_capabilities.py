@@ -44,6 +44,17 @@ def test_announcement_skips_help_model_as_a_persona_but_advertises_help():
     assert "hear this list again" in text
 
 
+def test_announcement_ends_on_help_word_so_a_late_listener_can_replay():
+    # The help-replay line must be the LAST thing spoken: if the user tuned
+    # in late and missed the persona wake-words, they still hear how to repeat
+    # the whole list.
+    armed = ["okay_nabu", "hey_luna", "okay_computer"]
+    text = capabilities.build_capability_announcement(armed)
+    assert text.rstrip().endswith("hear this list again.")
+    # ...and it comes AFTER the stop-word line.
+    assert text.index("stop to end a conversation") < text.index("hear this list again")
+
+
 def test_announcement_omits_help_line_when_help_word_not_armed():
     armed = ["okay_nabu"]
     text = capabilities.build_capability_announcement(armed)

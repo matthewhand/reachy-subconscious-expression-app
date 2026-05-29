@@ -79,11 +79,14 @@ def build_capability_announcement(
         parts.append("Here is what you can say.")
         parts.extend(persona_lines)
 
+    parts.append(f"Say {stop_word} to end a conversation.")
+
+    # End on the help word so the last thing the user hears is how to replay
+    # this whole list — that's the moment they're most likely to want it.
     if help_model in armed_models:
         parts.append(
-            f"Say {humanize_wake_id(help_model)} any time to hear this list "
-            f"again."
+            f"And say {humanize_wake_id(help_model)} any time to hear this "
+            f"list again."
         )
 
-    parts.append(f"And say {stop_word} to end a conversation.")
     return " ".join(parts)
