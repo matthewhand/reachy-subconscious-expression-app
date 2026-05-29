@@ -57,8 +57,15 @@ VERB_SLEEP = "sleep"
 VERB_WAKE = "wake"
 VERB_KILL_MOTORS = "kill_motors"          # disable motors NOW, no goto_sleep animation
 VERB_TERMINATE_CONV = "terminate_conv"    # kill the conv LLM process, re-arm wakeword
+# M71 — operator simulates a wake-word hit from the WebUI (no mic). Carries the
+# model name as an argument so the guardian fires the full wake path for the
+# chosen wake-word (persona switch + greet + conv start), exactly as if the mic
+# had heard it. The arg rides on line 0 as ``simulate_wake:<model>`` (see
+# write_guardian_request); the legacy two-line action\nreason payload still parses.
+VERB_SIMULATE_WAKE = "simulate_wake"
 KNOWN_VERBS = frozenset(
-    {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV}
+    {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
+     VERB_SIMULATE_WAKE}
 )
 
 
@@ -305,19 +312,53 @@ def clear_conv_pid(path: Path | None = None) -> None:
 # --- control channel (shared with the M8 sleep/wake WebUI routes) -------
 
 
-def write_guardian_request(verb: str, *, path: Path | None = None) -> bool:
-    """Write a single control verb for the guardian poll-loop to consume."""
-    return _atomic_write_text(path or guardian_request_file(), f"{verb.strip()}\n")
+def write_guardian_request(
+    verb: str, *, arg: str | None = None, path: Path | None = None
+) -> bool:
+    """Write a single control verb for the guardian poll-loop to consume.
+
+    M71 — an optional ``arg`` is encoded inline on the verb line as
+    ``verb:arg`` (e.g. ``simulate_wake:okay_nabu``). The guardian's
+    ``_request_poll_loop`` reads line 0 as the verb token and splits on the
+    first ``:`` to recover the argument; verbs without a colon (the four
+    legacy verbs) parse unchanged, so this is fully back-compatible with the
+    existing two-line ``action\\nreason`` payload the WebUI writes.
+    """
+    token = verb.strip()
+    if arg is not None and str(arg).strip():
+        token = f"{token}:{str(arg).strip()}"
+    return _atomic_write_text(path or guardian_request_file(), f"{token}\n")
 
 
 def consume_guardian_request(path: Path | None = None) -> str | None:
-    """Read + delete the pending control verb. Returns the verb or None."""
+    """Read + delete the pending control verb. Returns the verb or None.
+
+    Returns only the bare verb token (any inline ``:arg`` is stripped). Use
+    ``consume_guardian_request_full`` to recover the argument too.
+    """
+    verb, _arg = consume_guardian_request_full(path)
+    return verb
+
+
+def consume_guardian_request_full(
+    path: Path | None = None,
+) -> tuple[str | None, str | None]:
+    """Read + delete the pending request. Returns ``(verb, arg)``.
+
+    ``arg`` is the inline argument after the first ``:`` on line 0 (M71), or
+    None when absent. Both are None when there is no pending request.
+    """
     p = path or guardian_request_file()
     try:
         if not p.exists():
-            return None
-        verb = p.read_text().strip()
+            return None, None
+        first = p.read_text().splitlines()[0].strip() if p.read_text().strip() else ""
         p.unlink(missing_ok=True)
-        return verb or None
+        if not first:
+            return None, None
+        verb, _, arg = first.partition(":")
+        return (verb.strip() or None), (arg.strip() or None)
     except OSError:
-        return None
+        return None, None
+    except IndexError:
+        return None, None

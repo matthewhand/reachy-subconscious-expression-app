@@ -356,6 +356,13 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The wake event handler also used to read the lifecycle state twice, once to pick the persona and once to choose the branch, with a synthesis step in between during which the state could shift. It now takes one snapshot for the whole decision, and wake re validates that the robot is sleeping inside the lock, so the branch is safe even if the state changes after the snapshot.",
         "Three new tests prove sleep and wake actually acquire the lock by holding it from the test thread and confirming the call blocks until release, and prove the lock is re entrant by running the real spawn path inside wake without deadlocking. Forty six guardian tests green.",
     ],
+    "M71": [
+        "Milestone seventy one adds two simulation buttons to the web interface, so you can drive Reachy without being in the room.",
+        "The first button simulates a wake word. You pick which armed wake model to fire from a drop down, press the button, and the guardian runs the exact same wake path it would run if the microphone had heard that word. The persona switches to match the wake word, the antennas flick, the chosen character announces itself in its own voice, and the conversation starts. Under the hood the web interface writes a new control verb, simulate wake, with the model name carried inline on the same line as model colon name. The guardian's poll loop splits that and calls the real wake event handler with a perfect score of one point zero. The four older verbs have no colon, so they parse exactly as before.",
+        "The second button sends typed text straight into the live conversation. You type a message, choose whether it lands as a user turn or a passive system note, and press send. As a user turn it is delivered as if you had spoken it, so the real time model processes it and answers. This reuses the existing inject file that the conversation app tails. The inject helper gained a role argument, defaulting to system to preserve the agent completion behaviour, and the new button writes role user.",
+        "One caveat worth stating plainly. The real time backends do support a user turn through conversation item create, but the conversation side consumer that tails the inject file must honour role user for the live response to fire end to end. If it currently only treats lines as system notes, a small follow up on the conversation app is needed to complete the round trip.",
+        "New route tests cover both buttons writing the right request, and a contract test proves the simulate wake verb round trips through write and consume with its model argument intact. The four legacy verbs are unaffected.",
+    ],
 }
 
 

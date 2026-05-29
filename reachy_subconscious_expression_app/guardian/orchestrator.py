@@ -612,13 +612,19 @@ class Guardian:
                 request_file.unlink()  # consume
                 if not lines:
                     continue
-                action = lines[0].strip()
+                # M71: line 0 may carry an inline arg as ``verb:arg``
+                # (e.g. simulate_wake:okay_nabu). The legacy 4 verbs have no
+                # colon, so they parse unchanged.
+                action, _, arg = lines[0].strip().partition(":")
+                action = action.strip()
+                arg = arg.strip() or None
                 reason = lines[1].strip() if len(lines) > 1 else "request"
-                self._handle_request_verb(action, reason)
+                self._handle_request_verb(action, reason, arg=arg)
             except Exception:
                 log.exception("request poll iteration failed")
 
-    def _handle_request_verb(self, action: str, reason: str = "request") -> None:
+    def _handle_request_verb(self, action: str, reason: str = "request",
+                             *, arg: str | None = None) -> None:
         """Dispatch a single control verb. Never raises (caller is the loop)."""
         try:
             if action == live_contracts.VERB_SLEEP:
@@ -629,6 +635,11 @@ class Guardian:
                 self.kill_motors(reason=f"request:{reason}")
             elif action == live_contracts.VERB_TERMINATE_CONV:
                 self.terminate_conv(reason=f"request:{reason}")
+            elif action == live_contracts.VERB_SIMULATE_WAKE:
+                # M71: operator-simulated wake-word — run the full wake path
+                # for the requested model (arg), score=1.0 as if mic-detected.
+                model = arg or (self.wake_models[0] if self.wake_models else "okay_nabu")
+                self._on_wake_event(model, score=1.0)
             else:
                 log.warning("unknown guardian request action: %r", action)
         except Exception:
