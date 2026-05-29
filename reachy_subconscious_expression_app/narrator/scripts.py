@@ -382,7 +382,7 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
     ],
     "M59.6": [
         "Milestone fifty nine point six puts the robot's live lifecycle state right on the landing page.",
-        "The overview tab now carries a colour coded state badge that updates every three seconds. It reads the same shared state contract the signals tab uses, the one the guardian publishes on every transition, so it shows the real state: sleeping in gray, idle in blue, listening in green, thinking in purple, speaking in orange, or muted in red. Beside it a small indicator says whether the wake word is armed. If the guardian is not running, the badge reads offline rather than guessing.",
+        "The overview tab now carries a colour coded state badge that updates every three seconds. It reads the same shared state contract the signals tab uses, the one the guardian publishes on every transition, so it shows the real state: sleeping in gray, idle in blue, listening in green, thinking in purple, speaking in orange, or muted in red. Beside it a small indicator says whether the wake word is armed, and a second badge shows which persona is currently active. If the guardian is not running, the badge reads offline rather than guessing.",
         "Nothing new was added on the server. The badge simply polls the existing state endpoint, so it carries no extra cost and degrades gracefully when the file is missing. A new web interface test confirms the badge element, the state fetch, and the live polling are all present on the overview page.",
     ],
 }

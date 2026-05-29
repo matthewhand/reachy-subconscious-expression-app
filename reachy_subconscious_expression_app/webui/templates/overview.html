@@ -13,6 +13,7 @@
        (M59.1 guardian-state). Polls every 3s. -->
   <div x-data="{
         guardian: null,
+        persona: null,
         poll: null,
         stateColor(s) {
           return ({
@@ -29,6 +30,7 @@
             const r = await fetch('/state');
             const body = await r.json();
             this.guardian = body.guardian;
+            this.persona = body.current_persona;
           } catch (e) { console.warn('overview /state fetch failed', e); }
         },
       }"
@@ -46,6 +48,13 @@
           style="font-size:11px;color:#dc2626;font-weight:600">wake word disarmed</span>
     <span x-show="!guardian || guardian.wake_word_armed === null"
           style="font-size:11px;color:#888">wake word: unknown</span>
+
+    <span style="margin-left:auto;font-size:11px;color:#888">persona:</span>
+    <span x-show="persona"
+          style="background:#1f3a5f;color:#cde;padding:3px 12px;border-radius:12px;font-size:13px;font-weight:700"
+          data-testid="overview-persona-badge"
+          x-text="persona ? persona.name : ''"></span>
+    <span x-show="!persona" style="font-size:11px;color:#666">none</span>
   </div>
 
   <div style="min-height:260px">

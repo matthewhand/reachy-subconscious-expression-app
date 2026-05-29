@@ -61,6 +61,8 @@ def test_overview_shows_live_state_badge(client):
     assert "fetch('/state')" in r.text
     # polls live (re-uses the Signals 3s cadence)
     assert "setInterval" in r.text
+    # active-persona badge sits alongside the state badge
+    assert 'data-testid="overview-persona-badge"' in r.text
 
 
 def test_wake_words_lists_at_least_the_default(client):
