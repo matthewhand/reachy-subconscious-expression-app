@@ -1,0 +1,323 @@
+"""Live-ops file-backed contracts (M59).
+
+Tiny cross-process pub/sub between the four moving parts of the live
+conversation→expression pipeline, all of which run as **separate
+processes**:
+
+    * the conversation app   (bin/conv_motorless.py)      — backend identity
+    * the transcript bridge  (bin/transcript_to_motion.py) — heard text + LLM categorisation
+    * the guardian/body      (subconscious-body service)   — listening state + e-stop verbs
+    * the WebUI              (reachy-subconscious-webui)    — reads all of the above
+
+Like ``subconscious/motor_state.py`` (M36) this is deliberately a set of
+small JSON files on ``/tmp`` (tmpfs / RAM-backed on the Pi → zero SD-card
+wear, wiped on reboot which is correct for *live* state). Atomic
+``os.replace`` makes torn reads impossible; every function is best-effort
+and MUST NOT raise into a caller's hot path.
+
+This module is the **interface** the M59 fan-out agents code against:
+producers call the ``write_*`` / ``append_*`` helpers; the WebUI calls the
+``read_*`` helpers; no producer imports another producer.
+
+Contracts
+---------
+guardian state   /tmp/reachy-guardian-state.json   {state, wake_word_armed, since_ts, updated_at}
+transcript feed  /tmp/reachy-transcript.jsonl       one JSON object per line (bounded, newest kept)
+conv backend     /tmp/reachy-conv-backend.json      {backend, display, model, connection_mode, updated_at}
+conv pidfile     /tmp/reachy-conv.pid               bare PID int (for terminate-conversation)
+control channel  /tmp/reachy-guardian-request.txt   one verb per write (shared with the M8 sleep/wake routes)
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("live_contracts")
+
+# --- paths (all env-overridable for tests + advanced ops) ---------------
+
+GUARDIAN_STATE_FILE_DEFAULT = Path("/tmp/reachy-guardian-state.json")
+TRANSCRIPT_FILE_DEFAULT = Path("/tmp/reachy-transcript.jsonl")
+CONV_BACKEND_FILE_DEFAULT = Path("/tmp/reachy-conv-backend.json")
+CONV_PIDFILE_DEFAULT = Path("/tmp/reachy-conv.pid")
+GUARDIAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guardian-request.txt")
+
+# Bound the transcript ring so a long session can't grow /tmp unbounded.
+MAX_TRANSCRIPT_LINES = 500
+
+# Control verbs the WebUI may write and the guardian poll-loop consumes.
+# "sleep"/"wake" predate M59 (M8). M59 adds the two e-stop verbs.
+VERB_SLEEP = "sleep"
+VERB_WAKE = "wake"
+VERB_KILL_MOTORS = "kill_motors"          # disable motors NOW, no goto_sleep animation
+VERB_TERMINATE_CONV = "terminate_conv"    # kill the conv LLM process, re-arm wakeword
+KNOWN_VERBS = frozenset(
+    {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV}
+)
+
+
+def _resolve(env: str, default: Path) -> Path:
+    override = os.environ.get(env)
+    return Path(override) if override else default
+
+
+def guardian_state_file() -> Path:
+    return _resolve("REACHY_GUARDIAN_STATE_FILE", GUARDIAN_STATE_FILE_DEFAULT)
+
+
+def transcript_file() -> Path:
+    return _resolve("REACHY_TRANSCRIPT_FILE", TRANSCRIPT_FILE_DEFAULT)
+
+
+def conv_backend_file() -> Path:
+    return _resolve("REACHY_CONV_BACKEND_FILE", CONV_BACKEND_FILE_DEFAULT)
+
+
+def conv_pidfile() -> Path:
+    return _resolve("REACHY_CONV_PIDFILE", CONV_PIDFILE_DEFAULT)
+
+
+def guardian_request_file() -> Path:
+    return _resolve("REACHY_GUARDIAN_REQUEST_FILE", GUARDIAN_REQUEST_FILE_DEFAULT)
+
+
+# --- atomic write helper ------------------------------------------------
+
+
+def _atomic_write_text(path: Path, text: str) -> bool:
+    """Atomic tmp+rename write. Returns True on success, never raises."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".lc-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, path)
+            return True
+        finally:
+            # If replace already moved tmp this is a no-op; otherwise clean up.
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
+    except Exception:  # pragma: no cover - defensive
+        log.debug("atomic write failed for %s", path, exc_info=True)
+        return False
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> bool:
+    try:
+        text = json.dumps(payload)
+    except (TypeError, ValueError):
+        log.debug("json encode failed for %s", path, exc_info=True)
+        return False
+    return _atomic_write_text(path, text)
+
+
+# --- guardian state -----------------------------------------------------
+
+
+def write_guardian_state(
+    state: str,
+    *,
+    wake_word_armed: bool = True,
+    since_ts: float | None = None,
+    path: Path | None = None,
+) -> bool:
+    """Publish the guardian's current lifecycle state.
+
+    ``state`` is one of the M8 state-machine names
+    (SLEEPING/IDLE/LISTENING/THINKING/SPEAKING/MUTED). ``wake_word_armed``
+    reflects whether the wake-word listener is actively able to fire.
+    """
+    now = time.time()
+    payload = {
+        "state": str(state),
+        "wake_word_armed": bool(wake_word_armed),
+        "since_ts": float(since_ts) if since_ts is not None else now,
+        "updated_at": now,
+    }
+    return _atomic_write_json(path or guardian_state_file(), payload)
+
+
+def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
+    """Best-effort read. None on missing/corrupt."""
+    p = path or guardian_state_file()
+    try:
+        if not p.exists():
+            return None
+        data = json.loads(p.read_text())
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+# --- transcript + categorisation feed -----------------------------------
+
+
+def append_transcript_event(
+    *,
+    text: str,
+    role: str = "user",
+    intent: str | None = None,
+    primitives: list[str] | None = None,
+    intensity: float | None = None,
+    model: str | None = None,
+    latency_s: float | None = None,
+    announce_text: str | None = None,
+    ts: float | None = None,
+    path: Path | None = None,
+) -> bool:
+    """Append one heard-utterance + its LLM categorisation to the ring.
+
+    Whole-file rewrite (read → append → trim to MAX_TRANSCRIPT_LINES →
+    atomic replace) so readers never see a torn line. The file is on tmpfs
+    so the O(n) rewrite is cheap and wears no disk.
+    """
+    p = path or transcript_file()
+    event = {
+        "ts": float(ts) if ts is not None else time.time(),
+        "role": str(role),
+        "text": str(text),
+        "intent": intent,
+        "primitives": list(primitives) if primitives is not None else [],
+        "intensity": intensity,
+        "model": model,
+        "latency_s": latency_s,
+        "announce_text": announce_text,
+    }
+    try:
+        lines: list[str] = []
+        if p.exists():
+            lines = p.read_text(encoding="utf-8").splitlines()
+        lines.append(json.dumps(event))
+        if len(lines) > MAX_TRANSCRIPT_LINES:
+            lines = lines[-MAX_TRANSCRIPT_LINES:]
+        return _atomic_write_text(p, "\n".join(lines) + "\n")
+    except Exception:
+        log.debug("append_transcript_event failed", exc_info=True)
+        return False
+
+
+def read_transcript_events(
+    *,
+    since_s: float | None = None,
+    limit: int | None = None,
+    path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return parsed transcript events, oldest→newest.
+
+    ``since_s`` keeps only events within the last N seconds. ``limit`` keeps
+    only the most recent N. Malformed lines are skipped individually; a
+    missing file yields ``[]``.
+    """
+    p = path or transcript_file()
+    out: list[dict[str, Any]] = []
+    try:
+        if not p.exists():
+            return []
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                out.append(obj)
+    except Exception:
+        return []
+    if since_s is not None:
+        cutoff = time.time() - float(since_s)
+        out = [e for e in out if float(e.get("ts") or 0) >= cutoff]
+    if limit is not None and limit >= 0:
+        out = out[-limit:]
+    return out
+
+
+# --- conversation backend identity --------------------------------------
+
+
+def write_conv_backend(
+    *,
+    backend: str,
+    display: str | None = None,
+    model: str | None = None,
+    connection_mode: str | None = None,
+    path: Path | None = None,
+) -> bool:
+    """Publish which realtime API the conversation app is using."""
+    payload = {
+        "backend": str(backend),
+        "display": display,
+        "model": model,
+        "connection_mode": connection_mode,
+        "updated_at": time.time(),
+    }
+    return _atomic_write_json(path or conv_backend_file(), payload)
+
+
+def read_conv_backend(path: Path | None = None) -> dict[str, Any] | None:
+    p = path or conv_backend_file()
+    try:
+        if not p.exists():
+            return None
+        data = json.loads(p.read_text())
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+# --- conv pidfile (for terminate-conversation) --------------------------
+
+
+def write_conv_pid(pid: int | None = None, *, path: Path | None = None) -> bool:
+    pid = int(pid) if pid is not None else os.getpid()
+    return _atomic_write_text(path or conv_pidfile(), f"{pid}\n")
+
+
+def read_conv_pid(path: Path | None = None) -> int | None:
+    p = path or conv_pidfile()
+    try:
+        if not p.exists():
+            return None
+        return int(p.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def clear_conv_pid(path: Path | None = None) -> None:
+    p = path or conv_pidfile()
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# --- control channel (shared with the M8 sleep/wake WebUI routes) -------
+
+
+def write_guardian_request(verb: str, *, path: Path | None = None) -> bool:
+    """Write a single control verb for the guardian poll-loop to consume."""
+    return _atomic_write_text(path or guardian_request_file(), f"{verb.strip()}\n")
+
+
+def consume_guardian_request(path: Path | None = None) -> str | None:
+    """Read + delete the pending control verb. Returns the verb or None."""
+    p = path or guardian_request_file()
+    try:
+        if not p.exists():
+            return None
+        verb = p.read_text().strip()
+        p.unlink(missing_ok=True)
+        return verb or None
+    except OSError:
+        return None
