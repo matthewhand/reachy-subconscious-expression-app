@@ -871,3 +871,100 @@ def test_run_enqueues_boot_announce(queue, lc_paths, monkeypatch):
     drained = queue.drain()
     assert any(d.announce_text and d.announce_text.startswith("Reachy online.")
                for d in drained)
+
+
+# ---- M76: don't auto-sleep mid-conversation ------------------------------
+
+def test_conscious_hook_is_active_false_by_default():
+    """The no-op base hook (dev/bench + the `noop` containment hook) reports
+    no chat, so idle-sleep behaves exactly as before when no real conv runs."""
+    assert ConsciousHook().is_active() is False
+    assert RecordingHook().is_active() is False
+
+
+def test_systemd_hook_is_active_true(monkeypatch):
+    class _R:
+        stdout = "active\n"
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.subprocess.run",
+        lambda *a, **k: _R(),
+    )
+    assert SystemdConsciousHook("conv.service").is_active() is True
+
+
+def test_systemd_hook_is_active_false_when_inactive(monkeypatch):
+    class _R:
+        stdout = "inactive\n"
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.subprocess.run",
+        lambda *a, **k: _R(),
+    )
+    assert SystemdConsciousHook("conv.service").is_active() is False
+
+
+def test_systemd_hook_is_active_false_on_probe_error(monkeypatch):
+    """A systemctl glitch must NEVER pin the robot awake — fail to inactive."""
+    def _boom(*a, **k):
+        raise OSError("systemctl missing")
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.subprocess.run",
+        _boom,
+    )
+    assert SystemdConsciousHook("conv.service").is_active() is False
+
+
+def test_chat_active_delegates_to_hook(queue):
+    class _ActiveHook(ConsciousHook):
+        def is_active(self) -> bool:
+            return True
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=_ActiveHook())
+    assert g._chat_active() is True
+
+
+def test_chat_active_swallows_hook_exception(queue):
+    class _BoomHook(ConsciousHook):
+        def is_active(self) -> bool:
+            raise RuntimeError("hook blew up")
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=_BoomHook())
+    # A raising probe is treated as "no chat" so it can't pin the robot awake.
+    assert g._chat_active() is False
+
+
+def test_inactivity_loop_defers_sleep_while_chat_active(queue, monkeypatch):
+    """Core M76 contract: while the conv reports active, the inactivity timer
+    must NOT sleep (even when idle age is huge) AND must keep touching the
+    activity clock so a full grace window elapses after the chat ends."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), t_idle_sleep_s=0.05)
+    # Pretend the user has been "idle" forever (no transcript/activity touches).
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 9999.0)
+
+    slept: list[str] = []
+    touched: list[bool] = []
+    monkeypatch.setattr(g, "sleep", lambda reason="": slept.append(reason))
+    monkeypatch.setattr(g, "touch_activity", lambda: touched.append(True))
+
+    chat = {"active": True}
+    monkeypatch.setattr(g, "_chat_active", lambda: chat["active"])
+
+    t = threading.Thread(target=g._inactivity_loop, daemon=True)
+    t.start()
+    try:
+        time.sleep(0.2)  # many ~10ms iterations
+        assert slept == [], "guardian slept mid-chat"
+        assert touched, "activity clock not kept fresh during chat"
+
+        # Chat ends — within an idle window it should now sleep.
+        chat["active"] = False
+        deadline = time.monotonic() + 2.0
+        while not slept and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert slept, "guardian never slept after chat ended"
+        assert slept[0] == "inactivity-timer"
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)

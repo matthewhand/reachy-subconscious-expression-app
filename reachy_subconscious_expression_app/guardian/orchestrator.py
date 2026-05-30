@@ -146,6 +146,18 @@ class ConsciousHook:
     def stop(self) -> None:
         log.info("conscious-hook stop (no-op default)")
 
+    def is_active(self) -> bool:
+        """True iff a conversation is currently running.
+
+        M76: the guardian's inactivity timer uses this to AVOID auto-sleeping
+        mid-chat — while the conversation owns the interaction, *it* decides
+        when the chat is over, not the guardian's coarse 5-min idle proxy.
+        The no-op default is always inactive (dev/bench + the ``noop``
+        containment hook), so idle-sleep behaves exactly as before when no
+        real conv is wired.
+        """
+        return False
+
 
 class SystemdConsciousHook(ConsciousHook):
     """M11 will use this to actually start/stop the conv service."""
@@ -168,6 +180,24 @@ class SystemdConsciousHook(ConsciousHook):
             log.info("conscious systemd stop: %s", self.service)
         except Exception:
             log.exception("conscious systemd stop failed")
+
+    def is_active(self) -> bool:
+        """M76: conversation is live iff the conv unit is ``active``.
+
+        ``systemctl is-active`` is the source of truth — no dependency on the
+        (currently unwired) conv-alive heartbeat / transcript contracts. No
+        sudo needed for a read. Any failure (timeout, systemctl missing) →
+        treat as inactive so a probe glitch can never PIN the robot awake
+        forever; worst case we fall back to the plain idle-sleep timer.
+        """
+        try:
+            r = subprocess.run(["systemctl", "is-active", self.service],
+                               capture_output=True, text=True, timeout=5)
+            return r.stdout.strip() == "active"
+        except Exception:
+            log.debug("conscious is_active probe failed; assuming inactive",
+                      exc_info=True)
+            return False
 
 
 class Guardian:
@@ -707,11 +737,33 @@ class Guardian:
                 return
             if self.state.current == State.SLEEPING:
                 continue
+            # M76: never auto-sleep mid-conversation. While the conv app is
+            # running it owns end-of-chat detection; the guardian's 5-min idle
+            # timer is just a proxy for "no interaction" and must defer. Keep
+            # the activity clock fresh so a FULL idle window elapses after the
+            # chat actually ends before we sleep (grace period).
+            if self._chat_active():
+                self.touch_activity()
+                continue
             age = self.last_user_event_age()
             if age > self.t_idle_sleep_s:
                 log.info("inactivity-timer: idle for %.0fs > %.0fs — sleeping",
                          age, self.t_idle_sleep_s)
                 self.sleep(reason="inactivity-timer")
+
+    def _chat_active(self) -> bool:
+        """True iff a conversation is in progress (M76).
+
+        Delegates to the conscious hook so the signal works for whatever
+        backs conv today (systemd unit) or tomorrow (in-process, M62), and
+        stays False under the no-op / containment hook. Never raises — a
+        failed probe is treated as "no chat" so it can't pin the robot awake.
+        """
+        try:
+            return bool(self.conscious.is_active())
+        except Exception:
+            log.exception("conscious.is_active() raised; treating as inactive")
+            return False
 
     # Backwards-compat alias so any external caller (tests, other modules)
     # that still references _watchdog_loop keeps working. Schedule for
