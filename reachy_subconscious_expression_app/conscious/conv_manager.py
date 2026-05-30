@@ -32,6 +32,7 @@ import logging
 import threading
 
 from ..queue import DesiresQueue
+from .conv_prompt import install_prompt_filter, remove_prompt_filter
 from .conv_tools import restore_motion_tools, strip_motion_tools
 from .movement_bridge import ConvMovementBridge
 from .transcript_tap import install_transcript_tap, remove_transcript_tap
@@ -143,6 +144,7 @@ class ConvManager:
         self.bridge: ConvMovementBridge | None = None
         self._transcript_tap = None
         self._tools_token = None
+        self._prompt_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -206,6 +208,15 @@ class ConvManager:
         # for this session only; restored in the finally.
         self._tools_token = strip_motion_tools()
 
+        # M80 — strip the now-stale movement/expression guidance from the conv
+        # model's session prompt. M79 removed the body-motion tools, but the
+        # vendor prompt still tells the model "the head can move" / "enable head
+        # tracking", inviting it to narrate gestures it can no longer perform.
+        # We wrap conv's get_session_instructions to drop those lines and append
+        # an authoritative "your body is animated automatically; don't move or
+        # narrate movement" clause. Restored in the finally.
+        self._prompt_token = install_prompt_filter()
+
         log.info("conv loop starting in-process (motor-free, shared connection)")
         try:
             conv_run(
@@ -216,6 +227,7 @@ class ConvManager:
                 instance_path=self.instance_path,
             )
         finally:
+            remove_prompt_filter(getattr(self, "_prompt_token", None))
             restore_motion_tools(getattr(self, "_tools_token", None))
             remove_transcript_tap(getattr(self, "_transcript_tap", None))
             conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
