@@ -270,3 +270,140 @@ def test_make_default_llm_noop_default(monkeypatch):
     monkeypatch.delenv("EXPRESS_LLM_MODE", raising=False)
     fn = ex_mod.make_default_llm()
     assert fn is ex_mod.noop_llm
+
+
+# ---- M78: engaged_fn engagement gate -------------------------------------
+
+def test_engaged_fn_overrides_state_gate_open(queue):
+    """When engaged_fn is supplied, it replaces the SPEAKING/THINKING check —
+    an IDLE state machine still gates OPEN if engaged_fn returns True."""
+    sm = StateMachine(initial=State.IDLE)  # would normally gate closed
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True)
+    assert ex.is_gated_open() is True
+
+
+def test_engaged_fn_closes_gate_when_false(queue):
+    """engaged_fn False keeps the gate closed even in SPEAKING state."""
+    sm = StateMachine(initial=State.IDLE)
+    sm.transition(State.LISTENING)
+    sm.transition(State.THINKING)
+    sm.transition(State.SPEAKING)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: False)
+    assert ex.is_gated_open() is False
+
+
+def test_engaged_fn_exception_closes_gate(queue):
+    """A raising engaged_fn must fail closed, not crash the gate check."""
+    def boom() -> bool:
+        raise RuntimeError("probe failed")
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=boom)
+    assert ex.is_gated_open() is False
+
+
+# ---- M78: word-threshold content gate ------------------------------------
+
+def _write_history(path, turns):
+    """Write (role, content) turns as JSON lines to the history file."""
+    import json
+    lines = [json.dumps({"role": r, "content": c}) for r, c in turns]
+    path.write_text("\n".join(lines) + ("\n" if lines else ""))
+
+
+def test_word_threshold_blocks_until_enough_new_words(queue, tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    hist = tmp_path / "chat.jsonl"
+    monkeypatch.setattr(ex_mod, "CHAT_HISTORY_FILE", hist)
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True, word_threshold=10)
+
+    # 5 words — below threshold of 10 → still closed.
+    _write_history(hist, [("user", "one two three four five")])
+    assert ex.is_gated_open() is False
+
+    # 5 more words (10 total new) → now open.
+    _write_history(hist, [("user", "one two three four five"),
+                          ("assistant", "six seven eight nine ten")])
+    assert ex.is_gated_open() is True
+
+
+def test_word_threshold_consumed_on_step(queue, tmp_path, monkeypatch):
+    """After a step fires, the word budget resets — the next expression needs
+    another word_threshold words of fresh transcript."""
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    hist = tmp_path / "chat.jsonl"
+    monkeypatch.setattr(ex_mod, "CHAT_HISTORY_FILE", hist)
+
+    _write_history(hist, [("user", "one two three four five six seven eight nine ten")])
+
+    fired = []
+
+    def fake_llm(history, prompt):
+        fired.append(1)
+        return MotionDesire(source="ambient", intent="amused")
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True, word_threshold=10, llm=fake_llm)
+
+    assert ex.step() is not None       # 10 new words → fires
+    assert ex.is_gated_open() is False  # budget consumed → closed again
+    assert ex.step() is None            # no new words → no second fire
+    assert len(fired) == 1
+
+
+def test_start_seeds_word_baseline(queue, tmp_path, monkeypatch):
+    """A backlog present at start() must not trigger an immediate burst —
+    only words appended AFTER start() count toward the first expression."""
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    hist = tmp_path / "chat.jsonl"
+    monkeypatch.setattr(ex_mod, "CHAT_HISTORY_FILE", hist)
+
+    # Pre-existing backlog well above the threshold.
+    _write_history(hist, [("user", " ".join(["word"] * 50))])
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True, word_threshold=10)
+    # Seed the baseline as start() does (without spawning the thread).
+    ex._words_at_last_call = ex._refresh_word_count()
+    assert ex.is_gated_open() is False  # backlog doesn't count
+
+
+def test_refresh_word_count_rebaselines_on_clear(queue, tmp_path, monkeypatch):
+    """A new session truncates the file; the cursor resets and fresh words
+    count from zero rather than going negative."""
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    hist = tmp_path / "chat.jsonl"
+    monkeypatch.setattr(ex_mod, "CHAT_HISTORY_FILE", hist)
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, word_threshold=10)
+
+    _write_history(hist, [("user", "a b c d e"), ("assistant", "f g h i j")])
+    assert ex._refresh_word_count() == 10
+    assert ex._lines_consumed == 2
+
+    # New session clears + writes fresh content.
+    _write_history(hist, [("user", "x y z")])
+    # cursor (2) > new line count (1) → reset to 0, then add the 3 new words.
+    assert ex._refresh_word_count() == 13
+    assert ex._lines_consumed == 1
+
+
+def test_word_threshold_zero_is_disabled(queue, tmp_path, monkeypatch):
+    """word_threshold=0 preserves historical behaviour — no content gate."""
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    hist = tmp_path / "chat.jsonl"
+    monkeypatch.setattr(ex_mod, "CHAT_HISTORY_FILE", hist)
+    # No history at all.
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True, word_threshold=0)
+    assert ex.is_gated_open() is True  # content gate inactive

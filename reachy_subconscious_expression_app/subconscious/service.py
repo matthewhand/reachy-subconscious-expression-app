@@ -31,6 +31,7 @@ from ..conscious.conv_activity import conversation_activity_age_s
 from ..queue import DesiresQueue
 from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate
 from . import motor_state
+from .expression_llm import ExpressionLLM, make_default_llm, noop_llm
 from .motion_executor import execute_desire
 from .motor_watchdog import MotorWatchdog
 from .state_machine import State, StateMachine
@@ -54,6 +55,14 @@ T_IDLE_MOTOR_SLEEP_S = float(os.environ.get("IDLE_MOTOR_SLEEP_S", "15"))
 # wants conversation to take priority. A notification-only idle has no
 # touchpoints, so it still naps after the normal 15 s.
 CONV_NAP_GRACE_S = float(os.environ.get("REACHY_CONV_NAP_GRACE_S", "120"))
+
+# M78 — transcript-driven ambient expression. The ExpressionLLM reads the live
+# conversation transcript and emits ambient MotionDesires. Content-driven
+# cadence: one ambient expression per this many words of NEW transcript, so HF
+# cost tracks how much was actually said (nothing while quiet). A small throttle
+# floor still prevents a burst when a big chunk of transcript lands at once.
+EXPRESS_WORD_THRESHOLD = int(os.environ.get("EXPRESS_WORD_THRESHOLD", "100"))
+EXPRESS_MIN_THROTTLE_S = float(os.environ.get("EXPRESS_MIN_THROTTLE_S", "2.0"))
 
 # M12 — start-asleep flag. When true, the subconscious enters
 # motors-at-rest immediately on boot and waits for the first desire
@@ -273,6 +282,45 @@ class SubconsciousService:
                     log.exception("power controller failed to start (non-fatal)")
                     power_ctrl = None
 
+                # M78 — transcript-driven ambient expression. Only when a real
+                # LLM backend is configured (EXPRESS_LLM_MODE=instructor|hf);
+                # with the noop default this stays None so bench/standalone is
+                # unaffected and incurs no HF cost. The chooser runs on its own
+                # daemon thread, but the MotionDesires it enqueues are animated
+                # by THIS motor-owner loop — it never touches motors directly.
+                # Engagement is the M62 conversation heartbeat (the folded state
+                # machine never enters SPEAKING/THINKING), and cadence is
+                # content-driven: one expression per EXPRESS_WORD_THRESHOLD words
+                # of new transcript. All failures swallowed — never blocks the loop.
+                expression_llm = None
+                try:
+                    express_backend = make_default_llm()
+                    if express_backend is not noop_llm:
+                        expression_llm = ExpressionLLM(
+                            state=self.state,
+                            queue=self.queue,
+                            llm=express_backend,
+                            t_throttle_s=EXPRESS_MIN_THROTTLE_S,
+                            engaged_fn=lambda: (
+                                conversation_activity_age_s() < CONV_NAP_GRACE_S
+                            ),
+                            word_threshold=EXPRESS_WORD_THRESHOLD,
+                        )
+                        expression_llm.start()
+                        log.info(
+                            "M78 expression-llm enabled "
+                            "(word_threshold=%d, throttle=%.1fs)",
+                            EXPRESS_WORD_THRESHOLD, EXPRESS_MIN_THROTTLE_S,
+                        )
+                    else:
+                        log.info(
+                            "M78 expression-llm disabled "
+                            "(EXPRESS_LLM_MODE unset/noop)"
+                        )
+                except Exception:
+                    log.exception("expression-llm failed to start (non-fatal)")
+                    expression_llm = None
+
                 # M69 — antenna-listening idle animation. Pure controller; the
                 # pose is only ever applied below on THIS (motor-owner) thread.
                 antenna_listener = antenna_mod.AntennaListener()
@@ -458,6 +506,11 @@ class SubconsciousService:
                         watchdog.snapshot(), motors_at_rest,
                     )
                     watchdog.stop()
+                    if expression_llm is not None:
+                        try:
+                            expression_llm.stop()
+                        except Exception:
+                            log.exception("expression-llm stop failed (non-fatal)")
                     if auto_quiet_ctrl is not None:
                         try:
                             auto_quiet_ctrl.stop()

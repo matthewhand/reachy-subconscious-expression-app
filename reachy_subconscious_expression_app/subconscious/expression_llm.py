@@ -292,22 +292,51 @@ class ExpressionLLM:
         llm: LLMCallable | None = None,
         t_quiet_s: float = T_QUIET_S,
         t_throttle_s: float = T_THROTTLE_S,
+        *,
+        engaged_fn: Callable[[], bool] | None = None,
+        word_threshold: int = 0,
     ) -> None:
         self.state = state
         self.queue = queue
         self.llm: LLMCallable = llm or noop_llm
         self.t_quiet_s = t_quiet_s
         self.t_throttle_s = t_throttle_s
+        # M78 — folded model: the guardian/subconscious state machine never
+        # actually enters SPEAKING/THINKING (nothing drives those edges), so the
+        # default state gate would never open in-process. ``engaged_fn`` lets the
+        # caller substitute a different "is a conversation live right now?" signal
+        # (we wire the M62 conversation-activity heartbeat). None preserves the
+        # historical SPEAKING/THINKING gate (standalone + existing tests).
+        self.engaged_fn = engaged_fn
+        # M78 — content-driven cadence: instead of a wall-clock throttle, fire one
+        # ambient expression per ``word_threshold`` words of NEW transcript, so
+        # HF cost tracks how much was actually said (nothing while quiet). 0
+        # disables it (time-throttle only) — the historical behaviour + tests.
+        self.word_threshold = word_threshold
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_call_ts: float = 0.0
         self._last_enqueue_ts: float = 0.0  # tracked separately for the quiet gate
+        # Monotonic cumulative count of transcript words seen, and the value it
+        # held at the last expression call — their difference is "new words since
+        # we last expressed". Tracked by line cursor so it survives file capping
+        # within a session and rebaselines cleanly when a new session clears it.
+        self._cum_words: int = 0
+        self._lines_consumed: int = 0
+        self._words_at_last_call: int = 0
 
     # ---- public lifecycle ------------------------------------------------
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
+        # Seed the word baseline to whatever transcript already exists so a
+        # backlog from a prior session can't trigger an immediate burst — only
+        # words spoken AFTER we start count toward the first expression.
+        try:
+            self._words_at_last_call = self._refresh_word_count()
+        except Exception:
+            log.debug("word-count seed failed (non-fatal)", exc_info=True)
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._loop, name="expression-llm", daemon=True,
@@ -325,15 +354,61 @@ class ExpressionLLM:
 
     # ---- gating + invocation ---------------------------------------------
 
+    def _refresh_word_count(self) -> int:
+        """Update + return the monotonic cumulative transcript word count.
+
+        Adds the words of any transcript lines appended since the last read.
+        Append-only within a conversation session (the transcript tap clears the
+        file when a new session starts), so a line cursor is sufficient; if the
+        file is shorter than last time (a new session cleared it), the cursor
+        resets to 0 and the fresh session's words start counting from there.
+        Never raises — a read hiccup just returns the prior count.
+        """
+        try:
+            if not CHAT_HISTORY_FILE.exists():
+                self._lines_consumed = 0
+                return self._cum_words
+            lines = CHAT_HISTORY_FILE.read_text().splitlines()
+        except Exception:
+            return self._cum_words
+        if len(lines) < self._lines_consumed:
+            self._lines_consumed = 0  # file rotated/cleared — new session
+        for line in lines[self._lines_consumed:]:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("role") in ("user", "assistant"):
+                self._cum_words += len(str(rec.get("content", "")).split())
+        self._lines_consumed = len(lines)
+        return self._cum_words
+
     def is_gated_open(self, now: float | None = None) -> bool:
-        """All gating predicates from DESIGN.md M9. Pure function — used in tests."""
+        """All gating predicates from DESIGN.md M9 (+ M78). Used in tests."""
         now = now or time.monotonic()
-        if self.state.current not in (State.SPEAKING, State.THINKING):
+        # Engagement gate: a live conversation. Default = the historical
+        # SPEAKING/THINKING state check; folded model injects a heartbeat probe.
+        if self.engaged_fn is not None:
+            try:
+                if not self.engaged_fn():
+                    return False
+            except Exception:
+                log.debug("engaged_fn raised; gating closed", exc_info=True)
+                return False
+        elif self.state.current not in (State.SPEAKING, State.THINKING):
             return False
         if now - self._last_call_ts < self.t_throttle_s:
             return False
         if now - self._last_enqueue_ts < self.t_quiet_s:
             return False
+        # Content gate (M78): require enough NEW transcript since the last call.
+        if self.word_threshold > 0:
+            new_words = self._refresh_word_count() - self._words_at_last_call
+            if new_words < self.word_threshold:
+                return False
         return True
 
     def note_explicit_desire_enqueued(self) -> None:
@@ -346,6 +421,9 @@ class ExpressionLLM:
         if not self.is_gated_open():
             return None
         self._last_call_ts = time.monotonic()
+        # Consume the word budget: the next expression needs another
+        # word_threshold words of fresh transcript, whatever the LLM returns.
+        self._words_at_last_call = self._cum_words
         history = load_history()
         prompt = load_express_prompt()
         try:

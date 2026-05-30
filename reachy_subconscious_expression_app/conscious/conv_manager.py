@@ -33,6 +33,7 @@ import threading
 
 from ..queue import DesiresQueue
 from .movement_bridge import ConvMovementBridge
+from .transcript_tap import install_transcript_tap, remove_transcript_tap
 
 log = logging.getLogger("conscious.conv")
 
@@ -139,6 +140,7 @@ class ConvManager:
         # Captured when conv constructs its movement manager (our bridge), so
         # we can report how many gestures it bridged on teardown.
         self.bridge: ConvMovementBridge | None = None
+        self._transcript_tap = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -188,6 +190,11 @@ class ConvManager:
         conv_hw.HeadWobbler = _NoopHeadWobbler  # type: ignore[assignment]
         proxy = _SharedRobotProxy(self.reachy)
 
+        # M78 — mirror conv's transcript into the chat-history file so the
+        # subconscious ExpressionLLM can choose ambient motion from what's being
+        # said. Installed for this conv session, removed in the finally.
+        self._transcript_tap = install_transcript_tap()
+
         log.info("conv loop starting in-process (motor-free, shared connection)")
         try:
             conv_run(
@@ -198,6 +205,7 @@ class ConvManager:
                 instance_path=self.instance_path,
             )
         finally:
+            remove_transcript_tap(getattr(self, "_transcript_tap", None))
             conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
             conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]
             counters = (
