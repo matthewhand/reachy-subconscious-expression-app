@@ -408,7 +408,8 @@ def execute_desire(
     # in parallel so the body looks alive while audio plays.
     single_stage = (len(sequence) == 1)
 
-    aplay_proc: subprocess.Popen | None = None
+    from ..tts.audio_sink import PlaybackHandle
+    aplay_proc: PlaybackHandle | None = None
     wav: Path | str | None = None
     aplay_started = False  # set once we've spawned aplay (multi-stage path)
 
@@ -421,15 +422,11 @@ def execute_desire(
         if not Path(wav).exists():
             return
         try:
-            from ..tts.engines import AUDIO_DEVICE
-            aplay_proc = subprocess.Popen(
-                ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            from ..tts.audio_sink import get_sink
+            aplay_proc = get_sink().play_async(wav)
             aplay_started = True
         except Exception:
-            log.exception("aplay Popen failed; falling back to inline _speak")
+            log.exception("audio play_async failed; falling back to inline _speak")
             aplay_proc = None
             aplay_started = True  # don't retry on later stages
 
@@ -557,13 +554,10 @@ def execute_desire(
             )
             if wav is not None and Path(wav).exists():
                 try:
-                    from ..tts.engines import AUDIO_DEVICE
-                    subprocess.run(
-                        ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
-                        capture_output=True, text=True, timeout=60,
-                    )
+                    from ..tts.audio_sink import get_sink
+                    get_sink().play_blocking(wav)
                 except Exception:
-                    log.exception("aplay failed")
+                    log.exception("audio play_blocking failed")
             elif desire.announce_text:
                 log.warning(
                     "no wav produced for desire %s; falling back to inline speak",

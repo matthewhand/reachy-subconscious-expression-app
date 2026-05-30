@@ -363,18 +363,11 @@ def speak(text: str, *, engine: str | None = None, voice: str | None = None) -> 
     if wav is None:
         log.error("all TTS engines failed for text=%r", text[:60])
         return False
-    try:
-        rc = subprocess.run(
-            ["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
-            capture_output=True, text=True, timeout=60,
-        )
-    except Exception:
-        log.exception("aplay failed")
-        return False
-    if rc.returncode != 0:
-        log.warning("aplay rc=%d stderr=%r", rc.returncode, rc.stderr[:200])
-        return False
-    return True
+    # Route through the active audio sink (M62): aplay by default; the folded
+    # app shell swaps in a MediaAudioSink so subconscious speech shares the one
+    # audio device with the conversation loop.
+    from .audio_sink import get_sink
+    return get_sink().play_blocking(wav)
 
 
 # ---------- WebUI helpers -------------------------------------------------
