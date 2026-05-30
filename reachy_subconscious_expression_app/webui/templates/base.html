@@ -7,7 +7,31 @@
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
-<body x-data="{ wsState: null }" x-init="
+<body x-data="{
+    wsState: null,
+    killBusy: false,
+    killMsg: null,
+    /* M75 — always-on top-bar e-stop. Posts the same kill_motors verb the
+       signals-tab button uses; the guardian executes it on the motor owner
+       thread (no animation). No confirm dialog: this is an e-stop, it must
+       fire on the first click. */
+    async killMotors() {
+      this.killBusy = true; this.killMsg = null;
+      try {
+        const r = await fetch('/control/terminate_motors', { method: 'POST' });
+        const b = await r.json();
+        this.killMsg = b.ok ? 'motors terminated' : ('failed: ' + (b.error || '?'));
+      } catch (e) { this.killMsg = 'failed: ' + e; }
+      finally {
+        this.killBusy = false;
+        setTimeout(() => { this.killMsg = null; }, 5000);
+      }
+    },
+    /* Colour the noise ticker by the M50.1 classification band. */
+    noiseColor(c) {
+      return ({ silent: '#6b7280', quiet: '#84d68a', normal: '#f9c66b', loud: '#ff6b7a' })[c] || '#6b7280';
+    },
+  }" x-init="
   const ws = new WebSocket(`ws://${location.host}/ws/state`);
   ws.onmessage = e => wsState = JSON.parse(e.data);
   ws.onerror = () => console.warn('ws error');
@@ -17,6 +41,34 @@
       <h1>Reachy Subconscious Expression</h1>
       <span class="version">v0.0.1</span>
     </div>
+
+    <!-- M75 — global quick-access bar: live noise ticker + always-on e-stop.
+         Present on every page (lives in base.html), so the kill is one click
+         away no matter where the operator is. -->
+    <div class="topbar-actions">
+      <template x-if="wsState && wsState.ambient_noise">
+        <span class="noise-ticker"
+              data-testid="topbar-noise-ticker"
+              :style="`color:${noiseColor(wsState.ambient_noise.classification)}; border-color:${noiseColor(wsState.ambient_noise.classification)}`"
+              :title="`RMS now ${(wsState.ambient_noise.rms_now||0).toFixed(3)} · 5-min avg ${(wsState.ambient_noise.rms_5min_avg||0).toFixed(3)}`">
+          <span class="noise-dot"
+                :class="wsState.ambient_noise.classification === 'loud' ? 'noise-dot--loud' : ''"
+                :style="`background:${noiseColor(wsState.ambient_noise.classification)}`"></span>
+          <span x-text="'noise: ' + wsState.ambient_noise.classification"></span>
+          <span class="noise-rms" x-text="Math.round((wsState.ambient_noise.rms_now||0) * 1000)"></span>
+        </span>
+      </template>
+      <button type="button" class="btn-estop"
+              data-testid="topbar-terminate-motors"
+              :disabled="killBusy"
+              @click="killMotors()"
+              title="Disable motors immediately — no animation (e-stop)">
+        <span class="estop-dot"></span>
+        <span x-text="killBusy ? 'terminating…' : 'Terminate motors'"></span>
+      </button>
+      <span class="estop-msg" x-show="killMsg" x-text="killMsg"></span>
+    </div>
+
     <div class="live-state" x-show="wsState">
       <span class="ws-dot"></span>
       <template x-if="wsState && wsState.signals && wsState.signals.current_state && wsState.signals.current_state !== '(M5+) not yet wired'">

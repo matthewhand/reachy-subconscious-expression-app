@@ -20,6 +20,37 @@ def test_root_redirects_to_overview(client):
     assert r.headers["location"] == "/overview"
 
 
+# ---- M75 — global top-bar quick actions (live on EVERY page via base.html) --
+
+@pytest.mark.parametrize("path", ["/overview", "/signals", "/voice", "/wake_words"])
+def test_topbar_terminate_motors_present_on_every_page(client, path):
+    """The e-stop must be one click away no matter which tab you're on — it
+    lives in base.html's header, so it renders on every route."""
+    r = client.get(path)
+    assert r.status_code == 200
+    assert 'data-testid="topbar-terminate-motors"' in r.text
+    # wired to the existing kill_motors control endpoint, not a new path
+    assert "/control/terminate_motors" in r.text
+
+
+@pytest.mark.parametrize("path", ["/overview", "/signals"])
+def test_topbar_noise_ticker_present_on_every_page(client, path):
+    r = client.get(path)
+    assert r.status_code == 200
+    assert 'data-testid="topbar-noise-ticker"' in r.text
+    # the ticker reads ambient_noise off the WS feed (see ws_state payload)
+    assert "wsState.ambient_noise" in r.text
+
+
+def test_ws_state_payload_includes_ambient_noise():
+    """The 1 Hz /ws/state feed must carry ambient_noise so the top-bar ticker
+    stays live without a second polling loop."""
+    client = TestClient(server.app)
+    with client.websocket_connect("/ws/state") as ws:
+        msg = ws.receive_json()
+    assert "ambient_noise" in msg
+
+
 @pytest.mark.parametrize("path", [
     "/overview", "/wake_words", "/backends", "/tools",
     "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges", "/skills",

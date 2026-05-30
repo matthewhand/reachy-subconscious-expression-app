@@ -2704,6 +2704,10 @@ async def ws_state(ws: WebSocket) -> None:
                     "voice_engine": _safe(_state_voice_engine),
                     "quiet_mode": _safe(_state_quiet),
                 },
+                # M75 — global top-bar noise ticker reads this off the same
+                # 1 Hz socket (no second polling loop). `_safe` so a missing
+                # ambient file never breaks the feed.
+                "ambient_noise": _safe(_state_ambient_noise),
             })
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
