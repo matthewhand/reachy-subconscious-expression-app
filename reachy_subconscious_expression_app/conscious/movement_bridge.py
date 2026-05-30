@@ -28,6 +28,7 @@ import logging
 from ..queue import DesiresQueue
 from ..schema import Intent, MotionDesire, Prosody
 from ..tool_helpers import build_desire
+from .conv_activity import mark_conversation_activity
 
 log = logging.getLogger("conscious.bridge")
 
@@ -105,6 +106,9 @@ class ConvMovementBridge:
 
     def queue_move(self, move: object) -> None:
         """Translate a conv emotion/dance move into a desire on our queue."""
+        # A robot gesture is a live-conversation touchpoint — stamp it so the
+        # motor owner won't auto-sleep mid-chat (see conv_activity).
+        mark_conversation_activity()
         name = _move_name(move)
         if name is None:
             # A precise head goto (or an unknown move shape): nothing to bridge.
@@ -133,8 +137,13 @@ class ConvMovementBridge:
     # ---- no-ops: motion is owned by the subconscious ---------------------
 
     def set_listening(self, listening: bool) -> None:
-        """Conv listening hint. The subconscious runs its own antenna-listening
-        idle animation (M69), so we don't mirror this — no-op."""
+        """Conv listening hint, fired on the realtime backend's user-speech VAD
+        edges (``speech_started`` / ``speech_stopped``). The subconscious runs
+        its own antenna-listening idle animation (M69), so we don't mirror the
+        motion — but a VAD edge is the clearest "a human is talking to me right
+        now" signal we get, so we stamp it as a conversation touchpoint so the
+        motor owner won't auto-sleep mid-chat (see conv_activity)."""
+        mark_conversation_activity()
 
     def set_moving_state(self, duration_s: float) -> None:
         """Conv marks itself mid-move for ``duration_s``. We don't move, so

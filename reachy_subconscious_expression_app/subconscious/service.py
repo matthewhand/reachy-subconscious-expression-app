@@ -27,6 +27,7 @@ from ..auto_quiet import spawn_default_controller
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..notifications import drain_notifications_to_desires
 from ..primitives import default_registry
+from ..conscious.conv_activity import conversation_activity_age_s
 from ..queue import DesiresQueue
 from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate
 from . import motor_state
@@ -41,6 +42,18 @@ log = logging.getLogger("subconscious")
 # back-and-forth doesn't disengage between turns, short enough that the robot
 # doesn't sit energized while no work is happening.
 T_IDLE_MOTOR_SLEEP_S = float(os.environ.get("IDLE_MOTOR_SLEEP_S", "15"))
+
+# M62 — conversation grace. The 15 s nap re-anchors only on executed desires,
+# so while the user is mid-sentence and the robot is merely *listening* (no
+# gesture for 15 s) the nap would fire and announce "Going to rest" — cutting
+# off a live conversation. ConvMovementBridge stamps a heartbeat at real
+# conversation touchpoints (user-speech VAD edges + robot gestures); while that
+# heartbeat is fresher than this window we treat the conversation as activity
+# and defer the nap. Generous on purpose: a single turn can have tens of
+# seconds between touchpoints (a long answer, a thoughtful pause), and the user
+# wants conversation to take priority. A notification-only idle has no
+# touchpoints, so it still naps after the normal 15 s.
+CONV_NAP_GRACE_S = float(os.environ.get("REACHY_CONV_NAP_GRACE_S", "120"))
 
 # M12 — start-asleep flag. When true, the subconscious enters
 # motors-at-rest immediately on boot and waits for the first desire
@@ -379,7 +392,22 @@ class SubconsciousService:
                                         exc_info=True,
                                     )
                             idle = time.monotonic() - last_activity_ts
-                            if not motors_at_rest and idle > T_IDLE_MOTOR_SLEEP_S:
+                            if (
+                                not motors_at_rest
+                                and idle > T_IDLE_MOTOR_SLEEP_S
+                                and conversation_activity_age_s() < CONV_NAP_GRACE_S
+                            ):
+                                # M62 — never auto-sleep mid-conversation. A live
+                                # chat keeps a freshness heartbeat (the conv
+                                # bridge stamps user-speech VAD edges + robot
+                                # gestures). While it's fresh, treat the chat as
+                                # activity and defer the nap; re-anchor so the
+                                # nap later counts from the lull, not from the
+                                # last gesture. Only a lapsed conversation — or a
+                                # notification-only idle, which never stamps —
+                                # falls through to the nap below.
+                                last_activity_ts = time.monotonic()
+                            elif not motors_at_rest and idle > T_IDLE_MOTOR_SLEEP_S:
                                 log.info(
                                     "auto-sleep: idle %.0fs >= %.0fs — disengaging motors",
                                     idle, T_IDLE_MOTOR_SLEEP_S,

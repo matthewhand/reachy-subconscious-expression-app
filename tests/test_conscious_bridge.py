@@ -99,3 +99,26 @@ def test_name_mapping_buckets():
     assert _name_to_intent("nod_yes") == ("acknowledge", "warm")
     assert _name_to_intent("shake_no") == ("decline", "serious")
     assert _name_to_intent("") == ("acknowledge", "calm")
+
+
+# ---- conversation-activity heartbeat (M62) --------------------------------
+
+import reachy_subconscious_expression_app.conscious.conv_activity as _ca
+
+
+def test_set_listening_stamps_conversation_activity(tmp_path, monkeypatch):
+    """A user-speech VAD edge must mark the conversation live so the motor
+    owner won't nap mid-chat — even though it commands no motion."""
+    monkeypatch.setattr(_ca, "CONV_ACTIVITY_FILE", tmp_path / "conv-activity.ts")
+    assert _ca.conversation_activity_age_s() == float("inf")
+    bridge, q, _ = _bridge_with_capture()
+    bridge.set_listening(True)
+    assert _ca.conversation_activity_age_s() < 2.0
+    q.enqueue.assert_not_called()  # still a motion no-op
+
+
+def test_queue_move_stamps_conversation_activity(tmp_path, monkeypatch):
+    monkeypatch.setattr(_ca, "CONV_ACTIVITY_FILE", tmp_path / "conv-activity.ts")
+    bridge, _, _ = _bridge_with_capture()
+    bridge.queue_move(_Emotion("greet_wave"))
+    assert _ca.conversation_activity_age_s() < 2.0
