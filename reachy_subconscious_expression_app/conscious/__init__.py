@@ -9,4 +9,10 @@ sharing the single ReachyMini with the subconscious:
     the systemd containment), it translates conv expression calls into
     ``MotionDesire``s on our queue, so the subconscious — the single motor
     owner — animates them in its own primitive vocabulary.
+  - ``conv_manager`` — drives the stock conversation ``run()`` in-process,
+    motor-free, sharing our ReachyMini: swaps in the movement bridge + a no-op
+    head wobbler and wraps the robot so conv's shutdown can't tear down the
+    shared connection.
+  - ``hook`` — an ``InProcessConsciousHook`` the guardian uses to start/stop
+    that conv loop in a thread instead of ``systemctl``-ing the conv service.
 """

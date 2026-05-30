@@ -1,0 +1,195 @@
+"""In-process driver for the stock conversation loop (M62).
+
+The stock conversation app's ``run()`` builds its OWN ``MovementManager``
+(commands motors), ``HeadWobbler`` (drives the head from speech amplitude) and
+camera worker, then on teardown disconnects the robot. Running that as-is
+beside our in-process subconscious would recreate the dual motor-owner
+conflict that forced the systemd containment, and its shutdown would tear down
+the connection the subconscious is still using.
+
+``ConvManager`` runs that same ``run()`` — reusing all its handler / stream /
+launch orchestration, which is the brittle part — but as a *guest* on our
+connection:
+
+  * ``MovementManager`` is swapped for :class:`ConvMovementBridge`, so conv
+    expression calls become ``MotionDesire``s on the shared queue and the
+    subconscious (the single motor owner) animates them.
+  * ``HeadWobbler`` is swapped for a no-op — we own head motion.
+  * args are forced headless, no-camera, no-gradio.
+  * the robot is wrapped so conv's ``client.disconnect()`` /
+    ``media.close()`` (called in run()'s finally) become no-ops — the app
+    shell owns the connection lifecycle, not the conv guest.
+
+The swaps are done by patching the two construction points on the conv modules
+for the duration of ``run()`` and restoring them after, rather than
+reimplementing run()'s body (which would rot against conv-app churn).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import threading
+
+from ..queue import DesiresQueue
+from .movement_bridge import ConvMovementBridge
+
+log = logging.getLogger("conscious.conv")
+
+
+class _NoopHeadWobbler:
+    """Stand-in for conv's ``HeadWobbler`` — commands no motors.
+
+    Conv builds ``HeadWobbler(set_speech_offsets=mm.set_speech_offsets)``,
+    calls ``start()`` / ``stop()`` and hands it to the tool deps. We own head
+    motion in the subconscious, so every call here is a no-op. Accepts
+    arbitrary args and answers any attribute with a no-op callable so a
+    conv-version bump to the wobbler surface cannot break us.
+    """
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        pass
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def __getattr__(self, name: str):
+        def _noop(*a: object, **k: object) -> None:
+            return None
+        return _noop
+
+
+class _SuppressedClient:
+    """Delegates to the real client but neuters ``disconnect()``."""
+
+    def __init__(self, client: object) -> None:
+        self._client = client
+
+    def disconnect(self) -> None:
+        log.info("conv client.disconnect() suppressed — shared-owner mode")
+
+    def __getattr__(self, name: str):
+        return getattr(self._client, name)
+
+
+class _SuppressedMedia:
+    """Delegates to the real media but neuters ``close()``."""
+
+    def __init__(self, media: object) -> None:
+        self._media = media
+
+    def close(self) -> None:
+        log.info("conv media.close() suppressed — shared-owner mode")
+
+    def __getattr__(self, name: str):
+        return getattr(self._media, name)
+
+
+class _SharedRobotProxy:
+    """Wrap the shared ReachyMini so the conv guest cannot tear down the
+    connection the subconscious is still using.
+
+    Everything delegates to the real robot except ``client.disconnect()`` and
+    ``media.close()`` — the two things conv calls in its ``run()`` finally
+    block — which become no-ops. The underlying media object is the same one
+    our ``MediaAudioSink`` pushes to, so audio stays single-owned.
+    """
+
+    def __init__(self, robot: object) -> None:
+        self._robot = robot
+        self._client = _SuppressedClient(robot.client)
+        self._media = _SuppressedMedia(robot.media)
+
+    @property
+    def client(self):
+        return self._client
+
+    @property
+    def media(self):
+        return self._media
+
+    def __getattr__(self, name: str):
+        return getattr(self._robot, name)
+
+
+class ConvManager:
+    """Runs the stock conversation loop in-process, motor-free, sharing the
+    single ReachyMini and desires queue with the subconscious.
+
+    ``run()`` blocks until ``stop_event`` is set (or conv exits on its own).
+    """
+
+    def __init__(
+        self,
+        *,
+        reachy: object,
+        queue: DesiresQueue | None = None,
+        stop_event: threading.Event | None = None,
+        settings_app: object | None = None,
+        instance_path: str | None = None,
+    ) -> None:
+        self.reachy = reachy
+        self.queue = queue or DesiresQueue()
+        self.stop_event = stop_event or threading.Event()
+        self.settings_app = settings_app
+        self.instance_path = instance_path
+        # Captured when conv constructs its movement manager (our bridge), so
+        # we can report how many gestures it bridged on teardown.
+        self.bridge: ConvMovementBridge | None = None
+
+    def _args(self) -> argparse.Namespace:
+        """A motor-free, headless conv args namespace (mirrors parse_args)."""
+        return argparse.Namespace(
+            head_tracker=None,
+            no_camera=True,
+            local_vision=False,
+            gradio=False,
+            debug=False,
+            robot_name=None,
+        )
+
+    def _load_conv(self):
+        """Return ``(conv_run, moves_module, head_wobbler_module)``.
+
+        A seam so tests can drive ``run()`` without importing the whole conv
+        app (gradio / fastrtc / …).
+        """
+        import reachy_mini_conversation_app.main as conv_main
+        from reachy_mini_conversation_app import moves as conv_moves
+        from reachy_mini_conversation_app.audio import head_wobbler as conv_hw
+        return conv_main.run, conv_moves, conv_hw
+
+    def run(self) -> None:
+        """Blocking: drive the conv loop until ``stop_event`` is set."""
+        conv_run, conv_moves, conv_hw = self._load_conv()
+
+        def _make_movement_manager(*args: object, **kwargs: object) -> ConvMovementBridge:
+            self.bridge = ConvMovementBridge(queue=self.queue)
+            return self.bridge
+
+        orig_mm = conv_moves.MovementManager
+        orig_hw = conv_hw.HeadWobbler
+        conv_moves.MovementManager = _make_movement_manager  # type: ignore[assignment]
+        conv_hw.HeadWobbler = _NoopHeadWobbler  # type: ignore[assignment]
+        proxy = _SharedRobotProxy(self.reachy)
+
+        log.info("conv loop starting in-process (motor-free, shared connection)")
+        try:
+            conv_run(
+                self._args(),
+                robot=proxy,
+                app_stop_event=self.stop_event,
+                settings_app=self.settings_app,
+                instance_path=self.instance_path,
+            )
+        finally:
+            conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
+            conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]
+            counters = (
+                "n/a" if self.bridge is None
+                else f"bridged={self.bridge.bridged} dropped={self.bridge.dropped}"
+            )
+            log.info("conv loop exited (%s)", counters)
