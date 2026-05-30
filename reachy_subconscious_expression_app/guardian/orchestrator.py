@@ -131,6 +131,12 @@ ACTIVITY_FILE = Path(os.environ.get(
 
 DEFAULT_T_IDLE_SLEEP_S = float(os.environ.get("IDLE_SLEEP_SECONDS", "300"))  # 5 min
 DEFAULT_T_SHUTDOWN_S = 10.0  # graceful subconscious shutdown timeout
+# M77 — how often the supervisor checks the subconscious thread is alive and
+# respawns it if it died (e.g. a transient ReachyMini connection drop). The
+# subconscious is an in-process daemon thread with no systemd Restart=, so the
+# guardian must watch it itself.
+SUBCONSCIOUS_SUPERVISE_INTERVAL_S = float(
+    os.environ.get("REACHY_SUBCONSCIOUS_SUPERVISE_S", "5"))
 
 
 class ConsciousHook:
@@ -366,6 +372,17 @@ class Guardian:
             target=self._request_poll_loop, name="guardian-requests", daemon=True,
         )
         self._request_thread.start()
+
+        # M77 — subconscious liveness supervisor. The subconscious is an
+        # in-process daemon thread; if its run() raises (e.g. a daemon
+        # connection drop) the thread just dies and nothing respawns it,
+        # leaving the robot armed-but-inert. This loop respawns it whenever it
+        # finds it dead while the guardian is awake.
+        self._supervisor_thread = threading.Thread(
+            target=self._subconscious_supervisor_loop,
+            name="guardian-subconscious-supervisor", daemon=True,
+        )
+        self._supervisor_thread.start()
 
         # M55.2 — pre-synthesise every wake greeting under the current
         # persona's voice so the first wake-event after boot doesn't pay
@@ -643,6 +660,44 @@ class Guardian:
             )
             self._subconscious_thread.start()
             log.info("subconscious thread spawned")
+
+    def _subconscious_supervisor_loop(self) -> None:
+        """Respawn the subconscious thread if it dies while we're awake (M77).
+
+        The subconscious owns the motors + drains the desire queue; if its
+        run() raises (a daemon connection drop, an unexpected error) the daemon
+        thread silently exits and the robot is left armed-but-inert — wakes are
+        heard but nothing moves or speaks (observed 2026-05-30). There is no
+        systemd Restart= for an in-process thread, so the guardian watches it.
+
+        Only respawns while NOT SLEEPING: in SLEEPING the thread is
+        *intentionally* absent (we tore it down), so a dead thread there is
+        correct, not a fault. The SLEEPING re-check + the spawn both happen
+        under ``_lifecycle_lock`` so we can't race a concurrent sleep() into
+        spawning a subconscious that immediately gets torn down (or worse,
+        double-owns the motors).
+        """
+        log.info("subconscious-supervisor started (interval=%.0fs)",
+                 SUBCONSCIOUS_SUPERVISE_INTERVAL_S)
+        while not self._stop.is_set():
+            self._stop.wait(SUBCONSCIOUS_SUPERVISE_INTERVAL_S)
+            if self._stop.is_set():
+                return
+            if self.state.current == State.SLEEPING:
+                continue
+            with self._lifecycle_lock:
+                # Re-check under the lock: a sleep() may have landed between the
+                # wait and here.
+                if self._stop.is_set() or self.state.current == State.SLEEPING:
+                    continue
+                t = self._subconscious_thread
+                if t is not None and not t.is_alive():
+                    log.warning(
+                        "subconscious thread is dead while awake (state=%s) — "
+                        "respawning", self.state.current.value)
+                    # _spawn_subconscious() is re-entrant and its is_alive()
+                    # guard passes for a dead thread, so this replaces it.
+                    self._spawn_subconscious()
 
     def _stop_subconscious(self) -> None:
         # M73: hold the lock across the ENTIRE stop, including the join. The old

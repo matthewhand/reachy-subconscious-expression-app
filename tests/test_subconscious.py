@@ -353,3 +353,74 @@ def test_execute_desire_safe_write_swallows_io_errors(monkeypatch):
     # Even with all writes failing, motion executed and we got a plan back.
     assert plan is not None
     fake_reachy.play_move.assert_called_once()
+
+
+# ---- M77: daemon-readiness gate ------------------------------------------
+
+from reachy_subconscious_expression_app.subconscious import service as _svc
+
+
+def _make_service():
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+    return SubconsciousService(
+        queue=MagicMock(), state_machine=StateMachine(initial=State.IDLE)
+    )
+
+
+def test_wait_for_daemon_returns_true_when_port_open(monkeypatch):
+    monkeypatch.setattr("socket.create_connection",
+                        lambda *a, **k: MagicMock())  # context-manager-ish
+    svc = _make_service()
+    assert svc._wait_for_daemon() is True
+
+
+def test_wait_for_daemon_retries_then_succeeds(monkeypatch):
+    """Cold-boot race: port refuses a couple of times, then comes up. The gate
+    must keep probing and return True, not crash on the first refusal."""
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_INITIAL_DELAY_S", 0.01)
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_MAX_DELAY_S", 0.01)
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_TIMEOUT_S", 5.0)
+    calls = {"n": 0}
+
+    def _flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise ConnectionRefusedError(111, "refused")
+        return MagicMock()
+
+    monkeypatch.setattr("socket.create_connection", _flaky)
+    svc = _make_service()
+    assert svc._wait_for_daemon() is True
+    assert calls["n"] == 3
+
+
+def test_wait_for_daemon_returns_false_on_timeout(monkeypatch):
+    """Daemon never comes up: must give up at the deadline (NOT hang) and
+    return False so run() still attempts the connect + crashes/respawns
+    normally rather than blocking forever."""
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_INITIAL_DELAY_S", 0.01)
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_MAX_DELAY_S", 0.01)
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_TIMEOUT_S", 0.05)
+
+    def _always_refuse(*a, **k):
+        raise ConnectionRefusedError(111, "refused")
+
+    monkeypatch.setattr("socket.create_connection", _always_refuse)
+    svc = _make_service()
+    assert svc._wait_for_daemon() is False
+
+
+def test_wait_for_daemon_aborts_on_stop(monkeypatch):
+    """If stop() is signalled while waiting, the gate returns promptly."""
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_INITIAL_DELAY_S", 0.01)
+    monkeypatch.setattr(_svc, "DAEMON_WAIT_TIMEOUT_S", 60.0)
+
+    def _always_refuse(*a, **k):
+        raise ConnectionRefusedError(111, "refused")
+
+    monkeypatch.setattr("socket.create_connection", _always_refuse)
+    svc = _make_service()
+    svc._stop.set()  # already asked to stop
+    assert svc._wait_for_daemon() is False

@@ -54,6 +54,23 @@ START_ASLEEP = (os.environ.get("REACHY_START_ASLEEP", "0").lower()
 # often is wasteful and twitchy; ~1 s reads as a slow, deliberate "lean-in".
 ANTENNA_UPDATE_S = float(os.environ.get("REACHY_ANTENNA_UPDATE_S", "1.0"))
 
+# M77 — daemon-readiness gate. The Reachy Mini daemon's SDK WebSocket
+# (ws://<host>:<port>/ws/sdk) is not always accepting connections the instant
+# systemd reports the unit "started": on a cold boot it lags a few seconds
+# behind. The guardian unit's After=/Requires=reachy-mini-daemon only waits for
+# the daemon PROCESS to start, not for the port to LISTEN — so ReachyMini()
+# could hit ECONNREFUSED and crash the subconscious thread with no respawn
+# (observed on the 2026-05-30 reboot: robot armed + listening but inert). We
+# TCP-probe the port with backoff before connecting. A probe-then-connect
+# adapts to whatever the daemon's readiness time is, unlike a fixed sleep
+# (too short still races; too long slows every boot).
+DAEMON_HOST = os.environ.get("REACHY_DAEMON_HOST", "localhost")
+DAEMON_PORT = int(os.environ.get("REACHY_DAEMON_PORT", "8000"))
+DAEMON_WAIT_TIMEOUT_S = float(os.environ.get("REACHY_DAEMON_WAIT_S", "60"))
+DAEMON_WAIT_INITIAL_DELAY_S = float(
+    os.environ.get("REACHY_DAEMON_WAIT_INITIAL_S", "0.5"))
+DAEMON_WAIT_MAX_DELAY_S = float(os.environ.get("REACHY_DAEMON_WAIT_MAX_S", "5"))
+
 
 class SubconsciousService:
     """One ReachyMini + one queue drain loop + auto-sleep."""
@@ -94,6 +111,47 @@ class SubconsciousService:
                     "on next motor-loop tick (no goto_sleep animation)")
         self._kill_motors.set()
 
+    def _wait_for_daemon(self) -> bool:
+        """Block until the daemon's SDK port accepts a TCP connection (M77).
+
+        Returns True once the port is listening, False if the deadline passed
+        or we were asked to stop first — either way run() then attempts the
+        real ReachyMini() connection, so the gate only AVOIDS the cold-boot
+        ECONNREFUSED crash, never blocks a genuinely-down daemon forever.
+        Pure-stdlib socket probe: no SDK import and NO motor_lock held while we
+        wait, so a slow daemon can't block another would-be owner. Responsive
+        to stop() via the same Event the run loop uses.
+        """
+        import socket
+
+        deadline = time.monotonic() + DAEMON_WAIT_TIMEOUT_S
+        delay = DAEMON_WAIT_INITIAL_DELAY_S
+        attempt = 0
+        while not self._stop.is_set():
+            attempt += 1
+            try:
+                with socket.create_connection(
+                    (DAEMON_HOST, DAEMON_PORT), timeout=2.0
+                ):
+                    if attempt > 1:
+                        log.info("daemon SDK port %s:%d ready after %d probe(s)",
+                                 DAEMON_HOST, DAEMON_PORT, attempt)
+                    return True
+            except OSError as e:
+                if time.monotonic() >= deadline:
+                    log.error(
+                        "daemon SDK port %s:%d not ready after %.0fs (%d probes)"
+                        " — attempting connect anyway: %s",
+                        DAEMON_HOST, DAEMON_PORT, DAEMON_WAIT_TIMEOUT_S,
+                        attempt, e)
+                    return False
+                log.warning(
+                    "daemon SDK port %s:%d not ready (probe %d: %s) — retry in "
+                    "%.1fs", DAEMON_HOST, DAEMON_PORT, attempt, e, delay)
+                self._stop.wait(delay)
+                delay = min(delay * 1.5, DAEMON_WAIT_MAX_DELAY_S)
+        return False
+
     def run(self) -> int:
         from reachy_mini import ReachyMini
 
@@ -110,6 +168,10 @@ class SubconsciousService:
 
         log.info("subconscious starting (T_idle=%.0fs)", T_IDLE_MOTOR_SLEEP_S)
         try:
+            # M77: gate on daemon readiness so a cold-boot race (SDK port not
+            # yet listening) doesn't crash us with an unrecoverable
+            # ECONNREFUSED. Best-effort: on timeout we still attempt connect.
+            self._wait_for_daemon()
             # M1.7: motor mutex. Refuse to start if another motor-owner is alive.
             with motor_lock(name="subconscious-body"), ReachyMini() as reachy:
                 self._reachy = reachy

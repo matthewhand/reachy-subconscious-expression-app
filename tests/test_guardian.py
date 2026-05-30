@@ -968,3 +968,91 @@ def test_inactivity_loop_defers_sleep_while_chat_active(queue, monkeypatch):
     finally:
         g._stop.set()
         t.join(timeout=1.0)
+
+
+# ---- M77: subconscious respawn supervisor --------------------------------
+
+import reachy_subconscious_expression_app.guardian.orchestrator as _orch
+
+
+def _dead_thread() -> threading.Thread:
+    t = threading.Thread(target=lambda: None)
+    t.start()
+    t.join()
+    return t
+
+
+def test_supervisor_respawns_dead_subconscious_when_awake(queue, monkeypatch):
+    """The core M77 fix: a subconscious thread that died (e.g. lost the daemon
+    connection) must be respawned so the robot doesn't sit armed-but-inert."""
+    monkeypatch.setattr(_orch, "SUBCONSCIOUS_SUPERVISE_INTERVAL_S", 0.02)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._subconscious = object()
+    g._subconscious_thread = _dead_thread()
+
+    spawned: list[bool] = []
+    monkeypatch.setattr(g, "_spawn_subconscious", lambda: spawned.append(True))
+
+    t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
+    t.start()
+    try:
+        # Generous deadline: under a loaded full-suite run (real piper synth in
+        # background daemon threads) the supervisor loop can be starved for a
+        # while. We only need to confirm it EVENTUALLY respawns.
+        deadline = time.monotonic() + 10.0
+        while not spawned and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert spawned, "supervisor did not respawn a dead subconscious"
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)
+
+
+def test_supervisor_does_not_respawn_when_sleeping(queue, monkeypatch):
+    """In SLEEPING the subconscious is intentionally absent — a missing/dead
+    thread there is correct, not a fault, so the supervisor must leave it."""
+    monkeypatch.setattr(_orch, "SUBCONSCIOUS_SUPERVISE_INTERVAL_S", 0.02)
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._subconscious_thread = _dead_thread()
+
+    spawned: list[bool] = []
+    monkeypatch.setattr(g, "_spawn_subconscious", lambda: spawned.append(True))
+
+    t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
+    t.start()
+    try:
+        time.sleep(0.2)
+        assert spawned == [], "supervisor respawned while SLEEPING"
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)
+
+
+def test_supervisor_leaves_live_subconscious_alone(queue, monkeypatch):
+    """A healthy (alive) subconscious must never be respawned."""
+    monkeypatch.setattr(_orch, "SUBCONSCIOUS_SUPERVISE_INTERVAL_S", 0.02)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    keep = threading.Event()
+    # Wait with NO timeout so the stand-in stays alive until we release it in
+    # finally — under a loaded suite a bounded wait can expire mid-test and
+    # make a healthy thread look dead.
+    live = threading.Thread(target=keep.wait)
+    live.start()
+    g._subconscious_thread = live
+
+    spawned: list[bool] = []
+    monkeypatch.setattr(g, "_spawn_subconscious", lambda: spawned.append(True))
+
+    t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
+    t.start()
+    try:
+        time.sleep(0.2)
+        assert spawned == [], "supervisor respawned a live subconscious"
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)
+        keep.set()
+        live.join(timeout=1.0)
