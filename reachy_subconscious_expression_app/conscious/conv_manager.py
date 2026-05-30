@@ -33,6 +33,7 @@ import threading
 
 from ..queue import DesiresQueue
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
+from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
 from .conv_tools import restore_motion_tools, strip_motion_tools
 from .movement_bridge import ConvMovementBridge
 from .transcript_tap import install_transcript_tap, remove_transcript_tap
@@ -145,6 +146,7 @@ class ConvManager:
         self._transcript_tap = None
         self._tools_token = None
         self._prompt_token = None
+        self._sleep_tool_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -208,6 +210,16 @@ class ConvManager:
         # for this session only; restored in the finally.
         self._tools_token = strip_motion_tools()
 
+        # M81 — give the conv model a way to END the conversation. Sleep/wake is
+        # the guardian's job, not the realtime model's, so without this the model
+        # can't honour "goodbye, go to sleep" and the paid session runs until
+        # something external sleeps it (which, folded, nothing does on its own).
+        # We ADD one tool, go_to_sleep, whose handler writes the guardian's sleep
+        # verb to the shared control channel — the same path the WebUI sleep
+        # control uses. Installed after the strip so the LIFO restore in finally
+        # (remove_sleep_tool before restore_motion_tools) unwinds cleanly.
+        self._sleep_tool_token = install_sleep_tool()
+
         # M80 — strip the now-stale movement/expression guidance from the conv
         # model's session prompt. M79 removed the body-motion tools, but the
         # vendor prompt still tells the model "the head can move" / "enable head
@@ -228,6 +240,7 @@ class ConvManager:
             )
         finally:
             remove_prompt_filter(getattr(self, "_prompt_token", None))
+            remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
             restore_motion_tools(getattr(self, "_tools_token", None))
             remove_transcript_tap(getattr(self, "_transcript_tap", None))
             conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
