@@ -216,10 +216,17 @@ class Guardian:
         conscious: ConsciousHook | None = None,
         wake_model: str | list[str] | None = None,
         t_idle_sleep_s: float = DEFAULT_T_IDLE_SLEEP_S,
+        reachy: object | None = None,
     ) -> None:
         self.state = state or StateMachine(initial=State.IDLE)
         self.queue = queue or DesiresQueue()
         self.conscious = conscious or ConsciousHook()
+        # M62 — shared ReachyMini handle. When the folded app shell owns the
+        # single connection it passes the handle here; _spawn_subconscious then
+        # injects it so the subconscious shares the one motor owner / audio
+        # device instead of opening its own under the file motor_lock. None
+        # (standalone guardian) keeps the historical self-owned behaviour.
+        self._reachy = reachy
         # wake_model: None → env-driven default pair; str → single model
         # (back-compat); list → multi-model. resolve_wake_models() handles
         # CSV parsing + validation when we read from env.
@@ -654,7 +661,9 @@ class Guardian:
             if self._subconscious_thread is not None and self._subconscious_thread.is_alive():
                 log.warning("_spawn_subconscious: already running")
                 return
-            self._subconscious = SubconsciousService(queue=self.queue, state_machine=self.state)
+            self._subconscious = SubconsciousService(
+                queue=self.queue, state_machine=self.state, reachy=self._reachy,
+            )
             self._subconscious_thread = threading.Thread(
                 target=self._subconscious.run, name="subconscious", daemon=True,
             )

@@ -73,6 +73,48 @@ DAEMON_WAIT_INITIAL_DELAY_S = float(
 DAEMON_WAIT_MAX_DELAY_S = float(os.environ.get("REACHY_DAEMON_WAIT_MAX_S", "5"))
 
 
+def wait_for_daemon(stop_event: threading.Event) -> bool:
+    """Block until the daemon's SDK port accepts a TCP connection (M77).
+
+    Returns True once the port is listening, False if the deadline passed or
+    ``stop_event`` was set first — callers then attempt the real ``ReachyMini()``
+    connection regardless, so the gate only AVOIDS the cold-boot ECONNREFUSED
+    crash, never blocks a genuinely-down daemon forever. Pure-stdlib socket
+    probe: no SDK import and NO motor_lock held while we wait, so a slow daemon
+    can't block another would-be owner. Shared by the self-owned subconscious
+    and the folded app shell (M62), which both open the connection.
+    """
+    import socket
+
+    deadline = time.monotonic() + DAEMON_WAIT_TIMEOUT_S
+    delay = DAEMON_WAIT_INITIAL_DELAY_S
+    attempt = 0
+    while not stop_event.is_set():
+        attempt += 1
+        try:
+            with socket.create_connection(
+                (DAEMON_HOST, DAEMON_PORT), timeout=2.0
+            ):
+                if attempt > 1:
+                    log.info("daemon SDK port %s:%d ready after %d probe(s)",
+                             DAEMON_HOST, DAEMON_PORT, attempt)
+                return True
+        except OSError as e:
+            if time.monotonic() >= deadline:
+                log.error(
+                    "daemon SDK port %s:%d not ready after %.0fs (%d probes)"
+                    " — attempting connect anyway: %s",
+                    DAEMON_HOST, DAEMON_PORT, DAEMON_WAIT_TIMEOUT_S,
+                    attempt, e)
+                return False
+            log.warning(
+                "daemon SDK port %s:%d not ready (probe %d: %s) — retry in "
+                "%.1fs", DAEMON_HOST, DAEMON_PORT, attempt, e, delay)
+            stop_event.wait(delay)
+            delay = min(delay * 1.5, DAEMON_WAIT_MAX_DELAY_S)
+    return False
+
+
 class SubconsciousService:
     """One ReachyMini + one queue drain loop + auto-sleep."""
 
@@ -120,45 +162,12 @@ class SubconsciousService:
         self._kill_motors.set()
 
     def _wait_for_daemon(self) -> bool:
-        """Block until the daemon's SDK port accepts a TCP connection (M77).
+        """Gate on daemon readiness, responsive to our stop() (M77).
 
-        Returns True once the port is listening, False if the deadline passed
-        or we were asked to stop first — either way run() then attempts the
-        real ReachyMini() connection, so the gate only AVOIDS the cold-boot
-        ECONNREFUSED crash, never blocks a genuinely-down daemon forever.
-        Pure-stdlib socket probe: no SDK import and NO motor_lock held while we
-        wait, so a slow daemon can't block another would-be owner. Responsive
-        to stop() via the same Event the run loop uses.
+        Thin wrapper over the module-level :func:`wait_for_daemon` so the same
+        probe-with-backoff is shared with the folded app shell.
         """
-        import socket
-
-        deadline = time.monotonic() + DAEMON_WAIT_TIMEOUT_S
-        delay = DAEMON_WAIT_INITIAL_DELAY_S
-        attempt = 0
-        while not self._stop.is_set():
-            attempt += 1
-            try:
-                with socket.create_connection(
-                    (DAEMON_HOST, DAEMON_PORT), timeout=2.0
-                ):
-                    if attempt > 1:
-                        log.info("daemon SDK port %s:%d ready after %d probe(s)",
-                                 DAEMON_HOST, DAEMON_PORT, attempt)
-                    return True
-            except OSError as e:
-                if time.monotonic() >= deadline:
-                    log.error(
-                        "daemon SDK port %s:%d not ready after %.0fs (%d probes)"
-                        " — attempting connect anyway: %s",
-                        DAEMON_HOST, DAEMON_PORT, DAEMON_WAIT_TIMEOUT_S,
-                        attempt, e)
-                    return False
-                log.warning(
-                    "daemon SDK port %s:%d not ready (probe %d: %s) — retry in "
-                    "%.1fs", DAEMON_HOST, DAEMON_PORT, attempt, e, delay)
-                self._stop.wait(delay)
-                delay = min(delay * 1.5, DAEMON_WAIT_MAX_DELAY_S)
-        return False
+        return wait_for_daemon(self._stop)
 
     def run(self) -> int:
         from reachy_mini import ReachyMini

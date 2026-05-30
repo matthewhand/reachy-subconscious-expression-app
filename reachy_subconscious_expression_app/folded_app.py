@@ -1,0 +1,122 @@
+"""Folded app shell (M62): the single connection owner.
+
+Standalone, the subconscious and the conversation app are two processes that
+each open their own ReachyMini — the dual motor-owner conflict that nearly
+toppled the robot and forced the systemd containment. This shell folds them
+into ONE process with ONE connection:
+
+  1. Gate on daemon readiness (M77), then open a single ``ReachyMini`` under
+     the file ``motor_lock`` and hold both for the whole process lifetime — so
+     this shell is the sole motor owner, and no stray standalone subconscious
+     can grab the motors underneath it.
+  2. Register a :class:`MediaAudioSink` so subconscious TTS shares the one
+     audio device (``robot.media``) with the conversation loop.
+  3. Run the :class:`Guardian` with that shared handle. The guardian spawns the
+     subconscious (injected handle → no second lock/connection) and drives the
+     conversation through an :class:`InProcessConsciousHook` — the conv loop in
+     a thread, motor-free, on the same connection — instead of ``systemctl``.
+
+On shutdown the guardian tears the subconscious down (which disables motors)
+BEFORE the ``with`` closes the connection, so the robot is left at rest.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import sys
+import threading
+
+from .conscious.hook import InProcessConsciousHook
+from .guardian.orchestrator import Guardian
+from .motor_lock import MotorLockHeld, motor_lock
+from .queue import DesiresQueue
+from .subconscious.service import wait_for_daemon
+from .tts.audio_sink import MediaAudioSink, reset_sink, set_sink
+
+log = logging.getLogger("folded-app")
+
+
+class FoldedApp:
+    """Owns the single ReachyMini and wires guardian + in-process conv."""
+
+    def __init__(
+        self,
+        *,
+        instance_path: str | None = None,
+        settings_app: object | None = None,
+    ) -> None:
+        self.instance_path = instance_path or os.environ.get(
+            "REACHY_CONV_INSTANCE_PATH"
+        )
+        self.settings_app = settings_app
+        self.queue = DesiresQueue()
+        self._stop = threading.Event()
+        self._guardian: Guardian | None = None
+
+    def stop(self) -> None:
+        """Stop the shell (breaks the pre-connection daemon wait and the
+        guardian loop). Safe to call from a signal handler / any thread."""
+        self._stop.set()
+        g = self._guardian
+        if g is not None:
+            g.stop()
+
+    def run(self) -> int:
+        # M77: don't try to connect before the daemon SDK port is listening.
+        wait_for_daemon(self._stop)
+        if self._stop.is_set():
+            log.info("stop requested before connect; exiting")
+            return 0
+
+        from reachy_mini import ReachyMini
+
+        log.info("folded app: opening the single ReachyMini (sole motor owner)")
+        try:
+            with motor_lock(name="folded-app"), ReachyMini() as reachy:
+                # Subconscious TTS now shares the one audio device with conv.
+                set_sink(MediaAudioSink(reachy))
+                hook = InProcessConsciousHook(
+                    reachy=reachy,
+                    queue=self.queue,
+                    settings_app=self.settings_app,
+                    instance_path=self.instance_path,
+                )
+                self._guardian = Guardian(
+                    queue=self.queue, conscious=hook, reachy=reachy,
+                )
+                log.info("folded app: handing shared connection to guardian")
+                try:
+                    return self._guardian.run()
+                finally:
+                    # Revert to the default aplay sink so a subsequent
+                    # standalone run (or tests) isn't left pushing to a closed
+                    # media handle.
+                    reset_sink()
+        except MotorLockHeld as e:
+            log.error("folded app refusing to start — motor lock held: %s", e)
+            return 3
+        except Exception as e:
+            log.exception("folded app crashed: %s", e)
+            return 2
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(name)s | %(message)s",
+    )
+    app = FoldedApp()
+
+    def _handler(signum, frame):
+        log.info("got signal %s; stopping", signum)
+        app.stop()
+
+    signal.signal(signal.SIGTERM, _handler)
+    signal.signal(signal.SIGINT, _handler)
+    return app.run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
