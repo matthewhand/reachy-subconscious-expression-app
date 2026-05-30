@@ -140,15 +140,26 @@ def test_listener_empty_list_raises():
 
 
 class _FakeDetector:
-    """Deterministic detector: fires on the Nth process_streaming call."""
+    """Deterministic detector: fires once its call count reaches ``fire_on``.
+
+    ``calls`` stands in for the real MicroWakeWord probability accumulator that
+    climbs across frames. ``reset()`` clears it back to zero — mirroring the
+    library's ``reset()`` the listener calls on the disarm→arm edge — and is
+    counted so tests can assert it ran.
+    """
 
     def __init__(self, fire_on: int | None = None):
         self.calls = 0
         self.fire_on = fire_on  # None → never fires
+        self.reset_calls = 0
 
     def process_streaming(self, features):
         self.calls += 1
         return self.fire_on is not None and self.calls >= self.fire_on
+
+    def reset(self):
+        self.reset_calls += 1
+        self.calls = 0
 
 
 def _run_loop_with_fake_audio(
@@ -156,10 +167,13 @@ def _run_loop_with_fake_audio(
     detectors_by_name: dict[str, _FakeDetector],
     n_frames: int = 5,
     monkeypatch=None,
+    frame_hook=None,
 ) -> None:
     """Drive _loop() with a fake mic/frontend and pre-baked detectors.
 
-    Stops itself after ``n_frames`` so the loop exits cleanly.
+    Stops itself after ``n_frames`` so the loop exits cleanly. ``frame_hook``,
+    if given, is called as ``frame_hook(frame_n)`` at the START of each read()
+    (1-based) so a test can pause/resume the listener mid-loop.
     """
     import sys
     import types
@@ -176,6 +190,8 @@ def _run_loop_with_fake_audio(
         def __exit__(self, *_a): return False
         def read(self, block_size):
             frame_counter["n"] += 1
+            if frame_hook is not None:
+                frame_hook(frame_counter["n"])
             if frame_counter["n"] >= n_frames:
                 listener._stop.set()
             # Listener calls audio.flatten() + .tobytes(), so we need a
@@ -375,6 +391,49 @@ def test_disarmed_loop_does_not_route_frames_to_detectors(monkeypatch):
     )
     assert nabu.calls == 0, "paused listener must not call detectors"
     assert fired == [], "paused listener must not fire the wake callback"
+
+
+def test_rearm_resets_detectors_so_stale_state_does_not_instant_fire(monkeypatch):
+    """Regression (M82): on the disarm→arm edge the loop must reset() every
+    detector so a frozen, near-threshold accumulator from conversation start
+    can't fire instantly on re-arm.
+
+    Live bug: go_to_sleep slept the robot, sleep() re-armed the wake-word, and
+    ~69 ms later a spurious 'okay_nabu' bounced it straight back awake. The fix
+    resets the detectors on re-arm; here we drive a pause→resume cycle and check
+    reset() ran AND the detector — which would otherwise have crossed threshold
+    on its very first post-rearm frame — does NOT fire immediately.
+    """
+    fired: list = []
+    listener = WakeWordListener(
+        "okay_nabu", on_detected=lambda name, score: fired.append((name, score)),
+    )
+    # Fires once its accumulator reaches 3. With 2 armed frames before the
+    # pause, an UN-reset detector would be at 2 and cross to 3 (fire) on the
+    # first frame after re-arm. A reset detector restarts from 0 and stays
+    # silent through the rest of the run.
+    nabu = _FakeDetector(fire_on=3)
+
+    def _hook(frame_n):
+        # frames 1-2 armed, 3-4 disarmed, 5-6 armed again.
+        if frame_n == 3:
+            listener.pause()
+        elif frame_n == 5:
+            listener.resume()
+
+    _run_loop_with_fake_audio(
+        listener,
+        {"okay_nabu": nabu},
+        n_frames=6,
+        monkeypatch=monkeypatch,
+        frame_hook=_hook,
+    )
+
+    assert nabu.reset_calls >= 1, "detector must be reset on the disarm→arm edge"
+    assert fired == [], (
+        "stale accumulator must not instant-fire after re-arm: "
+        f"got {fired}, calls={nabu.calls}"
+    )
 
 
 # ---- env-driven REACHY_WAKE_MODELS resolution -----------------------------

@@ -296,11 +296,31 @@ class WakeWordListener:
                     if not self._armed.is_set():
                         was_paused = True
                         continue
-                    # On the disarm→arm edge, rebuild the feature generator so
-                    # audio captured before the pause can't yield a spurious
-                    # detection on the first armed frame.
+                    # On the disarm→arm edge, rebuild the feature generator AND
+                    # reset every detector's internal streaming state.
+                    #
+                    # Rebuilding only the feature generator is not enough: each
+                    # MicroWakeWord detector keeps its OWN probability
+                    # accumulator across frames, and it sees no frames while
+                    # disarmed — so its state stays frozen at whatever it was at
+                    # the moment we disarmed, which is right after it fired the
+                    # wake word that STARTED the conversation (a near-threshold,
+                    # just-detected value). On re-arm it resumes from there and
+                    # fires again within a block or two — an instant false wake.
+                    # Observed live: a go_to_sleep slept the robot, sleep()
+                    # re-armed the wake-word, and ~69 ms later a spurious
+                    # "okay_nabu" bounced it straight back awake, so it could
+                    # never stay asleep. Resetting the detectors clears that
+                    # stale state so a real utterance (~0.5–1 s of audio) is
+                    # required to fire.
                     if was_paused:
                         features_gen = MicroWakeWordFeatures()
+                        for _name, _det in detectors:
+                            try:
+                                _det.reset()
+                            except Exception:
+                                log.debug("detector %r reset on re-arm failed",
+                                          _name, exc_info=True)
                         was_paused = False
                     # audio is (block_size, 1) int16; flatten to bytes for the
                     # feature generator. MicroWakeWordFeatures yields 0..N

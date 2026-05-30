@@ -75,22 +75,13 @@ voice). The
 
 ## Three threads, one process
 
-```
-                     ┌──────────────────┐
-                     │  guardian        │  ← sleep/wake lifecycle,
-                     │   thread         │     motor-safety mutex
-                     └────────┬─────────┘
-              ┌───────────────┴───────────────┐
-              ▼                               ▼
-   ┌──────────────────┐             ┌──────────────────┐
-   │  conscious       │             │  subconscious    │
-   │   thread         │             │   thread         │
-   │                  │             │                  │
-   │ • mic            │  desires    │ • motors         │
-   │ • realtime LLM   │ ───────────►│ • TTS (4 engines)│
-   │ • tool calls     │             │ • expression LLM │
-   │ • TTS prompt     │             │ • queue drainer  │
-   └──────────────────┘             └──────────────────┘
+```mermaid
+flowchart TB
+    G["<b>guardian</b> thread<br/>sleep/wake lifecycle · motor-safety mutex"]
+    G --> Con & Sub
+    Con["<b>conscious</b> thread<br/>• mic<br/>• realtime LLM<br/>• tool calls<br/>• TTS prompt"]
+    Sub["<b>subconscious</b> thread<br/>• motors<br/>• TTS (4 engines)<br/>• expression LLM<br/>• queue drainer"]
+    Con -- "desires (JSON-line queue)" --> Sub
 ```
 
 The contract between the two threads is **motion desires** — Pydantic
@@ -105,6 +96,11 @@ subconscious drains, picks a primitive (one of 101 tagged: 20 dances +
 (open in Chrome and click around). The MCP / Home Assistant / Hermes
 paths have been live-verified end-to-end against a real HA at
 10.0.0.111 and a real HF LLM.
+
+For the **lifecycle state machine** (sleep ↔ awake ↔ conversation), the
+sleep/wake control channel, and the mitigations that let the folded conv
+loop share the motors safely (M62 / M79 / M80 / M81 / M82), see
+[docs/STATE_MACHINE.md](docs/STATE_MACHINE.md).
 
 For status — what's working, what's planned, what's gated — see
 [ROADMAP.md in the docs repo](../reachy-boot/ROADMAP.md). For host
