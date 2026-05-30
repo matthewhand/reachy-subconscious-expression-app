@@ -32,6 +32,7 @@ import logging
 import threading
 
 from ..queue import DesiresQueue
+from .conv_tools import restore_motion_tools, strip_motion_tools
 from .movement_bridge import ConvMovementBridge
 from .transcript_tap import install_transcript_tap, remove_transcript_tap
 
@@ -141,6 +142,7 @@ class ConvManager:
         # we can report how many gestures it bridged on teardown.
         self.bridge: ConvMovementBridge | None = None
         self._transcript_tap = None
+        self._tools_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -195,6 +197,15 @@ class ConvManager:
         # said. Installed for this conv session, removed in the finally.
         self._transcript_tap = install_transcript_tap()
 
+        # M79 — strip the conv model's body-motion tools (play_emotion / dance /
+        # move_head / …). With M62 those calls were already rerouted motor-free
+        # through ConvMovementBridge, but they flattened to a bland
+        # acknowledge/calm; the subconscious's transcript-driven chooser (M78) is
+        # now the sole source of conversational body language. Removed from both
+        # the spec advertised to the realtime model and the dispatch registry,
+        # for this session only; restored in the finally.
+        self._tools_token = strip_motion_tools()
+
         log.info("conv loop starting in-process (motor-free, shared connection)")
         try:
             conv_run(
@@ -205,6 +216,7 @@ class ConvManager:
                 instance_path=self.instance_path,
             )
         finally:
+            restore_motion_tools(getattr(self, "_tools_token", None))
             remove_transcript_tap(getattr(self, "_transcript_tap", None))
             conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
             conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]
