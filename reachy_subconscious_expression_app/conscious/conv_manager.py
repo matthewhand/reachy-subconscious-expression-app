@@ -164,6 +164,18 @@ class ConvManager:
 
     def run(self) -> None:
         """Blocking: drive the conv loop until ``stop_event`` is set."""
+        # The stock conv app builds its realtime handler (main.py:153) in the
+        # *main* thread, where ``asyncio.get_event_loop()`` lazily creates a
+        # loop. We drive conv from a worker thread, where Python 3.12 raises
+        # "no current event loop" instead — crashing the handler ctor before a
+        # single word is exchanged. Give this thread its own loop up front; the
+        # conv loop's own ``asyncio.run()`` (console.launch) supersedes it.
+        import asyncio
+        try:
+            asyncio.get_event_loop()
+        except RuntimeError:
+            asyncio.set_event_loop(asyncio.new_event_loop())
+
         conv_run, conv_moves, conv_hw = self._load_conv()
 
         def _make_movement_manager(*args: object, **kwargs: object) -> ConvMovementBridge:

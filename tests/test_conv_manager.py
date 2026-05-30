@@ -136,3 +136,33 @@ def test_stop_event_is_passed_through():
     mgr._load_conv = lambda: (fake_conv_run, moves, hw)
     mgr.run()
     assert seen["ev"] is ev
+
+
+def test_run_gives_worker_thread_an_event_loop():
+    """Regression: the stock conv handler ctor calls
+    ``asyncio.get_event_loop()``. On a worker thread Python 3.12 raises
+    "no current event loop" unless we set one — which crashed conv before a
+    single word was exchanged. run() must make a loop available."""
+    import asyncio
+
+    moves, hw = _conv_doubles()
+    seen = {}
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        # Exactly what OpenaiRealtimeHandler.__init__ does (openai_realtime:105).
+        seen["loop_time"] = asyncio.get_event_loop().time()
+
+    def _target():
+        mgr = ConvManager(reachy=_fake_robot())
+        mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+        try:
+            mgr.run()
+        except BaseException as e:  # pragma: no cover - failure path
+            seen["error"] = e
+
+    t = threading.Thread(target=_target, name="conv-loop-test")
+    t.start()
+    t.join(timeout=5)
+
+    assert "error" not in seen, f"conv crashed on worker thread: {seen.get('error')!r}"
+    assert isinstance(seen.get("loop_time"), float)
