@@ -13,6 +13,7 @@ from typing import Callable
 
 from .. import live_contracts
 from ..capabilities import HELP_WAKE_MODEL, build_capability_announcement
+from ..conscious.conv_activity import conversation_activity_age_s
 from ..personas import (
     current_persona,
     default_persona,
@@ -138,6 +139,19 @@ DEFAULT_T_SHUTDOWN_S = 10.0  # graceful subconscious shutdown timeout
 SUBCONSCIOUS_SUPERVISE_INTERVAL_S = float(
     os.environ.get("REACHY_SUBCONSCIOUS_SUPERVISE_S", "5"))
 
+# M62 — folded-app wake-word lockout grace. In the folded app the conv loop
+# runs continuously while the guardian sits in IDLE, so the state-machine
+# disarm in wake() (which only fires SLEEPING->LISTENING) never runs and the
+# wake-word would stay armed for the whole conversation — letting the robot's
+# own TTS false-trigger it and contending with conv's own VAD for the mic.
+# Instead we drive the arm state off the conversation-activity heartbeat
+# (conv_activity): while a conversation touchpoint is fresher than this window
+# the wake-word is disarmed; once the chat goes quiet past it the wake-word
+# re-arms so the user can summon by voice again. Mirrors the subconscious
+# motor-nap grace (REACHY_CONV_NAP_GRACE_S) so the two ride the same cadence.
+WAKE_DISARM_CONV_GRACE_S = float(
+    os.environ.get("REACHY_CONV_NAP_GRACE_S", "120"))
+
 
 class ConsciousHook:
     """Pluggable interface to the conscious thread (the conv app).
@@ -217,10 +231,17 @@ class Guardian:
         wake_model: str | list[str] | None = None,
         t_idle_sleep_s: float = DEFAULT_T_IDLE_SLEEP_S,
         reachy: object | None = None,
+        manage_wake_for_conversation: bool = False,
     ) -> None:
         self.state = state or StateMachine(initial=State.IDLE)
         self.queue = queue or DesiresQueue()
         self.conscious = conscious or ConsciousHook()
+        # M62 — folded-app only: drive the wake-word arm state off the
+        # conversation-activity heartbeat (see _reconcile_wake_arm_for_conv).
+        # Off by default so the standalone guardian (systemd-managed conv, which
+        # never stamps the heartbeat) keeps its historical wake()/sleep()-driven
+        # arm/disarm untouched. The folded app shell flips this on.
+        self._manage_wake_for_conv = manage_wake_for_conversation
         # M62 — shared ReachyMini handle. When the folded app shell owns the
         # single connection it passes the handle here; _spawn_subconscious then
         # injects it so the subconscious shares the one motor owner / audio
@@ -308,6 +329,48 @@ class Guardian:
             self._listener.resume()
         except Exception:
             log.debug("arm wake-word failed (non-fatal)", exc_info=True)
+
+    def _reconcile_wake_arm_for_conversation(self) -> None:
+        """Folded-app (M62) wake-word lockout, driven by conversation activity.
+
+        Background: the state-machine disarm in ``wake()`` only fires on the
+        SLEEPING->LISTENING path. In the folded app the conv loop runs
+        continuously while the guardian sits in IDLE (``is_active()`` stays true
+        so the inactivity timer never sleeps), so that disarm never runs and the
+        wake-word would stay armed for the whole conversation — the robot's own
+        TTS could false-trigger it and it contends with conv's VAD for the mic.
+
+        So while awake we drive the arm state off the conversation-activity
+        heartbeat instead: a touchpoint fresher than the grace window means a
+        chat is live -> disarm; a stale heartbeat means the chat has gone quiet
+        -> re-arm so the user can summon by voice again. SLEEPING is left alone:
+        sleep()/wake() own arming there, and a sleeping listener MUST stay armed
+        as the mic-driven path back to IDLE.
+
+        Opt-in (``manage_wake_for_conversation``): the standalone guardian's conv
+        runs as a separate systemd process that never stamps the heartbeat, so
+        this would read every chat as "quiet" and fight the wake()/sleep() arm
+        logic. Only the folded app, whose ConvMovementBridge stamps the
+        heartbeat, turns this on.
+        """
+        if not self._manage_wake_for_conv:
+            return
+        if self._listener is None or self.state.current == State.SLEEPING:
+            return
+        conv_live = conversation_activity_age_s() < WAKE_DISARM_CONV_GRACE_S
+        try:
+            armed = self._listener.is_armed()
+        except Exception:
+            log.debug("is_armed probe failed (non-fatal)", exc_info=True)
+            return
+        if conv_live and armed:
+            log.info("conversation live — disarming wake-word (folded lockout)")
+            self._disarm_wake_word()
+            self._publish_state()
+        elif not conv_live and not armed:
+            log.info("conversation quiet — re-arming wake-word")
+            self._arm_wake_word()
+            self._publish_state()
 
     def _publish_state(self, state_value: str | None = None) -> None:
         """Best-effort publish of the current lifecycle state (M59.1).
@@ -694,6 +757,11 @@ class Guardian:
                 return
             if self.state.current == State.SLEEPING:
                 continue
+            # M62 — keep the wake-word locked out while a conversation is live
+            # (folded app only; no-op otherwise). Done outside the lifecycle
+            # lock: arm/disarm touch only the listener, which is independently
+            # thread-safe, and we don't want to hold the lock across it.
+            self._reconcile_wake_arm_for_conversation()
             with self._lifecycle_lock:
                 # Re-check under the lock: a sleep() may have landed between the
                 # wait and here.

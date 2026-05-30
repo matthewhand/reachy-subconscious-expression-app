@@ -85,6 +85,10 @@ class FoldedApp:
                 )
                 self._guardian = Guardian(
                     queue=self.queue, conscious=hook, reachy=reachy,
+                    # M62 — the conv loop runs continuously in-process, so the
+                    # wake-word lockout can't ride wake()/sleep() state edges; it
+                    # follows the conversation-activity heartbeat instead.
+                    manage_wake_for_conversation=True,
                 )
                 log.info("folded app: handing shared connection to guardian")
                 try:

@@ -710,6 +710,72 @@ def test_terminate_conv_rearms_wake_word(queue, lc_paths, monkeypatch):
     assert pub["wake_word_armed"] is True
 
 
+# ---- M62: folded-app wake-word lockout driven by conversation activity ----
+
+def _set_conv_age(monkeypatch, age_s: float) -> None:
+    """Pin the conversation-activity heartbeat age the guardian reads."""
+    monkeypatch.setattr(_orch, "conversation_activity_age_s", lambda: age_s)
+
+
+def test_reconcile_disarms_when_conversation_live(queue, lc_paths, monkeypatch):
+    """Folded app: a fresh conversation touchpoint must disarm the wake-word
+    even though the guardian sits in IDLE (never went through wake())."""
+    _set_conv_age(monkeypatch, 1.0)  # chat live
+    g = Guardian(state=StateMachine(initial=State.IDLE), queue=queue,
+                 conscious=RecordingHook(), manage_wake_for_conversation=True)
+    g._listener = _ArmTrackingListener()  # armed
+    g._reconcile_wake_arm_for_conversation()
+    assert g._listener.is_armed() is False
+    pub = live_contracts.read_guardian_state()
+    assert pub["wake_word_armed"] is False
+
+
+def test_reconcile_rearms_when_conversation_quiet(queue, lc_paths, monkeypatch):
+    """Once the chat goes quiet past the grace window, the wake-word re-arms so
+    the user can summon by voice again."""
+    _set_conv_age(monkeypatch, _orch.WAKE_DISARM_CONV_GRACE_S + 5.0)
+    g = Guardian(state=StateMachine(initial=State.IDLE), queue=queue,
+                 conscious=RecordingHook(), manage_wake_for_conversation=True)
+    g._listener = _ArmTrackingListener()
+    g._listener.pause()  # disarmed mid-chat
+    g._reconcile_wake_arm_for_conversation()
+    assert g._listener.is_armed() is True
+
+
+def test_reconcile_is_noop_when_not_managed(queue, lc_paths, monkeypatch):
+    """Standalone guardian (flag off): the separate systemd conv never stamps
+    the heartbeat, so the reconcile must leave arm state to wake()/sleep()."""
+    _set_conv_age(monkeypatch, float("inf"))  # standalone => always 'quiet'
+    g = Guardian(state=StateMachine(initial=State.LISTENING), queue=queue,
+                 conscious=RecordingHook())  # manage flag defaults off
+    g._listener = _ArmTrackingListener()
+    g._listener.pause()  # disarmed by a real wake()
+    g._reconcile_wake_arm_for_conversation()
+    # Must NOT re-arm — that would break the mid-conversation lockout.
+    assert g._listener.is_armed() is False
+
+
+def test_reconcile_leaves_sleeping_armed(queue, lc_paths, monkeypatch):
+    """SLEEPING owns its own arm state (sleep()/wake()); a sleeping listener
+    must stay armed as the mic path back to IDLE even if the heartbeat is
+    somehow fresh."""
+    _set_conv_age(monkeypatch, 1.0)  # 'live' — but we're asleep
+    g = Guardian(state=StateMachine(initial=State.SLEEPING), queue=queue,
+                 conscious=RecordingHook(), manage_wake_for_conversation=True)
+    g._listener = _ArmTrackingListener()  # armed
+    g._reconcile_wake_arm_for_conversation()
+    assert g._listener.is_armed() is True  # untouched
+
+
+def test_reconcile_no_listener_is_safe(queue, lc_paths, monkeypatch):
+    """No listener yet (pre-run / tests): reconcile must not raise."""
+    _set_conv_age(monkeypatch, 1.0)
+    g = Guardian(state=StateMachine(initial=State.IDLE), queue=queue,
+                 conscious=RecordingHook(), manage_wake_for_conversation=True)
+    g._listener = None
+    g._reconcile_wake_arm_for_conversation()  # no exception
+
+
 # ---- M59.4 / M59.5 verb dispatch (poll-loop seam) ------------------------
 
 def test_handle_verb_kill_motors_delegates_to_subconscious(queue, lc_paths):
