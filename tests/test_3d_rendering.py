@@ -215,3 +215,103 @@ def test_write_then_read_joint_positions_roundtrip(monkeypatch, tmp_path):
     assert out["head"] == head
     assert out["antennas"] == antennas
     assert isinstance(out["ts"], float)
+
+
+# --- 6. head_pose direct-driving (the head-doesn't-move fix) ----------------
+
+
+def test_write_read_roundtrip_includes_head_pose(monkeypatch, tmp_path):
+    """The optional head_pose (pos+quat) survives the write→read roundtrip.
+
+    This is the signal the 3D widget poses the head from directly, because the
+    host daemon runs AnalyticalKinematics and never emits the Stewart passive
+    joints that the raw leg angles would need to move the head plate.
+    """
+    from reachy_subconscious_expression_app.subconscious import motor_state as ms
+
+    path = tmp_path / "joints.json"
+    monkeypatch.setenv("REACHY_JOINT_POSITIONS_FILE", str(path))
+
+    head = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    antennas = [0.0, 0.0]
+    head_pose = {"pos": [-0.024, 0.001, -0.047], "quat": [0.0, 0.28, 0.0, 0.96]}
+    assert ms.write_joint_positions(head, antennas, head_pose=head_pose) is True
+
+    out = ms.read_joint_positions()
+    assert out is not None
+    assert "head_pose" in out
+    assert out["head_pose"]["pos"] == pytest.approx(head_pose["pos"])
+    assert out["head_pose"]["quat"] == pytest.approx(head_pose["quat"])
+
+
+def test_head_pose_absent_when_not_supplied(monkeypatch, tmp_path):
+    """Backward-compat: omitting head_pose leaves the key out entirely so old
+    readers and the legacy leg-angle JS path are unaffected."""
+    from reachy_subconscious_expression_app.subconscious import motor_state as ms
+
+    path = tmp_path / "joints.json"
+    monkeypatch.setenv("REACHY_JOINT_POSITIONS_FILE", str(path))
+    assert ms.write_joint_positions([0.0] * 7, [0.0, 0.0]) is True
+
+    out = ms.read_joint_positions()
+    assert out is not None
+    assert "head_pose" not in out
+
+
+def test_signals_snapshot_surfaces_head_pose(monkeypatch, tmp_path):
+    """When the watchdog publishes a head_pose, it reaches /ws/state signals."""
+    import time as _t
+
+    path = tmp_path / "joints.json"
+    payload = {
+        "ts": _t.time(),
+        "head": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+        "antennas": [0.0, 0.0],
+        "head_pose": {"pos": [0.0, 0.0, 0.0], "quat": [0.0, 0.0, 0.0, 1.0]},
+    }
+    path.write_text(json.dumps(payload))
+    monkeypatch.setenv("REACHY_JOINT_POSITIONS_FILE", str(path))
+
+    snap = src.signals_snapshot()
+    jp = snap["joint_positions"]
+    assert jp is not None
+    assert "head_pose" in jp
+    assert len(jp["head_pose"]["quat"]) == 4
+
+
+def test_robot_3d_js_has_direct_head_pose_path():
+    """The JS must read head_pose and pose the head link directly."""
+    p = STATIC / "robot_3d.js"
+    text = p.read_text()
+    assert "head_pose" in text
+    assert "applyHeadPose" in text
+    # Reparents the head plate (xl_330) onto robotRoot for direct control.
+    assert "xl_330" in text
+    assert "attach" in text
+
+
+def test_watchdog_read_head_pose_decomposes_matrix():
+    """_read_head_pose turns a 4x4 into {pos, quat}; missing getter → None."""
+    import numpy as np
+
+    from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
+        MotorWatchdog,
+    )
+
+    class _NoPose:
+        def get_current_joint_positions(self):
+            return ([0.0] * 7, [0.0, 0.0])
+
+    class _WithPose(_NoPose):
+        def get_current_head_pose(self):
+            m = np.eye(4)
+            m[:3, 3] = [0.1, 0.2, 0.3]
+            return m
+
+    assert MotorWatchdog(_NoPose())._read_head_pose() is None
+
+    hp = MotorWatchdog(_WithPose())._read_head_pose()
+    assert hp is not None
+    assert hp["pos"] == pytest.approx([0.1, 0.2, 0.3])
+    # identity rotation → quaternion [0,0,0,1]
+    assert hp["quat"] == pytest.approx([0.0, 0.0, 0.0, 1.0])

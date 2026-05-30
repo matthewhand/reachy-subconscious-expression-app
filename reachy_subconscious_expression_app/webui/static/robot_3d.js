@@ -56,6 +56,54 @@ function applyAntennaJoints(robot, antennas) {
   if (robot.joints['right_antenna']) robot.setJointValue('right_antenna', -antennas[0]);
 }
 
+// Direct head-pose driving.
+//
+// The URDF is a TREE but the Stewart neck is a CLOSED LOOP: the head plate
+// hangs off a single leg through six PASSIVE joints, so driving the 6 leg
+// angles can't move the head plate — only the passive-joint solution can. This
+// host's daemon runs AnalyticalKinematics and never emits those passives (and
+// `placo` isn't installed to synthesise them). So instead we pose the head link
+// directly from the head's 4x4 pose (`head_pose` = {pos:[x,y,z],
+// quat:[x,y,z,w]}), which the daemon DOES expose cheaply.
+//
+// The head plate is reparented out of the leg chain onto `robotRoot` so its
+// transform is ours to set. The daemon pose is expressed in the head's HOME
+// frame (small cm-scale translations, identity at rest), so we apply it as a
+// delta on the captured rest transform: head_local = restLocal · P. The 6 leg
+// rods stay static — the long-deferred "leg rods float" cosmetic (M41).
+//
+// We target `xl_330`, the actual head-plate link: in the URDF both the `head`
+// link and the two antennas hang off xl_330, so reparenting it carries the head
+// shell, camera, and antennas together while the antenna joints keep rotating
+// relative to it.
+function findHeadLink(robot) {
+  const names = ['xl_330', 'head'];
+  for (const n of names) {
+    if (robot.links && robot.links[n]) return robot.links[n];
+  }
+  let found = null;
+  robot.traverse((o) => { if (!found && names.includes(o.name)) found = o; });
+  return found;
+}
+
+function applyHeadPose(headState, pose) {
+  if (!headState || !pose) return;
+  const pos = pose.pos;
+  const quat = pose.quat;
+  if (!Array.isArray(pos) || pos.length < 3) return;
+  if (!Array.isArray(quat) || quat.length < 4) return;
+  const P = headState._scratchP;
+  P.compose(
+    headState._scratchV.set(pos[0], pos[1], pos[2]),
+    headState._scratchQ.set(quat[0], quat[1], quat[2], quat[3]),
+    headState._scratchS.set(1, 1, 1),
+  );
+  // head_local = restLocal · P
+  headState._scratchM.multiplyMatrices(headState.restLocal, P);
+  headState.link.matrix.copy(headState._scratchM);
+  headState.link.updateMatrixWorld(true);
+}
+
 function resetAllJoints(robot) {
   if (!robot || !robot.joints) return;
   if (robot.joints['yaw_body']) robot.setJointValue('yaw_body', 0);
@@ -125,6 +173,7 @@ function bootRobot(canvas) {
   scene.add(robotRoot);
 
   let robot = null;
+  let headState = null;
 
   const loader = new URDFLoader();
   // URDF references meshes by `meshes/foo.stl` — resolve those against our
@@ -134,6 +183,28 @@ function bootRobot(canvas) {
     robot = loaded;
     resetAllJoints(robot);
     robotRoot.add(robot);
+
+    // Reparent the head link onto robotRoot so we can pose it directly from the
+    // streamed head_pose (see applyHeadPose). `.attach()` preserves the head's
+    // world transform; we then capture that as its rest matrix relative to
+    // robotRoot. Manual matrix control from here on.
+    const headLink = findHeadLink(robot);
+    if (headLink) {
+      robotRoot.attach(headLink);
+      headLink.matrixAutoUpdate = false;
+      headState = {
+        link: headLink,
+        restLocal: headLink.matrix.clone(),
+        _scratchP: new THREE.Matrix4(),
+        _scratchM: new THREE.Matrix4(),
+        _scratchV: new THREE.Vector3(),
+        _scratchQ: new THREE.Quaternion(),
+        _scratchS: new THREE.Vector3(1, 1, 1),
+      };
+    } else {
+      console.warn('[robot_3d] head link not found; head will not animate');
+    }
+
     requestRender();
   }, undefined, (err) => {
     console.error('[robot_3d] URDF load failed:', err);
@@ -159,7 +230,13 @@ function bootRobot(canvas) {
       if (!signals) return;
       const jp = signals.joint_positions;
       if (!jp) return; // watchdog absent → stay at neutral pose
-      applyHeadJoints(robot, jp.head);
+      // Prefer the direct head pose (correct head motion). Fall back to the
+      // legacy leg-angle path only if no pose is streamed (older watchdog).
+      if (jp.head_pose && headState) {
+        applyHeadPose(headState, jp.head_pose);
+      } else {
+        applyHeadJoints(robot, jp.head);
+      }
       applyAntennaJoints(robot, jp.antennas);
       requestRender();
     });

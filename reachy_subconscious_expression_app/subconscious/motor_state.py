@@ -229,16 +229,32 @@ def write_joint_positions(
     head: list[float],
     antennas: list[float],
     *,
+    head_pose: dict[str, list[float]] | None = None,
     path: Path | None = None,
 ) -> bool:
-    """Best-effort write of the live joint state. Returns True on success."""
+    """Best-effort write of the live joint state. Returns True on success.
+
+    ``head_pose`` (optional) carries the head's 4x4 pose decomposed to
+    ``{"pos": [x, y, z], "quat": [x, y, z, w]}``. The 3D widget poses the head
+    link directly from this because the host daemon runs AnalyticalKinematics
+    and never emits the Stewart passive-joint solution that the leg angles would
+    otherwise need to move the head plate. Absent → widget keeps neutral pose.
+    """
     p = path or joints_file()
     try:
-        payload = {
+        payload: dict[str, Any] = {
             "ts": time.time(),
             "head": [float(x) for x in head],
             "antennas": [float(x) for x in antennas],
         }
+        if head_pose is not None:
+            pos = head_pose.get("pos")
+            quat = head_pose.get("quat")
+            if isinstance(pos, (list, tuple)) and isinstance(quat, (list, tuple)):
+                payload["head_pose"] = {
+                    "pos": [float(x) for x in pos],
+                    "quat": [float(x) for x in quat],
+                }
         _atomic_write(p, payload)
         return True
     except Exception:
@@ -259,11 +275,21 @@ def read_joint_positions(path: Path | None = None) -> dict[str, Any] | None:
         antennas = data.get("antennas")
         if not isinstance(head, list) or not isinstance(antennas, list):
             return None
-        return {
+        out: dict[str, Any] = {
             "ts": data.get("ts"),
             "head": [float(x) for x in head],
             "antennas": [float(x) for x in antennas],
         }
+        hp = data.get("head_pose")
+        if isinstance(hp, dict):
+            pos = hp.get("pos")
+            quat = hp.get("quat")
+            if isinstance(pos, list) and isinstance(quat, list):
+                out["head_pose"] = {
+                    "pos": [float(x) for x in pos],
+                    "quat": [float(x) for x in quat],
+                }
+        return out
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         log.debug("read_joint_positions: failed for %s", p, exc_info=True)
         return None

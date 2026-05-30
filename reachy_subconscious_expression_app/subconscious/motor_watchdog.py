@@ -38,6 +38,10 @@ SILENT_FAIL_WINDOW_S = 10.0    # stop looking for silent fail after this much ti
 class ReachyLike(Protocol):
     def get_current_joint_positions(self) -> tuple[list[float], list[float]]: ...
 
+    # Optional: 4x4 head pose. The watchdog probes for it defensively so test
+    # doubles and degraded backends that lack it simply skip pose publishing.
+    def get_current_head_pose(self): ...  # -> np.ndarray (4x4)
+
 
 @dataclass
 class WatchdogState:
@@ -124,11 +128,17 @@ class MotorWatchdog:
 
         # M41 — publish live joints to the WebUI's 3D widget. Best-effort;
         # never let a file-IO hiccup crash the watchdog.
+        #
+        # We also publish the head's 4x4 pose decomposed to pos+quat. The 3D
+        # widget poses the head link directly from it: this host's daemon runs
+        # AnalyticalKinematics and never emits the Stewart passive joints that
+        # the raw leg angles would need to actually move the head plate.
+        head_pose = self._read_head_pose()
         try:
             from reachy_subconscious_expression_app.subconscious.motor_state import (
                 write_joint_positions,
             )
-            write_joint_positions(list(head), list(antennas))
+            write_joint_positions(list(head), list(antennas), head_pose=head_pose)
         except Exception:
             log.debug("write_joint_positions failed", exc_info=True)
 
@@ -165,3 +175,29 @@ class MotorWatchdog:
                     "no position change detected. count=%d",
                     now - last_cmd, self.state.silent_fail_count,
                 )
+
+    def _read_head_pose(self) -> dict[str, list[float]] | None:
+        """Read the head's 4x4 pose and decompose to ``{pos, quat}``.
+
+        Best-effort and fully optional: backends/test doubles without
+        ``get_current_head_pose`` (or a transient read error) simply yield
+        ``None`` and the widget keeps its neutral pose. ``quat`` is
+        ``[x, y, z, w]`` (scipy order) so the browser can build a THREE
+        quaternion directly without re-deriving Euler order.
+        """
+        getter = getattr(self.reachy, "get_current_head_pose", None)
+        if getter is None:
+            return None
+        try:
+            import numpy as np
+            from scipy.spatial.transform import Rotation as R
+
+            m = np.asarray(getter(), dtype=float)
+            if m.shape != (4, 4):
+                return None
+            pos = [float(v) for v in m[:3, 3]]
+            quat = [float(v) for v in R.from_matrix(m[:3, :3]).as_quat()]
+            return {"pos": pos, "quat": quat}
+        except Exception:
+            log.debug("_read_head_pose failed", exc_info=True)
+            return None
