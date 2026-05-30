@@ -424,3 +424,78 @@ def test_wait_for_daemon_aborts_on_stop(monkeypatch):
     svc = _make_service()
     svc._stop.set()  # already asked to stop
     assert svc._wait_for_daemon() is False
+
+
+# ---- M62: connection injection (shared-owner mode) -----------------------
+
+
+def _neutralise_run_deps(monkeypatch):
+    """Stub the heavy, motor/IO-touching parts of run() so it can be driven in a
+    test with a pre-set _stop (loop body skipped) without spawning real
+    controller threads or reading state files. The connection-ownership branch
+    under test is untouched."""
+    monkeypatch.setattr(_svc, "MotorWatchdog", MagicMock())
+    monkeypatch.setattr(_svc, "spawn_default_controller", MagicMock())
+    monkeypatch.setattr(_svc.power_mod, "PowerController", MagicMock())
+    monkeypatch.setattr(_svc.antenna_mod, "AntennaListener", MagicMock())
+
+
+def test_run_self_owned_takes_lock_and_opens_handle(monkeypatch):
+    """Standalone (reachy=None): run() must gate on daemon readiness, take the
+    file motor_lock, and open its OWN ReachyMini — unchanged from before M62."""
+    _neutralise_run_deps(monkeypatch)
+    lock_spy = MagicMock()
+    reachy_cls = MagicMock()
+    wait_calls = {"n": 0}
+    monkeypatch.setattr(_svc, "motor_lock", lock_spy)
+    monkeypatch.setattr("reachy_mini.ReachyMini", reachy_cls)
+    monkeypatch.setattr(
+        _svc.SubconsciousService, "_wait_for_daemon",
+        lambda self: wait_calls.__setitem__("n", wait_calls["n"] + 1) or True,
+    )
+
+    svc = _make_service()
+    svc._stop.set()  # exit the drain loop immediately
+    rc = svc.run()
+
+    assert rc == 0
+    lock_spy.assert_called_once_with(name="subconscious-body")
+    reachy_cls.assert_called_once()
+    assert wait_calls["n"] == 1
+
+
+def test_run_injected_skips_lock_and_uses_shared_handle(monkeypatch):
+    """M62 shared-owner mode: an injected ReachyMini must be used directly with
+    NO file motor_lock, NO new ReachyMini(), and NO daemon-readiness wait (the
+    shell already connected). Single motor owner = the shell's one handle."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    _neutralise_run_deps(monkeypatch)
+    lock_spy = MagicMock()
+    reachy_cls = MagicMock()
+    wait_calls = {"n": 0}
+    monkeypatch.setattr(_svc, "motor_lock", lock_spy)
+    monkeypatch.setattr("reachy_mini.ReachyMini", reachy_cls)
+    monkeypatch.setattr(
+        _svc.SubconsciousService, "_wait_for_daemon",
+        lambda self: wait_calls.__setitem__("n", wait_calls["n"] + 1) or True,
+    )
+
+    injected = MagicMock(name="injected_reachy")
+    svc = SubconsciousService(
+        queue=MagicMock(),
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=injected,
+    )
+    svc._stop.set()
+    rc = svc.run()
+
+    assert rc == 0
+    assert svc._reachy is injected
+    lock_spy.assert_not_called()
+    reachy_cls.assert_not_called()
+    assert wait_calls["n"] == 0
+    injected.enable_motors.assert_called()
+    injected.wake_up.assert_called()

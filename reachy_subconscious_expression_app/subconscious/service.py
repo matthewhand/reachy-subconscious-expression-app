@@ -14,6 +14,7 @@ when no work is queued.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
@@ -82,10 +83,17 @@ class SubconsciousService:
         queue: DesiresQueue | None = None,
         state_machine: StateMachine | None = None,
         registry=None,
+        reachy=None,
     ) -> None:
         self.queue = queue or DesiresQueue()
         self.state = state_machine or StateMachine(initial=State.IDLE)
         self.registry = registry or default_registry()
+        # M62 — optional injected ReachyMini. When None (standalone /
+        # __main__) run() opens its OWN handle under the file motor_lock
+        # exactly as before. When the app shell injects one, we share that
+        # single handle (one motor owner, one audio device) and skip both the
+        # lock and the open/close — the shell owns the connection lifecycle.
+        self._injected_reachy = reachy
         self._stop = threading.Event()
         # M59.4 — e-stop signal. The guardian poll-loop sets this when the
         # WebUI/operator sends the ``kill_motors`` verb; the motor-owning
@@ -168,12 +176,31 @@ class SubconsciousService:
 
         log.info("subconscious starting (T_idle=%.0fs)", T_IDLE_MOTOR_SLEEP_S)
         try:
-            # M77: gate on daemon readiness so a cold-boot race (SDK port not
-            # yet listening) doesn't crash us with an unrecoverable
-            # ECONNREFUSED. Best-effort: on timeout we still attempt connect.
-            self._wait_for_daemon()
-            # M1.7: motor mutex. Refuse to start if another motor-owner is alive.
-            with motor_lock(name="subconscious-body"), ReachyMini() as reachy:
+            # M62 — connection ownership. Two modes, one loop body:
+            #  * injected (app shell already opened the single ReachyMini and is
+            #    the sole motor owner): share that handle, take NO file
+            #    motor_lock and do NOT open/close — the shell owns its lifecycle.
+            #  * self-owned (standalone / __main__): open our own handle under
+            #    the file motor_lock exactly as before, gated on M77 readiness.
+            # nullcontext lets both paths flow through the same `with` below so
+            # the drain loop is identical regardless of who owns the connection.
+            if self._injected_reachy is not None:
+                log.info(
+                    "subconscious using injected ReachyMini (shared-owner mode)"
+                )
+                lock_cm: contextlib.AbstractContextManager = contextlib.nullcontext()
+                reachy_cm: contextlib.AbstractContextManager = contextlib.nullcontext(
+                    self._injected_reachy
+                )
+            else:
+                # M77: gate on daemon readiness so a cold-boot race (SDK port not
+                # yet listening) doesn't crash us with an unrecoverable
+                # ECONNREFUSED. Best-effort: on timeout we still attempt connect.
+                self._wait_for_daemon()
+                # M1.7: motor mutex. Refuse to start if another owner is alive.
+                lock_cm = motor_lock(name="subconscious-body")
+                reachy_cm = ReachyMini()
+            with lock_cm, reachy_cm as reachy:
                 self._reachy = reachy
                 if START_ASLEEP:
                     # M12: stay quiet on boot; first desire wakes us up.
@@ -354,7 +381,20 @@ class SubconsciousService:
                                 if os.environ.get("NAP_ANNOUNCE", "1") == "1":
                                     try:
                                         from ..tts import speak
-                                        speak("Going to rest.", engine="piper")
+                                        # M62: speak the nap announce in the
+                                        # active persona's own voice (not the
+                                        # generic default), so the same
+                                        # character that greeted on wake is the
+                                        # one that says goodnight. Best-effort:
+                                        # an unreadable persona just falls back
+                                        # to piper's default voice.
+                                        try:
+                                            from ..personas import current_persona
+                                            nap_voice = current_persona().voice
+                                        except Exception:
+                                            nap_voice = None
+                                        speak("Going to rest.", engine="piper",
+                                              voice=nap_voice)
                                     except Exception:
                                         log.exception("nap-announce failed (non-fatal)")
                                 try:
