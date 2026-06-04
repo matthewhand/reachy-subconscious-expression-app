@@ -26,6 +26,7 @@ transcript feed  /tmp/reachy-transcript.jsonl       one JSON object per line (bo
 conv backend     /tmp/reachy-conv-backend.json      {backend, display, model, connection_mode, updated_at}
 conv pidfile     /tmp/reachy-conv.pid               bare PID int (for terminate-conversation)
 control channel  /tmp/reachy-guardian-request.txt   one verb per write (shared with the M8 sleep/wake routes)
+camera frame     /tmp/reachy-camera-frame.jpg        latest JPEG (Guard mode live view, atomic binary)
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ TRANSCRIPT_FILE_DEFAULT = Path("/tmp/reachy-transcript.jsonl")
 CONV_BACKEND_FILE_DEFAULT = Path("/tmp/reachy-conv-backend.json")
 CONV_PIDFILE_DEFAULT = Path("/tmp/reachy-conv.pid")
 GUARDIAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guardian-request.txt")
+# M86 (Guard mode) — latest camera JPEG the guardian publishes for the WebUI.
+CAMERA_FRAME_FILE_DEFAULT = Path("/tmp/reachy-camera-frame.jpg")
 
 # Bound the transcript ring so a long session can't grow /tmp unbounded.
 MAX_TRANSCRIPT_LINES = 500
@@ -63,9 +66,14 @@ VERB_TERMINATE_CONV = "terminate_conv"    # kill the conv LLM process, re-arm wa
 # had heard it. The arg rides on line 0 as ``simulate_wake:<model>`` (see
 # write_guardian_request); the legacy two-line action\nreason payload still parses.
 VERB_SIMULATE_WAKE = "simulate_wake"
+# M86 (Guard mode) — the WebUI/guardian toggle the subconscious "guard" posture
+# (camera-streaming watch mode). Entering/exiting guard never changes default
+# behaviour when guard mode is off.
+VERB_ENTER_GUARD = "enter_guard"
+VERB_EXIT_GUARD = "exit_guard"
 KNOWN_VERBS = frozenset(
     {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
-     VERB_SIMULATE_WAKE}
+     VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD}
 )
 
 
@@ -94,6 +102,18 @@ def guardian_request_file() -> Path:
     return _resolve("REACHY_GUARDIAN_REQUEST_FILE", GUARDIAN_REQUEST_FILE_DEFAULT)
 
 
+def camera_frame_file() -> Path:
+    return _resolve("REACHY_CAMERA_FRAME_FILE", CAMERA_FRAME_FILE_DEFAULT)
+
+
+# Module-level constant resolved at import for callers that prefer the bare
+# name (mirrors the env-override accessor above; tests that set the env before
+# import — or use the accessor at call time — stay isolated either way).
+CAMERA_FRAME_FILE = Path(
+    os.environ.get("REACHY_CAMERA_FRAME_FILE", str(CAMERA_FRAME_FILE_DEFAULT))
+)
+
+
 # --- atomic write helper ------------------------------------------------
 
 
@@ -119,6 +139,27 @@ def _atomic_write_text(path: Path, text: str) -> bool:
         return False
 
 
+def _atomic_write_bytes(path: Path, data: bytes) -> bool:
+    """Atomic tmp+rename write for binary blobs. True on success, never raises."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".lc-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)
+            return True
+        finally:
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
+    except Exception:  # pragma: no cover - defensive
+        log.debug("atomic byte write failed for %s", path, exc_info=True)
+        return False
+
+
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> bool:
     try:
         text = json.dumps(payload)
@@ -136,6 +177,7 @@ def write_guardian_state(
     *,
     wake_word_armed: bool = True,
     since_ts: float | None = None,
+    guard_mode_engaged: bool = False,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -143,25 +185,35 @@ def write_guardian_state(
     ``state`` is one of the M8 state-machine names
     (SLEEPING/IDLE/LISTENING/THINKING/SPEAKING/MUTED). ``wake_word_armed``
     reflects whether the wake-word listener is actively able to fire.
+    ``guard_mode_engaged`` (M86) reflects whether the subconscious "guard"
+    posture is active; it defaults False so existing callers are unaffected.
     """
     now = time.time()
     payload = {
         "state": str(state),
         "wake_word_armed": bool(wake_word_armed),
         "since_ts": float(since_ts) if since_ts is not None else now,
+        "guard_mode_engaged": bool(guard_mode_engaged),
         "updated_at": now,
     }
     return _atomic_write_json(path or guardian_state_file(), payload)
 
 
 def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
-    """Best-effort read. None on missing/corrupt."""
+    """Best-effort read. None on missing/corrupt.
+
+    The returned dict always carries ``guard_mode_engaged`` (M86); it defaults
+    to False when absent so state files written before M86 read back cleanly.
+    """
     p = path or guardian_state_file()
     try:
         if not p.exists():
             return None
         data = json.loads(p.read_text())
-        return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        data.setdefault("guard_mode_engaged", False)
+        return data
     except Exception:
         return None
 
@@ -362,3 +414,31 @@ def consume_guardian_request_full(
         return None, None
     except IndexError:
         return None, None
+
+
+# --- camera frame (Guard mode live view, M86) ---------------------------
+
+
+def write_camera_frame(jpeg_bytes: bytes, *, path: Path | None = None) -> bool:
+    """Publish the latest camera JPEG for the WebUI guard view.
+
+    Atomic tmp+rename of the raw bytes so a reader never sees a half-written
+    frame. Best-effort: returns True on success, False on any failure, and
+    never raises into the producer's frame loop.
+    """
+    return _atomic_write_bytes(path or camera_frame_file(), bytes(jpeg_bytes))
+
+
+def read_camera_frame(path: Path | None = None) -> bytes | None:
+    """Best-effort read of the latest camera JPEG. None on missing/unreadable.
+
+    Never raises; the WebUI calls this on every poll and must degrade to "no
+    frame yet" rather than error.
+    """
+    p = path or camera_frame_file()
+    try:
+        if not p.exists():
+            return None
+        return p.read_bytes()
+    except OSError:
+        return None

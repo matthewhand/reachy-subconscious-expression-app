@@ -25,7 +25,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Query, Request, WebSocket, WebSocketDisconnect, Form, Body
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -2432,13 +2432,20 @@ async def ambient_noise_history(
 @app.post("/sleep", tags=["control"], dependencies=_FAMILY,
           responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
 async def request_sleep(reason: str = Form("webui")) -> JSONResponse:
-    """Signal guardian (if running in same process) OR write a marker file."""
-    # If we're embedded into the same process as guardian, we'd call directly;
-    # for M8 the WebUI is a sidecar so we drop a request file the guardian polls.
+    """Signal the guardian to sleep by writing the ``sleep`` verb to the shared
+    control channel.
+
+    The WebUI is a sidecar with no motor handle, so it never sleeps the robot
+    directly — it writes a verb to ``live_contracts.write_guardian_request`` (the
+    same atomic, env-overridable [REACHY_GUARDIAN_REQUEST_FILE] contract the M59+
+    verbs use) and the guardian poll-loop runs the goto_sleep path. ``reason`` is
+    echoed back to the operator; the guardian tags its own transition reason from
+    the bare verb (single-line payload — the poll-loop's reason falls back to
+    "request")."""
     try:
-        path = Path("/tmp/reachy-guardian-request.txt")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"sleep\n{reason}\n{time.time()}\n")
+        ok = live_contracts.write_guardian_request(live_contracts.VERB_SLEEP)
+        if not ok:
+            raise RuntimeError("write_guardian_request returned False")
         log.info("sleep request written (reason=%s)", reason)
         return JSONResponse({"ok": True, "action": "sleep", "reason": reason})
     except Exception as e:
@@ -2603,10 +2610,14 @@ async def request_notify(
 @app.post("/wake", tags=["control"], dependencies=_FAMILY,
           responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
 async def request_wake(reason: str = Form("webui")) -> JSONResponse:
+    """Signal the guardian to wake by writing the ``wake`` verb to the shared
+    control channel — mirrors :func:`request_sleep` (env-overridable atomic write
+    via ``live_contracts.write_guardian_request``; the guardian poll-loop runs the
+    wake path). ``reason`` is echoed back to the operator."""
     try:
-        path = Path("/tmp/reachy-guardian-request.txt")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"wake\n{reason}\n{time.time()}\n")
+        ok = live_contracts.write_guardian_request(live_contracts.VERB_WAKE)
+        if not ok:
+            raise RuntimeError("write_guardian_request returned False")
         log.info("wake request written (reason=%s)", reason)
         return JSONResponse({"ok": True, "action": "wake", "reason": reason})
     except Exception as e:
@@ -2678,6 +2689,99 @@ async def simulate_text(text: str = Form(...),
     except Exception as e:
         log.exception("simulate_text request failed")
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+# ---------- M86: Guard-mode camera stream --------------------------------
+#
+# The guardian's "guard" posture (M86) publishes the live camera as a
+# latest-JPEG file via ``live_contracts.write_camera_frame``. The WebUI
+# re-streams it as MJPEG so the operator can watch the room — but ONLY
+# while guard mode is engaged. The privacy gate is the whole point: the
+# stream MUST refuse to emit a single byte unless
+# ``read_guardian_state()["guard_mode_engaged"]`` is True, and an in-flight
+# stream MUST die the instant guard mode is disengaged (re-checked every
+# frame). Like the other live routes the WebUI is a sidecar: it only reads
+# the file the guardian writes and never opens the camera itself.
+#
+# Auth tier: FAMILY, matching /sleep + /simulate/wake (same "operator in
+# the room" trust model). The privacy gate above is independent of and in
+# addition to the auth tier.
+
+# Multipart boundary token for the MJPEG stream. Arbitrary but must match
+# the per-part boundary lines the generator emits.
+_GUARD_STREAM_BOUNDARY = "reachyguardframe"
+# Frame poll cadence — ~12 Hz. Bounded so the loop never busy-spins and the
+# disengage re-check stays responsive (a disengage is noticed within one tick).
+_GUARD_STREAM_POLL_S = 1.0 / 12.0
+
+
+def _guard_mode_engaged() -> bool:
+    """True iff the guardian has published ``guard_mode_engaged=True``.
+
+    Best-effort cross-process read of the live guardian-state file via
+    ``live_contracts.read_guardian_state``; a missing/corrupt file (guardian
+    offline, or pre-M86 file) reads back as not-engaged so the privacy gate
+    fails closed."""
+    snap = live_contracts.read_guardian_state()
+    return bool(isinstance(snap, dict) and snap.get("guard_mode_engaged") is True)
+
+
+def _guard_frame_generator():
+    """Yield MJPEG multipart parts from the latest published camera frame.
+
+    Re-reads ``guard_mode_engaged`` every iteration and BREAKS (ends the
+    stream) the instant it goes false, so disengaging guard mode kills any
+    in-flight stream. Frames come from ``live_contracts.read_camera_frame``;
+    ``None`` (no frame yet) is skipped rather than emitted. Polls at
+    ``_GUARD_STREAM_POLL_S`` (~12 Hz) and only emits a part when the frame
+    bytes change, so a static frame isn't re-pushed every tick."""
+    boundary = f"--{_GUARD_STREAM_BOUNDARY}".encode("ascii")
+    last: bytes | None = None
+    while True:
+        # Privacy gate, re-checked every loop: the moment guard mode is
+        # disengaged we stop the stream cold.
+        if not _guard_mode_engaged():
+            break
+        frame = live_contracts.read_camera_frame()
+        if frame and frame != last:
+            last = frame
+            yield (
+                boundary + b"\r\n"
+                + b"Content-Type: image/jpeg\r\n"
+                + b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n"
+                + frame + b"\r\n"
+            )
+        time.sleep(_GUARD_STREAM_POLL_S)
+
+
+@app.get("/guard/stream", tags=["control"], dependencies=_FAMILY,
+         responses={403: {"model": ErrorResponse,
+                          "description": "Guard mode is not engaged — stream refused."}})
+async def guard_stream():
+    """M86 — MJPEG live camera stream, gated on guard mode.
+
+    PRIVACY GATE: before yielding ANY bytes we read the guardian state; if
+    it's missing or ``guard_mode_engaged`` is not True we return 403 with a
+    JSON body and never open the frame generator (no frame can leak). When
+    engaged we return a ``multipart/x-mixed-replace`` stream whose generator
+    re-checks guard mode every frame and ends the stream the instant it is
+    disengaged."""
+    if not _guard_mode_engaged():
+        return JSONResponse(
+            {"ok": False, "error": "guard mode not engaged"}, status_code=403)
+    return StreamingResponse(
+        _guard_frame_generator(),
+        media_type=f"multipart/x-mixed-replace; boundary={_GUARD_STREAM_BOUNDARY}",
+    )
+
+
+@app.get("/guard/status", tags=["control"], dependencies=_FAMILY)
+async def guard_status() -> JSONResponse:
+    """M86 — whether the guard-mode camera stream is available right now.
+
+    Read by the Signals "Guard" view so it can show the live feed only when
+    guard mode is engaged. FAMILY tier, matching ``/guard/stream``."""
+    return JSONResponse({"guard_mode_engaged": _guard_mode_engaged()})
 
 
 # ---------- websocket: live state feed ------------------------------------

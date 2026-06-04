@@ -26,6 +26,14 @@ from . import personas
 # (and re-arm the model) once a dedicated 'reachy help' ONNX is trained.
 HELP_WAKE_MODEL = "okay_computer"
 
+# M86 (Guard mode) — action wake-word that TOGGLES the watchful guard patrol
+# instead of summoning a persona / starting a conversation. Like the help word
+# this is an ACTION binding (see _handle_guard_wake in the orchestrator), not a
+# persona, so it is deliberately excluded from the spoken capability list below.
+# Temporarily bound to the existing ``alexa`` model (the closest shipped word);
+# swapping to a dedicated 'guard mode' ONNX later is a one-line change here.
+GUARD_WAKE_MODEL = "alexa"
+
 # The listener's stop-word (M8). Spoken in the announcement so users know how
 # to end a conversation.
 STOP_WORD = "stop"
@@ -52,21 +60,23 @@ def build_capability_announcement(
     armed_models: list[str],
     *,
     help_model: str = HELP_WAKE_MODEL,
+    guard_model: str = GUARD_WAKE_MODEL,
     stop_word: str = STOP_WORD,
 ) -> str:
     """Build the spoken "here's what you can say" announcement.
 
     Enumerates each armed wake-word that maps to a persona (skipping the help
-    word, which is an action not a persona), then tells the user about the help
-    word and the stop word. Words are humanised for TTS. Returns a single
-    space-joined string; never raises (a missing persona mapping is skipped).
+    word and the guard word, which are actions not personas), then tells the
+    user about the help word and the stop word. Words are humanised for TTS.
+    Returns a single space-joined string; never raises (a missing persona
+    mapping is skipped).
     """
     parts: list[str] = ["Reachy online."]
 
     persona_lines: list[str] = []
     for wid in armed_models:
-        if wid == help_model:
-            continue  # the help word is an action, announced separately below
+        if wid in (help_model, guard_model):
+            continue  # action words (help/guard) are announced separately, not personas
         p = personas.persona_for_wake(wid)
         if p is None:
             continue

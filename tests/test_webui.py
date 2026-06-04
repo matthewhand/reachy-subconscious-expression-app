@@ -839,3 +839,44 @@ def test_simulate_text_rejects_empty(client, _sim_inject_isolation):
     r = client.post("/simulate/text", data={"text": "   "})
     assert r.status_code == 400
     assert not _sim_inject_isolation.exists()
+
+
+# ---- M8 legacy sleep/wake routes — now via the shared control channel ------
+#
+# /sleep and /wake predate M59. They used to hand-write a 3-line
+# ``verb\nreason\nts`` payload to a HARD-CODED /tmp path, ignoring
+# REACHY_GUARDIAN_REQUEST_FILE and bypassing the atomic-write helper. They now
+# go through live_contracts.write_guardian_request like every other control
+# verb: one env-overridable, atomic, single verb line. Reusing
+# _sim_request_isolation (which redirects the env var) proves the override is
+# honoured — a write to the redirected tmp file, never the real /tmp control
+# file.
+
+
+def test_sleep_writes_bare_verb_via_overridable_channel(client, _sim_request_isolation):
+    """POST /sleep writes the bare ``sleep`` verb to the env-redirected channel
+    (honouring REACHY_GUARDIAN_REQUEST_FILE — no longer the hard-coded /tmp file)
+    and echoes the operator's reason back unchanged."""
+    from reachy_subconscious_expression_app import live_contracts as lc
+    r = client.post("/sleep", data={"reason": "nap-time"})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "action": "sleep", "reason": "nap-time"}
+    # single-line verb payload landed in the redirected file (not /tmp)...
+    assert _sim_request_isolation.read_text() == "sleep\n"
+    # ...and the guardian's consumer parses it as the bare verb, no arg.
+    verb, arg = lc.consume_guardian_request_full(_sim_request_isolation)
+    assert verb == lc.VERB_SLEEP
+    assert arg is None
+
+
+def test_wake_writes_bare_verb_via_overridable_channel(client, _sim_request_isolation):
+    """POST /wake mirrors /sleep — the bare ``wake`` verb through the same
+    env-overridable, single-line contract, echoing the operator's reason."""
+    from reachy_subconscious_expression_app import live_contracts as lc
+    r = client.post("/wake", data={"reason": "back-online"})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "action": "wake", "reason": "back-online"}
+    assert _sim_request_isolation.read_text() == "wake\n"
+    verb, arg = lc.consume_guardian_request_full(_sim_request_isolation)
+    assert verb == lc.VERB_WAKE
+    assert arg is None

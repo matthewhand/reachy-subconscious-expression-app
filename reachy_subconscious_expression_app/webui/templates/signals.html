@@ -268,6 +268,61 @@
   </div>
 </section>
 
+<!-- M86 — Guard mode: live camera feed, available ONLY while guard mode is
+     engaged. The server enforces the same privacy gate on /guard/stream;
+     this view just reflects /guard/status so the operator sees whether the
+     feed is available, and only mounts the <img> when it is. -->
+<section x-data="{
+    guardEngaged: null,   /* null = unknown/not-yet-polled */
+    guardPoll: null,
+    async fetchGuard() {
+      try {
+        const r = await fetch('/guard/status');
+        const body = await r.json();
+        this.guardEngaged = !!body.guard_mode_engaged;
+      } catch (e) { console.warn('guard status fetch failed', e); this.guardEngaged = false; }
+    },
+  }" x-init="
+    fetchGuard();
+    guardPoll = setInterval(() => fetchGuard(), 3000);
+  ">
+  <h3>Guard mode (M86)</h3>
+
+  <!-- ACTIVE: live banner + camera stream -->
+  <template x-if="guardEngaged === true">
+    <div data-testid="guard-active">
+      <div style="background:#7f1d1d;color:#fff;padding:6px 12px;border-radius:6px;
+                  font-size:13px;font-weight:700;letter-spacing:0.5px;margin-bottom:10px;
+                  display:inline-flex;align-items:center;gap:8px"
+           data-testid="guard-banner">
+        <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#fca5a5"></span>
+        GUARD MODE ACTIVE — camera live
+      </div>
+      <div>
+        <img src="/guard/stream" alt="Guard mode live camera feed"
+             data-testid="guard-stream-img"
+             style="max-width:100%;border:1px solid #333;border-radius:6px;background:#111">
+      </div>
+      <p class="muted" style="font-size:11px;margin-top:6px">
+        Live MJPEG from <code>GET /guard/stream</code>. The stream stops the
+        instant guard mode is disengaged.
+      </p>
+    </div>
+  </template>
+
+  <!-- INACTIVE: stream unavailable -->
+  <template x-if="guardEngaged === false">
+    <p class="muted" style="font-size:12px" data-testid="guard-inactive">
+      Camera stream is only available in Guard mode.
+    </p>
+  </template>
+
+  <!-- UNKNOWN (first paint before /guard/status resolves) -->
+  <template x-if="guardEngaged === null">
+    <p class="muted" style="font-size:12px">Checking guard mode…</p>
+  </template>
+</section>
+
 <section x-data="{
     quiet: { active: false, until: null, until_iso: null, seconds_remaining: null },
     llmBatch: { active: true, source: 'default' },

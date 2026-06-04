@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Callable
 
 from .. import live_contracts
-from ..capabilities import HELP_WAKE_MODEL, build_capability_announcement
+from ..capabilities import (
+    GUARD_WAKE_MODEL,
+    HELP_WAKE_MODEL,
+    build_capability_announcement,
+)
 from ..conscious.conv_activity import conversation_activity_age_s
 from ..personas import (
     current_persona,
@@ -31,6 +35,40 @@ from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
 
 log = logging.getLogger("guardian")
+
+
+# M86 — module-level singleton TieredDetector for the guard patrol. Lazily
+# constructed on first use (the import pulls in cv2 + builds the Haar cascades),
+# so importing the orchestrator stays cheap and offline. The first real
+# deep_scan will trigger the yolov8n.pt download on the Pi; the patrol cadence
+# is slow by design so this is paid at most once. Pure perception — owns no
+# robot connection. A construction failure logs + returns a no-op detector so
+# the patrol degrades to "sees nothing" rather than crashing.
+_guard_detector = None
+_guard_detector_lock = threading.Lock()
+
+
+class _NullDetector:
+    """Fallback detector when TieredDetector can't be built (no cv2 / error)."""
+
+    def detect(self, frame, *, deep_scan: bool = False):  # noqa: D401
+        return []
+
+
+def _get_guard_detector():
+    """Return the shared TieredDetector, building it once on first call."""
+    global _guard_detector
+    if _guard_detector is not None:
+        return _guard_detector
+    with _guard_detector_lock:
+        if _guard_detector is None:
+            try:
+                from ..guard.vision import TieredDetector
+                _guard_detector = TieredDetector()
+            except Exception:
+                log.exception("guard detector build failed; using null detector")
+                _guard_detector = _NullDetector()
+    return _guard_detector
 
 
 # Short, varied utterances the robot speaks on wake so it doesn't become
@@ -73,6 +111,12 @@ DEFAULT_WAKE_MODELS: list[str] = [
     "hey_mycroft",         # -> Mycroft
     "hey_home_assistant",  # -> Casey
     "choo_choo_homie",     # -> Homie
+    # M86 — `alexa` is armed as the Guard-mode ACTION wake-word (not a persona
+    # summon): saying it toggles the watchful patrol on/off. See
+    # capabilities.GUARD_WAKE_MODEL + Guardian._handle_guard_wake. It is
+    # deliberately NOT advertised as a persona in build_capability_announcement
+    # (mirrors how okay_computer is excluded as the help word).
+    GUARD_WAKE_MODEL,      # alexa -> Guard mode (action, not a persona)
     # NOTE: `hey_monster` (-> Boris) is intentionally NOT armed. Its bundled
     # .tflite is incompatible with the pymicro_wakeword runtime — every audio
     # chunk raises `ValueError: can only convert an array of size 1 to a Python
@@ -151,6 +195,22 @@ SUBCONSCIOUS_SUPERVISE_INTERVAL_S = float(
 # motor-nap grace (REACHY_CONV_NAP_GRACE_S) so the two ride the same cadence.
 WAKE_DISARM_CONV_GRACE_S = float(
     os.environ.get("REACHY_CONV_NAP_GRACE_S", "120"))
+
+# M86 — guard patrol cadence defaults. Settle time after a pan before
+# capturing, and the base inter-move backoff delay. Defaults match
+# PatrolController's (2.0s each — a slow, deliberate sweep on this Pi). Read at
+# call time via _guard_cadence() so tests can run the loop fast and an operator
+# can tune the watch cadence without re-import. Env: REACHY_GUARD_SETTLE_S /
+# REACHY_GUARD_BASE_DELAY_S.
+GUARD_SETTLE_S_DEFAULT = 2.0
+GUARD_BASE_DELAY_S_DEFAULT = 2.0
+
+
+def _guard_cadence() -> tuple[float, float]:
+    """(settle_s, base_delay_s) for the guard patrol, read fresh from env."""
+    settle = float(os.environ.get("REACHY_GUARD_SETTLE_S", GUARD_SETTLE_S_DEFAULT))
+    base = float(os.environ.get("REACHY_GUARD_BASE_DELAY_S", GUARD_BASE_DELAY_S_DEFAULT))
+    return settle, base
 
 
 class ConsciousHook:
@@ -281,6 +341,22 @@ class Guardian:
         # state-transition + thread start/stop bookkeeping (never around blocking
         # mic/LLM work), so contention is negligible.
         self._lifecycle_lock = threading.RLock()
+
+        # M86 — Guard mode. OFF by default; nothing here changes default
+        # behaviour until the guard wake-word (alexa) toggles it on. When
+        # engaged, a single daemon patrol thread becomes the sole motor driver
+        # (sweeping + watching via the camera) and we set
+        # ``_guard_suppress_ambient`` so the subconscious does not *also* drive
+        # autonomous primitive motion against the shared handle (see
+        # _guard_patrol_loop for the full safety note). Guarded by the same
+        # _lifecycle_lock as the sleep/wake bookkeeping.
+        self._guard_mode_active = False
+        self._guard_thread: threading.Thread | None = None
+        self._guard_stop = threading.Event()
+        # Read by the subconscious/expression path to skip autonomous PRIMITIVE
+        # motion while the patrol thread owns the motors (TTS announce still
+        # works). Default False => zero effect when guard mode is off.
+        self._guard_suppress_ambient = False
 
         # M59.1 — publish the live state on every transition so the WebUI's
         # _state_guardian() can report the real listening/sleeping state
@@ -524,6 +600,13 @@ class Guardian:
                 log.info("sleep: already SLEEPING")
                 return True
             log.info("sleep: entering SLEEPING (reason=%s)", reason)
+            # M86 — if guard mode is engaged, tear it down on the way to sleep:
+            # don't leave guard_mode_engaged=True (and a gated-open camera
+            # stream) with no patrol thread driving it. Done first so the patrol
+            # thread stops touching the motors before we disengage them below.
+            if self._guard_mode_active:
+                log.info("sleep: guard mode engaged — stopping patrol + clearing flag")
+                self._exit_guard_mode("sleep")
             # 1. tell conscious to close (no-op in default hook)
             self.conscious.stop()
             # 2. graceful stop subconscious
@@ -656,7 +739,8 @@ class Guardian:
             log.exception("building capability announcement failed; using stub")
             return "Reachy online. Say okay nabu to wake me."
 
-    def _enqueue_announce_desire(self, text: str, *, reason: str) -> None:
+    def _enqueue_announce_desire(self, text: str, *, reason: str,
+                                 with_primitive: bool = True) -> None:
         """Enqueue a spoken-announcement desire (gesture + TTS), in the default
         persona's neutral voice — used for the boot announce and the help word.
 
@@ -664,6 +748,10 @@ class Guardian:
         wake): this is *Reachy itself* listing what it can do, so it always
         uses the default persona's voice + welcoming gesture regardless of
         which character is current.
+
+        M86: ``with_primitive=False`` makes the desire TTS-ONLY (no body
+        primitive). Guard-mode announcements use this so the subconscious speaks
+        but does NOT move motors while the patrol thread is the motor driver.
         """
         try:
             p = default_persona()
@@ -673,13 +761,14 @@ class Guardian:
             log.exception("default_persona() failed; announcing without voice/gesture")
             voice = None
             gesture = None
-        log.info("enqueue announce desire (reason=%s, %d chars)", reason, len(text))
+        log.info("enqueue announce desire (reason=%s, %d chars, primitive=%s)",
+                 reason, len(text), with_primitive)
         kwargs = dict(
             source="reaction", intent="greet", prosody="warm",
             intensity=0.5, duration_hint_s=2.0,
             announce_text=text, announce_voice=voice,
         )
-        if gesture:
+        if gesture and with_primitive:
             kwargs["primitives"] = [gesture]
         self.queue.enqueue(MotionDesire(**kwargs))
 
@@ -712,6 +801,299 @@ class Guardian:
             self.touch_activity()
         except Exception:
             log.exception("touch_activity failed in help wake")
+
+    # ---- M86: guard-mode action-wakeword + patrol thread ----------------
+
+    def _handle_guard_wake(self, model_name: str) -> None:
+        """M86 — the guard action-wakeword: TOGGLE the watchful patrol.
+
+        Mirrors ``_handle_help_wake`` (runs under ``_lifecycle_lock``):
+
+          * Mid-interaction (LISTENING/THINKING/SPEAKING/MUTED) → ignored. The
+            mic is disarmed during a conversation anyway (M59.7); belt-and-braces.
+          * From SLEEPING → wake just enough to watch: energise + go IDLE +
+            spawn the subconscious (so TTS announces work). We do NOT call
+            ``conscious.start()`` (no conversation) and do NOT switch persona.
+          * Then TOGGLE guard mode: ENTER announces "Entering guard mode…",
+            publishes ``guard_mode_engaged=True`` and starts the patrol thread;
+            EXIT announces "Leaving guard mode.", publishes False and stops the
+            patrol thread. Neither path touches persona or the conversation.
+        """
+        with self._lifecycle_lock:
+            cur = self.state.current
+            if cur in (State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED):
+                log.info("guard wake ignored mid-interaction (state=%s)", cur.value)
+                return
+            if cur == State.SLEEPING:
+                log.info("guard wake from SLEEPING: waking to IDLE to watch (no conv)")
+                if not self.state.transition(State.IDLE, reason=f"guard:{model_name}"):
+                    return
+                self._spawn_subconscious()
+            if not self._guard_mode_active:
+                self._enter_guard_mode(model_name)
+            else:
+                self._exit_guard_mode(model_name)
+        try:
+            self.touch_activity()
+        except Exception:
+            log.exception("touch_activity failed in guard wake")
+
+    def _enter_guard_mode(self, model_name: str) -> None:
+        """Engage guard mode (caller holds ``_lifecycle_lock``).
+
+        Announces (BASE/default voice — TTS-only, NO body primitive, so the
+        announce doesn't fight the patrol thread for the motors), flips the
+        ambient-suppression flag, publishes ``guard_mode_engaged=True`` and
+        starts the patrol thread. Best-effort throughout: a publish/announce
+        failure must not leave the flag half-set, so the flag flip + thread
+        start come last and are the authoritative state."""
+        log.info("ENTER guard mode (wake=%s)", model_name)
+        # TTS-only announce: no primitive, so the subconscious speaks but does
+        # NOT move motors (the patrol thread is the motor driver from here).
+        self._enqueue_announce_desire(
+            "Entering guard mode. I'll keep watch.",
+            reason="guard", with_primitive=False,
+        )
+        # Suppress the subconscious's own autonomous primitive motion while the
+        # patrol thread owns the motors (see _guard_patrol_loop safety note).
+        self._guard_suppress_ambient = True
+        # Set the active flag BEFORE starting the patrol thread: the loop guards
+        # on ``self._guard_mode_active``, so flipping it first avoids a race
+        # where the freshly-started thread reads it as False and exits at once.
+        self._guard_mode_active = True
+        self._publish_guard_state(True)
+        self._start_guard_patrol()
+
+    def _exit_guard_mode(self, model_name: str) -> None:
+        """Disengage guard mode (caller holds ``_lifecycle_lock``).
+
+        Announces, stops + joins the patrol thread, clears the suppression flag
+        and publishes ``guard_mode_engaged=False``. Does NOT touch persona or
+        the conversation. Safe to call when already disengaged (the stop is
+        idempotent)."""
+        log.info("EXIT guard mode (wake=%s)", model_name)
+        self._enqueue_announce_desire(
+            "Leaving guard mode.", reason="guard", with_primitive=False,
+        )
+        self._stop_guard_patrol()
+        self._guard_suppress_ambient = False
+        self._guard_mode_active = False
+        self._publish_guard_state(False)
+
+    def _publish_guard_state(self, engaged: bool) -> None:
+        """Publish the guardian state carrying ``guard_mode_engaged`` (M86).
+
+        Best-effort (write_guardian_state is itself no-raise): a publish
+        failure must never break the toggle. Reuses the live state + armed flag
+        so the WebUI's existing reader sees a consistent payload."""
+        try:
+            live_contracts.write_guardian_state(
+                self.state.current.value,
+                wake_word_armed=self._wake_word_armed(),
+                guard_mode_engaged=engaged,
+            )
+        except Exception:
+            log.debug("publish guard state failed (non-fatal)", exc_info=True)
+
+    def _start_guard_patrol(self) -> None:
+        """Spawn the daemon patrol thread (caller holds ``_lifecycle_lock``).
+
+        Idempotent: a live patrol thread is left running. The stop Event is
+        cleared first so a re-enter after a prior exit starts cleanly."""
+        if self._guard_thread is not None and self._guard_thread.is_alive():
+            log.warning("_start_guard_patrol: patrol already running")
+            return
+        self._guard_stop.clear()
+        self._guard_thread = threading.Thread(
+            target=self._guard_patrol_loop, name="guardian-guard-patrol",
+            daemon=True,
+        )
+        self._guard_thread.start()
+        log.info("guard patrol thread spawned")
+
+    def _stop_guard_patrol(self) -> None:
+        """Signal the patrol thread to stop and join it (caller holds the lock).
+
+        Idempotent + best-effort: tolerates no thread / an already-dead thread.
+        The join is bounded so a wedged robot call can't hang the toggle."""
+        self._guard_stop.set()
+        t = self._guard_thread
+        if t is not None and t.is_alive():
+            log.info("stopping guard patrol thread...")
+            t.join(timeout=DEFAULT_T_SHUTDOWN_S)
+            if t.is_alive():
+                log.warning("guard patrol thread did not exit within %ds",
+                            DEFAULT_T_SHUTDOWN_S)
+        self._guard_thread = None
+
+    def _guard_head_pose_for_hint(self, head_hint: str | None):
+        """Translate an opaque sweep head-hint string into a 4x4 head pose.
+
+        Best-effort: derives a small pitch offset from ``INIT_HEAD_POSE`` in the
+        reachy_mini module. If the module / constant isn't importable (this
+        runtime, a vendored build without it) we return None so the caller pans
+        on ``body_yaw`` alone — the sweep still works, the head just stays put.
+        Never raises into the patrol loop."""
+        try:
+            import numpy as np
+            from reachy_mini import INIT_HEAD_POSE  # type: ignore
+
+            pose = np.array(INIT_HEAD_POSE, dtype=float).copy()
+            # Tiny pitch tweak per hint; rotation matrix stays as the neutral
+            # head's, we only nudge translation/lean as a coarse cue. A precise
+            # pose library is out of scope — the body yaw does the real looking.
+            pitch = {"up": 0.05, "down": -0.05}.get(head_hint or "level", 0.0)
+            if pose.shape == (4, 4) and pitch:
+                pose[2, 3] += pitch  # nudge head Z as a cheap up/down cue
+            return pose
+        except Exception:
+            log.debug("guard head-pose derive failed; panning on body only",
+                      exc_info=True)
+            return None
+
+    def _guard_patrol_loop(self) -> None:
+        """Daemon patrol loop — the SOLE motor driver while guard is engaged.
+
+        Builds a :class:`PatrolController` whose injected callables bind to the
+        SHARED reachy handle (``self._reachy``) and drives it one ``step()`` at
+        a time, sleeping the controller's exponential backoff ``delay`` between
+        steps. Loops while guard is engaged and ``_guard_stop`` is not set.
+
+        SAFETY (the residual-risk note the integrator must know):
+          * This thread is the patrol's motor driver, but the subconscious
+            thread is ALSO alive and owns the same shared handle. To keep them
+            from fighting we set ``self._guard_suppress_ambient`` on enter; the
+            subconscious/expression path is expected to skip its OWN autonomous
+            PRIMITIVE motion while it's set. The guard announce desires we
+            enqueue carry NO primitive (TTS-only), so the subconscious speaks
+            them without moving.
+          * RESIDUAL RISK: today the subconscious does not yet read
+            ``_guard_suppress_ambient`` at every motion seam (the antenna-idle
+            pose in service.py still ticks on the motor-owner thread). The
+            cross-thread SDK calls are individually safe (the SDK serialises),
+            but concurrent antenna twitches during a patrol pan are visually
+            possible until that seam reads the flag. The M78 expression-LLM is
+            already inert here (its engaged_fn gates on the conversation
+            heartbeat, which is stale in guard mode), so the only live ambient
+            source is the antenna idle. Wiring the flag into service.py is a
+            follow-up; flagged for the integrator's hand-review.
+          * Every robot call is wrapped in try/except + logging; this thread
+            MUST NEVER crash the guardian.
+        """
+        from ..guard.patrol import PatrolController
+
+        reachy = self._reachy
+        log.info("guard patrol loop started (reachy=%s)",
+                 "shared" if reachy is not None else "none")
+
+        detector = _get_guard_detector()
+
+        def _pan_to(body_yaw: float, head_hint, dur: float) -> None:
+            if reachy is None:
+                return
+            try:
+                pose = self._guard_head_pose_for_hint(head_hint)
+                reachy.goto_target(head=pose, body_yaw=body_yaw, duration=dur)
+            except Exception:
+                log.debug("guard pan_to failed (non-fatal)", exc_info=True)
+
+        def _capture_frame():
+            """Grab a BGR frame, publish it to the camera contract, return it."""
+            if reachy is None:
+                return None
+            try:
+                frame = reachy.media.get_frame()
+            except Exception:
+                log.debug("guard capture_frame failed (non-fatal)", exc_info=True)
+                return None
+            try:
+                import cv2
+                ok, buf = cv2.imencode(".jpg", frame)
+                if ok:
+                    live_contracts.write_camera_frame(buf.tobytes())
+            except Exception:
+                log.debug("guard frame publish failed (non-fatal)", exc_info=True)
+            return frame
+
+        def _detect(frame):
+            if frame is None:
+                return []
+            try:
+                # Cadence-driven deep scan is left to the detector's own Haar
+                # gate; the patrol cadence is already slow (backoff delay).
+                return detector.detect(frame)
+            except Exception:
+                log.debug("guard detect failed (non-fatal)", exc_info=True)
+                return []
+
+        def _announce(text: str) -> None:
+            # TTS-ONLY (no body primitive): the subconscious speaks but does not
+            # move motors while the patrol thread is the motor driver.
+            try:
+                self._enqueue_announce_desire(
+                    text, reason="guard", with_primitive=False,
+                )
+            except Exception:
+                log.debug("guard announce failed (non-fatal)", exc_info=True)
+
+        def _track(det) -> None:
+            if reachy is None:
+                return
+            try:
+                x, y, w, h = det.bbox
+                reachy.look_at_image(x + w / 2.0, y + h / 2.0)
+            except Exception:
+                log.debug("guard track failed (non-fatal)", exc_info=True)
+
+        def _play_primitive(name: str) -> None:
+            # Idle expression between patrol moves: enqueue a MotionDesire so the
+            # subconscious (motor owner) plays it. It's safe here because the
+            # patrol thread is sleeping its backoff delay at this point. This is
+            # the ONE place the patrol intentionally lets a primitive run.
+            try:
+                self.queue.enqueue(MotionDesire(
+                    source="reaction", intent="calm", prosody="calm",
+                    intensity=0.3, duration_hint_s=1.0, interruptible=True,
+                    primitives=[name],
+                ))
+            except Exception:
+                log.debug("guard play_primitive failed (non-fatal)", exc_info=True)
+
+        settle_s, base_delay = _guard_cadence()
+        try:
+            controller = PatrolController(
+                pan_to=_pan_to,
+                capture_frame=_capture_frame,
+                detect=_detect,
+                announce=_announce,
+                track=_track,
+                play_primitive=_play_primitive,
+                sleep=time.sleep,
+                now=time.monotonic,
+                settle_s=settle_s,
+                base_delay=base_delay,
+                idle_primitive="attentive1",
+            )
+        except Exception:
+            log.exception("guard patrol controller build failed; aborting patrol")
+            return
+
+        while self._guard_mode_active and not self._guard_stop.is_set() \
+                and not self._stop.is_set():
+            try:
+                controller.step()
+            except Exception:
+                log.exception("guard patrol step raised; continuing")
+            # Sleep the controller's current backoff delay between steps, but
+            # wake promptly on stop so exit/sleep doesn't wait out a long
+            # idled-down delay (which can be up to a day).
+            try:
+                delay = float(controller.delay)
+            except Exception:
+                delay = 2.0
+            if self._guard_stop.wait(delay):
+                break
+        log.info("guard patrol loop exiting")
 
     # ---- internals -------------------------------------------------------
 
@@ -805,6 +1187,12 @@ class Guardian:
         # Bound to okay_computer for now (see capabilities.HELP_WAKE_MODEL).
         if model_name == HELP_WAKE_MODEL:
             self._handle_help_wake(model_name)
+            return
+        # M86 — the guard action-wakeword TOGGLES the watchful patrol; like the
+        # help word it does NOT switch persona or start a conversation. Bound to
+        # `alexa` (see capabilities.GUARD_WAKE_MODEL).
+        if model_name == GUARD_WAKE_MODEL:
+            self._handle_guard_wake(model_name)
             return
         # 2026-05-29 — whichever wake-word fired selects its persona FIRST, so
         # the greeting text + voice + the about-to-start conv session all match
@@ -913,8 +1301,10 @@ class Guardian:
 
         Path is env-overridable (REACHY_GUARDIAN_REQUEST_FILE) via
         live_contracts. We read the file ourselves (not consume_guardian_request)
-        so the legacy two-line ``action\\nreason`` payload the WebUI writes
-        still parses; the first token is the verb.
+        so a legacy multi-line ``action\\nreason`` payload still parses. The WebUI
+        now writes a single verb line through ``live_contracts.write_guardian_request``
+        (like the M59+ verbs), so line 0 is always the verb token and the reason
+        line is optional (absent → ``"request"``).
         """
         while not self._stop.is_set():
             self._stop.wait(1.0)
