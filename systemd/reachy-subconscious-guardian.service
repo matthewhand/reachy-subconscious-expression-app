@@ -1,5 +1,5 @@
 [Unit]
-Description=Reachy Subconscious Expression — Guardian (manages subconscious + wake-word + lifecycle)
+Description=Reachy Subconscious Expression — Folded App (M62: single motor owner; subconscious + in-process conv + wake-word + lifecycle)
 After=network.target reachy-mini-daemon.service
 Requires=reachy-mini-daemon.service
 
@@ -10,13 +10,24 @@ WorkingDirectory=/home/pollen/reachy-subconscious-expression-app
 Environment="IDLE_SLEEP_SECONDS=300"
 Environment="REACHY_DESIRES_PATH=/tmp/reachy-desires.jsonl"
 Environment="REACHY_ACTIVITY_FILE=/tmp/reachy-activity.ts"
-# M16 fix: load credentials saved via WebUI (HF_TOKEN, etc.) into the
-# service env so in-process consumers see them. `-` makes this non-fatal
-# if the file is missing (e.g. fresh checkout).
-EnvironmentFile=-/home/pollen/reachy-boot/.env
-ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.guardian'
+Environment="REACHY_CONV_INSTANCE_PATH=/venvs/apps_venv/lib/python3.12/site-packages/reachy_mini_conversation_app"
+Environment="EXPRESS_LLM_MODE=instructor"
+# Ambient-expression cadence: micro-express ~every 11 words of new transcript
+# (was 100). On the live host this is a drop-in (reachy-boot MODIFICATIONS.md
+# mod #5); baked in here so a fresh deploy gets the same cadence.
+Environment="EXPRESS_WORD_THRESHOLD=11"
+ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.folded_app'
 Restart=on-failure
 RestartSec=5
+
+# NOTE (2026-06-04 reconcile): this unit now matches the LIVE /etc folded-app
+# deployment (M62). The pre-M62 repo copy ran `-m ...guardian` and is gone.
+# FOLLOW-UP: the live /etc unit dropped the M16 credential loader
+# `EnvironmentFile=-/home/pollen/reachy-boot/.env` (loads HF_TOKEN /
+# OPENAI_API_KEY for in-process consumers) when it was rewritten for the fold.
+# It is NOT restored here to avoid changing deployed credential behaviour
+# unreviewed — confirm how the folded app currently receives its API keys, then
+# decide whether to re-add it (the `-` prefix makes it non-fatal if missing).
 
 [Install]
 WantedBy=multi-user.target
