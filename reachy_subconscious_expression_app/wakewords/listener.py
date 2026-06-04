@@ -38,6 +38,7 @@ from typing import Callable, Optional
 
 from . import ambient_noise
 from . import registry as wakeword_registry
+from .sensitivity import WakeSensitivitySchedule
 
 log = logging.getLogger("wakeword-listener")
 
@@ -48,6 +49,27 @@ DTYPE = "int16"
 # 30ms chunks (480 samples) and let MicroFrontend internally batch.
 BLOCK_SIZE = 480
 COOLDOWN_S = 1.5  # don't double-fire on the same utterance (global across all detectors)
+
+# M89 — fallback "base" the sensitivity curve raises FROM for detectors that
+# expose no numeric probability_cutoff of their own (the OpenWakeWord path,
+# which yields raw float scores). MicroWakeWord — every bundled model — carries
+# its own cutoff and never uses this. A score must clear effective_threshold(
+# _DEFAULT_SCORE_BASE, now) to fire while the curve is engaged; this only ever
+# applies when engaged, so the default OWW path is left untouched.
+_DEFAULT_SCORE_BASE = 0.5
+
+
+def _is_score_iterable(obj: object) -> bool:
+    """True if ``obj`` is an iterable of detector scores (e.g. the OpenWakeWord
+    ``process_streaming`` generator) rather than a plain bool/None.
+
+    MicroWakeWord returns ``bool``/``None``; OpenWakeWord returns a generator
+    yielding floats. We must not treat a bool as iterable, so booleans (and
+    None) are explicitly excluded.
+    """
+    if obj is None or isinstance(obj, (bool, int, float)):
+        return False
+    return hasattr(obj, "__iter__")
 
 
 class WakeWordListener:
@@ -93,6 +115,13 @@ class WakeWordListener:
         # listener's primary job is the mic-driven path out of SLEEPING.
         self._armed = threading.Event()
         self._armed.set()
+        # M89 — sleep→wake sensitivity curve. ONE shared instance per listener,
+        # engaged via on_sleep() the moment a sleep is committed (alongside the
+        # M82 detector reset on re-arm) and cleared via on_wake() the instant a
+        # real wake is accepted. NOT engaged is the identity state: is_locked
+        # False, effective_threshold == base — so until on_sleep() is ever
+        # called the detection path below is byte-for-byte unchanged.
+        self._sensitivity = WakeSensitivitySchedule()
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -147,6 +176,44 @@ class WakeWordListener:
     def is_armed(self) -> bool:
         """True iff mic frames are currently routed to the wake detectors."""
         return self._armed.is_set()
+
+    # ---- sleep→wake sensitivity curve (M89) ------------------------------
+
+    def on_sleep(self, now: Optional[float] = None) -> None:
+        """Engage the sleep→wake sensitivity curve (the robot was told to sleep).
+
+        Starts (or restarts) the three-phase curve: a hard lockout where no
+        wake fires at all, a least-sensitive plateau, then a slow linear ramp
+        back to normal. Called by the guardian's ``sleep()`` right after the
+        M82 wake-word re-arm, so the curve begins the instant we go to sleep.
+        Idempotent in spirit — a second sleep re-stamps the start and re-arms
+        the full lockout from scratch (mirrors the detector reset on re-arm).
+
+        ``now`` is injectable for tests; live callers pass ``time.monotonic()``
+        to match the listener's ``_last_detection_ts`` / ``COOLDOWN_S`` clock.
+        Safe to call from any thread (only mutates the schedule's two fields).
+        """
+        self._sensitivity.engage(now if now is not None else time.monotonic())
+
+    def on_wake(self) -> None:
+        """Clear the sensitivity curve — a genuine wake was accepted.
+
+        Restores normal sensitivity immediately so the resulting session is
+        never suppressed by a still-decaying curve, and so the NEXT sleep
+        restarts the schedule from the top rather than resuming a partially
+        ramped one. Idempotent; safe to call when never engaged. Called by the
+        guardian's ``wake()`` and on every accepted wake event.
+        """
+        self._sensitivity.clear()
+
+    @property
+    def sensitivity_schedule(self) -> WakeSensitivitySchedule:
+        """The shared :class:`WakeSensitivitySchedule` (read-only handle).
+
+        Exposed for inspection/tests; mutate it only via :meth:`on_sleep` /
+        :meth:`on_wake` so the engage/clear logging stays in one place.
+        """
+        return self._sensitivity
 
     # ---- internal --------------------------------------------------------
 
@@ -215,7 +282,18 @@ class WakeWordListener:
 
         # Load ALL configured detectors. Per-model failures are warn+skip; if
         # nothing loaded we bail out (otherwise the loop would just burn CPU).
-        detectors: list[tuple[str, object]] = []
+        #
+        # M89 — capture each detector's BASE threshold once at load. The
+        # MicroWakeWord detectors (every bundled model) expose a settable
+        # ``probability_cutoff`` and fire on ``prob_mean > probability_cutoff``;
+        # that attribute is the cleanest seam for the sensitivity curve — we
+        # raise the detector's OWN cutoff while the curve is engaged so the
+        # detector itself becomes harder to trip, and restore the captured base
+        # (== effective_threshold when not engaged) otherwise. ``base_cutoff``
+        # is None for detectors that don't expose a numeric cutoff (e.g. the
+        # OpenWakeWord fallback, whose process_streaming yields raw floats);
+        # those are gated on the yielded score directly further down.
+        detectors: list[tuple[str, object, Optional[float]]] = []
         for name in self.model_names:
             try:
                 det = wakeword_registry.load(name, self.models_dir)
@@ -224,7 +302,12 @@ class WakeWordListener:
                     "could not load wake model %r: %s — skipping", name, e,
                 )
                 continue
-            detectors.append((name, det))
+            base_cutoff = getattr(det, "probability_cutoff", None)
+            try:
+                base_cutoff = float(base_cutoff) if base_cutoff is not None else None
+            except (TypeError, ValueError):
+                base_cutoff = None
+            detectors.append((name, det, base_cutoff))
         if not detectors:
             log.error(
                 "no wake models loaded successfully (tried %s) — listener exiting",
@@ -232,7 +315,7 @@ class WakeWordListener:
             )
             return
         log.info(
-            "wake detectors active: %s", [name for name, _ in detectors],
+            "wake detectors active: %s", [name for name, _, _ in detectors],
         )
 
         # MicroWakeWordFeatures internally owns the 10ms-chunk buffer + the
@@ -315,7 +398,7 @@ class WakeWordListener:
                     # required to fire.
                     if was_paused:
                         features_gen = MicroWakeWordFeatures()
-                        for _name, _det in detectors:
+                        for _name, _det, _base in detectors:
                             try:
                                 _det.reset()
                             except Exception:
@@ -333,7 +416,29 @@ class WakeWordListener:
                         # Fan the SAME features out to every loaded detector.
                         # First one that fires wins; the global cooldown blocks
                         # sibling hits on the same utterance.
-                        for name, detector in detectors:
+                        for name, detector, base_cutoff in detectors:
+                            # M89 — sleep→wake sensitivity curve. When engaged we
+                            # RAISE the detector's own probability_cutoff (the
+                            # cleanest seam: MicroWakeWord fires on
+                            # prob_mean > probability_cutoff) so a near-base
+                            # utterance no longer trips it; effective_threshold
+                            # == base_cutoff while not engaged, so this restores
+                            # the original value and the detector is byte-for-byte
+                            # unchanged on the default path. Read the clock once
+                            # per detector — same monotonic clock as the cooldown.
+                            now = time.monotonic()
+                            if base_cutoff is not None:
+                                try:
+                                    detector.probability_cutoff = (
+                                        self._sensitivity.effective_threshold(
+                                            base_cutoff, now,
+                                        )
+                                    )
+                                except Exception:
+                                    log.debug(
+                                        "detector %r cutoff update failed",
+                                        name, exc_info=True,
+                                    )
                             try:
                                 detected = detector.process_streaming(detector_input)
                             except Exception:
@@ -341,9 +446,36 @@ class WakeWordListener:
                                     "detector %r raised on chunk; continuing", name,
                                 )
                                 continue
+                            # OpenWakeWord-style detectors have no cutoff and
+                            # yield raw float scores; while the curve is engaged
+                            # gate those on the raised threshold directly.
+                            # MicroWakeWord returns a bool already gated by the
+                            # cutoff we set above, so it is untouched here. We
+                            # only intervene when engaged so the default OWW path
+                            # (yield-truthy) stays byte-for-byte unchanged.
+                            if (
+                                base_cutoff is None
+                                and self._sensitivity.engaged
+                                and _is_score_iterable(detected)
+                            ):
+                                threshold = self._sensitivity.effective_threshold(
+                                    _DEFAULT_SCORE_BASE, now,
+                                )
+                                detected = any(s > threshold for s in detected)
                             if not detected:
                                 continue
-                            now = time.monotonic()
+                            # M89 — HARD LOCKOUT: inside the >=10s shut-out after
+                            # sleep, drop the detection unconditionally regardless
+                            # of score. Re-read now is unnecessary; the cutoff
+                            # tick above used the same instant. Not engaged =>
+                            # is_locked is always False, so the default path is
+                            # untouched.
+                            if self._sensitivity.is_locked(now):
+                                log.info(
+                                    "WAKE suppressed (sleep lockout): %s", name,
+                                )
+                                # Lockout is global; no sibling can fire either.
+                                break
                             if now - self._last_detection_ts < COOLDOWN_S:
                                 # Another detector (or this one) just fired
                                 # within the cooldown — suppress sibling hits

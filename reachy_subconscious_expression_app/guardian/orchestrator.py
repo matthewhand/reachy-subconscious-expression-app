@@ -406,6 +406,38 @@ class Guardian:
         except Exception:
             log.debug("arm wake-word failed (non-fatal)", exc_info=True)
 
+    def _engage_sleep_sensitivity(self) -> None:
+        """M89 — start the sleep→wake sensitivity curve on the listener.
+
+        Called from ``sleep()`` right after the M82 re-arm so the curve begins
+        the moment we go to sleep: a hard lockout (no wake at all for ~10 s),
+        then a least-sensitive plateau, then a slow ramp back to normal. Best-
+        effort: a missing listener (tests / pre-run()) or any hiccup must never
+        break the sleep transition. Passes ``time.monotonic()`` to match the
+        listener's own detection clock.
+        """
+        if self._listener is None:
+            return
+        try:
+            self._listener.on_sleep(time.monotonic())
+        except Exception:
+            log.debug("engage sleep sensitivity failed (non-fatal)", exc_info=True)
+
+    def _clear_sleep_sensitivity(self) -> None:
+        """M89 — clear the sleep→wake sensitivity curve on the listener.
+
+        Called the instant a genuine wake is accepted (``wake()`` and every
+        accepted wake event) so the resulting session is never suppressed by a
+        still-decaying curve and the NEXT sleep restarts it fresh. Idempotent;
+        best-effort so it can never break a wake transition.
+        """
+        if self._listener is None:
+            return
+        try:
+            self._listener.on_wake()
+        except Exception:
+            log.debug("clear sleep sensitivity failed (non-fatal)", exc_info=True)
+
     def _reconcile_wake_arm_for_conversation(self) -> None:
         """Folded-app (M62) wake-word lockout, driven by conversation activity.
 
@@ -616,6 +648,12 @@ class Guardian:
             # BEFORE the transition so the published state carries
             # wake_word_armed=True.
             self._arm_wake_word()
+            # 3b. M89 — engage the sleep→wake sensitivity curve right after the
+            # M82 re-arm: a hard ~10 s lockout, then a least-sensitive plateau,
+            # then a slow ramp back to normal. Together with the detector reset
+            # on re-arm this stops a stray "okay nabu" from the tail of the
+            # user's "goodnight" bouncing the robot straight back awake.
+            self._engage_sleep_sensitivity()
             # 4. mark state
             return self.state.transition(State.SLEEPING, reason=f"sleep:{reason}")
 
@@ -631,6 +669,11 @@ class Guardian:
                 log.info("wake: not SLEEPING (current=%s); ignoring", self.state.current.value)
                 return False
             log.info("wake: leaving SLEEPING (reason=%s)", reason)
+            # M89 — a genuine wake is being accepted: clear the sleep→wake
+            # sensitivity curve NOW so it can't suppress the session we're about
+            # to start, and so the next sleep restarts the curve fresh rather
+            # than resuming a partially-ramped one. Idempotent + best-effort.
+            self._clear_sleep_sensitivity()
             # 1. transition state first
             if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
                 return False
@@ -1182,6 +1225,13 @@ class Guardian:
         """Called by the wake-word listener thread on detection."""
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
+        # M89 — a wake was ACCEPTED (it already cleared the lockout + raised
+        # threshold inside the listener), so disengage the sleep→wake curve
+        # immediately. This is the genuine-wake clear: it stops the curve from
+        # suppressing the session we're starting and resets it for the next
+        # sleep. wake() below also clears (idempotent); doing it here too covers
+        # the IDLE re-summon edge that doesn't call wake().
+        self._clear_sleep_sensitivity()
         # M74 — the 'help' action-wakeword does NOT switch persona or start a
         # conversation; it just animates + announces the available wake-words.
         # Bound to okay_computer for now (see capabilities.HELP_WAKE_MODEL).

@@ -482,6 +482,12 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The fix is small and tidy. The conversation and the body share one single connection to the robot — the careful arrangement we built so two minds never fight over it. So we simply let the voice borrow a single frame from that one shared eye, wrap it up, and pass it into the conversation as a picture it can actually look at and talk about. We kept the old name the system listens for, so the moment a frame arrives it is shown to the model as an image, and it can finally answer questions about what it sees. The picture goes only to the voice, never to the dashboard window, so looking to answer you is kept separate from standing guard.",
         "Thirteen new checks, no changes to the original program, and the borrowed eye is put back exactly as it was when the chat ends. The next time you say take a look, it will.",
     ],
+    "M89": [
+        "Milestone eighty nine teaches the robot to truly fall asleep.",
+        "You noticed something annoying: tell it goodnight, and a stray sound — the television, a passing voice — could wake it right back up moments later. A guard that flinches at every noise is no rest at all. So we gave its sleep a shape. For the first ten seconds after you send it to sleep, it is completely deaf to its wake words — a hard shut-out, so the very sound that ended the conversation cannot bounce it awake. Then, for the next hour, it stays deliberately hard of hearing: it will still come if you clearly call it, but it shrugs off the murmur of a room. And over the following day it slowly, gently returns to its normal, attentive self.",
+        "Underneath, it is one quiet dial. The moment it sleeps, we begin turning its hearing down, then ease it back up along that curve. The dial is honest about itself: when the robot is awake, or the instant it genuinely hears you and rises, the dial snaps back to normal so a real conversation is never dampened, and the next sleep starts the whole calming over again. We were careful that when no one has asked it to sleep, its hearing is exactly as sharp as it always was — nothing changes until the goodnight is given.",
+        "Forty one new checks trace the curve from the ten second silence through the hour of calm to the full day's return, and the old behaviour is left untouched. Now when it is told to rest, it rests.",
+    ],
 }
 
 
