@@ -476,6 +476,12 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "While it stands guard, and only then, you may watch through its eyes on the dashboard. The camera is sealed shut at every other time, refused before a single frame can leave, so it can never quietly broadcast the room when it is meant to be at rest. And throughout, only one part of the robot ever commands its body, so the careful single-owner promise we made long ago is kept.",
         "For now this all lives behind a switch, fully built and tested but not yet let loose on the real motors. Eighty one new checks watch over the eyes and the patrol and the sealed camera. When you are next beside it, we will wake the guard for real and watch it take its first slow look around the room.",
     ],
+    "M87": [
+        "Milestone eighty seven gives the robot small signs of life while it listens.",
+        "When you are talking and it is simply listening, in the gaps between its larger reactions it used to go still. Now, every so often in those quiet stretches, it offers a tiny tell: a small acknowledging tilt, a little nod, a brief glance, so it feels present and attentive rather than frozen. It leans on a gentle I-am-following-you tilt, with a nod or a glance mixed in so it never looks mechanical.",
+        "These are only ever small fillers. They appear when a conversation is alive, only in the gaps where nothing else is happening, and they step aside completely when the robot is asleep or standing guard. Like everything else it does with its body, it never moves the motors itself; it simply drops a small wish onto the same queue, and the one keeper of the body plays it.",
+        "Thirteen new checks, and the quiet moments now have a heartbeat.",
+    ],
     "M88": [
         "Milestone eighty eight gives the talking voice its eyes.",
         "When you asked the robot to look at something, it kept saying it could not — it had no way to see. The strange part is that the eye was open all along: the conversation already knew how to take a picture and study it, and the camera was running. But the little worker that was meant to hand it a frame was never started in our setup, so every time it reached for an image it found nothing, and honestly told you it had no camera.",

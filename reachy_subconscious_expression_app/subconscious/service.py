@@ -32,6 +32,7 @@ from ..queue import DesiresQueue
 from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate
 from . import motor_state
 from .expression_llm import ExpressionLLM, make_default_llm, noop_llm
+from .micro_expression import MicroExpressionEmitter
 from .motion_executor import execute_desire
 from .motor_watchdog import MotorWatchdog
 from .state_machine import State, StateMachine
@@ -334,6 +335,33 @@ class SubconsciousService:
                 antenna_listener = antenna_mod.AntennaListener()
                 antenna_last_ts = 0.0
 
+                # M87 — time-based micro-expression layer. Keeps the robot
+                # subtly alive (a small "I'm-listening" tic on a fixed minimum
+                # interval) while a conversation is live but quiet — distinct
+                # from M78's content-driven, LLM-backed ambient expressions.
+                # Pure + fully injected; it NEVER touches motors, only ENQUEUEs
+                # a small ambient MotionDesire that THIS loop drains and plays
+                # (M1.7 single owner). Engagement is the same M62 conversation
+                # heartbeat M78 uses; it stands down under the M86.1 guard
+                # suppression; and queue_idle_fn keeps it gap-filling only
+                # (fires only when nothing is queued or playing), so it never
+                # piles on top of a real gesture. With no live conversation it
+                # is a no-op, so default/idle/asleep behaviour is unchanged.
+                micro_expr = MicroExpressionEmitter(
+                    enqueue=self.queue.enqueue,
+                    now=time.monotonic,
+                    engaged_fn=lambda: (
+                        conversation_activity_age_s() < CONV_NAP_GRACE_S
+                    ),
+                    suppressed_fn=self._suppress_ambient_fn,
+                    # Idle == nothing queued AND nothing playing. This branch
+                    # (the else below) only runs on a tick that drained no
+                    # desire, so the executor isn't mid-gesture; a zero queue
+                    # depth additionally rules out a desire another process
+                    # appended this tick that we'd otherwise stack on top of.
+                    queue_idle_fn=lambda: self.queue.depth() == 0,
+                )
+
                 # M6.5 auto-sleep state. With M12 START_ASLEEP, we begin in
                 # the at-rest state so the executor's wake_motors_fn fires
                 # on the first desire instead of after T_IDLE_MOTOR_SLEEP_S.
@@ -451,6 +479,17 @@ class SubconsciousService:
                                         "antenna-listening set_target failed",
                                         exc_info=True,
                                     )
+                            # M87 — time-based micro-expression. Only while
+                            # motors are awake (off when asleep); the emitter
+                            # itself enforces the conversation gate, the M86.1
+                            # guard suppression, queue-idle gap-filling, and the
+                            # min-interval throttle, then ENQUEUEs at most one
+                            # small ambient desire for this same loop to play.
+                            # Never raises. We're in the else branch (nothing
+                            # was drained this tick), so the executor isn't
+                            # mid-gesture when this runs.
+                            if not motors_at_rest:
+                                micro_expr.step()
                             idle = time.monotonic() - last_activity_ts
                             if (
                                 not motors_at_rest
