@@ -16,18 +16,18 @@ Environment="EXPRESS_LLM_MODE=instructor"
 # (was 100). On the live host this is a drop-in (reachy-boot MODIFICATIONS.md
 # mod #5); baked in here so a fresh deploy gets the same cadence.
 Environment="EXPRESS_WORD_THRESHOLD=11"
+# M16: load WebUI/.env-saved credentials (HF_TOKEN, OPENAI_API_KEY, ...) into
+# the env so in-process consumers (expression-LLM) see them. `-` => non-fatal
+# if missing. Restored 2026-06-05 (the M62 fold rewrite had dropped it, which
+# left the expression-LLM failing for lack of HF_TOKEN). On the live host this
+# is also a drop-in (MODIFICATIONS.md mod #6).
+EnvironmentFile=-/home/pollen/reachy-boot/.env
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.folded_app'
 Restart=on-failure
 RestartSec=5
 
-# NOTE (2026-06-04 reconcile): this unit now matches the LIVE /etc folded-app
-# deployment (M62). The pre-M62 repo copy ran `-m ...guardian` and is gone.
-# FOLLOW-UP: the live /etc unit dropped the M16 credential loader
-# `EnvironmentFile=-/home/pollen/reachy-boot/.env` (loads HF_TOKEN /
-# OPENAI_API_KEY for in-process consumers) when it was rewritten for the fold.
-# It is NOT restored here to avoid changing deployed credential behaviour
-# unreviewed — confirm how the folded app currently receives its API keys, then
-# decide whether to re-add it (the `-` prefix makes it non-fatal if missing).
+# This unit matches the LIVE /etc folded-app deployment (M62). The pre-M62 repo
+# copy ran `-m ...guardian` and is gone.
 
 [Install]
 WantedBy=multi-user.target
