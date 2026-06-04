@@ -6,8 +6,9 @@
 > present, not just a talking head.
 
 A drop-in replacement for the stock Reachy Mini conversation app. **Same
-mic + speaker + motors + LLM** — but with three key differences that
-make conversations feel snappier, richer, and easier to extend.
+mic + speaker + motors + LLM** — but with a handful of key differences
+that make conversations feel snappier and richer, let the robot stand
+watch, and keep it easy to extend.
 
 ## What's different vs. the stock conversation app
 
@@ -19,7 +20,13 @@ and the speaker. The conscious thread fires intentions ("be amused";
 "do a dance"; "say this") and *never waits* — the subconscious picks
 them up, decides which gesture + voice fits, and renders it in parallel
 while the conscious thread keeps talking. Net effect: less awkward
-silence after each reply, more natural turn-taking.
+silence after each reply, more natural turn-taking. The conversation
+model also has session tools beyond gesture + speech: it can **look
+through the webcam** (grabs a frame off the one shared camera connection
+and sees it as an image), **go quiet** on request, **put itself to
+sleep**, and **delegate a long task to a background agent**. These tools
+install for the duration of a session and are removed cleanly when it
+ends.
 
 **2. The robot has a real personality model, not just a system prompt.**
 8 wake-word-summoned personas (Nabu, Lex, Luna, Mycroft, Computer,
@@ -27,15 +34,42 @@ Casey, Homie, Boris), each with its own voice, attitude, role, and
 signature greeting gesture. Whichever wake-word you say switches to that
 persona and it **announces itself in its own voice** ("Nabu here." /
 "Boris is awake…"), so you always know who you're talking to. 6 are
-armed by default (`alexa` is off by choice; `hey_monster`/Boris is off
+armed by default (`alexa` doesn't summon a persona — it's an action
+wake-word that toggles guard mode, below; `hey_monster`/Boris is off
 because its bundled wake-model is incompatible with the on-device
 runtime — still selectable manually). A live mood (valence / arousal /
 engagement) decays
 toward calm but spikes with events (wake, tool success, milestone done,
 user compliment / complaint) and biases which gesture the subconscious
 picks. The robot *feels* different in the morning vs. after a busy day.
+It also stays subtly alive *between* turns: while a conversation is live
+but quiet, a small "I'm listening" micro-expression (a tilt, a nod, a
+glance) fills the gaps roughly every ten seconds. And it isn't easily
+false-woken — after you tell it to go to sleep, the wake-word goes deaf
+for a few seconds and then stays least-sensitive for about an hour before
+ramping back to normal over the day, so the TV or background chatter
+doesn't keep bouncing it awake; a genuine wake resets the curve. Going to
+sleep also fades the speaker volume to silence over a few seconds (a real
+wake-word restores it *before* the greeting), and the conversation model
+can mute on request.
 
-**3. Extensible without forking.** Plug-in surfaces, all configurable
+**3. It can stand watch.** Say `alexa` and the robot toggles into a
+watchful **guard mode**: a single patrol thread takes sole control of the
+motors and runs a slow eye-level sweep of the room, settling for a couple
+of seconds at each spot to capture a frame and run **on-device tiered
+computer vision** (a fast Haar pass, then YOLO) looking for people and
+animals. Spot something and it announces it and **tracks what it sees**;
+see nothing and it relaxes — the delay between moves doubles each time,
+all the way down to a once-a-day idle so a quiet room costs almost
+nothing. Say `alexa` again to stand down. It announces entering and
+leaving the watch in its base voice, and the subconscious antenna-idle
+politely stands aside so the patrol stays the only thing driving the
+motors. **Privacy is gated by design:** the WebUI's live guard camera
+stream (on the Signals tab) returns *nothing* — HTTP 403, re-checked on
+every single frame — unless guard mode is actually engaged. No watch, no
+video.
+
+**4. Extensible without forking.** Plug-in surfaces, all configurable
 from the WebUI on port 8082:
    - **MCP bridges**: drop any OpenAPI-described service in (Home
      Assistant, Slack, your own); the LLM gets tools for it
