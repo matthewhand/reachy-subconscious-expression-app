@@ -82,6 +82,108 @@ def _mock_patrol(monkeypatch, g: Guardian) -> dict[str, int]:
     return calls
 
 
+# ---- M86.2: guard motor-pause flag (stronger takeover) --------------------
+
+
+def test_guard_enter_sets_motor_paused_exit_clears(queue, lc_paths, monkeypatch):
+    """M86.2 — guard ENTER must set _guard_motor_paused True (alongside the
+    M86.1 _guard_suppress_ambient), and a second guard word (EXIT) clears it.
+    This is the stronger flag that pauses ALL subconscious motor writes so the
+    patrol thread is the genuine sole driver."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    _mock_patrol(monkeypatch, g)
+
+    # Fresh guardian: paused flag default off (byte-for-byte default).
+    assert g._guard_motor_paused is False
+
+    g._on_wake_event(GUARD_WAKE_MODEL, 0.95)  # ENTER
+    assert g._guard_mode_active is True
+    assert g._guard_motor_paused is True
+    assert g._guard_suppress_ambient is True  # M86.1 still set too
+
+    g._on_wake_event(GUARD_WAKE_MODEL, 0.95)  # EXIT (toggle)
+    assert g._guard_mode_active is False
+    assert g._guard_motor_paused is False
+    assert g._guard_suppress_ambient is False
+
+
+def test_motor_paused_flag_default_off(queue):
+    """A fresh guardian is never motor-paused — nothing changes default
+    behaviour until the guard word toggles guard on."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    assert g._guard_motor_paused is False
+
+
+def test_sleep_while_guarding_clears_motor_paused(queue, lc_paths, monkeypatch):
+    """Going to SLEEPING while guard is engaged must also clear the M86.2
+    motor-pause flag (the EXIT path runs from sleep())."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._stop_subconscious = lambda: None
+    _mock_patrol(monkeypatch, g)
+
+    g._on_wake_event(GUARD_WAKE_MODEL, 0.95)  # engage
+    assert g._guard_motor_paused is True
+
+    assert g.sleep("test") is True
+    assert g._guard_motor_paused is False
+
+
+def test_injected_motor_paused_fn_reads_flag_live(queue, lc_paths, monkeypatch):
+    """The predicate injected into the subconscious must read the guardian's
+    LIVE _guard_motor_paused attribute (a lambda closing over self), so a
+    subconscious (re)spawned by the M77 supervisor WHILE guard is engaged comes
+    up motor-paused. We capture the kwarg the real _spawn_subconscious passes to
+    SubconsciousService without spinning the thread."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    captured: dict[str, object] = {}
+
+    class _RecordingService:
+        def __init__(self, *a, **kw):
+            captured.update(kw)
+
+        def run(self):  # never actually started in this test
+            return 0
+
+        def stop(self):
+            pass
+
+    # Patch the symbol _spawn_subconscious constructs.
+    monkeypatch.setattr(_orch, "SubconsciousService", _RecordingService)
+    # Don't start a real thread either.
+    monkeypatch.setattr(_orch.threading, "Thread",
+                        lambda *a, **kw: type("_T", (), {
+                            "start": lambda self: None,
+                            "is_alive": lambda self: False,
+                            "join": lambda self, timeout=None: None,
+                        })())
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+
+    # Engage guard FIRST (sets _guard_motor_paused True), THEN spawn — mirrors
+    # the live case where the supervisor respawns the subconscious mid-patrol.
+    g._guard_motor_paused = True
+    g._spawn_subconscious()
+
+    fn = captured.get("motor_paused_fn")
+    assert fn is not None, "motor_paused_fn must be injected into the subconscious"
+    # Reads the live attribute: True now, flips to False the instant guard exits.
+    assert fn() is True
+    g._guard_motor_paused = False
+    assert fn() is False
+
+    # M86.1 predicate must still be injected alongside (back-compat).
+    sfn = captured.get("suppress_ambient_fn")
+    assert sfn is not None
+    g._guard_suppress_ambient = True
+    assert sfn() is True
+
+
 # ---- toggle from IDLE -----------------------------------------------------
 
 

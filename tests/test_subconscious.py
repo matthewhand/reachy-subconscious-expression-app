@@ -526,3 +526,125 @@ def test_suppress_ambient_fn_is_read_live_each_call():
     assert svc._suppress_ambient_fn() is False
     flag["on"] = True
     assert svc._suppress_ambient_fn() is True
+
+
+# ---- M86.2 — motor-pause: NO subconscious motor writes during a guard patrol
+
+
+def test_motor_paused_fn_defaults_to_false():
+    """No predicate injected => the subconscious is NEVER motor-paused, so its
+    motor seams behave byte-for-byte as before outside guard mode."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    svc = SubconsciousService()
+    assert svc._motor_paused_fn() is False
+
+
+def test_motor_paused_fn_is_read_live_each_call():
+    """The guardian injects ``lambda: self._guard_motor_paused``; the
+    subconscious must read it fresh each tick so toggling guard takes effect
+    immediately (and a respawn-mid-guard comes up paused)."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    flag = {"on": False}
+    svc = SubconsciousService(motor_paused_fn=lambda: flag["on"])
+    assert svc._motor_paused_fn() is False
+    flag["on"] = True
+    assert svc._motor_paused_fn() is True
+
+
+def test_run_comes_up_motor_paused_skips_energize(monkeypatch):
+    """M86.2 — when (re)spawned WHILE guard owns the motors, run() must NOT
+    energize + wake_up (those are motor WRITES that fought the patrol live).
+    The patrol thread already energised the motors and is the sole driver."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    _neutralise_run_deps(monkeypatch)
+
+    injected = MagicMock(name="injected_reachy")
+    svc = SubconsciousService(
+        queue=MagicMock(),
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=injected,
+        motor_paused_fn=lambda: True,  # guard engaged at spawn time
+    )
+    svc._stop.set()  # exit the drain loop immediately
+    rc = svc.run()
+
+    assert rc == 0
+    # The whole point: NO energize / NO wake-up motion while paused.
+    injected.enable_motors.assert_not_called()
+    injected.wake_up.assert_not_called()
+    # And nothing here disengaged motors either (goto_sleep is the patrol's
+    # business, not ours) — we simply leave them to the patrol thread.
+    injected.goto_sleep.assert_not_called()
+
+
+def test_run_not_paused_energizes_normally(monkeypatch):
+    """Guard OFF (predicate False): run() energizes + wakes up exactly as
+    before — byte-for-byte default."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    _neutralise_run_deps(monkeypatch)
+
+    injected = MagicMock(name="injected_reachy")
+    svc = SubconsciousService(
+        queue=MagicMock(),
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=injected,
+        motor_paused_fn=lambda: False,
+    )
+    svc._stop.set()
+    rc = svc.run()
+
+    assert rc == 0
+    injected.enable_motors.assert_called()
+    injected.wake_up.assert_called()
+
+
+def test_run_shutdown_does_not_disengage_while_paused(monkeypatch):
+    """M86.2 belt-and-braces: if the subconscious is stopped while STILL
+    motor-paused (guard somehow still engaged at teardown), the final-shutdown
+    goto_sleep/disable_motors must NOT fire — the patrol owns the motors. We
+    use a predicate that reads False at connect (so it energizes, motors awake)
+    then True at shutdown, reproducing the awake+paused race the guard defends."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    _neutralise_run_deps(monkeypatch)
+
+    # Predicate flips: connect sees False (energize), shutdown sees True.
+    calls = {"n": 0}
+
+    def _paused():
+        calls["n"] += 1
+        # First read is the connect-time energize gate; flip True afterwards so
+        # the loop + shutdown observe "paused".
+        return calls["n"] > 1
+
+    injected = MagicMock(name="injected_reachy")
+    svc = SubconsciousService(
+        queue=MagicMock(),
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=injected,
+        motor_paused_fn=_paused,
+    )
+    svc._stop.set()
+    rc = svc.run()
+
+    assert rc == 0
+    # Energized at connect (first predicate read was False).
+    injected.enable_motors.assert_called()
+    injected.wake_up.assert_called()
+    # But shutdown saw paused=True → must NOT disengage (no fight with patrol).
+    injected.goto_sleep.assert_not_called()
+    injected.disable_motors.assert_not_called()

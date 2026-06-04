@@ -56,7 +56,7 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def _noop_volume_controller_by_default(monkeypatch):
+def _noop_volume_controller_by_default(request, monkeypatch):
     """Keep guardian sleep()/wake() tests from shelling out to real ALSA amixer (M90).
 
     The Guardian builds a default ``VolumeController`` whose ``fade_to_silence``
@@ -67,7 +67,15 @@ def _noop_volume_controller_by_default(monkeypatch):
     passed in isolation). Patch the symbol the orchestrator constructs so the
     default is inert; tests that actually exercise volume inject their own fake
     via the ``volume=`` ctor arg (that injection still wins over this default).
+
+    A test that genuinely needs the REAL ``VolumeController`` as the Guardian
+    default (e.g. asserting the ctor builds one) opts out with
+    ``@pytest.mark.real_volume`` — it stays hermetic by simply not calling any
+    fade/sleep path that would shell out.
     """
+    if request.node.get_closest_marker("real_volume") is not None:
+        return
+
     class _NoOpVolume:
         def set_percent(self, p):  # noqa: D401
             return True

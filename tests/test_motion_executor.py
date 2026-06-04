@@ -280,6 +280,135 @@ def test_cache_miss_for_non_piper_engine(monkeypatch, fake_reachy, tmp_path):
 
 
 # ============================================================================
+# M86.2 — tts_only (guard motor-pause): speak, NEVER move motors
+# ============================================================================
+
+
+def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path):
+    """With tts_only=True the executor synthesises + plays the announce but
+    performs ZERO motor work: no play_move (the guard patrol is the sole motor
+    driver while engaged)."""
+    reg = _stub_registry(emotions=("welcoming1",))
+    real_wav = tmp_path / "announce.wav"
+    real_wav.write_bytes(b"WAV")
+
+    synth_calls: list[tuple[str, str | None]] = []
+
+    class _SpyEngine:
+        engine_id = "piper"
+        def is_available(self): return True
+        def synthesize_to_wav(self, text, voice=None):
+            synth_calls.append((text, voice))
+            return real_wav
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda override=None: ("piper", _SpyEngine()),
+    )
+
+    d = MotionDesire(
+        source="reaction", intent="greet", intensity=0.5,
+        announce_text="Entering guard mode. I'll keep watch.",
+        announce_engine="piper",
+    )
+    execute_desire(d, fake_reachy, reg, tts_only=True)
+
+    # Spoke (synth ran for the announce).
+    assert synth_calls == [("Entering guard mode. I'll keep watch.", None)]
+    # But NEVER moved: no play_move AND no set_target (the two motor-write
+    # seams the executor could touch).
+    fake_reachy.play_move.assert_not_called()
+    fake_reachy.set_target.assert_not_called()
+
+
+def test_tts_only_false_plays_motion_byte_for_byte(monkeypatch, fake_reachy):
+    """Default (tts_only=False) is unchanged: a desire with a resolvable
+    primitive plays motion (play_move called). Guards the byte-for-byte default."""
+    reg = _stub_registry(emotions=("welcoming1",))
+    d = MotionDesire(source="tool_call", intent="greet", intensity=0.5)
+    plan = execute_desire(d, fake_reachy, reg)  # tts_only defaults False
+    assert plan is not None
+    fake_reachy.play_move.assert_called_once()
+
+
+def test_tts_only_announce_only_desire_still_speaks(monkeypatch, fake_reachy, tmp_path):
+    """The guard enter/exit announce is a TTS-only desire (no primitive). It
+    MUST still speak while paused — the announce is the whole point."""
+    reg = _stub_registry(emotions=("welcoming1",))
+    real_wav = tmp_path / "leave.wav"
+    real_wav.write_bytes(b"WAV")
+
+    spoke: list[str] = []
+
+    class _SpyEngine:
+        engine_id = "piper"
+        def is_available(self): return True
+        def synthesize_to_wav(self, text, voice=None):
+            spoke.append(text)
+            return real_wav
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda override=None: ("piper", _SpyEngine()),
+    )
+
+    # Mirrors _enqueue_announce_desire(..., with_primitive=False): announce
+    # text, NO primitives list.
+    d = MotionDesire(
+        source="reaction", intent="greet", intensity=0.5,
+        announce_text="Leaving guard mode.", announce_engine="piper",
+        primitives=[],
+    )
+    execute_desire(d, fake_reachy, reg, tts_only=True)
+
+    assert spoke == ["Leaving guard mode."]
+    fake_reachy.play_move.assert_not_called()
+
+
+def test_tts_only_no_announce_is_silent_noop(fake_reachy):
+    """A tts_only desire with NO announce_text does nothing (no speech, no
+    motion) — e.g. the patrol's idle-expression desire while paused. It must
+    NOT move motors."""
+    reg = _stub_registry(emotions=("welcoming1",))
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.3,
+                     primitives=["welcoming1"])
+    plan = execute_desire(d, fake_reachy, reg, tts_only=True)
+    assert plan is None
+    fake_reachy.play_move.assert_not_called()
+
+
+def test_tts_only_uses_wake_cache_when_available(monkeypatch, fake_reachy):
+    """A tts_only announce that matches a cached phrase + voice plays the cached
+    WAV and skips synth (the self-announce stays instant even while paused)."""
+    reg = _stub_registry(emotions=("welcoming1",))
+    voice = "en_US-lessac-low"
+    _seed_cache("Yes?", voice)
+    monkeypatch.setattr(motion_executor, "_persona_voice_or_none", lambda: voice)
+
+    synth_calls: list[str] = []
+
+    class _SpyEngine:
+        engine_id = "piper"
+        def is_available(self): return True
+        def synthesize_to_wav(self, text, voice=None):
+            synth_calls.append(text)
+            return Path("/never/written.wav")
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda override=None: ("piper", _SpyEngine()),
+    )
+
+    d = MotionDesire(
+        source="reaction", intent="greet", intensity=0.4,
+        announce_text="Yes?", announce_engine="piper",
+    )
+    execute_desire(d, fake_reachy, reg, tts_only=True)
+    assert synth_calls == [], "cache hit should skip synth even on the tts_only path"
+    fake_reachy.play_move.assert_not_called()
+
+
+# ============================================================================
 # M55.3 — notification synth-first ordering
 # ============================================================================
 

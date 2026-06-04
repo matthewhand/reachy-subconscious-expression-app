@@ -301,6 +301,7 @@ def test_default_path_does_not_touch_volume(queue):
     assert vol.calls == []
 
 
+@pytest.mark.real_volume
 def test_guardian_builds_default_volume_controller(queue):
     """When no volume is injected the Guardian builds a real VolumeController
     (it does not shell out until a method is called)."""

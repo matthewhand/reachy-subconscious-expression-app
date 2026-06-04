@@ -18,7 +18,10 @@ def test_guardian_injects_reachy_into_subconscious(monkeypatch):
     seen = {}
 
     class _RecordingService:
-        def __init__(self, *, queue=None, state_machine=None, reachy=None):
+        # **kwargs so the fake tolerates the guardian's evolving injection
+        # contract (M86.1 suppress_ambient_fn, M86.2 motor_paused_fn, …) without
+        # this test needing an edit each time a new gate predicate is added.
+        def __init__(self, *, queue=None, state_machine=None, reachy=None, **kwargs):
             seen["reachy"] = reachy
 
         def run(self):  # thread target — return immediately
@@ -35,7 +38,8 @@ def test_guardian_without_reachy_self_owns(monkeypatch):
     seen = {}
 
     class _RecordingService:
-        def __init__(self, *, queue=None, state_machine=None, reachy=None):
+        # **kwargs: see the note in the sibling test above.
+        def __init__(self, *, queue=None, state_machine=None, reachy=None, **kwargs):
             seen["reachy"] = reachy
 
         def run(self):

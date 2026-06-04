@@ -150,6 +150,7 @@ class SubconsciousService:
         registry=None,
         reachy=None,
         suppress_ambient_fn=None,
+        motor_paused_fn=None,
     ) -> None:
         self.queue = queue or DesiresQueue()
         self.state = state_machine or StateMachine(initial=State.IDLE)
@@ -161,6 +162,20 @@ class SubconsciousService:
         # pan. A zero-arg predicate, read each tick. Default => always False,
         # so behaviour is byte-for-byte unchanged outside guard mode.
         self._suppress_ambient_fn = suppress_ambient_fn or (lambda: False)
+        # M86.2 — the STRONGER guard gate. M86.1 only stood the antenna-idle
+        # down, but the subconscious was still alive and writing motors via
+        # other seams (queued MotionDesires, the wake-up/energize on
+        # (re)spawn). With the patrol thread ALSO driving the shared handle,
+        # two concurrent motor writers raised "Motor communication error!" and
+        # killed the subconscious thread (observed live 2026-06-05). When this
+        # predicate is True the subconscious performs NO motor WRITES at all —
+        # the patrol thread is the genuine sole driver — but TTS still works
+        # (announces are spoken via execute_desire(tts_only=True)). Zero-arg,
+        # read live each tick; the guardian injects
+        # ``lambda: self._guard_motor_paused`` so a subconscious (re)spawned by
+        # the M77 supervisor WHILE guard is engaged comes up paused. Default =>
+        # always False, so behaviour is byte-for-byte unchanged outside guard.
+        self._motor_paused_fn = motor_paused_fn or (lambda: False)
         # M62 — optional injected ReachyMini. When None (standalone /
         # __main__) run() opens its OWN handle under the file motor_lock
         # exactly as before. When the app shell injects one, we share that
@@ -242,7 +257,24 @@ class SubconsciousService:
                 reachy_cm = ReachyMini()
             with lock_cm, reachy_cm as reachy:
                 self._reachy = reachy
-                if START_ASLEEP:
+                # M86.2 — if we are (re)spawned WHILE guard mode owns the
+                # motors (the M77 supervisor respawned us mid-patrol, observed
+                # live), come up MOTOR-PAUSED: do NOT energize + play the
+                # wake-up motion here — that is a motor WRITE that fights the
+                # patrol thread (it raised "Motor communication error!" and
+                # killed this thread). The patrol thread is the sole driver; it
+                # already energised the motors on guard enter. Read live so a
+                # guard EXIT later lets the normal wake-on-desire path re-energise.
+                if self._motor_paused_fn():
+                    log.info(
+                        "subconscious starting MOTOR-PAUSED (guard mode owns "
+                        "motors) — skipping energize + wake_up; patrol is the "
+                        "sole motor driver"
+                    )
+                    # Treat as at-rest so the FIRST non-paused desire (after
+                    # guard exit) fires wake_motors_fn and re-energises us.
+                    motors_at_rest_init = True
+                elif START_ASLEEP:
                     # M12: stay quiet on boot; first desire wakes us up.
                     log.info(
                         "subconscious starting in start-asleep mode "
@@ -257,10 +289,12 @@ class SubconsciousService:
                         )
                         reachy.enable_motors()
                         reachy.wake_up()
+                    motors_at_rest_init = True
                 else:
                     reachy.enable_motors()
                     reachy.wake_up()
                     log.info("subconscious connected + motors energized")
+                    motors_at_rest_init = False
 
                 # M1.8: read-only watchdog observing motor positions.
                 watchdog = MotorWatchdog(reachy)
@@ -353,7 +387,12 @@ class SubconsciousService:
                     engaged_fn=lambda: (
                         conversation_activity_age_s() < CONV_NAP_GRACE_S
                     ),
-                    suppressed_fn=self._suppress_ambient_fn,
+                    # M86.1 suppress OR M86.2 motor-pause — either stands the
+                    # micro-expression down so it never enqueues a desire that
+                    # would move motors while the patrol thread owns them.
+                    suppressed_fn=lambda: (
+                        self._suppress_ambient_fn() or self._motor_paused_fn()
+                    ),
                     # Idle == nothing queued AND nothing playing. This branch
                     # (the else below) only runs on a tick that drained no
                     # desire, so the executor isn't mid-gesture; a zero queue
@@ -362,17 +401,29 @@ class SubconsciousService:
                     queue_idle_fn=lambda: self.queue.depth() == 0,
                 )
 
-                # M6.5 auto-sleep state. With M12 START_ASLEEP, we begin in
-                # the at-rest state so the executor's wake_motors_fn fires
-                # on the first desire instead of after T_IDLE_MOTOR_SLEEP_S.
+                # M6.5 auto-sleep state. With M12 START_ASLEEP (or M86.2
+                # motor-paused on a guard-mode respawn) we begin in the at-rest
+                # state so the executor's wake_motors_fn fires on the first
+                # (non-paused) desire instead of after T_IDLE_MOTOR_SLEEP_S.
                 last_activity_ts = time.monotonic()
-                motors_at_rest = START_ASLEEP
+                motors_at_rest = motors_at_rest_init
 
                 try:
                     # Wake callable: idempotent. The executor decides WHEN to
                     # invoke it so synth can headstart while motors stay at rest.
                     def _wake_motors() -> None:
                         nonlocal motors_at_rest
+                        # M86.2 — never energize while the patrol thread owns
+                        # the motors. enable_motors()+wake_up() is a motor WRITE;
+                        # firing it concurrently with a patrol pan is exactly the
+                        # conflict that raised "Motor communication error!" and
+                        # killed this thread live. The executor is called with
+                        # tts_only=True while paused so it never even reaches
+                        # here, but guard belt-and-braces in case another caller
+                        # invokes it.
+                        if self._motor_paused_fn():
+                            log.debug("wake_motors suppressed (guard motor-pause)")
+                            return
                         if not motors_at_rest:
                             return
                         log.info("waking motors for new desire(s)")
@@ -390,6 +441,12 @@ class SubconsciousService:
                         # motor owner (M1.7), so disabling here is the only
                         # safe place to do it. Contrast the `sleep` verb which
                         # animates via goto_sleep before disabling.
+                        # M86.2 NOTE: deliberately NOT gated on motor_paused —
+                        # an operator e-stop is a SAFETY override that must
+                        # always disable the motors, even mid-guard. The patrol
+                        # thread's own goto_target calls are try/except-wrapped,
+                        # so a concurrent disable just makes its next move a
+                        # harmless no-op.
                         if self._kill_motors.is_set():
                             log.warning(
                                 "E-STOP executing on motor-owner thread: "
@@ -431,6 +488,13 @@ class SubconsciousService:
                                 "notification drainer raised; continuing tick"
                             )
 
+                        # M86.2 — read the guard motor-pause once per tick. While
+                        # True the patrol thread is the sole motor driver, so we
+                        # execute every desire TTS-ONLY (announces still speak;
+                        # no primitive/antenna/wake-up motor write). Read live so
+                        # a guard EXIT mid-loop resumes normal motion next tick.
+                        motor_paused = self._motor_paused_fn()
+
                         desires = self.queue.drain()
                         if desires:
                             for i, d in enumerate(desires):
@@ -444,6 +508,7 @@ class SubconsciousService:
                                         wake_motors_fn=_wake_motors,
                                         motors_at_rest=motors_at_rest,
                                         queue_depth=remaining,
+                                        tts_only=motor_paused,
                                     )
                                 except Exception:
                                     log.exception("execute_desire raised; continuing")
@@ -464,10 +529,13 @@ class SubconsciousService:
                                 and (now_mono - antenna_last_ts) >= ANTENNA_UPDATE_S
                                 and antenna_mod.enabled()
                                 and power_mod.profile_from_contract().antenna_listening
-                                # M86.1 — stand down while the guard patrol owns
-                                # the motors, so an antenna twitch can't overlap a
-                                # sweep pan.
+                                # M86.1/M86.2 — stand down while the guard patrol
+                                # owns the motors, so an antenna twitch (a motor
+                                # WRITE via set_target) can't overlap a sweep pan.
+                                # Either gate stands it down (motor_paused is the
+                                # stronger M86.2 flag; suppress_ambient the M86.1).
                                 and not self._suppress_ambient_fn()
+                                and not motor_paused
                             ):
                                 antenna_last_ts = now_mono
                                 try:
@@ -494,7 +562,15 @@ class SubconsciousService:
                             if (
                                 not motors_at_rest
                                 and idle > T_IDLE_MOTOR_SLEEP_S
-                                and conversation_activity_age_s() < CONV_NAP_GRACE_S
+                                and (
+                                    conversation_activity_age_s() < CONV_NAP_GRACE_S
+                                    # M86.2 — never auto-sleep while guard owns
+                                    # the motors: goto_sleep()/disable_motors()
+                                    # are motor WRITES that would fight a patrol
+                                    # pan. Defer (re-anchor) so the idle clock
+                                    # starts fresh from the lull once guard exits.
+                                    or motor_paused
+                                )
                             ):
                                 # M62 — never auto-sleep mid-conversation. A live
                                 # chat keeps a freshness heartbeat (the conv
@@ -504,7 +580,8 @@ class SubconsciousService:
                                 # nap later counts from the lull, not from the
                                 # last gesture. Only a lapsed conversation — or a
                                 # notification-only idle, which never stamps —
-                                # falls through to the nap below.
+                                # falls through to the nap below. (M86.2 also
+                                # defers here while guard motor-paused.)
                                 last_activity_ts = time.monotonic()
                             elif not motors_at_rest and idle > T_IDLE_MOTOR_SLEEP_S:
                                 log.info(
@@ -574,8 +651,16 @@ class SubconsciousService:
                             log.exception("power controller stop failed (non-fatal)")
 
                 # Final shutdown: if already at rest, no-op; else disengage.
-                log.info("subconscious shutting down (motors_at_rest=%s)", motors_at_rest)
-                if not motors_at_rest:
+                # M86.2 — but NEVER disengage while still motor-paused: the
+                # patrol thread owns the motors, and goto_sleep/disable here
+                # would fight it. In the normal teardown sequence guard EXIT
+                # already ran (sleep() exits guard before stopping us), so this
+                # predicate is False and we disengage as usual; this guard only
+                # covers a stop that somehow races an still-engaged guard.
+                paused_now = self._motor_paused_fn()
+                log.info("subconscious shutting down (motors_at_rest=%s paused=%s)",
+                         motors_at_rest, paused_now)
+                if not motors_at_rest and not paused_now:
                     try:
                         reachy.goto_sleep()
                     except Exception:

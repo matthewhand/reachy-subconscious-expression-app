@@ -226,6 +226,64 @@ def _safe_write(fn: Callable[..., bool], **kwargs) -> None:
         log.debug("motor_state write failed (non-fatal)", exc_info=True)
 
 
+def _speak_only(desire: MotionDesire) -> MotionPlan | None:
+    """M86.2 — speak ``announce_text`` with ZERO motor work (guard-paused path).
+
+    Used when ``execute_desire`` is called with ``tts_only=True`` (the
+    subconscious is motor-paused because the guard patrol owns the motors).
+    Honours the wake-greeting cache fast-path (so a cached self-announce still
+    plays instantly) and the desire's engine/voice, then plays the wav
+    blocking. Touches NO ``reachy`` method and writes no motor_state. A desire
+    with no ``announce_text`` is a no-op (returns None) — there is nothing to
+    say and we must not move. Never raises; TTS is best-effort.
+
+    Returns None always (the run loop ignores the return value on this path;
+    a MotionPlan would require a non-empty primitive_name, which there isn't).
+    """
+    if not desire.announce_text:
+        log.debug("tts_only desire %s has no announce_text — skipping (no motion)",
+                  desire.id)
+        return None
+
+    wav: Path | str | None = None
+    try:
+        from ..tts.engines import get_engine
+        engine_id, eng = get_engine(desire.announce_engine)
+
+        # Wake-cache fast path (M55.2): a pre-synthesised self-announce still
+        # plays instantly even while paused. Keyed on the effective voice.
+        cache_voice = desire.announce_voice or _persona_voice_or_none()
+        if cache_voice and engine_id == "piper":
+            cached_bytes = _wake_cache.get_cached_wav(desire.announce_text, cache_voice)
+            if cached_bytes is not None:
+                wav = _wake_cache.cache_path(desire.announce_text, cache_voice)
+                log.info("tts_only wake-cache HIT text=%r voice=%s",
+                         desire.announce_text, cache_voice)
+
+        if wav is None:
+            wav = eng.synthesize_to_wav(
+                desire.announce_text, voice=desire.announce_voice,
+            )
+    except Exception:
+        log.exception("tts_only synth failed for desire %s; inline-speak fallback",
+                      desire.id)
+        wav = None
+
+    log.info("executing tts_only desire %s (announce only, no motion)", desire.id)
+    if wav is not None and Path(wav).exists():
+        try:
+            from ..tts.audio_sink import get_sink
+            get_sink().play_blocking(wav)
+            return None
+        except Exception:
+            log.exception("tts_only play_blocking failed; inline-speak fallback")
+    # Fallback: inline speak (also covers synth failure / missing wav).
+    _speak(desire.announce_text,
+           engine=desire.announce_engine,
+           voice=desire.announce_voice)
+    return None
+
+
 def execute_desire(
     desire: MotionDesire,
     reachy: ReachyLike,
@@ -235,16 +293,34 @@ def execute_desire(
     motors_at_rest: bool = False,
     queue_depth: int = 0,
     motor_state_path: Optional[Path] = None,
+    tts_only: bool = False,
 ) -> MotionPlan | None:
     """Resolve + play with TTS parallelism + optional pre-wake headstart.
 
     Caller passes `wake_motors_fn` (idempotent) and `motors_at_rest`. The
     executor decides WHEN to fire wake_motors_fn so the TTS synth can get
     a headstart if needed.
+
+    M86.2 — ``tts_only``: when True the executor performs NO motor work at all
+    (no ``build_move`` / ``play_move`` / ``set_target``, no watchdog ping, no
+    wake_motors_fn, no motor_state primitive writes) but STILL synthesises +
+    speaks ``announce_text`` if present. The guardian sets this for every
+    subconscious desire while guard mode owns the motors (the patrol thread is
+    the SOLE motor driver), so the guard enter/exit announces — and any other
+    queued desire — speak without the subconscious fighting a patrol pan for
+    the shared handle. Default False => byte-for-byte unchanged.
     """
     if desire.intensity == 0.0 and desire.intent == "calm":
         log.info("calm/0.0 sentinel — no motion executed for desire %s", desire.id)
         return None
+
+    # M86.2 — motor-paused (guard mode): the patrol thread is the sole motor
+    # driver, so this desire must not touch motors. Speak the announce (if any)
+    # and return WITHOUT resolving/playing any primitive. Routed to a dedicated
+    # synth+speak helper so the whole motion pipeline below stays untouched for
+    # the normal path.
+    if tts_only:
+        return _speak_only(desire)
 
     # M20.13 — resolve the FULL primitive list. When >1, we play each stage
     # sequentially with TTS aplay running in parallel from stage 1 onward

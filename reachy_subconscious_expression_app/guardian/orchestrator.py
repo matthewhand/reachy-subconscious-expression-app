@@ -359,6 +359,21 @@ class Guardian:
         # motion while the patrol thread owns the motors (TTS announce still
         # works). Default False => zero effect when guard mode is off.
         self._guard_suppress_ambient = False
+        # M86.2 — the STRONGER takeover flag. M86.1's _guard_suppress_ambient
+        # only stood the antenna-idle down, but the subconscious thread was
+        # still alive and writing motors via OTHER seams (queued MotionDesires,
+        # the wake-up/energize on (re)spawn). With the patrol thread ALSO
+        # driving the shared handle, two concurrent writers raised "Motor
+        # communication error!" and killed the subconscious (observed live
+        # 2026-06-05). This flag, injected into the subconscious as
+        # ``motor_paused_fn``, makes it perform NO motor WRITES at all while
+        # guard is engaged (announces still SPEAK, TTS-only) — so the patrol
+        # thread is the genuine sole driver. Set True on guard ENTER, False on
+        # EXIT, right alongside _guard_suppress_ambient. Read LIVE by the
+        # injected predicate so a subconscious (re)spawned by the M77 supervisor
+        # while guard is engaged comes up motor-paused. Default False => zero
+        # effect when guard mode is off.
+        self._guard_motor_paused = False
 
         # Volume dip on sleep / restore on wake. The ALSA PCM mixer (volume.py)
         # is a SYSTEM mixer, not the robot link — moving it opens no connection
@@ -988,6 +1003,10 @@ class Guardian:
         # Suppress the subconscious's own autonomous primitive motion while the
         # patrol thread owns the motors (see _guard_patrol_loop safety note).
         self._guard_suppress_ambient = True
+        # M86.2 — pause ALL subconscious motor WRITES (not just the antenna):
+        # queued MotionDesires execute TTS-only and the wake-up/energize on a
+        # respawn is skipped, so the patrol thread is the genuine sole driver.
+        self._guard_motor_paused = True
         # Set the active flag BEFORE starting the patrol thread: the loop guards
         # on ``self._guard_mode_active``, so flipping it first avoids a race
         # where the freshly-started thread reads it as False and exits at once.
@@ -1008,6 +1027,10 @@ class Guardian:
         )
         self._stop_guard_patrol()
         self._guard_suppress_ambient = False
+        # M86.2 — resume subconscious motor writes. The patrol thread has
+        # stopped; the subconscious re-energises on its next non-paused desire
+        # (its _wake_motors fires because motor_paused_fn now reads False).
+        self._guard_motor_paused = False
         self._guard_mode_active = False
         self._publish_guard_state(False)
 
@@ -1090,24 +1113,26 @@ class Guardian:
         a time, sleeping the controller's exponential backoff ``delay`` between
         steps. Loops while guard is engaged and ``_guard_stop`` is not set.
 
-        SAFETY (the residual-risk note the integrator must know):
+        SAFETY:
           * This thread is the patrol's motor driver, but the subconscious
-            thread is ALSO alive and owns the same shared handle. To keep them
-            from fighting we set ``self._guard_suppress_ambient`` on enter; the
-            subconscious/expression path is expected to skip its OWN autonomous
-            PRIMITIVE motion while it's set. The guard announce desires we
-            enqueue carry NO primitive (TTS-only), so the subconscious speaks
-            them without moving.
-          * RESIDUAL RISK: today the subconscious does not yet read
-            ``_guard_suppress_ambient`` at every motion seam (the antenna-idle
-            pose in service.py still ticks on the motor-owner thread). The
-            cross-thread SDK calls are individually safe (the SDK serialises),
-            but concurrent antenna twitches during a patrol pan are visually
-            possible until that seam reads the flag. The M78 expression-LLM is
-            already inert here (its engaged_fn gates on the conversation
-            heartbeat, which is stale in guard mode), so the only live ambient
-            source is the antenna idle. Wiring the flag into service.py is a
-            follow-up; flagged for the integrator's hand-review.
+            thread is ALSO alive and owns the same shared handle. M86.2 makes
+            this thread the GENUINE sole driver: on enter we set
+            ``self._guard_motor_paused`` (injected into the subconscious as
+            ``motor_paused_fn``), which gates EVERY subconscious motor WRITE —
+            queued MotionDesires execute TTS-only (announces still SPEAK, no
+            primitive), the antenna-idle + micro-expression stand down, the
+            wake-up/energize on a (re)spawn is skipped, and the auto-sleep
+            goto_sleep/disable is deferred. ``_guard_suppress_ambient`` (M86.1)
+            still independently gates the antenna for back-compat. The guard
+            announce desires we enqueue carry NO primitive (TTS-only) and speak
+            regardless. The flag is read LIVE, so a subconscious respawned by
+            the M77 supervisor mid-patrol comes up paused too.
+          * The M86.2 fix closed the live-observed race (two concurrent motor
+            writers -> "Motor communication error!" -> subconscious killed).
+            The motor_watchdog only READS positions (never commands motion), so
+            it does not fight the patrol; it observes the patrol's own moves as
+            real movement and the subconscious no longer commands play_move
+            while paused, so it raises no spurious silent-fail either.
           * Every robot call is wrapped in try/except + logging; this thread
             MUST NEVER crash the guardian.
         """
@@ -1177,10 +1202,15 @@ class Guardian:
                 log.debug("guard track failed (non-fatal)", exc_info=True)
 
         def _play_primitive(name: str) -> None:
-            # Idle expression between patrol moves: enqueue a MotionDesire so the
-            # subconscious (motor owner) plays it. It's safe here because the
-            # patrol thread is sleeping its backoff delay at this point. This is
-            # the ONE place the patrol intentionally lets a primitive run.
+            # Idle expression between patrol moves: enqueue a MotionDesire for
+            # the subconscious (motor owner) to play. NOTE (M86.2): while guard
+            # is engaged the subconscious is motor-PAUSED, so this carries no
+            # announce_text and therefore executes as a no-op (the patrol thread
+            # is the genuine sole motor driver; we no longer let a subconscious
+            # primitive move during a patrol). The enqueue is kept harmless +
+            # cheap so PatrolController's contract is unchanged; the idle
+            # expression simply doesn't render while paused. The pan/track moves
+            # this thread issues directly remain the only motion in guard mode.
             try:
                 self.queue.enqueue(MotionDesire(
                     source="reaction", intent="calm", prosody="calm",
@@ -1243,6 +1273,13 @@ class Guardian:
                 # antenna-idle) down while guard mode owns the motors, so the
                 # patrol thread is the sole driver. Read live each tick.
                 suppress_ambient_fn=lambda: self._guard_suppress_ambient,
+                # M86.2 — the STRONGER gate: pause ALL subconscious motor WRITES
+                # (queued desires run TTS-only; no wake-up/energize on respawn)
+                # so the patrol thread is the genuine sole motor driver. Read
+                # LIVE (closes over self) so a subconscious (re)spawned by the
+                # M77 supervisor WHILE guard is engaged comes up motor-paused —
+                # exactly the live-observed respawn-mid-patrol case.
+                motor_paused_fn=lambda: self._guard_motor_paused,
             )
             self._subconscious_thread = threading.Thread(
                 target=self._subconscious.run, name="subconscious", daemon=True,
