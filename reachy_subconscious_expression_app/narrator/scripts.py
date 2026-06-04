@@ -476,6 +476,12 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "While it stands guard, and only then, you may watch through its eyes on the dashboard. The camera is sealed shut at every other time, refused before a single frame can leave, so it can never quietly broadcast the room when it is meant to be at rest. And throughout, only one part of the robot ever commands its body, so the careful single-owner promise we made long ago is kept.",
         "For now this all lives behind a switch, fully built and tested but not yet let loose on the real motors. Eighty one new checks watch over the eyes and the patrol and the sealed camera. When you are next beside it, we will wake the guard for real and watch it take its first slow look around the room.",
     ],
+    "M88": [
+        "Milestone eighty eight gives the talking voice its eyes.",
+        "When you asked the robot to look at something, it kept saying it could not — it had no way to see. The strange part is that the eye was open all along: the conversation already knew how to take a picture and study it, and the camera was running. But the little worker that was meant to hand it a frame was never started in our setup, so every time it reached for an image it found nothing, and honestly told you it had no camera.",
+        "The fix is small and tidy. The conversation and the body share one single connection to the robot — the careful arrangement we built so two minds never fight over it. So we simply let the voice borrow a single frame from that one shared eye, wrap it up, and pass it into the conversation as a picture it can actually look at and talk about. We kept the old name the system listens for, so the moment a frame arrives it is shown to the model as an image, and it can finally answer questions about what it sees. The picture goes only to the voice, never to the dashboard window, so looking to answer you is kept separate from standing guard.",
+        "Thirteen new checks, no changes to the original program, and the borrowed eye is put back exactly as it was when the chat ends. The next time you say take a look, it will.",
+    ],
 }
 
 

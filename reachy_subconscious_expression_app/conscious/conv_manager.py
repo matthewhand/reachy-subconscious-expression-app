@@ -33,6 +33,7 @@ import threading
 
 from ..queue import DesiresQueue
 from .conv_agent_tool import install_agent_tool, remove_agent_tool
+from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
 from .conv_tools import restore_motion_tools, strip_motion_tools
@@ -149,6 +150,7 @@ class ConvManager:
         self._prompt_token = None
         self._sleep_tool_token = None
         self._agent_tool_token = None
+        self._camera_tool_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -231,6 +233,20 @@ class ConvManager:
         # the sleep tool so the LIFO restore in finally unwinds cleanly.
         self._agent_tool_token = install_agent_tool()
 
+        # M88 — give the conv model a WORKING camera/"look" tool. The vendor
+        # camera tool reads from deps.camera_worker, which is None when we run
+        # conv folded/headless (no_camera=True), so it always answers "Camera
+        # worker not available" — the model truthfully says it can't see. We
+        # REPLACE conv's "camera" entry with one that grabs a frame from the
+        # SHARED robot's media (proxy.media.get_frame() -> the one real source
+        # the guardian owns) and returns {"b64_im": …}; we keep the name "camera"
+        # so the realtime backend's input_image injection fires and the model
+        # actually sees the frame. The conv "look" is kept off the guard camera
+        # contract (privacy). Installed after the agent tool so the LIFO restore
+        # in finally (remove_camera_tool before remove_agent_tool) unwinds
+        # cleanly; the shared proxy is the same one handed to conv_run below.
+        self._camera_tool_token = install_camera_tool(proxy)
+
         # M80 — strip the now-stale movement/expression guidance from the conv
         # model's session prompt. M79 removed the body-motion tools, but the
         # vendor prompt still tells the model "the head can move" / "enable head
@@ -251,6 +267,7 @@ class ConvManager:
             )
         finally:
             remove_prompt_filter(getattr(self, "_prompt_token", None))
+            remove_camera_tool(getattr(self, "_camera_tool_token", None))
             remove_agent_tool(getattr(self, "_agent_tool_token", None))
             remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
             restore_motion_tools(getattr(self, "_tools_token", None))
