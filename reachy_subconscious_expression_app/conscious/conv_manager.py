@@ -32,9 +32,11 @@ import logging
 import threading
 
 from ..queue import DesiresQueue
+from ..volume import VolumeController
 from .conv_agent_tool import install_agent_tool, remove_agent_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
+from .conv_silence_tool import install_silence_tool, remove_silence_tool
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
 from .conv_tools import restore_motion_tools, strip_motion_tools
 from .movement_bridge import ConvMovementBridge
@@ -151,6 +153,7 @@ class ConvManager:
         self._sleep_tool_token = None
         self._agent_tool_token = None
         self._camera_tool_token = None
+        self._silence_tool_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -247,6 +250,18 @@ class ConvManager:
         # cleanly; the shared proxy is the same one handed to conv_run below.
         self._camera_tool_token = install_camera_tool(proxy)
 
+        # silence tool — give the conv model a "go quiet" tool that mutes the
+        # ALSA volume (volume.py / PCM mixer) WITHOUT ending the conversation.
+        # Sleep (M81) is too blunt when the user just wants it to hush but keep
+        # listening. The handler calls set_percent(0) on a SHARED VolumeController;
+        # volume returns on the next genuine wake-word, where the guardian calls
+        # restore_full(). This touches only the system mixer — no motors, no robot
+        # connection. Installed LAST so the LIFO restore in finally (remove_silence
+        # FIRST) unwinds cleanly; uses its own VolumeController (the guardian owns
+        # a separate one for the sleep fade — both just shell out to the same
+        # amixer PCM control, so there's no shared in-process state to coordinate).
+        self._silence_tool_token = install_silence_tool(VolumeController())
+
         # M80 — strip the now-stale movement/expression guidance from the conv
         # model's session prompt. M79 removed the body-motion tools, but the
         # vendor prompt still tells the model "the head can move" / "enable head
@@ -267,6 +282,7 @@ class ConvManager:
             )
         finally:
             remove_prompt_filter(getattr(self, "_prompt_token", None))
+            remove_silence_tool(getattr(self, "_silence_tool_token", None))
             remove_camera_tool(getattr(self, "_camera_tool_token", None))
             remove_agent_tool(getattr(self, "_agent_tool_token", None))
             remove_sleep_tool(getattr(self, "_sleep_tool_token", None))

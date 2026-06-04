@@ -494,6 +494,12 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "Underneath, it is one quiet dial. The moment it sleeps, we begin turning its hearing down, then ease it back up along that curve. The dial is honest about itself: when the robot is awake, or the instant it genuinely hears you and rises, the dial snaps back to normal so a real conversation is never dampened, and the next sleep starts the whole calming over again. We were careful that when no one has asked it to sleep, its hearing is exactly as sharp as it always was — nothing changes until the goodnight is given.",
         "Forty one new checks trace the curve from the ten second silence through the hour of calm to the full day's return, and the old behaviour is left untouched. Now when it is told to rest, it rests.",
     ],
+    "M90": [
+        "Milestone ninety lets the robot lower its own voice as it falls asleep.",
+        "When it goes to sleep, whether you tell it to or it simply drifts off on its own, it now eases its volume down to silence over about ten seconds, in a few gentle steps, instead of cutting out all at once. And it only turns its voice back up to full when it genuinely hears its name, in the breath just before it greets you, so a sleeping robot stays quiet and a waking one can always be heard. A fade like that can be interrupted at any moment by a waking word.",
+        "We also gave it a way to be hushed on request. A simple silence: if it is talking and you would rather it stopped, you can ask it to go quiet, and it will, until the next time you wake it.",
+        "None of this touches its body or its one careful connection to itself; it only turns the speaker's dial. Forty eight new checks watch over the fade, the restore, and the asking to be quiet.",
+    ],
 }
 
 

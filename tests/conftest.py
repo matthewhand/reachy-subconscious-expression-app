@@ -53,3 +53,39 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_CONV_BACKEND_FILE", str(tmp_path / "conv-backend.json"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "guardian-request.txt"))
+
+
+@pytest.fixture(autouse=True)
+def _noop_volume_controller_by_default(monkeypatch):
+    """Keep guardian sleep()/wake() tests from shelling out to real ALSA amixer (M90).
+
+    The Guardian builds a default ``VolumeController`` whose ``fade_to_silence``
+    spawns a ~10 s daemon thread that calls ``amixer``. In a test that means real
+    subprocess calls that mutate the HOST volume AND a leaked background thread
+    whose timing flakes other tests (observed 2026-06-04:
+    ``test_inactivity_loop_defers_sleep_while_chat_active`` failed in-suite but
+    passed in isolation). Patch the symbol the orchestrator constructs so the
+    default is inert; tests that actually exercise volume inject their own fake
+    via the ``volume=`` ctor arg (that injection still wins over this default).
+    """
+    class _NoOpVolume:
+        def set_percent(self, p):  # noqa: D401
+            return True
+
+        def current_percent(self):
+            return None
+
+        def fade(self, *a, **k):
+            return None
+
+        def fade_to_silence(self, *a, **k):
+            return None
+
+        def restore_full(self):
+            return True
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.VolumeController",
+        _NoOpVolume,
+        raising=True,
+    )

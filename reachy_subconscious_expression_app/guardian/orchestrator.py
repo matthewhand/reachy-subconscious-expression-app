@@ -30,6 +30,7 @@ from ..schema import MotionDesire
 from ..subconscious.service import SubconsciousService
 from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
+from ..volume import VolumeController
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
@@ -292,6 +293,7 @@ class Guardian:
         t_idle_sleep_s: float = DEFAULT_T_IDLE_SLEEP_S,
         reachy: object | None = None,
         manage_wake_for_conversation: bool = False,
+        volume: VolumeController | None = None,
     ) -> None:
         self.state = state or StateMachine(initial=State.IDLE)
         self.queue = queue or DesiresQueue()
@@ -357,6 +359,20 @@ class Guardian:
         # motion while the patrol thread owns the motors (TTS announce still
         # works). Default False => zero effect when guard mode is off.
         self._guard_suppress_ambient = False
+
+        # Volume dip on sleep / restore on wake. The ALSA PCM mixer (volume.py)
+        # is a SYSTEM mixer, not the robot link — moving it opens no connection
+        # and is unaffected by the single-owner motor invariant. On sleep we
+        # start a DAEMON thread that fades the volume to silence over ~10 s
+        # (non-blocking, so the sleep transition isn't delayed); on a GENUINE
+        # wake we set the cancel Event (stopping any in-flight fade) and snap the
+        # volume back to full BEFORE the greeting is enqueued, so the greeting is
+        # audible. All of it is best-effort: an amixer hiccup (or amixer absent
+        # on a dev box) must NEVER break a sleep/wake transition — default
+        # behaviour is unchanged when the mixer can't be moved. Injected in tests.
+        self._volume = volume if volume is not None else VolumeController()
+        self._volume_fade_thread: threading.Thread | None = None
+        self._volume_fade_cancel = threading.Event()
 
         # M59.1 — publish the live state on every transition so the WebUI's
         # _state_guardian() can report the real listening/sleeping state
@@ -437,6 +453,59 @@ class Guardian:
             self._listener.on_wake()
         except Exception:
             log.debug("clear sleep sensitivity failed (non-fatal)", exc_info=True)
+
+    def _start_volume_fade_to_silence(self) -> None:
+        """Kick off a background fade of the ALSA volume down to silence (sleep).
+
+        Spawns a DAEMON thread running ``volume.fade_to_silence`` so the ~10 s
+        fade does NOT delay the sleep transition. The fade is cancellable: it
+        polls ``self._volume_fade_cancel.is_set`` before every step, so a genuine
+        wake (which sets that Event) stops the dive promptly. We clear the Event
+        first so a fade started after a prior wake isn't instantly cancelled, and
+        we don't start a second fade if one is still running.
+
+        Best-effort: thread-spawn / amixer failures are swallowed — a volume
+        hiccup must never break the sleep path. No robot connection is touched
+        (PCM is a system mixer).
+        """
+        try:
+            t = self._volume_fade_thread
+            if t is not None and t.is_alive():
+                # A fade is already in flight (e.g. rapid re-sleep); let it run.
+                log.debug("volume fade already running — not starting another")
+                return
+            # Clear any stale cancel from a previous wake so this fade can run.
+            self._volume_fade_cancel.clear()
+            t = threading.Thread(
+                target=self._volume.fade_to_silence,
+                kwargs={"cancel_fn": self._volume_fade_cancel.is_set},
+                name="guardian-volume-fade",
+                daemon=True,
+            )
+            self._volume_fade_thread = t
+            t.start()
+            log.info("volume: fading to silence on sleep (background)")
+        except Exception:
+            log.debug("starting volume fade failed (non-fatal)", exc_info=True)
+
+    def _restore_volume_on_wake(self) -> None:
+        """Cancel any in-flight sleep fade and snap the volume back to full (wake).
+
+        Sets the cancel Event so a still-running ``fade_to_silence`` stops at its
+        next step, then calls ``volume.restore_full()`` (set 100% + unmute) so the
+        wake greeting is audible. MUST be called BEFORE the greeting is enqueued.
+        Best-effort: never raises into the wake path; default behaviour unchanged
+        if the mixer can't be moved. No robot connection is touched.
+        """
+        try:
+            # Signal any in-flight fade to stop diving. We do NOT join the fade
+            # thread: it's a daemon polling this Event and will exit on its own;
+            # restore_full() below overrides whatever level it last set anyway.
+            self._volume_fade_cancel.set()
+            self._volume.restore_full()
+            log.info("volume: restored to full on wake")
+        except Exception:
+            log.debug("restoring volume on wake failed (non-fatal)", exc_info=True)
 
     def _reconcile_wake_arm_for_conversation(self) -> None:
         """Folded-app (M62) wake-word lockout, driven by conversation activity.
@@ -654,6 +723,12 @@ class Guardian:
             # on re-arm this stops a stray "okay nabu" from the tail of the
             # user's "goodnight" bouncing the robot straight back awake.
             self._engage_sleep_sensitivity()
+            # 3c. fade the ALSA volume down to silence in the background. Covers
+            # both the manual/WebUI sleep and the idle/auto-sleep path (the
+            # inactivity timer commits its sleep through this method). Non-
+            # blocking + best-effort, so the sleep transition is never delayed or
+            # broken by the ~10 s fade; a genuine wake cancels it.
+            self._start_volume_fade_to_silence()
             # 4. mark state
             return self.state.transition(State.SLEEPING, reason=f"sleep:{reason}")
 
@@ -674,6 +749,11 @@ class Guardian:
             # to start, and so the next sleep restarts the curve fresh rather
             # than resuming a partially-ramped one. Idempotent + best-effort.
             self._clear_sleep_sensitivity()
+            # Volume: a genuine wake-word was accepted — cancel any in-flight
+            # sleep fade and snap the ALSA volume back to full so the greeting we
+            # enqueue below (step 3) is audible. MUST run before that enqueue.
+            # Best-effort; never breaks the wake path.
+            self._restore_volume_on_wake()
             # 1. transition state first
             if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
                 return False
@@ -836,6 +916,10 @@ class Guardian:
                 if not self.state.transition(State.IDLE, reason=f"help:{model_name}"):
                     return
                 self._spawn_subconscious()
+                # Restore volume: we woke from SLEEPING (the fade may have muted
+                # us) and are about to SPEAK the capability announce — make it
+                # audible. Best-effort; cancels any in-flight fade.
+                self._restore_volume_on_wake()
             self._enqueue_wake_ack_flick()
             self._enqueue_announce_desire(
                 self._capability_announcement(), reason=f"help:{model_name}",
@@ -872,6 +956,10 @@ class Guardian:
                 if not self.state.transition(State.IDLE, reason=f"guard:{model_name}"):
                     return
                 self._spawn_subconscious()
+                # Restore volume: we woke from SLEEPING (the fade may have muted
+                # us) and the guard enter/exit announces below are spoken — make
+                # them audible. Best-effort; cancels any in-flight fade.
+                self._restore_volume_on_wake()
             if not self._guard_mode_active:
                 self._enter_guard_mode(model_name)
             else:
@@ -1283,6 +1371,12 @@ class Guardian:
             # the user is clearly active. We deliberately do NOT change state
             # here: IDLE already means "awake, ready to listen".
             log.info("re-greet from IDLE (wake=%s)", model_name)
+            # Volume: a genuine wake-word fired while already awake (e.g. the
+            # user had used the conv ``silence`` tool to mute). Restore to full
+            # BEFORE the greet enqueue so the acknowledgement is audible — this
+            # is the "volume returns on the next wake-word" the silence tool
+            # advertises. Best-effort; cancels any in-flight fade too.
+            self._restore_volume_on_wake()
             self._enqueue_greet_desire(reason=f"wakeword-idle:{model_name}")
             self.conscious.start()
             try:
