@@ -757,19 +757,38 @@
     </ul>
   </section>
 
-  <section>
+  <!-- M27.1 — mood card seeds itself from GET /state on first paint so it
+       shows real valence/arousal/engagement immediately, rather than the
+       "not yet wired this tick" placeholder until the first ~1 Hz WS push
+       lands. The live WS block (wsState.signals.mood) takes over the moment
+       it arrives; moodSeed only fills the gap on initial load. The /state
+       mood block carries the same derived top_categories /
+       candidate_primitives fields as the WS push (see _state_mood), so the
+       seeded card is shape-complete. The placeholder now shows ONLY when
+       mood genuinely has no data (neither the seed nor a WS tick). -->
+  <section x-data="{
+      moodSeed: null,
+      get mood() { return (wsState && wsState.signals && wsState.signals.mood) || this.moodSeed; },
+      async seedMood() {
+        try {
+          const r = await fetch('/state');
+          const body = await r.json();
+          this.moodSeed = body.mood || null;
+        } catch (e) { console.warn('mood seed fetch failed', e); }
+      },
+    }" x-init="seedMood()">
     <h3>Mood (M27 — valence / arousal / engagement)</h3>
-    <template x-if="wsState && wsState.signals.mood">
+    <template x-if="mood">
       <div>
-        <div class="stat-row"><span class="label">valence</span>     <span class="value" x-text="wsState.signals.mood.valence"></span></div>
-        <div class="stat-row"><span class="label">arousal</span>     <span class="value" x-text="wsState.signals.mood.arousal"></span></div>
-        <div class="stat-row"><span class="label">engagement</span>  <span class="value" x-text="wsState.signals.mood.engagement"></span></div>
-        <div class="stat-row"><span class="label">top categories</span> <span class="value" x-text="(wsState.signals.mood.top_categories || []).join(', ')"></span></div>
-        <div class="stat-row"><span class="label">primitive pool</span> <span class="value" x-text="(wsState.signals.mood.candidate_primitives || []).join(', ')"></span></div>
+        <div class="stat-row"><span class="label">valence</span>     <span class="value" x-text="mood.valence"></span></div>
+        <div class="stat-row"><span class="label">arousal</span>     <span class="value" x-text="mood.arousal"></span></div>
+        <div class="stat-row"><span class="label">engagement</span>  <span class="value" x-text="mood.engagement"></span></div>
+        <div class="stat-row"><span class="label">top categories</span> <span class="value" x-text="(mood.top_categories || []).join(', ')"></span></div>
+        <div class="stat-row"><span class="label">primitive pool</span> <span class="value" x-text="(mood.candidate_primitives || []).join(', ')"></span></div>
         <p class="muted" style="font-size:11px">Decays toward calm baseline (V=0, A=0, E=0.5) with 90 s half-life. Events nudge it (wake / chat / tool-call success/fail / milestone / sleep).</p>
       </div>
     </template>
-    <p x-show="!wsState || !wsState.signals.mood" class="muted">Mood not yet wired this tick.</p>
+    <p x-show="!mood" class="muted">Mood not yet wired this tick.</p>
   </section>
 
   <section>

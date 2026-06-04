@@ -1749,6 +1749,11 @@ class _StateMood(BaseModel):
     arousal: float
     engagement: float
     last_decay_at: float | None
+    # M27.1 — derived fields (same mapping the WS push carries) so the
+    # Signals mood card can paint the full card from GET /state on first
+    # load instead of waiting for the next ~1 Hz WS tick.
+    top_categories: list[str] = []
+    candidate_primitives: list[str] = []
 
 
 class _StateQueue(BaseModel):
@@ -1987,11 +1992,39 @@ def _state_transcript() -> list[dict]:
     return [_normalise_transcript_event(e) for e in events]
 
 
+def _mood_derived(axes) -> dict:
+    """Derive `top_categories` + `candidate_primitives` for a MoodAxes.
+
+    Mirrors the mapping `signals_snapshot()` (state_source.py) attaches to
+    the WS-pushed mood block so the GET /state mood payload is shape-
+    compatible with `wsState.signals.mood`. That symmetry is what lets the
+    Signals mood card seed itself fully from one `GET /state` on first
+    paint (M27.1) instead of looking half-empty until the next WS tick.
+    Best-effort: a failure in the tag tables degrades to empty lists, never
+    a 500 on /state."""
+    try:
+        from reachy_subconscious_expression_app.primitive_tags import (
+            categories_for_mood, pool_for_mood,
+        )
+        # categories_for_mood returns a list of category-name strings
+        # (the `Category` literal type), so no `.name` projection here.
+        return {
+            "top_categories": list(categories_for_mood(axes, top_n=3)),
+            "candidate_primitives": list(pool_for_mood(axes, top_n=3)[:12]),
+        }
+    except Exception:
+        return {"top_categories": [], "candidate_primitives": []}
+
+
 def _state_mood() -> dict:
     """Live mood snapshot. If the singleton isn't initialised in this
     process (common for the sidecar WebUI), fall back to the documented
     baseline rather than constructing one — instantiating MoodState reads
-    disk and would change observable behavior on every /state call."""
+    disk and would change observable behavior on every /state call.
+
+    M27.1 — also carries `top_categories` + `candidate_primitives` (same
+    derivation the WS push uses) so the Signals mood card can paint the
+    full card from this block on first load."""
     from reachy_subconscious_expression_app import mood_state as ms
     if ms._DEFAULT is None:
         baseline = ms.BASELINE
@@ -2000,6 +2033,7 @@ def _state_mood() -> dict:
             "arousal": float(baseline.arousal),
             "engagement": float(baseline.engagement),
             "last_decay_at": None,
+            **_mood_derived(baseline),
         }
     snap = ms._DEFAULT.snapshot()
     last_decay_at = getattr(ms._DEFAULT, "_last_decay_ts", None)
@@ -2008,6 +2042,7 @@ def _state_mood() -> dict:
         "arousal": float(snap.arousal),
         "engagement": float(snap.engagement),
         "last_decay_at": last_decay_at,
+        **_mood_derived(snap),
     }
 
 
