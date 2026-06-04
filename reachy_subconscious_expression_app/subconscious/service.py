@@ -148,10 +148,18 @@ class SubconsciousService:
         state_machine: StateMachine | None = None,
         registry=None,
         reachy=None,
+        suppress_ambient_fn=None,
     ) -> None:
         self.queue = queue or DesiresQueue()
         self.state = state_machine or StateMachine(initial=State.IDLE)
         self.registry = registry or default_registry()
+        # M86.1 — while guard mode owns the motors (the patrol thread is the
+        # sole motor driver), the guardian sets its `_guard_suppress_ambient`
+        # flag and injects it here so the subconscious does NOT also drive
+        # ambient motion (the M69 antenna-idle) and visually fight a patrol
+        # pan. A zero-arg predicate, read each tick. Default => always False,
+        # so behaviour is byte-for-byte unchanged outside guard mode.
+        self._suppress_ambient_fn = suppress_ambient_fn or (lambda: False)
         # M62 — optional injected ReachyMini. When None (standalone /
         # __main__) run() opens its OWN handle under the file motor_lock
         # exactly as before. When the app shell injects one, we share that
@@ -428,6 +436,10 @@ class SubconsciousService:
                                 and (now_mono - antenna_last_ts) >= ANTENNA_UPDATE_S
                                 and antenna_mod.enabled()
                                 and power_mod.profile_from_contract().antenna_listening
+                                # M86.1 — stand down while the guard patrol owns
+                                # the motors, so an antenna twitch can't overlap a
+                                # sweep pan.
+                                and not self._suppress_ambient_fn()
                             ):
                                 antenna_last_ts = now_mono
                                 try:

@@ -1151,6 +1151,10 @@ class Guardian:
                 return
             self._subconscious = SubconsciousService(
                 queue=self.queue, state_machine=self.state, reachy=self._reachy,
+                # M86.1 — let the subconscious stand its ambient motion (the M69
+                # antenna-idle) down while guard mode owns the motors, so the
+                # patrol thread is the sole driver. Read live each tick.
+                suppress_ambient_fn=lambda: self._guard_suppress_ambient,
             )
             self._subconscious_thread = threading.Thread(
                 target=self._subconscious.run, name="subconscious", daemon=True,

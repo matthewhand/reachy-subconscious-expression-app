@@ -499,3 +499,30 @@ def test_run_injected_skips_lock_and_uses_shared_handle(monkeypatch):
     assert wait_calls["n"] == 0
     injected.enable_motors.assert_called()
     injected.wake_up.assert_called()
+
+
+# ---- M86.1 — ambient-motion suppression during a guard patrol -------------
+def test_suppress_ambient_fn_defaults_to_false():
+    """No predicate injected => antenna-idle is NEVER suppressed (byte-for-byte
+    unchanged behaviour outside guard mode)."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    svc = SubconsciousService()
+    assert svc._suppress_ambient_fn() is False
+
+
+def test_suppress_ambient_fn_is_read_live_each_call():
+    """The guardian injects ``lambda: self._guard_suppress_ambient``; the
+    subconscious must read it fresh each tick so toggling guard mode takes
+    effect immediately (not latched at construction)."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    flag = {"on": False}
+    svc = SubconsciousService(suppress_ambient_fn=lambda: flag["on"])
+    assert svc._suppress_ambient_fn() is False
+    flag["on"] = True
+    assert svc._suppress_ambient_fn() is True
