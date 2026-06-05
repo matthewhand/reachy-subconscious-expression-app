@@ -3,18 +3,36 @@
 When the robot is *told* to sleep (a ``go_to_sleep`` tool call, the WebUI
 sleep control, the guardian's idle-sleep timer) we don't want it to bounce
 straight back awake on the first stray "okay nabu" the room throws at it —
-nor do we want it deaf forever. The user's confirmed shape (2026-06-04) is a
-three-phase curve that starts after sleep engages:
+nor do we want it deaf forever, *nor* do we want to punish someone who walks
+up and deliberately wakes it a few minutes later. The curve that starts when
+sleep engages is a three-phase shape:
 
   1. HARD LOCKOUT (>= ``LOCKOUT_S``, default 10 s): no wake can fire *at all*.
      This is the safety floor — a person saying "goodbye" as the robot sleeps
      can't re-trigger it on the tail of their own sentence.
-  2. LEAST SENSITIVE (the next ~``LOWSENS_S``, default 1 h): the detector is
-     held at its hardest threshold. The robot is asleep and meant to stay that
-     way unless someone really means it.
+  2. LEAST SENSITIVE (the next ~``LOWSENS_S``, default 10 min): the detector is
+     held at its hardest threshold. The robot just went to sleep and should
+     resist random TV / ambient chatter — but a *deliberate* wakeword must
+     still get through (see the tuning note below).
   3. SLOW RAMP (over the following ~``RAMP_S``, default 24 h): sensitivity
      climbs LINEARLY back to normal, so a robot left alone overnight is fully
      responsive again by morning.
+
+TUNING — softened defaults (2026-06-05). The original shape (a 1 h plateau at
+``MAX_THRESH_DELTA`` = 0.30) was found, in live use, to make INTENTIONAL waking
+impossible for far too long: ~15 min after an auto-sleep the threshold was
+still bumped by nearly +0.30, so a person standing in front of the robot saying
+the wakeword on purpose could not wake it. That over-corrects for the real
+target (random ambient noise). The defaults are now ``MAX_THRESH_DELTA`` = 0.12
+and ``LOWSENS_S`` = 600 s (10 min): the bump is *modest* — enough to shrug off
+stray TV/room noise that only grazes the base cutoff, but a clearly-spoken
+wakeword (whose score sits comfortably above ``base + 0.12``) still wakes the
+robot throughout the window — and the least-sensitive plateau is short, so even
+a near-threshold deliberate wake is easy again within minutes. The 10 s hard
+lockout is unchanged (it is the safety floor, not an anti-random measure).
+Every knob remains env-overridable, so a deployment that wants the old
+aggressive shape can simply raise ``REACHY_WAKE_MAX_THRESH_DELTA`` /
+``REACHY_WAKE_LOWSENS_S`` back up.
 
 After the ramp completes — or any time the curve is not engaged — sensitivity
 is exactly 1.0 (normal) and the effective threshold equals the caller's base,
@@ -52,17 +70,25 @@ log = logging.getLogger("wakeword-sensitivity")
 # ---- env-tunable knobs --------------------------------------------------
 #
 # Read lazily at call time via the helper below so tests can override them
-# with ``monkeypatch.setenv`` before any query. Defaults match the user's
-# confirmed shape (2026-06-04).
+# with ``monkeypatch.setenv`` before any query. Defaults softened 2026-06-05
+# (see the module docstring's TUNING note): the plateau and threshold bump
+# were lowered so a DELIBERATE wakeword still wakes the robot within the
+# window while random ambient noise is still resisted.
 
 # Hard lockout: NO wake may fire for at least this long after sleep engages.
+# UNCHANGED — this is the safety floor, not an anti-random-wake measure.
 DEFAULT_LOCKOUT_S = 10.0
-# Least-sensitive plateau immediately AFTER the lockout (~1 h).
-DEFAULT_LOWSENS_S = 3600.0
+# Least-sensitive plateau immediately AFTER the lockout (~10 min). Short so a
+# person who walks up and intentionally wakes the robot a few minutes after it
+# auto-slept isn't stonewalled (was 3600 s / 1 h — too punishing for real use).
+DEFAULT_LOWSENS_S = 600.0
 # Linear ramp back to normal sensitivity AFTER the plateau (~24 h).
 DEFAULT_RAMP_S = 86_400.0
-# Most we ever add to the base detection threshold (at sensitivity 0).
-DEFAULT_MAX_THRESH_DELTA = 0.30
+# Most we ever add to the base detection threshold (at sensitivity 0). A MODEST
+# bump: it shrugs off TV/room noise that only grazes the base cutoff, but a
+# clearly-spoken wakeword sits well above ``base + 0.12`` and still fires (was
+# 0.30, which suppressed even deliberate wakewords for the whole plateau).
+DEFAULT_MAX_THRESH_DELTA = 0.12
 
 # Names exposed for the integrator (also the strings tests monkeypatch).
 ENV_LOCKOUT_S = "REACHY_WAKE_LOCKOUT_S"
