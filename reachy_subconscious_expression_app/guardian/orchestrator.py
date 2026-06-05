@@ -469,6 +469,29 @@ class Guardian:
         except Exception:
             log.debug("clear sleep sensitivity failed (non-fatal)", exc_info=True)
 
+    def _wake_hard_locked(self) -> bool:
+        """M91 — True iff a wake is HARD-locked out right now by the M89 curve.
+
+        Asks the listener whether it is inside the sleep hard-lockout window
+        (the ~10 s shut-out after sleep where the audio path drops every real
+        detection). Used to keep the WebUI ``simulate_wake`` verb faithful: a
+        sim wake bypasses the audio loop, so without this it could wake the
+        robot during a window a real audio wake can't cross.
+
+        Best-effort by design — a missing listener (tests / pre-run()), a
+        listener without the method, or any error all read as "not locked" so
+        the sim button is never wedged. Mirrors the permissive failure mode of
+        the other listener wrappers above.
+        """
+        if self._listener is None:
+            return False
+        try:
+            return bool(self._listener.is_wake_locked())
+        except Exception:
+            log.debug("wake-lock probe failed (non-fatal); treating as unlocked",
+                      exc_info=True)
+            return False
+
     def _start_volume_fade_to_silence(self) -> None:
         """Kick off a background fade of the ALSA volume down to silence (sleep).
 
@@ -1530,6 +1553,17 @@ class Guardian:
                 # M71: operator-simulated wake-word — run the full wake path
                 # for the requested model (arg), score=1.0 as if mic-detected.
                 model = arg or (self.wake_models[0] if self.wake_models else "okay_nabu")
+                # M91: faithfulness — a sim wake bypasses the audio listener,
+                # so without this it could wake the robot DURING the M89 hard
+                # lockout (~10 s after sleep) that a REAL audio wake can never
+                # cross. Honour the same lockout here: if the listener reports
+                # wake hard-locked, DROP the sim. Only the hard lockout blocks
+                # it — the low-sensitivity plateau does not, since a score=1.0
+                # clears any raised threshold exactly like a clear real
+                # utterance. Best-effort: never wedge the sim button.
+                if self._wake_hard_locked():
+                    log.info("simulate_wake suppressed: sleep lockout active")
+                    return
                 self._on_wake_event(model, score=1.0)
             else:
                 log.warning("unknown guardian request action: %r", action)

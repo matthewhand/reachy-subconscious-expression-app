@@ -423,6 +423,52 @@ def test_strong_detection_unaffected_by_engaged_curve_after_lockout(
     )
 
 
+# ---- 5b. listener.is_wake_locked() public read (M91) --------------------
+#
+# The WebUI simulate_wake verb bypasses the audio loop, so it can't see the
+# in-loop hard-lockout gate. is_wake_locked() exposes exactly that state so the
+# guardian can drop a sim wake during the same window a real audio wake can't
+# cross. These pin the method to the schedule's own is_locked at rest, during
+# the lockout, and once the lockout has passed.
+
+
+def test_is_wake_locked_false_at_rest():
+    """No on_sleep ever → the schedule is at its identity state, so a wake is
+    NOT hard-locked (a sim wake would proceed exactly as today)."""
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    assert listener.sensitivity_schedule.engaged is False
+    assert listener.is_wake_locked() is False
+
+
+def test_is_wake_locked_true_during_lockout_false_after():
+    """During the hard-lockout window is_wake_locked is True; once the lockout
+    edge passes it is False — mirroring WakeSensitivitySchedule.is_locked. We
+    pass an explicit ``now`` so no real clock is involved."""
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    listener.on_sleep(now=T0)
+    # Inside the lockout (mid-window and just before the exclusive edge).
+    assert listener.is_wake_locked(now=T0 + DEFAULT_LOCKOUT_S / 2.0) is True
+    assert listener.is_wake_locked(now=LOCKOUT_END - 0.001) is True
+    # The lockout edge is exclusive: at/after it, no longer hard-locked
+    # (the plateau is least-sensitive but does NOT report locked).
+    assert listener.is_wake_locked(now=LOCKOUT_END) is False
+    assert listener.is_wake_locked(now=PLATEAU_END - 1.0) is False
+
+
+def test_is_wake_locked_matches_schedule_and_clears_on_wake():
+    """is_wake_locked tracks the schedule's is_locked, and on_wake (a genuine
+    wake) clears it immediately even mid-lockout."""
+    listener = WakeWordListener("okay_nabu", on_detected=lambda *a: None)
+    listener.on_sleep(now=T0)
+    probe = T0 + 3.0
+    assert listener.is_wake_locked(now=probe) is (
+        listener.sensitivity_schedule.is_locked(probe) is True
+    )
+    assert listener.is_wake_locked(now=probe) is True
+    listener.on_wake()
+    assert listener.is_wake_locked(now=probe) is False
+
+
 # ---- 6. Guardian wiring: sleep() engages, wake()/_on_wake_event clear ----
 #
 # These prove the orchestrator calls the listener's on_sleep/on_wake at the
@@ -458,10 +504,12 @@ class _FakeListener:
     paths; we record the ones M89 cares about plus the arm methods so the test
     can assert ordering (on_sleep must follow the resume/re-arm)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, wake_locked: bool = False) -> None:
         self.calls: list[str] = []
         self.on_sleep_args: list[float | None] = []
         self._armed = True
+        # M91: simulate the hard-lockout the simulate_wake gate consults.
+        self._wake_locked = wake_locked
 
     # M89 hooks
     def on_sleep(self, now=None) -> None:
@@ -470,6 +518,11 @@ class _FakeListener:
 
     def on_wake(self) -> None:
         self.calls.append("on_wake")
+
+    # M91 hard-lockout read used by the simulate_wake faithfulness gate.
+    def is_wake_locked(self, now=None) -> bool:
+        self.calls.append("is_wake_locked")
+        return self._wake_locked
 
     # arm/disarm surface used by sleep()/wake()
     def resume(self) -> None:
@@ -565,3 +618,118 @@ def test_guardian_sleep_wake_without_listener_is_safe(tmp_path):
     assert g.state.current == State.SLEEPING
     assert g.wake("test") is True
     assert g.state.current == State.LISTENING
+
+
+# ---- 7. simulate_wake faithfulness during the hard lockout (M91) ---------
+#
+# The WebUI simulate_wake verb routes _handle_request_verb -> _on_wake_event
+# directly, bypassing the audio listener where the M89 hard-lockout lives. So
+# without a gate a sim wake could wake the robot during the ~10 s shut-out a
+# real audio wake can never cross. These prove the gate: with the listener
+# reporting hard-locked the verb does NOT call _on_wake_event; with not-locked
+# it proceeds exactly as before.
+
+import reachy_subconscious_expression_app.live_contracts as live_contracts  # noqa: E402
+
+
+def test_simulate_wake_suppressed_during_hard_lockout(tmp_path, monkeypatch, caplog):
+    """Listener reports hard-locked → the simulate_wake verb drops the sim and
+    does NOT call _on_wake_event (the robot stays asleep through the lockout)."""
+    g = Guardian(
+        state=StateMachine(initial=State.SLEEPING),
+        queue=DesiresQueue(path=tmp_path / "d.jsonl"),
+        conscious=_RecordingHook(),
+    )
+    g._stop_subconscious = lambda: None
+    g._spawn_subconscious = lambda: None
+    g._listener = _FakeListener(wake_locked=True)
+
+    called: list[tuple[str, float]] = []
+    monkeypatch.setattr(
+        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+    )
+
+    with caplog.at_level("INFO"):
+        g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui")
+
+    assert called == [], "sim wake must be suppressed during the hard lockout"
+    assert g.state.current == State.SLEEPING  # stayed asleep
+    assert "is_wake_locked" in g._listener.calls
+    assert any("simulate_wake suppressed" in r.message for r in caplog.records)
+
+
+def test_simulate_wake_proceeds_when_not_locked(tmp_path, monkeypatch):
+    """Listener reports NOT locked → the verb proceeds exactly as today,
+    invoking _on_wake_event with the model and score=1.0."""
+    g = Guardian(
+        state=StateMachine(initial=State.SLEEPING),
+        queue=DesiresQueue(path=tmp_path / "d.jsonl"),
+        conscious=_RecordingHook(),
+    )
+    g._stop_subconscious = lambda: None
+    g._spawn_subconscious = lambda: None
+    g._listener = _FakeListener(wake_locked=False)
+
+    called: list[tuple[str, float]] = []
+    monkeypatch.setattr(
+        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+    )
+
+    g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
+                           arg="okay_nabu")
+
+    assert called == [("okay_nabu", 1.0)], (
+        "an unlocked sim wake must run the full wake path with score=1.0"
+    )
+    assert "is_wake_locked" in g._listener.calls
+
+
+def test_simulate_wake_proceeds_when_no_listener(tmp_path, monkeypatch):
+    """Best-effort: with no listener (tests / pre-run()) the gate reads as
+    not-locked, so the sim button is never wedged — the verb proceeds."""
+    g = Guardian(
+        state=StateMachine(initial=State.SLEEPING),
+        queue=DesiresQueue(path=tmp_path / "d.jsonl"),
+        conscious=_RecordingHook(),
+    )
+    g._stop_subconscious = lambda: None
+    g._spawn_subconscious = lambda: None
+    assert g._listener is None
+
+    called: list[tuple[str, float]] = []
+    monkeypatch.setattr(
+        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+    )
+
+    g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
+                           arg="okay_nabu")
+
+    assert called == [("okay_nabu", 1.0)]
+
+
+def test_simulate_wake_proceeds_when_lock_probe_raises(tmp_path, monkeypatch):
+    """Best-effort: if the listener's is_wake_locked raises, the gate treats it
+    as not-locked and proceeds — an error must never wedge the sim button."""
+    g = Guardian(
+        state=StateMachine(initial=State.SLEEPING),
+        queue=DesiresQueue(path=tmp_path / "d.jsonl"),
+        conscious=_RecordingHook(),
+    )
+    g._stop_subconscious = lambda: None
+    g._spawn_subconscious = lambda: None
+
+    class _BoomListener(_FakeListener):
+        def is_wake_locked(self, now=None) -> bool:
+            raise RuntimeError("probe blew up")
+
+    g._listener = _BoomListener()
+
+    called: list[tuple[str, float]] = []
+    monkeypatch.setattr(
+        g, "_on_wake_event", lambda name, score: called.append((name, score)),
+    )
+
+    g._handle_request_verb(live_contracts.VERB_SIMULATE_WAKE, "ui",
+                           arg="okay_nabu")
+
+    assert called == [("okay_nabu", 1.0)]

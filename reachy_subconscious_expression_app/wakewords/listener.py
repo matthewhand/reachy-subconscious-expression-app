@@ -206,6 +206,28 @@ class WakeWordListener:
         """
         self._sensitivity.clear()
 
+    def is_wake_locked(self, now: Optional[float] = None) -> bool:
+        """True iff a wake is currently HARD-locked out by the sleep curve.
+
+        Mirrors the in-loop HARD-LOCKOUT gate (the ``is_locked`` check around
+        line 473): inside the >=10 s shut-out right after sleep, the audio path
+        drops every real detection regardless of score. This public read lets
+        callers that bypass the audio loop — notably the WebUI ``simulate_wake``
+        verb, which routes straight to the guardian's wake handler — honour the
+        SAME lockout, so a simulated wake can't wake the robot during a window a
+        real audio wake never could.
+
+        Returns False when the schedule is at rest (never engaged / cleared),
+        matching :meth:`WakeSensitivitySchedule.is_locked`. NOTE this is ONLY
+        the hard lockout: the least-sensitive plateau does NOT report locked
+        (a score=1.0 sim clears any raised threshold, exactly like a clear real
+        utterance). ``now`` is injectable for tests; live callers leave it None
+        so the schedule reads ``time.monotonic()`` — the listener's own clock.
+        """
+        return self._sensitivity.is_locked(
+            now if now is not None else time.monotonic()
+        )
+
     @property
     def sensitivity_schedule(self) -> WakeSensitivitySchedule:
         """The shared :class:`WakeSensitivitySchedule` (read-only handle).
