@@ -31,6 +31,38 @@ _RAW = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _hermetic_prompt_filter():
+    """Make every conv_prompt test order-independent (M24/bug6 hardening).
+
+    A prior test (e.g. test_conv_manager) imports the REAL vendor
+    ``reachy_mini_conversation_app.{prompts,openai_realtime,gemini_live}``;
+    Python caches each as an ATTRIBUTE on the parent package. Since
+    ``import a.b as c`` binds ``c`` via ``getattr(a, "b")``, that cached real
+    attribute SHADOWS these tests' ``sys.modules`` monkeypatch fakes, so
+    ``install_prompt_filter`` wraps the real module instead of the fake — the
+    tests then pass alone but fail in the full suite. Strip the leaked
+    submodules (parent attribute AND sys.modules) before AND after each test so
+    the test's own fake setup is the only resolution path.
+    """
+    vendor, subs = "reachy_mini_conversation_app", ("prompts", "openai_realtime", "gemini_live")
+
+    def _strip():
+        for sub in subs:
+            sys.modules.pop(f"{vendor}.{sub}", None)
+        pkg = sys.modules.get(vendor)
+        if pkg is not None:
+            for sub in subs:
+                try:
+                    delattr(pkg, sub)
+                except AttributeError:
+                    pass
+
+    _strip()
+    yield
+    _strip()
+
+
 def test_filter_drops_movement_lines_and_appends_override():
     out = conv_prompt.filter_instructions(_RAW)
     assert "the head can move" not in out.lower()

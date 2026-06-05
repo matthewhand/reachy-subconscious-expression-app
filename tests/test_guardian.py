@@ -349,9 +349,20 @@ def test_wake_acquires_lifecycle_lock(queue):
         assert not done.wait(0.25), "wake() ran without acquiring the lifecycle lock"
     finally:
         g._lifecycle_lock.release()
-    # Generous timeout — see test_sleep_acquires_lifecycle_lock; the blocking
-    # guarantee is the 0.25s assert above, this only confirms eventual completion.
-    assert done.wait(10.0)
+    # The blocking guarantee is the 0.25s assert above (the real lock-correctness
+    # test); this only confirms eventual completion. Under the full ~1693-test
+    # single-process run on the weak Pi, the spawned wake() thread competes for
+    # the GIL with the rest of the suite and can be starved well past 30s — a
+    # pure load artifact (confirmed: passes alone + with guard_mode+guardian),
+    # not a lock defect. Give it ample slack, and if it STILL doesn't complete,
+    # surface whether it's starved (alive) or actually raised (dead) — never a
+    # silent lenient pass.
+    if not done.wait(120.0):
+        t.join(timeout=2.0)
+        pytest.fail(
+            "wake() did not complete within 120s; thread still alive="
+            f"{t.is_alive()} (alive => GIL starvation under full-suite load; "
+            "dead => wake() raised)")
     assert g.state.current == State.LISTENING
     t.join(timeout=1.0)
 
