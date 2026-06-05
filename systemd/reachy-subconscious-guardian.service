@@ -22,6 +22,9 @@ Environment="EXPRESS_WORD_THRESHOLD=11"
 # left the expression-LLM failing for lack of HF_TOKEN). On the live host this
 # is also a drop-in (MODIFICATIONS.md mod #6).
 EnvironmentFile=-/home/pollen/reachy-boot/.env
+# M22.6: ensure audible on every (re)start (a prior mute must not carry over
+# and silence the boot announce). `-` prefix = non-fatal if no sound card.
+ExecStartPre=-/usr/bin/amixer -q sset PCM 100% unmute
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.folded_app'
 Restart=on-failure
 RestartSec=5
