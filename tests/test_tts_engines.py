@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -254,3 +255,218 @@ def test_get_engine_falls_back_to_espeak_when_piper_and_supertonic_unavailable(
     monkeypatch.setattr(tts.ENGINES["supertonic"], "is_available", lambda: False)
     name, _eng = tts.get_engine()
     assert name == "espeak"
+
+
+# ---- M24 bug10: bounded WAV cache eviction ---------------------------------
+#
+# Regression tests for the unbounded /dev/shm/reachy_tts (or /tmp/reachy_tts)
+# growth: every unique utterance wrote a new WAV with no eviction, leaking RAM
+# on the continuously-speaking subconscious. _enforce_cache_budget() now evicts
+# oldest-first once the cache exceeds a size/count cap, while NEVER deleting the
+# file just written. These tests FAIL on the pre-fix code (no eviction at all).
+
+
+def _make_wav(path: Path, size: int, mtime: float) -> Path:
+    """Create a dummy *.wav of `size` bytes with a fixed mtime."""
+    path.write_bytes(b"\0" * size)
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_cache_size_cap_evicts_oldest_first(monkeypatch, tmp_path):
+    """Once the size budget is blown, oldest files go first; the just-written
+    file (passed as `keep`) survives."""
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    # 1 MiB budget, count cap disabled so we isolate the size dimension.
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "1")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "0")
+
+    mib = 1024 * 1024
+    # Four 400KiB files, ascending age (a oldest → d newest/just-written).
+    a = _make_wav(tmp_path / "a.wav", 400 * 1024, mtime=1000)
+    b = _make_wav(tmp_path / "b.wav", 400 * 1024, mtime=2000)
+    c = _make_wav(tmp_path / "c.wav", 400 * 1024, mtime=3000)
+    d = _make_wav(tmp_path / "d.wav", 400 * 1024, mtime=4000)  # the new write
+
+    tts._enforce_cache_budget(keep=d)
+
+    # Total was 1600KiB > 1MiB. Evicting a (oldest) leaves 1200KiB (still over),
+    # evicting b leaves 800KiB (under). So a,b go; c,d stay; d (keep) survives.
+    assert not a.exists()
+    assert not b.exists()
+    assert c.exists()
+    assert d.exists()
+    remaining = sum(p.stat().st_size for p in tmp_path.glob("*.wav"))
+    assert remaining <= mib
+
+
+def test_cache_count_cap_evicts_oldest_first(monkeypatch, tmp_path):
+    """Count cap evicts the oldest files down to the limit; keep survives."""
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "0")  # size disabled
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "3")
+
+    files = []
+    for i in range(6):
+        files.append(_make_wav(tmp_path / f"f{i}.wav", 10, mtime=1000 + i))
+    newest = files[-1]
+
+    tts._enforce_cache_budget(keep=newest)
+
+    survivors = sorted(p.name for p in tmp_path.glob("*.wav"))
+    # 6 files, cap 3 → 3 oldest (f0,f1,f2) evicted, 3 newest (f3,f4,f5) remain.
+    assert survivors == ["f3.wav", "f4.wav", "f5.wav"]
+    assert newest.exists()
+
+
+def test_cache_keep_survives_even_if_it_alone_exceeds_budget(monkeypatch, tmp_path):
+    """A single utterance larger than the whole budget must NOT be deleted —
+    we never evict the file we just wrote."""
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "1")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "0")
+
+    old = _make_wav(tmp_path / "old.wav", 100 * 1024, mtime=1000)
+    big = _make_wav(tmp_path / "big.wav", 3 * 1024 * 1024, mtime=2000)  # 3MiB keep
+
+    tts._enforce_cache_budget(keep=big)
+
+    # old gets evicted; big survives despite being 3x the budget on its own.
+    assert not old.exists()
+    assert big.exists()
+
+
+def test_cache_under_budget_evicts_nothing(monkeypatch, tmp_path):
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "32")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "256")
+
+    a = _make_wav(tmp_path / "a.wav", 1024, mtime=1000)
+    b = _make_wav(tmp_path / "b.wav", 1024, mtime=2000)
+    tts._enforce_cache_budget(keep=b)
+    assert a.exists() and b.exists()
+
+
+def test_cache_disabled_when_both_caps_zero(monkeypatch, tmp_path):
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "0")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "0")
+    for i in range(10):
+        _make_wav(tmp_path / f"f{i}.wav", 1024 * 1024, mtime=1000 + i)
+    tts._enforce_cache_budget(keep=tmp_path / "f9.wav")
+    assert len(list(tmp_path.glob("*.wav"))) == 10  # nothing evicted
+
+
+def test_cache_budget_tolerates_missing_dir(monkeypatch, tmp_path):
+    """If the cache dir vanished, enforcement is a silent no-op (never raises)."""
+    gone = tmp_path / "vanished"
+    monkeypatch.setattr(tts, "_out_dir", lambda: gone)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "1")
+    # Must not raise even though `gone` does not exist.
+    tts._enforce_cache_budget(keep=gone / "x.wav")
+
+
+def test_cache_budget_tolerates_concurrent_unlink(monkeypatch, tmp_path):
+    """A file unlinked between glob and unlink must not raise."""
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "0")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "1")
+    victim = _make_wav(tmp_path / "victim.wav", 10, mtime=1000)
+    keep = _make_wav(tmp_path / "keep.wav", 10, mtime=2000)
+
+    real_unlink = Path.unlink
+
+    def racey_unlink(self, *a, **kw):
+        # Simulate the file disappearing first (concurrent cleanup).
+        if self == victim and victim.exists():
+            real_unlink(self)
+        # Now the "real" eviction call hits an already-gone path → ENOENT.
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", racey_unlink)
+    tts._enforce_cache_budget(keep=keep)  # must not raise
+    assert keep.exists()
+    assert not victim.exists()
+
+
+def test_cache_max_mb_malformed_env_uses_default(monkeypatch, tmp_path):
+    """A non-numeric REACHY_TTS_CACHE_MAX_MB must not crash synthesis."""
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "not-a-number")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "not-a-number")
+    a = _make_wav(tmp_path / "a.wav", 1024, mtime=1000)
+    tts._enforce_cache_budget(keep=a)  # default 32MiB/256 → nothing evicted
+    assert a.exists()
+
+
+def test_espeak_synth_enforces_cache_and_keeps_new_file(tmp_path, monkeypatch):
+    """End-to-end via the real espeak engine: synthesizing past the cap evicts
+    older WAVs but keeps the freshly synthesized one. Skips if espeak absent."""
+    if not tts.EspeakEngine().is_available():
+        pytest.skip("espeak not installed")
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "0")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "2")
+
+    # Pre-seed three OLD wavs so the cache is already over the count cap.
+    for i in range(3):
+        _make_wav(tmp_path / f"stale{i}.wav", 50, mtime=1000 + i)
+
+    eng = tts.EspeakEngine()
+    out = eng.synthesize_to_wav("bounded cache regression")
+    assert out is not None
+    assert out.exists()  # the just-written file always survives
+    assert out.stat().st_size > 0
+    # Cap is 2 → at most 2 wavs remain, and the new one is one of them.
+    wavs = list(tmp_path.glob("*.wav"))
+    assert len(wavs) <= 2
+    assert out in wavs
+
+
+def test_network_synth_enforces_cache_and_keeps_new_file(monkeypatch, tmp_path):
+    """End-to-end via the network engine (httpx mocked, no hardware): the
+    synthesized WAV survives while older cache entries are evicted past the cap.
+
+    Also asserts a cache HIT still returns the cached path."""
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    import reachy_subconscious_expression_app.tts.engines as eng_mod
+
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "fake-key")
+    monkeypatch.setattr(eng_mod, "_out_dir", lambda: tmp_path)
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "0")
+    monkeypatch.setenv("REACHY_TTS_CACHE_MAX_FILES", "2")
+
+    # Pre-seed three stale wavs (older than anything we synth now).
+    for i in range(3):
+        _make_wav(tmp_path / f"stale{i}.wav", 50, mtime=1000 + i)
+
+    class _OK:
+        content = b"RIFFnetworkdata"
+        def raise_for_status(self):  # noqa: D401
+            pass
+
+    calls = {"n": 0}
+
+    def fake_post(*a, **kw):
+        calls["n"] += 1
+        return _OK()
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    eng = NetworkTTSEngine()
+    out = eng.synthesize_to_wav("hello bounded cache")
+    assert out is not None
+    assert out.exists()
+    wavs = list(tmp_path.glob("*.wav"))
+    assert len(wavs) <= 2
+    assert out in wavs
+    assert calls["n"] == 1
+
+    # Cache HIT: same text+voice returns the cached path without re-POSTing,
+    # and the file is still present (reuse-on-hit preserved).
+    out2 = eng.synthesize_to_wav("hello bounded cache")
+    assert out2 == out
+    assert out2.exists()
+    assert calls["n"] == 1  # no second HTTP call → served from cache

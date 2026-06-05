@@ -52,6 +52,110 @@ def _checksum(text: str, extra: str = "") -> str:
     return hashlib.sha256((text + "|" + extra).encode()).hexdigest()[:16]
 
 
+# ---------- bounded WAV cache (M24 bug10) ---------------------------------
+#
+# Every engine writes its synthesized WAV into _out_dir() (/dev/shm/reachy_tts
+# on RAM tmpfs, else /tmp/reachy_tts), keyed by a checksum of (text|voice).
+# A new unique utterance always writes a new file and the only reuse is the
+# `if out.exists(): return out` short-circuit — so on the continuously-speaking
+# subconscious the directory grows unbounded, a slow RAM leak on the disk-tight
+# Pi. _enforce_cache_budget() runs after each successful write and evicts the
+# OLDEST files (by mtime) once the cache exceeds a size and/or count cap.
+#
+# Caps (env-tunable; <=0 disables that dimension):
+#   REACHY_TTS_CACHE_MAX_MB    total size budget across *.wav  (default 32)
+#   REACHY_TTS_CACHE_MAX_FILES max number of *.wav             (default 256)
+#
+# Safety contract: the file just written (`keep`) is NEVER evicted, even if it
+# alone exceeds the budget; all stat/unlink calls tolerate ENOENT and races so
+# a concurrent synth/cleanup can never raise out of the hot speak() path.
+
+DEFAULT_CACHE_MAX_MB = 32
+DEFAULT_CACHE_MAX_FILES = 256
+
+
+def _cache_cap(env_name: str, default: int) -> int:
+    raw = os.environ.get(env_name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(float(raw))
+    except (TypeError, ValueError):
+        log.warning("%s=%r is not a number; using default %d", env_name, raw, default)
+        return default
+
+
+def _enforce_cache_budget(keep: Path | None = None) -> None:
+    """Evict oldest *.wav from the TTS cache dir to stay under the budget.
+
+    Called after each successful synth-to-disk. `keep` is the file just written
+    and is guaranteed to survive regardless of the cap. Best-effort: any error
+    (the cache dir vanished, a file unlinked concurrently, a permission hiccup)
+    is swallowed so this can never break synthesis.
+    """
+    max_mb = _cache_cap("REACHY_TTS_CACHE_MAX_MB", DEFAULT_CACHE_MAX_MB)
+    max_files = _cache_cap("REACHY_TTS_CACHE_MAX_FILES", DEFAULT_CACHE_MAX_FILES)
+    max_bytes = max_mb * 1024 * 1024 if max_mb > 0 else 0
+    if max_bytes <= 0 and max_files <= 0:
+        return  # both dimensions disabled — nothing to enforce
+
+    try:
+        cache_dir = _out_dir()
+        keep_resolved: Path | None = None
+        if keep is not None:
+            try:
+                keep_resolved = keep.resolve()
+            except Exception:
+                keep_resolved = keep
+
+        # Snapshot (mtime, size, path) once; tolerate files vanishing mid-scan.
+        entries: list[tuple[float, int, Path]] = []
+        total_bytes = 0
+        total_count = 0
+        for p in cache_dir.glob("*.wav"):
+            try:
+                st = p.stat()
+            except OSError:
+                continue  # vanished between glob and stat — skip
+            entries.append((st.st_mtime, st.st_size, p))
+            total_bytes += st.st_size
+            total_count += 1
+
+        def _over() -> bool:
+            return (max_bytes > 0 and total_bytes > max_bytes) or (
+                max_files > 0 and total_count > max_files
+            )
+
+        if not _over():
+            return
+
+        # Oldest first.
+        entries.sort(key=lambda e: e[0])
+        for _mtime, size, p in entries:
+            if not _over():
+                break
+            # NEVER evict the file we just wrote.
+            if keep_resolved is not None:
+                try:
+                    same = p.resolve() == keep_resolved
+                except Exception:
+                    same = p == keep
+                if same:
+                    continue
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass  # already gone — still counts as freed
+            except OSError as e:
+                log.debug("tts cache evict skip %s: %s", p, e)
+                continue
+            total_bytes -= size
+            total_count -= 1
+    except Exception:
+        # The cache policy is strictly best-effort; never let it bubble up.
+        log.debug("tts cache budget enforcement skipped", exc_info=True)
+
+
 # M51 — operator's TTS engine choice persists across Pi reboots now.
 # Env override REACHY_TTS_ENGINE_FILE still wins (for tests and the rare
 # advanced operator who wants to redirect this file).
@@ -93,6 +197,7 @@ class EspeakEngine:
         if rc.returncode != 0:
             log.warning("espeak rc=%d: %s", rc.returncode, rc.stderr[:200])
             return None
+        _enforce_cache_budget(out)
         return out
 
 
@@ -152,6 +257,7 @@ class PiperEngine:
             return None
         if not out.exists() or out.stat().st_size == 0:
             return None
+        _enforce_cache_budget(out)
         return out
 
 
@@ -196,6 +302,7 @@ class SupertonicEngine:
             return None
         if not out.exists() or out.stat().st_size == 0:
             return None
+        _enforce_cache_budget(out)
         return out
 
 
@@ -271,6 +378,7 @@ class NetworkTTSEngine:
         except Exception:
             log.exception("network TTS: failed to write wav to %s", out)
             return None
+        _enforce_cache_budget(out)
         return out
 
 
