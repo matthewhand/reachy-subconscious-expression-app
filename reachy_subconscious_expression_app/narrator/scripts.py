@@ -500,6 +500,11 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "We also gave it a way to be hushed on request. A simple silence: if it is talking and you would rather it stopped, you can ask it to go quiet, and it will, until the next time you wake it.",
         "None of this touches its body or its one careful connection to itself; it only turns the speaker's dial. Forty eight new checks watch over the fade, the restore, and the asking to be quiet.",
     ],
+    "M24": [
+        "Before letting the watchful work out into the world, we put it through a hard, honest inspection — and then, more rarely, we inspected our own repairs, trying to break what we had just fixed.",
+        "The first sweep found a dozen real flaws hiding in the careful machinery: slivers of a moment where two parts of me might both reach for the motors at once; quiet inner watchers that, if startled, could die and never wake; small leaks where my memory of little things filled and never emptied. We mended each, and proved every mend with a test that fails without it. Then the second, adversarial look found three places where a first fix had only half-closed the gap — including one where, asked to guard again while a stuck patrol still lingered, I would have stood announcing I was on watch while truly doing nothing. We closed those too.",
+        "Sixteen hundred and ninety-seven checks now pass, and not one is skipped or quietly excused. What remains is the part no test can stand in for: to do it for real, with you in the room.",
+    ],
 }
 
 
