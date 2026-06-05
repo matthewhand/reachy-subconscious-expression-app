@@ -612,3 +612,191 @@ def test_default_queue_falls_back_to_jsonl_when_mqtt_connect_fails(
         f"expected a fallback WARN log; got: "
         f"{[(r.levelname, r.message) for r in caplog.records]}"
     )
+
+
+# ---- M24 fix (bug 11) — terminal-row compaction / retention --------------
+#
+# The JSONL queue used to be append-only: _rewrite() flipped flags but always
+# rewrote the SAME line count and never reclaimed a fully-resolved row, so the
+# file grew without bound on the SD card and every drain tick re-read the whole
+# file. These tests pin the new behaviour: fully-resolved (delivered AND
+# acknowledged) rows beyond REACHY_NOTIFY_HISTORY_MAX are pruned on the next
+# _rewrite(), while pending and delivered-but-unacked rows are ALWAYS retained
+# and the queue API is unchanged. They FAIL on the pre-fix (no-compaction) code.
+
+
+def _seed_rows(q, rows: list[dict]) -> None:
+    """Write raw JSONL rows directly to the queue file (bypassing enqueue)."""
+    q.path.parent.mkdir(parents=True, exist_ok=True)
+    q.path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+
+
+def _terminal_row(i: int, *, ack_at: float | None = None) -> dict:
+    """A fully-resolved (delivered + acknowledged) low-urgency history row."""
+    t = 1_700_000_000.0 + i
+    return {
+        "id": f"term-{i}",
+        "received_at": t,
+        "request": {"message": f"done {i}", "urgency": "low", "source": "test"},
+        "classified": None,
+        "delivered": True,
+        "delivered_at": t,
+        "acknowledged": True,
+        "acknowledged_at": ack_at if ack_at is not None else t,
+        "announce_count": 1,
+        "burnedin": False,
+    }
+
+
+def _read_ids(q) -> list[str]:
+    return [
+        json.loads(l)["id"]
+        for l in q.path.read_text().splitlines() if l.strip()
+    ]
+
+
+def test_terminal_rows_beyond_cap_are_pruned(q, monkeypatch):
+    """Fully-resolved rows beyond REACHY_NOTIFY_HISTORY_MAX are dropped on the
+    next _rewrite(), keeping only the most-recent `cap` of them. FAILS pre-fix
+    (the file never shrinks)."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "5")
+    # 20 terminal history rows already on disk + one fresh pending row.
+    _seed_rows(q, [_terminal_row(i) for i in range(20)])
+    fresh = q.enqueue(NotificationRequest(message="please ack me", urgency="high"))
+
+    # Any _rewrite triggers compaction. Deliver the fresh urgent one (stays
+    # non-terminal because high needs an explicit ACK).
+    assert q.mark_delivered(fresh.id) is True
+
+    ids = _read_ids(q)
+    # Exactly the 5 most-recent terminal rows survive, plus the pending one.
+    assert ids == ["term-15", "term-16", "term-17", "term-18", "term-19", fresh.id]
+
+
+def test_pending_rows_always_retained_even_past_cap(q, monkeypatch):
+    """A tiny cap must NEVER drop pending (undelivered) rows — only terminal
+    history is reclaimable. FAILS pre-fix only in spirit; here it guards the
+    compaction predicate against ever touching pending rows."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "1")
+    # 10 terminal + 3 genuinely-pending rows, interleaved.
+    rows: list[dict] = []
+    for i in range(10):
+        rows.append(_terminal_row(i))
+    pending_ids = []
+    for j in range(3):
+        pid = f"pending-{j}"
+        pending_ids.append(pid)
+        rows.append({
+            "id": pid,
+            "received_at": 1_700_001_000.0 + j,
+            "request": {"message": f"todo {j}", "urgency": "medium"},
+            "classified": None,
+            "delivered": False,
+            "delivered_at": None,
+        })
+    _seed_rows(q, rows)
+
+    # Trigger compaction via a no-op mark on an unknown id.
+    q.mark_delivered("no-such-id")
+
+    surviving = _read_ids(q)
+    # All 3 pending rows survive...
+    for pid in pending_ids:
+        assert pid in surviving, f"pending row {pid} was pruned!"
+    # ...and peek_undelivered still returns exactly them, in order.
+    assert [p.id for p in q.peek_undelivered()] == pending_ids
+    # Only 1 terminal row kept (the most recent).
+    assert surviving.count("term-9") == 1
+    assert "term-0" not in surviving
+
+
+def test_delivered_but_unacked_rows_are_never_pruned(q, monkeypatch):
+    """High/critical rows that are delivered but awaiting an explicit ACK
+    (including burned-in-but-unacked) are NON-terminal and must survive an
+    aggressive cap, so the user can still ACK them."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "1")
+    rows: list[dict] = [_terminal_row(i) for i in range(8)]
+    # A burned-in (cap-hit) but still UNacknowledged high row.
+    rows.append({
+        "id": "urgent-unacked",
+        "received_at": 1_700_002_000.0,
+        "request": {"message": "door forced", "urgency": "high"},
+        "classified": None,
+        "delivered": True,
+        "delivered_at": 1_700_002_000.0,
+        "acknowledged": False,
+        "acknowledged_at": None,
+        "announce_count": 3,
+        "burnedin": True,
+    })
+    _seed_rows(q, rows)
+
+    q.mark_delivered("no-such-id")  # trigger compaction
+
+    surviving = _read_ids(q)
+    assert "urgent-unacked" in surviving, \
+        "a delivered-but-unacked (burned-in) row was pruned — ACK would be lost"
+    # It is still ACK-able through the normal API after compaction.
+    assert q.mark_acknowledged("urgent-unacked") is True
+
+
+def test_compaction_keeps_most_recent_terminal_rows(q, monkeypatch):
+    """Retention is most-recent-wins (by arrival/file order): the survivors
+    are the newest terminal rows, not the oldest."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "3")
+    _seed_rows(q, [_terminal_row(i) for i in range(12)])
+    q.mark_delivered("no-such-id")  # trigger compaction
+    assert _read_ids(q) == ["term-9", "term-10", "term-11"]
+
+
+def test_age_cap_prunes_old_terminal_rows(q, monkeypatch):
+    """With REACHY_NOTIFY_HISTORY_MAX_AGE_S set, terminal rows older than the
+    cap are pruned even when the count cap alone would keep them."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "100")  # count cap not binding
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX_AGE_S", "1000")
+    now = 2_000_000_000.0
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.notifications.nqueue.time.time",
+        lambda: now,
+    )
+    rows = [
+        _terminal_row(0, ack_at=now - 5000),   # old → pruned
+        _terminal_row(1, ack_at=now - 5000),   # old → pruned
+        _terminal_row(2, ack_at=now - 10),     # fresh → kept
+    ]
+    _seed_rows(q, rows)
+    q.mark_delivered("no-such-id")  # trigger compaction
+    assert _read_ids(q) == ["term-2"]
+
+
+def test_compaction_disabled_when_cap_zero(q, monkeypatch):
+    """REACHY_NOTIFY_HISTORY_MAX=0 disables the count cap; with no age cap the
+    file is left intact (opt-out escape hatch)."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "0")
+    monkeypatch.delenv("REACHY_NOTIFY_HISTORY_MAX_AGE_S", raising=False)
+    _seed_rows(q, [_terminal_row(i) for i in range(7)])
+    q.mark_delivered("no-such-id")  # would compact if enabled
+    assert _read_ids(q) == [f"term-{i}" for i in range(7)]
+
+
+def test_compaction_preserves_queue_api_and_stats(q, monkeypatch):
+    """End-to-end: with compaction on, the public API (mark_*, peek_*, stats)
+    reports exactly the live state and the idempotency contract still holds."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "2")
+    # Seed 6 terminal history rows...
+    _seed_rows(q, [_terminal_row(i) for i in range(6)])
+    # ...then drive a real notification through its whole lifecycle.
+    a = q.enqueue(NotificationRequest(message="alert", urgency="critical"))
+    # Pending shows exactly the new one.
+    assert [p.id for p in q.peek_undelivered()] == [a.id]
+    assert q.mark_delivered(a.id) is True       # triggers compaction
+    # Critical stays due-for-announce until ACK, even after compaction.
+    assert any(d.id == a.id for d in q.peek_due_for_announce())
+    assert q.mark_acknowledged(a.id) is True     # triggers compaction again
+    assert not any(d.id == a.id for d in q.peek_due_for_announce())
+    # Idempotency contract preserved across compactions.
+    assert q.mark_acknowledged(a.id) is False
+    # Terminal history stayed bounded to the cap throughout. After the final
+    # ACK, `a` itself is terminal history (delivered+acked) and counts toward
+    # the cap, so by most-recent-file-order the survivors are [term-5, a].
+    assert _read_ids(q) == ["term-5", a.id]

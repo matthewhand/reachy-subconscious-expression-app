@@ -12,6 +12,7 @@ unchanged. We read/write that attribute through the package module object.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import asdict
@@ -31,6 +32,93 @@ from ..state_paths import persistent_path as _persistent_path
 # Env override (REACHY_NOTIFICATIONS_PATH) still wins so tests + advanced
 # operators can redirect individual files without touching the rest.
 DEFAULT_QUEUE_PATH = _persistent_path("REACHY_NOTIFICATIONS_PATH", "notifications.jsonl")
+
+
+# ---- M24 fix (bug 11) — compaction / retention for terminal rows ---------
+#
+# The JSONL queue was append-only: enqueue() adds a line, _rewrite() flips
+# flags but ALWAYS rewrote the SAME line count, and nothing ever removed a
+# fully-resolved row. On the folded app the subconscious speaks ambient
+# aphorisms / notifications / narrator lines continuously, and the WebUI
+# narrator-broadcast endpoint appends to the SAME file, so it grew without
+# bound on the SD card while every drain tick re-read the whole file (O(n)).
+#
+# Fix: whenever _rewrite() runs, drop the OLDEST *fully-resolved* rows beyond
+# a retention policy. A row is "terminal" (safe to reclaim) once it is
+# delivered AND acknowledged — at that point peek_undelivered() (skips
+# delivered) and peek_due_for_announce() (skips acknowledged) already ignore
+# it forever, and `burnedin` no longer matters (an acknowledged row never
+# re-announces regardless). This is intentionally a SUPERSET-safe predicate:
+# pending rows and delivered-but-unacked rows (high/critical awaiting an ACK,
+# including burned-in-but-unacked ones) are NEVER pruned, so no peek_* path
+# ever loses a row it still needs. We keep at most REACHY_NOTIFY_HISTORY_MAX
+# most-recent terminal rows (by file/arrival order) and, if an age cap is
+# configured, additionally drop terminal rows older than it. Relative order
+# of every retained row is preserved, so the arrival-order contracts hold.
+
+# Default: keep ~200 most-recent fully-resolved rows. Set to 0 to disable the
+# count cap (age cap, if set, still applies).
+_HISTORY_MAX_DEFAULT = 200
+# Age cap (seconds) for terminal rows; default disabled (0/unset) so the
+# count cap is the sole default mechanism and behaviour stays predictable.
+_HISTORY_MAX_AGE_DEFAULT_S = 0.0
+
+
+def _history_max() -> int:
+    """Max number of most-recent *terminal* rows to retain. Read live from
+    REACHY_NOTIFY_HISTORY_MAX so operators/tests can retune without a
+    restart. Non-int / negative values fall back to the default; 0 disables
+    the count cap."""
+    raw = os.environ.get("REACHY_NOTIFY_HISTORY_MAX")
+    if raw is None:
+        return _HISTORY_MAX_DEFAULT
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        log.warning(
+            "REACHY_NOTIFY_HISTORY_MAX=%r is not an int; using default %d",
+            raw, _HISTORY_MAX_DEFAULT,
+        )
+        return _HISTORY_MAX_DEFAULT
+    return n if n >= 0 else _HISTORY_MAX_DEFAULT
+
+
+def _history_max_age_s() -> float:
+    """Max age (seconds) of a retained terminal row. Read live from
+    REACHY_NOTIFY_HISTORY_MAX_AGE_S. <=0 / unset / unparseable disables the
+    age cap."""
+    raw = os.environ.get("REACHY_NOTIFY_HISTORY_MAX_AGE_S")
+    if raw is None:
+        return _HISTORY_MAX_AGE_DEFAULT_S
+    try:
+        age = float(raw)
+    except (TypeError, ValueError):
+        return _HISTORY_MAX_AGE_DEFAULT_S
+    return age if age > 0 else 0.0
+
+
+def _is_terminal_row(d: dict) -> bool:
+    """A row is fully resolved (reclaimable) once it has been delivered AND
+    acknowledged. After that no peek_* path ever surfaces it again, so it is
+    pure history. (`burnedin` is deliberately NOT required: a burned-in but
+    still-unacknowledged high/critical row is NON-terminal and must persist so
+    the user can still ACK it; conversely an acknowledged row is done whether
+    or not it ever burned in.)"""
+    return bool(d.get("delivered")) and bool(d.get("acknowledged"))
+
+
+def _terminal_row_age_s(d: dict, now: float) -> float | None:
+    """Best-effort age of a terminal row, using the most specific timestamp
+    available. Returns None if no usable timestamp is present (then the age
+    cap cannot drop it — count cap still can)."""
+    ts = d.get("acknowledged_at")
+    if not isinstance(ts, (int, float)):
+        ts = d.get("delivered_at")
+    if not isinstance(ts, (int, float)):
+        ts = d.get("received_at")
+    if not isinstance(ts, (int, float)):
+        return None
+    return now - float(ts)
 
 
 def _pkg():
@@ -123,6 +211,11 @@ class NotificationQueue:
         with self._lock:
             lines = self.path.read_text().splitlines()
             rewritten: list[str] = []
+            # Parallel to `rewritten`: the parsed dict for each emitted line,
+            # or None for a line we could not parse (passed through verbatim).
+            # Used by _compact_terminal() to reclaim fully-resolved history
+            # without disturbing pending / unparseable rows.
+            parsed: list[dict | None] = []
             for line in lines:
                 line = line.strip()
                 if not line:
@@ -131,6 +224,7 @@ class NotificationQueue:
                     d = json.loads(line)
                 except Exception:
                     rewritten.append(line)
+                    parsed.append(None)
                     continue
                 if d.get("id") == notification_id:
                     if delivered:
@@ -175,8 +269,68 @@ class NotificationQueue:
                         d["acknowledged_at"] = time.time()
                         changed = True
                 rewritten.append(json.dumps(d))
+                parsed.append(d)
+            # M24 (bug 11): reclaim fully-resolved history so the file cannot
+            # grow without bound (and the O(n)-per-tick drain stays bounded).
+            rewritten = self._compact_terminal(rewritten, parsed)
             self.path.write_text("\n".join(rewritten) + "\n")
         return changed
+
+    def _compact_terminal(self, rewritten: list[str],
+                          parsed: "list[dict | None]") -> list[str]:
+        """Drop the oldest *fully-resolved* rows beyond the retention policy.
+
+        `rewritten[i]` is the serialized JSON line and `parsed[i]` is its
+        parsed dict (or None for an unparseable line we pass through verbatim).
+        The two lists are positionally aligned and in file/arrival order.
+
+        Retention: keep at most `_history_max()` most-recent terminal rows
+        (by file order) and, if an age cap is configured, additionally drop
+        terminal rows older than it. NON-terminal rows (pending, or delivered-
+        but-unacked — including burned-in-but-unacked) and unparseable rows are
+        ALWAYS retained, so no peek_* path loses a row it still needs and the
+        relative order of every retained row is preserved.
+
+        Called under `self._lock`.
+        """
+        cap = _history_max()
+        max_age = _history_max_age_s()
+        # cap<=0 disables the count cap; with no age cap there is nothing to do.
+        if cap <= 0 and max_age <= 0:
+            return rewritten
+
+        # Indices of terminal rows, in file order (oldest first).
+        terminal_idx = [
+            i for i, d in enumerate(parsed)
+            if d is not None and _is_terminal_row(d)
+        ]
+        if not terminal_idx:
+            return rewritten
+
+        drop: set[int] = set()
+
+        # Count cap: drop all but the most-recent `cap` terminal rows.
+        if cap > 0 and len(terminal_idx) > cap:
+            drop.update(terminal_idx[:len(terminal_idx) - cap])
+
+        # Age cap: drop terminal rows older than max_age (best-effort ts).
+        if max_age > 0:
+            now = time.time()
+            for i in terminal_idx:
+                age = _terminal_row_age_s(parsed[i], now)  # type: ignore[arg-type]
+                if age is not None and age > max_age:
+                    drop.add(i)
+
+        if not drop:
+            return rewritten
+
+        kept = [s for i, s in enumerate(rewritten) if i not in drop]
+        log.info(
+            "notifications compaction: pruned %d fully-resolved row(s) "
+            "(kept %d of %d; cap=%d age_s=%.0f)",
+            len(drop), len(kept), len(rewritten), cap, max_age,
+        )
+        return kept
 
     def peek_due_for_announce(self) -> list[QueuedNotification]:
         """M21 — return notifications that still need attention:
