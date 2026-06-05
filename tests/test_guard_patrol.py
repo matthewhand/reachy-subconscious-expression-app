@@ -169,7 +169,9 @@ def test_detection_does_not_advance_sweep_position():
 # ---- exponential backoff --------------------------------------------------
 
 def test_backoff_doubles_each_idle_cycle():
-    ctrl, rec = make_controller(base_delay=2.0)
+    # brisk_sweep_len=0 isolates the raw exponential math (no brisk-first-pass
+    # window): the delay doubles from the very first idle cycle.
+    ctrl, rec = make_controller(base_delay=2.0, brisk_sweep_len=0)
     expected = [4.0, 8.0, 16.0, 32.0]  # after 1,2,3,4 idle cycles
     delays = []
     for _ in range(4):
@@ -185,7 +187,8 @@ def test_backoff_starts_at_base_before_any_idle():
 
 
 def test_backoff_caps_at_one_day():
-    ctrl, _ = make_controller(base_delay=2.0)
+    # brisk_sweep_len=0 isolates the raw cap arithmetic from the brisk window.
+    ctrl, _ = make_controller(base_delay=2.0, brisk_sweep_len=0)
     ctrl.idle_cycles = 100  # absurdly long quiet streak
     assert ctrl.delay == ONE_DAY_S
     # And it reaches the cap by ~16 idle cycles with base 2.0.
@@ -195,7 +198,9 @@ def test_backoff_caps_at_one_day():
 
 def test_backoff_resets_to_base_on_detection():
     det = FakeDetection("person", 0.9)
-    ctrl, rec = make_controller(frames=[[], [], [], [det]])
+    # brisk_sweep_len=0 so the 3 idle cycles already grow the delay past base,
+    # isolating the reset-on-detection behaviour from the brisk-pass window.
+    ctrl, rec = make_controller(frames=[[], [], [], [det]], brisk_sweep_len=0)
     for _ in range(3):
         ctrl.step()
     assert ctrl.idle_cycles == 3
@@ -203,6 +208,101 @@ def test_backoff_resets_to_base_on_detection():
     ctrl.step()  # detection
     assert ctrl.idle_cycles == 0
     assert ctrl.delay == pytest.approx(ctrl.base_delay)
+
+
+# ---- M86.3: brisk first sweep pass before backoff grows -------------------
+
+def test_first_full_sweep_pass_stays_at_brisk_cadence():
+    """A FRESH engage must run a COMPLETE sweep pass (every position visited
+    once) at the brisk base cadence BEFORE the inter-move backoff grows.
+
+    The default brisk window == len(sweep_plan), so for the first full pass the
+    delay stays pinned at base_delay even though idle_cycles is climbing."""
+    ctrl, rec = make_controller(base_delay=2.0)  # default brisk_sweep_len
+    n = len(ctrl.sweep_plan)
+    assert ctrl.brisk_sweep_len == n
+    delays = []
+    for _ in range(n):
+        ctrl.step()  # nothing seen each cycle
+        delays.append(ctrl.delay)
+    # Whole first pass at base cadence — the operator actually sees one sweep.
+    assert delays == [pytest.approx(2.0)] * n
+    # Every sweep position was visited exactly once during that pass.
+    assert [p[0] for p in rec.pans] == [pos[0] for pos in ctrl.sweep_plan]
+
+
+def test_backoff_starts_growing_only_after_a_full_idle_pass():
+    """Once the brisk pass has completed, a sustained idle ramps the delay
+    toward the daily cap (the relaxed long-idle state is preserved)."""
+    ctrl, rec = make_controller(base_delay=2.0)
+    n = len(ctrl.sweep_plan)
+    # Run exactly the brisk pass: still at base.
+    for _ in range(n):
+        ctrl.step()
+    assert ctrl.delay == pytest.approx(2.0)
+    # The very next idle cycle is the first to grow the exponent (idle=n+1 ->
+    # exp=1 -> 2*2 = 4.0), and it keeps doubling from there.
+    ctrl.step()
+    assert ctrl.delay == pytest.approx(4.0)
+    ctrl.step()
+    assert ctrl.delay == pytest.approx(8.0)
+
+
+def test_brisk_pass_resets_after_detection_so_next_engage_is_brisk_again():
+    """A detection resets idle_cycles to 0, so the patrol runs a fresh brisk
+    full pass again afterwards rather than staying relaxed."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(base_delay=2.0)
+    n = len(ctrl.sweep_plan)
+    # Idle well past the brisk window so the delay has grown.
+    for _ in range(n + 3):
+        ctrl.step()
+    assert ctrl.delay > ctrl.base_delay
+    # A detection resets the schedule...
+    ctrl._on_detection([det])
+    assert ctrl.idle_cycles == 0
+    assert ctrl.delay == pytest.approx(2.0)
+    # ...and the next detection-free cycle is brisk again (still inside window).
+    ctrl.tracking = False  # leave tracking so we sweep
+    ctrl.step()
+    assert ctrl.delay == pytest.approx(2.0)
+
+
+def test_brisk_window_eventually_reaches_daily_cap():
+    """The once/day asymptote is preserved: ~16 cycles after the brisk pass the
+    delay is pinned at ONE_DAY_S."""
+    ctrl, _ = make_controller(base_delay=2.0)
+    n = len(ctrl.sweep_plan)
+    # brisk window (n) + 16 growth cycles reaches the cap.
+    ctrl.idle_cycles = n + 16
+    assert ctrl.delay == ONE_DAY_S
+    # A huge idle streak is still capped (no overflow).
+    ctrl.idle_cycles = n + 1000
+    assert ctrl.delay == ONE_DAY_S
+
+
+def test_brisk_sweep_len_defaults_to_plan_length_and_clamps_negative():
+    """brisk_sweep_len resolves to len(sweep_plan) by default; a negative value
+    clamps to 0 (raw backoff)."""
+    ctrl, _ = make_controller()
+    assert ctrl.brisk_sweep_len == len(ctrl.sweep_plan)
+    ctrl_neg, _ = make_controller(brisk_sweep_len=-5)
+    assert ctrl_neg.brisk_sweep_len == 0
+
+
+def test_commanded_body_yaw_sequence_follows_sweep_plan_not_constant():
+    """M86.3 — the commanded body_yaw across step() calls must follow the sweep
+    plan (left…right…back), NOT stay constant. This is the controller-side
+    guarantee that the patrol is actually asking the base to pan."""
+    ctrl, rec = make_controller()
+    plan = ctrl.sweep_plan
+    for _ in range(len(plan)):
+        ctrl.step()  # nothing seen -> pure sweep
+    commanded = [p[0] for p in rec.pans]
+    assert commanded == [pos[0] for pos in plan]
+    # Sanity: the plan is genuinely non-constant (it pans both ways).
+    assert len(set(commanded)) > 1
+    assert max(commanded) > 0 and min(commanded) < 0
 
 
 # ---- sigh / idle expression ----------------------------------------------

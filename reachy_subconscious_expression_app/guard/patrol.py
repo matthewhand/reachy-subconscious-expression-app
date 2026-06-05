@@ -16,9 +16,18 @@ Behaviour summary:
   * SWEEP — pan through an ordered plan of look positions (left … right and
     back). Each cycle with no detection advances one position.
   * EXPONENTIAL BACKOFF — the delay between patrol moves grows as
-    `base_delay * 2 ** idle_cycles`, capped at `ONE_DAY_S`. `idle_cycles`
-    increments every detection-free cycle and resets to 0 on any detection,
-    so a quiet room slows the patrol down to roughly once per day.
+    `base_delay * 2 ** exponent`, capped at `ONE_DAY_S`, where the exponent
+    only starts climbing AFTER a full sweep pass has completed (see below).
+    `idle_cycles` increments every detection-free cycle and resets to 0 on any
+    detection, so a quiet room slows the patrol down to roughly once per day.
+  * BRISK FIRST PASS — a fresh engage (or any reset-on-detection) runs a
+    COMPLETE sweep pass — every look position visited once — at the brisk
+    settle cadence (≈`base_delay` apart) BEFORE the inter-move backoff starts
+    growing. The backoff exponent is `max(0, idle_cycles - brisk_sweep_len)`,
+    so the first `brisk_sweep_len` detection-free cycles stay at `base_delay`
+    (the operator actually SEES the robot complete one watchful sweep), and
+    only a sustained idle past that ramps the delay toward the daily cap.
+    `brisk_sweep_len` defaults to the length of the sweep plan.
   * SIGH / IDLE EXPRESSION — every Nth detection-free cycle the controller
     plays a calm, watchful idle primitive (name injected; there is no literal
     "sigh" primitive).
@@ -116,6 +125,12 @@ class PatrolController:
             (default "attentive1"; the integrator passes the real name).
         track_lost_k: drop back to sweeping after the tracked item is absent
             this many consecutive cycles (default 3).
+        brisk_sweep_len: how many detection-free cycles run at the brisk base
+            cadence before the inter-move backoff exponent starts growing —
+            i.e. the length of the first full sweep pass. ``None`` (default)
+            resolves to ``len(sweep_plan)`` in ``__post_init__`` so a fresh
+            engage always completes one visible pass at base cadence. Set 0 to
+            disable the brisk window (raw exponential backoff from cycle 1).
     """
 
     pan_to: Callable[[float, Optional[object], float], None]
@@ -133,6 +148,9 @@ class PatrolController:
     sigh_every: int = 10
     idle_primitive: str = "attentive1"
     track_lost_k: int = 3
+    # None => resolved to len(sweep_plan) in __post_init__ (one full pass at
+    # brisk cadence before the backoff exponent climbs). 0 disables the window.
+    brisk_sweep_len: Optional[int] = None
 
     # ---- mutable patrol state (not constructor args) ---------------------
     _pos_index: int = field(default=0, init=False)
@@ -148,6 +166,13 @@ class PatrolController:
             raise ValueError("sigh_every must be >= 1")
         if self.track_lost_k < 1:
             raise ValueError("track_lost_k must be >= 1")
+        # Resolve the brisk-pass window now that sweep_plan is known. A field
+        # default_factory can't read another field, so we default it here to
+        # "one full pass". A negative value is meaningless; clamp to 0.
+        if self.brisk_sweep_len is None:
+            self.brisk_sweep_len = len(self.sweep_plan)
+        elif self.brisk_sweep_len < 0:
+            self.brisk_sweep_len = 0
 
     # ---- backoff ---------------------------------------------------------
 
@@ -155,14 +180,21 @@ class PatrolController:
     def delay(self) -> float:
         """Current inter-move delay (seconds) the guardian should sleep.
 
-        Grows as base_delay * 2 ** idle_cycles, capped at ONE_DAY_S. With
-        base_delay=2.0 this reaches the daily cap after ~16 idle cycles. The
-        exponent is bounded before shifting so a long idle streak can never
-        overflow into a huge float.
+        Grows as base_delay * 2 ** exponent, capped at ONE_DAY_S, where
+        ``exponent = max(0, idle_cycles - brisk_sweep_len)``. The subtraction is
+        the brisk-first-pass gate: the first ``brisk_sweep_len`` detection-free
+        cycles (one full sweep pass) stay at ``base_delay`` so the operator sees
+        a complete watchful sweep before the patrol relaxes; only a sustained
+        idle past that ramps toward the daily cap (≈16 cycles after the pass
+        with base 2.0). Any detection resets ``idle_cycles`` to 0, so the next
+        engage starts brisk again. The exponent is bounded before shifting so a
+        long idle streak can never overflow into a huge float.
         """
+        # Hold at base cadence until a full sweep pass has completed, THEN start
+        # doubling. brisk_sweep_len is resolved to an int in __post_init__.
+        exp = max(0, self.idle_cycles - int(self.brisk_sweep_len or 0))
         # Once base * 2**n would exceed the cap there's no point computing the
         # full product — clamp the exponent first to avoid runaway values.
-        exp = self.idle_cycles
         # base_delay * 2**exp <= ONE_DAY_S  =>  exp <= log2(ONE_DAY_S/base).
         # Cheap guard: cap exp at 64, then min() the result against the cap.
         if exp > 64:

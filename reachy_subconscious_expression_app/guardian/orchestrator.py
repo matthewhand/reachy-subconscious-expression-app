@@ -1103,6 +1103,37 @@ class Guardian:
                             DEFAULT_T_SHUTDOWN_S)
         self._guard_thread = None
 
+    def _set_automatic_body_yaw(self, reachy, enabled: bool) -> None:
+        """M86.3 — toggle the SDK's automatic body-yaw derivation (best-effort).
+
+        The guard patrol needs MANUAL control of the base to pan left/right: the
+        SDK builds ReachyMini with ``automatic_body_yaw=True`` (its default), so
+        the daemon derives ``body_yaw`` from the head pose and overrides the
+        manual ``body_yaw`` the patrol commands via ``goto_target`` — leaving the
+        base ~centered. We call ``reachy.set_automatic_body_yaw(False)`` on patrol
+        ENTER to hand the base to the patrol, and ``True`` on EXIT to restore the
+        normal conversation/expression behaviour that relies on it.
+
+        Best-effort by design: a None handle (tests / bench), a vendored SDK
+        without the method, or any error is swallowed + logged so toggling it can
+        never crash the patrol thread or wedge a later wake. On failure to
+        DISABLE, the patrol simply degrades to the pre-fix head-only sweep; the
+        RESTORE call in the loop's ``finally`` still runs regardless.
+        """
+        if reachy is None:
+            return
+        fn = getattr(reachy, "set_automatic_body_yaw", None)
+        if not callable(fn):
+            log.debug("set_automatic_body_yaw unavailable on reachy handle "
+                      "(enabled=%s) — skipping", enabled)
+            return
+        try:
+            fn(enabled)
+            log.info("guard: set automatic_body_yaw=%s", enabled)
+        except Exception:
+            log.warning("guard: set_automatic_body_yaw(%s) failed (non-fatal)",
+                        enabled, exc_info=True)
+
     def _guard_head_pose_for_hint(self, head_hint: str | None):
         """Translate an opaque sweep head-hint string into a 4x4 head pose.
 
@@ -1165,6 +1196,19 @@ class Guardian:
         log.info("guard patrol loop started (reachy=%s)",
                  "shared" if reachy is not None else "none")
 
+        # M86.3 — DISABLE automatic body yaw for the duration of the patrol.
+        # The SDK constructs ReachyMini with automatic_body_yaw=True (its
+        # default), so the daemon AUTO-DERIVES body_yaw from the head pose and
+        # OVERRIDES the manual body_yaw the patrol commands via goto_target ->
+        # the base never pans (live: body_yaw stuck ~+0.08). Turning it off
+        # hands manual control of the base to the patrol so left/right pan
+        # actually moves. Best-effort: a missing method / SDK hiccup must never
+        # crash the patrol — it just degrades to the pre-fix "head-only" sweep.
+        # RESTORED in the finally below on EVERY exit path (stop/sleep/error)
+        # so a normal wake afterwards behaves exactly as before (conversation /
+        # expression motion relies on auto body yaw).
+        self._set_automatic_body_yaw(reachy, False)
+
         detector = _get_guard_detector()
 
         def _pan_to(body_yaw: float, head_hint, dur: float) -> None:
@@ -1172,6 +1216,10 @@ class Guardian:
                 return
             try:
                 pose = self._guard_head_pose_for_hint(head_hint)
+                # INFO (not debug) so a live run is observable: this is the line
+                # that confirms the base is being commanded to pan each sweep.
+                log.info("guard pan -> body_yaw=%.2f head=%s",
+                         body_yaw, "pose" if pose is not None else "none")
                 reachy.goto_target(head=pose, body_yaw=body_yaw, duration=dur)
             except Exception:
                 log.debug("guard pan_to failed (non-fatal)", exc_info=True)
@@ -1244,40 +1292,50 @@ class Guardian:
                 log.debug("guard play_primitive failed (non-fatal)", exc_info=True)
 
         settle_s, base_delay = _guard_cadence()
+        # M86.3 — everything from here is wrapped so automatic body yaw is
+        # RESTORED on EVERY exit path (controller-build failure, normal stop,
+        # sleep/stop teardown, or an unexpected error). A normal wake afterwards
+        # must behave exactly as before — conversation + expression motion rely
+        # on auto body yaw being on.
         try:
-            controller = PatrolController(
-                pan_to=_pan_to,
-                capture_frame=_capture_frame,
-                detect=_detect,
-                announce=_announce,
-                track=_track,
-                play_primitive=_play_primitive,
-                sleep=time.sleep,
-                now=time.monotonic,
-                settle_s=settle_s,
-                base_delay=base_delay,
-                idle_primitive="attentive1",
-            )
-        except Exception:
-            log.exception("guard patrol controller build failed; aborting patrol")
-            return
+            try:
+                controller = PatrolController(
+                    pan_to=_pan_to,
+                    capture_frame=_capture_frame,
+                    detect=_detect,
+                    announce=_announce,
+                    track=_track,
+                    play_primitive=_play_primitive,
+                    sleep=time.sleep,
+                    now=time.monotonic,
+                    settle_s=settle_s,
+                    base_delay=base_delay,
+                    idle_primitive="attentive1",
+                )
+            except Exception:
+                log.exception("guard patrol controller build failed; aborting patrol")
+                return
 
-        while self._guard_mode_active and not self._guard_stop.is_set() \
-                and not self._stop.is_set():
-            try:
-                controller.step()
-            except Exception:
-                log.exception("guard patrol step raised; continuing")
-            # Sleep the controller's current backoff delay between steps, but
-            # wake promptly on stop so exit/sleep doesn't wait out a long
-            # idled-down delay (which can be up to a day).
-            try:
-                delay = float(controller.delay)
-            except Exception:
-                delay = 2.0
-            if self._guard_stop.wait(delay):
-                break
-        log.info("guard patrol loop exiting")
+            while self._guard_mode_active and not self._guard_stop.is_set() \
+                    and not self._stop.is_set():
+                try:
+                    controller.step()
+                except Exception:
+                    log.exception("guard patrol step raised; continuing")
+                # Sleep the controller's current backoff delay between steps, but
+                # wake promptly on stop so exit/sleep doesn't wait out a long
+                # idled-down delay (which can be up to a day).
+                try:
+                    delay = float(controller.delay)
+                except Exception:
+                    delay = 2.0
+                if self._guard_stop.wait(delay):
+                    break
+        finally:
+            # Hand the base back to the daemon's automatic body-yaw derivation so
+            # normal conversation/expression behaviour resumes after guard exits.
+            self._set_automatic_body_yaw(reachy, True)
+            log.info("guard patrol loop exiting")
 
     # ---- internals -------------------------------------------------------
 

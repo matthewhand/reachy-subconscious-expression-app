@@ -401,12 +401,18 @@ class _FakeReachy:
         self.media = _FakeMedia(np.zeros((4, 4, 3), dtype="uint8"))
         self.pans: list[tuple] = []
         self.looks: list[tuple] = []
+        # M86.3 — records every set_automatic_body_yaw(enabled) call in order so
+        # tests can assert the patrol disables it on start + restores on exit.
+        self.auto_body_yaw_calls: list[bool] = []
 
     def goto_target(self, *, head=None, body_yaw=None, duration=None):
         self.pans.append((head is not None, body_yaw, duration))
 
     def look_at_image(self, x, y):
         self.looks.append((x, y))
+
+    def set_automatic_body_yaw(self, enabled: bool):
+        self.auto_body_yaw_calls.append(enabled)
 
 
 def test_patrol_loop_drives_controller_and_publishes_frame(queue, lc_paths, monkeypatch):
@@ -449,11 +455,19 @@ def test_patrol_loop_drives_controller_and_publishes_frame(queue, lc_paths, monk
         assert body_yaw is not None
         # A camera frame was published to the contract.
         assert live_contracts.read_camera_frame() is not None
+        # M86.3 — automatic body yaw was DISABLED on patrol start so the manual
+        # body_yaw above is honoured (the daemon doesn't override it).
+        assert reachy.auto_body_yaw_calls
+        assert reachy.auto_body_yaw_calls[0] is False
     finally:
         g._guard_mode_active = False
         g._guard_stop.set()
         t.join(timeout=2.0)
     assert not t.is_alive(), "patrol loop did not exit on stop"
+    # M86.3 — and RESTORED on exit, so a normal wake afterwards behaves as
+    # before (conversation/expression motion relies on auto body yaw).
+    assert reachy.auto_body_yaw_calls[0] is False
+    assert reachy.auto_body_yaw_calls[-1] is True
 
 
 def test_patrol_loop_tolerates_robot_errors(queue, lc_paths, monkeypatch):
@@ -503,3 +517,112 @@ def test_start_stop_guard_patrol_real_thread(queue, lc_paths, monkeypatch):
     g._guard_mode_active = False
     g._stop_guard_patrol()
     assert g._guard_thread is None
+
+
+# ---- M86.3: automatic body-yaw disable on enter / restore on exit ----------
+
+
+def _wait_for(predicate, timeout=8.0, interval=0.02):
+    """Spin until ``predicate()`` is truthy or the timeout elapses."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return False
+
+
+def test_set_automatic_body_yaw_helper_best_effort(queue):
+    """The helper is best-effort: a None handle / missing method / raising
+    method must never propagate (it can't crash the patrol thread)."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+
+    # None handle: no-op, no raise.
+    g._set_automatic_body_yaw(None, False)
+
+    # Handle without the method: no-op, no raise.
+    class _NoMethod:
+        pass
+    g._set_automatic_body_yaw(_NoMethod(), True)
+
+    # Handle whose method raises: swallowed.
+    class _Boom:
+        def set_automatic_body_yaw(self, enabled):
+            raise RuntimeError("boom")
+    g._set_automatic_body_yaw(_Boom(), False)  # must not raise
+
+    # Handle that records: the value is forwarded.
+    r = _FakeReachy()
+    g._set_automatic_body_yaw(r, False)
+    g._set_automatic_body_yaw(r, True)
+    assert r.auto_body_yaw_calls == [False, True]
+
+
+def test_patrol_loop_disables_auto_body_yaw_on_start_and_restores_on_exit(
+        queue, lc_paths, monkeypatch):
+    """Driving the REAL _guard_patrol_loop: it must call
+    set_automatic_body_yaw(False) on start (so the patrol can pan the base
+    manually) and set_automatic_body_yaw(True) on exit (restore normal
+    conversation/expression behaviour) — the disable is FIRST, the restore is
+    LAST, on the plain stop exit path."""
+    monkeypatch.setenv("REACHY_GUARD_SETTLE_S", "0.01")
+    monkeypatch.setenv("REACHY_GUARD_BASE_DELAY_S", "0.01")
+    reachy = _FakeReachy()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), reachy=reachy)
+    monkeypatch.setattr(_orch, "_get_guard_detector",
+                        lambda: _orch._NullDetector())
+    g._guard_mode_active = True
+    g._guard_stop.clear()
+
+    t = threading.Thread(target=g._guard_patrol_loop, daemon=True)
+    t.start()
+    try:
+        # Disable must happen at start (before/at the first pan).
+        assert _wait_for(lambda: reachy.auto_body_yaw_calls)
+        assert reachy.auto_body_yaw_calls[0] is False
+    finally:
+        g._guard_mode_active = False
+        g._guard_stop.set()
+        t.join(timeout=3.0)
+    assert not t.is_alive(), "patrol loop did not exit on stop"
+    # Restore ran on exit, and it was the LAST body-yaw call.
+    assert reachy.auto_body_yaw_calls[-1] is True
+    # Exactly the enter-disable and exit-restore bracket the run.
+    assert reachy.auto_body_yaw_calls[0] is False
+    assert True in reachy.auto_body_yaw_calls
+
+
+def test_sleep_while_guarding_restores_auto_body_yaw(queue, lc_paths, monkeypatch):
+    """The sleep/stop exit path must ALSO restore automatic body yaw: a real
+    patrol thread is running, then sleep() tears guard down (via _exit_guard_mode
+    -> _stop_guard_patrol -> join), and the loop's finally restores it. This is
+    the critical "a normal wake after a sleep-while-guarding behaves as before"
+    guarantee."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    monkeypatch.setenv("REACHY_GUARD_SETTLE_S", "0.01")
+    monkeypatch.setenv("REACHY_GUARD_BASE_DELAY_S", "0.01")
+    reachy = _FakeReachy()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), reachy=reachy)
+    g._stop_subconscious = lambda: None  # no real subconscious in this test
+    monkeypatch.setattr(_orch, "_get_guard_detector",
+                        lambda: _orch._NullDetector())
+
+    # Engage guard with a REAL patrol thread (don't mock _start/_stop here).
+    g._guard_mode_active = True
+    g._guard_stop.clear()
+    g._start_guard_patrol()
+    # Wait until the loop has disabled auto body yaw (it's actually running).
+    assert _wait_for(lambda: reachy.auto_body_yaw_calls
+                     and reachy.auto_body_yaw_calls[0] is False)
+
+    # Now go to sleep while guarding — this is the exit path under test.
+    assert g.sleep("test") is True
+    assert g.state.current == State.SLEEPING
+    assert g._guard_mode_active is False
+    # The patrol thread was joined (no longer running) and restored body yaw.
+    assert g._guard_thread is None
+    assert reachy.auto_body_yaw_calls[-1] is True, (
+        "sleep-while-guarding must restore automatic_body_yaw on the way out")
