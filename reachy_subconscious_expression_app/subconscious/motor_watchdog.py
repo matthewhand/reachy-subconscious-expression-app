@@ -19,6 +19,7 @@ issue play_moves into the void. The watchdog catches this.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -33,6 +34,16 @@ SILENT_FAIL_THRESHOLD_S = 2.5  # if commanded but no movement for this long → 
 SILENT_FAIL_WINDOW_S = 10.0    # stop looking for silent fail after this much time
                                 # has passed since the command (else we keep
                                 # re-warning about old commands forever).
+
+# M84 head_pose fallback: when the SDK's 4x4 getter is unavailable on this
+# deployment, read the head pose as euler {x,y,z,roll,pitch,yaw} straight off
+# the daemon's HTTP state endpoint. Localhost — the watchdog runs on the same
+# Pi as the daemon. Short timeout: this is on the 500 ms poll path and must
+# never stall the loop. Env-overridable so tests can point elsewhere / disable.
+DAEMON_STATE_URL = os.environ.get(
+    "REACHY_DAEMON_STATE_URL", "http://localhost:8000/api/state/full"
+)
+DAEMON_STATE_TIMEOUT_S = 0.4
 
 
 class ReachyLike(Protocol):
@@ -177,13 +188,37 @@ class MotorWatchdog:
                 )
 
     def _read_head_pose(self) -> dict[str, list[float]] | None:
-        """Read the head's 4x4 pose and decompose to ``{pos, quat}``.
+        """Read the head pose and decompose to ``{pos, quat}``.
 
-        Best-effort and fully optional: backends/test doubles without
-        ``get_current_head_pose`` (or a transient read error) simply yield
-        ``None`` and the widget keeps its neutral pose. ``quat`` is
-        ``[x, y, z, w]`` (scipy order) so the browser can build a THREE
-        quaternion directly without re-deriving Euler order.
+        Two sources, tried in order, both best-effort and fully optional:
+
+        1. The SDK's 4x4 getter ``get_current_head_pose()`` — the ideal source.
+        2. The daemon's HTTP ``/api/state/full`` euler pose, as a *fallback*.
+
+        Why the fallback exists (the M84 live break, 2026-06-05): on this
+        deployment the SDK getter is fed by a WebSocket ``head_pose`` stream
+        that wasn't reaching the watchdog — the underlying client asserts
+        ``_last_head_pose is not None`` and raises when no pose frame has
+        arrived, so this method silently yielded ``None`` and the head_pose was
+        never written even though the daemon *did* know the pose (it serves it
+        as euler ``{x,y,z,roll,pitch,yaw}`` over HTTP). Deriving pos+quat from
+        that euler keeps the 3D widget's head live regardless of the WS stream.
+
+        Backends/test doubles with neither source simply yield ``None`` and the
+        widget keeps its neutral pose. ``quat`` is ``[x, y, z, w]`` (scipy
+        order) so the browser builds a THREE quaternion directly without
+        re-deriving Euler order.
+        """
+        hp = self._head_pose_from_sdk()
+        if hp is not None:
+            return hp
+        return self._head_pose_from_daemon_euler()
+
+    def _head_pose_from_sdk(self) -> dict[str, list[float]] | None:
+        """Decompose the SDK's 4x4 head-pose getter to ``{pos, quat}``.
+
+        Returns ``None`` when the getter is absent, raises, or yields anything
+        that is not a 4x4 (e.g. the client raised "No head pose received yet").
         """
         getter = getattr(self.reachy, "get_current_head_pose", None)
         if getter is None:
@@ -199,5 +234,49 @@ class MotorWatchdog:
             quat = [float(v) for v in R.from_matrix(m[:3, :3]).as_quat()]
             return {"pos": pos, "quat": quat}
         except Exception:
-            log.debug("_read_head_pose failed", exc_info=True)
+            log.debug("_head_pose_from_sdk failed", exc_info=True)
             return None
+
+    def _head_pose_from_daemon_euler(self) -> dict[str, list[float]] | None:
+        """Fallback: derive ``{pos, quat}`` from the daemon's euler head pose.
+
+        Hits ``GET /api/state/full`` on the local daemon and converts its
+        ``head_pose: {x,y,z,roll,pitch,yaw}`` into the same pos+quat the widget
+        expects. Best-effort: any failure (daemon down, network, missing/garbled
+        field) yields ``None``. Short timeout so it never stalls the poll loop.
+        """
+        try:
+            import requests
+
+            rsp = requests.get(DAEMON_STATE_URL, timeout=DAEMON_STATE_TIMEOUT_S)
+            rsp.raise_for_status()
+            euler = rsp.json().get("head_pose")
+            return _euler_head_pose_to_pos_quat(euler)
+        except Exception:
+            log.debug("_head_pose_from_daemon_euler failed", exc_info=True)
+            return None
+
+
+def _euler_head_pose_to_pos_quat(euler: object) -> dict[str, list[float]] | None:
+    """Convert a daemon euler head pose to ``{pos, quat}``.
+
+    ``euler`` is the daemon's ``{x, y, z, roll, pitch, yaw}`` dict (translation
+    in metres, rotation in radians). Returns ``{"pos": [x,y,z], "quat":
+    [x,y,z,w]}`` with the quaternion in scipy/THREE order, or ``None`` if the
+    input isn't a usable mapping of those six floats.
+
+    The rotation uses intrinsic ``xyz`` euler (roll→pitch→yaw), matching the
+    daemon's convention and round-tripping its own quaternion.
+    """
+    if not isinstance(euler, dict):
+        return None
+    try:
+        from scipy.spatial.transform import Rotation as R
+
+        pos = [float(euler["x"]), float(euler["y"]), float(euler["z"])]
+        rpy = [float(euler["roll"]), float(euler["pitch"]), float(euler["yaw"])]
+        quat = [float(v) for v in R.from_euler("xyz", rpy).as_quat()]
+        return {"pos": pos, "quat": quat}
+    except (KeyError, TypeError, ValueError):
+        log.debug("_euler_head_pose_to_pos_quat: bad input %r", euler, exc_info=True)
+        return None

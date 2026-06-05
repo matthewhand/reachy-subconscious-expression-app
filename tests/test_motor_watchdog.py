@@ -10,6 +10,18 @@ import pytest
 from reachy_subconscious_expression_app.subconscious import motor_watchdog as mw
 
 
+@pytest.fixture(autouse=True)
+def _no_live_daemon(monkeypatch):
+    """Keep the M84 head_pose daemon-euler fallback hermetic.
+
+    FakeReachy has no SDK head-pose getter, so every _tick() now reaches the
+    daemon-euler fallback. Point it at an unroutable address with a tiny
+    timeout so these unit ticks never touch a real daemon on the host.
+    """
+    monkeypatch.setattr(mw, "DAEMON_STATE_URL", "http://127.0.0.1:1/api/state/full")
+    monkeypatch.setattr(mw, "DAEMON_STATE_TIMEOUT_S", 0.01)
+
+
 class FakeReachy:
     def __init__(self, positions: list[float] | None = None) -> None:
         self.head = positions[:5] if positions else [0.0, 0.0, 0.0, 0.0, 0.0]

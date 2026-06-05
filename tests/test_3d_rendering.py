@@ -290,13 +290,22 @@ def test_robot_3d_js_has_direct_head_pose_path():
     assert "attach" in text
 
 
-def test_watchdog_read_head_pose_decomposes_matrix():
-    """_read_head_pose turns a 4x4 into {pos, quat}; missing getter → None."""
+def test_watchdog_read_head_pose_decomposes_matrix(monkeypatch):
+    """_read_head_pose turns a 4x4 into {pos, quat}; missing getter → None.
+
+    The daemon-euler fallback is pointed at an unroutable URL so the
+    no-getter double deterministically yields None (no live-daemon dependency).
+    """
     import numpy as np
 
+    from reachy_subconscious_expression_app.subconscious import motor_watchdog as mw
     from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
         MotorWatchdog,
     )
+
+    # Kill the HTTP fallback for this unit so _NoPose is truly source-less.
+    monkeypatch.setattr(mw, "DAEMON_STATE_URL", "http://127.0.0.1:1/api/state/full")
+    monkeypatch.setattr(mw, "DAEMON_STATE_TIMEOUT_S", 0.01)
 
     class _NoPose:
         def get_current_joint_positions(self):
@@ -309,9 +318,196 @@ def test_watchdog_read_head_pose_decomposes_matrix():
             return m
 
     assert MotorWatchdog(_NoPose())._read_head_pose() is None
+    # The SDK-only helper must also be None for the no-getter double.
+    assert MotorWatchdog(_NoPose())._head_pose_from_sdk() is None
 
     hp = MotorWatchdog(_WithPose())._read_head_pose()
     assert hp is not None
     assert hp["pos"] == pytest.approx([0.1, 0.2, 0.3])
     # identity rotation → quaternion [0,0,0,1]
     assert hp["quat"] == pytest.approx([0.0, 0.0, 0.0, 1.0])
+
+
+def test_euler_head_pose_to_pos_quat_known_value():
+    """The daemon euler {x,y,z,roll,pitch,yaw} → {pos, quat} conversion.
+
+    Uses the actual live pose observed on the robot (2026-06-05) and asserts
+    the quaternion round-trips back to the same euler via scipy 'xyz'. This is
+    the M84 fallback source: the daemon publishes head_pose ONLY as euler over
+    HTTP on this deployment, so the watchdog derives pos+quat from it.
+    """
+    from scipy.spatial.transform import Rotation as R
+
+    from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
+        _euler_head_pose_to_pos_quat,
+    )
+
+    euler = {
+        "x": -0.02395, "y": -5.698e-05, "z": -0.04700,
+        "roll": 0.005971, "pitch": 0.560264, "yaw": 0.066496,
+    }
+    out = _euler_head_pose_to_pos_quat(euler)
+    assert out is not None
+    assert out["pos"] == pytest.approx([euler["x"], euler["y"], euler["z"]])
+    assert len(out["quat"]) == 4
+    # Quaternion must round-trip to the input euler (xyz intrinsic).
+    back = R.from_quat(out["quat"]).as_euler("xyz")
+    assert list(back) == pytest.approx(
+        [euler["roll"], euler["pitch"], euler["yaw"]], abs=1e-5
+    )
+    # Identity euler → identity quaternion [0,0,0,1].
+    ident = _euler_head_pose_to_pos_quat(
+        {"x": 0.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0}
+    )
+    assert ident is not None
+    assert ident["quat"] == pytest.approx([0.0, 0.0, 0.0, 1.0])
+
+
+def test_euler_head_pose_to_pos_quat_bad_input_is_none():
+    """Garbled / partial euler input never raises — yields None."""
+    from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
+        _euler_head_pose_to_pos_quat,
+    )
+
+    assert _euler_head_pose_to_pos_quat(None) is None
+    assert _euler_head_pose_to_pos_quat([1, 2, 3]) is None  # not a dict
+    assert _euler_head_pose_to_pos_quat({"x": 0.0}) is None  # missing keys
+    assert _euler_head_pose_to_pos_quat(
+        {"x": "nan-ish", "y": 0, "z": 0, "roll": 0, "pitch": 0, "yaw": 0}
+    ) is None  # unparseable value
+
+
+def test_read_head_pose_falls_back_to_daemon_euler_when_sdk_absent(monkeypatch):
+    """The M84 break + fix: SDK getter unavailable → derive pose from the
+    daemon's euler HTTP endpoint so head_pose still reaches /state."""
+    from reachy_subconscious_expression_app.subconscious import motor_watchdog as mw
+    from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
+        MotorWatchdog,
+    )
+
+    class _NoPose:
+        def get_current_joint_positions(self):
+            return ([0.0] * 7, [0.0, 0.0])
+
+    euler = {
+        "x": 0.1, "y": 0.2, "z": 0.3,
+        "roll": 0.0, "pitch": 0.0, "yaw": 0.0,
+    }
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"head_pose": euler}
+
+    captured = {}
+
+    def _fake_get(url, timeout=None):
+        captured["url"] = url
+        captured["timeout"] = timeout
+        return _Resp()
+
+    import requests
+    monkeypatch.setattr(requests, "get", _fake_get)
+
+    hp = MotorWatchdog(_NoPose())._read_head_pose()
+    assert hp is not None
+    assert hp["pos"] == pytest.approx([0.1, 0.2, 0.3])
+    assert hp["quat"] == pytest.approx([0.0, 0.0, 0.0, 1.0])
+    # Hit the configured daemon URL with the short, non-blocking timeout.
+    assert captured["url"] == mw.DAEMON_STATE_URL
+    assert captured["timeout"] == mw.DAEMON_STATE_TIMEOUT_S
+
+
+def test_read_head_pose_prefers_sdk_over_daemon(monkeypatch):
+    """When the SDK 4x4 getter works, the daemon HTTP fallback is NOT used."""
+    import numpy as np
+
+    import requests
+    from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
+        MotorWatchdog,
+    )
+
+    class _WithPose:
+        def get_current_joint_positions(self):
+            return ([0.0] * 7, [0.0, 0.0])
+
+        def get_current_head_pose(self):
+            m = np.eye(4)
+            m[:3, 3] = [0.4, 0.5, 0.6]
+            return m
+
+    def _boom(*a, **k):  # must never be called
+        raise AssertionError("daemon HTTP fallback used despite working SDK getter")
+
+    monkeypatch.setattr(requests, "get", _boom)
+
+    hp = MotorWatchdog(_WithPose())._read_head_pose()
+    assert hp is not None
+    assert hp["pos"] == pytest.approx([0.4, 0.5, 0.6])
+
+
+def test_read_head_pose_safe_when_sdk_raises_and_daemon_down(monkeypatch):
+    """Both sources fail (SDK getter raises like the live WS client, daemon
+    unreachable) → None, never an exception. Backward-compatible: head_pose
+    stays absent and the widget keeps its neutral pose."""
+    from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
+        MotorWatchdog,
+    )
+
+    class _RaisingPose:
+        def get_current_joint_positions(self):
+            return ([0.0] * 7, [0.0, 0.0])
+
+        def get_current_head_pose(self):
+            # Mirrors the live WS client: assert _last_head_pose is not None.
+            raise AssertionError("No head pose received yet.")
+
+    def _boom(*a, **k):
+        raise OSError("connection refused")
+
+    import requests
+    monkeypatch.setattr(requests, "get", _boom)
+
+    # Should not raise; both sources exhausted → None.
+    assert MotorWatchdog(_RaisingPose())._read_head_pose() is None
+
+
+def test_tick_writes_head_pose_via_daemon_fallback(monkeypatch, tmp_path):
+    """End-to-end through the watchdog tick: SDK getter absent, daemon euler
+    present → write_joint_positions carries head_pose to the joints file, and
+    read_joint_positions surfaces pos+quat. This is the exact publish path the
+    /ws/state signal consumes."""
+    from reachy_subconscious_expression_app.subconscious import motor_state as ms
+    from reachy_subconscious_expression_app.subconscious.motor_watchdog import (
+        MotorWatchdog,
+    )
+
+    path = tmp_path / "joints.json"
+    monkeypatch.setenv("REACHY_JOINT_POSITIONS_FILE", str(path))
+
+    class _NoPose:
+        def get_current_joint_positions(self):
+            return ([0.0, 0.1, 0.2, 0.3, 0.4], [0.0, 0.0])
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"head_pose": {
+                "x": 0.1, "y": 0.2, "z": 0.3,
+                "roll": 0.0, "pitch": 0.0, "yaw": 0.0,
+            }}
+
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _Resp())
+
+    MotorWatchdog(_NoPose())._tick()
+
+    out = ms.read_joint_positions()
+    assert out is not None
+    assert "head_pose" in out
+    assert out["head_pose"]["pos"] == pytest.approx([0.1, 0.2, 0.3])
+    assert out["head_pose"]["quat"] == pytest.approx([0.0, 0.0, 0.0, 1.0])
