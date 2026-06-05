@@ -625,10 +625,10 @@
       if (el) m.mount(el, { sinceS: 3600 });
     }).catch(e => console.warn('ambient_chart load failed', e));
   ">
-  <h3>Ambient noise (M50.3)</h3>
+  <h3>Ambient noise</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
-    Live room loudness measured by the M50.1 sensor. Loud sustained periods
-    auto-trigger quiet mode (M50.2). When the conversation app holds the
+    Live room loudness measured by the sensor. Loud sustained periods
+    auto-trigger quiet mode. When the conversation app holds the
     mic this panel reports <em>muted: conv active</em> instead of stale
     numbers.
   </p>
@@ -705,9 +705,98 @@
   <div id="ambient-chart"></div>
 
   <p x-show="!amb" class="muted">
-    Ambient-noise sensor offline — M50.1 service not writing
+    Ambient-noise sensor offline — service not writing
     <code>/tmp/reachy-ambient-noise.json</code>.
   </p>
+
+  <!-- Noise classification editor: each class's RMS range + the antenna height
+       it maps to, with editable cutpoints. Saved to the robot (persisted) and
+       applied live — the antenna + the live badge follow within a second. -->
+  <div x-data="{
+      bands: [],
+      edit: { silent: null, quiet: null, normal: null, loud: null },
+      saving: false,
+      msg: '',
+      classColor(c) {
+        return ({silent:'#6b7280',quiet:'#16a34a',normal:'#2563eb',loud:'#ea580c',very_loud:'#dc2626'})[c] || '#6b7280';
+      },
+      async load() {
+        try {
+          const r = await fetch('/ambient_noise/thresholds');
+          const b = await r.json();
+          this.bands = b.bands || [];
+          this.edit = Object.assign({}, b.thresholds);
+        } catch (e) { console.warn('thresholds load failed', e); }
+      },
+      async save() {
+        this.saving = true; this.msg = '';
+        try {
+          const r = await fetch('/ambient_noise/thresholds', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              silent: parseFloat(this.edit.silent), quiet: parseFloat(this.edit.quiet),
+              normal: parseFloat(this.edit.normal), loud: parseFloat(this.edit.loud),
+            }),
+          });
+          const body = await r.json();
+          if (r.ok && body.ok) { this.bands = body.bands; this.msg = 'saved ✓'; }
+          else { this.msg = body.error || 'rejected'; }
+        } catch (e) { this.msg = 'save failed'; }
+        this.saving = false;
+      },
+    }" x-init="load()"
+     style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">Noise classification</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Each class is a loudness range; the antennas rest at the % shown and step
+      up as the room gets louder. Tune the cutpoints — saved to the robot and
+      applied live.
+    </p>
+
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:10px"
+           data-testid="noise-class-table">
+      <thead>
+        <tr style="color:#888;text-align:left">
+          <th style="padding:3px 6px">class</th>
+          <th style="padding:3px 6px">loudness range</th>
+          <th style="padding:3px 6px">antenna</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="b in bands" :key="b.name">
+          <tr style="border-top:1px solid #1a1a1a">
+            <td style="padding:3px 6px">
+              <span :style="'background:'+classColor(b.name)+';color:#fff;padding:1px 8px;border-radius:8px;font-size:11px'"
+                    x-text="b.name"></span>
+            </td>
+            <td style="padding:3px 6px;color:#bbb"
+                x-text="b.lo.toFixed(2) + ' – ' + (b.hi >= 1 ? '1.00+' : b.hi.toFixed(2))"></td>
+            <td style="padding:3px 6px;color:#bbb">
+              <span x-text="b.antenna_pct + '%'"></span>
+              <span style="display:inline-block;width:46px;height:6px;background:#1a1a1a;border-radius:3px;vertical-align:middle;margin-left:6px;overflow:hidden">
+                <span :style="'display:block;height:100%;background:'+classColor(b.name)+';width:'+b.antenna_pct+'%'"></span>
+              </span>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+
+    <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+      <template x-for="k in ['silent','quiet','normal','loud']" :key="k">
+        <label style="font-size:10px;color:#888;display:flex;flex-direction:column;gap:2px">
+          <span x-text="k + ' ≤'"></span>
+          <input type="number" step="0.01" min="0" max="1" x-model="edit[k]"
+                 :data-testid="'th-'+k"
+                 style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+        </label>
+      </template>
+      <button type="button" class="btn" @click="save()" :disabled="saving"
+              data-testid="save-thresholds-btn" style="margin-left:4px">Save</button>
+      <span style="font-size:11px;color:#888" x-text="msg"></span>
+    </div>
+  </div>
 
   <!-- auto-quiet history -->
   <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">

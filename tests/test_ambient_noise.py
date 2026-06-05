@@ -29,6 +29,17 @@ import pytest
 from reachy_subconscious_expression_app.wakewords import ambient_noise
 
 
+@pytest.fixture(autouse=True)
+def _isolate_thresholds_file(tmp_path, monkeypatch):
+    """Point the persistent thresholds file at a per-test tmp path so the
+    env/default precedence tests aren't shadowed by a real UI-edited file, and
+    the file-precedence tests have a hermetic place to write."""
+    monkeypatch.setenv(
+        "REACHY_AMBIENT_NOISE_THRESHOLDS_FILE",
+        str(tmp_path / "ambient-thresholds.json"),
+    )
+
+
 # ---- compute_rms ----------------------------------------------------------
 
 def test_compute_rms_silence_is_zero():
@@ -120,6 +131,57 @@ def test_thresholds_wrong_arity_falls_back(monkeypatch):
 def test_thresholds_non_ascending_falls_back(monkeypatch):
     monkeypatch.setenv("REACHY_AMBIENT_NOISE_THRESHOLDS", "0.5,0.4,0.3,0.2")
     assert ambient_noise.thresholds() == ambient_noise.DEFAULT_THRESHOLDS
+
+
+# ---- thresholds() persistent-file precedence + set_thresholds() ----------
+
+def test_thresholds_file_overrides_env(monkeypatch):
+    monkeypatch.setenv("REACHY_AMBIENT_NOISE_THRESHOLDS", "0.02,0.08,0.2,0.5")
+    assert ambient_noise.set_thresholds(
+        {"silent": 0.03, "quiet": 0.09, "normal": 0.22, "loud": 0.44}) is True
+    # The persistent (UI) file wins over the env CSV.
+    assert ambient_noise.thresholds() == {
+        "silent": 0.03, "quiet": 0.09, "normal": 0.22, "loud": 0.44}
+
+
+def test_set_thresholds_roundtrip(monkeypatch):
+    monkeypatch.delenv("REACHY_AMBIENT_NOISE_THRESHOLDS", raising=False)
+    assert ambient_noise.set_thresholds(
+        {"silent": 0.01, "quiet": 0.06, "normal": 0.2, "loud": 0.4}) is True
+    assert ambient_noise.thresholds()["quiet"] == 0.06
+
+
+def test_set_thresholds_rejects_non_ascending():
+    assert ambient_noise.set_thresholds(
+        {"silent": 0.5, "quiet": 0.4, "normal": 0.3, "loud": 0.2}) is False
+    assert ambient_noise.thresholds() == ambient_noise.DEFAULT_THRESHOLDS
+
+
+def test_set_thresholds_rejects_out_of_range():
+    assert ambient_noise.set_thresholds(
+        {"silent": 0.01, "quiet": 0.05, "normal": 0.15, "loud": 1.5}) is False
+
+
+def test_set_thresholds_rejects_missing_key():
+    assert ambient_noise.set_thresholds({"silent": 0.01, "quiet": 0.05}) is False
+
+
+def test_corrupt_thresholds_file_falls_back(monkeypatch):
+    monkeypatch.delenv("REACHY_AMBIENT_NOISE_THRESHOLDS", raising=False)
+    Path(os.environ["REACHY_AMBIENT_NOISE_THRESHOLDS_FILE"]).write_text("{not json")
+    assert ambient_noise.thresholds() == ambient_noise.DEFAULT_THRESHOLDS
+
+
+def test_publisher_live_refreshes_thresholds(tmp_path, monkeypatch):
+    monkeypatch.delenv("REACHY_AMBIENT_NOISE_THRESHOLDS", raising=False)
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=tmp_path / "amb.json", history_path=tmp_path / "hist.json")
+    # Edit thresholds AFTER construction — publish_once must pick them up live.
+    ambient_noise.set_thresholds(
+        {"silent": 0.02, "quiet": 0.08, "normal": 0.2, "loud": 0.5})
+    pub.publish_once()
+    data = json.loads((tmp_path / "amb.json").read_text())
+    assert data["thresholds"]["loud"] == 0.5
 
 
 def test_sample_interval_env_override(monkeypatch):

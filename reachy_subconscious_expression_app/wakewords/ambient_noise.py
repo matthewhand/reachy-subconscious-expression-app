@@ -76,6 +76,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
+from ..state_paths import persistent_path
+
 log = logging.getLogger("ambient-noise")
 
 
@@ -157,38 +159,104 @@ def sample_interval_s() -> float:
         return DEFAULT_SAMPLE_INTERVAL_S
 
 
-def thresholds() -> dict[str, float]:
-    """Parse env CSV or fall back to defaults.
+# The four boundary names, ascending. Four boundaries => five classes
+# (silent < quiet < normal < loud < very_loud).
+_THRESHOLD_KEYS = ("silent", "quiet", "normal", "loud")
 
-    ``REACHY_AMBIENT_NOISE_THRESHOLDS="silent,quiet,normal,loud"`` —
-    four floats, ascending. Anything malformed → defaults + WARN.
+
+def _thresholds_file() -> Path:
+    """Persistent file holding operator-edited thresholds (survives reboot).
+
+    Resolved lazily (env-overridable) so the dashboard editor and the
+    publisher — two processes — agree on one path, and tests can isolate it.
     """
+    return persistent_path("REACHY_AMBIENT_NOISE_THRESHOLDS_FILE",
+                           "ambient-noise-thresholds")
+
+
+def _valid_thresholds(vals: Sequence[float]) -> bool:
+    """Four values, strictly ascending, each in [0, 1]."""
+    return (
+        len(vals) == 4
+        and all(0.0 <= v <= 1.0 for v in vals)
+        and all(vals[i] < vals[i + 1] for i in range(3))
+    )
+
+
+def _thresholds_from_file() -> Optional[dict[str, float]]:
+    """Read the persistent (UI-edited) thresholds, or None if absent/invalid."""
+    try:
+        data = json.loads(_thresholds_file().read_text())
+        vals = [float(data[k]) for k in _THRESHOLD_KEYS]
+    except (FileNotFoundError, OSError, ValueError, TypeError, KeyError):
+        return None
+    if not _valid_thresholds(vals):
+        return None
+    return dict(zip(_THRESHOLD_KEYS, vals))
+
+
+def thresholds() -> dict[str, float]:
+    """Active classification thresholds, in precedence order:
+
+    1. The persistent (dashboard-edited) file — so a UI change takes effect
+       live, on the publisher's next tick, and survives a reboot.
+    2. ``REACHY_AMBIENT_NOISE_THRESHOLDS="silent,quiet,normal,loud"`` env CSV
+       (four ascending floats).
+    3. ``DEFAULT_THRESHOLDS``.
+
+    Anything malformed at a given level falls through to the next + WARNs.
+    """
+    from_file = _thresholds_from_file()
+    if from_file is not None:
+        return from_file
+
     raw = os.environ.get("REACHY_AMBIENT_NOISE_THRESHOLDS")
     if not raw:
         return dict(DEFAULT_THRESHOLDS)
     parts = [p.strip() for p in raw.split(",")]
     if len(parts) != 4:
-        log.warning(
-            "REACHY_AMBIENT_NOISE_THRESHOLDS=%r — need 4 CSV floats; "
-            "using defaults", raw,
-        )
+        log.warning("REACHY_AMBIENT_NOISE_THRESHOLDS=%r — need 4 CSV floats; "
+                    "using defaults", raw)
         return dict(DEFAULT_THRESHOLDS)
     try:
         vals = [float(p) for p in parts]
     except ValueError:
-        log.warning(
-            "REACHY_AMBIENT_NOISE_THRESHOLDS=%r — non-float entry; "
-            "using defaults", raw,
-        )
+        log.warning("REACHY_AMBIENT_NOISE_THRESHOLDS=%r — non-float entry; "
+                    "using defaults", raw)
         return dict(DEFAULT_THRESHOLDS)
     if not all(vals[i] < vals[i + 1] for i in range(3)):
-        log.warning(
-            "REACHY_AMBIENT_NOISE_THRESHOLDS=%r not strictly ascending; "
-            "using defaults", raw,
-        )
+        log.warning("REACHY_AMBIENT_NOISE_THRESHOLDS=%r not strictly ascending; "
+                    "using defaults", raw)
         return dict(DEFAULT_THRESHOLDS)
-    return {"silent": vals[0], "quiet": vals[1],
-            "normal": vals[2], "loud": vals[3]}
+    return dict(zip(_THRESHOLD_KEYS, vals))
+
+
+def set_thresholds(values: dict[str, float]) -> bool:
+    """Persist operator-edited thresholds (atomic write). Returns success.
+
+    Validates the four named keys are present, strictly ascending, each in
+    [0, 1]. The publisher re-reads them on its next tick (live) and they
+    survive a reboot. A malformed request is rejected (False), leaving the
+    prior file untouched.
+    """
+    try:
+        vals = [float(values[k]) for k in _THRESHOLD_KEYS]
+    except (KeyError, TypeError, ValueError):
+        return False
+    if not _valid_thresholds(vals):
+        return False
+    payload = dict(zip(_THRESHOLD_KEYS, vals))
+    p = _thresholds_file()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(payload))
+        os.replace(tmp, p)
+        log.info("ambient thresholds updated: %s", payload)
+        return True
+    except OSError:
+        log.warning("set_thresholds: write to %s failed", p, exc_info=True)
+        return False
 
 
 # ---- pure helpers (unit-testable in isolation) ----------------------------
@@ -344,6 +412,9 @@ class AmbientNoisePublisher:
             sample_interval if sample_interval is not None
             else sample_interval_s()
         )
+        # Keep the explicit override (if any) so publish_once can live-refresh
+        # the thresholds from the persistent file ONLY when none was injected.
+        self._thresholds_override = thresholds_override
         self.thresholds = thresholds_override or thresholds()
         # M50.5 — in-memory history snapshot path. Resolved lazily so a
         # test monkeypatch of REACHY_AMBIENT_NOISE_HISTORY_FILE takes
@@ -463,6 +534,11 @@ class AmbientNoisePublisher:
         audio callback — the audio thread's <0.1 ms-per-sample budget is
         preserved.
         """
+        # Live-refresh thresholds: a dashboard edit lands in the persistent
+        # file and takes effect on this next tick (unless an explicit override
+        # was injected — tests / advanced callers). snapshot() stays pure.
+        if self._thresholds_override is None:
+            self.thresholds = thresholds()
         payload = self.snapshot(now=now)
         try:
             _atomic_write(self.path, payload)

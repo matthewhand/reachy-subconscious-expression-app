@@ -1,11 +1,14 @@
-"""M69 — antenna-listening idle animation ("cocking an ear").
+"""Antenna-listening idle animation — a grouped ambient-noise meter.
 
 When the robot is awake and idle (no desire playing) and on wall power
-(the M70 ``FeatureProfile.antenna_listening`` flag), one antenna rises in
-proportion to the ambient noise level — as if the robot is leaning in to
-listen. The antenna is chosen **at random and sticks** until a wake-word (or
-similar activity event) resets the choice, so the gesture reads as deliberate
-attention rather than a nervous twitch.
+(the ``FeatureProfile.antenna_listening`` flag), both antennas rise to a height
+that reflects the ambient-noise CLASS — as if the robot is leaning in to
+listen. The height is **quantised to the five noise classes** (silent..very_loud)
+and **debounced**, so the antennas hold a steady, deliberate posture and only
+step when the room's noise class actually changes — never the nervous,
+continuous "wiggle" that tracking raw RMS produced. The baseline (silent / no
+data) is 50 % raised — the resting "I'm listening" stance — up to 100 % at
+``very_loud``. A wake-word (or similar activity event) resets it to baseline.
 
 This is a *pure controller*. It computes a target antenna pose (two angles in
 radians) from the ambient-noise file and hands it back to the caller. It does
@@ -139,45 +142,143 @@ def noise_to_angle(rms: Optional[float]) -> float:
     return REST_ANGLE + frac * (MAX_ANGLE - REST_ANGLE)
 
 
+# ---- noise CLASSIFICATION -> antenna band (grouped, hysteretic) ----------
+#
+# The antenna no longer tracks raw RMS continuously — that produced a constant
+# micro-"wiggle" as the average drifted. Instead it snaps to one of the FIVE
+# ambient-noise CLASSES, each a fixed antenna height, so it only MOVES when the
+# room's noise class actually changes and holds rock-steady within a class. A
+# debounce (hysteresis) makes a new class persist a couple of reads before the
+# antenna follows, killing flutter at a band boundary.
+#
+# Heights run 50 % (silent — the resting "I'm listening" posture) to 100 %
+# (very_loud): a quiet room sits the antennas half-raised and they perk up as it
+# gets louder. BOTH antennas move together, so the pair reads as one noise meter.
+BAND_ORDER: tuple[str, ...] = ("silent", "quiet", "normal", "loud", "very_loud")
+
+DEFAULT_BAND_FRACTIONS = {
+    "silent": 0.50,
+    "quiet": 0.625,
+    "normal": 0.75,
+    "loud": 0.875,
+    "very_loud": 1.00,
+}
+
+
+def band_fractions() -> dict[str, float]:
+    """Per-class antenna height as a fraction of ``MAX_ANGLE`` (each in [0,1]).
+
+    Env override ``REACHY_ANTENNA_BAND_FRACTIONS`` = 5 CSV floats for
+    silent,quiet,normal,loud,very_loud. Malformed -> defaults.
+    """
+    raw = os.environ.get("REACHY_ANTENNA_BAND_FRACTIONS")
+    if not raw:
+        return dict(DEFAULT_BAND_FRACTIONS)
+    parts = [p.strip() for p in raw.split(",")]
+    if len(parts) != 5:
+        log.warning("REACHY_ANTENNA_BAND_FRACTIONS=%r — need 5 CSV floats; using defaults", raw)
+        return dict(DEFAULT_BAND_FRACTIONS)
+    try:
+        vals = [max(0.0, min(1.0, float(p))) for p in parts]
+    except ValueError:
+        log.warning("REACHY_ANTENNA_BAND_FRACTIONS=%r — non-float entry; using defaults", raw)
+        return dict(DEFAULT_BAND_FRACTIONS)
+    return dict(zip(BAND_ORDER, vals))
+
+
+def band_debounce() -> int:
+    """Consecutive reads a NEW class must persist before the antenna follows.
+
+    >=2 means a single stray reading can't twitch the antenna. Env:
+    ``REACHY_ANTENNA_BAND_DEBOUNCE`` (default 2)."""
+    try:
+        return max(1, int(os.environ.get("REACHY_ANTENNA_BAND_DEBOUNCE", "2")))
+    except (TypeError, ValueError):
+        return 2
+
+
+def band_angle(band: str) -> float:
+    """Antenna angle (radians) for a noise class — its fraction of MAX_ANGLE."""
+    frac = band_fractions().get(band, DEFAULT_BAND_FRACTIONS["silent"])
+    return REST_ANGLE + frac * (MAX_ANGLE - REST_ANGLE)
+
+
+def _read_classification(now: Optional[float] = None) -> Optional[str]:
+    """Read the published ambient-noise CLASS (silent..very_loud) from the
+    ambient file. None if missing/stale/unknown — caller holds the baseline."""
+    now = time.time() if now is None else now
+    p = AMBIENT_NOISE_FILE
+    try:
+        if not p.exists() or (now - p.stat().st_mtime) > STALE_AFTER_S:
+            return None
+        data = json.loads(p.read_text())
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    c = data.get("classification")
+    return c if c in BAND_ORDER else None
+
+
 # ---- the listener controller --------------------------------------------
 
 
 class AntennaListener:
-    """Stateful: owns which antenna is currently "listening".
+    """Maps the ambient-noise CLASS to a steady antenna height, with debounce
+    hysteresis so it groups into discrete steps instead of wiggling. Both
+    antennas move together — the pair reads as one noise-level meter.
 
-    Picks a random antenna lazily and *sticks* with it until :meth:`reset`
-    (called on a wake-word / activity event). :meth:`pose_for` /
-    :meth:`pose_for_current_noise` return the two-element antenna target; the
-    chosen antenna rises with noise, the other holds at rest.
+    The baseline (no data / ``silent``) is 50 % raised — the resting
+    "I'm listening" posture — rising to 100 % at ``very_loud``.
     """
 
     def __init__(self, rng: Optional[random.Random] = None) -> None:
+        # rng kept for signature back-compat (the old random-ear pick); unused
+        # now that both antennas track the level together.
         self._rng = rng or random.Random()
-        self._chosen: Optional[int] = None
+        self._band = "silent"           # current committed class
+        self._pending: Optional[str] = None
+        self._pending_n = 0
 
     @property
-    def chosen(self) -> Optional[int]:
-        return self._chosen
+    def band(self) -> str:
+        """The class the antenna is currently committed to (post-debounce)."""
+        return self._band
 
     def reset(self) -> None:
-        """Forget the current antenna so the next pose re-randomises. Call on a
-        wake-word or other activity event so the gesture re-anchors."""
-        self._chosen = None
+        """Drop back to the listening baseline. Called on a wake / activity
+        event so the gesture re-anchors at 50 %."""
+        self._band = "silent"
+        self._pending = None
+        self._pending_n = 0
 
-    def _ensure_chosen(self) -> int:
-        if self._chosen is None:
-            self._chosen = self._rng.choice((LEFT, RIGHT))
-            log.debug("antenna listener picked %s", "left" if self._chosen == LEFT else "right")
-        return self._chosen
+    def _commit(self, raw: str) -> str:
+        """Apply debounce hysteresis to a freshly-read class; return the
+        committed class (only changes once a new class persists)."""
+        if raw == self._band:
+            self._pending, self._pending_n = None, 0
+            return self._band
+        if raw == self._pending:
+            self._pending_n += 1
+        else:
+            self._pending, self._pending_n = raw, 1
+        if self._pending_n >= band_debounce():
+            self._band = raw
+            self._pending, self._pending_n = None, 0
+        return self._band
 
-    def pose_for(self, rms: Optional[float]) -> List[float]:
-        """Two-element antenna target [left, right] for the given avg RMS."""
-        idx = self._ensure_chosen()
-        angle = noise_to_angle(rms)
-        pose = [REST_ANGLE, REST_ANGLE]
-        pose[idx] = angle
-        return pose
+    def pose_for_band(self, band: str) -> List[float]:
+        """Two-element antenna target [left, right] for a class — both equal
+        (symmetric noise meter). No debounce (caller-supplied class is used)."""
+        angle = band_angle(band if band in BAND_ORDER else "silent")
+        return [angle, angle]
+
+    def pose_for_classification(self, classification: Optional[str]) -> List[float]:
+        """Debounce the given class then return the antenna target. None /
+        unknown class -> baseline (silent / 50 %)."""
+        raw = classification if classification in BAND_ORDER else "silent"
+        return self.pose_for_band(self._commit(raw))
 
     def pose_for_current_noise(self, now: Optional[float] = None) -> List[float]:
-        """Read the live ambient file and return the antenna target."""
-        return self.pose_for(_read_avg_rms(now))
+        """Read the live ambient class and return the antenna target."""
+        return self.pose_for_classification(_read_classification(now))

@@ -97,6 +97,28 @@ DAEMON_WAIT_INITIAL_DELAY_S = float(
 DAEMON_WAIT_MAX_DELAY_S = float(os.environ.get("REACHY_DAEMON_WAIT_MAX_S", "5"))
 
 
+def _safe_wake_up(reachy) -> None:
+    """Energize-pose the robot, surviving a slow daemon confirmation.
+
+    ``ReachyMini.wake_up()`` issues a 0.2 s goto and waits only ``duration + 1.0``
+    (~1.2 s) for the daemon to confirm completion; under load the daemon often
+    confirms later and the SDK raises ``TimeoutError`` ("Task did not complete in
+    time"). The move itself still runs — and the caller has ALREADY enabled the
+    motors — so a timeout here must NOT crash the subconscious. Previously it did:
+    the supervisor respawned the thread, which re-energized and re-posed, and that
+    repeated snap-to-pose is what reads as a "violent" wake. We swallow a slow /
+    failed pose confirmation and carry on.
+    """
+    try:
+        reachy.wake_up()
+    except Exception:
+        log.warning(
+            "wake_up pose did not confirm in time (daemon slow) — motors "
+            "energized, continuing without crashing the subconscious",
+            exc_info=True,
+        )
+
+
 def wait_for_daemon(stop_event: threading.Event) -> bool:
     """Block until the daemon's SDK port accepts a TCP connection (M77).
 
@@ -398,11 +420,11 @@ class SubconsciousService:
                             "start-asleep init failed; falling back to awake"
                         )
                         reachy.enable_motors()
-                        reachy.wake_up()
+                        _safe_wake_up(reachy)
                     motors_at_rest_init = True
                 else:
                     reachy.enable_motors()
-                    reachy.wake_up()
+                    _safe_wake_up(reachy)
                     log.info("subconscious connected + motors energized")
                     motors_at_rest_init = False
 
@@ -701,6 +723,13 @@ class SubconsciousService:
                                 # stronger M86.2 flag; suppress_ambient the M86.1).
                                 and not self._suppress_ambient_fn()
                                 and not motor_paused
+                                # Stand down during (and for CONV_NAP_GRACE_S
+                                # after) a conversation: while engaged the
+                                # micro-expression layer owns the idle gaps, and
+                                # an antenna tracking the room's own speech noise
+                                # would just fidget at the user. Same engaged
+                                # predicate the micro-expr + auto-sleep use.
+                                and conversation_activity_age_s() >= CONV_NAP_GRACE_S
                             ):
                                 antenna_last_ts = now_mono
                                 try:

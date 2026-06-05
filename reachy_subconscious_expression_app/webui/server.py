@@ -1299,6 +1299,80 @@ async def ambient_noise_history(
     )
 
 
+# ---------- ambient-noise classification thresholds (editable) -----------
+#
+# The five noise CLASSES (silent..very_loud) are defined by four ascending
+# cutpoints. They drive the live badge, the chart's band lines AND the antenna
+# height (a grouped noise meter). The dashboard lets the operator retune them;
+# the value is persisted (survives reboot) and the publisher re-reads it live.
+
+
+class _ThresholdsBody(BaseModel):
+    """The four ascending cutpoints, each a normalised RMS in [0, 1]."""
+
+    silent: float
+    quiet: float
+    normal: float
+    loud: float
+
+
+def _ambient_bands_view() -> list[dict]:
+    """The 5 classes with their ``[lo, hi)`` RMS range + the antenna height
+    each maps to — everything the UI needs to render the editor + ranges."""
+    from reachy_subconscious_expression_app.wakewords.ambient_noise import thresholds
+    from reachy_subconscious_expression_app import antenna
+
+    th = thresholds()
+    fr = antenna.band_fractions()
+    edges = [0.0, th["silent"], th["quiet"], th["normal"], th["loud"], 1.0]
+    names = ["silent", "quiet", "normal", "loud", "very_loud"]
+    return [
+        {
+            "name": names[i],
+            "lo": round(edges[i], 4),
+            "hi": round(edges[i + 1], 4),
+            "antenna_pct": round(fr.get(names[i], 0.5) * 100),
+        }
+        for i in range(5)
+    ]
+
+
+@app.get("/ambient_noise/thresholds", tags=["state"])
+async def get_ambient_thresholds() -> dict:
+    """Current classification cutpoints + the 5 bands (range + antenna height).
+
+    Read by the Signals tab's classification editor so it can show each class's
+    numeric range and the antenna % it maps to."""
+    from reachy_subconscious_expression_app.wakewords.ambient_noise import thresholds
+
+    return {"thresholds": thresholds(), "bands": _ambient_bands_view()}
+
+
+@app.post(
+    "/ambient_noise/thresholds",
+    tags=["state"],
+    dependencies=_FAMILY,
+    responses={400: _ERR_400},
+)
+async def set_ambient_thresholds(body: _ThresholdsBody) -> JSONResponse:
+    """Persist operator-edited cutpoints (FAMILY tier). 400 unless four
+    strictly-ascending values in [0, 1]. The guardian's publisher re-reads them
+    on its next tick, so a change takes effect live."""
+    from reachy_subconscious_expression_app.wakewords.ambient_noise import (
+        set_thresholds,
+    )
+
+    if not set_thresholds(body.model_dump()):
+        return JSONResponse(
+            {"ok": False,
+             "error": "thresholds must be four strictly-ascending values in [0, 1]"},
+            status_code=400,
+        )
+    return JSONResponse(
+        {"ok": True, "thresholds": body.model_dump(), "bands": _ambient_bands_view()}
+    )
+
+
 # ---------- M86: Guard-mode camera stream --------------------------------
 #
 # The guardian's "guard" posture (M86) publishes the live camera as a

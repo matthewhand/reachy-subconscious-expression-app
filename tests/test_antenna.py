@@ -1,15 +1,14 @@
-"""Contract tests for M69 — antenna-listening idle animation.
+"""Contract tests for the antenna-listening idle animation.
 
 The module is a pure controller (no SDK, no motor lock): we test the toggle
-round-trip, the noise->angle mapping, and the stateful "pick one antenna and
-stick with it until reset" behaviour. The ambient file + toggle file are
-isolated to ``tmp_path``.
+round-trip, the legacy noise->angle mapping, and the grouped noise-CLASS band
+behaviour — discrete heights, debounce hysteresis (no wiggle), and the 50 %
+listening baseline. The ambient file + toggle file are isolated to ``tmp_path``.
 """
 
 from __future__ import annotations
 
 import json
-import random
 import time
 from pathlib import Path
 
@@ -121,70 +120,93 @@ def test_read_avg_rms_garbage_is_none(ambient_file):
     assert ant._read_avg_rms() is None
 
 
-# ---- listener: pick-and-stick -------------------------------------------
+# ---- listener: grouped noise-class bands --------------------------------
 
 
-def test_listener_picks_one_antenna_and_sticks():
-    # Seed so the first choice is deterministic.
-    lis = ant.AntennaListener(rng=random.Random(0))
-    pose1 = lis.pose_for(0.2)
-    chosen = lis.chosen
-    assert chosen in (ant.LEFT, ant.RIGHT)
-    # Other antenna at rest; chosen raised.
-    other = ant.RIGHT if chosen == ant.LEFT else ant.LEFT
-    assert pose1[other] == ant.REST_ANGLE
-    assert pose1[chosen] > ant.REST_ANGLE
-    # Repeated calls keep the same antenna.
-    for _ in range(5):
-        pose = lis.pose_for(0.2)
-        assert lis.chosen == chosen
-
-
-class _ScriptedRng:
-    """rng.choice() returns the next value from a scripted sequence."""
-
-    def __init__(self, seq):
-        self._seq = list(seq)
-        self._i = 0
-
-    def choice(self, _options):
-        v = self._seq[self._i % len(self._seq)]
-        self._i += 1
-        return v
-
-
-def test_listener_reset_repicks():
-    # Scripted to pick LEFT first, then RIGHT after reset — proves reset
-    # genuinely re-randomises rather than re-using the prior choice.
-    lis = ant.AntennaListener(rng=_ScriptedRng([ant.LEFT, ant.RIGHT]))
-    lis.pose_for(0.2)
-    assert lis.chosen == ant.LEFT
-    lis.reset()
-    assert lis.chosen is None
-    lis.pose_for(0.2)
-    assert lis.chosen == ant.RIGHT
-
-
-def test_listener_pose_two_elements():
-    lis = ant.AntennaListener(rng=random.Random(1))
-    pose = lis.pose_for(0.1)
-    assert isinstance(pose, list)
-    assert len(pose) == 2
-
-
-def test_listener_pose_for_current_noise(ambient_file, monkeypatch):
-    monkeypatch.setattr(ant, "NOISE_FLOOR", 0.0)
-    monkeypatch.setattr(ant, "NOISE_CEIL", 0.4)
+def test_pose_for_band_symmetric(monkeypatch):
     monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
-    _write_ambient(ambient_file, rms_5min_avg=0.2)
-    lis = ant.AntennaListener(rng=random.Random(2))
-    pose = lis.pose_for_current_noise()
-    chosen = lis.chosen
-    assert pose[chosen] == pytest.approx(0.5)
+    lis = ant.AntennaListener()
+    pose = lis.pose_for_band("normal")
+    # Both antennas equal — the pair is one symmetric noise meter.
+    assert pose[0] == pose[1] == pytest.approx(ant.DEFAULT_BAND_FRACTIONS["normal"])
 
 
-def test_listener_no_noise_holds_rest(ambient_file):
-    # No ambient file -> rms None -> both antennas at rest.
-    lis = ant.AntennaListener(rng=random.Random(3))
+def test_band_baseline_silent_is_half_raised(monkeypatch):
+    monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
+    lis = ant.AntennaListener()
+    assert lis.pose_for_band("silent") == [pytest.approx(0.5), pytest.approx(0.5)]
+
+
+def test_band_heights_increase_with_loudness(monkeypatch):
+    monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
+    lis = ant.AntennaListener()
+    heights = [lis.pose_for_band(b)[0] for b in ant.BAND_ORDER]
+    assert heights == sorted(heights)          # monotonic non-decreasing
+    assert heights[0] == pytest.approx(0.5)    # silent = 50 % baseline
+    assert heights[-1] == pytest.approx(1.0)   # very_loud = max
+
+
+def test_debounce_holds_until_new_class_persists(monkeypatch):
+    monkeypatch.setenv("REACHY_ANTENNA_BAND_DEBOUNCE", "2")
+    lis = ant.AntennaListener()
+    assert lis.band == "silent"
+    lis.pose_for_classification("loud")        # 1st 'loud' — not committed yet
+    assert lis.band == "silent"
+    lis.pose_for_classification("loud")        # 2nd consecutive — commits
+    assert lis.band == "loud"
+
+
+def test_debounce_flutter_never_switches(monkeypatch):
+    monkeypatch.setenv("REACHY_ANTENNA_BAND_DEBOUNCE", "2")
+    lis = ant.AntennaListener()
+    # Alternating classes — neither gets 2 in a row, so the antenna never moves.
+    for c in ["quiet", "loud", "quiet", "loud", "quiet", "loud"]:
+        lis.pose_for_classification(c)
+    assert lis.band == "silent"
+
+
+def test_reset_returns_to_baseline(monkeypatch):
+    monkeypatch.setenv("REACHY_ANTENNA_BAND_DEBOUNCE", "1")
+    lis = ant.AntennaListener()
+    lis.pose_for_classification("very_loud")
+    assert lis.band == "very_loud"
+    lis.reset()
+    assert lis.band == "silent"
+
+
+def test_unknown_class_is_baseline():
+    lis = ant.AntennaListener()
+    lis.pose_for_classification("bogus")
+    assert lis.band == "silent"
+
+
+def test_pose_for_current_noise_reads_classification(ambient_file, monkeypatch):
+    monkeypatch.setenv("REACHY_ANTENNA_BAND_DEBOUNCE", "1")
+    monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
+    _write_ambient(ambient_file, classification="loud", rms_now=0.2)
+    lis = ant.AntennaListener()
     pose = lis.pose_for_current_noise()
-    assert pose == [ant.REST_ANGLE, ant.REST_ANGLE]
+    assert pose[0] == pose[1] == pytest.approx(ant.DEFAULT_BAND_FRACTIONS["loud"])
+
+
+def test_no_ambient_file_holds_baseline(ambient_file, monkeypatch):
+    # No file -> classification None -> baseline (silent / 50 %), NOT rest.
+    monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
+    lis = ant.AntennaListener()
+    assert lis.pose_for_current_noise() == [pytest.approx(0.5), pytest.approx(0.5)]
+
+
+def test_stale_ambient_holds_baseline(ambient_file, monkeypatch):
+    _write_ambient(ambient_file, classification="very_loud")
+    monkeypatch.setattr(ant, "STALE_AFTER_S", 1.0)
+    monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
+    lis = ant.AntennaListener()
+    # Far-future "now" -> stale file -> baseline, not very_loud.
+    assert lis.pose_for_current_noise(now=time.time() + 100) == [
+        pytest.approx(0.5), pytest.approx(0.5)]
+
+
+def test_pose_two_elements():
+    lis = ant.AntennaListener()
+    pose = lis.pose_for_current_noise()
+    assert isinstance(pose, list) and len(pose) == 2

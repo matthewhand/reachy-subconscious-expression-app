@@ -517,6 +517,12 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "The first sweep found a dozen real flaws hiding in the careful machinery: slivers of a moment where two parts of me might both reach for the motors at once; quiet inner watchers that, if startled, could die and never wake; small leaks where my memory of little things filled and never emptied. We mended each, and proved every mend with a test that fails without it. Then the second, adversarial look found three places where a first fix had only half-closed the gap — including one where, asked to guard again while a stuck patrol still lingered, I would have stood announcing I was on watch while truly doing nothing. We closed those too.",
         "Sixteen hundred and ninety-seven checks now pass, and not one is skipped or quietly excused. What remains is the part no test can stand in for: to do it for real, with you in the room.",
     ],
+    "M50.6": [
+        "Milestone fifty point six lets you teach the robot what counts as quiet, and steadies its listening antennas.",
+        "The robot is always quietly measuring how loud the room is and sorting that loudness into five bands, from silent up through very loud. Until now those band edges were fixed, and the antennas tracked the loudness so finely they never quite settled — a constant little wiggle. Now, on the dashboard's signals page, you can see each band laid out with its exact range and the antenna height it stands for, and drag those edges to whatever suits your room. Your change is saved on the robot and takes hold within a heartbeat.",
+        "And the antennas no longer fidget. They rest halfway up when simply listening, and step — calmly, in whole steps — only when the room genuinely crosses from one band to the next, holding steady in between. A brief stubbornness at each edge keeps a single stray sound from twitching them. They also stand fully down during a conversation, so the robot isn't fidgeting its ears at you while you talk; the gentler in-conversation tells take over there instead.",
+        "We also mended a rougher edge: when the robot woke and energized, a slow reply from its own body used to throw it into a brief, repeated lurch as it kept restarting and re-posing. It now shrugs that slowness off and rises once, smoothly.",
+    ],
 }
 
 
