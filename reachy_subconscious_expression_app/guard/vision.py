@@ -16,7 +16,11 @@ Two-stage pipeline tuned for a slow patrol on this hardware:
 Design constraints:
   - The YOLO model is LAZY-loaded on the first deep pass, and the loader is
     INJECTABLE (constructor arg) so unit tests can run fully offline with a
-    fake — the real loader is what downloads/initialises yolov8n.pt.
+    fake — the real loader is what initialises yolov8n.pt. The weights path is
+    resolved to an EXISTING absolute file first ($REACHY_YOLO_WEIGHTS, then
+    known on-disk locations) so we never resolve a bare name against the
+    process CWD and trigger ultralytics' download — which hangs on the offline
+    Pi; only a genuinely-missing weight falls back to the download path.
   - DEGRADES GRACEFULLY: if YOLO weights can't be loaded (offline / disk
     full / import error) we log a warning ONCE and fall back to Haar-only for
     the rest of the detector's life. detect() never raises on a model
@@ -32,13 +36,87 @@ Performance on this Pi (rough, single frame):
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Literal, Sequence
 
 import cv2
 import numpy as np
 
 log = logging.getLogger("guard_vision")
+
+
+# YOLOv8n weights filename. ultralytics resolves a BARE name relative to the
+# process CWD and DOWNLOADS it if absent — which hangs/fails on the offline
+# Pi. _resolve_yolo_weights() finds the file on disk first so we hand YOLO()
+# an absolute path and never trip the implicit download. See that helper.
+_YOLO_WEIGHTS_NAME = "yolov8n.pt"
+
+# Env override (checked first) for the YOLO weights path. Lets an operator
+# point at an out-of-tree copy without code changes.
+_YOLO_WEIGHTS_ENV = "REACHY_YOLO_WEIGHTS"
+
+# Known on-disk locations to probe (in order) when the env var is unset or its
+# target is missing. The first that EXISTS wins. Kept absolute so the result
+# is CWD-independent. The reachy-boot host dir is where the weight actually
+# lives on this Pi; ~/.cache mirrors ultralytics' own download dir.
+_YOLO_WEIGHTS_KNOWN_LOCATIONS: tuple[Path, ...] = (
+    # alongside this package's repo root (…/reachy_subconscious_expression_app/
+    # guard/vision.py -> repo root is parents[2])
+    Path(__file__).resolve().parents[2] / _YOLO_WEIGHTS_NAME,
+    # the reachy-boot platform dir on this host
+    Path("/home/pollen/reachy-boot") / _YOLO_WEIGHTS_NAME,
+    # ultralytics' default cache location
+    Path.home() / ".cache" / "ultralytics" / _YOLO_WEIGHTS_NAME,
+    Path.home() / ".cache" / _YOLO_WEIGHTS_NAME,
+)
+
+
+def _resolve_yolo_weights() -> str:
+    """Resolve the YOLOv8n weights to an ABSOLUTE path that exists on disk.
+
+    Resolution order:
+      1. ``$REACHY_YOLO_WEIGHTS`` if set AND the file exists.
+      2. Each entry in ``_YOLO_WEIGHTS_KNOWN_LOCATIONS`` (app repo root, the
+         reachy-boot host dir, ~/.cache) — first that exists wins.
+      3. Fallback: the bare filename ``yolov8n.pt``.
+
+    The first two branches return a resolved absolute path, so ``YOLO()`` loads
+    the existing weights instead of resolving the bare name against the process
+    CWD (the guardian runs with CWD=…/reachy-subconscious-expression-app, where
+    the file is absent) and trying to DOWNLOAD it — a hang/failure on the
+    offline Pi. The bare-name fallback only fires when NO local copy is found;
+    it preserves ultralytics' download-on-first-use behaviour for environments
+    that actually have network access.
+    """
+    env_val = os.environ.get(_YOLO_WEIGHTS_ENV)
+    if env_val:
+        env_path = Path(env_val).expanduser()
+        if env_path.is_file():
+            return str(env_path.resolve())
+        log.warning(
+            "guard.vision: %s=%s does not point at a file — ignoring",
+            _YOLO_WEIGHTS_ENV,
+            env_val,
+        )
+
+    for cand in _YOLO_WEIGHTS_KNOWN_LOCATIONS:
+        try:
+            if cand.is_file():
+                return str(cand.resolve())
+        except OSError:  # pragma: no cover — defensive (e.g. perms on probe)
+            continue
+
+    # No local copy found anywhere — return the bare name. ultralytics will try
+    # to download it (works online, fails/degrades offline -> Haar-only).
+    log.warning(
+        "guard.vision: no local %s found (checked %s and known locations); "
+        "falling back to bare name — ultralytics may attempt a download",
+        _YOLO_WEIGHTS_NAME,
+        _YOLO_WEIGHTS_ENV,
+    )
+    return _YOLO_WEIGHTS_NAME
 
 
 # Source of a detection: which stage produced it.
@@ -86,16 +164,21 @@ def _default_yolo_loader() -> Callable[[np.ndarray], list[Detection]]:
     """Build and return a YOLOv8n inference callable.
 
     This is the REAL loader: it imports ultralytics and instantiates the
-    model, which downloads ``yolov8n.pt`` on first use. Kept out of
-    ``__init__`` so the import/download cost is only paid when a deep scan is
-    actually requested, and so it can be swapped for a fake in tests.
+    model. The weights path is resolved to an existing ABSOLUTE file first
+    (via :func:`_resolve_yolo_weights`) so we never depend on the process CWD
+    and never trip ultralytics' implicit download on the offline Pi; only when
+    no local copy exists does it fall back to the bare name (download path).
+    Kept out of ``__init__`` so the import cost is only paid when a deep scan
+    is actually requested, and so it can be swapped for a fake in tests.
 
     The returned callable takes a BGR frame and returns a list[Detection]
     with source='yolo'.
     """
     from ultralytics import YOLO  # heavy import, deferred on purpose
 
-    model = YOLO("yolov8n.pt")
+    weights = _resolve_yolo_weights()
+    log.info("guard.vision: loading YOLO weights from %s", weights)
+    model = YOLO(weights)
 
     def _infer(frame_bgr: np.ndarray) -> list[Detection]:
         results = model(frame_bgr, verbose=False)

@@ -7,6 +7,9 @@ runs on synthetic frames; the YOLO stage is injected as a fake via the
 
 from __future__ import annotations
 
+import sys
+import types
+
 import numpy as np
 
 from reachy_subconscious_expression_app.guard import vision
@@ -291,3 +294,126 @@ def test_default_cascades_load_from_cv2_data():
     det = TieredDetector(yolo_loader=_fake_yolo([]))
     # At least one of the bundled cascades should have loaded.
     assert len(det._cascades) >= 1
+
+
+# ---------------------------------------------------------------------------
+# YOLO weights resolution (bug15) — must NOT resolve a bare name against CWD.
+#
+# These tests run fully offline and do NOT import ultralytics. They patch the
+# module's env var + known-location list (or inject a fake ``ultralytics``
+# module) so we exercise the path-resolution logic, not the real model.
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_yolo_weights_prefers_env_when_file_exists(tmp_path, monkeypatch):
+    weights = tmp_path / "custom-yolo.pt"
+    weights.write_bytes(b"fake-weights")
+    monkeypatch.setenv("REACHY_YOLO_WEIGHTS", str(weights))
+    # Known locations would also resolve, but env must win.
+    other = tmp_path / "known.pt"
+    other.write_bytes(b"x")
+    monkeypatch.setattr(vision, "_YOLO_WEIGHTS_KNOWN_LOCATIONS", (other,))
+
+    resolved = vision._resolve_yolo_weights()
+    assert resolved == str(weights.resolve())
+    # Absolute path, not the bare filename (the bug).
+    assert resolved != "yolov8n.pt"
+    assert vision.os.path.isabs(resolved)
+
+
+def test_resolve_yolo_weights_env_expands_user(tmp_path, monkeypatch):
+    # A ~-relative env value is expanded and resolved.
+    home = tmp_path / "home"
+    home.mkdir()
+    weights = home / "yolov8n.pt"
+    weights.write_bytes(b"w")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("REACHY_YOLO_WEIGHTS", "~/yolov8n.pt")
+    monkeypatch.setattr(vision, "_YOLO_WEIGHTS_KNOWN_LOCATIONS", ())
+
+    resolved = vision._resolve_yolo_weights()
+    assert resolved == str(weights.resolve())
+
+
+def test_resolve_yolo_weights_falls_through_when_env_missing_file(
+    tmp_path, monkeypatch
+):
+    # Env set but pointing at a non-existent file -> ignore env, use a known
+    # location that DOES exist.
+    monkeypatch.setenv("REACHY_YOLO_WEIGHTS", str(tmp_path / "nope.pt"))
+    known = tmp_path / "from-known.pt"
+    known.write_bytes(b"w")
+    monkeypatch.setattr(vision, "_YOLO_WEIGHTS_KNOWN_LOCATIONS", (known,))
+
+    resolved = vision._resolve_yolo_weights()
+    assert resolved == str(known.resolve())
+
+
+def test_resolve_yolo_weights_uses_first_existing_known_location(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("REACHY_YOLO_WEIGHTS", raising=False)
+    missing = tmp_path / "missing.pt"  # does not exist
+    present = tmp_path / "present.pt"
+    present.write_bytes(b"w")
+    later = tmp_path / "later.pt"
+    later.write_bytes(b"w")
+    # Order matters: first EXISTING one wins (missing is skipped, present beats
+    # later).
+    monkeypatch.setattr(
+        vision, "_YOLO_WEIGHTS_KNOWN_LOCATIONS", (missing, present, later)
+    )
+
+    resolved = vision._resolve_yolo_weights()
+    assert resolved == str(present.resolve())
+
+
+def test_resolve_yolo_weights_falls_back_to_bare_name_when_none_exist(
+    tmp_path, monkeypatch
+):
+    # Nothing on disk anywhere -> bare name (preserves online download path).
+    monkeypatch.delenv("REACHY_YOLO_WEIGHTS", raising=False)
+    monkeypatch.setattr(
+        vision,
+        "_YOLO_WEIGHTS_KNOWN_LOCATIONS",
+        (tmp_path / "a.pt", tmp_path / "b.pt"),
+    )
+
+    resolved = vision._resolve_yolo_weights()
+    assert resolved == "yolov8n.pt"
+    assert resolved == vision._YOLO_WEIGHTS_NAME
+
+
+def test_default_loader_passes_resolved_absolute_path_to_yolo(
+    tmp_path, monkeypatch
+):
+    """The REAL loader must hand YOLO() the resolved absolute path, not the
+    bare filename. This is the regression guard for bug15: on pre-fix code the
+    loader did ``YOLO("yolov8n.pt")`` (bare -> CWD-relative -> download).
+
+    We inject a fake ``ultralytics`` module so no real model/weights are
+    touched and assert on the path the constructor received.
+    """
+    weights = tmp_path / "yolov8n.pt"
+    weights.write_bytes(b"fake-weights")
+    monkeypatch.setenv("REACHY_YOLO_WEIGHTS", str(weights))
+
+    captured: dict[str, object] = {}
+
+    class _FakeYOLO:
+        def __init__(self, path):
+            captured["path"] = path
+
+        def __call__(self, frame_bgr, verbose=False):  # pragma: no cover
+            return []
+
+    fake_mod = types.ModuleType("ultralytics")
+    fake_mod.YOLO = _FakeYOLO  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ultralytics", fake_mod)
+
+    infer = vision._default_yolo_loader()
+    assert callable(infer)
+    # The load-bearing assertion: an ABSOLUTE existing path, not the bare name.
+    assert captured["path"] == str(weights.resolve())
+    assert captured["path"] != "yolov8n.pt"
+    assert vision.os.path.isabs(captured["path"])  # type: ignore[arg-type]
