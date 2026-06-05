@@ -1196,12 +1196,23 @@ class Guardian:
     def _start_guard_patrol(self) -> None:
         """Spawn the daemon patrol thread (caller holds ``_lifecycle_lock``).
 
-        Idempotent: a live patrol thread is left running. The stop Event is
-        cleared first so a re-enter after a prior exit starts cleanly."""
-        if self._guard_thread is not None and self._guard_thread.is_alive():
-            log.warning("_start_guard_patrol: patrol already running")
-            return
+        Clears the stop Event FIRST, *before* the alive-check. Wave-2 QA
+        (2026-06-05) found that a fresh ENTER landing while a prior DEFERRED-exit
+        patrol thread is still wedged-alive would early-return on is_alive()
+        WITHOUT clearing the stop, so when that thread finally unwedged its loop
+        guard (``not _guard_stop.is_set()``) was still True and it EXITED —
+        leaving guard published engaged but with NO motor owner and the
+        subconscious frozen motor-paused (engaged-but-inert; the exact failure
+        bug9 prevents, via a path bug9 didn't cover). Clearing the stop first
+        RE-ADOPTS the wedged thread: it keeps patrolling under the re-entered
+        session instead of exiting, and we still never spawn a second owner."""
+        # Re-adopt a still-alive (wedged) thread rather than let it exit on a
+        # stale stop: clear BEFORE the alive-check.
         self._guard_stop.clear()
+        if self._guard_thread is not None and self._guard_thread.is_alive():
+            log.warning("_start_guard_patrol: patrol already running — re-adopted "
+                        "the live thread (stop cleared so it keeps patrolling)")
+            return
         self._guard_thread = threading.Thread(
             target=self._guard_patrol_loop, name="guardian-guard-patrol",
             daemon=True,

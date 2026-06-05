@@ -107,6 +107,18 @@ def _is_terminal_row(d: dict) -> bool:
     return bool(d.get("delivered")) and bool(d.get("acknowledged"))
 
 
+def _is_narrator_history_row(d: dict) -> bool:
+    """A WebUI ``POST /notify/narrator`` broadcast-history row — a DIFFERENT
+    schema that shares the queue file: {ts,title,body,urgency,...,aphorism,
+    desire_ids} with NO id/delivered/acknowledged. It is pure history (never a
+    pending notification), so peek_* must skip it SILENTLY and compaction must
+    bound it as its own class — it can never satisfy the delivered+acknowledged
+    terminal predicate, so without this it accumulates without limit and spams a
+    per-tick 'malformed row' warning (Wave-2 QA finding 2026-06-05)."""
+    return (isinstance(d, dict) and "id" not in d
+            and ("desire_ids" in d or "aphorism" in d))
+
+
 def _terminal_row_age_s(d: dict, now: float) -> float | None:
     """Best-effort age of a terminal row, using the most specific timestamp
     available. Returns None if no usable timestamp is present (then the age
@@ -177,6 +189,8 @@ class NotificationQueue:
                     d = json.loads(line)
                 except Exception:
                     continue
+                if _is_narrator_history_row(d):
+                    continue  # narrator broadcast history, not a pending notification
                 if d.get("delivered"):
                     continue
                 filtered = {k: d[k] for k in known if k in d}
@@ -299,20 +313,17 @@ class NotificationQueue:
         if cap <= 0 and max_age <= 0:
             return rewritten
 
-        # Indices of terminal rows, in file order (oldest first).
+        drop: set[int] = set()
+
+        # --- terminal notification rows (delivered AND acknowledged) ---
+        # Indices in file order (oldest first).
         terminal_idx = [
             i for i, d in enumerate(parsed)
             if d is not None and _is_terminal_row(d)
         ]
-        if not terminal_idx:
-            return rewritten
-
-        drop: set[int] = set()
-
         # Count cap: drop all but the most-recent `cap` terminal rows.
         if cap > 0 and len(terminal_idx) > cap:
             drop.update(terminal_idx[:len(terminal_idx) - cap])
-
         # Age cap: drop terminal rows older than max_age (best-effort ts).
         if max_age > 0:
             now = time.time()
@@ -320,6 +331,19 @@ class NotificationQueue:
                 age = _terminal_row_age_s(parsed[i], now)  # type: ignore[arg-type]
                 if age is not None and age > max_age:
                     drop.add(i)
+
+        # --- narrator-history rows (POST /notify/narrator) ---
+        # They share this file but can NEVER become terminal (no id/delivered/
+        # acknowledged), so the terminal path above cannot reclaim them. Bound
+        # them as their own class under the same count cap: keep the most-recent
+        # `cap` by file order, drop the rest (Wave-2 QA finding 2026-06-05).
+        if cap > 0:
+            narrator_idx = [
+                i for i, d in enumerate(parsed)
+                if d is not None and _is_narrator_history_row(d)
+            ]
+            if len(narrator_idx) > cap:
+                drop.update(narrator_idx[:len(narrator_idx) - cap])
 
         if not drop:
             return rewritten

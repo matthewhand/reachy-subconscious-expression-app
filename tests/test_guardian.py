@@ -1352,3 +1352,27 @@ def test_supervisor_reconcile_no_op_on_fresh_reenter(queue, monkeypatch):
         t.join(timeout=1.0)
         keep.set()
         live.join(timeout=1.0)
+
+
+def test_start_guard_patrol_readopts_wedged_thread(queue):
+    """Wave-2 QA fix: a fresh guard ENTER while a prior DEFERRED-exit patrol is
+    still wedged-ALIVE must RE-ADOPT it — clear _guard_stop so that thread keeps
+    patrolling once it unwedges — NOT leave the stop SET (which made the thread
+    exit on its next loop check, leaving guard published engaged with NO motor
+    owner: the engaged-but-inert defect the 2nd QA sweep caught)."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    keep = threading.Event()
+    wedged = threading.Thread(target=keep.wait, daemon=True)
+    wedged.start()
+    # Simulate the deferred-exit state: a still-alive wedged thread + stop SET.
+    g._guard_thread = wedged
+    g._guard_stop.set()
+    try:
+        g._start_guard_patrol()
+        assert not g._guard_stop.is_set(), (
+            "stop must be cleared so the re-adopted wedged thread keeps patrolling")
+        assert g._guard_thread is wedged, "must NOT spawn a second motor owner"
+    finally:
+        keep.set()
+        wedged.join(timeout=1.0)

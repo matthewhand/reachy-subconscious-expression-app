@@ -769,3 +769,41 @@ def test_run_clears_motor_busy_even_when_execute_raises(monkeypatch):
     assert rc == 0
     assert busy.is_set() is False, (
         "a raising motor write left the patrol's ENTER barrier stuck busy")
+
+
+def test_run_downgrades_to_tts_only_when_guard_engages_in_read_set_gap(monkeypatch):
+    """Wave-2 QA fix: the bug1 ENTER-handshake read->set TOCTOU. If guard engages
+    between the per-desire pause read and the motor-busy Event SET, the desire is
+    DOWNGRADED to tts_only (busy left clear) so the subconscious never drives
+    motors the patrol's ENTER barrier did not see it claim."""
+    import threading
+
+    _neutralise_run_deps(monkeypatch)
+    monkeypatch.setattr(_svc, "drain_notifications_to_desires", lambda **k: None)
+
+    busy = threading.Event()
+    calls = []
+    q = MagicMock()
+    q.drain.side_effect = [["d1"]]
+
+    svc = _svc.SubconsciousService(
+        queue=q,
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=MagicMock(),
+        # Pause flips exactly at the read->set boundary: clear until the
+        # subconscious SETS busy (== guard engaging in that gap), True on re-read.
+        motor_paused_fn=lambda: busy.is_set(),
+        motor_busy_event=busy,
+    )
+
+    def _fake_execute(d, reachy, registry, *, tts_only, **kw):
+        calls.append(tts_only)
+        svc._stop.set()
+
+    monkeypatch.setattr(_svc, "execute_desire", _fake_execute)
+
+    rc = svc.run()
+
+    assert rc == 0
+    assert calls == [True], "guard engaged in the read->set gap -> desire must run tts_only"
+    assert busy.is_set() is False, "busy must be released, not left blocking the patrol"

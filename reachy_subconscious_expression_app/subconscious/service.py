@@ -538,18 +538,34 @@ class SubconsciousService:
                                 desire_motor_paused = self._motor_paused_fn()
                                 # Remaining queue depth = items still after this one.
                                 remaining = len(desires) - i - 1
-                                # M24/bug1 — when this desire ACTUALLY drives
-                                # motors (NOT tts_only), flag the guardian's
-                                # motor-busy Event for the whole (blocking ~2-6s)
-                                # execute_desire so the guard patrol's ENTER
-                                # barrier waits for us to finish before issuing
-                                # its first motor command. Cleared in finally even
-                                # if execute_desire raises, so a failed write can
-                                # never leave the patrol blocked. tts_only desires
-                                # touch no motors, so we leave the flag untouched.
+                                # M24/bug1 (+ Wave-2 TOCTOU hardening) — when this
+                                # desire ACTUALLY drives motors (NOT tts_only),
+                                # flag the guardian's motor-busy Event for the whole
+                                # (blocking ~2-6s) execute_desire so the guard
+                                # patrol's ENTER barrier waits for us before its
+                                # first motor command. Cleared in finally even on
+                                # raise. tts_only desires touch no motors.
+                                #
+                                # Close the read->set TOCTOU: a guard ENTER landing
+                                # between the pause read above and the Event set
+                                # could let the patrol's barrier observe the Event
+                                # still clear and issue its first motor command
+                                # while we commit to a real (stale tts_only=False)
+                                # write -> two writers. So AFTER setting the Event
+                                # we RE-READ the pause flag; if guard engaged in
+                                # that gap we DOWNGRADE this desire to tts_only and
+                                # drive no motors the patrol didn't see us claim.
+                                # (If the re-read is still False, guard hadn't
+                                # engaged yet, so any patrol that later spawns sees
+                                # the Event already SET and waits — race closed.)
                                 motor_writing = not desire_motor_paused
                                 if motor_writing:
                                     self._motor_busy_event.set()
+                                    if self._motor_paused_fn():
+                                        # guard engaged in the read->set gap
+                                        desire_motor_paused = True
+                                        motor_writing = False
+                                        self._motor_busy_event.clear()
                                 try:
                                     execute_desire(
                                         d, reachy, self.registry,

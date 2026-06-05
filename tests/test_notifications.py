@@ -800,3 +800,38 @@ def test_compaction_preserves_queue_api_and_stats(q, monkeypatch):
     # ACK, `a` itself is terminal history (delivered+acked) and counts toward
     # the cap, so by most-recent-file-order the survivors are [term-5, a].
     assert _read_ids(q) == ["term-5", a.id]
+
+
+def test_compact_terminal_bounds_narrator_history(monkeypatch):
+    """Wave-2 QA fix: POST /notify/narrator rows (id-less, never delivered+acked,
+    so never 'terminal') are bounded as their OWN class so notifications.jsonl
+    can't grow without limit (the bug11 fix's own contract named this writer)."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "2")
+    q = NotificationQueue(path=Path("/tmp/reachy-test-unused-narrator.jsonl"))
+    narrator = [{"ts": 1.0 + i, "title": "n%d" % i, "aphorism": "a", "desire_ids": []}
+                for i in range(4)]
+    rewritten = [json.dumps(d) for d in narrator]
+    kept = q._compact_terminal(rewritten, list(narrator))
+    joined = "\n".join(kept)
+    assert len(kept) == 2                            # 4 narrator rows -> cap 2
+    assert "n0" not in joined and "n1" not in joined  # oldest dropped
+    assert "n3" in joined                            # most-recent kept
+
+
+def test_peek_undelivered_skips_narrator_history_silently(tmp_path, caplog):
+    """Wave-2 QA fix: narrator-history rows are skipped SILENTLY (no per-tick
+    'malformed notification row' warning) and never surface as pending."""
+    import logging
+
+    qpath = tmp_path / "narr.jsonl"
+    narrator = {"ts": 1.0, "title": "x", "aphorism": "a", "desire_ids": []}
+    pending = {"id": "abc123", "received_at": 1.0,
+               "request": {"message": "hi", "source": "rest"}}
+    qpath.write_text(json.dumps(narrator) + "\n" + json.dumps(pending) + "\n")
+    q = NotificationQueue(path=qpath)
+
+    with caplog.at_level(logging.WARNING):
+        out = q.peek_undelivered()
+
+    assert [n.id for n in out] == ["abc123"]     # narrator skipped, pending returned
+    assert "malformed" not in caplog.text         # no warning spam for narrator rows
