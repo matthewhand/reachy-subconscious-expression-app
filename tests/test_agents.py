@@ -404,6 +404,148 @@ def test_inject_into_live_conv_concurrent_appends_atomic(tmp_path, monkeypatch):
         assert obj["content"] == payload
 
 
+# ---- M24 bug12: bound the conv-inject inbox ------------------------------
+#
+# On the folded/vendor app NOTHING tails conv-inject.jsonl, so the
+# append-only inbox grew without bound on the SD card. _inject_into_live_conv
+# now front-trims to the last REACHY_CONV_INJECT_MAX_LINES lines under the
+# same flock. These regressions FAIL on the pre-fix code (which never trimmed).
+
+
+def test_inject_trims_oldest_lines_past_cap(tmp_path, monkeypatch):
+    """Appending past the cap drops the OLDEST lines and keeps exactly `cap`."""
+    from reachy_subconscious_expression_app.agents import completion_handler
+
+    inj_path = tmp_path / "inject.jsonl"
+    monkeypatch.setattr(completion_handler, "CONV_INJECT_FILE", inj_path)
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "5")
+
+    for i in range(20):
+        completion_handler._inject_into_live_conv(f"msg-{i}")
+
+    lines = inj_path.read_text().splitlines()
+    # Capped at exactly 5 lines, not 20.
+    assert len(lines) == 5
+    contents = [json.loads(ln)["content"] for ln in lines]
+    # The 5 NEWEST survived; the 15 oldest were trimmed.
+    assert contents == [f"msg-{i}" for i in range(15, 20)]
+    assert "msg-0" not in contents  # oldest is gone
+
+
+def test_inject_newest_line_always_present(tmp_path, monkeypatch):
+    """No matter how many appends, the most recent line is never trimmed."""
+    from reachy_subconscious_expression_app.agents import completion_handler
+
+    inj_path = tmp_path / "inject.jsonl"
+    monkeypatch.setattr(completion_handler, "CONV_INJECT_FILE", inj_path)
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "3")
+
+    for i in range(50):
+        completion_handler._inject_into_live_conv(f"line-{i}", role="user")
+
+    lines = inj_path.read_text().splitlines()
+    assert len(lines) == 3
+    last = json.loads(lines[-1])
+    assert last["content"] == "line-49"   # the newest write
+    assert last["role"] == "user"         # role preserved through the trim
+    # Every kept line still parses cleanly (trim didn't corrupt the file).
+    for ln in lines:
+        json.loads(ln)
+
+
+def test_inject_default_cap_bounds_file(tmp_path, monkeypatch):
+    """With no env override, the file is bounded at the built-in default
+    (~100), so an unread inbox cannot grow without limit."""
+    from reachy_subconscious_expression_app.agents import completion_handler
+
+    inj_path = tmp_path / "inject.jsonl"
+    monkeypatch.setattr(completion_handler, "CONV_INJECT_FILE", inj_path)
+    monkeypatch.delenv("REACHY_CONV_INJECT_MAX_LINES", raising=False)
+
+    cap = completion_handler._CONV_INJECT_MAX_LINES_DEFAULT
+    for i in range(cap + 25):
+        completion_handler._inject_into_live_conv(f"d-{i}")
+
+    lines = inj_path.read_text().splitlines()
+    assert len(lines) == cap
+    # Newest preserved.
+    assert json.loads(lines[-1])["content"] == f"d-{cap + 24}"
+
+
+def test_inject_cap_disabled_when_zero_is_unbounded(tmp_path, monkeypatch):
+    """REACHY_CONV_INJECT_MAX_LINES<=0 opts out of trimming (legacy behaviour
+    for an operator who wired up a real consumer)."""
+    from reachy_subconscious_expression_app.agents import completion_handler
+
+    inj_path = tmp_path / "inject.jsonl"
+    monkeypatch.setattr(completion_handler, "CONV_INJECT_FILE", inj_path)
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "0")
+
+    for i in range(30):
+        completion_handler._inject_into_live_conv(f"u-{i}")
+
+    lines = inj_path.read_text().splitlines()
+    assert len(lines) == 30  # nothing trimmed
+    assert json.loads(lines[0])["content"] == "u-0"   # oldest still there
+
+
+def test_conv_inject_max_lines_parsing(monkeypatch):
+    """The cap reader: default when unset/blank, falls back on garbage, clamps
+    negatives to 0 (disabled)."""
+    from reachy_subconscious_expression_app.agents import completion_handler as ch
+
+    monkeypatch.delenv("REACHY_CONV_INJECT_MAX_LINES", raising=False)
+    assert ch._conv_inject_max_lines() == ch._CONV_INJECT_MAX_LINES_DEFAULT
+
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "   ")
+    assert ch._conv_inject_max_lines() == ch._CONV_INJECT_MAX_LINES_DEFAULT
+
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "banana")
+    assert ch._conv_inject_max_lines() == ch._CONV_INJECT_MAX_LINES_DEFAULT
+
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "7")
+    assert ch._conv_inject_max_lines() == 7
+
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "-4")
+    assert ch._conv_inject_max_lines() == 0
+
+
+def test_inject_trim_coexists_with_flock(tmp_path, monkeypatch):
+    """The trim runs UNDER the existing flock: concurrent threads with a tight
+    cap still yield a file where (a) it is bounded at the cap and (b) every
+    surviving line parses cleanly as JSON (no interleaving / no half-rewrite).
+    Skipped where fcntl is unavailable."""
+    pytest.importorskip("fcntl")
+    from reachy_subconscious_expression_app.agents import completion_handler
+
+    inj_path = tmp_path / "inject.jsonl"
+    monkeypatch.setattr(completion_handler, "CONV_INJECT_FILE", inj_path)
+    monkeypatch.setenv("REACHY_CONV_INJECT_MAX_LINES", "10")
+
+    import threading
+    N_THREADS = 4
+    N_PER_THREAD = 60
+    payload = "y" * 2048  # chonky enough that an interleave would corrupt a line
+
+    def _worker(tid):
+        for i in range(N_PER_THREAD):
+            completion_handler._inject_into_live_conv(f"{tid}:{i}:{payload}")
+
+    threads = [threading.Thread(target=_worker, args=(t,))
+               for t in range(N_THREADS)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    lines = inj_path.read_text().splitlines()
+    # Bounded at the cap regardless of how many total writes landed.
+    assert len(lines) == 10
+    for ln in lines:
+        obj = json.loads(ln)            # every line is intact JSON
+        assert obj["content"].endswith(payload)
+
+
 @pytest.mark.asyncio
 async def test_completion_falls_back_to_final_when_stream_drops(tmp_path, monkeypatch):
     """SSE never emits a terminal event → handler must still call final()

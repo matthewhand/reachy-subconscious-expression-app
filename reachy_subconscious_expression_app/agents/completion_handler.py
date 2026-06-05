@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -42,6 +43,34 @@ CONV_ALIVE_MAX_AGE_S = 30.0
 # losing this on a reboot drops queued context, so it persists.
 # Env REACHY_CONV_INJECT_FILE wins for test isolation.
 CONV_INJECT_FILE = _persistent_path("REACHY_CONV_INJECT_FILE", "conv-inject.jsonl")
+
+# M24 (bug12) — bound the inject inbox. On the folded/vendor app nothing tails
+# this file (the vendor has no inject-file reader — see conv_agent_tool.py), so
+# the append-only inbox would otherwise grow without limit on the SD card,
+# ~KB per agent-completion / /simulate/text submission. After every append we
+# front-trim to the last N lines (oldest dropped, newest always kept) while
+# still holding the same fcntl.flock(LOCK_EX), so the cap is consistent across
+# concurrent writers and the per-line atomicity contract is unchanged.
+#
+# REACHY_CONV_INJECT_MAX_LINES tunes the cap; <= 0 disables trimming (the
+# legacy unbounded behaviour, for an operator who has wired up a real
+# consumer). A malformed value falls back to the default rather than crashing.
+_CONV_INJECT_MAX_LINES_DEFAULT = 100
+
+
+def _conv_inject_max_lines() -> int:
+    """Read REACHY_CONV_INJECT_MAX_LINES live (so tests/ops can change it
+    without reimporting). Malformed -> default; <= 0 -> 0 (no trimming)."""
+    raw = os.environ.get("REACHY_CONV_INJECT_MAX_LINES")
+    if raw is None or raw.strip() == "":
+        return _CONV_INJECT_MAX_LINES_DEFAULT
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        log.warning("bad REACHY_CONV_INJECT_MAX_LINES=%r; using default %d",
+                    raw, _CONV_INJECT_MAX_LINES_DEFAULT)
+        return _CONV_INJECT_MAX_LINES_DEFAULT
+    return max(n, 0)
 
 
 def conv_app_is_active() -> bool:
@@ -156,9 +185,17 @@ def _inject_into_live_conv(text: str, *, role: str = "system") -> None:
     Concurrent writers (multiple completion_handler coroutines today; the
     M48.2 drainer soon) could interleave bytes within a JSONL line if we
     just opened in append mode. We hold an fcntl.flock(LOCK_EX) across
-    open → write → flush → close so each line lands atomically. On
+    open → write → flush → (trim) → close so each line lands atomically. On
     platforms without fcntl (Windows), we fall back to the plain append —
-    this file is only consumed on Linux."""
+    this file is only consumed on Linux.
+
+    M24 (bug12): after appending we front-trim the file to the last
+    ``_conv_inject_max_lines()`` lines *while still holding the lock*, so the
+    folded/vendor app (which never reads this inbox) can't grow it without
+    bound on the SD card. The newest line is always kept; only the oldest are
+    dropped. The trim is in-place on the same locked descriptor, so other
+    processes still see one consistent file and the per-line atomicity
+    contract is unchanged."""
     inj = CONV_INJECT_FILE
     inj.parent.mkdir(parents=True, exist_ok=True)
     import json as _json
@@ -167,13 +204,17 @@ def _inject_into_live_conv(text: str, *, role: str = "system") -> None:
         import fcntl as _fcntl
     except ImportError:
         _fcntl = None
-    f = inj.open("a")
+    # "a+" (not "a") so the SAME locked descriptor can read the file back and
+    # rewrite it for the trim without dropping the lock. Appends still always
+    # land at EOF regardless of the read offset.
+    f = inj.open("a+")
     try:
         if _fcntl is not None:
             _fcntl.flock(f, _fcntl.LOCK_EX)
         try:
             f.write(line + "\n")
             f.flush()
+            _trim_inject_file_locked(f, _conv_inject_max_lines())
         finally:
             if _fcntl is not None:
                 try:
@@ -183,6 +224,35 @@ def _inject_into_live_conv(text: str, *, role: str = "system") -> None:
     finally:
         f.close()
     log.info("injected %d-char %s-role note into live conv", len(text), role)
+
+
+def _trim_inject_file_locked(f, max_lines: int) -> None:
+    """Front-trim the open inject file to its last ``max_lines`` lines.
+
+    MUST be called with ``fcntl.flock(LOCK_EX)`` already held on ``f`` (opened
+    in a read+append mode such as ``"a+"``). Reads the whole file from offset 0
+    and, only if it exceeds the cap, rewrites it in place to the trailing
+    ``max_lines`` lines — oldest dropped, newest kept. Doing this under the same
+    lock means no other process can append between the read and the rewrite, so
+    the cap is exact and no line is ever lost or duplicated.
+
+    ``max_lines <= 0`` disables trimming (legacy unbounded behaviour). Any I/O
+    error is swallowed: failing to trim must never break the (already
+    committed) append, and the next append will retry the trim."""
+    if max_lines <= 0:
+        return
+    try:
+        f.seek(0)
+        lines = f.read().splitlines()
+        if len(lines) <= max_lines:
+            return
+        kept = lines[-max_lines:]
+        f.seek(0)
+        f.truncate()
+        f.write("\n".join(kept) + "\n")
+        f.flush()
+    except Exception:
+        log.debug("conv-inject trim failed (non-fatal)", exc_info=True)
 
 
 def _enqueue_as_notification(text: str, *, agent_name: str) -> None:
