@@ -24,6 +24,23 @@ loaded text. The two realtime handlers bind that function by NAME at module top
 already-imported handler. We therefore patch the function on the ``prompts``
 module AND rebind it on every already-imported handler module that holds a
 reference — and restore all of them on teardown.
+
+**Lazy-import seam (M24 bug6).** The vendor imports the realtime handler
+*lazily* inside ``run()`` — i.e. *after* :func:`install_prompt_filter` has
+already executed. At install time the handler module is therefore absent from
+``sys.modules``, so an install that only rebinds *already-imported* handlers
+that still hold the *original* function cannot reach it; the handler later does
+``from ...prompts import get_session_instructions`` and binds straight to the
+wrapper. A naïve teardown that restores only the handlers captured at install
+time then leaves that lazily-bound wrapper pinned on the handler module forever,
+and across sessions the identity-against-original guard never matches again. To
+make the filter removable from a lazily-imported handler we *tag* our wrapper
+(:data:`_FILTER_TAG`) and stash the true vendor original on it
+(:data:`_ORIGINAL_ATTR`); install and remove then detect/replace/unwrap any
+binding that is our tagged wrapper — not merely the ones that still equal the
+original. Install is idempotent (it unwraps before re-wrapping, never nesting),
+and remove fully restores the vendor original even on an already-imported (or
+lazily-bound) handler.
 """
 
 from __future__ import annotations
@@ -36,10 +53,41 @@ log = logging.getLogger("conscious.conv_prompt")
 # Handler modules that do ``from ...prompts import get_session_instructions``
 # at module top and call it by the bound name. We must rebind the symbol on
 # each of these (if already imported) for the wrap to take effect this session.
+#
+# NOTE: the vendor imports these LAZILY inside run() (after install ran), so a
+# handler is frequently NOT in sys.modules at install time. install/remove
+# therefore also scan these names at *remove* time and reclaim any binding that
+# carries our tag (see _FILTER_TAG), not just the ones recorded at install.
 _HANDLER_MODULES = (
     "reachy_mini_conversation_app.openai_realtime",
     "reachy_mini_conversation_app.gemini_live",
 )
+
+# Attribute stamped on our wrapper so it is recognisable by identity-independent
+# inspection: any binding carrying this is one of *our* filters (possibly from
+# an earlier session) and is safe to unwrap/replace. Distinguishes our wrapper
+# from an unrelated function a handler legitimately holds — those we never touch.
+_FILTER_TAG = "_reachy_prompt_filter"
+# Attribute on our wrapper holding the TRUE vendor original it wraps, so we can
+# restore the genuine function even from a stale wrapper we did not create this
+# session (and unwrap idempotently without nesting wrappers).
+_ORIGINAL_ATTR = "_reachy_prompt_filter_original"
+
+
+def _is_our_filter(fn) -> bool:
+    """True iff ``fn`` is one of our tagged prompt-filter wrappers."""
+    return callable(fn) and getattr(fn, _FILTER_TAG, False) is True
+
+
+def _unwrap(fn):
+    """Return the underlying vendor original if ``fn`` is our wrapper, else ``fn``.
+
+    Idempotent and safe on arbitrary callables: a non-wrapper is returned
+    unchanged, and a wrapper resolves to the genuine vendor function it stashed.
+    """
+    if _is_our_filter(fn):
+        return getattr(fn, _ORIGINAL_ATTR, fn)
+    return fn
 
 # Substrings identifying movement/expression instruction lines to drop. Matched
 # case-insensitively against each stripped line. Kept deliberately narrow so an
@@ -92,7 +140,10 @@ def install_prompt_filter():
                   exc_info=True)
         return None
     try:
-        original = prompts.get_session_instructions
+        # Idempotent: if the module already holds one of our wrappers (e.g. a
+        # stale install, or a double install_prompt_filter() call), unwrap to
+        # the TRUE vendor original first so we never nest filters.
+        original = _unwrap(prompts.get_session_instructions)
 
         def _wrapped() -> str:
             raw = original()
@@ -102,14 +153,25 @@ def install_prompt_filter():
                 log.exception("prompt filter failed — using raw instructions")
                 return raw
 
+        # Tag the wrapper so install/remove can recognise it by inspection
+        # (identity-independent) and recover the genuine vendor function from it
+        # — including across sessions and on a lazily-imported handler.
+        setattr(_wrapped, _FILTER_TAG, True)
+        setattr(_wrapped, _ORIGINAL_ATTR, original)
+
         # Patch the source module (for any future lazy import) ...
         prompts.get_session_instructions = _wrapped  # type: ignore[assignment]
-        # ... and rebind on every already-imported handler that holds its own
-        # reference to the original by name.
+        # ... and rebind on every already-imported handler that holds either the
+        # vendor original OR one of our (possibly stale) wrappers by name. The
+        # tag check reclaims a handler that bound a *previous* session's wrapper
+        # — which an is-original guard alone would miss forever.
         rebound = []
         for mod_name in _HANDLER_MODULES:
             mod = sys.modules.get(mod_name)
-            if mod is not None and getattr(mod, "get_session_instructions", None) is original:
+            if mod is None:
+                continue
+            cur = getattr(mod, "get_session_instructions", None)
+            if cur is original or _is_our_filter(cur):
                 mod.get_session_instructions = _wrapped  # type: ignore[attr-defined]
                 rebound.append(mod_name)
         log.info("installed conv prompt filter (rebound handlers: %s)",
@@ -123,17 +185,40 @@ def install_prompt_filter():
 def remove_prompt_filter(token) -> None:
     """Restore ``get_session_instructions`` from an :func:`install_prompt_filter`
     token. Safe with ``None``. Best-effort — failures are swallowed.
+
+    Crucially this does NOT rely on the handler list captured at install time:
+    the vendor imports the realtime handler *lazily* after install ran, so the
+    handler that actually holds our wrapper was absent then and is not in the
+    token's ``rebound`` list. We therefore scan EVERY known handler module and
+    unwrap any binding carrying our tag, recovering the genuine vendor function
+    from the wrapper itself — so an already-imported (or lazily-bound) handler is
+    fully restored, never left pinned to a stale wrapper across sessions.
     """
     if token is None:
         return
     try:
-        import reachy_mini_conversation_app.prompts as prompts
-        original, rebound = token
-        prompts.get_session_instructions = original  # type: ignore[assignment]
-        for mod_name in rebound:
+        original, _rebound = token
+        try:
+            import reachy_mini_conversation_app.prompts as prompts
+            # Restore the source module only if it still holds one of OUR
+            # wrappers — never clobber an unrelated re-patch by someone else.
+            if _is_our_filter(getattr(prompts, "get_session_instructions", None)):
+                prompts.get_session_instructions = original  # type: ignore[assignment]
+        except Exception:
+            log.debug("prompt-filter: prompts module restore skipped",
+                      exc_info=True)
+        # Unwrap every handler that currently holds one of our tagged wrappers,
+        # regardless of whether it was imported at install time. Recover each
+        # binding's true vendor original from the wrapper (falling back to the
+        # token original) so a stale cross-session wrapper is also reclaimed.
+        for mod_name in _HANDLER_MODULES:
             mod = sys.modules.get(mod_name)
-            if mod is not None:
-                mod.get_session_instructions = original  # type: ignore[attr-defined]
+            if mod is None:
+                continue
+            cur = getattr(mod, "get_session_instructions", None)
+            if _is_our_filter(cur):
+                restored = getattr(cur, _ORIGINAL_ATTR, original)
+                mod.get_session_instructions = restored  # type: ignore[attr-defined]
         log.info("restored conv prompt loader")
     except Exception:
         log.debug("prompt-filter restore failed (non-fatal)", exc_info=True)

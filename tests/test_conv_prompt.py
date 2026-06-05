@@ -123,3 +123,143 @@ def test_handler_not_rebound_if_it_holds_a_different_ref(fake_conv):
     conv_prompt.remove_prompt_filter(token)
     # restore leaves the divergent handler as-is.
     assert openai_mod.get_session_instructions is _other
+
+
+# --------------------------------------------------------------------------
+# M24 bug6 — folded-seam leak: the vendor imports the realtime handler LAZILY
+# inside run(), i.e. AFTER install_prompt_filter ran. So at install time the
+# handler module is absent; it later binds the wrapper by name. The pre-fix
+# remove path restored only handlers captured at install time, leaving the
+# lazily-bound wrapper pinned forever (and stale across sessions). These tests
+# pin the lazy-import + idempotency contract and FAIL on the pre-fix code.
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_prompts_only(monkeypatch):
+    """Only the ``prompts`` module exists at install time (handlers are lazy).
+
+    Mirrors the real vendor: ``run()`` does
+    ``from ...openai_realtime import OpenaiRealtimeHandler`` which, on first
+    import, runs ``from ...prompts import get_session_instructions`` at the
+    handler module top — binding whatever ``prompts`` exposes *at that moment*.
+    """
+    prompts = types.ModuleType("reachy_mini_conversation_app.prompts")
+
+    def _original() -> str:
+        return _RAW
+
+    prompts.get_session_instructions = _original
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.prompts", prompts)
+    # Ensure no stale handler modules linger from another test.
+    for name in (
+        "reachy_mini_conversation_app.openai_realtime",
+        "reachy_mini_conversation_app.gemini_live",
+    ):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    return prompts, _original
+
+
+def _lazy_import_handler(monkeypatch, mod_name, prompts):
+    """Simulate the vendor's lazy handler import binding the name *now*."""
+    handler = types.ModuleType(mod_name)
+    # ``from ...prompts import get_session_instructions`` == bind current value.
+    handler.get_session_instructions = prompts.get_session_instructions
+    monkeypatch.setitem(sys.modules, mod_name, handler)
+    return handler
+
+
+def test_remove_restores_lazily_imported_handler(fake_prompts_only, monkeypatch):
+    """install -> lazy handler import (binds wrapper) -> remove restores vendor.
+
+    This is the bug6 leak: the handler appears only AFTER install, so it binds
+    the wrapper; remove must still reclaim it. Pre-fix, remove iterates only the
+    (empty) install-time list and leaves the wrapper pinned — so this asserts the
+    handler is the genuine original again after remove.
+    """
+    prompts, original = fake_prompts_only
+    mod_name = "reachy_mini_conversation_app.openai_realtime"
+
+    token = conv_prompt.install_prompt_filter()
+    assert token is not None
+    # Handler imported lazily AFTER install -> binds the patched wrapper.
+    handler = _lazy_import_handler(monkeypatch, mod_name, prompts)
+    assert handler.get_session_instructions is not original  # bound the wrapper
+    assert "animated automatically" in handler.get_session_instructions().lower()
+
+    conv_prompt.remove_prompt_filter(token)
+
+    # The lazily-bound handler is fully restored to the vendor original.
+    assert handler.get_session_instructions is original
+    assert handler.get_session_instructions() == _RAW
+    # And the source module is restored too.
+    assert prompts.get_session_instructions is original
+
+
+def test_install_is_idempotent_no_double_wrap(fake_prompts_only):
+    """install -> install does not nest wrappers (single-filtered output).
+
+    The second install must unwrap our first wrapper before re-wrapping, so the
+    captured original is the TRUE vendor function (not our wrapper) and the
+    output is filtered exactly once.
+    """
+    prompts, original = fake_prompts_only
+
+    t1 = conv_prompt.install_prompt_filter()
+    first_wrapper = prompts.get_session_instructions
+    assert first_wrapper is not original
+
+    t2 = conv_prompt.install_prompt_filter()
+    second_wrapper = prompts.get_session_instructions
+    # A fresh wrapper replaced the first (no nesting kept around).
+    assert second_wrapper is not first_wrapper
+    # The second wrapper wraps the genuine vendor original, NOT our first wrapper.
+    assert getattr(second_wrapper, conv_prompt._ORIGINAL_ATTR) is original
+    # Token's recorded original is likewise the vendor original, not a wrapper.
+    assert t2[0] is original
+
+    # Output is single-filtered: the override clause appears exactly once and no
+    # raw movement line survives (double-wrapping would not reintroduce markers,
+    # so we assert single application of the override block precisely).
+    out = prompts.get_session_instructions()
+    assert out.count("## BODY & MOVEMENT") == 1
+    assert "the head can move" not in out.lower()
+
+    # A single remove fully restores the vendor original (no residual wrapper).
+    conv_prompt.remove_prompt_filter(t2)
+    assert prompts.get_session_instructions is original
+    assert prompts.get_session_instructions() == _RAW
+    # t1's token is now a no-op (nothing of ours remains) and must not raise.
+    conv_prompt.remove_prompt_filter(t1)
+    assert prompts.get_session_instructions is original
+
+
+def test_cross_session_no_stale_wrapper_leak(fake_prompts_only, monkeypatch):
+    """Across sessions, a lazily-bound handler never keeps a session-1 wrapper.
+
+    Reproduces the documented cross-session leak: session 1 installs, the handler
+    binds the wrapper lazily, session 1 removes; session 2 installs and removes.
+    The handler must end each session at the genuine vendor original — never
+    pinned to an earlier session's wrapper.
+    """
+    prompts, original = fake_prompts_only
+    mod_name = "reachy_mini_conversation_app.gemini_live"
+
+    # --- Session 1 ---
+    t1 = conv_prompt.install_prompt_filter()
+    handler = _lazy_import_handler(monkeypatch, mod_name, prompts)
+    session1_wrapper = handler.get_session_instructions
+    assert session1_wrapper is not original
+    conv_prompt.remove_prompt_filter(t1)
+    assert handler.get_session_instructions is original  # reclaimed, not stale
+
+    # --- Session 2 (handler module persists in sys.modules, as in the real
+    #     long-lived guardian process) ---
+    t2 = conv_prompt.install_prompt_filter()
+    # Re-install must reach the already-imported handler and re-point it.
+    assert conv_prompt._is_our_filter(handler.get_session_instructions)
+    # It is NOT the stale session-1 wrapper object.
+    assert handler.get_session_instructions is not session1_wrapper
+    conv_prompt.remove_prompt_filter(t2)
+    assert handler.get_session_instructions is original
+    assert handler.get_session_instructions() == _RAW
