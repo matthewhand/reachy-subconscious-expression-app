@@ -56,6 +56,25 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_persona_file(monkeypatch, tmp_path):
+    """Redirect the file-backed "current persona" pick into the test's tmp dir.
+
+    ``personas.current_persona_file()`` resolves ``REACHY_CURRENT_PERSONA_FILE``
+    on every call, so defaulting it to a tmp path here guarantees no test can
+    read or write the operator's real ``~/.config/reachy/current_persona.txt`` —
+    even tests that don't set their own override. Before this, the path was a
+    module constant frozen at first import: a test that imported ``personas``
+    before setting the env var (any cross-file import order, e.g. under shuffled
+    runs) wrote the REAL file via ``set_current_persona``/``POST /personas/select``
+    and leaked it across tests, flipping ``is_default`` (observed 2026-06-05:
+    ``test_personas_current_returns_default_when_no_pick`` failed because a
+    sibling test had left a real pick on disk). Tests needing a specific path
+    still override the env var inside their own body/fixture.
+    """
+    monkeypatch.setenv("REACHY_CURRENT_PERSONA_FILE", str(tmp_path / "current_persona.txt"))
+
+
+@pytest.fixture(autouse=True)
 def _noop_volume_controller_by_default(request, monkeypatch):
     """Keep guardian sleep()/wake() tests from shelling out to real ALSA amixer (M90).
 

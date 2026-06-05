@@ -302,14 +302,15 @@ def register(app) -> None:
         """Read the currently-selected persona (file-backed, persists across restarts).
 
         Returns the full persona record so callers don't need a second lookup."""
-        from reachy_subconscious_expression_app.personas import current_persona, CURRENT_PERSONA_FILE
+        from reachy_subconscious_expression_app.personas import current_persona, current_persona_file
         p = current_persona()
+        pf = current_persona_file()
         return JSONResponse({
             "id": p.id, "name": p.name, "voice": p.voice,
             "attitude": p.attitude, "wake_emotion": p.wake_emotion,
             "description": p.description,
-            "source_file": str(CURRENT_PERSONA_FILE),
-            "is_default": not CURRENT_PERSONA_FILE.exists(),
+            "source_file": str(pf),
+            "is_default": not pf.exists(),
         })
 
     @app.post("/personas/select", tags=["expression"], dependencies=_FAMILY,

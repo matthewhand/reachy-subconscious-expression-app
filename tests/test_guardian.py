@@ -220,7 +220,7 @@ def test_wake_switches_persona_and_self_announces(queue, tmp_path, monkeypatch):
     """
     import reachy_subconscious_expression_app.personas as personas
     persona_file = tmp_path / "current_persona.txt"
-    monkeypatch.setattr(personas, "CURRENT_PERSONA_FILE", persona_file)
+    monkeypatch.setenv("REACHY_CURRENT_PERSONA_FILE", str(persona_file))
     # also reset the inactivity/activity file so the IDLE branch is clean
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",

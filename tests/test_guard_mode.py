@@ -369,9 +369,8 @@ def test_guard_flags_default_off(queue):
 
 def test_non_guard_wake_does_not_engage_guard(queue, lc_paths, monkeypatch):
     """A normal persona wake-word must never engage guard mode."""
-    import reachy_subconscious_expression_app.personas as personas
-    monkeypatch.setattr(personas, "CURRENT_PERSONA_FILE",
-                        lc_paths / "current_persona.txt")
+    monkeypatch.setenv("REACHY_CURRENT_PERSONA_FILE",
+                       str(lc_paths / "current_persona.txt"))
     monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
     g = Guardian(state=StateMachine(initial=State.SLEEPING),
                  queue=queue, conscious=RecordingHook())

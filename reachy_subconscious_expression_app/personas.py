@@ -140,16 +140,26 @@ def list_personas() -> list[Persona]:
 import os
 from pathlib import Path
 
-CURRENT_PERSONA_FILE = Path(
-    os.environ.get("REACHY_CURRENT_PERSONA_FILE")
-    or (Path.home() / ".config" / "reachy" / "current_persona.txt")
-)
+# Default location of the file-backed pick. The path is resolved *live* via
+# current_persona_file() (which re-reads REACHY_CURRENT_PERSONA_FILE on every
+# call), NOT frozen into a module constant. Freezing at first import meant an
+# env override set after personas was already imported was silently ignored, so
+# reads/writes hit the operator's real ~/.config file and leaked across tests.
+# Same pattern as live_contracts._resolve().
+CURRENT_PERSONA_FILE_DEFAULT = Path.home() / ".config" / "reachy" / "current_persona.txt"
+
+
+def current_persona_file() -> Path:
+    """Resolve the current-persona file, honoring REACHY_CURRENT_PERSONA_FILE on
+    each call regardless of import order."""
+    override = os.environ.get("REACHY_CURRENT_PERSONA_FILE")
+    return Path(override) if override else CURRENT_PERSONA_FILE_DEFAULT
 
 
 def current_persona() -> Persona:
     """Read the currently-selected persona from disk; default if missing/bad."""
     try:
-        name = CURRENT_PERSONA_FILE.read_text().strip()
+        name = current_persona_file().read_text().strip()
     except (FileNotFoundError, OSError):
         return default_persona()
     p = persona_by_name(name) or WAKE_TO_PERSONA.get(name)
@@ -179,8 +189,9 @@ def set_current_persona(name_or_id: str) -> Persona:
             f"unknown persona '{name_or_id}'; "
             f"valid names: {[x.name for x in PERSONAS]}"
         )
-    CURRENT_PERSONA_FILE.parent.mkdir(parents=True, exist_ok=True)
-    CURRENT_PERSONA_FILE.write_text(p.name + "\n")
+    pf = current_persona_file()
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(p.name + "\n")
     # M55.2 — notify observers (e.g. guardian wake-cache re-synth). Each
     # listener is exception-isolated.
     import logging as _logging
@@ -196,7 +207,7 @@ def set_current_persona(name_or_id: str) -> Persona:
 def clear_current_persona() -> bool:
     """Forget the persisted pick (next `current_persona()` returns default)."""
     try:
-        CURRENT_PERSONA_FILE.unlink()
+        current_persona_file().unlink()
         return True
     except FileNotFoundError:
         return False
