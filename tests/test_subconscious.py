@@ -688,3 +688,84 @@ def test_run_rereads_motor_pause_per_desire(monkeypatch):
     # Old read-once-per-batch code records [False, False, False]; per-desire
     # re-read makes the takeover land on desires 2 and 3.
     assert calls == [False, True, True]
+
+
+def test_run_flags_motor_busy_around_real_motor_write(monkeypatch):
+    """M24/bug1 — the subconscious SETs the guardian's motor-busy Event around a
+    desire that ACTUALLY drives motors (tts_only=False) so the guard patrol's
+    ENTER barrier can wait for the in-flight play_move to finish, and it leaves
+    the flag CLEAR for a tts_only desire (which touches no motors). We record the
+    flag state observed INSIDE execute_desire."""
+    import threading
+
+    _neutralise_run_deps(monkeypatch)
+    monkeypatch.setattr(_svc, "drain_notifications_to_desires", lambda **k: None)
+
+    busy = threading.Event()
+    observed: list[bool] = []
+    # Desire 1 drives motors (paused False); desire 2 is paused (tts_only True).
+    paused_seq = {"vals": [False, True]}
+    q = MagicMock()
+    q.drain.side_effect = [["d1", "d2"]]
+
+    svc = _svc.SubconsciousService(
+        queue=q,
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=MagicMock(),
+        motor_paused_fn=lambda: paused_seq["vals"][min(len(observed),
+                                                       len(paused_seq["vals"]) - 1)],
+        motor_busy_event=busy,
+    )
+
+    def _fake_execute(d, reachy, registry, *, tts_only, **kw):
+        # The flag must be SET iff this desire actually drives motors.
+        observed.append(busy.is_set())
+        if len(observed) >= 2:
+            svc._stop.set()
+
+    monkeypatch.setattr(_svc, "execute_desire", _fake_execute)
+
+    rc = svc.run()
+
+    assert rc == 0
+    # Desire 1 (motor write): flag SET during the call. Desire 2 (tts_only):
+    # flag left CLEAR (no motors touched).
+    assert observed == [True, False]
+    # And after the whole batch the flag is CLEAR again (finally ran).
+    assert busy.is_set() is False
+
+
+def test_run_clears_motor_busy_even_when_execute_raises(monkeypatch):
+    """M24/bug1 — the motor-busy Event MUST be cleared in a finally: if a motor
+    write (execute_desire) raises mid-flight, the patrol's ENTER barrier must not
+    be left blocked forever on a stuck busy flag."""
+    import threading
+
+    _neutralise_run_deps(monkeypatch)
+    monkeypatch.setattr(_svc, "drain_notifications_to_desires", lambda **k: None)
+
+    busy = threading.Event()
+    q = MagicMock()
+    q.drain.side_effect = [["d1"]]
+
+    svc = _svc.SubconsciousService(
+        queue=q,
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=MagicMock(),
+        motor_paused_fn=lambda: False,   # a real motor write -> flag is set
+        motor_busy_event=busy,
+    )
+
+    def _boom(d, reachy, registry, *, tts_only, **kw):
+        # Flag was set just before this call; raising must still clear it.
+        assert busy.is_set() is True
+        svc._stop.set()
+        raise RuntimeError("Motor communication error!")
+
+    monkeypatch.setattr(_svc, "execute_desire", _boom)
+
+    rc = svc.run()
+
+    assert rc == 0
+    assert busy.is_set() is False, (
+        "a raising motor write left the patrol's ENTER barrier stuck busy")

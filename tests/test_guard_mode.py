@@ -73,9 +73,14 @@ def _mock_patrol(monkeypatch, g: Guardian) -> dict[str, int]:
         calls["start"] += 1
         g._guard_thread = _FakeThread()
 
-    def _stop() -> None:
+    def _stop() -> bool:
+        # M24/bug3 — the real _stop_guard_patrol RETURNS whether the patrol
+        # thread actually terminated; _exit_guard_mode only clears the motor
+        # pause when that's True. The mock models a CLEAN stop (True) so the
+        # normal-exit semantics (pause cleared on EXIT) are preserved.
         calls["stop"] += 1
         g._guard_thread = None
+        return True
 
     monkeypatch.setattr(g, "_start_guard_patrol", _start)
     monkeypatch.setattr(g, "_stop_guard_patrol", _stop)
@@ -626,3 +631,334 @@ def test_sleep_while_guarding_restores_auto_body_yaw(queue, lc_paths, monkeypatc
     assert g._guard_thread is None
     assert reachy.auto_body_yaw_calls[-1] is True, (
         "sleep-while-guarding must restore automatic_body_yaw on the way out")
+
+
+# ---- M24/bug1: ENTER-race motor-busy handshake ----------------------------
+
+
+def test_patrol_waits_while_subconscious_motor_busy_then_proceeds(
+        queue, lc_paths, monkeypatch):
+    """M24/bug1 — the patrol thread must NOT issue its first motor command (the
+    auto-body-yaw disable + first pan) while the subconscious is mid motor-write.
+    Model: SET the motor-busy Event, start the real patrol loop, and assert it
+    does NOT touch the motors; CLEAR the Event and assert it then disables auto
+    body yaw + pans. Pre-fix (no barrier) the disable fires immediately."""
+    monkeypatch.setenv("REACHY_GUARD_SETTLE_S", "0.01")
+    monkeypatch.setenv("REACHY_GUARD_BASE_DELAY_S", "0.01")
+    # Generous wait cap so the barrier is clearly the thing gating, not a timeout.
+    monkeypatch.setenv("REACHY_GUARD_ENTER_MOTOR_WAIT_S", "5")
+    reachy = _FakeReachy()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), reachy=reachy)
+    monkeypatch.setattr(_orch, "_get_guard_detector",
+                        lambda: _orch._NullDetector())
+
+    # The subconscious is mid motor-write: the busy flag is SET before the patrol
+    # starts (mirrors a guard ENTER landing during an in-flight play_move).
+    g._subconscious_motor_busy.set()
+    g._guard_mode_active = True
+    g._guard_stop.clear()
+
+    t = threading.Thread(target=g._guard_patrol_loop, daemon=True)
+    t.start()
+    try:
+        # While busy, the patrol must issue NO motor command at all — not the
+        # auto-body-yaw disable, not a pan. Give it ample time to (wrongly) act.
+        time.sleep(0.4)
+        assert reachy.auto_body_yaw_calls == [], (
+            "patrol disabled auto body yaw while subconscious was motor-busy")
+        assert reachy.pans == [], "patrol panned while subconscious was motor-busy"
+
+        # The in-flight write finishes: clear the flag. The patrol must now
+        # proceed — disable auto body yaw (False first) and pan.
+        g._subconscious_motor_busy.clear()
+        assert _wait_for(lambda: reachy.auto_body_yaw_calls), (
+            "patrol never proceeded after the motor-busy flag cleared")
+        assert reachy.auto_body_yaw_calls[0] is False
+        assert _wait_for(lambda: reachy.pans), "patrol never panned after clear"
+    finally:
+        g._guard_mode_active = False
+        g._guard_stop.set()
+        t.join(timeout=3.0)
+    assert not t.is_alive()
+
+
+def test_patrol_enter_barrier_is_bounded(queue, lc_paths, monkeypatch):
+    """M24/bug1 — the ENTER barrier is BOUNDED: a wedged subconscious write (the
+    busy flag never clears) must not stall the patrol forever. With a tiny cap
+    the patrol proceeds anyway and drives the motors."""
+    monkeypatch.setenv("REACHY_GUARD_SETTLE_S", "0.01")
+    monkeypatch.setenv("REACHY_GUARD_BASE_DELAY_S", "0.01")
+    monkeypatch.setenv("REACHY_GUARD_ENTER_MOTOR_WAIT_S", "0.2")
+    reachy = _FakeReachy()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), reachy=reachy)
+    monkeypatch.setattr(_orch, "_get_guard_detector",
+                        lambda: _orch._NullDetector())
+
+    # Busy flag stays SET for the whole test (a wedged write).
+    g._subconscious_motor_busy.set()
+    g._guard_mode_active = True
+    g._guard_stop.clear()
+
+    t = threading.Thread(target=g._guard_patrol_loop, daemon=True)
+    t.start()
+    try:
+        # Despite the flag never clearing, the bounded wait elapses and the
+        # patrol proceeds (disables auto body yaw + pans).
+        assert _wait_for(lambda: reachy.auto_body_yaw_calls, timeout=3.0), (
+            "bounded ENTER barrier did not elapse — patrol stalled forever")
+        assert reachy.auto_body_yaw_calls[0] is False
+    finally:
+        g._guard_mode_active = False
+        g._guard_stop.set()
+        t.join(timeout=3.0)
+    assert not t.is_alive()
+
+
+def test_wait_subconscious_motor_idle_returns_immediately_when_clear(queue):
+    """The barrier helper returns True at once when the subconscious is idle
+    (the common case — no in-flight write on ENTER)."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    assert g._subconscious_motor_busy.is_set() is False
+    t0 = time.monotonic()
+    assert g._wait_subconscious_motor_idle(5.0) is True
+    assert time.monotonic() - t0 < 1.0  # did not wait
+
+
+def test_wait_subconscious_motor_idle_times_out_when_wedged(queue):
+    """The barrier helper returns False (bounded) when the busy flag never
+    clears, rather than blocking forever."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._subconscious_motor_busy.set()
+    t0 = time.monotonic()
+    assert g._wait_subconscious_motor_idle(0.2) is False
+    assert time.monotonic() - t0 >= 0.2
+
+
+def test_motor_busy_event_injected_into_subconscious(queue, lc_paths, monkeypatch):
+    """The guardian's long-lived motor-busy Event must be injected into the
+    subconscious (so the subconscious can flag in-flight motor writes for the
+    patrol's ENTER barrier), and it must be the SAME object across respawns."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    captured: dict[str, object] = {}
+
+    class _RecordingService:
+        def __init__(self, *a, **kw):
+            captured.update(kw)
+
+        def run(self):
+            return 0
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(_orch, "SubconsciousService", _RecordingService)
+    monkeypatch.setattr(_orch.threading, "Thread",
+                        lambda *a, **kw: type("_T", (), {
+                            "start": lambda self: None,
+                            "is_alive": lambda self: False,
+                            "join": lambda self, timeout=None: None,
+                        })())
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious()
+    ev = captured.get("motor_busy_event")
+    assert ev is not None, "motor_busy_event must be injected into the subconscious"
+    assert ev is g._subconscious_motor_busy, "must inject the guardian's own Event"
+
+    # A respawn re-uses the SAME Event so the patrol always waits on the live
+    # writer (the long-lived handshake survives supervisor respawns).
+    captured.clear()
+    g._spawn_subconscious()
+    assert captured.get("motor_busy_event") is g._subconscious_motor_busy
+
+
+# ---- M24/bug3: EXIT race — defer resume until patrol truly stops -----------
+
+
+def test_exit_defers_motor_resume_while_patrol_wedged(queue, lc_paths, monkeypatch):
+    """M24/bug3 — if the patrol thread is still ALIVE past the bounded join
+    (wedged in a slow robot call), _exit_guard_mode must NOT clear the motor
+    pause: the subconscious must stay TTS-only (SAFE single owner) until the
+    patrol truly dies. Pre-fix it unconditionally cleared the pause => two motor
+    owners."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+
+    # A patrol "thread" that reports it is STILL alive after the join (wedged).
+    class _WedgedThread:
+        def is_alive(self) -> bool:
+            return True
+
+        def join(self, timeout=None) -> None:
+            return None  # join returns but the thread is still alive
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    # Engage by hand (skip the real spawn), then plant the wedged thread.
+    g._guard_suppress_ambient = True
+    g._guard_motor_paused = True
+    g._guard_mode_active = True
+    g._publish_guard_state(True)
+    g._guard_thread = _WedgedThread()
+
+    g._exit_guard_mode("test")
+
+    # Guard is no longer "active" (we ARE exiting), but the subconscious stays
+    # motor-PAUSED because the patrol may still be commanding motors.
+    assert g._guard_mode_active is False
+    assert g._guard_motor_paused is True, (
+        "wedged-patrol exit must keep the subconscious motor-paused")
+    # The wedged thread reference is RETAINED (not nulled) for the reconcile.
+    assert g._guard_thread is not None
+    # And the live camera stream stays gated open (engaged=True still published)
+    # while the patrol is still publishing frames.
+    pub = live_contracts.read_guardian_state()
+    assert pub["guard_mode_engaged"] is True
+
+
+def test_exit_clears_motor_pause_when_patrol_confirmed_stopped(
+        queue, lc_paths, monkeypatch):
+    """M24/bug3 — the normal path is unchanged: when the join confirms the
+    patrol stopped, _exit_guard_mode clears the pause + publishes engaged=False
+    immediately."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+
+    class _CleanlyStoppedThread:
+        def is_alive(self) -> bool:
+            return False  # already exited before/at the join
+
+        def join(self, timeout=None) -> None:
+            return None
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._guard_suppress_ambient = True
+    g._guard_motor_paused = True
+    g._guard_mode_active = True
+    g._publish_guard_state(True)
+    g._guard_thread = _CleanlyStoppedThread()
+
+    g._exit_guard_mode("test")
+
+    assert g._guard_mode_active is False
+    assert g._guard_motor_paused is False
+    assert g._guard_thread is None
+    pub = live_contracts.read_guardian_state()
+    assert pub["guard_mode_engaged"] is False
+
+
+# ---- M24/bug7: every publish carries the live guard flag -------------------
+
+
+def test_publish_state_carries_live_guard_flag(queue, lc_paths, monkeypatch):
+    """M24/bug7 — _publish_state (the path EVERY state transition + the explicit
+    terminate_conv publish go through) must carry the LIVE guard_mode_engaged,
+    not the default False. Pre-fix any transition while guarding clobbered the
+    published flag to False, killing the WebUI camera stream."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._guard_mode_active = True
+
+    # A bare _publish_state (no guard kwarg passed) must still publish True.
+    g._publish_state()
+    assert live_contracts.read_guardian_state()["guard_mode_engaged"] is True
+
+    # A real state transition fires the on_change listener -> _publish_state.
+    g.state.transition(State.LISTENING, reason="test")
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "LISTENING"
+    assert pub["guard_mode_engaged"] is True, (
+        "a state transition while guarding clobbered the published guard flag")
+
+
+def test_terminate_conv_keeps_guard_flag_while_engaged(queue, lc_paths, monkeypatch):
+    """M24/bug7 — the concrete trigger: a conv e-stop (terminate_conv) while
+    guard is engaged transitions state AND explicitly publishes, both via
+    _publish_state. It must NOT flip the published guard_mode_engaged to False
+    (the patrol is still running; flipping it kills the live camera stream)."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    # Guard engaged at IDLE (the only state guard can be engaged from).
+    g._guard_mode_active = True
+    g._publish_guard_state(True)
+    assert live_contracts.read_guardian_state()["guard_mode_engaged"] is True
+
+    # E-stop the conversation. No conv PID on file -> the kill is a no-op, but
+    # the re-arm transitions + the final publish still fire.
+    assert g.terminate_conv("estop") is True
+
+    # terminate_conv never disengages guard, so the live flag is still True...
+    assert g._guard_mode_active is True
+    # ...and CRUCIALLY the published flag is still True (stream stays alive).
+    pub = live_contracts.read_guardian_state()
+    assert pub["guard_mode_engaged"] is True, (
+        "terminate_conv clobbered the published guard flag while guard engaged")
+
+
+# ---- M24/bug8: malformed cadence env still restores body yaw ---------------
+
+
+def test_patrol_malformed_cadence_env_still_restores_auto_body_yaw(
+        queue, lc_paths, monkeypatch):
+    """M24/bug8 — a malformed REACHY_GUARD_* value raises ValueError in
+    _guard_cadence(). That read (and the auto-body-yaw disable) now sit INSIDE
+    the try whose finally restores auto body yaw, so the patrol exits WITHOUT
+    leaving the SDK stuck in manual-yaw mode. Pre-fix the finally never ran and
+    auto body yaw was left disabled forever."""
+    monkeypatch.setenv("REACHY_GUARD_SETTLE_S", "not-a-float")  # malformed
+    monkeypatch.setenv("REACHY_GUARD_BASE_DELAY_S", "0.01")
+    reachy = _FakeReachy()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), reachy=reachy)
+    monkeypatch.setattr(_orch, "_get_guard_detector",
+                        lambda: _orch._NullDetector())
+    g._guard_mode_active = True
+    g._guard_stop.clear()
+
+    # Run the loop directly (synchronously) — it must return, not raise.
+    g._guard_patrol_loop()
+
+    # Auto body yaw must be left RESTORED (True). Two acceptable shapes:
+    #  * the cadence raised BEFORE the disable -> the only call is the finally's
+    #    restore True (so last == True and no False ever happened), OR
+    #  * (defensive) a disable happened -> the finally still restored True last.
+    assert reachy.auto_body_yaw_calls, "finally never ran (no body-yaw restore)"
+    assert reachy.auto_body_yaw_calls[-1] is True, (
+        "malformed cadence env left automatic_body_yaw disabled")
+    # The patrol never panned (it aborted on the bad env before any sweep).
+    assert reachy.pans == []
+
+
+# ---- M24/bug9: patrol-spawn failure rolls the guard flags back -------------
+
+
+def test_enter_guard_rolls_back_on_patrol_spawn_failure(queue, lc_paths, monkeypatch):
+    """M24/bug9 — if _start_guard_patrol raises (Thread.start RuntimeError under
+    resource exhaustion), _enter_guard_mode must roll ALL guard flags back and
+    publish engaged=False. Pre-fix it left guard "engaged but inert": motors
+    paused, engaged=True published, no patrol thread."""
+    monkeypatch.setattr(_orch, "ACTIVITY_FILE", lc_paths / "activity.ts")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+
+    def _boom() -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(g, "_start_guard_patrol", _boom)
+
+    # ENTER guard via the public wake path; the spawn failure must be contained.
+    g._on_wake_event(GUARD_WAKE_MODEL, 0.95)
+
+    # All flags rolled back — guard is NOT engaged.
+    assert g._guard_mode_active is False
+    assert g._guard_motor_paused is False
+    assert g._guard_suppress_ambient is False
+    # And the published state says disengaged (no half-set engaged=True leak).
+    pub = live_contracts.read_guardian_state()
+    assert pub["guard_mode_engaged"] is False

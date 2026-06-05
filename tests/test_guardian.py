@@ -1053,6 +1053,18 @@ def _dead_thread() -> threading.Thread:
     return t
 
 
+class _FakeReachyBodyYaw:
+    """Minimal reachy stand-in that records set_automatic_body_yaw calls — used
+    by the M24/bug3 guard-exit reconcile test to assert body yaw is restored
+    once the wedged patrol thread dies."""
+
+    def __init__(self) -> None:
+        self.auto_body_yaw_calls: list[bool] = []
+
+    def set_automatic_body_yaw(self, enabled: bool) -> None:
+        self.auto_body_yaw_calls.append(enabled)
+
+
 def test_supervisor_respawns_dead_subconscious_when_awake(queue, monkeypatch):
     """The core M77 fix: a subconscious thread that died (e.g. lost the daemon
     connection) must be respawned so the robot doesn't sit armed-but-inert."""
@@ -1194,3 +1206,138 @@ def test_inactivity_loop_survives_fs_raise(queue, monkeypatch):
     finally:
         g._stop.set()
         t.join(timeout=1.0)
+
+
+def test_inactivity_loop_does_not_sleep_while_guarding(queue, monkeypatch):
+    """M24/bug13 — guard mode is deliberate active watching; the routine idle
+    timer must NOT auto-sleep while it is engaged (it ends only on an explicit
+    toggle-off or sleep request). The loop must instead keep the activity clock
+    fresh so a FULL fresh idle window applies only AFTER guard exits. Live repro:
+    guard engaged, the 300s idle timer fired sleep() 5 min later, exiting guard +
+    arming the M89 wake-dampening that then blocked the user."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), t_idle_sleep_s=0.05)
+    # Pretend the user has been idle forever, and there is NO live chat.
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 9999.0)
+    monkeypatch.setattr(g, "_chat_active", lambda: False)
+
+    slept: list[str] = []
+    touched: list[bool] = []
+    monkeypatch.setattr(g, "sleep", lambda reason="": slept.append(reason))
+    monkeypatch.setattr(g, "touch_activity", lambda: touched.append(True))
+
+    # Guard engaged.
+    g._guard_mode_active = True
+
+    t = threading.Thread(target=g._inactivity_loop, daemon=True)
+    t.start()
+    try:
+        time.sleep(0.2)  # many ~10ms iterations past the idle timeout
+        assert slept == [], "inactivity timer auto-slept WHILE GUARD WAS ENGAGED"
+        assert touched, "activity clock not kept fresh while guarding"
+
+        # Guard exits — now the idle timer is allowed to sleep again.
+        g._guard_mode_active = False
+        deadline = time.monotonic() + 2.0
+        while not slept and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert slept, "inactivity timer never slept after guard exited"
+        assert slept[0] == "inactivity-timer"
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)
+
+
+def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, monkeypatch):
+    """M24/bug3 — a deferred guard EXIT (the patrol was still alive past the
+    bounded join, so the subconscious was left motor-PAUSED) must be reconciled
+    by the supervisor once the wedged thread truly dies: it clears the pause,
+    restores automatic body yaw, nulls the thread ref, and publishes
+    engaged=False. Before the thread dies it must leave everything alone (the
+    patrol may still be driving motors)."""
+    monkeypatch.setattr(_orch, "SUBCONSCIOUS_SUPERVISE_INTERVAL_S", 0.02)
+    reachy = _FakeReachyBodyYaw()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), reachy=reachy)
+    # Keep a live (healthy) subconscious so the supervisor's respawn path is a
+    # no-op and we isolate the guard reconcile.
+    keep = threading.Event()
+    live = threading.Thread(target=keep.wait)
+    live.start()
+    g._subconscious_thread = live
+
+    # Simulate the post-deferred-exit state: guard NOT active, but the
+    # subconscious still motor-paused and the (still-alive) wedged patrol thread
+    # retained, with engaged=True still published.
+    g._guard_mode_active = False
+    g._guard_motor_paused = True
+    patrol_keep = threading.Event()
+    wedged = threading.Thread(target=patrol_keep.wait)
+    wedged.start()
+    g._guard_thread = wedged
+    g._publish_guard_state(True)
+
+    t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
+    t.start()
+    try:
+        # While the wedged patrol is alive, the reconcile must NOT fire.
+        time.sleep(0.2)
+        assert g._guard_motor_paused is True, (
+            "reconcile cleared the pause while the patrol was still alive")
+        assert g._guard_thread is wedged
+
+        # The wedged patrol finally dies.
+        patrol_keep.set()
+        wedged.join(timeout=1.0)
+
+        # The supervisor reconcile now resumes the subconscious + restores yaw.
+        deadline = time.monotonic() + 5.0
+        while g._guard_motor_paused and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert g._guard_motor_paused is False, (
+            "reconcile did not clear the pause after the wedged patrol died")
+        assert g._guard_thread is None
+        # Automatic body yaw was restored (the wedged thread's finally never ran).
+        assert reachy.auto_body_yaw_calls and reachy.auto_body_yaw_calls[-1] is True
+        # And engaged=False is now published.
+        import reachy_subconscious_expression_app.live_contracts as _lc
+        assert _lc.read_guardian_state()["guard_mode_engaged"] is False
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)
+        keep.set()
+        live.join(timeout=1.0)
+        patrol_keep.set()
+        wedged.join(timeout=1.0)
+
+
+def test_supervisor_reconcile_no_op_on_fresh_reenter(queue, monkeypatch):
+    """M24/bug3 — re-enter safety: if guard is re-ENGAGED (a fresh patrol owns
+    the motors) the reconcile must be a no-op even if a stale dead thread ref and
+    a motor-pause are present, so it never un-pauses a freshly-entered guard."""
+    monkeypatch.setattr(_orch, "SUBCONSCIOUS_SUPERVISE_INTERVAL_S", 0.02)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    keep = threading.Event()
+    live = threading.Thread(target=keep.wait)
+    live.start()
+    g._subconscious_thread = live
+
+    # Fresh ENTER state: guard ACTIVE + motor-paused, but a stale dead thread ref
+    # is also present (e.g. left from a prior wedged exit that has since died).
+    g._guard_mode_active = True
+    g._guard_motor_paused = True
+    g._guard_thread = _dead_thread()
+
+    t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
+    t.start()
+    try:
+        time.sleep(0.2)
+        # Guard is active => reconcile is a no-op; the pause stays set.
+        assert g._guard_motor_paused is True, (
+            "reconcile un-paused a freshly re-entered guard")
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)
+        keep.set()
+        live.join(timeout=1.0)

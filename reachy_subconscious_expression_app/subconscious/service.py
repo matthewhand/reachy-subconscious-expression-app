@@ -152,6 +152,7 @@ class SubconsciousService:
         reachy=None,
         suppress_ambient_fn=None,
         motor_paused_fn=None,
+        motor_busy_event=None,
     ) -> None:
         self.queue = queue or DesiresQueue()
         self.state = state_machine or StateMachine(initial=State.IDLE)
@@ -177,6 +178,16 @@ class SubconsciousService:
         # the M77 supervisor WHILE guard is engaged comes up paused. Default =>
         # always False, so behaviour is byte-for-byte unchanged outside guard.
         self._motor_paused_fn = motor_paused_fn or (lambda: False)
+        # M24/bug1 — the guard ENTER-race handshake. The guardian owns a
+        # threading.Event and injects it here; we SET it around an in-flight
+        # non-tts_only execute_desire (i.e. when we ACTUALLY drive motors) and
+        # CLEAR it in a finally. The guard patrol thread bound-waits for this to
+        # be clear before issuing its first motor command on ENTER, so an
+        # already in-flight play_move (which the once-per-desire pause read
+        # cannot interrupt) never overlaps the patrol's first pan on the one
+        # shared handle. Default => a private Event nobody waits on, so behaviour
+        # is byte-for-byte unchanged outside the folded guardian.
+        self._motor_busy_event = motor_busy_event or threading.Event()
         # M62 — optional injected ReachyMini. When None (standalone /
         # __main__) run() opens its OWN handle under the file motor_lock
         # exactly as before. When the app shell injects one, we share that
@@ -527,6 +538,18 @@ class SubconsciousService:
                                 desire_motor_paused = self._motor_paused_fn()
                                 # Remaining queue depth = items still after this one.
                                 remaining = len(desires) - i - 1
+                                # M24/bug1 — when this desire ACTUALLY drives
+                                # motors (NOT tts_only), flag the guardian's
+                                # motor-busy Event for the whole (blocking ~2-6s)
+                                # execute_desire so the guard patrol's ENTER
+                                # barrier waits for us to finish before issuing
+                                # its first motor command. Cleared in finally even
+                                # if execute_desire raises, so a failed write can
+                                # never leave the patrol blocked. tts_only desires
+                                # touch no motors, so we leave the flag untouched.
+                                motor_writing = not desire_motor_paused
+                                if motor_writing:
+                                    self._motor_busy_event.set()
                                 try:
                                     execute_desire(
                                         d, reachy, self.registry,
@@ -537,6 +560,9 @@ class SubconsciousService:
                                     )
                                 except Exception:
                                     log.exception("execute_desire raised; continuing")
+                                finally:
+                                    if motor_writing:
+                                        self._motor_busy_event.clear()
                             last_activity_ts = time.monotonic()
                             # M69 — activity (a wake greeting, a response, etc.)
                             # is the "event" that re-anchors the listening

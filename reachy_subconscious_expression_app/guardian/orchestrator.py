@@ -177,6 +177,26 @@ ACTIVITY_FILE = Path(os.environ.get(
 
 DEFAULT_T_IDLE_SLEEP_S = float(os.environ.get("IDLE_SLEEP_SECONDS", "300"))  # 5 min
 DEFAULT_T_SHUTDOWN_S = 10.0  # graceful subconscious shutdown timeout
+# M24/bug1 — how long the patrol thread bound-waits for the subconscious to
+# finish an in-flight motor-write before issuing its OWN first motor command on
+# guard ENTER. A non-tts_only subconscious play_move blocks ~2-6s (single- vs
+# multi-stage); cap at 6s so a wedged/slow write can't stall the patrol forever.
+# The wait ends early the instant the subconscious clears its motor-busy flag.
+GUARD_ENTER_MOTOR_WAIT_S_DEFAULT = 6.0
+
+
+def _guard_enter_motor_wait_s() -> float:
+    """Bound for the guard ENTER motor-idle barrier, read fresh from env.
+
+    Read at call time (like _guard_cadence) so tests can run the barrier fast and
+    an operator can tune it without re-import. Env:
+    REACHY_GUARD_ENTER_MOTOR_WAIT_S. A malformed value falls back to the default
+    (this gate must never wedge guard ENTER)."""
+    try:
+        return float(os.environ.get("REACHY_GUARD_ENTER_MOTOR_WAIT_S",
+                                    GUARD_ENTER_MOTOR_WAIT_S_DEFAULT))
+    except (TypeError, ValueError):
+        return GUARD_ENTER_MOTOR_WAIT_S_DEFAULT
 # M77 — how often the supervisor checks the subconscious thread is alive and
 # respawns it if it died (e.g. a transient ReachyMini connection drop). The
 # subconscious is an in-process daemon thread with no systemd Restart=, so the
@@ -374,6 +394,18 @@ class Guardian:
         # while guard is engaged comes up motor-paused. Default False => zero
         # effect when guard mode is off.
         self._guard_motor_paused = False
+        # M24/bug1 — the ENTER-race handshake. _guard_motor_paused stops the
+        # subconscious from STARTING new motor writes once guard engages, but an
+        # ALREADY in-flight non-tts_only play_move (read the pause flag a moment
+        # earlier, now blocking ~2-6s) is not interrupted. This Event is SET by
+        # the subconscious around such an in-flight motor write and CLEARED in a
+        # finally; the patrol thread bound-waits for it to be clear before its
+        # FIRST motor command (auto-body-yaw disable + first pan), so two writers
+        # never hit the one ReachyMini on the ENTER transition. Injected into the
+        # subconscious as ``motor_busy_event`` (mirrors motor_paused_fn). It is
+        # OWNED here (long-lived) so it survives subconscious respawns: a
+        # respawned subconscious re-uses the same Event the patrol is waiting on.
+        self._subconscious_motor_busy = threading.Event()
 
         # Volume dip on sleep / restore on wake. The ALSA PCM mixer (volume.py)
         # is a SYSTEM mixer, not the robot link — moving it opens no connection
@@ -594,11 +626,24 @@ class Guardian:
         transition or the poll loop. ``write_guardian_state`` is itself
         no-raise, but the State→str conversion + listener invocation are
         belt-and-braces guarded here too.
+
+        M24/bug7 — ALWAYS carry the live ``guard_mode_engaged`` flag.
+        ``write_guardian_state`` writes a FRESH payload (full overwrite, not a
+        read-merge) and ``guard_mode_engaged`` DEFAULTS to False, so any publish
+        that omitted it CLOBBERED a previously-published True back to False. Every
+        state transition fires this via the on_change listener, and
+        ``terminate_conv`` calls it explicitly — so a transition / e-stop while
+        guard was engaged silently flipped the published flag to False, which the
+        WebUI reads as the privacy/availability gate (it BREAKS the in-flight
+        camera MJPEG stream the instant it reads false) even though the patrol
+        thread is still driving the motors + camera. Reading
+        ``self._guard_mode_active`` here keeps EVERY publish path truthful.
         """
         try:
             cur = state_value if state_value is not None else self.state.current.value
             live_contracts.write_guardian_state(
                 cur, wake_word_armed=self._wake_word_armed(),
+                guard_mode_engaged=self._guard_mode_active,
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
@@ -1035,7 +1080,23 @@ class Guardian:
         # where the freshly-started thread reads it as False and exits at once.
         self._guard_mode_active = True
         self._publish_guard_state(True)
-        self._start_guard_patrol()
+        # M24/bug9 — the flags + the published engaged=True are committed before
+        # the side effect that justifies them (the patrol thread). If
+        # _start_guard_patrol fails (threading.Thread.start() can raise
+        # RuntimeError under thread/resource exhaustion), guard would be left
+        # "engaged but inert": motors paused (subconscious TTS-only), engaged=True
+        # published, but NOTHING actually patrolling. Roll the flags back and
+        # re-publish engaged=False so the state is consistent and a later guard
+        # word / wake can cleanly re-enter.
+        try:
+            self._start_guard_patrol()
+        except Exception:
+            log.exception("ENTER guard mode: patrol spawn failed — rolling back "
+                          "guard flags (guard NOT engaged)")
+            self._guard_suppress_ambient = False
+            self._guard_motor_paused = False
+            self._guard_mode_active = False
+            self._publish_guard_state(False)
 
     def _exit_guard_mode(self, model_name: str) -> None:
         """Disengage guard mode (caller holds ``_lifecycle_lock``).
@@ -1043,19 +1104,79 @@ class Guardian:
         Announces, stops + joins the patrol thread, clears the suppression flag
         and publishes ``guard_mode_engaged=False``. Does NOT touch persona or
         the conversation. Safe to call when already disengaged (the stop is
-        idempotent)."""
+        idempotent).
+
+        M24/bug3 — the EXIT race. ``_stop_guard_patrol`` joins with only a
+        BOUNDED timeout; if the patrol thread is wedged inside a slow robot call
+        it can still be ALIVE (and still able to issue one more motor command
+        after that call returns) past the join. Unconditionally clearing
+        ``_guard_motor_paused`` here would re-enable subconscious motor writes
+        with the patrol still running => two concurrent owners on the one
+        ReachyMini. So we only RESUME the subconscious (clear the pause +
+        publish engaged=False) when the patrol is CONFIRMED stopped. If the join
+        timed out we keep the subconscious motor-PAUSED (TTS-only, SAFE) and the
+        stream gated open (the patrol is still publishing frames); the
+        subconscious-supervisor reconcile clears the pause + restores body-yaw +
+        publishes engaged=False once the thread truly dies."""
         log.info("EXIT guard mode (wake=%s)", model_name)
         self._enqueue_announce_desire(
             "Leaving guard mode.", reason="guard", with_primitive=False,
         )
-        self._stop_guard_patrol()
+        stopped = self._stop_guard_patrol()
+        # Always exit guard mode itself: the active flag is what the reconcile
+        # (and a fresh ENTER) key on. _guard_suppress_ambient is the weaker M86.1
+        # gate; clearing it is harmless because while the patrol may still be
+        # alive we KEEP the stronger _guard_motor_paused set below.
         self._guard_suppress_ambient = False
-        # M86.2 — resume subconscious motor writes. The patrol thread has
-        # stopped; the subconscious re-energises on its next non-paused desire
-        # (its _wake_motors fires because motor_paused_fn now reads False).
-        self._guard_motor_paused = False
         self._guard_mode_active = False
-        self._publish_guard_state(False)
+        if stopped:
+            # M86.2 — patrol confirmed stopped: resume subconscious motor writes.
+            # The subconscious re-energises on its next non-paused desire (its
+            # _wake_motors fires because motor_paused_fn now reads False).
+            self._guard_motor_paused = False
+            self._publish_guard_state(False)
+        else:
+            # Wedged patrol: leave _guard_motor_paused TRUE so the subconscious
+            # stays TTS-only (single owner preserved), and DO NOT publish
+            # engaged=False yet — the patrol is still driving the camera, so the
+            # live stream should stay up until the reconcile sees the thread die.
+            log.warning("EXIT guard mode: patrol still alive past join — "
+                        "subconscious stays motor-paused; reconcile pending")
+
+    def _reconcile_guard_patrol_exit(self) -> None:
+        """M24/bug3 — finish a deferred guard EXIT once the wedged patrol dies.
+
+        When ``_exit_guard_mode`` could not confirm the patrol thread stopped
+        within the bounded join it left the subconscious motor-PAUSED (TTS-only,
+        SAFE) and the guard-engaged flag published True, deferring the cleanup to
+        here. The subconscious-supervisor calls this each tick (under
+        ``_lifecycle_lock``). The instant guard is no longer active AND the
+        patrol thread has truly died AND the subconscious is still paused, we
+        resume the subconscious (clear the pause), restore the SDK's automatic
+        body-yaw the wedged thread never got to restore, null the thread ref, and
+        publish engaged=False.
+
+        Re-enter safe: a fresh ENTER sets ``_guard_mode_active`` True again, so
+        the ``not self._guard_mode_active`` guard makes this a no-op then (the new
+        patrol owns the motors and the subconscious must stay paused). Cheap +
+        idempotent: a no-op on every normal tick (no wedged thread)."""
+        with self._lifecycle_lock:
+            if self._guard_mode_active:
+                return
+            t = self._guard_thread
+            if t is None or t.is_alive():
+                return  # no deferred-exit thread, or it's still wedged-alive
+            if not self._guard_motor_paused:
+                return  # already reconciled / normal exit already cleaned up
+            log.info("guard EXIT reconcile: wedged patrol thread has died — "
+                     "resuming subconscious + restoring body-yaw + publishing "
+                     "guard disengaged")
+            self._guard_thread = None
+            self._guard_motor_paused = False
+            # The wedged thread's finally never ran, so the SDK is still in
+            # manual-yaw mode — hand the base back to automatic derivation.
+            self._set_automatic_body_yaw(self._reachy, True)
+            self._publish_guard_state(False)
 
     def _publish_guard_state(self, engaged: bool) -> None:
         """Publish the guardian state carrying ``guard_mode_engaged`` (M86).
@@ -1088,20 +1209,34 @@ class Guardian:
         self._guard_thread.start()
         log.info("guard patrol thread spawned")
 
-    def _stop_guard_patrol(self) -> None:
+    def _stop_guard_patrol(self) -> bool:
         """Signal the patrol thread to stop and join it (caller holds the lock).
 
         Idempotent + best-effort: tolerates no thread / an already-dead thread.
-        The join is bounded so a wedged robot call can't hang the toggle."""
+        The join is bounded so a wedged robot call can't hang the toggle.
+
+        M24/bug3 — RETURNS whether the patrol thread is confirmed STOPPED (True)
+        or is still alive past the bounded join (False). The caller
+        (_exit_guard_mode) MUST keep the subconscious motor-paused while the
+        patrol may still be commanding motors, so it needs to know whether the
+        join actually succeeded. When the join times out we DELIBERATELY keep the
+        live ``self._guard_thread`` reference (we do NOT null it) so the
+        subconscious-supervisor reconcile can poll its ``is_alive()`` and clear
+        the pause + restore body-yaw once it truly dies; nulling it here would
+        strand the wedged thread invisibly and re-enable two motor owners."""
         self._guard_stop.set()
         t = self._guard_thread
         if t is not None and t.is_alive():
             log.info("stopping guard patrol thread...")
             t.join(timeout=DEFAULT_T_SHUTDOWN_S)
             if t.is_alive():
-                log.warning("guard patrol thread did not exit within %ds",
-                            DEFAULT_T_SHUTDOWN_S)
+                log.warning("guard patrol thread did not exit within %ds — "
+                            "keeping subconscious motor-paused until it dies "
+                            "(reconcile will clear)", DEFAULT_T_SHUTDOWN_S)
+                # Keep the reference for the reconcile; do NOT null it.
+                return False
         self._guard_thread = None
+        return True
 
     def _set_automatic_body_yaw(self, reachy, enabled: bool) -> None:
         """M86.3 — toggle the SDK's automatic body-yaw derivation (best-effort).
@@ -1133,6 +1268,44 @@ class Guardian:
         except Exception:
             log.warning("guard: set_automatic_body_yaw(%s) failed (non-fatal)",
                         enabled, exc_info=True)
+
+    def _wait_subconscious_motor_idle(self, timeout_s: float) -> bool:
+        """M24/bug1 — bound-wait until the subconscious is NOT mid motor-write.
+
+        The ENTER-race barrier: returns once ``_subconscious_motor_busy`` is
+        clear (the subconscious is between motor writes), or after ``timeout_s``
+        if a write is wedged. Returns True if it observed idle, False if it
+        timed out. Best-effort — it never raises into the patrol thread; on any
+        unexpected error it returns True so the patrol proceeds (the same
+        not-worse-than-before behaviour as having no barrier at all). The
+        subconscious is already motor-PAUSED by the time this runs (set in
+        _enter_guard_mode), so only the single already-in-flight write can keep
+        the flag set; once it ends the flag stays clear."""
+        try:
+            ev = self._subconscious_motor_busy
+            if not ev.is_set():
+                return True
+            log.info("guard ENTER: subconscious mid motor-write — waiting up to "
+                     "%.1fs before the patrol's first motor command", timeout_s)
+            # Event.wait(timeout) returns True when the event is SET; we want to
+            # block while it is set, so loop until it is CLEAR or we time out.
+            deadline = time.monotonic() + max(0.0, timeout_s)
+            while ev.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    log.warning("guard ENTER: subconscious still mid motor-write "
+                                "after %.1fs — proceeding anyway (bounded)",
+                                timeout_s)
+                    return False
+                # Short poll so we wake promptly when the flag clears; the busy
+                # window is seconds, this poll cost is negligible.
+                time.sleep(min(0.05, remaining))
+            log.info("guard ENTER: subconscious motor-idle — patrol proceeding")
+            return True
+        except Exception:
+            log.debug("guard ENTER motor-idle wait raised (non-fatal); proceeding",
+                      exc_info=True)
+            return True
 
     def _guard_head_pose_for_hint(self, head_hint: str | None):
         """Translate an opaque sweep head-hint string into a 4x4 head pose.
@@ -1196,7 +1369,7 @@ class Guardian:
         log.info("guard patrol loop started (reachy=%s)",
                  "shared" if reachy is not None else "none")
 
-        # M86.3 — DISABLE automatic body yaw for the duration of the patrol.
+        # M86.3 — automatic body yaw is DISABLED for the duration of the patrol.
         # The SDK constructs ReachyMini with automatic_body_yaw=True (its
         # default), so the daemon AUTO-DERIVES body_yaw from the head pose and
         # OVERRIDES the manual body_yaw the patrol commands via goto_target ->
@@ -1204,11 +1377,11 @@ class Guardian:
         # hands manual control of the base to the patrol so left/right pan
         # actually moves. Best-effort: a missing method / SDK hiccup must never
         # crash the patrol — it just degrades to the pre-fix "head-only" sweep.
-        # RESTORED in the finally below on EVERY exit path (stop/sleep/error)
-        # so a normal wake afterwards behaves exactly as before (conversation /
-        # expression motion relies on auto body yaw).
-        self._set_automatic_body_yaw(reachy, False)
-
+        # M24/bug8 — the disable call itself is now made INSIDE the try below so
+        # the finally's RESTORE always pairs with it: previously the disable (and
+        # the _guard_cadence() env read) sat OUTSIDE the try, so a malformed
+        # REACHY_GUARD_* value raised in _guard_cadence() AFTER the disable and
+        # the finally never ran, leaving auto body yaw OFF forever.
         detector = _get_guard_detector()
 
         def _pan_to(body_yaw: float, head_hint, dur: float) -> None:
@@ -1291,13 +1464,32 @@ class Guardian:
             except Exception:
                 log.debug("guard play_primitive failed (non-fatal)", exc_info=True)
 
-        settle_s, base_delay = _guard_cadence()
         # M86.3 — everything from here is wrapped so automatic body yaw is
         # RESTORED on EVERY exit path (controller-build failure, normal stop,
         # sleep/stop teardown, or an unexpected error). A normal wake afterwards
         # must behave exactly as before — conversation + expression motion rely
         # on auto body yaw being on.
         try:
+            # M24/bug8 — read the cadence env FIRST, INSIDE the try. A malformed
+            # REACHY_GUARD_SETTLE_S/REACHY_GUARD_BASE_DELAY_S raises ValueError
+            # here; doing it before the disable (and inside the try) means we
+            # never leave auto body yaw OFF on a bad env — we just abort the
+            # patrol and the finally restores (a harmless re-enable).
+            settle_s, base_delay = _guard_cadence()
+            # M24/bug1 — ENTER race barrier. Bound-wait until the subconscious is
+            # NOT mid motor-write before we issue the patrol's FIRST motor
+            # command (the auto-body-yaw disable + first pan). The subconscious
+            # blocks ~2-6s inside a non-tts_only execute_desire/play_move; if a
+            # guard ENTER lands during one, disabling + panning now would put two
+            # concurrent writers on the one ReachyMini ("Motor communication
+            # error!"). _guard_motor_paused is already True (set in
+            # _enter_guard_mode) so every desire AFTER the in-flight one is
+            # TTS-only — once this in-flight move ends the busy flag stays clear.
+            self._wait_subconscious_motor_idle(_guard_enter_motor_wait_s())
+            # M86.3 — DISABLE automatic body yaw for the duration of the patrol
+            # (see the block comment above). First motor command; paired with the
+            # finally's restore below.
+            self._set_automatic_body_yaw(reachy, False)
             try:
                 controller = PatrolController(
                     pan_to=_pan_to,
@@ -1331,6 +1523,15 @@ class Guardian:
                     delay = 2.0
                 if self._guard_stop.wait(delay):
                     break
+        except Exception:
+            # M24/bug8 — the patrol thread MUST NEVER crash the guardian. The
+            # per-call try/excepts above already swallow robot errors; this outer
+            # net catches a SETUP raise (e.g. a malformed REACHY_GUARD_* value in
+            # _guard_cadence()) so the thread exits cleanly via the finally (which
+            # restores auto body yaw) instead of dying through the thread
+            # excepthook with the SDK left in manual-yaw mode.
+            log.exception("guard patrol loop raised during setup/run; aborting "
+                          "(auto body yaw restored in finally)")
         finally:
             # Hand the base back to the daemon's automatic body-yaw derivation so
             # normal conversation/expression behaviour resumes after guard exits.
@@ -1361,6 +1562,13 @@ class Guardian:
                 # M77 supervisor WHILE guard is engaged comes up motor-paused —
                 # exactly the live-observed respawn-mid-patrol case.
                 motor_paused_fn=lambda: self._guard_motor_paused,
+                # M24/bug1 — the ENTER-race handshake Event. The subconscious
+                # SETs it around an in-flight non-tts_only motor write and CLEARs
+                # it in a finally, so the patrol can bound-wait for an in-flight
+                # play_move to finish before issuing its first motor command. The
+                # SAME long-lived Event is shared across respawns (owned on
+                # self), so the patrol always waits on the live writer.
+                motor_busy_event=self._subconscious_motor_busy,
             )
             self._subconscious_thread = threading.Thread(
                 target=self._subconscious.run, name="subconscious", daemon=True,
@@ -1399,6 +1607,13 @@ class Guardian:
             # transient failure is logged and retried next interval, like every
             # other periodic loop (power/watchdog/auto_quiet).
             try:
+                # M24/bug3 — finish any deferred guard EXIT first. This must run
+                # BEFORE the SLEEPING early-return: a sleep()-driven guard exit
+                # whose patrol wedged leaves _guard_motor_paused True, and a later
+                # wake would otherwise spawn a wrongly-paused subconscious. The
+                # reconcile clears it the instant the wedged thread dies,
+                # regardless of lifecycle state. No-op on every normal tick.
+                self._reconcile_guard_patrol_exit()
                 if self.state.current == State.SLEEPING:
                     continue
                 # M62 — keep the wake-word locked out while a conversation is live
@@ -1542,6 +1757,19 @@ class Guardian:
             # the sleep-time volume fade never runs. Log + retry next interval.
             try:
                 if self.state.current == State.SLEEPING:
+                    continue
+                # M24/bug13 — never auto-sleep WHILE GUARD MODE IS ENGAGED. Guard
+                # mode is deliberate active watching (a sentry that must keep
+                # watching); it ends ONLY on an explicit guard toggle-off or an
+                # explicit sleep request, NOT the routine idle timer. Live repro
+                # (2026-06-05): guard engaged at 03:06, the 300s idle timer fired
+                # sleep() at 03:11 — exiting guard, stopping the patrol, and arming
+                # the M89 wake-dampening that then blocked the user. Keep the
+                # activity clock fresh (same grace pattern as a live chat below) so
+                # a FULL fresh idle window must elapse AFTER guard exits before we
+                # consider sleeping.
+                if self._guard_mode_active:
+                    self.touch_activity()
                     continue
                 # M76: never auto-sleep mid-conversation. While the conv app is
                 # running it owns end-of-chat detection; the guardian's 5-min idle
