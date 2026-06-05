@@ -1046,6 +1046,53 @@ async def notify_queue_backend() -> JSONResponse:
     })
 
 
+@app.get("/mqtt/status", tags=["notifications"], dependencies=_FAMILY)
+async def mqtt_subscriber_status() -> JSONResponse:
+    """M20.14.3 — read-only status of the inbound MQTT event-bus subscriber.
+
+    When the subscriber is running in THIS process (subconscious co-hosted
+    with the WebUI), reports the live snapshot: configured topics, the
+    per-source throttle window, lifetime counters, and the last few events
+    per topic pattern. When no subscriber is live (WebUI running standalone,
+    or REACHY_MQTT_SUB_TOPICS unset), degrades to reporting the configured
+    env so callers can still see what *would* be subscribed.
+
+    The full WebUI tab (topics + per-topic event log rendered in HTML) is a
+    follow-up; this JSON endpoint is the read-only surface for M20.14.3.
+    """
+    import os as _os
+    from reachy_subconscious_expression_app.notifications_mqtt_sub import (
+        active_subscriber,
+        parse_topic_map,
+        ADAPTERS,
+        sub_host,
+        sub_throttle_s,
+    )
+    sub = active_subscriber()
+    if sub is not None:
+        return JSONResponse({"running": True, **sub.status()})
+    # Degraded: no live subscriber in this process. Report config only.
+    topic_map = parse_topic_map(_os.environ.get("REACHY_MQTT_SUB_TOPICS"))
+    return JSONResponse({
+        "running": False,
+        "connected": False,
+        "host": sub_host(),
+        "throttle_s": sub_throttle_s(),
+        "topics": [
+            {"pattern": pat, "adapter": adapter}
+            for pat, adapter in topic_map.items()
+        ],
+        "adapters_available": sorted(ADAPTERS.keys()),
+        "counts": {},
+        "recent": {},
+        "note": (
+            "No subscriber running in this process. If the subconscious is "
+            "a separate process, its subscriber's live counters are not "
+            "visible here; this reflects REACHY_MQTT_SUB_TOPICS only."
+        ),
+    })
+
+
 # ---------- M49.5 — primitive + mood catalog ----------------------------
 #
 # Closes critic 5 of the wave-9 fan-out: "20 dances + 81 emotion

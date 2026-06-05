@@ -26,6 +26,7 @@ from .. import power as power_mod
 from ..auto_quiet import spawn_default_controller
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..notifications import drain_notifications_to_desires
+from ..notifications_mqtt_sub import spawn_default_subscriber
 from ..primitives import default_registry
 from ..conscious.conv_activity import conversation_activity_age_s
 from ..queue import DesiresQueue
@@ -324,6 +325,20 @@ class SubconsciousService:
                 except Exception:
                     log.exception("power controller failed to start (non-fatal)")
                     power_ctrl = None
+
+                # M20.14 — generic MQTT event-bus subscriber. Daemon thread,
+                # only started when REACHY_MQTT_SUB_TOPICS is configured;
+                # otherwise spawn_default_subscriber() returns None and
+                # default behaviour is unchanged. Best-effort: a broker that
+                # is down at startup is retried on a slow cadence inside the
+                # thread, and every adapter/enqueue failure is swallowed —
+                # never blocks the motor loop. Turns configured MQTT topics
+                # into NotificationRequests enqueued via the standard path.
+                try:
+                    mqtt_sub = spawn_default_subscriber()
+                except Exception:
+                    log.exception("mqtt subscriber failed to start (non-fatal)")
+                    mqtt_sub = None
 
                 # M78 — transcript-driven ambient expression. Only when a real
                 # LLM backend is configured (EXPRESS_LLM_MODE=instructor|hf);
@@ -649,6 +664,11 @@ class SubconsciousService:
                             power_ctrl.stop()
                         except Exception:
                             log.exception("power controller stop failed (non-fatal)")
+                    if mqtt_sub is not None:
+                        try:
+                            mqtt_sub.stop()
+                        except Exception:
+                            log.exception("mqtt subscriber stop failed (non-fatal)")
 
                 # Final shutdown: if already at rest, no-op; else disengage.
                 # M86.2 — but NEVER disengage while still motor-paused: the
