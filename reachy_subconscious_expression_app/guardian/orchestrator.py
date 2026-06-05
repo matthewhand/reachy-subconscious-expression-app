@@ -1390,26 +1390,39 @@ class Guardian:
             self._stop.wait(SUBCONSCIOUS_SUPERVISE_INTERVAL_S)
             if self._stop.is_set():
                 return
-            if self.state.current == State.SLEEPING:
-                continue
-            # M62 — keep the wake-word locked out while a conversation is live
-            # (folded app only; no-op otherwise). Done outside the lifecycle
-            # lock: arm/disarm touch only the listener, which is independently
-            # thread-safe, and we don't want to hold the lock across it.
-            self._reconcile_wake_arm_for_conversation()
-            with self._lifecycle_lock:
-                # Re-check under the lock: a sleep() may have landed between the
-                # wait and here.
-                if self._stop.is_set() or self.state.current == State.SLEEPING:
+            # M24/bug4 — the supervisor IS the M77 self-heal net; if its OWN loop
+            # body raises (e.g. threading.Thread.start() -> RuntimeError("can't
+            # start new thread") under resource exhaustion — exactly when respawn
+            # matters most) this daemon thread would die with nothing supervising
+            # it, permanently disabling respawn and leaving the robot armed-but-
+            # inert after the next subconscious crash. Guard the body so a
+            # transient failure is logged and retried next interval, like every
+            # other periodic loop (power/watchdog/auto_quiet).
+            try:
+                if self.state.current == State.SLEEPING:
                     continue
-                t = self._subconscious_thread
-                if t is not None and not t.is_alive():
-                    log.warning(
-                        "subconscious thread is dead while awake (state=%s) — "
-                        "respawning", self.state.current.value)
-                    # _spawn_subconscious() is re-entrant and its is_alive()
-                    # guard passes for a dead thread, so this replaces it.
-                    self._spawn_subconscious()
+                # M62 — keep the wake-word locked out while a conversation is live
+                # (folded app only; no-op otherwise). Done outside the lifecycle
+                # lock: arm/disarm touch only the listener, which is independently
+                # thread-safe, and we don't want to hold the lock across it.
+                self._reconcile_wake_arm_for_conversation()
+                with self._lifecycle_lock:
+                    # Re-check under the lock: a sleep() may have landed between the
+                    # wait and here.
+                    if self._stop.is_set() or self.state.current == State.SLEEPING:
+                        continue
+                    t = self._subconscious_thread
+                    if t is not None and not t.is_alive():
+                        log.warning(
+                            "subconscious thread is dead while awake (state=%s) — "
+                            "respawning", self.state.current.value)
+                        # _spawn_subconscious() is re-entrant and its is_alive()
+                        # guard passes for a dead thread, so this replaces it.
+                        self._spawn_subconscious()
+            except Exception:
+                log.exception(
+                    "subconscious-supervisor tick raised; continuing (the "
+                    "supervisor must outlive any single failure)")
 
     def _stop_subconscious(self) -> None:
         # M73: hold the lock across the ENTIRE stop, including the join. The old
@@ -1521,21 +1534,30 @@ class Guardian:
             self._stop.wait(min(self.t_idle_sleep_s / 5, 30.0))
             if self._stop.is_set():
                 return
-            if self.state.current == State.SLEEPING:
-                continue
-            # M76: never auto-sleep mid-conversation. While the conv app is
-            # running it owns end-of-chat detection; the guardian's 5-min idle
-            # timer is just a proxy for "no interaction" and must defer. Keep
-            # the activity clock fresh so a FULL idle window elapses after the
-            # chat actually ends before we sleep (grace period).
-            if self._chat_active():
-                self.touch_activity()
-                continue
-            age = self.last_user_event_age()
-            if age > self.t_idle_sleep_s:
-                log.info("inactivity-timer: idle for %.0fs > %.0fs — sleeping",
-                         age, self.t_idle_sleep_s)
-                self.sleep(reason="inactivity-timer")
+            # M24/bug5 — guard the loop body. touch_activity()/last_user_event_age()
+            # do filesystem ops on the tmpfs activity file (mkdir/touch/stat) that
+            # can raise OSError (tmpfs full on the disk-tight Pi) or FileNotFoundError
+            # (a stat() TOCTOU). An unguarded raise would kill this daemon thread
+            # and the robot would never auto-sleep again — motors energised forever,
+            # the sleep-time volume fade never runs. Log + retry next interval.
+            try:
+                if self.state.current == State.SLEEPING:
+                    continue
+                # M76: never auto-sleep mid-conversation. While the conv app is
+                # running it owns end-of-chat detection; the guardian's 5-min idle
+                # timer is just a proxy for "no interaction" and must defer. Keep
+                # the activity clock fresh so a FULL idle window elapses after the
+                # chat actually ends before we sleep (grace period).
+                if self._chat_active():
+                    self.touch_activity()
+                    continue
+                age = self.last_user_event_age()
+                if age > self.t_idle_sleep_s:
+                    log.info("inactivity-timer: idle for %.0fs > %.0fs — sleeping",
+                             age, self.t_idle_sleep_s)
+                    self.sleep(reason="inactivity-timer")
+            except Exception:
+                log.exception("inactivity-timer tick raised; continuing")
 
     def _chat_active(self) -> bool:
         """True iff a conversation is in progress (M76).

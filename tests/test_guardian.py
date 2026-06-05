@@ -1127,3 +1127,70 @@ def test_supervisor_leaves_live_subconscious_alone(queue, monkeypatch):
         t.join(timeout=1.0)
         keep.set()
         live.join(timeout=1.0)
+
+
+def test_supervisor_survives_spawn_raise(queue, monkeypatch):
+    """M24/bug4 — the supervisor IS the M77 self-heal net; if its own loop body
+    raises (e.g. threading.Thread.start() -> RuntimeError("can't start new
+    thread") under resource exhaustion, exactly when respawn matters most) it
+    must LOG + RETRY next interval, not die. A dead supervisor would permanently
+    disable respawn, leaving the robot armed-but-inert after the next crash."""
+    monkeypatch.setattr(_orch, "SUBCONSCIOUS_SUPERVISE_INTERVAL_S", 0.02)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._subconscious_thread = _dead_thread()
+
+    attempts: list[bool] = []
+
+    def _boom():
+        attempts.append(True)
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(g, "_spawn_subconscious", _boom)
+
+    t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
+    t.start()
+    try:
+        deadline = time.monotonic() + 5.0
+        # >=2 attempts proves the loop survived the FIRST raise and retried.
+        while len(attempts) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(attempts) >= 2, "supervisor died after a single spawn raise (no retry)"
+        assert t.is_alive(), "supervisor thread exited on a raise"
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)
+
+
+def test_inactivity_loop_survives_fs_raise(queue, monkeypatch):
+    """M24/bug5 — an OSError/FileNotFoundError from the tmpfs activity-file ops
+    (disk-tight Pi full, or a stat() TOCTOU) must not kill the inactivity timer;
+    else the robot never auto-sleeps again (motors energised forever, the
+    sleep-time volume fade never runs). The loop body must log + retry."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook(), t_idle_sleep_s=0.1)
+    monkeypatch.setattr(g, "_chat_active", lambda: False)
+
+    attempts: list[bool] = []
+
+    def _boom():
+        attempts.append(True)
+        raise FileNotFoundError("activity file vanished mid-stat (TOCTOU)")
+
+    monkeypatch.setattr(g, "last_user_event_age", _boom)
+    # A surviving loop must NEVER actually sleep here (the age read always raised).
+    slept: list[bool] = []
+    monkeypatch.setattr(g, "sleep", lambda **k: slept.append(True))
+
+    t = threading.Thread(target=g._inactivity_loop, daemon=True)
+    t.start()
+    try:
+        deadline = time.monotonic() + 5.0
+        while len(attempts) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(attempts) >= 2, "inactivity timer died after a single raise (no retry)"
+        assert t.is_alive(), "inactivity thread exited on a raise"
+        assert slept == [], "must not sleep when the activity-age read raised"
+    finally:
+        g._stop.set()
+        t.join(timeout=1.0)

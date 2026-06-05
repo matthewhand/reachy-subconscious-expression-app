@@ -648,3 +648,43 @@ def test_run_shutdown_does_not_disengage_while_paused(monkeypatch):
     # But shutdown saw paused=True → must NOT disengage (no fight with patrol).
     injected.goto_sleep.assert_not_called()
     injected.disable_motors.assert_not_called()
+
+
+def test_run_rereads_motor_pause_per_desire(monkeypatch):
+    """M24/bug2 — the guard motor-pause is re-read PER DESIRE, not once per
+    drained batch. A single drain can hold the motors for tens of seconds (each
+    play_move blocks ~2-6s); if a guard ENTER lands mid-batch, every REMAINING
+    desire must immediately execute TTS-only so the subconscious stops driving
+    motors while the patrol thread takes over. Read-once-per-batch (the old bug)
+    would keep moving for the rest of the batch — two concurrent motor writers."""
+    _neutralise_run_deps(monkeypatch)
+    # Keep the loop body hermetic: no real notification-file reads this tick.
+    monkeypatch.setattr(_svc, "drain_notifications_to_desires", lambda **k: None)
+
+    calls: list[bool] = []
+    paused = {"on": False}
+    q = MagicMock()
+    q.drain.side_effect = [["d1", "d2", "d3"]]  # one batch, processed in full
+
+    svc = _svc.SubconsciousService(
+        queue=q,
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=MagicMock(),
+        motor_paused_fn=lambda: paused["on"],
+    )
+
+    def _fake_execute(d, reachy, registry, *, tts_only, **kw):
+        calls.append(tts_only)
+        if len(calls) == 1:
+            paused["on"] = True       # guard ENGAGES right after the 1st desire
+        if len(calls) >= 3:
+            svc._stop.set()           # bound the outer loop once the batch is done
+
+    monkeypatch.setattr(_svc, "execute_desire", _fake_execute)
+
+    rc = svc.run()
+
+    assert rc == 0
+    # Old read-once-per-batch code records [False, False, False]; per-desire
+    # re-read makes the takeover land on desires 2 and 3.
+    assert calls == [False, True, True]

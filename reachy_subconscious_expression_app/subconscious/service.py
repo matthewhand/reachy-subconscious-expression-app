@@ -503,11 +503,13 @@ class SubconsciousService:
                                 "notification drainer raised; continuing tick"
                             )
 
-                        # M86.2 — read the guard motor-pause once per tick. While
-                        # True the patrol thread is the sole motor driver, so we
-                        # execute every desire TTS-ONLY (announces still speak;
-                        # no primitive/antenna/wake-up motor write). Read live so
-                        # a guard EXIT mid-loop resumes normal motion next tick.
+                        # M86.2 — read the guard motor-pause each tick. While True
+                        # the patrol thread is the sole motor driver, so we stand
+                        # down: TTS-only desires (announces still speak; no
+                        # primitive/antenna/wake-up motor write), no antenna twitch,
+                        # no auto-sleep. This per-tick read drives the else-branch
+                        # gates below; a per-DESIRE re-read inside the loop drives
+                        # the (seconds-long, blocking) executor.
                         motor_paused = self._motor_paused_fn()
 
                         desires = self.queue.drain()
@@ -515,6 +517,14 @@ class SubconsciousService:
                             for i, d in enumerate(desires):
                                 if self._stop.is_set():
                                     break
+                                # M24/bug2 — RE-READ the pause flag per desire, not
+                                # just once per batch. A drained batch can hold the
+                                # motors for tens of seconds (each play_move blocks
+                                # ~2-6s); reading once let a guard ENTER landing
+                                # mid-batch keep driving motors for every remaining
+                                # desire — colliding with the patrol. Per-desire, the
+                                # takeover lands on the very next desire.
+                                desire_motor_paused = self._motor_paused_fn()
                                 # Remaining queue depth = items still after this one.
                                 remaining = len(desires) - i - 1
                                 try:
@@ -523,7 +533,7 @@ class SubconsciousService:
                                         wake_motors_fn=_wake_motors,
                                         motors_at_rest=motors_at_rest,
                                         queue_depth=remaining,
-                                        tts_only=motor_paused,
+                                        tts_only=desire_motor_paused,
                                     )
                                 except Exception:
                                     log.exception("execute_desire raised; continuing")
