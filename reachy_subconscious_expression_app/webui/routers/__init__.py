@@ -1,0 +1,47 @@
+"""WebUI route modules (M53 split of the former monolithic ``server.py``).
+
+Each module exposes a single ``register(app)`` entry point that attaches its
+route handlers to the passed-in FastAPI ``app`` via ``@app.<method>``
+decorators — byte-identical to how they were declared inline in
+``server.py`` before M53. ``server.py`` calls these in route-declaration
+order from the bottom of the module (after the app, middleware, shared
+helpers and constants all exist), so each ``register`` body can resolve the
+fully-initialised ``server`` module via a function-local
+``from .. import server``.
+
+PURE refactor: no route path / method / status-code / dependency / tag /
+response-model changed; the assembled ``app`` and every importable name on
+``server`` are preserved.
+"""
+
+from __future__ import annotations
+
+from . import (
+    config_tabs,
+    mcp_bridges,
+    credentials,
+    agents,
+    primitives,
+    notifications,
+    control,
+    guard_stream,
+)
+
+
+def register_all(app) -> None:
+    """Attach every router group to ``app`` in route-declaration order.
+
+    Order mirrors the original top-to-bottom declaration order in
+    ``server.py`` so the resulting ``app.routes`` table is identical. The
+    notification request-validation handler, ``/notify`` exception handler,
+    ``/state`` aggregator, websocket, landing endpoint and OpenAPI override
+    remain in ``server.py`` and are wired there.
+    """
+    config_tabs.register(app)
+    mcp_bridges.register(app)
+    notifications.register(app)
+    primitives.register(app)
+    control.register(app)
+    guard_stream.register(app)
+    credentials.register(app)
+    agents.register(app)

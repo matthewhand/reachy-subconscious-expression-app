@@ -1,0 +1,375 @@
+"""HTML nav-tab pages + their config-write routes.
+
+Routes (the management UI's tabs plus the POSTs they submit):
+  overview, wake_words, backends (+ /backends/model, /test, /probe_all),
+  tools, prompts (+ /prompts/save), voice (+ /voice/select, /voice/preview),
+  personas (+ /personas/current GET/DELETE, /personas/select), signals,
+  skills (+ /skills/{name}).
+
+M53 — extracted verbatim from ``webui/server.py`` (PURE re-org, ZERO
+behaviour change). Handler bodies are byte-identical; the shared primitives
+they relied on as server module-globals (``_render``, ``_FAMILY``,
+``_ADMIN``, ``_ERR_400``/``_ERR_404``, ``ErrorResponse``, ``src``, ``log``)
+are captured from the live ``server`` module inside ``register(app)`` — see
+``routers/mcp_bridges.py`` for the call-time-resolution rationale.
+"""
+
+from __future__ import annotations
+
+# `Request` must be importable from THIS module's globals: FastAPI resolves a
+# handler's `request: Request` annotation via the handler's __globals__ (this
+# module), so it cannot be a register()-local. The rest of the shared
+# primitives are only used in decorators (evaluated when register() runs) and
+# handler bodies (resolved via the closure), so those stay register()-locals.
+from fastapi import Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+
+def register(app) -> None:
+    from .. import server as S
+
+    log = S.log
+    _render = S._render
+    _FAMILY = S._FAMILY
+    _ADMIN = S._ADMIN
+    _ERR_400 = S._ERR_400
+    _ERR_404 = S._ERR_404
+    ErrorResponse = S.ErrorResponse
+    src = S.src
+
+    @app.get("/overview", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def overview(request: Request) -> HTMLResponse:
+        from reachy_subconscious_expression_app.personas import (
+            list_personas, default_persona, current_persona,
+        )
+        from reachy_subconscious_expression_app.guardian.orchestrator import (
+            resolve_wake_models,
+        )
+        armed = set(resolve_wake_models())
+        return _render(
+            request, "overview",
+            personas=list_personas(),
+            default_id=default_persona().id,
+            current_id=current_persona().id,
+            armed=armed,
+        )
+
+    @app.get("/wake_words", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def wake_words(request: Request) -> HTMLResponse:
+        return _render(request, "wake_words", words=src.wake_words())
+
+    @app.get("/backends", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def backends(request: Request) -> HTMLResponse:
+        from reachy_subconscious_expression_app import llm_models
+        return _render(
+            request, "backends",
+            backends=src.backends(),
+            curated_models=llm_models.list_curated_with_measurements(),
+            current_model=llm_models.read_current_model(),
+        )
+
+    @app.post("/backends/model", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400})
+    async def backends_set_model(model_id: str = Form(...)) -> JSONResponse:
+        """M31 — persist the active LLM model id (curated or freeform)."""
+        from reachy_subconscious_expression_app import llm_models
+        model_id = model_id.strip()
+        if not model_id:
+            return JSONResponse({"ok": False, "error": "model_id is required"}, status_code=400)
+        llm_models.write_current_model(model_id)
+        return JSONResponse({"ok": True, "model_id": model_id, "curated": llm_models.is_curated(model_id)})
+
+    @app.post("/backends/model/test", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400,
+                         502: {"model": ErrorResponse, "description": "Upstream LLM call failed."},
+                         504: {"model": ErrorResponse, "description": "Upstream LLM probe timed out."}})
+    async def backends_test_model(
+        model_id: str = Form(...),
+        with_tool: str = Form("true"),
+    ) -> JSONResponse:
+        """M31 — live probe a model: roundtrip + (optional) tool-call check.
+
+        Reads the HF token from `~/.cache/huggingface/token` (file produced by
+        `huggingface-cli login`). 30 s timeout.
+        """
+        import asyncio as _aio
+        import time as _time
+        from openai import AsyncOpenAI
+        from reachy_subconscious_expression_app import llm_models
+
+        token = llm_models.hf_token()
+        if not token:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "no HF token in env or ~/.cache/huggingface/token",
+                 "hint": "Run `huggingface-cli login` or set HF_TOKEN env var."},
+                status_code=400,
+            )
+        want_tool = with_tool.lower() in ("1", "true", "yes", "on")
+
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get current weather for a city. Returns Celsius.",
+                "parameters": {"type": "object",
+                               "properties": {"city": {"type": "string"}},
+                               "required": ["city"]},
+            }
+        }] if want_tool else None
+
+        client = AsyncOpenAI(
+            api_key=token,
+            base_url=llm_models.hf_router_base_url(),
+            timeout=30,
+        )
+
+        async def _probe():
+            t0 = _time.time()
+            msgs = (
+                [{"role": "user", "content": "What's the weather in Paris? Use the tool."}]
+                if want_tool else
+                [{"role": "user", "content": "Say the literal word OK and nothing else."}]
+            )
+            kwargs = dict(model=model_id, messages=msgs, max_tokens=200)
+            if tools:
+                kwargs["tools"] = tools
+                kwargs["tool_choice"] = "auto"
+            r = await client.chat.completions.create(**kwargs)
+            dt_ms = int((_time.time() - t0) * 1000)
+            msg = r.choices[0].message
+            tcs = msg.tool_calls or []
+            return {
+                "ok": True,
+                "model_id": model_id,
+                "latency_ms": dt_ms,
+                "tool_called": bool(tcs),
+                "tool_name": tcs[0].function.name if tcs else None,
+                "tool_args": tcs[0].function.arguments if tcs else None,
+                "reply_text": msg.content,
+                "wanted_tool": want_tool,
+            }
+
+        try:
+            result = await _aio.wait_for(_probe(), timeout=35.0)
+        except _aio.TimeoutError:
+            return JSONResponse({"ok": False, "error": "probe timed out after 35s"}, status_code=504)
+        except Exception as e:
+            return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+        # Record the measured latency so the UI tier display can self-update.
+        from reachy_subconscious_expression_app import llm_models as _lm
+        if _lm.is_curated(model_id):
+            result["measured_tier"] = _lm.write_measured_latency(model_id, result["latency_ms"])
+        return JSONResponse(result)
+
+    @app.post("/backends/model/probe_all", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400})
+    async def backends_probe_all() -> JSONResponse:
+        """M31 v2 — probe every curated model in parallel; persist latencies.
+
+        Returns {results: [{model_id, latency_ms, tier, ok, tool_called, error}]}.
+        Up to 60 s total (concurrent probes; each individually capped at 35 s).
+        """
+        import asyncio as _aio
+        import time as _time
+        from openai import AsyncOpenAI
+        from reachy_subconscious_expression_app import llm_models as _lm
+
+        token = _lm.hf_token()
+        if not token:
+            return JSONResponse(
+                {"ok": False,
+                 "error": "no HF token in env or ~/.cache/huggingface/token",
+                 "hint": "Run `huggingface-cli login` or set HF_TOKEN env var."},
+                status_code=400,
+            )
+        client = AsyncOpenAI(api_key=token, base_url=_lm.hf_router_base_url(), timeout=35)
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get current weather for a city.",
+                "parameters": {"type": "object",
+                               "properties": {"city": {"type": "string"}},
+                               "required": ["city"]},
+            }
+        }]
+
+        async def _one(model_id: str) -> dict:
+            t0 = _time.time()
+            try:
+                r = await _aio.wait_for(
+                    client.chat.completions.create(
+                        model=model_id,
+                        messages=[{"role": "user",
+                                   "content": "What's the weather in Paris? Use the tool."}],
+                        tools=tools, tool_choice="auto", max_tokens=200,
+                    ),
+                    timeout=35.0,
+                )
+                dt = int((_time.time() - t0) * 1000)
+                tcs = r.choices[0].message.tool_calls or []
+                tier = _lm.write_measured_latency(model_id, dt)
+                return {"model_id": model_id, "ok": True, "latency_ms": dt,
+                        "tier": tier, "tool_called": bool(tcs)}
+            except Exception as e:
+                return {"model_id": model_id, "ok": False,
+                        "error": f"{type(e).__name__}: {str(e)[:120]}"}
+
+        coros = [_one(m.id) for m in _lm.CURATED_MODELS]
+        results = await _aio.gather(*coros, return_exceptions=False)
+        return JSONResponse({"ok": True, "results": results})
+
+    @app.get("/tools", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def tools(request: Request) -> HTMLResponse:
+        return _render(request, "tools", tools=src.tools_by_thread())
+
+    @app.get("/prompts", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def prompts(request: Request) -> HTMLResponse:
+        return _render(request, "prompts", prompts=src.prompts())
+
+    # /prompts/save is FAMILY per critic 4's sensitivity matrix (operator
+    # prompt edits are not a critical action; prompt text is consumed by the
+    # LLM, not executable config). Tagged `admin` in OpenAPI for grouping but
+    # the actual sensitivity is family.
+    @app.post("/prompts/save", tags=["admin"], dependencies=_FAMILY,
+              responses={404: _ERR_404,
+                         500: {"model": ErrorResponse, "description": "Disk write failure."}})
+    async def save_prompt(name: str = Form(...), text: str = Form(...)) -> JSONResponse:
+        """Persist a prompt edit. `name` is one of the Prompt.name values."""
+        for p in src.prompts():
+            if p.name == name:
+                try:
+                    p.path.parent.mkdir(parents=True, exist_ok=True)
+                    p.path.write_text(text)
+                    log.info("prompt %r saved (%d bytes)", name, len(text))
+                    return JSONResponse({"ok": True, "bytes": len(text)})
+                except Exception as e:
+                    log.exception("prompt save failed")
+                    return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+        return JSONResponse({"ok": False, "error": f"unknown prompt {name!r}"}, status_code=404)
+
+    @app.get("/voice", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def voice(request: Request) -> HTMLResponse:
+        from reachy_subconscious_expression_app.tts import engines as tts
+        return _render(request, "voice", sel=tts.current_selection())
+
+    @app.post("/voice/select", tags=["expression"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse, "description": "Engine selection failed."}})
+    async def voice_select(engine: str = Form(...)) -> JSONResponse:
+        try:
+            from reachy_subconscious_expression_app.tts import engines as tts
+            tts.set_selection(engine)
+            log.info("voice engine set to %r", engine)
+            return JSONResponse({"ok": True, "engine": engine})
+        except Exception as e:
+            log.exception("voice/select failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/voice/preview", tags=["expression"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse, "description": "TTS preview failed."}})
+    async def voice_preview(text: str = Form(...), engine: str = Form("")) -> JSONResponse:
+        try:
+            from reachy_subconscious_expression_app.tts import speak
+            from reachy_subconscious_expression_app.tts import engines as tts
+            chosen_engine = engine or None
+            ok = speak(text, engine=chosen_engine)
+            resolved_id, _ = tts.get_engine(chosen_engine)
+            return JSONResponse({"ok": ok, "engine_id": resolved_id})
+        except Exception as e:
+            log.exception("voice/preview failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.get("/personas", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def personas(request: Request) -> HTMLResponse:
+        from reachy_subconscious_expression_app.personas import list_personas, default_persona
+        return _render(
+            request, "personas",
+            personas=list_personas(),
+            default_id=default_persona().id,
+            tools_per_persona=src.tools_by_thread(),
+        )
+
+    @app.get("/personas/current", tags=["expression"], dependencies=_FAMILY)
+    async def personas_current() -> JSONResponse:
+        """Read the currently-selected persona (file-backed, persists across restarts).
+
+        Returns the full persona record so callers don't need a second lookup."""
+        from reachy_subconscious_expression_app.personas import current_persona, CURRENT_PERSONA_FILE
+        p = current_persona()
+        return JSONResponse({
+            "id": p.id, "name": p.name, "voice": p.voice,
+            "attitude": p.attitude, "wake_emotion": p.wake_emotion,
+            "description": p.description,
+            "source_file": str(CURRENT_PERSONA_FILE),
+            "is_default": not CURRENT_PERSONA_FILE.exists(),
+        })
+
+    @app.post("/personas/select", tags=["expression"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def personas_select(name: str = Form(...)) -> JSONResponse:
+        """Set the live persona by display name or wake-id. Persists to disk so
+        the next conv session + the subconscious thread pick it up on restart.
+        Returns 400 on unknown name."""
+        from reachy_subconscious_expression_app.personas import set_current_persona
+        try:
+            p = set_current_persona(name)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        return JSONResponse({"ok": True, "id": p.id, "name": p.name})
+
+    @app.delete("/personas/current", tags=["expression"], dependencies=_FAMILY)
+    async def personas_clear() -> JSONResponse:
+        """Forget the persisted pick. Next /personas/current returns the default."""
+        from reachy_subconscious_expression_app.personas import clear_current_persona
+        return JSONResponse({"ok": True, "cleared": clear_current_persona()})
+
+    @app.get("/signals", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def signals(request: Request) -> HTMLResponse:
+        # M71 — the armed wake models feed the "simulate wake" picker so an
+        # operator can fire any armed wake-word without being in the room.
+        try:
+            from reachy_subconscious_expression_app.guardian.orchestrator import (
+                resolve_wake_models,
+            )
+            wake_models = list(resolve_wake_models())
+        except Exception:
+            log.debug("resolve_wake_models failed for signals page", exc_info=True)
+            wake_models = []
+        return _render(request, "signals", snap=src.signals_snapshot(),
+                       wake_models=wake_models)
+
+    @app.get("/skills", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def skills_tab(request: Request) -> HTMLResponse:
+        """List discovered markdown skills + any load errors."""
+        from reachy_subconscious_expression_app.skills_registry import SkillRegistry
+        reg = SkillRegistry()
+        return _render(
+            request, "skills",
+            skills=reg.all(),
+            errors=reg.errors(),
+        )
+
+    # /skills/{name} GET is a read of markdown content — family-tier per the
+    # matrix's "every other GET" rule (tagged admin in OpenAPI for grouping,
+    # but the actual sensitivity is family).
+    @app.get("/skills/{name}", tags=["admin"], dependencies=_FAMILY,
+             responses={404: _ERR_404})
+    async def skills_get_body(name: str) -> JSONResponse:
+        """Return the full markdown body of a skill — what the LLM gets when
+        it calls `invoke_skill(name)`. The WebUI uses this to preview."""
+        from reachy_subconscious_expression_app.skills_registry import SkillRegistry
+        body = SkillRegistry().body_for_llm(name)
+        if body is None:
+            return JSONResponse({"ok": False, "error": f"unknown skill {name!r}"},
+                                 status_code=404)
+        return JSONResponse({"ok": True, "name": name, "body": body})

@@ -1,0 +1,195 @@
+"""Guardian lifecycle + simulation control routes.
+
+Routes: ``/sleep``, ``/wake`` (M8), ``/control/terminate_motors`` (M59.4),
+``/control/terminate_conversation`` (M59.5), ``/simulate/wake`` +
+``/simulate/text`` (M71).
+
+M53 — extracted verbatim from ``webui/server.py`` (PURE re-org, ZERO
+behaviour change). Every one of these SIGNALS the guardian/conv app via the
+shared file contracts (``live_contracts.write_guardian_request`` /
+``completion_handler._inject_into_live_conv``); the WebUI is a sidecar and
+never drives motors or the mic directly.
+
+``live_contracts`` is imported here as the SAME module object server uses, so
+any test that patches ``server.live_contracts.<fn>`` (an attribute on the
+shared module) is observed by these handlers too. ``_TERMINATE_TIER`` is
+derived from the captured ``_FAMILY`` exactly as in server.py. Handler bodies
+are byte-identical (see ``routers/mcp_bridges.py`` for the pattern).
+"""
+
+from __future__ import annotations
+
+from fastapi import Form
+from fastapi.responses import JSONResponse
+
+# NOTE: three dots — live_contracts is a top-level module of the app package
+# (reachy_subconscious_expression_app.live_contracts), the SAME module object
+# server.py imports as ``from .. import live_contracts``. Routers live one
+# package deeper (webui.routers), hence ``...``.
+from ... import live_contracts
+
+
+def register(app) -> None:
+    from .. import server as S
+
+    log = S.log
+    _FAMILY = S._FAMILY
+    _ERR_400 = S._ERR_400
+    ErrorResponse = S.ErrorResponse
+
+    # ---------- guardian sleep/wake (M8) -------------------------------------
+
+    @app.post("/sleep", tags=["control"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
+    async def request_sleep(reason: str = Form("webui")) -> JSONResponse:
+        """Signal the guardian to sleep by writing the ``sleep`` verb to the shared
+        control channel.
+
+        The WebUI is a sidecar with no motor handle, so it never sleeps the robot
+        directly — it writes a verb to ``live_contracts.write_guardian_request`` (the
+        same atomic, env-overridable [REACHY_GUARDIAN_REQUEST_FILE] contract the M59+
+        verbs use) and the guardian poll-loop runs the goto_sleep path. ``reason`` is
+        echoed back to the operator; the guardian tags its own transition reason from
+        the bare verb (single-line payload — the poll-loop's reason falls back to
+        "request")."""
+        try:
+            ok = live_contracts.write_guardian_request(live_contracts.VERB_SLEEP)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("sleep request written (reason=%s)", reason)
+            return JSONResponse({"ok": True, "action": "sleep", "reason": reason})
+        except Exception as e:
+            log.exception("sleep request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    # ---------- M59.4 / M59.5 — e-stop control verbs -------------------------
+    #
+    # Two destructive controls that SIGNAL the guardian rather than touching
+    # hardware here: the WebUI writes a verb to the shared control channel
+    # (live_contracts.write_guardian_request) and the guardian poll-loop
+    # executes it. The WebUI is a sidecar with no motor handle, so it must
+    # never disable motors / kill the conv process directly.
+    #
+    # Auth tier: FAMILY, matching the /sleep + /wake controls (same control
+    # channel, same "operator in the room" trust model). See the report note
+    # — these are destructive enough that an operator may want to promote them
+    # to ADMIN; flip `_TERMINATE_TIER` to `_ADMIN` if so.
+    _TERMINATE_TIER = _FAMILY
+
+    @app.post("/control/terminate_motors", tags=["control"],
+              dependencies=_TERMINATE_TIER,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def control_terminate_motors() -> JSONResponse:
+        """M59.4 — signal the guardian to disable motors NOW (no goto_sleep
+        animation). Writes the `kill_motors` verb to the shared control channel;
+        the guardian executes it. The WebUI never touches motors directly."""
+        try:
+            ok = live_contracts.write_guardian_request(live_contracts.VERB_KILL_MOTORS)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("control: terminate_motors verb written")
+            return JSONResponse({"ok": True, "verb": live_contracts.VERB_KILL_MOTORS})
+        except Exception as e:
+            log.exception("terminate_motors request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/control/terminate_conversation", tags=["control"],
+              dependencies=_TERMINATE_TIER,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def control_terminate_conversation() -> JSONResponse:
+        """M59.5 — signal the guardian to kill the conv LLM process and re-arm
+        the wake word. Writes the `terminate_conv` verb to the shared control
+        channel; the guardian executes it. The WebUI never kills the process
+        directly."""
+        try:
+            ok = live_contracts.write_guardian_request(live_contracts.VERB_TERMINATE_CONV)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("control: terminate_conversation verb written")
+            return JSONResponse({"ok": True, "verb": live_contracts.VERB_TERMINATE_CONV})
+        except Exception as e:
+            log.exception("terminate_conversation request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/wake", tags=["control"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
+    async def request_wake(reason: str = Form("webui")) -> JSONResponse:
+        """Signal the guardian to wake by writing the ``wake`` verb to the shared
+        control channel — mirrors :func:`request_sleep` (env-overridable atomic write
+        via ``live_contracts.write_guardian_request``; the guardian poll-loop runs the
+        wake path). ``reason`` is echoed back to the operator."""
+        try:
+            ok = live_contracts.write_guardian_request(live_contracts.VERB_WAKE)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("wake request written (reason=%s)", reason)
+            return JSONResponse({"ok": True, "action": "wake", "reason": reason})
+        except Exception as e:
+            log.exception("wake request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    # ---------- M71: WebUI simulation controls --------------------------------
+    #
+    # Two operator-convenience controls so the robot can be exercised without
+    # being in the room: simulate a wake-word hit, and inject a typed turn into
+    # the live conversation. Both SIGNAL the live processes (guardian / conv app)
+    # via the existing file contracts; the WebUI never drives motors or the mic.
+    # Auth tier: FAMILY, matching the other control routes.
+
+    @app.post("/simulate/wake", tags=["control"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def simulate_wake(model: str = Form("")) -> JSONResponse:
+        """M71 — simulate a wake-word detection for ``model``, as if the mic heard
+        it. Writes the ``simulate_wake:<model>`` verb to the shared control
+        channel; the guardian's poll-loop runs the full wake path (persona switch
+        + ack-flick + greet + conv start). An empty model lets the guardian pick
+        its first armed model."""
+        try:
+            arg = (model or "").strip() or None
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_SIMULATE_WAKE, arg=arg)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("simulate_wake verb written (model=%r)", arg)
+            return JSONResponse({
+                "ok": True,
+                "verb": live_contracts.VERB_SIMULATE_WAKE,
+                "model": arg,
+            })
+        except Exception as e:
+            log.exception("simulate_wake request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/simulate/text", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400,
+                         500: {"model": ErrorResponse,
+                               "description": "Inject-file write failed."}})
+    async def simulate_text(text: str = Form(...),
+                            role: str = Form("user")) -> JSONResponse:
+        """M71 — deliver typed text to the live conversation as if spoken. Writes
+        a JSONL line to the conv-inject inbox (``conv-inject.jsonl``) that the conv
+        app tails. ``role`` defaults to ``"user"`` so the realtime LLM processes +
+        responds (a real-time query); ``"system"`` injects a passive context note.
+
+        See report: the conv-side tail consumer must honour ``role:"user"`` for the
+        realtime response to fire end-to-end."""
+        body = (text or "").strip()
+        if not body:
+            return JSONResponse({"ok": False, "error": "text must not be empty"},
+                                status_code=400)
+        role_norm = (role or "user").strip().lower()
+        if role_norm not in ("user", "system"):
+            role_norm = "user"
+        try:
+            from reachy_subconscious_expression_app.agents.completion_handler import (
+                _inject_into_live_conv,
+            )
+            _inject_into_live_conv(body, role=role_norm)
+            log.info("simulate_text injected (%d chars, role=%s)", len(body), role_norm)
+            return JSONResponse({"ok": True, "role": role_norm, "chars": len(body)})
+        except Exception as e:
+            log.exception("simulate_text request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
