@@ -72,6 +72,24 @@ def _get_guard_detector():
     return _guard_detector
 
 
+def _det_to_dict(d) -> dict:
+    """Serialize a ``guard.vision.Detection`` to a JSON-safe gallery sidecar dict.
+
+    Defensive on the field name (``confidence`` vs ``score``) so it survives a
+    detector that exposes either; bbox is coerced to a plain list.
+    """
+    conf = getattr(d, "confidence", None)
+    if conf is None:
+        conf = getattr(d, "score", 0.0)
+    bbox = getattr(d, "bbox", None)
+    return {
+        "label": getattr(d, "label", "?"),
+        "confidence": round(float(conf), 3),
+        "bbox": list(bbox) if bbox is not None else None,
+        "source": getattr(d, "source", None),
+    }
+
+
 # Short, varied utterances the robot speaks on wake so it doesn't become
 # the same "Hello." every single time. Kept tight (<=4 syllables) so the
 # user gets the ack fast — the goal is "I heard you", not a speech.
@@ -1395,6 +1413,26 @@ class Guardian:
         # the finally never ran, leaving auto body yaw OFF forever.
         detector = _get_guard_detector()
 
+        # M86 gallery — persist every captured frame (+ look-position +
+        # detections) to the tmpfs guard-session gallery so the WebUI can scrub
+        # back through what the robot saw (the live /guard/stream only holds the
+        # single latest frame). Best-effort: a gallery failure must NEVER
+        # disturb the patrol, so construction is guarded and the closures below
+        # null-check it. ``_gpos`` carries the last commanded look position into
+        # ``_capture_frame``; ``_glast`` carries the saved entry id into
+        # ``_detect`` so the right sidecar receives the detections (capture and
+        # detect are separate phases of one patrol step).
+        try:
+            from ..guard.gallery import GuardGallery
+            gallery = GuardGallery()
+            gallery.new_session(time.time())
+            log.info("guard gallery session opened at %s", gallery.root)
+        except Exception:
+            log.debug("guard gallery init failed (non-fatal)", exc_info=True)
+            gallery = None
+        _gpos = {"body_yaw": None, "head_hint": None}
+        _glast = {"id": None}
+
         def _pan_to(body_yaw: float, head_hint, dur: float) -> None:
             if reachy is None:
                 return
@@ -1404,6 +1442,10 @@ class Guardian:
                 # that confirms the base is being commanded to pan each sweep.
                 log.info("guard pan -> body_yaw=%.2f head=%s",
                          body_yaw, "pose" if pose is not None else "none")
+                # Remember where we're looking so the next capture's gallery
+                # sidecar records the angle this frame was shot from.
+                _gpos["body_yaw"] = body_yaw
+                _gpos["head_hint"] = head_hint
                 reachy.goto_target(head=pose, body_yaw=body_yaw, duration=dur)
             except Exception:
                 log.debug("guard pan_to failed (non-fatal)", exc_info=True)
@@ -1421,7 +1463,17 @@ class Guardian:
                 import cv2
                 ok, buf = cv2.imencode(".jpg", frame)
                 if ok:
-                    live_contracts.write_camera_frame(buf.tobytes())
+                    jpeg = buf.tobytes()
+                    live_contracts.write_camera_frame(jpeg)
+                    # Also persist this frame (at the current look position) to
+                    # the durable gallery — same bytes, no re-encode.
+                    if gallery is not None:
+                        _glast["id"] = gallery.save(
+                            jpeg,
+                            ts=time.time(),
+                            body_yaw=_gpos["body_yaw"],
+                            head_hint=_gpos["head_hint"],
+                        )
             except Exception:
                 log.debug("guard frame publish failed (non-fatal)", exc_info=True)
             return frame
@@ -1432,10 +1484,18 @@ class Guardian:
             try:
                 # Cadence-driven deep scan is left to the detector's own Haar
                 # gate; the patrol cadence is already slow (backoff delay).
-                return detector.detect(frame)
+                dets = detector.detect(frame)
             except Exception:
                 log.debug("guard detect failed (non-fatal)", exc_info=True)
                 return []
+            # Attach what we saw to the frame we just saved (best-effort) so the
+            # gallery sidecar carries the detections alongside the angle + time.
+            if gallery is not None and _glast["id"] and dets:
+                try:
+                    gallery.annotate(_glast["id"], [_det_to_dict(d) for d in dets])
+                except Exception:
+                    log.debug("guard gallery annotate failed (non-fatal)", exc_info=True)
+            return dets
 
         def _announce(text: str) -> None:
             # TTS-ONLY (no body primitive): the subconscious speaks but does not

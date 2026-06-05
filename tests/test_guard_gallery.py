@@ -1,0 +1,125 @@
+"""Guard-mode photo gallery — offline unit tests.
+
+Pure filesystem behaviour against a ``tmp_path`` root: persistence + sidecar
+metadata, newest-first listing, detection annotation, oldest-first retention by
+count AND bytes, and path-traversal-safe reads. No robot / no real tmpfs.
+"""
+
+from __future__ import annotations
+
+import json
+
+from reachy_subconscious_expression_app.guard.gallery import GuardGallery
+
+
+def _jpg(n: int = 64, fill: bytes = b"\xff") -> bytes:
+    """A throwaway 'jpeg' blob of a given size (content is irrelevant here)."""
+    return b"\xff\xd8" + fill * n + b"\xff\xd9"
+
+
+def _gallery(tmp_path, **kw) -> GuardGallery:
+    return GuardGallery(tmp_path / "gallery", **kw)
+
+
+def test_save_writes_image_and_sidecar(tmp_path):
+    g = _gallery(tmp_path)
+    g.new_session(1000.0)
+    eid = g.save(_jpg(), ts=1000.5, body_yaw=0.3, head_hint="level")
+
+    assert eid is not None
+    assert (g.root / f"{eid}.jpg").exists()
+    meta = json.loads((g.root / f"{eid}.json").read_text())
+    assert meta["id"] == eid
+    assert meta["ts"] == 1000.5
+    assert meta["body_yaw"] == 0.3
+    assert meta["head_hint"] == "level"
+    assert meta["session"] == "sess-1000"
+    assert meta["detections"] == []
+
+
+def test_empty_bytes_is_noop(tmp_path):
+    g = _gallery(tmp_path)
+    assert g.save(b"", ts=1.0) is None
+    assert g.count() == 0
+
+
+def test_list_entries_newest_first(tmp_path):
+    g = _gallery(tmp_path)
+    g.save(_jpg(), ts=10.0, body_yaw=0.0)
+    g.save(_jpg(), ts=30.0, body_yaw=0.6)
+    g.save(_jpg(), ts=20.0, body_yaw=-0.6)
+
+    ts_order = [m["ts"] for m in g.list_entries()]
+    assert ts_order == [30.0, 20.0, 10.0]
+
+
+def test_annotate_attaches_detections(tmp_path):
+    g = _gallery(tmp_path)
+    eid = g.save(_jpg(), ts=5.0)
+    dets = [{"label": "person", "confidence": 0.9, "bbox": [1, 2, 3, 4], "source": "yolo"}]
+
+    assert g.annotate(eid, dets) is True
+    meta = json.loads((g.root / f"{eid}.json").read_text())
+    assert meta["detections"] == dets
+
+
+def test_annotate_rejects_bad_id(tmp_path):
+    g = _gallery(tmp_path)
+    assert g.annotate("../etc/passwd", [{"label": "x"}]) is False
+    assert g.annotate("not-an-id", []) is False
+
+
+def test_retention_by_count_prunes_oldest(tmp_path):
+    g = _gallery(tmp_path, max_items=3, max_bytes=10**9)
+    ids = [g.save(_jpg(), ts=float(i)) for i in range(6)]
+
+    assert g.count() == 3
+    kept = {m["id"] for m in g.list_entries()}
+    # Newest 3 kept, oldest 3 pruned.
+    assert kept == set(ids[3:])
+    for old in ids[:3]:
+        assert not (g.root / f"{old}.jpg").exists()
+        assert not (g.root / f"{old}.json").exists()
+
+
+def test_retention_by_bytes_prunes_oldest(tmp_path):
+    # Each image ~1KB; cap at ~2.5KB so only the two newest survive.
+    big = _jpg(1000)
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=2500)
+    ids = [g.save(big, ts=float(i)) for i in range(5)]
+
+    kept = {m["id"] for m in g.list_entries()}
+    assert ids[-1] in kept and ids[-2] in kept
+    assert ids[0] not in kept
+
+
+def test_read_image_roundtrip_and_traversal_guard(tmp_path):
+    g = _gallery(tmp_path)
+    blob = _jpg(128, fill=b"\xab")
+    eid = g.save(blob, ts=7.0)
+
+    assert g.read_image(eid) == blob
+    # Hostile ids must not escape the gallery root.
+    assert g.read_image("../../etc/passwd") is None
+    assert g.read_image("0000000000000-9999") is None  # well-formed but absent
+
+
+def test_corrupt_sidecar_skipped_in_listing(tmp_path):
+    g = _gallery(tmp_path)
+    good = g.save(_jpg(), ts=1.0)
+    (g.root / "9999999999999-0001.json").write_text("{not json")
+
+    entries = g.list_entries()
+    assert [m["id"] for m in entries] == [good]
+
+
+def test_new_session_tags_subsequent_saves(tmp_path):
+    g = _gallery(tmp_path)
+    g.new_session(2000.0)
+    e1 = g.save(_jpg(), ts=2000.1)
+    g.new_session(3000.0)
+    e2 = g.save(_jpg(), ts=3000.1)
+
+    by_id = {m["id"]: m for m in g.list_entries()}
+    assert by_id[e1]["session"] == "sess-2000"
+    assert by_id[e2]["session"] == "sess-3000"

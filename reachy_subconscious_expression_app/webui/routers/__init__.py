@@ -25,6 +25,7 @@ from . import (
     notifications,
     control,
     guard_stream,
+    guard_gallery,
 )
 
 
@@ -43,5 +44,6 @@ def register_all(app) -> None:
     primitives.register(app)
     control.register(app)
     guard_stream.register(app)
+    guard_gallery.register(app)
     credentials.register(app)
     agents.register(app)
