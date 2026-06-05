@@ -143,3 +143,81 @@ def test_run_returns_3_on_motor_lock_held(monkeypatch):
     monkeypatch.setattr(folded_app, "motor_lock", _raise)
     app = folded_app.FoldedApp()
     assert app.run() == 3
+
+
+# ---- M77.1: media-released self-heal before connect ----------------------
+#
+# On 2026-06-05 the guardian crash-looped 4,324× because the daemon was left
+# media_released, so ReachyMini() auto-selected WEBRTC → ConnectionRefused at
+# construction. run() now POSTs /api/media/acquire (via ensure_media_acquired)
+# AFTER the M77 gate and BEFORE ReachyMini(). _patch_common leaves the real
+# ensure_media_acquired in place; we mock only the daemon HTTP at the urllib
+# layer so the real ordering is exercised.
+
+class _Resp:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def read(self):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_run_reacquires_released_media_before_constructing_reachy(monkeypatch):
+    """A daemon left media_released must be healed via POST /api/media/acquire
+    BEFORE ReachyMini() is constructed — otherwise the constructor falls through
+    to the WEBRTC backend and ConnectionRefused-crash-loops."""
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(folded_app, "Guardian", _FakeGuardian)
+
+    events = []
+
+    class _RecordingReachyMini(_FakeReachyMini):
+        def __init__(self, *a, **k):
+            events.append("construct")
+            super().__init__(*a, **k)
+
+    import reachy_mini
+    monkeypatch.setattr(reachy_mini, "ReachyMini", _RecordingReachyMini)
+
+    import json as _json
+
+    def _fake_urlopen(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else req
+        if url.endswith("/status"):
+            return _Resp(_json.dumps(
+                {"available": False, "released": True, "no_media": False}
+            ).encode())
+        if url.endswith("/acquire"):
+            events.append("acquire")
+            return _Resp(b'{"status": "ok"}')
+        raise AssertionError(url)
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+
+    app = folded_app.FoldedApp()
+    assert app.run() == 0
+    assert "acquire" in events and "construct" in events
+    assert events.index("acquire") < events.index("construct")
+
+
+def test_run_survives_media_acquire_failure(monkeypatch):
+    """A transient daemon hiccup during the best-effort re-acquire must NOT
+    crash the gate — the guardian must still come up."""
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(folded_app, "Guardian", _FakeGuardian)
+    _FakeGuardian.last = None
+
+    def _boom(req, timeout=None):
+        raise OSError("daemon hiccup")
+
+    monkeypatch.setattr("urllib.request.urlopen", _boom)
+
+    app = folded_app.FoldedApp()
+    assert app.run() == 0
+    assert _FakeGuardian.last is not None and _FakeGuardian.last.ran is True

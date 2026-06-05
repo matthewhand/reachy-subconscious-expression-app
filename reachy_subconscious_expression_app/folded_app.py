@@ -32,7 +32,7 @@ from .conscious.hook import InProcessConsciousHook
 from .guardian.orchestrator import Guardian
 from .motor_lock import MotorLockHeld, motor_lock
 from .queue import DesiresQueue
-from .subconscious.service import wait_for_daemon
+from .subconscious.service import ensure_media_acquired, wait_for_daemon
 from .tts.audio_sink import MediaAudioSink, reset_sink, set_sink
 
 log = logging.getLogger("folded-app")
@@ -69,6 +69,14 @@ class FoldedApp:
         if self._stop.is_set():
             log.info("stop requested before connect; exiting")
             return 0
+
+        # M77.1: self-heal a `media_released` daemon BEFORE constructing
+        # ReachyMini. A released daemon has no local camera socket, so the
+        # constructor auto-selects the WEBRTC backend and ConnectionRefused-
+        # crashes at construction — the 2026-06-05 crash-loop (4,324 restarts).
+        # Best-effort and never blocks boot; runs right after the M77 readiness
+        # gate so the daemon HTTP API is already listening.
+        ensure_media_acquired()
 
         from reachy_mini import ReachyMini
 

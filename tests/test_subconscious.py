@@ -426,6 +426,95 @@ def test_wait_for_daemon_aborts_on_stop(monkeypatch):
     assert svc._wait_for_daemon() is False
 
 
+# ---- M77.1: media-released self-heal (ensure_media_acquired) -------------
+#
+# The folded app crash-looped 4,324 times on 2026-06-05 because the daemon was
+# left media_released → ReachyMini() auto-selected WEBRTC → ConnectionRefused at
+# construction. ensure_media_acquired() POSTs /api/media/acquire before connect.
+# These mock the daemon HTTP at the urllib layer so the real helper logic runs.
+
+class _FakeHTTPResp:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def read(self):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_urlopen(*, status_body=None, status_exc=None, acquire_exc=None,
+                  calls=None):
+    """Build a fake urllib.request.urlopen. urlopen's first arg is a str URL
+    (the GET /status) or a Request (the POST /acquire); record each (method,
+    url) into ``calls`` and serve the configured body/exception."""
+    import json as _json
+
+    def _open(req, timeout=None):
+        is_request = hasattr(req, "full_url")
+        url = req.full_url if is_request else req
+        method = req.get_method() if is_request else "GET"
+        if calls is not None:
+            calls.append((method, url))
+        if url.endswith("/status"):
+            if status_exc is not None:
+                raise status_exc
+            return _FakeHTTPResp(_json.dumps(status_body or {}).encode())
+        if url.endswith("/acquire"):
+            if acquire_exc is not None:
+                raise acquire_exc
+            return _FakeHTTPResp(b'{"status": "ok"}')
+        raise AssertionError(f"unexpected daemon URL: {url}")
+
+    return _open
+
+
+def test_ensure_media_acquired_posts_when_released(monkeypatch):
+    """Released daemon: must POST /api/media/acquire (status checked first)."""
+    calls = []
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
+        status_body={"available": False, "released": True, "no_media": False},
+        calls=calls))
+    _svc.ensure_media_acquired(timeout=0.1)
+    # status checked first (GET), then acquire POSTed.
+    assert calls[0][0] == "GET" and calls[0][1].endswith("/api/media/status")
+    assert any(m == "POST" and u.endswith("/api/media/acquire")
+               for m, u in calls)
+
+
+def test_ensure_media_acquired_skips_when_held(monkeypatch):
+    """Healthy daemon (media held): must NOT POST acquire — no needless write."""
+    calls = []
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
+        status_body={"available": True, "released": False, "no_media": False},
+        calls=calls))
+    _svc.ensure_media_acquired(timeout=0.1)
+    assert all(not url.endswith("/acquire") for _, url in calls)
+
+
+def test_ensure_media_acquired_acquires_defensively_when_status_unreadable(
+        monkeypatch):
+    """Status GET fails → can't tell if released → acquire anyway (idempotent),
+    never guess that it's fine."""
+    calls = []
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
+        status_exc=OSError("status boom"), calls=calls))
+    _svc.ensure_media_acquired(timeout=0.1)
+    assert any(m == "POST" and u.endswith("/api/media/acquire")
+               for m, u in calls)
+
+
+def test_ensure_media_acquired_swallows_acquire_failure(monkeypatch):
+    """Acquire POST failing is logged but must NOT raise — boot must proceed."""
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen(
+        status_body={"released": True}, acquire_exc=OSError("refused")))
+    _svc.ensure_media_acquired(timeout=0.1)  # must not raise
+
+
 # ---- M62: connection injection (shared-owner mode) -----------------------
 
 

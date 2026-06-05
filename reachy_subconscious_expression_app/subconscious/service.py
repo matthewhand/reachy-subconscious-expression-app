@@ -139,6 +139,104 @@ def wait_for_daemon(stop_event: threading.Event) -> bool:
     return False
 
 
+# M77.1 — media-released self-heal. A sibling failure to the M77 cold-boot race,
+# found live on 2026-06-05: the guardian (folded app) crash-looped 4,324 times
+# over ~11.5h on `ConnectionRefusedError [Errno 111]` and the wake-word never
+# armed — the operator just found it "can't wake it". Root cause: the daemon was
+# left with media RELEASED (something called release_media() for direct
+# camera/OpenCV access and never re-acquired). With media released the local
+# camera IPC socket is gone, so `is_local_camera_available()` returns False;
+# `ReachyMini(media_backend="default")` on a localhost_only connection then
+# auto-selects the WEBRTC backend, which dials a signalling server that isn't
+# running -> ConnectionRefused raised INSIDE the ReachyMini() constructor. Because
+# it dies AT construction, the app never reaches any code that could re-acquire
+# media -> a self-perpetuating deadlock the 10s systemd restart can't escape.
+# Manual recovery was a one-liner: `curl -X POST localhost:8000/api/media/acquire`.
+# So before we construct ReachyMini, defensively ask the daemon to re-acquire
+# media over its plain HTTP API (NO SDK client -- that's the thing that's broken).
+# Best-effort: a daemon hiccup here must not block boot, but it MUST run before
+# ReachyMini() so the camera socket exists by the time the constructor probes it.
+MEDIA_ACQUIRE_TIMEOUT_S = float(
+    os.environ.get("REACHY_MEDIA_ACQUIRE_TIMEOUT_S", "3"))
+
+
+def _daemon_http_url(path: str) -> str:
+    # The daemon's HTTP API shares the SDK host:port (8000). Media routes are
+    # /api/media/* (parent router prefix /api + media router prefix /media), NOT
+    # /api/daemon/media/*.
+    return f"http://{DAEMON_HOST}:{DAEMON_PORT}{path}"
+
+
+def _media_released(timeout: float):
+    """GET /api/media/status -> the ``released`` flag.
+
+    Returns True/False when the status is read, or None when it could not be
+    read (so the caller acquires defensively rather than guessing). Pure stdlib
+    HTTP, no SDK import. Never raises.
+    """
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(
+            _daemon_http_url("/api/media/status"), timeout=timeout
+        ) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        return bool(body.get("released"))
+    except Exception as e:  # noqa: BLE001 — best-effort probe, never fatal
+        log.warning("media status probe failed (%s) — will acquire defensively",
+                    e)
+        return None
+
+
+def _acquire_media(timeout: float) -> bool:
+    """POST /api/media/acquire (idempotent daemon-side). True on a 2xx, False on
+    any error. Never raises."""
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(
+            _daemon_http_url("/api/media/acquire"), data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=timeout):
+            return True
+    except Exception as e:  # noqa: BLE001 — best-effort, never fatal
+        log.warning("media acquire POST failed (%s)", e)
+        return False
+
+
+def ensure_media_acquired(timeout: float | None = None) -> None:
+    """Self-heal a ``media_released`` daemon before we open ReachyMini (M77.1).
+
+    Best-effort and well-logged: GETs the daemon media status and, if media is
+    RELEASED (or the status can't be read), POSTs ``/api/media/acquire`` so the
+    local camera socket is back by the time the ``ReachyMini()`` constructor
+    probes it — otherwise the constructor falls through to the WEBRTC backend and
+    ConnectionRefused-crashes at construction (the 2026-06-05 crash-loop). NEVER
+    raises; a transient daemon hiccup here must not block boot. Call AFTER the
+    M77 readiness gate (so the daemon HTTP API is listening) and BEFORE
+    ReachyMini(). We log a WARNING specifically when media was found released, so
+    a recurrence of the deadlock is visible in the journal.
+    """
+    timeout = MEDIA_ACQUIRE_TIMEOUT_S if timeout is None else timeout
+    released = _media_released(timeout)
+    if released is False:
+        log.debug("daemon media already acquired; no re-acquire needed")
+        return
+    if released:
+        log.warning(
+            "daemon media is RELEASED at startup — re-acquiring before connect "
+            "to avoid the WebRTC-fallback ConnectionRefused crash-loop "
+            "(see REBOOT_CHECKLIST: media_released)")
+    else:
+        log.info("daemon media status unreadable — acquiring media defensively")
+    if _acquire_media(timeout):
+        log.info("daemon media (re)acquired via POST /api/media/acquire")
+    else:
+        log.warning(
+            "media acquire was best-effort and failed — proceeding to connect "
+            "anyway (ReachyMini may still fail; systemd will retry)")
+
+
 class SubconsciousService:
     """One ReachyMini + one queue drain loop + auto-sleep."""
 
