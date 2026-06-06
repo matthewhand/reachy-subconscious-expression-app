@@ -60,6 +60,11 @@ def register(app) -> None:
     async def wake_words(request: Request) -> HTMLResponse:
         return _render(request, "wake_words", words=src.wake_words())
 
+    @app.get("/behaviours", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def behaviours(request: Request) -> HTMLResponse:
+        return _render(request, "behaviours")
+
     @app.get("/backends", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def backends(request: Request) -> HTMLResponse:

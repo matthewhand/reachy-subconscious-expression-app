@@ -359,6 +359,7 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Live", [
         ("overview", "Overview"),
         ("signals", "Signals"),
+        ("behaviours", "Behaviours"),
     ]),
     ("Configure", [
         ("backends", "Backends"),

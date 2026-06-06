@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Behaviours</h2>
+  <p class="muted">
+    Turn the robot's automatic behaviours on or off in one place. Every setting
+    here persists across a reboot and applies live — no restart needed.
+  </p>
+</section>
+
+<!-- Antennas follow noise (moved from Signals; tune the noise classes there). -->
+<section x-data="{
+    on: false,
+    async load() {
+      try { this.on = !!((await (await fetch('/antenna')).json()).enabled); }
+      catch (e) { console.warn('antenna load failed', e); }
+    },
+    async save() {
+      try {
+        await fetch('/antenna', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: this.on }) });
+      } catch (e) { console.warn('antenna save failed', e); }
+    },
+  }" x-init="load()">
+  <h3>Antennas follow noise</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    The antennas rest at 50&nbsp;% and step up through the noise classes as the
+    room gets louder (and stand down during a conversation). <strong>Off by
+    default.</strong> Tune the class thresholds on the Signals tab.
+  </p>
+  <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px">
+    <input type="checkbox" x-model="on" @change="save()" data-testid="antenna-enabled">
+    <span x-text="on ? 'Antennas follow noise: ON' : 'Antennas follow noise: OFF (default)'"></span>
+  </label>
+</section>
+
+<!-- Auto-sleep (moved from Signals). -->
+<section x-data="{
+    enabled: false,
+    idle_s: 15,
+    saving: false,
+    msg: '',
+    async load() {
+      try {
+        const b = await (await fetch('/autosleep')).json();
+        this.enabled = !!b.enabled;
+        this.idle_s = b.idle_s;
+      } catch (e) { console.warn('autosleep load failed', e); }
+    },
+    async save() {
+      this.saving = true; this.msg = '';
+      try {
+        const r = await fetch('/autosleep', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: this.enabled, idle_s: parseFloat(this.idle_s) }),
+        });
+        const b = await r.json();
+        this.msg = (r.ok && b.ok) ? 'saved ✓' : (b.error || 'rejected');
+      } catch (e) { this.msg = 'save failed'; }
+      this.saving = false;
+    },
+  }" x-init="load()">
+  <h3>Auto-sleep</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    When on, the robot rests its motors after sitting idle this long. <strong>Off
+    by default</strong> &mdash; it stays awake (energized) on idle. The "go to
+    sleep" voice command and the dashboard sleep controls still work either way.
+  </p>
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" x-model="enabled" data-testid="autosleep-enabled">
+      <span x-text="enabled ? 'Auto-sleep ON' : 'Auto-sleep OFF'"></span>
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+           :style="enabled ? '' : 'opacity:0.5'">
+      idle seconds
+      <input type="number" min="1" step="1" x-model="idle_s" :disabled="!enabled"
+             data-testid="autosleep-idle"
+             style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+    </label>
+    <button type="button" class="btn" @click="save()" :disabled="saving"
+            data-testid="autosleep-save">Save</button>
+    <span style="font-size:11px;color:#888" x-text="msg"></span>
+  </div>
+</section>
+
+<!-- Quiet mode (consolidated here from the Signals notifications panel). -->
+<section x-data="{
+    active: false,
+    minutes: 30,
+    remaining: null,
+    msg: '',
+    poll: null,
+    async load() {
+      try {
+        const b = await (await fetch('/notify/quiet')).json();
+        this.active = !!b.active;
+        this.remaining = b.seconds_remaining;
+      } catch (e) { console.warn('quiet load failed', e); }
+    },
+    async enable() {
+      try {
+        await fetch('/notify/quiet', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ seconds: Math.max(1, Math.round(parseFloat(this.minutes) * 60)) }) });
+        this.msg = 'quiet on'; await this.load();
+      } catch (e) { this.msg = 'failed'; }
+    },
+    async disable() {
+      try { await fetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; await this.load(); }
+      catch (e) { this.msg = 'failed'; }
+    },
+  }" x-init="load(); poll = setInterval(() => load(), 5000)">
+  <h3>Quiet mode</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    Suppresses spoken notification announcements for a set time (critical ones
+    still get through). Auto-expires. Off by default.
+  </p>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <span data-testid="quiet-state"
+          :style="'font-weight:600;color:' + (active ? '#ea580c' : '#888')"
+          x-text="active ? 'Quiet mode ON' : 'Quiet mode OFF'"></span>
+    <span class="muted" style="font-size:11px" x-show="active && remaining != null"
+          x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
+      minutes
+      <input type="number" min="1" step="1" x-model="minutes" data-testid="quiet-minutes"
+             style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+    </label>
+    <button type="button" class="btn" @click="enable()" data-testid="quiet-enable">
+      <span x-text="active ? 'Extend' : 'Quiet for N min'"></span>
+    </button>
+    <button type="button" class="btn" @click="disable()" data-testid="quiet-disable" x-show="active">Turn off</button>
+    <span style="font-size:11px;color:#888" x-text="msg"></span>
+  </div>
+</section>
+
+{% endblock %}
