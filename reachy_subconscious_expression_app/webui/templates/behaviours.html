@@ -5,88 +5,77 @@
   <h2>Behaviours</h2>
   <p class="muted">
     Turn the robot's automatic behaviours on or off in one place. Every setting
-    here persists across a reboot and applies live — no restart needed.
+    here persists across a reboot and applies live — no restart needed. These
+    render straight from the settings registry (<code>GET /config</code>), so
+    adding a new toggle is a single server-side entry.
   </p>
 </section>
 
-<!-- Antennas follow noise (moved from Signals; tune the noise classes there). -->
+<!-- Generic, registry-driven settings. Each setting in webui.settings_registry
+     becomes a card here automatically: bool fields are checkboxes, number
+     fields are inputs (greyed when their `enabled_by` toggle is off). Pure
+     toggles save on change; multi-field settings use a Save button. -->
 <section x-data="{
-    on: false,
-    async load() {
-      try { this.on = !!((await (await fetch('/antenna')).json()).enabled); }
-      catch (e) { console.warn('antenna load failed', e); }
-    },
-    async save() {
-      try {
-        await fetch('/antenna', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: this.on }) });
-      } catch (e) { console.warn('antenna save failed', e); }
-    },
-  }" x-init="load()">
-  <h3>Antennas follow noise</h3>
-  <p class="muted" style="font-size:11px;margin-top:0">
-    The antennas rest at 50&nbsp;% and step up through the noise classes as the
-    room gets louder (and stand down during a conversation). <strong>Off by
-    default.</strong> Tune the class thresholds on the Signals tab.
-  </p>
-  <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px">
-    <input type="checkbox" x-model="on" @change="save()" data-testid="antenna-enabled">
-    <span x-text="on ? 'Antennas follow noise: ON' : 'Antennas follow noise: OFF (default)'"></span>
-  </label>
-</section>
-
-<!-- Auto-sleep (moved from Signals). -->
-<section x-data="{
-    enabled: false,
-    idle_s: 15,
-    saving: false,
-    msg: '',
+    settings: [],
     async load() {
       try {
-        const b = await (await fetch('/autosleep')).json();
-        this.enabled = !!b.enabled;
-        this.idle_s = b.idle_s;
-      } catch (e) { console.warn('autosleep load failed', e); }
+        const b = await (await fetch('/config')).json();
+        this.settings = (b.settings || []).map(s => ({ ...s, _msg: '', _busy: false }));
+      } catch (e) { console.warn('config load failed', e); }
     },
-    async save() {
-      this.saving = true; this.msg = '';
+    async save(s) {
+      s._busy = true; s._msg = '';
+      const body = {};
+      s.fields.forEach(f => body[f.name] = s.value[f.name]);
       try {
-        const r = await fetch('/autosleep', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: this.enabled, idle_s: parseFloat(this.idle_s) }),
+        const r = await fetch('/config/' + s.key, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
         });
         const b = await r.json();
-        this.msg = (r.ok && b.ok) ? 'saved ✓' : (b.error || 'rejected');
-      } catch (e) { this.msg = 'save failed'; }
-      this.saving = false;
+        if (r.ok && b.ok) { s.value = b.value; s._msg = 'saved ✓'; }
+        else { s._msg = b.error || 'rejected'; }
+      } catch (e) { s._msg = 'save failed'; }
+      s._busy = false;
     },
   }" x-init="load()">
-  <h3>Auto-sleep</h3>
-  <p class="muted" style="font-size:11px;margin-top:0">
-    When on, the robot rests its motors after sitting idle this long. <strong>Off
-    by default</strong> &mdash; it stays awake (energized) on idle. The "go to
-    sleep" voice command and the dashboard sleep controls still work either way.
-  </p>
-  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
-      <input type="checkbox" x-model="enabled" data-testid="autosleep-enabled">
-      <span x-text="enabled ? 'Auto-sleep ON' : 'Auto-sleep OFF'"></span>
-    </label>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
-           :style="enabled ? '' : 'opacity:0.5'">
-      idle seconds
-      <input type="number" min="1" step="1" x-model="idle_s" :disabled="!enabled"
-             data-testid="autosleep-idle"
-             style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
-    </label>
-    <button type="button" class="btn" @click="save()" :disabled="saving"
-            data-testid="autosleep-save">Save</button>
-    <span style="font-size:11px;color:#888" x-text="msg"></span>
-  </div>
+  <template x-for="s in settings" :key="s.key">
+    <div style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
+         :data-testid="'setting-' + s.key">
+      <h3 style="margin-bottom:4px" x-text="s.label"></h3>
+      <p class="muted" style="font-size:11px;margin-top:0" x-text="s.help"></p>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <template x-for="f in s.fields" :key="f.name">
+          <div>
+            <label x-show="f.type === 'bool'"
+                   style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+              <input type="checkbox" x-model="s.value[f.name]"
+                     @change="s.auto_save && save(s)"
+                     :data-testid="s.key + '-' + f.name">
+              <span x-text="f.label"></span>
+            </label>
+            <label x-show="f.type === 'number'"
+                   style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+                   :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
+              <span x-text="f.label"></span>
+              <input type="number" :min="f.min" :step="f.step || 1"
+                     x-model.number="s.value[f.name]"
+                     :disabled="f.enabled_by && !s.value[f.enabled_by]"
+                     :data-testid="s.key + '-' + f.name"
+                     style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+            </label>
+          </div>
+        </template>
+        <button type="button" class="btn" x-show="!s.auto_save" :disabled="s._busy"
+                @click="save(s)" :data-testid="s.key + '-save'">Save</button>
+        <span style="font-size:11px;color:#888" x-text="s._msg"></span>
+      </div>
+    </div>
+  </template>
 </section>
 
-<!-- Quiet mode (consolidated here from the Signals notifications panel). -->
+<!-- Quiet mode: kept as its own panel (a timed, auto-expiring window — a
+     different model from the persistent registry settings above). -->
 <section x-data="{
     active: false,
     minutes: 30,
@@ -112,8 +101,9 @@
       try { await fetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; await this.load(); }
       catch (e) { this.msg = 'failed'; }
     },
-  }" x-init="load(); poll = setInterval(() => load(), 5000)">
-  <h3>Quiet mode</h3>
+  }" x-init="load(); poll = setInterval(() => load(), 5000)"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
+  <h3 style="margin-bottom:4px">Quiet mode</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
     Suppresses spoken notification announcements for a set time (critical ones
     still get through). Auto-expires. Off by default.

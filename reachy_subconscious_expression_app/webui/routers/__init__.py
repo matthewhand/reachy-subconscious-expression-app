@@ -26,6 +26,7 @@ from . import (
     control,
     guard_stream,
     guard_gallery,
+    config,
 )
 
 
@@ -47,3 +48,4 @@ def register_all(app) -> None:
     guard_gallery.register(app)
     credentials.register(app)
     agents.register(app)
+    config.register(app)
