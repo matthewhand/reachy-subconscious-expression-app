@@ -761,6 +761,33 @@
     <code>/tmp/reachy-ambient-noise.json</code>.
   </p>
 
+  <!-- Antennas-follow-noise toggle (OFF by default). Sits with the noise
+       classification because it's what drives the antenna height per class. -->
+  <div x-data="{
+      on: false,
+      async load() {
+        try { this.on = !!((await (await fetch('/antenna')).json()).enabled); }
+        catch (e) { console.warn('antenna load failed', e); }
+      },
+      async save() {
+        try {
+          await fetch('/antenna', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: this.on }) });
+        } catch (e) { console.warn('antenna save failed', e); }
+      },
+    }" x-init="load()"
+     style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px">
+      <input type="checkbox" x-model="on" @change="save()" data-testid="antenna-enabled">
+      <span x-text="on ? 'Antennas follow noise: ON' : 'Antennas follow noise: OFF (default)'"></span>
+    </label>
+    <p class="muted" style="font-size:11px;margin:4px 0 0 0">
+      When on, the antennas rest at 50&nbsp;% and step up through the classes
+      below as the room gets louder (and stand down during a conversation).
+    </p>
+  </div>
+
   <!-- Noise classification editor: each class's RMS range + the antenna height
        it maps to, with editable cutpoints. Saved to the robot (persisted) and
        applied live — the antenna + the live badge follow within a second. -->

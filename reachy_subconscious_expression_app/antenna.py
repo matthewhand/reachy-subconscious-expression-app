@@ -58,18 +58,17 @@ ANTENNA_LISTENING_FILE: Path = persistent_path(
 
 
 def enabled() -> bool:
-    """Whether the antenna-listening animation is enabled. Default-on: a
-    missing/malformed file means on."""
+    """Whether the antenna-listening animation is enabled. Default-OFF: a
+    missing/malformed file means OFF — the operator opts in (from the
+    dashboard) to the antennas tracking the room's noise level."""
     try:
         raw = ANTENNA_LISTENING_FILE.read_text().strip().lower()
     except FileNotFoundError:
-        return True
+        return False
     except Exception:
         log.debug("antenna enabled() read failed", exc_info=True)
-        return True
-    if raw in ("off", "0", "false", "no"):
         return False
-    return True  # "on" / "" / garbage -> default-on
+    return raw in ("on", "1", "true", "yes")  # anything else (incl. "") -> off
 
 
 def set_enabled(value: bool) -> None:

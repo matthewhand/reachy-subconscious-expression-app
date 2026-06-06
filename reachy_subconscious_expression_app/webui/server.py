@@ -1411,6 +1411,36 @@ async def set_autosleep(body: _AutoSleepBody) -> JSONResponse:
     return JSONResponse({"ok": True, "enabled": body.enabled, "idle_s": body.idle_s})
 
 
+# ---------- antenna-listening toggle -------------------------------------
+#
+# The antennas-follow-the-room's-noise animation is OFF by default; this
+# toggles it. Persistent + read live by the subconscious motor loop.
+
+
+class _AntennaBody(BaseModel):
+    """Antenna-listening on/off."""
+
+    enabled: bool
+
+
+@app.get("/antenna", tags=["control"])
+async def get_antenna() -> dict:
+    """Whether the antennas-follow-noise animation is enabled (default off)."""
+    from reachy_subconscious_expression_app import antenna
+
+    return {"enabled": antenna.enabled()}
+
+
+@app.post("/antenna", tags=["control"], dependencies=_FAMILY)
+async def set_antenna(body: _AntennaBody) -> JSONResponse:
+    """Enable/disable the antennas-follow-noise animation (FAMILY). The
+    subconscious picks it up live."""
+    from reachy_subconscious_expression_app import antenna
+
+    antenna.set_enabled(body.enabled)
+    return JSONResponse({"ok": True, "enabled": body.enabled})
+
+
 # ---------- M86: Guard-mode camera stream --------------------------------
 #
 # The guardian's "guard" posture (M86) publishes the live camera as a

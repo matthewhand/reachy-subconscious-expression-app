@@ -41,26 +41,32 @@ def _write_ambient(path: Path, **fields):
 # ---- toggle (default-on) ------------------------------------------------
 
 
-def test_enabled_default_on_when_missing(toggle_file):
-    assert ant.enabled() is True
+def test_enabled_default_off_when_missing(toggle_file):
+    assert ant.enabled() is False
 
 
 def test_set_enabled_roundtrip(toggle_file):
-    ant.set_enabled(False)
-    assert ant.enabled() is False
-    assert toggle_file.read_text().strip() == "off"
     ant.set_enabled(True)
     assert ant.enabled() is True
     assert toggle_file.read_text().strip() == "on"
+    ant.set_enabled(False)
+    assert ant.enabled() is False
+    assert toggle_file.read_text().strip() == "off"
 
 
-def test_enabled_garbage_defaults_on(toggle_file):
+def test_enabled_garbage_defaults_off(toggle_file):
     toggle_file.write_text("banana")
-    assert ant.enabled() is True
+    assert ant.enabled() is False
 
 
-def test_enabled_recognises_off_synonyms(toggle_file):
-    for v in ("off", "0", "false", "no", "OFF"):
+def test_enabled_recognises_on_synonyms(toggle_file):
+    for v in ("on", "1", "true", "yes", "ON"):
+        toggle_file.write_text(v)
+        assert ant.enabled() is True
+
+
+def test_enabled_off_synonyms_and_empty_are_off(toggle_file):
+    for v in ("off", "0", "false", "no", ""):
         toggle_file.write_text(v)
         assert ant.enabled() is False
 
