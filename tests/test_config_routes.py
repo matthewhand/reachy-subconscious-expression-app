@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app import antenna, autosleep
+from reachy_subconscious_expression_app.guard import boot as guard_boot
 from reachy_subconscious_expression_app.webui import server
 
 
@@ -23,6 +24,7 @@ def client():
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
     monkeypatch.setattr(autosleep, "AUTOSLEEP_FILE", tmp_path / "autosleep.json")
+    monkeypatch.setattr(guard_boot, "GUARD_ON_BOOT_FILE", tmp_path / "guard-on-boot")
 
 
 def test_get_config_lists_settings(client):

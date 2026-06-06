@@ -733,6 +733,20 @@ class Guardian:
         )
         self._supervisor_thread.start()
 
+        # Guard-on-boot (vacation sentry): if the operator left this set, enter
+        # guard mode once the subconscious has energized the motors, so the
+        # robot resumes guarding after a reboot. Off by default.
+        try:
+            from ..guard import boot as guard_boot
+            if guard_boot.enabled():
+                log.info("guard-on-boot is ON — will enter guard once motors are up")
+                threading.Thread(
+                    target=self._boot_into_guard,
+                    name="guardian-guard-on-boot", daemon=True,
+                ).start()
+        except Exception:
+            log.exception("guard-on-boot startup hook failed (non-fatal)")
+
         # M55.2 — pre-synthesise every wake greeting under the current
         # persona's voice so the first wake-event after boot doesn't pay
         # the 1-3s piper synth cost. Daemon thread; failure of any single
@@ -1032,6 +1046,32 @@ class Guardian:
             log.exception("touch_activity failed in help wake")
 
     # ---- M86: guard-mode action-wakeword + patrol thread ----------------
+
+    def _boot_into_guard(self) -> None:
+        """Guard-on-boot worker: wait until the subconscious has connected +
+        energized the motors, then enter guard mode. Spawned from run() only
+        when the guard-on-boot flag is set. Bounded + best-effort.
+
+        The wait matters: guard mode pauses the subconscious's motor writes
+        (M86.2), so entering BEFORE the subconscious's initial energize would
+        leave the patrol driving limp motors. We poll the motor-state contract
+        for ``motors_at_rest == False`` (the subconscious flips it on connect).
+        """
+        from ..subconscious import motor_state
+
+        deadline = time.monotonic() + 90.0
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            st = motor_state.read_state()
+            if st is not None and st.get("motors_at_rest") is False:
+                break  # subconscious connected + motors energized
+            self._stop.wait(1.5)
+        if self._stop.is_set() or self._guard_mode_active:
+            return  # shutting down, or a wake-word already started a patrol
+        log.info("guard-on-boot: motors energized — entering guard mode")
+        try:
+            self._handle_guard_wake(GUARD_WAKE_MODEL)
+        except Exception:
+            log.exception("guard-on-boot: enter guard failed")
 
     def _handle_guard_wake(self, model_name: str) -> None:
         """M86 — the guard action-wakeword: TOGGLE the watchful patrol.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from reachy_subconscious_expression_app import antenna, autosleep
+from reachy_subconscious_expression_app.guard import boot as guard_boot
 from reachy_subconscious_expression_app.webui import settings_registry as reg
 
 
@@ -16,12 +17,17 @@ from reachy_subconscious_expression_app.webui import settings_registry as reg
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
     monkeypatch.setattr(autosleep, "AUTOSLEEP_FILE", tmp_path / "autosleep.json")
+    monkeypatch.setattr(guard_boot, "GUARD_ON_BOOT_FILE", tmp_path / "guard-on-boot")
 
 
 def test_snapshot_shape_and_defaults():
     snap = reg.snapshot()
     keys = [s["key"] for s in snap]
-    assert "antenna" in keys and "autosleep" in keys
+    assert "antenna" in keys and "autosleep" in keys and "guard_on_boot" in keys
+
+    gob = next(s for s in snap if s["key"] == "guard_on_boot")
+    assert gob["value"] == {"enabled": False}   # default off
+    assert gob["auto_save"] is True
 
     ant = next(s for s in snap if s["key"] == "antenna")
     assert ant["auto_save"] is True

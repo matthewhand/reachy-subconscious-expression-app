@@ -104,7 +104,32 @@ def _autosleep_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool, idle_s: number > 0}"
 
 
+def _guard_boot_get() -> dict:
+    from ..guard import boot
+    return {"enabled": boot.enabled()}
+
+
+def _guard_boot_put(v: dict) -> tuple[bool, str]:
+    from ..guard import boot
+    try:
+        boot.set_enabled(bool(v["enabled"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
 REGISTRY: list[Setting] = [
+    Setting(
+        key="guard_on_boot",
+        label="Guard mode on boot",
+        help=("When on, the robot automatically enters guard mode shortly after "
+              "it powers on: it scans the room (panning to look for people and "
+              "animals), captures frames to the gallery, and pauses all its other "
+              "movement. Survives a reboot — a sentry for while you're away. "
+              "Off by default."),
+        fields=[Field("enabled", "bool", "Guard mode on boot")],
+        get=_guard_boot_get, put=_guard_boot_put, tier="family", auto_save=True,
+    ),
     Setting(
         key="antenna",
         label="Antennas follow noise",
