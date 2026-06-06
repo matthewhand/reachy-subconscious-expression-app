@@ -523,6 +523,11 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "And the antennas no longer fidget. They rest halfway up when simply listening, and step — calmly, in whole steps — only when the room genuinely crosses from one band to the next, holding steady in between. A brief stubbornness at each edge keeps a single stray sound from twitching them. They also stand fully down during a conversation, so the robot isn't fidgeting its ears at you while you talk; the gentler in-conversation tells take over there instead.",
         "We also mended a rougher edge: when the robot woke and energized, a slow reply from its own body used to throw it into a brief, repeated lurch as it kept restarting and re-posing. It now shrugs that slowness off and rises once, smoothly.",
     ],
+    "M6.6": [
+        "Milestone six point six hands you the switch for the robot's naps.",
+        "The little robot used to drift off on its own — after a short lull it let its motors go soft to spare itself, and after a longer quiet it settled fully to sleep. Kindly meant, but it kept nodding off when you wanted it present, and waking again with a start. So its automatic naps are now simply off by default: it stays awake and ready as long as you like. You can still send it to sleep whenever you wish, with a word or a button — only the *automatic* drifting-off is what we've stilled.",
+        "And if you do want it to rest itself, the choice is yours and easy. On the dashboard there's a plain switch to turn automatic sleep back on, and a dial beside it for how many seconds of quiet it should wait before resting. Flip it on, choose your patience, and the robot obeys within a heartbeat — no restart needed. Both layers of its sleeping now answer to that one switch, so off truly means off, and the setting is remembered across a reboot.",
+    ],
 }
 
 

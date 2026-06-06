@@ -268,6 +268,58 @@
   </div>
 </section>
 
+<!-- Auto-sleep: OFF by default. Toggle on + set the idle timeout. Governs only
+     the automatic idle nap; the explicit sleep controls above always work. -->
+<section x-data="{
+    enabled: false,
+    idle_s: 15,
+    saving: false,
+    msg: '',
+    async load() {
+      try {
+        const r = await fetch('/autosleep');
+        const b = await r.json();
+        this.enabled = !!b.enabled;
+        this.idle_s = b.idle_s;
+      } catch (e) { console.warn('autosleep load failed', e); }
+    },
+    async save() {
+      this.saving = true; this.msg = '';
+      try {
+        const r = await fetch('/autosleep', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: this.enabled, idle_s: parseFloat(this.idle_s) }),
+        });
+        const b = await r.json();
+        this.msg = (r.ok && b.ok) ? 'saved ✓' : (b.error || 'rejected');
+      } catch (e) { this.msg = 'save failed'; }
+      this.saving = false;
+    },
+  }" x-init="load()">
+  <h3>Auto-sleep</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    When on, the robot rests its motors after sitting idle this long. <strong>Off
+    by default</strong> &mdash; it stays awake (energized) on idle. The "go to
+    sleep" voice command and the sleep controls above still work either way.
+  </p>
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" x-model="enabled" data-testid="autosleep-enabled">
+      <span x-text="enabled ? 'Auto-sleep ON' : 'Auto-sleep OFF'"></span>
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+           :style="enabled ? '' : 'opacity:0.5'">
+      idle seconds
+      <input type="number" min="1" step="1" x-model="idle_s" :disabled="!enabled"
+             data-testid="autosleep-idle"
+             style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+    </label>
+    <button type="button" class="btn" @click="save()" :disabled="saving"
+            data-testid="autosleep-save">Save</button>
+    <span style="font-size:11px;color:#888" x-text="msg"></span>
+  </div>
+</section>
+
 <!-- M86 — Guard mode: live camera feed, available ONLY while guard mode is
      engaged. The server enforces the same privacy gate on /guard/stream;
      this view just reflects /guard/status so the operator sees whether the

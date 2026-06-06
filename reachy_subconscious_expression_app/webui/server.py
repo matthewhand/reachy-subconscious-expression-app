@@ -1373,6 +1373,44 @@ async def set_ambient_thresholds(body: _ThresholdsBody) -> JSONResponse:
     )
 
 
+# ---------- auto-sleep config (toggle + idle timeout) --------------------
+#
+# Idle auto-sleep is OFF by default (the robot stays energized on idle). This
+# lets the operator turn it on + pick the idle timeout from the dashboard; the
+# value is persisted and the subconscious + guardian re-read it live. It governs
+# only the AUTOMATIC idle nap — explicit "go to sleep" still works.
+
+
+class _AutoSleepBody(BaseModel):
+    """Auto-sleep config: on/off + idle seconds before the motor nap."""
+
+    enabled: bool
+    idle_s: float
+
+
+@app.get("/autosleep", tags=["control"])
+async def get_autosleep() -> dict:
+    """Current auto-sleep config (``enabled`` + ``idle_s``)."""
+    from reachy_subconscious_expression_app import autosleep
+
+    enabled, idle_s = autosleep.config()
+    return {"enabled": enabled, "idle_s": idle_s}
+
+
+@app.post("/autosleep", tags=["control"], dependencies=_FAMILY,
+          responses={400: _ERR_400})
+async def set_autosleep(body: _AutoSleepBody) -> JSONResponse:
+    """Persist auto-sleep config (FAMILY). 400 if ``idle_s`` <= 0. The
+    subconscious + guardian re-read it live (within ~a tick)."""
+    from reachy_subconscious_expression_app import autosleep
+
+    if not autosleep.set_config(enabled=body.enabled, idle_s=body.idle_s):
+        return JSONResponse(
+            {"ok": False, "error": "idle_s must be a positive number"},
+            status_code=400)
+    return JSONResponse({"ok": True, "enabled": body.enabled, "idle_s": body.idle_s})
+
+
 # ---------- M86: Guard-mode camera stream --------------------------------
 #
 # The guardian's "guard" posture (M86) publishes the live camera as a

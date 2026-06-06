@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .. import autosleep
 from .. import live_contracts
 from ..capabilities import (
     GUARD_WAKE_MODEL,
@@ -1851,7 +1852,13 @@ class Guardian:
                     self.touch_activity()
                     continue
                 age = self.last_user_event_age()
-                if age > self.t_idle_sleep_s:
+                # Auto-sleep is operator-configurable + OFF by default. When off,
+                # the idle timer never sleeps the robot; keep the activity clock
+                # fresh so re-enabling it starts a clean idle window rather than
+                # sleeping the instant it's turned back on.
+                if age > self.t_idle_sleep_s and not autosleep.enabled():
+                    self.touch_activity()
+                elif age > self.t_idle_sleep_s:
                     log.info("inactivity-timer: idle for %.0fs > %.0fs — sleeping",
                              age, self.t_idle_sleep_s)
                     self.sleep(reason="inactivity-timer")

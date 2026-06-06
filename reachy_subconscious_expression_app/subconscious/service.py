@@ -22,6 +22,7 @@ import threading
 import time
 
 from .. import antenna as antenna_mod
+from .. import autosleep as autosleep_mod
 from .. import power as power_mod
 from ..auto_quiet import spawn_default_controller
 from ..motor_lock import MotorLockHeld, motor_lock
@@ -752,10 +753,15 @@ class SubconsciousService:
                             # mid-gesture when this runs.
                             if not motors_at_rest:
                                 micro_expr.step()
+                            # Auto-sleep is operator-configurable + OFF by
+                            # default (the robot stays energized on idle).
+                            # Read the live config each idle tick so a dashboard
+                            # toggle / timeout change applies without a restart.
+                            autosleep_on, autosleep_idle = autosleep_mod.config()
                             idle = time.monotonic() - last_activity_ts
                             if (
                                 not motors_at_rest
-                                and idle > T_IDLE_MOTOR_SLEEP_S
+                                and idle > autosleep_idle
                                 and (
                                     conversation_activity_age_s() < CONV_NAP_GRACE_S
                                     # M86.2 — never auto-sleep while guard owns
@@ -777,10 +783,10 @@ class SubconsciousService:
                                 # falls through to the nap below. (M86.2 also
                                 # defers here while guard motor-paused.)
                                 last_activity_ts = time.monotonic()
-                            elif not motors_at_rest and idle > T_IDLE_MOTOR_SLEEP_S:
+                            elif autosleep_on and not motors_at_rest and idle > autosleep_idle:
                                 log.info(
                                     "auto-sleep: idle %.0fs >= %.0fs — disengaging motors",
-                                    idle, T_IDLE_MOTOR_SLEEP_S,
+                                    idle, autosleep_idle,
                                 )
                                 # Brief functional announce so an operator can
                                 # tell if the idle timer is false-firing.

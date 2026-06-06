@@ -24,6 +24,16 @@ from reachy_subconscious_expression_app.subconscious.state_machine import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _autosleep_on_for_legacy(monkeypatch):
+    """This suite predates the now-configurable auto-sleep (OFF by default).
+    Re-enable it so the inactivity-timer sleep assertions hold; the OFF default
+    + the gate are covered by test_autosleep.py and the dedicated gate tests."""
+    from reachy_subconscious_expression_app import autosleep
+    monkeypatch.setattr(autosleep, "enabled", lambda: True)
+    monkeypatch.setattr(autosleep, "config", lambda: (True, autosleep.DEFAULT_IDLE_S))
+
+
 class RecordingHook(ConsciousHook):
     """For tests — captures start/stop calls."""
     def __init__(self) -> None:
