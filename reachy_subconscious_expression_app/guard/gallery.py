@@ -190,8 +190,15 @@ class GuardGallery:
 
     # -- read (WebUI side) ------------------------------------------------
 
-    def list_entries(self) -> list[dict]:
-        """All entries' metadata, NEWEST first. Best-effort, skips bad sidecars."""
+    def list_entries(
+        self, *, offset: int = 0, limit: int | None = None
+    ) -> list[dict]:
+        """Entries' metadata, NEWEST first. Best-effort, skips bad sidecars.
+
+        ``offset``/``limit`` page the (newest-first) list so the WebUI can show
+        one page at a time instead of rendering the whole RAM gallery into the
+        DOM at once. ``limit=None`` returns everything from ``offset`` on.
+        """
         out: list[dict] = []
         try:
             sidecars = sorted(self.root.glob("*.json"))
@@ -204,7 +211,10 @@ class GuardGallery:
                 continue
         # Newest first by capture timestamp (id sorts the same; ts is friendlier).
         out.sort(key=lambda m: m.get("ts", 0), reverse=True)
-        return out
+        offset = max(0, offset)
+        if limit is None:
+            return out[offset:]
+        return out[offset:offset + max(0, limit)]
 
     def read_image(self, eid: str) -> bytes | None:
         """Raw JPEG bytes for an entry, or ``None``. Path-traversal-safe.
@@ -233,14 +243,34 @@ class GuardGallery:
 
     # -- internals --------------------------------------------------------
 
+    def _is_labelled(self, jpg_path: Path) -> bool:
+        """Whether an entry's sidecar carries any detections. A missing or
+        unreadable sidecar counts as UNLABELLED (so it's evictable first)."""
+        try:
+            meta = json.loads(jpg_path.with_suffix(".json").read_text("utf-8"))
+            return bool(meta.get("detections"))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _prune(self) -> None:
-        """Delete oldest entries until BOTH ceilings (count, bytes) are met."""
+        """Enforce both ceilings (count, bytes), but PRIORITISE keeping frames
+        that captured something: evict UNLABELLED frames (no detections) before
+        any labelled one, oldest-first within each group. The single newest
+        entry is never evicted — it may still be awaiting its ``annotate`` — so
+        a frame that's about to be labelled isn't dropped out from under it.
+
+        Result: a frame with an identified object is never rotated out of the
+        RAM-backed gallery while a plain background frame could go instead.
+        """
         try:
             jpgs = sorted(self.root.glob("*.jpg"))  # lexicographic == oldest first
         except OSError:
             return
-        total = 0
+        if not jpgs:
+            return
+
         sizes: list[tuple[Path, int]] = []
+        total = 0
         for p in jpgs:
             try:
                 sz = p.stat().st_size
@@ -250,13 +280,22 @@ class GuardGallery:
             total += sz
 
         n = len(sizes)
-        idx = 0
-        while idx < len(sizes) and (n > self.max_items or total > self.max_bytes):
-            path, sz = sizes[idx]
+        if n <= self.max_items and total <= self.max_bytes:
+            return  # within both ceilings — no sidecar reads, no eviction
+
+        newest = sizes[-1][0]  # exempt the most-recent capture (annotate pending)
+        # Order eviction candidates: unlabelled first, then labelled; oldest
+        # first within each (sizes is already oldest-first, and the sort is
+        # stable, so age order is preserved inside each group).
+        candidates = [(p, sz) for (p, sz) in sizes if p != newest]
+        candidates.sort(key=lambda ps: 0 if not self._is_labelled(ps[0]) else 1)
+
+        for path, sz in candidates:
+            if n <= self.max_items and total <= self.max_bytes:
+                break
             self._remove_entry(path)
             total -= sz
             n -= 1
-            idx += 1
 
     def _remove_entry(self, jpg: Path) -> None:
         """Remove an image and its sidecar; never raises."""

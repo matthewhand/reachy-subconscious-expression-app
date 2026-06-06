@@ -79,15 +79,17 @@ def test_compute_rms_int16_sine_scales_correctly():
 @pytest.mark.parametrize(
     "rms,expected",
     [
+        # Default bands lowered 2026-06-06 (silent 0.005 / quiet 0.025 /
+        # normal 0.08 / loud 0.16) — see DEFAULT_THRESHOLDS.
         (0.0,    "silent"),
-        (0.005,  "silent"),
-        (0.01,   "quiet"),    # boundary: == silent threshold → next band
-        (0.049,  "quiet"),
-        (0.05,   "normal"),
-        (0.14,   "normal"),
+        (0.004,  "silent"),
+        (0.005,  "quiet"),    # boundary: == silent threshold → next band
+        (0.024,  "quiet"),
+        (0.025,  "normal"),   # boundary
+        (0.07,   "normal"),
+        (0.08,   "loud"),     # boundary
         (0.15,   "loud"),
-        (0.29,   "loud"),
-        (0.30,   "very_loud"),
+        (0.16,   "very_loud"),  # boundary
         (0.99,   "very_loud"),
         (None,   "silent"),   # missing data → conservative
     ],
@@ -350,7 +352,8 @@ def test_publish_resumed_when_conv_alive_missing(tmp_path, monkeypatch):
     data = json.loads(p.read_text())
     assert data["suppressed"] is False
     assert data["rms_now"] == pytest.approx(0.2)
-    assert data["classification"] == "loud"
+    # 0.2 is past the (lowered 2026-06-06) loud edge of 0.16 -> very_loud.
+    assert data["classification"] == "very_loud"
 
 
 # ---- lifecycle ------------------------------------------------------------
@@ -435,7 +438,8 @@ def test_publish_once_appends_one_history_entry(tmp_path, monkeypatch):
     assert rows[0]["rms"] == pytest.approx(0.07)
     assert rows[0]["classification"] == "normal"
     assert rows[1]["rms"] == pytest.approx(0.18)
-    assert rows[1]["classification"] == "loud"
+    # 0.18 is past the (lowered 2026-06-06) loud edge of 0.16 -> very_loud.
+    assert rows[1]["classification"] == "very_loud"
     # The in-memory deque and the on-disk snapshot agree.
     in_memory = pub.history_snapshot()
     assert in_memory == rows

@@ -54,6 +54,7 @@ def test_ws_state_payload_includes_ambient_noise():
 @pytest.mark.parametrize("path", [
     "/overview", "/wake_words", "/backends", "/tools",
     "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges", "/skills",
+    "/guard", "/behaviours",
 ])
 def test_all_six_tabs_render_html(client, path):
     r = client.get(path)
@@ -176,6 +177,33 @@ def test_signals_tab_includes_ambient_noise_panel(client):
     assert "auto_quiet_history" in r.text
     # Suppression indicator text the operator should see.
     assert "muted: conv active" in r.text
+
+
+def test_guard_tab_renders_stream_gallery_and_arm(client):
+    """The dedicated Guard tab carries the live camera stream, the gallery grid,
+    and the persistent 'guard on boot' arm toggle. Content-grep pins the
+    Alpine bindings against the /guard/* + /config endpoints they drive."""
+    r = client.get("/guard")
+    assert r.status_code == 200
+    # live stream + status poll
+    assert "/guard/stream" in r.text
+    assert "/guard/status" in r.text
+    # gallery grid
+    assert 'data-testid="guard-gallery-grid"' in r.text
+    assert "/guard/gallery" in r.text
+    # the arm toggle drives the registry setting
+    assert 'data-testid="guard-arm-toggle"' in r.text
+    assert "/config/guard_on_boot" in r.text
+
+
+def test_guard_content_moved_off_signals(client):
+    """The guard camera stream + gallery now live ONLY on the Guard tab — the
+    Signals tab must not still embed them (regression guard against a stale
+    duplicate after the M86 split)."""
+    r = client.get("/signals")
+    assert r.status_code == 200
+    assert "/guard/stream" not in r.text
+    assert 'data-testid="guard-gallery-grid"' not in r.text
     # Auto-quiet history heading.
     assert "Auto-quiet history" in r.text
 

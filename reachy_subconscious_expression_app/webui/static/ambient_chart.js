@@ -110,7 +110,7 @@ function renderChart(container, data, sinceS) {
   }
 
   // ---- threshold bands as faint horizontal stripes ----
-  const th = data.thresholds || { silent: 0.01, quiet: 0.05, normal: 0.15, loud: 0.30 };
+  const th = data.thresholds || { silent: 0.005, quiet: 0.025, normal: 0.08, loud: 0.16 };
   // Each band: [lo, hi, color]. very_loud is open-ended → capped at yMax.
   const bands = [
     [0,            th.silent,   BAND_COLORS.silent],

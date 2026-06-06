@@ -245,6 +245,54 @@ WAKE_DISARM_CONV_GRACE_S = float(
 GUARD_SETTLE_S_DEFAULT = 2.0
 GUARD_BASE_DELAY_S_DEFAULT = 2.0
 
+# Vacation robustness (M24.x) — an UNATTENDED guard must keep a live, healthy
+# camera for the whole trip:
+#  * Black-frame heal: if the camera pipeline stalls it returns all-black frames
+#    forever. A short RUN of near-black frames (mean brightness below
+#    GUARD_BLACK_MEAN — well under a merely-dark night room, which still reads
+#    ~30/255) triggers a throttled media re-acquire that restarts the pipeline.
+#  * Smooth stream: between pans the patrol thread (the SOLE camera reader, so no
+#    new concurrency) refreshes the live contract every GUARD_STREAM_PERIOD_S so
+#    the MJPEG view stays fluid instead of stepping once per ~6 s sweep.
+GUARD_BLACK_MEAN = 6.0          # mean BGR < this == "black" (a glitch, not night)
+GUARD_BLACK_RUN = 3            # consecutive black frames before we heal
+GUARD_HEAL_COOLDOWN_S = 30.0   # min seconds between camera re-acquires
+GUARD_STREAM_PERIOD_S = 0.35   # ~3 fps live-stream refresh between pans
+
+
+def _guard_black_heal_decision(mean, run, last_t, now):
+    """Pure black-frame-heal state machine (unit-tested in test_guard_heal.py).
+
+    Given the current frame's mean brightness and the prior (run, last_t) heal
+    state, return (new_run, new_last_t, should_acquire):
+      * a frame at/above GUARD_BLACK_MEAN resets the run (camera is healthy);
+      * a run of < GUARD_BLACK_RUN black frames is tolerated (single fluke);
+      * once the run is long enough we re-acquire, but no more than once per
+        GUARD_HEAL_COOLDOWN_S so we never hammer the daemon.
+    """
+    if mean >= GUARD_BLACK_MEAN:
+        return 0, last_t, False
+    run += 1
+    if run < GUARD_BLACK_RUN:
+        return run, last_t, False
+    if now - last_t < GUARD_HEAL_COOLDOWN_S:
+        return run, last_t, False
+    return run, now, True
+
+
+# Detection labels the guard DROPS entirely — never announced, tracked, OR
+# written to a gallery sidecar. "cat" is a frequent false positive on this
+# camera (the operator asked to blacklist it). Override with a CSV in
+# REACHY_GUARD_LABEL_BLACKLIST (case-insensitive; set it empty to disable).
+GUARD_LABEL_BLACKLIST_DEFAULT = "cat"
+
+
+def _guard_label_blacklist() -> frozenset:
+    raw = os.environ.get("REACHY_GUARD_LABEL_BLACKLIST")
+    if raw is None:
+        raw = GUARD_LABEL_BLACKLIST_DEFAULT
+    return frozenset(s.strip().lower() for s in raw.split(",") if s.strip())
+
 
 def _guard_cadence() -> tuple[float, float]:
     """(settle_s, base_delay_s) for the guard patrol, read fresh from env."""
@@ -1473,6 +1521,10 @@ class Guardian:
             gallery = None
         _gpos = {"body_yaw": None, "head_hint": None}
         _glast = {"id": None}
+        # Black-frame heal bookkeeping (see GUARD_BLACK_* above): a run counter so
+        # a single fluke frame doesn't trigger a re-acquire, and a monotonic
+        # timestamp so re-acquires are throttled.
+        _gheal = {"black_run": 0, "last_t": 0.0}
 
         def _pan_to(body_yaw: float, head_hint, dur: float) -> None:
             if reachy is None:
@@ -1491,14 +1543,50 @@ class Guardian:
             except Exception:
                 log.debug("guard pan_to failed (non-fatal)", exc_info=True)
 
-        def _capture_frame():
-            """Grab a BGR frame, publish it to the camera contract, return it."""
+        def _maybe_heal_black(frame) -> None:
+            """Self-heal a stalled camera. A short RUN of near-black frames (mean
+            brightness below GUARD_BLACK_MEAN — far under a merely-dark night
+            room) means the pipeline died, so re-acquire daemon media (throttled)
+            to restart it. Best-effort; never raises. Called on every grab so an
+            unattended guard recovers a dead camera on its own."""
+            try:
+                import numpy as np
+                mean = 0.0 if frame is None else float(np.asarray(frame).mean())
+            except Exception:
+                return
+            run, last_t, do_heal = _guard_black_heal_decision(
+                mean, _gheal["black_run"], _gheal["last_t"], time.monotonic())
+            _gheal["black_run"] = run
+            _gheal["last_t"] = last_t
+            if not do_heal:
+                return
+            log.warning("guard: %d consecutive near-black frames (mean=%.1f) — "
+                        "re-acquiring camera media to heal the pipeline",
+                        run, mean)
+            try:
+                from ..subconscious.service import _acquire_media
+                _acquire_media(5.0)               # POST /api/media/acquire; never raises
+            except Exception:
+                log.debug("guard camera heal re-acquire failed", exc_info=True)
+
+        def _grab_frame():
+            """Grab one BGR frame (or None). Runs the black-frame heal check so
+            EVERY read — capture or stream refresh — feeds pipeline recovery."""
             if reachy is None:
                 return None
             try:
                 frame = reachy.media.get_frame()
             except Exception:
-                log.debug("guard capture_frame failed (non-fatal)", exc_info=True)
+                log.debug("guard get_frame failed (non-fatal)", exc_info=True)
+                return None
+            _maybe_heal_black(frame)
+            return frame
+
+        def _capture_frame():
+            """Grab a BGR frame, publish it to the live contract AND the durable
+            gallery, return it. Called once per pan (detection cadence)."""
+            frame = _grab_frame()
+            if frame is None:
                 return None
             try:
                 import cv2
@@ -1519,6 +1607,23 @@ class Guardian:
                 log.debug("guard frame publish failed (non-fatal)", exc_info=True)
             return frame
 
+        def _publish_stream_frame() -> None:
+            """Refresh ONLY the live camera contract (no gallery save, no detect)
+            so the MJPEG stream stays fluid between pans. Same patrol thread as
+            _capture_frame — no new camera-reader concurrency."""
+            frame = _grab_frame()
+            if frame is None:
+                return
+            try:
+                import cv2
+                ok, buf = cv2.imencode(".jpg", frame)
+                if ok:
+                    live_contracts.write_camera_frame(buf.tobytes())
+            except Exception:
+                log.debug("guard stream refresh failed (non-fatal)", exc_info=True)
+
+        _label_blacklist = _guard_label_blacklist()
+
         def _detect(frame):
             if frame is None:
                 return []
@@ -1529,6 +1634,11 @@ class Guardian:
             except Exception:
                 log.debug("guard detect failed (non-fatal)", exc_info=True)
                 return []
+            # Drop blacklisted labels (e.g. "cat" false positives) BEFORE they
+            # can be announced, tracked, or written to a gallery sidecar.
+            if _label_blacklist:
+                dets = [d for d in dets
+                        if getattr(d, "label", "").lower() not in _label_blacklist]
             # Attach what we saw to the frame we just saved (best-effort) so the
             # gallery sidecar carries the detections alongside the angle + time.
             if gallery is not None and _glast["id"] and dets:
@@ -1576,6 +1686,27 @@ class Guardian:
             except Exception:
                 log.debug("guard play_primitive failed (non-fatal)", exc_info=True)
 
+        def _play_guard_emotion(name: str) -> None:
+            # Intruder-alert expression: play a named emotion DIRECTLY on the
+            # shared robot handle. Unlike _play_primitive (which enqueues for the
+            # motor-paused subconscious and so no-ops in guard), this runs on the
+            # patrol thread — the SOLE motor driver while guard is engaged — so a
+            # single writer issues it; race-free by the same invariant as the
+            # pan/track moves this thread already makes. Best-effort: a missing
+            # primitive name or a play hiccup must never wedge the patrol.
+            if reachy is None:
+                return
+            try:
+                from ..primitives import PrimitiveRegistry
+                from ..subconscious.motion_executor import build_move
+                prim = PrimitiveRegistry().get(name)
+                kind = prim.kind if prim is not None else "emotion"
+                move = build_move(name, kind)
+                reachy.play_move(move)
+            except Exception:
+                log.debug("guard alert emotion %r failed (non-fatal)", name,
+                          exc_info=True)
+
         # M86.3 — everything from here is wrapped so automatic body yaw is
         # RESTORED on EVERY exit path (controller-build failure, normal stop,
         # sleep/stop teardown, or an unexpected error). A normal wake afterwards
@@ -1602,6 +1733,21 @@ class Guardian:
             # (see the block comment above). First motor command; paired with the
             # finally's restore below.
             self._set_automatic_body_yaw(reachy, False)
+            # Vacation mode: when guard-on-boot is set (or REACHY_GUARD_CONTINUOUS=1),
+            # scan CONTINUOUSLY at base cadence instead of the "bored guard"
+            # exponential backoff (which relaxes toward once/day) — an active
+            # sentry must keep sweeping. A huge brisk window means the backoff
+            # exponent never climbs, so every position is revisited on the base
+            # cadence indefinitely. Default (casual alexa guard) keeps the backoff.
+            try:
+                from ..guard import boot as _guard_boot
+                _continuous = (_guard_boot.enabled()
+                               or os.environ.get("REACHY_GUARD_CONTINUOUS", "") == "1")
+            except Exception:
+                _continuous = False
+            _brisk_len = 10 ** 9 if _continuous else None
+            log.info("guard patrol cadence: settle=%.1fs base=%.1fs continuous=%s",
+                     settle_s, base_delay, _continuous)
             try:
                 controller = PatrolController(
                     pan_to=_pan_to,
@@ -1610,10 +1756,18 @@ class Guardian:
                     announce=_announce,
                     track=_track,
                     play_primitive=_play_primitive,
+                    play_emotion=_play_guard_emotion,
                     sleep=time.sleep,
                     now=time.monotonic,
                     settle_s=settle_s,
                     base_delay=base_delay,
+                    brisk_sweep_len=_brisk_len,
+                    # On a detection the patrol announces + head-tracks the
+                    # person; it returns to panning only after this many seconds
+                    # without a match (default 3 min), announcing the return.
+                    track_lost_timeout_s=float(
+                        os.environ.get("REACHY_GUARD_TRACK_TIMEOUT_S", "180")),
+                    track_return_announce="All clear. Returning to patrol.",
                     idle_primitive="attentive1",
                 )
             except Exception:
@@ -1628,12 +1782,29 @@ class Guardian:
                     log.exception("guard patrol step raised; continuing")
                 # Sleep the controller's current backoff delay between steps, but
                 # wake promptly on stop so exit/sleep doesn't wait out a long
-                # idled-down delay (which can be up to a day).
+                # idled-down delay (which can be up to a day). We wait in short
+                # GUARD_STREAM_PERIOD_S chunks and refresh the live stream between
+                # them so the MJPEG view stays fluid instead of stepping once per
+                # sweep (same thread = no new camera-reader concurrency).
                 try:
                     delay = float(controller.delay)
                 except Exception:
                     delay = 2.0
-                if self._guard_stop.wait(delay):
+                stop_now = False
+                deadline = time.monotonic() + delay
+                # Mirror the outer loop's stop conditions so the wait can never
+                # outlive an exit signalled via _guard_mode_active/_stop (not just
+                # _guard_stop) — guarantees termination regardless of which flag
+                # ends the patrol.
+                while self._guard_mode_active and not self._stop.is_set():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    if self._guard_stop.wait(min(GUARD_STREAM_PERIOD_S, remaining)):
+                        stop_now = True
+                        break
+                    _publish_stream_frame()
+                if stop_now:
                     break
         except Exception:
             # M24/bug8 — the patrol thread MUST NEVER crash the guardian. The

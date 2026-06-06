@@ -40,10 +40,39 @@ Behaviour summary:
 from __future__ import annotations
 
 import logging
+import random
 from dataclasses import dataclass, field
-from typing import Callable, Optional, Protocol, Sequence
+from typing import Any, Callable, Optional, Protocol, Sequence
 
 log = logging.getLogger("guard.patrol")
+
+
+# Spoken on the FIRST sighting of an intruder (one is chosen at random each
+# time the patrol locks on). ``{label}`` / ``{n}`` are filled in where present;
+# phrases without them are used verbatim. Operator-overridable via the
+# ``alert_phrases`` injection.
+DEFAULT_ALERT_PHRASES: tuple[str, ...] = (
+    "Intruder detected. Red alert. Red alert.",
+    "Alert. I see a {label}.",
+    "Security warning. There is a {label} in the room.",
+    "Halt. I have spotted a {label}.",
+    "Red alert. Movement detected.",
+    "Attention. A {label} has entered my watch.",
+    "Intruder alert. Stand by.",
+    "Warning. Unidentified {label} in range.",
+)
+
+# Alert-appropriate emotion primitives (the ("alert", *) intents from
+# primitives.py — all known-valid names in the live emotions library). One is
+# played at random when the patrol locks on. Operator-overridable via the
+# ``alert_emotions`` injection.
+DEFAULT_ALERT_EMOTIONS: tuple[str, ...] = (
+    "surprised1",
+    "surprised2",
+    "fear1",
+    "irritated1",
+    "attentive1",
+)
 
 
 # Hard cap on the inter-move backoff delay. A perfectly quiet room must not
@@ -56,12 +85,19 @@ class Detection(Protocol):
     """Minimal structural contract for a vision detection.
 
     The real vision backend supplies richer objects; the controller only
-    needs an identity (`label`) and a ranking score (`score`). Anything with
-    these two attributes works, so tests can use a tiny dataclass.
+    needs an identity (`label`) and a ranking score (`confidence`). Anything
+    with these two attributes works, so tests can use a tiny dataclass.
+
+    NOTE: the attribute is ``confidence`` to MATCH ``guard.vision.Detection``
+    exactly. It was once ``score`` here while the real object used
+    ``confidence`` — the mismatch made ``_best`` raise ``AttributeError`` on
+    every real detection (the patrol step caught it and moved on, so frames
+    were still labelled by the gallery but were NEVER announced or tracked).
+    The test fake MUST mirror this field; ``test_guard_patrol`` asserts it does.
     """
 
     label: str
-    score: float
+    confidence: float
 
 
 # A single look position: (body_yaw_rad, head_tilt_hint). The head hint is an
@@ -151,6 +187,28 @@ class PatrolController:
     # None => resolved to len(sweep_plan) in __post_init__ (one full pass at
     # brisk cadence before the backoff exponent climbs). 0 disables the window.
     brisk_sweep_len: Optional[int] = None
+    # When set, tracking is given up after this many SECONDS without a match
+    # (wall-clock via ``now()``) instead of after ``track_lost_k`` misses — so the
+    # guard head-tracks a person for a few MINUTES regardless of detection
+    # cadence. None = use the cycle-based ``track_lost_k``.
+    track_lost_timeout_s: Optional[float] = None
+    # Optional spoken line when tracking ends + the patrol resumes (e.g.
+    # "All clear, resuming patrol."). None = resume silently.
+    track_return_announce: Optional[str] = None
+    # Intruder-alert flavour, all injected so behaviour is configurable + tests
+    # stay deterministic:
+    #   alert_phrases  — pool of spoken alert lines (one chosen per lock-on).
+    #   alert_emotions — pool of emotion-primitive names to express on lock-on.
+    #   play_emotion   — plays a named emotion DIRECTLY (the guard's patrol
+    #                    thread is the sole motor driver; the enqueue path is a
+    #                    no-op while the subconscious is motor-paused). None =
+    #                    no emotion (e.g. in unit tests that don't inject one).
+    #   choose         — pick one element from a sequence. Defaults to
+    #                    random.choice; tests inject a deterministic picker.
+    alert_phrases: Sequence[str] = DEFAULT_ALERT_PHRASES
+    alert_emotions: Sequence[str] = DEFAULT_ALERT_EMOTIONS
+    play_emotion: Optional[Callable[[str], None]] = None
+    choose: Callable[[Sequence[Any]], Any] = random.choice
 
     # ---- mutable patrol state (not constructor args) ---------------------
     _pos_index: int = field(default=0, init=False)
@@ -158,6 +216,9 @@ class PatrolController:
     tracking: bool = field(default=False, init=False)
     _tracked_label: Optional[str] = field(default=None, init=False)
     _lost_cycles: int = field(default=0, init=False)
+    # Wall-clock time of the last successful track match — drives the
+    # time-based lost timeout when ``track_lost_timeout_s`` is set.
+    _last_match_t: float = field(default=0.0, init=False)
 
     def __post_init__(self) -> None:
         if not self.sweep_plan:
@@ -225,16 +286,28 @@ class PatrolController:
     # ---- internals -------------------------------------------------------
 
     def _best(self, detections: Sequence[Detection]) -> Detection:
-        """Highest-scoring detection (ties resolved by first occurrence)."""
-        return max(detections, key=lambda d: d.score)
+        """Highest-confidence detection (ties resolved by first occurrence).
 
-    def _summary(self, detections: Sequence[Detection]) -> str:
-        """Short spoken summary of what was seen."""
+        ``confidence`` (NOT ``score``) to match ``guard.vision.Detection`` — see
+        the Detection Protocol note. A wrong field name here raises on every real
+        detection and silently suppresses all announcements.
+        """
+        return max(detections, key=lambda d: d.confidence)
+
+    def _alert_text(self, detections: Sequence[Detection]) -> str:
+        """A randomly-chosen intruder-alert line for this sighting.
+
+        Picks one phrase from ``alert_phrases`` and fills in ``{label}`` (the
+        best detection's label) / ``{n}`` (how many things were seen) where the
+        phrase uses them; phrases without placeholders are spoken verbatim.
+        """
         best = self._best(detections)
-        n = len(detections)
-        if n == 1:
-            return f"I see a {best.label}."
-        return f"I see {n} things — closest is a {best.label}."
+        phrases = list(self.alert_phrases) or ["Intruder detected."]
+        phrase = self.choose(phrases)
+        try:
+            return phrase.format(label=best.label, n=len(detections))
+        except Exception:  # noqa: BLE001 — a stray brace must never wedge the alert
+            return phrase
 
     def _step_sweep(self) -> None:
         """One sweep cycle: pan → settle → capture → detect."""
@@ -262,26 +335,58 @@ class PatrolController:
 
         if match is not None:
             self._lost_cycles = 0
+            self._last_match_t = self.now()
             self.idle_cycles = 0
             self.track(match)
             return
 
-        # Item not in this frame — count the miss and maybe give up.
+        # Item not in this frame — decide whether to give up. With a
+        # ``track_lost_timeout_s`` (the guard's "track for a few minutes" mode)
+        # we give up only after that wall-clock window without a match; else we
+        # fall back to the cycle-based ``track_lost_k`` miss count.
         self._lost_cycles += 1
-        if self._lost_cycles >= self.track_lost_k:
-            log.debug("tracked %r lost for %d cycles — back to sweep",
-                      self._tracked_label, self._lost_cycles)
+        if self.track_lost_timeout_s is not None:
+            lost = (self.now() - self._last_match_t) >= self.track_lost_timeout_s
+        else:
+            lost = self._lost_cycles >= self.track_lost_k
+        if lost:
+            log.debug("tracked %r lost — back to sweep", self._tracked_label)
             self._exit_tracking()
 
     def _on_detection(self, detections: Sequence[Detection]) -> None:
-        """Enter tracking mode on the best detection + reset backoff."""
+        """Lock on to the best detection: sound a random alert, express a
+        random alert emotion, then enter head-tracking + reset backoff.
+
+        Order matters: ANNOUNCE first (so the alert leads), then the emotion
+        (a brief expressive burst this patrol thread plays directly — it is the
+        sole motor driver in guard, so this is race-free), then start tracking.
+        Sweeping stops the instant ``tracking`` is set (#3a: motors only track,
+        no more panning) until the lost-timeout brings us back to patrol.
+        """
         best = self._best(detections)
-        self.announce(self._summary(detections))
+        self.announce(self._alert_text(detections))
+        self._play_alert_emotion()
         self.track(best)
         self.tracking = True
         self._tracked_label = best.label
         self._lost_cycles = 0
+        self._last_match_t = self.now()  # start the lost-timeout clock
         self.idle_cycles = 0  # any detection resets the backoff schedule
+
+    def _play_alert_emotion(self) -> None:
+        """Express one random alert emotion on lock-on (best-effort).
+
+        No-op unless both an ``alert_emotions`` pool and a ``play_emotion``
+        sink are injected. Any failure to play is swallowed — an expressive
+        flourish must never wedge or crash the patrol.
+        """
+        if not (self.play_emotion and self.alert_emotions):
+            return
+        name = self.choose(list(self.alert_emotions))
+        try:
+            self.play_emotion(name)
+        except Exception:  # noqa: BLE001 — expression is a nicety, never load-bearing
+            log.debug("guard alert emotion %r failed (non-fatal)", name, exc_info=True)
 
     def _match_tracked(
         self, detections: Sequence[Detection]
@@ -293,7 +398,13 @@ class PatrolController:
         return self._best(candidates)
 
     def _exit_tracking(self) -> None:
-        """Leave tracking mode and resume sweeping."""
+        """Leave tracking mode and resume sweeping (announcing the return if a
+        ``track_return_announce`` line is configured)."""
+        if self.track_return_announce:
+            try:
+                self.announce(self.track_return_announce)
+            except Exception:  # noqa: BLE001 — an announce hiccup must not wedge the patrol
+                log.debug("track-return announce failed (non-fatal)", exc_info=True)
         self.tracking = False
         self._tracked_label = None
         self._lost_cycles = 0

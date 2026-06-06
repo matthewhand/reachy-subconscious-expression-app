@@ -36,8 +36,8 @@ File shape (atomic write at the ~5 s tick):
         "classification": "silent" | "quiet" | "normal" | "loud" | "very_loud",
         "samples_n": <int, total RMS slots stored since service start>,
         "suppressed": <bool, true when conv app heartbeat is fresh>,
-        "thresholds": {"silent": 0.01, "quiet": 0.05,
-                       "normal": 0.15, "loud": 0.30}
+        "thresholds": {"silent": 0.005, "quiet": 0.025,
+                       "normal": 0.08, "loud": 0.16}
     }
 
 Env knobs:
@@ -46,7 +46,7 @@ Env knobs:
   ``/tmp/reachy-ambient-noise.json``).
 - ``REACHY_AMBIENT_NOISE_SAMPLE_S`` — publish cadence (default 5.0).
 - ``REACHY_AMBIENT_NOISE_THRESHOLDS`` — CSV
-  ``"silent,quiet,normal,loud"`` (default ``"0.01,0.05,0.15,0.30"``).
+  ``"silent,quiet,normal,loud"`` (default ``"0.005,0.025,0.08,0.16"``).
 - ``REACHY_AMBIENT_NOISE_HISTORY_FILE`` — M50.5 in-memory history
   snapshot path (default ``/tmp/reachy-ambient-noise-history.json``).
   The publisher keeps a bounded in-memory deque of the last
@@ -85,11 +85,17 @@ log = logging.getLogger("ambient-noise")
 
 DEFAULT_FILE = Path("/tmp/reachy-ambient-noise.json")
 DEFAULT_SAMPLE_INTERVAL_S = 5.0
+# Lowered 2026-06-06 (operator: "make it more sensitive") — roughly half the
+# previous edges (was 0.01/0.05/0.15/0.30), so a given room sound now registers
+# as a louder class (e.g. an rms of 0.10 reads "loud" instead of "normal").
+# Each value is the rms at/above which we LEAVE that band for the next one up.
+# Operator-overridable live via the Signals noise-classification editor (a
+# persisted file or env still take precedence over these defaults).
 DEFAULT_THRESHOLDS = {
-    "silent": 0.01,
-    "quiet": 0.05,
-    "normal": 0.15,
-    "loud": 0.30,
+    "silent": 0.005,
+    "quiet": 0.025,
+    "normal": 0.08,
+    "loud": 0.16,
 }
 # Per-sample slot width: every ~500 ms of mic audio collapses into one
 # RMS value that goes into the rolling deques. 5 min = 600 slots, 30 min

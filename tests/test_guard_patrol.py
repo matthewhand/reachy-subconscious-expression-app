@@ -20,8 +20,13 @@ from reachy_subconscious_expression_app.guard.patrol import (
 
 @dataclass
 class FakeDetection:
+    # Field name is `confidence` to MIRROR guard.vision.Detection exactly. It
+    # used to be `score`, which diverged from the real object and let every
+    # patrol test pass while production raised AttributeError on each detection
+    # (no announce, no track). test_fakedetection_matches_real_detection_contract
+    # below pins the two together so the divergence can't return.
     label: str
-    score: float
+    confidence: float
 
 
 class Recorder:
@@ -41,6 +46,7 @@ class Recorder:
         self.announces: list[str] = []
         self.tracks: list[FakeDetection] = []
         self.primitives: list[str] = []
+        self.emotions: list[str] = []
         self._t = 0.0
 
     # injected callables -------------------------------------------------
@@ -67,6 +73,9 @@ class Recorder:
     def play_primitive(self, name):
         self.primitives.append(name)
 
+    def play_emotion(self, name):
+        self.emotions.append(name)
+
     def sleep(self, secs):
         self.sleeps.append(secs)
         self._t += secs
@@ -77,6 +86,12 @@ class Recorder:
 
 def make_controller(frames=None, **kw) -> tuple[PatrolController, Recorder]:
     rec = Recorder(frames)
+    # Deterministic chooser by default (always the first option) so alert text +
+    # emotion selection are predictable in tests; a test that cares about the
+    # random spread injects its own `choose`. Emotion sink wired so detections
+    # exercise the lock-on emotion path.
+    kw.setdefault("choose", lambda seq: seq[0])
+    kw.setdefault("play_emotion", rec.play_emotion)
     ctrl = PatrolController(
         pan_to=rec.pan_to,
         capture_frame=rec.capture_frame,
@@ -133,7 +148,7 @@ def test_detection_triggers_announce_track_and_tracking_mode():
     assert ctrl.tracking is False
     ctrl.step()
     assert ctrl.tracking is True
-    assert rec.announces and "person" in rec.announces[0]
+    assert rec.announces  # an intruder alert was spoken (text is randomized)
     assert rec.tracks == [det]
 
 
@@ -142,8 +157,8 @@ def test_detection_tracks_best_scoring_item():
     b = FakeDetection("person", 0.95)
     ctrl, rec = make_controller(frames=[[a, b]])
     ctrl.step()
-    assert rec.tracks == [b]
-    assert "person" in rec.announces[0]
+    assert rec.tracks == [b]  # highest-confidence item is the one tracked
+    assert rec.announces      # and an alert was spoken
 
 
 def test_detection_resets_idle_counter():
@@ -431,3 +446,146 @@ def test_empty_sweep_plan_rejected():
 def test_bad_sigh_every_rejected():
     with pytest.raises(ValueError):
         make_controller(sigh_every=0)
+
+
+# ---- time-based track-lost timeout + return announce ----------------------
+
+def test_tracking_lost_uses_time_based_timeout():
+    """With track_lost_timeout_s set, tracking holds until that many SECONDS
+    without a match (not a fixed miss count)."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]], track_lost_timeout_s=60.0)
+    ctrl.step()                       # acquire -> tracking
+    assert ctrl.tracking is True
+    t0 = ctrl._last_match_t
+    rec._t = t0 + 30                  # 30 s of misses < 60 -> still tracking
+    ctrl.step()
+    assert ctrl.tracking is True
+    rec._t = t0 + 61                  # past 60 s -> give up
+    ctrl.step()
+    assert ctrl.tracking is False
+
+
+def test_tracking_time_based_resets_on_reappearance():
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det], [], [det]], track_lost_timeout_s=60.0)
+    ctrl.step()                       # acquire (frame 0)
+    t0 = ctrl._last_match_t
+    rec._t = t0 + 50
+    ctrl.step()                       # miss (frame 1) -> 50 < 60, still tracking
+    assert ctrl.tracking is True
+    ctrl.step()                       # person back (frame 2) -> clock resets
+    assert ctrl.tracking is True
+    assert ctrl._last_match_t == t0 + 50
+    rec._t = t0 + 50 + 61             # 61 s since the reappearance
+    ctrl.step()
+    assert ctrl.tracking is False
+
+
+def test_track_return_announce_fires_on_exit():
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det]], track_lost_timeout_s=10.0,
+        track_return_announce="All clear. Returning to patrol.")
+    ctrl.step()                       # acquire -> "I see a person."
+    t0 = ctrl._last_match_t
+    n = len(rec.announces)
+    rec._t = t0 + 11
+    ctrl.step()                       # past timeout -> exit -> return announce
+    assert ctrl.tracking is False
+    assert rec.announces[-1] == "All clear. Returning to patrol."
+    assert len(rec.announces) == n + 1
+
+
+def test_no_return_announce_by_default():
+    """Default (cycle-based, no track_return_announce): exit is silent."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]], track_lost_k=1)
+    ctrl.step()                       # acquire
+    ctrl.step()                       # 1 miss >= track_lost_k=1 -> exit, silent
+    assert ctrl.tracking is False
+    assert all("Returning" not in a for a in rec.announces)
+
+
+# ---- intruder alert: random phrase + emotion ------------------------------
+
+def test_best_picks_highest_confidence():
+    """Regression for the .score/.confidence bug: _best ranks on `confidence`."""
+    low = FakeDetection("dog", 0.2)
+    high = FakeDetection("person", 0.88)
+    ctrl, rec = make_controller(frames=[[low, high]])
+    ctrl.step()
+    assert rec.tracks == [high]
+
+
+def test_alert_text_fills_label_from_best_detection():
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det]], alert_phrases=["Halt — a {label} approaches."])
+    ctrl.step()
+    assert rec.announces[0] == "Halt — a person approaches."
+
+
+def test_alert_phrase_is_selected_via_choose():
+    """`choose` drives which phrase is spoken (here: the 2nd in the pool)."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det]],
+        alert_phrases=["first {label}", "second {label}", "third {label}"],
+        choose=lambda seq: seq[1],
+    )
+    ctrl.step()
+    assert rec.announces[0] == "second person"
+
+
+def test_phrase_without_placeholder_is_spoken_verbatim():
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det]], alert_phrases=["Intruder detected. Red alert."])
+    ctrl.step()
+    assert rec.announces[0] == "Intruder detected. Red alert."
+
+
+def test_on_detection_plays_a_random_alert_emotion():
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det]], alert_emotions=["fear1", "surprised1"])
+    ctrl.step()                       # choose=first -> "fear1"
+    assert rec.emotions == ["fear1"]
+
+
+def test_emotion_failure_does_not_wedge_the_patrol():
+    """A throwing play_emotion must not stop the lock-on (best-effort flourish)."""
+    def boom(_name):
+        raise RuntimeError("emotion backend down")
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]], play_emotion=boom)
+    ctrl.step()
+    assert ctrl.tracking is True      # still locked on despite the emotion error
+    assert rec.tracks == [det]
+    assert rec.announces              # alert still spoken
+
+
+def test_no_emotion_when_none_injected():
+    """play_emotion=None (e.g. a minimal harness) -> no emotion, no error."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]], play_emotion=None)
+    ctrl.step()
+    assert ctrl.tracking is True
+    assert rec.emotions == []
+
+
+def test_fakedetection_matches_real_detection_contract():
+    """The fake + the patrol's Detection Protocol MUST expose the same ranking
+    attribute the REAL guard.vision.Detection does. This is the guard against
+    the .score/.confidence divergence that silently suppressed every announce."""
+    import dataclasses
+    from reachy_subconscious_expression_app.guard.vision import (
+        Detection as RealDetection,
+    )
+    real = {f.name for f in dataclasses.fields(RealDetection)}
+    assert {"label", "confidence"} <= real, real
+    fake = {f.name for f in dataclasses.fields(FakeDetection)}
+    assert {"label", "confidence"} <= fake
+    assert "score" not in fake          # the diverging name must not return

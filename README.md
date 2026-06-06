@@ -58,16 +58,26 @@ watchful **guard mode**: a single patrol thread takes sole control of the
 motors and runs a slow eye-level sweep of the room, settling for a couple
 of seconds at each spot to capture a frame and run **on-device tiered
 computer vision** (a fast Haar pass, then YOLO) looking for people and
-animals. Spot something and it announces it and **tracks what it sees**;
-see nothing and it relaxes — the delay between moves doubles each time,
-all the way down to a once-a-day idle so a quiet room costs almost
-nothing. Say `alexa` again to stand down. It announces entering and
-leaving the watch in its base voice, and the subconscious antenna-idle
-politely stands aside so the patrol stays the only thing driving the
-motors. **Privacy is gated by design:** the WebUI's live guard camera
-stream (on the Signals tab) returns *nothing* — HTTP 403, re-checked on
-every single frame — unless guard mode is actually engaged. No watch, no
-video.
+animals. Spot a person or a face and it sounds a **randomly-varied intruder
+alert** (*"Intruder detected. Red alert."* …), throws a **startled emotion**,
+and **locks on — head-tracking the intruder instead of panning** — standing
+down only after a few minutes with no one there, when it says *"all clear,
+returning to patrol"* and resumes the sweep. (Frequent false-positive labels
+like *cat* are blacklisted, so they never trip the alarm.) See nothing and it
+relaxes — the delay
+between moves doubles each time, all the way down to a once-a-day idle so a
+quiet room costs almost nothing (or set **guard-on-boot**, which keeps it
+sweeping continuously so it's a real sentry while you're away). Say `alexa`
+again to stand down. It announces entering and leaving the watch in its
+base voice, and the subconscious antenna-idle politely stands aside so the
+patrol stays the only thing driving the motors. Built for an unattended
+trip: if the camera ever stalls to black frames it **re-acquires the feed
+itself**, and the live view is **refreshed continuously** between pans so
+watching from afar stays smooth. **Privacy is gated by design:** the
+WebUI's live guard camera stream (on its own **Guard tab**, alongside the
+arm-on-boot switch and the gallery of everything the patrol saw) returns
+*nothing* — HTTP 403, re-checked on every single frame — unless guard mode
+is actually engaged. No watch, no video.
 
 **4. Extensible without forking.** Plug-in surfaces, all configurable
 from the WebUI on port 8082:

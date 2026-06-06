@@ -36,14 +36,21 @@ def register(app) -> None:
     ErrorResponse = S.ErrorResponse
 
     @app.get("/guard/gallery", tags=["control"], dependencies=_FAMILY)
-    async def guard_gallery() -> JSONResponse:
-        """List saved guard frames, newest first.
+    async def guard_gallery(offset: int = 0, limit: int = 60) -> JSONResponse:
+        """List saved guard frames, newest first, PAGINATED.
 
-        Returns ``{count, entries:[{id, ts, session, body_yaw, head_hint,
-        detections}]}``. Best-effort: a missing/empty gallery reads back as an
+        Returns ``{count, offset, limit, entries:[{id, ts, session, body_yaw,
+        head_hint, detections}]}`` where ``count`` is the TOTAL number of frames
+        and ``entries`` is one page (≤ ``limit``). Paging keeps the WebUI from
+        rendering the whole RAM gallery into the DOM at once. ``limit`` is
+        clamped to 1..200. Best-effort: a missing/empty gallery reads back as an
         empty list (200), never an error."""
-        entries = GuardGallery().list_entries()
-        return JSONResponse({"count": len(entries), "entries": entries})
+        offset = max(0, offset)
+        limit = max(1, min(limit, 200))
+        g = GuardGallery()
+        entries = g.list_entries(offset=offset, limit=limit)
+        return JSONResponse({"count": g.count(), "offset": offset,
+                             "limit": limit, "entries": entries})
 
     @app.get("/guard/gallery/image/{eid}", tags=["control"], dependencies=_FAMILY,
              responses={404: {"model": ErrorResponse,

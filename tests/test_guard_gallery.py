@@ -123,3 +123,41 @@ def test_new_session_tags_subsequent_saves(tmp_path):
     by_id = {m["id"]: m for m in g.list_entries()}
     assert by_id[e1]["session"] == "sess-2000"
     assert by_id[e2]["session"] == "sess-3000"
+
+
+def test_prune_keeps_labelled_and_newest_over_unlabelled(tmp_path):
+    """Retention evicts an UNLABELLED frame before a labelled one, and never the
+    newest (annotate-pending) frame — a frame that captured something is kept in
+    preference to plain background frames."""
+    g = _gallery(tmp_path, max_items=2, max_bytes=10**9)
+    a = g.save(_jpg(), ts=0.0)                       # oldest
+    g.annotate(a, [{"label": "person", "confidence": 0.9}])  # ...but labelled
+    b = g.save(_jpg(), ts=1.0)                       # unlabelled
+    c = g.save(_jpg(), ts=2.0)                       # newest (exempt)
+    # 3 saved, cap 2 -> exactly one eviction: the unlabelled oldest (b), NOT the
+    # labelled a, NOT the newest c.
+    kept = {m["id"] for m in g.list_entries()}
+    assert g.count() == 2
+    assert a in kept and c in kept
+    assert b not in kept
+
+
+def test_prune_all_unlabelled_still_oldest_first(tmp_path):
+    """With nothing labelled, retention is the plain oldest-first it always was."""
+    g = _gallery(tmp_path, max_items=3, max_bytes=10**9)
+    ids = [g.save(_jpg(), ts=float(i)) for i in range(6)]
+    kept = {m["id"] for m in g.list_entries()}
+    assert g.count() == 3
+    assert kept == set(ids[-3:])                     # newest three
+
+
+def test_list_entries_pagination(tmp_path):
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
+    for i in range(5):
+        g.save(_jpg(), ts=float(i))                  # ts 0..4
+    # newest-first
+    assert [m["ts"] for m in g.list_entries()] == [4, 3, 2, 1, 0]
+    assert [m["ts"] for m in g.list_entries(offset=0, limit=2)] == [4, 3]
+    assert [m["ts"] for m in g.list_entries(offset=2, limit=2)] == [2, 1]
+    assert [m["ts"] for m in g.list_entries(offset=4, limit=2)] == [0]
+    assert g.list_entries(offset=10, limit=2) == []

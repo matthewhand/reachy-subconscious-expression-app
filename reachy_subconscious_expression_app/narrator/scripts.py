@@ -488,6 +488,25 @@ MILESTONE_SCRIPTS: dict[str, list[str]] = {
         "We were careful with both memory and the fragile card this little machine lives on. The pictures are held in fast, temporary memory rather than written to the disk — so nothing wears it down, at the cost that the gallery is wiped clean when the robot restarts. And it can never grow without bound: once it holds too many, or too much, the oldest quietly fall away to make room. A panel on the dashboard lays them out as a grid, the durable companion to the living stream beside it.",
         "Fifteen new checks watch over the saving, the labelling, the forgetting of the oldest, and the safe serving of each picture by name. Proven for real tonight: a full slow sweep of the room, every angle captured, kept, and shown back at last.",
     ],
+    "M86.5": [
+        "Milestone eighty six point five teaches the guard to lock its gaze.",
+        "Before, when it spotted someone on its patrol it would announce them, then keep right on turning, sweeping past as if they were just another empty corner. Now, the moment it sees a person or a face, it says so — and then it stops sweeping and watches. It holds its eyes on them, following as they move, the way a real sentry would. Only after a few quiet minutes with no one there does it decide the coast is clear, say so out loud, and ease back into its slow turning patrol.",
+        "The waiting is measured in real time, not in glances, so a person who steps briefly out of frame and back doesn't reset it to roaming — it stays watchful until they have truly been gone a while. The minutes of patience and the all-clear words are both adjustable. Thirty-three checks watch over the lock-on, the patience, and the spoken stand-down.",
+    ],
+    "M86.6": [
+        "Milestone eighty six point six gives the guard a room of its own.",
+        "Everything about standing watch — whether it is armed, whether it is on duty right now, the living view through its eyes, and the gallery of everything it has seen — used to be scattered into a crowded page of dials. Now there is a single Guard tab that gathers it all: a switch to set it guarding the moment it powers on, a clear banner telling you if it is watching this very second, the live camera while it is, and the full scrollable gallery beneath. One place to arm it before you leave, and one place to check in while you are away.",
+    ],
+    "M86.7": [
+        "Milestone eighty six point seven hardens the guard for a long absence.",
+        "Two small frailties mattered once no one was home to nudge it. Sometimes the camera would stall and serve nothing but black; now, if it sees a run of truly black frames — not a merely dark room, but a dead pipeline — it quietly re-opens the camera itself and recovers, without anyone there to help it. And the living view, which used to lurch forward only once every several seconds as it paused at each angle, is now refreshed steadily between turns, so watching through its eyes from afar feels smooth and present rather than frozen.",
+        "Both are gentle and self-correcting, costing nothing when all is well, and the camera-healing is proven by its own small suite of checks. Together they let the little guard keep a clear, honest watch through a whole holiday on its own.",
+    ],
+    "M86.8": [
+        "Milestone eighty six point eight is the night the guard finally found its voice.",
+        "It turned out the watchful guard had been mute by accident. Every time it spotted someone, a tiny mistake deep in the code — it reached for a name the detection didn't have — made it stumble and quietly give up before it could speak or turn to follow. So it saw faces all evening, dutifully filed every picture away labelled with what it saw, and said nothing at all. That one wrong word is fixed now, and a test stands guard over it so the slip can never creep back.",
+        "And now that it can speak, it speaks with feeling. When it catches an intruder it sounds the alarm in words that vary each time — a red alert, a halt, a warning that a stranger is in range — throws a small startled jolt of a reaction, and locks its gaze on. We taught it to ignore the cat, which it kept mistaking for a guest. Its gallery now guards its best memories first, never discarding a picture that caught something while a plain empty frame remains, and it pages through them gently so a long night's watch never floods the screen. Last of all, we sharpened its hearing, so the room has to be quieter now before it calls it calm.",
+    ],
     "M87": [
         "Milestone eighty seven gives the robot small signs of life while it listens.",
         "When you are talking and it is simply listening, in the gaps between its larger reactions it used to go still. Now, every so often in those quiet stretches, it offers a tiny tell: a small acknowledging tilt, a little nod, a brief glance, so it feels present and attentive rather than frozen. It leans on a gentle I-am-following-you tilt, with a nod or a glance mixed in so it never looks mechanical.",

@@ -37,7 +37,10 @@ def gallery_dir(tmp_path, monkeypatch):
 def test_gallery_empty(client, gallery_dir):
     r = client.get("/guard/gallery")
     assert r.status_code == 200
-    assert r.json() == {"count": 0, "entries": []}
+    body = r.json()
+    assert body["count"] == 0
+    assert body["entries"] == []
+    assert body["offset"] == 0 and body["limit"] == 60
 
 
 def test_gallery_lists_saved_frames_newest_first(client, gallery_dir):
@@ -51,6 +54,23 @@ def test_gallery_lists_saved_frames_newest_first(client, gallery_dir):
     assert body["count"] == 2
     assert [e["ts"] for e in body["entries"]] == [20.0, 10.0]
     assert body["entries"][0]["body_yaw"] == -0.6
+
+
+def test_gallery_pagination_pages_and_reports_total(client, gallery_dir):
+    g = GuardGallery()
+    for i in range(5):
+        g.save(FAKE_JPEG, ts=float(i))               # ts 0..4
+    # page 1: newest two; count is the TOTAL, not the page size
+    r = client.get("/guard/gallery?offset=0&limit=2")
+    body = r.json()
+    assert body["count"] == 5 and body["limit"] == 2
+    assert [e["ts"] for e in body["entries"]] == [4.0, 3.0]
+    # page 2
+    r = client.get("/guard/gallery?offset=2&limit=2")
+    assert [e["ts"] for e in r.json()["entries"]] == [2.0, 1.0]
+    # limit is clamped to <= 200 so a caller can't demand the whole RAM gallery
+    r = client.get("/guard/gallery?limit=99999")
+    assert r.json()["limit"] == 200
 
 
 def test_gallery_image_roundtrip(client, gallery_dir):
