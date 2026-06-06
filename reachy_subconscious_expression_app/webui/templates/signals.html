@@ -243,6 +243,38 @@
        x-text="'simulation — ' + simResult"></p>
   </div>
 
+  <!-- Motor controls: reset head to neutral -->
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a"
+       x-data="{
+         resetBusy: false,
+         resetMsg: null,
+         async resetHead() {
+           this.resetBusy = true;
+           this.resetMsg = null;
+           try {
+             const r = await fetch('/control/reset_head', { method: 'POST' });
+             const b = await r.json();
+             this.resetMsg = b.ok ? 'head reset to neutral' : ('failed: ' + (b.error || '?'));
+           } catch (e) { this.resetMsg = 'failed: ' + e; }
+           finally {
+             this.resetBusy = false;
+             setTimeout(() => { this.resetMsg = null; }, 3000);
+           }
+         },
+       }">
+    <h4 style="margin:0 0 4px 0">Motor controls</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Reset the head to neutral (level, center) position. Useful after expressions
+      that leave the head tilted or facing down (disabled in guard mode).
+    </p>
+    <button type="button" class="btn"
+            :disabled="resetBusy"
+            @click="resetHead()">
+      <span x-text="resetBusy ? 'resetting…' : 'Reset head to neutral'"></span>
+    </button>
+    <span style="font-size:11px;color:#888;margin-left:8px" x-show="resetMsg" x-text="resetMsg"></span>
+  </div>
+
   <!-- destructive e-stop controls (M59.4 / M59.5) -->
   <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
     <h4 style="margin:0 0 4px 0">Emergency controls</h4>

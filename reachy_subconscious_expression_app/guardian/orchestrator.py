@@ -284,7 +284,7 @@ def _guard_black_heal_decision(mean, run, last_t, now):
 # written to a gallery sidecar. "cat" is a frequent false positive on this
 # camera (the operator asked to blacklist it). Override with a CSV in
 # REACHY_GUARD_LABEL_BLACKLIST (case-insensitive; set it empty to disable).
-GUARD_LABEL_BLACKLIST_DEFAULT = "cat"
+GUARD_LABEL_BLACKLIST_DEFAULT = "cat, face"
 
 
 def _guard_label_blacklist() -> frozenset:
@@ -1686,6 +1686,15 @@ class Guardian:
             except Exception:
                 log.debug("guard play_primitive failed (non-fatal)", exc_info=True)
 
+        def _reset_head_to_neutral() -> None:
+            # Reset head to neutral (level, center) after guard expression.
+            # Avoids the "head facing down" problem when expressions end.
+            try:
+                pose = self._guard_head_pose_for_hint("level")
+                _pan_to(0.0, pose, duration_s=1.0)
+            except Exception:
+                log.debug("reset head to neutral failed (non-fatal)", exc_info=True)
+
         def _play_guard_emotion(name: str) -> None:
             # Intruder-alert expression: play a named emotion DIRECTLY on the
             # shared robot handle. Unlike _play_primitive (which enqueues for the
@@ -1703,6 +1712,9 @@ class Guardian:
                 kind = prim.kind if prim is not None else "emotion"
                 move = build_move(name, kind)
                 reachy.play_move(move)
+                # After emotion finishes, sleep then reset head to neutral.
+                time.sleep(2.0)
+                _reset_head_to_neutral()
             except Exception:
                 log.debug("guard alert emotion %r failed (non-fatal)", name,
                           exc_info=True)

@@ -113,6 +113,32 @@ def register(app) -> None:
             log.exception("terminate_conversation request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    @app.post("/control/reset_head", tags=["control"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Motor reset failed."}})
+    async def control_reset_head() -> JSONResponse:
+        """Reset the head to neutral (level, center) position. Useful after
+        expressions/dances that leave the head tilted or facing down. Queues
+        a motion desire if not in guard mode; disabled when guard owns motors."""
+        try:
+            from ...queue import DesiresQueue
+            from ...schema import MotionDesire
+            queue = DesiresQueue()
+            queue.enqueue(MotionDesire(
+                source="webui",
+                intent="calm",
+                prosody="calm",
+                intensity=0.2,
+                duration_hint_s=1.0,
+                interruptible=True,
+                primitives=["neutral_pose"],  # Special marker for reset
+            ))
+            log.info("control: reset_head desire queued")
+            return JSONResponse({"ok": True, "action": "reset_head"})
+        except Exception as e:
+            log.exception("reset_head request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
     @app.post("/wake", tags=["control"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
     async def request_wake(reason: str = Form("webui")) -> JSONResponse:

@@ -322,6 +322,24 @@ def execute_desire(
     if tts_only:
         return _speak_only(desire)
 
+    # Special case: neutral_pose is a marker for "reset head to level" without
+    # playing a recorded primitive. Direct head motion via goto_pose.
+    if "neutral_pose" in desire.primitives:
+        if reachy is not None:
+            try:
+                import numpy as np
+                from reachy_mini import INIT_HEAD_POSE
+                pose = np.array(INIT_HEAD_POSE, dtype=float)
+                reachy.head.goto_pose(pose, duration_s=1.0)
+                if wake_motors_fn:
+                    wake_motors_fn()
+                log.info("neutral_pose: head reset to level")
+                return None
+            except Exception:
+                log.debug("neutral_pose reset failed (non-fatal)", exc_info=True)
+                return None
+        return None
+
     # M20.13 — resolve the FULL primitive list. When >1, we play each stage
     # sequentially with TTS aplay running in parallel from stage 1 onward
     # so the body looks alive for the duration of the announcement. When
