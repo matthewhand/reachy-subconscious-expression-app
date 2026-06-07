@@ -697,6 +697,23 @@ def execute_desire(
     log.info("desire %s done (played %d/%d stage%s)",
              desire.id, stages_played, len(sequence),
              "s" if len(sequence) != 1 else "")
+    # Activity diary: record the played primitive(s) + head end-state so the
+    # operator can curate which expressions leave the head level vs facing down.
+    # Best-effort; never raises into the motor path.
+    try:
+        from ..activity_diary import log_activity
+        log_activity(
+            primitive=primitive_name,
+            kind=kind,
+            mode="subconscious",
+            source=getattr(desire, "source", None),
+            intent=getattr(desire, "intent", None),
+            intensity=getattr(desire, "intensity", None),
+            duration_s=duration,
+            primitives=[s[0] for s in sequence],
+        )
+    except Exception:
+        log.debug("activity diary log failed (non-fatal)", exc_info=True)
     return plan
 
 
