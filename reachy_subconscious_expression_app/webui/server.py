@@ -360,6 +360,7 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("overview", "Overview"),
         ("signals", "Signals"),
         ("guard", "Guard"),
+        ("motors", "Motors"),
         ("diary", "Diary"),
         ("behaviours", "Behaviours"),
     ]),

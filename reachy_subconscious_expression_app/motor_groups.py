@@ -174,3 +174,61 @@ def overlap(a: Mode, b: Mode) -> set[MotorGroup]:
 def exclusive(a: Mode, b: Mode) -> bool:
     """Whether two modes are mutually exclusive as motor owners by design."""
     return frozenset({a, b}) in EXCLUSIVE_MODE_PAIRS
+
+
+# ---- live lock status (drives the WebUI motor-lock diagram) ---------------
+
+class LockState(str, Enum):
+    """Live state of a motor group for the lock diagram."""
+    DRIVING = "driving"    # a process is commanding it RIGHT NOW
+    LOCKED = "locked"      # owned/held by a process (can't be used by others), still
+    DISABLED = "disabled"  # motors de-energised (sleep)
+
+
+def current_mode(state: str | None, guard_engaged: bool) -> Mode:
+    """Map the live guardian state + guard flag to an operational Mode.
+
+    ``state`` is the guardian state string (from ``read_guardian_state``);
+    ``guard_engaged`` is its ``guard_mode_engaged`` flag. Guard wins because the
+    patrol owns the motors regardless of the underlying IDLE/awake state."""
+    if guard_engaged:
+        return Mode.GUARD
+    s = (state or "").upper()
+    if s == "SLEEPING":
+        return Mode.SLEEP
+    if s in {"LISTENING", "THINKING", "SPEAKING", "MUTED"}:
+        return Mode.CHAT
+    return Mode.IDLE
+
+
+def lock_status(mode: Mode, *, primitive_active: bool) -> dict[MotorGroup, dict]:
+    """Per-group live lock snapshot for the diagram: ``{group: {owner, state}}``.
+
+    ``owner`` is the holding thread ("subconscious"/"patrol"/None); ``state`` is
+    a :class:`LockState`. This is intentionally coarse — it reflects which
+    process holds the motor lock plus whether a primitive is playing. Finer
+    per-group activity (e.g. exactly which groups a given primitive moves) is a
+    follow-up that needs the primitive's joint metadata.
+
+    Behaviour the operator expects:
+      * GUARD → BASE is always locked by the patrol (it pans); HEAD + ANTENNA
+        are locked by the patrol too, and shown DRIVING while an expression /
+        track / reset is in flight.
+      * CHAT/IDLE → the subconscious owns all three; DRIVING while a primitive
+        plays, otherwise LOCKED (it holds the motor lock).
+      * SLEEP → everything DISABLED, no owner.
+    """
+    out: dict[MotorGroup, dict] = {}
+    own = owner(mode)
+    for g in MotorGroup:
+        ctrl = MODE_MOTOR_CONTROL[mode][g]
+        if ctrl is Control.DISABLED or own is None:
+            out[g] = {"owner": None, "state": LockState.DISABLED}
+            continue
+        if mode is Mode.GUARD and g is MotorGroup.BASE:
+            # Patrol pans the base continuously — treat as always driving.
+            out[g] = {"owner": own, "state": LockState.DRIVING}
+            continue
+        state = LockState.DRIVING if primitive_active else LockState.LOCKED
+        out[g] = {"owner": own, "state": state}
+    return out

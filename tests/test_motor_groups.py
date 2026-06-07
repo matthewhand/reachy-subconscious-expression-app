@@ -7,7 +7,9 @@ can be active at once both DRIVE the same group ("=disaster")."""
 from __future__ import annotations
 
 from reachy_subconscious_expression_app import motor_groups as mg
-from reachy_subconscious_expression_app.motor_groups import Control, Mode, MotorGroup
+from reachy_subconscious_expression_app.motor_groups import (
+    Control, LockState, Mode, MotorGroup,
+)
 
 
 def test_every_group_has_joints():
@@ -88,3 +90,47 @@ def test_cross_owner_motor_modes_must_be_exclusive():
                 f"{a} ({mg.owner(a)}) and {b} ({mg.owner(b)}) drive motors on "
                 f"different threads and overlap on {mg.overlap(a, b)} but are "
                 "not declared exclusive")
+
+
+# ---- live lock status ----------------------------------------------------
+
+def test_current_mode_guard_wins():
+    assert mg.current_mode("IDLE", True) is Mode.GUARD
+    assert mg.current_mode("LISTENING", True) is Mode.GUARD
+
+
+def test_current_mode_from_guardian_state():
+    assert mg.current_mode("SLEEPING", False) is Mode.SLEEP
+    assert mg.current_mode("LISTENING", False) is Mode.CHAT
+    assert mg.current_mode("SPEAKING", False) is Mode.CHAT
+    assert mg.current_mode("IDLE", False) is Mode.IDLE
+    assert mg.current_mode(None, False) is Mode.IDLE
+
+
+def test_lock_status_guard_base_always_driving():
+    s = mg.lock_status(Mode.GUARD, primitive_active=False)
+    assert s[MotorGroup.BASE]["owner"] == "patrol"
+    assert s[MotorGroup.BASE]["state"] is LockState.DRIVING
+    # head/antenna locked by patrol but not moving when no primitive
+    assert s[MotorGroup.HEAD]["state"] is LockState.LOCKED
+    assert s[MotorGroup.ANTENNA]["state"] is LockState.LOCKED
+
+
+def test_lock_status_guard_expression_drives_head_antenna():
+    s = mg.lock_status(Mode.GUARD, primitive_active=True)
+    assert s[MotorGroup.HEAD]["state"] is LockState.DRIVING
+    assert s[MotorGroup.ANTENNA]["state"] is LockState.DRIVING
+
+
+def test_lock_status_sleep_all_disabled():
+    s = mg.lock_status(Mode.SLEEP, primitive_active=False)
+    for g in MotorGroup:
+        assert s[g]["owner"] is None
+        assert s[g]["state"] is LockState.DISABLED
+
+
+def test_lock_status_chat_owned_by_subconscious():
+    s = mg.lock_status(Mode.CHAT, primitive_active=True)
+    for g in MotorGroup:
+        assert s[g]["owner"] == "subconscious"
+        assert s[g]["state"] is LockState.DRIVING
