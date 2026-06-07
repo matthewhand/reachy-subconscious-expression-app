@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Settings</h2>
+  <p class="muted">
+    All configuration in one place. Quick toggles are below; the detailed
+    configuration areas each have their own page — follow the links. Operational
+    controls (modes, live status, guard, diary) stay on the
+    <a href="/overview">Overview</a> and other Live tabs.
+  </p>
+</section>
+
+<!-- Configuration index: links to the detailed config tabs, grouped. -->
+<section style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
+  <h3 style="margin-bottom:8px">Configuration areas</h3>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px">
+    {% set groups = [
+      ("Models & voice", [("backends","Backends"),("voice","Voice"),("prompts","Prompts")]),
+      ("Identity", [("personas","Personas"),("wake_words","Wake words"),("credentials","Credentials")]),
+      ("Extend", [("tools","Tools"),("skills","Skills"),("agents","Agents"),("mcp_bridges","MCP Bridges")]),
+    ] %}
+    {% for group_label, items in groups %}
+      <div style="border:1px solid #2a2a2a;border-radius:6px;padding:10px">
+        <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">{{ group_label }}</div>
+        {% for slug, label in items %}
+          <a href="/{{ slug }}" data-testid="settings-link-{{ slug }}"
+             style="display:block;padding:3px 0;color:#7aa2f7;text-decoration:none">{{ label }} →</a>
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Registry-driven quick toggles (same data as the Behaviours tab:
+     GET /config → cards). Adding a new toggle is a single registry entry. -->
+<section x-data="{
+    settings: [],
+    async load() {
+      try {
+        const b = await (await fetch('/config')).json();
+        this.settings = (b.settings || []).map(s => ({ ...s, _msg: '', _busy: false }));
+      } catch (e) { console.warn('config load failed', e); }
+    },
+    async save(s) {
+      s._busy = true; s._msg = '';
+      const body = {};
+      s.fields.forEach(f => body[f.name] = s.value[f.name]);
+      try {
+        const r = await fetch('/config/' + s.key, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const b = await r.json();
+        if (r.ok && b.ok) { s.value = b.value; s._msg = 'saved ✓'; }
+        else { s._msg = b.error || 'rejected'; }
+      } catch (e) { s._msg = 'save failed'; }
+      s._busy = false;
+    },
+  }" x-init="load()"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:18px">
+  <h3 style="margin-bottom:8px">Quick toggles</h3>
+  <template x-for="s in settings" :key="s.key">
+    <div style="border-top:1px solid #1c1c1c;padding-top:10px;margin-top:10px"
+         :data-testid="'setting-' + s.key">
+      <h4 style="margin-bottom:4px" x-text="s.label"></h4>
+      <p class="muted" style="font-size:11px;margin-top:0" x-text="s.help"></p>
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <template x-for="f in s.fields" :key="f.name">
+          <div>
+            <label x-show="f.type === 'bool'"
+                   style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+              <input type="checkbox" x-model="s.value[f.name]"
+                     @change="s.auto_save && save(s)"
+                     :data-testid="s.key + '-' + f.name">
+              <span x-text="f.label"></span>
+            </label>
+            <label x-show="f.type === 'number'"
+                   style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+                   :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
+              <span x-text="f.label"></span>
+              <input type="number" :min="f.min" :step="f.step || 1"
+                     x-model.number="s.value[f.name]"
+                     :disabled="f.enabled_by && !s.value[f.enabled_by]"
+                     :data-testid="s.key + '-' + f.name"
+                     style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+            </label>
+          </div>
+        </template>
+        <button type="button" class="btn" x-show="!s.auto_save" :disabled="s._busy"
+                @click="save(s)" :data-testid="s.key + '-save'">Save</button>
+        <span style="font-size:11px;color:#888" x-text="s._msg"></span>
+      </div>
+    </div>
+  </template>
+  <p class="muted" style="font-size:11px;margin-top:12px">
+    More behaviour toggles (incl. quiet mode) live on the
+    <a href="/behaviours">Behaviours</a> tab.
+  </p>
+</section>
+
+{% endblock %}

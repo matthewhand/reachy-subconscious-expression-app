@@ -58,6 +58,8 @@
           <span class="noise-rms" x-text="Math.round((wsState.ambient_noise.rms_now||0) * 1000)"></span>
         </span>
       </template>
+      <a href="/settings" class="btn" data-testid="topbar-settings"
+         title="All configuration in one place">⚙ Settings</a>
       <button type="button" class="btn-estop"
               data-testid="topbar-terminate-motors"
               :disabled="killBusy"

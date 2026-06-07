@@ -28,6 +28,7 @@ from . import (
     guard_gallery,
     config,
     diary,
+    settings,
 )
 
 
@@ -51,3 +52,4 @@ def register_all(app) -> None:
     agents.register(app)
     config.register(app)
     diary.register(app)
+    settings.register(app)
