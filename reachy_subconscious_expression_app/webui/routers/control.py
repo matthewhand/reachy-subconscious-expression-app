@@ -139,6 +139,38 @@ def register(app) -> None:
             log.exception("reset_head request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    @app.post("/control/stand_up_straight", tags=["control"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Motion enqueue failed."}})
+    async def control_stand_up_straight() -> JSONResponse:
+        """Square the robot to its neutral 'stand up straight' posture NOW — head
+        up, antennas raised slightly, facing forward (the same neutral pose the
+        guard patrol assumes at centre, using the operator's configured angles).
+
+        Like /control/reset_head this enqueues a motion desire for the
+        subconscious (the motor owner) rather than driving motors from the WebUI
+        sidecar; it executes when the subconscious owns the motors and is a no-op
+        while guard mode holds them (the patrol already stands straight at
+        centre)."""
+        try:
+            from ...queue import DesiresQueue
+            from ...schema import MotionDesire
+            queue = DesiresQueue()
+            queue.enqueue(MotionDesire(
+                source="reaction",
+                intent="calm",
+                prosody="calm",
+                intensity=0.2,
+                duration_hint_s=1.0,
+                interruptible=True,
+                primitives=["stand_up_straight"],  # marker; see motion_executor
+            ))
+            log.info("control: stand_up_straight desire queued")
+            return JSONResponse({"ok": True, "action": "stand_up_straight"})
+        except Exception as e:
+            log.exception("stand_up_straight request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
     @app.post("/wake", tags=["control"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
     async def request_wake(reason: str = Form("webui")) -> JSONResponse:

@@ -196,6 +196,36 @@ def test_guard_tab_renders_stream_gallery_and_arm(client):
     assert "/config/guard_on_boot" in r.text
 
 
+def test_guard_tab_renders_settings_recent_and_lightbox(client):
+    """The Guard tab carries the new operator controls (actual pan pause + dip
+    warning, expression picker with random/sequential order, editable neutral
+    pose, gallery-rotate toggle), the recent-5 strip, and the browse-all
+    lightbox — all bound to their /config registry keys."""
+    r = client.get("/guard")
+    assert r.status_code == 200
+    # settings controls
+    for tid in ("guard-pan-input", "guard-pan-warn", "guard-angle-input",
+                "guard-express-toggle", "guard-express-emotion",
+                "guard-express-order-random", "guard-express-order-sequential",
+                "guard-stand-toggle", "guard-stand-now", "guard-stand-headup",
+                "guard-stand-antenna", "guard-rotate-toggle"):
+        assert f'data-testid="{tid}"' in r.text, tid
+    # the stand-up-straight-now button hits the control endpoint
+    assert "/control/stand_up_straight" in r.text
+    # settings live behind a gear-icon modal (kept off the main tab body)
+    assert 'data-testid="guard-settings-open"' in r.text
+    assert 'data-testid="guard-settings-modal"' in r.text
+    assert 'class="modal-overlay"' in r.text
+    # registry keys the component reads
+    for key in ("guard_pan_interval", "guard_pan_angle", "guard_express",
+                "guard_stand_up_straight", "guard_gallery_rotate_unidentified"):
+        assert key in r.text, key
+    # recent strip + browse-all lightbox
+    assert 'data-testid="guard-recent-strip"' in r.text
+    assert 'data-testid="guard-browse-all"' in r.text
+    assert 'data-testid="guard-lightbox"' in r.text
+
+
 def test_guard_content_moved_off_signals(client):
     """The guard camera stream + gallery now live ONLY on the Guard tab — the
     Signals tab must not still embed them (regression guard against a stale

@@ -118,6 +118,96 @@ def _guard_boot_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _guard_pan_interval_get() -> dict:
+    from ..guard import settings as gs
+    return {"seconds": gs.pan_interval_s()}
+
+
+def _guard_pan_interval_put(v: dict) -> tuple[bool, str]:
+    from ..guard import settings as gs
+    try:
+        return gs.set_settings(pan_interval_s=float(v["seconds"]))
+    except (KeyError, TypeError, ValueError):
+        return False, "expected {seconds: number}"
+
+
+def _guard_pan_angle_get() -> dict:
+    from ..guard import settings as gs
+    return {"degrees": gs.pan_angle_deg()}
+
+
+def _guard_pan_angle_put(v: dict) -> tuple[bool, str]:
+    from ..guard import settings as gs
+    try:
+        return gs.set_settings(pan_angle_deg=float(v["degrees"]))
+    except (KeyError, TypeError, ValueError):
+        return False, "expected {degrees: number}"
+
+
+def _guard_express_get() -> dict:
+    from ..guard import settings as gs
+    return {
+        "enabled": gs.express_on_detection(),
+        "emotions": gs.express_emotions(),
+        "order": gs.express_order(),
+        "choices": list(gs.ALERT_EMOTION_CHOICES),  # the fixed pickable set
+    }
+
+
+def _guard_express_put(v: dict) -> tuple[bool, str]:
+    """Accepts any subset of {enabled, emotions, order} so the bespoke guard UI
+    (toggle / checkbox list / order radio) and the generic Behaviours toggle can
+    both write through the same setting."""
+    from ..guard import settings as gs
+    kw: dict = {}
+    if "enabled" in v:
+        kw["express_on_detection"] = bool(v["enabled"])
+    if "emotions" in v:
+        kw["express_emotions"] = v["emotions"]
+    if "order" in v:
+        kw["express_order"] = v["order"]
+    if not kw:
+        return False, "expected one of {enabled, emotions, order}"
+    return gs.set_settings(**kw)
+
+
+def _guard_stand_get() -> dict:
+    from ..guard import settings as gs
+    return {
+        "enabled": gs.stand_up_straight(),
+        "neutral_head_up": gs.neutral_head_up(),
+        "neutral_antenna_angle": gs.neutral_antenna_angle(),
+    }
+
+
+def _guard_stand_put(v: dict) -> tuple[bool, str]:
+    """Accepts any subset of {enabled, neutral_head_up, neutral_antenna_angle}."""
+    from ..guard import settings as gs
+    kw: dict = {}
+    if "enabled" in v:
+        kw["stand_up_straight"] = bool(v["enabled"])
+    if "neutral_head_up" in v:
+        kw["neutral_head_up"] = v["neutral_head_up"]
+    if "neutral_antenna_angle" in v:
+        kw["neutral_antenna_angle"] = v["neutral_antenna_angle"]
+    if not kw:
+        return False, "expected one of {enabled, neutral_head_up, neutral_antenna_angle}"
+    return gs.set_settings(**kw)
+
+
+def _guard_gallery_rotate_get() -> dict:
+    from ..guard import settings as gs
+    return {"enabled": gs.gallery_rotate_unidentified()}
+
+
+def _guard_gallery_rotate_put(v: dict) -> tuple[bool, str]:
+    from ..guard import settings as gs
+    try:
+        return gs.set_settings(gallery_rotate_unidentified=bool(v["enabled"]))
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
 REGISTRY: list[Setting] = [
     Setting(
         key="guard_on_boot",
@@ -129,6 +219,67 @@ REGISTRY: list[Setting] = [
               "Off by default."),
         fields=[Field("enabled", "bool", "Guard mode on boot")],
         get=_guard_boot_get, put=_guard_boot_put, tier="family", auto_save=True,
+    ),
+    Setting(
+        key="guard_pan_interval",
+        label="Pause between pans",
+        help=("The actual pause the guard patrol waits between pans (seconds) — "
+              "its base sweep cadence. Higher = a slower, calmer watch. Very low "
+              "values mean near-constant motion, which tends to make the head dip "
+              "over time. Default 60s."),
+        fields=[Field("seconds", "number", "seconds between pans", min=0, step=5)],
+        get=_guard_pan_interval_get, put=_guard_pan_interval_put,
+        tier="family", auto_save=False,
+    ),
+    Setting(
+        key="guard_pan_angle",
+        label="Pan angle",
+        help=("How far the patrol rotates each side of centre, in degrees. "
+              "Larger = a wider sweep of the room. Default 34°."),
+        fields=[Field("degrees", "number", "degrees each side", min=1, step=5)],
+        get=_guard_pan_angle_get, put=_guard_pan_angle_put,
+        tier="family", auto_save=False,
+    ),
+    Setting(
+        key="guard_express",
+        label="Express on person detection",
+        help=("When on, the robot plays an expressive emotion the moment it "
+              "identifies a person or animal (in addition to announcing and "
+              "head-tracking them). Pick which emotions are eligible and whether "
+              "they're chosen at random or in sequence on the Guard tab. On by "
+              "default."),
+        fields=[Field("enabled", "bool", "Express on person detection")],
+        get=_guard_express_get, put=_guard_express_put,
+        tier="family", auto_save=True,
+    ),
+    Setting(
+        key="guard_stand_up_straight",
+        label="Stand up straight at centre",
+        help=("When on, each time the patrol's sweep crosses centre the robot "
+              "first squares itself to a clean neutral posture — head up, "
+              "antennas raised slightly, facing forward — before any further "
+              "movement, so it keeps standing up straight through a long watch. "
+              "On by default."),
+        fields=[
+            Field("enabled", "bool", "Stand up straight at centre"),
+            Field("neutral_head_up", "number", "head pitch (° up, 0=level)",
+                  min=-30, step=1, enabled_by="enabled"),
+            Field("neutral_antenna_angle", "number", "antenna splay (rad, ±)",
+                  min=0, step=0.05, enabled_by="enabled"),
+        ],
+        get=_guard_stand_get, put=_guard_stand_put,
+        tier="family", auto_save=False,
+    ),
+    Setting(
+        key="guard_gallery_rotate_unidentified",
+        label="Rotate out unidentified frames",
+        help=("When on, the guard gallery rotates out (deletes) older frames in "
+              "which computer vision identified nothing — keeping the most recent "
+              "few regardless — so the archive fills with frames that actually "
+              "saw something. On by default."),
+        fields=[Field("enabled", "bool", "Rotate out unidentified frames")],
+        get=_guard_gallery_rotate_get, put=_guard_gallery_rotate_put,
+        tier="family", auto_save=True,
     ),
     Setting(
         key="antenna",

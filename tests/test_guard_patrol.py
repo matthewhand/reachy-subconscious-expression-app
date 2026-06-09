@@ -576,6 +576,115 @@ def test_no_emotion_when_none_injected():
     assert rec.emotions == []
 
 
+# ---- operator controls ----------------------------------------------------
+
+def test_actual_pause_is_the_base_delay():
+    """The configured pause IS the base inter-move cadence (no add-on): a fresh
+    engage sleeps exactly base_delay between pans."""
+    ctrl, _ = make_controller(base_delay=60.0)
+    assert ctrl.delay == pytest.approx(60.0)
+
+
+def test_express_order_sequential_cycles_through_pool():
+    """``express_order='sequential'`` rotates through the eligible emotions in
+    order across lock-ons (not random), wrapping at the end."""
+    pool = ["fear1", "surprised1", "irritated1"]
+    det = FakeDetection("person", 0.9)
+    seen = []
+    for i in range(5):
+        ctrl, rec = make_controller(
+            frames=[[det]], alert_emotions=pool, express_order="sequential")
+        ctrl._emotion_seq = i          # simulate the persisted cursor advancing
+        ctrl.step()
+        seen.append(rec.emotions[0])
+    assert seen == ["fear1", "surprised1", "irritated1", "fear1", "surprised1"]
+
+
+def test_express_order_sequential_advances_cursor_within_one_controller():
+    """A single controller seeing repeated detections cycles the pool in order."""
+    pool = ["fear1", "surprised1"]
+    # Detection on every other frame so the controller leaves+re-enters tracking
+    # (each lock-on plays one emotion). Simpler: drive _play_alert_emotion via
+    # repeated _on_detection-style steps by re-seeding frames.
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(express_order="sequential", alert_emotions=pool)
+    # Call the lock-on path directly three times.
+    for _ in range(3):
+        ctrl._play_alert_emotion()
+    assert rec.emotions == ["fear1", "surprised1", "fear1"]
+
+
+def test_express_order_random_uses_choose():
+    """Default order = random -> uses the injected chooser (first option here)."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det]], alert_emotions=["a", "b"], express_order="random")
+    ctrl.step()
+    assert rec.emotions == ["a"]       # choose=first
+
+
+def test_express_off_suppresses_emotion_but_still_announces_and_tracks():
+    """With ``express_on_detection=False`` a lock-on still announces + tracks the
+    person, but plays NO expressive alert emotion/dance."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(
+        frames=[[det]], alert_emotions=["fear1"], express_on_detection=False)
+    ctrl.step()
+    assert ctrl.tracking is True
+    assert rec.tracks == [det]
+    assert rec.announces              # alert still spoken
+    assert rec.emotions == []         # but no expressive flourish
+
+
+def test_express_on_by_default_plays_emotion():
+    """Default (express_on_detection unset) keeps the expressive burst."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]], alert_emotions=["fear1"])
+    ctrl.step()
+    assert rec.emotions == ["fear1"]
+
+
+def test_stand_up_straight_centres_at_centre_position():
+    """At the centre sweep position, stand-up-straight calls center_to_neutral
+    INSTEAD of a plain pan; every non-centre position still pans normally."""
+    centred = []
+    ctrl, rec = make_controller(
+        stand_up_straight=True,
+        center_to_neutral=lambda: centred.append(True),
+    )
+    plan = ctrl.sweep_plan
+    n_center = sum(1 for (yaw, _h) in plan if abs(yaw) < 1e-9)
+    n_noncenter = len(plan) - n_center
+    for _ in range(len(plan)):
+        ctrl.step()
+    # center_to_neutral fired once per centre position; pan_to for the rest.
+    assert len(centred) == n_center
+    assert len(rec.pans) == n_noncenter
+    # No centre yaw was ever issued via the plain pan path.
+    assert all(abs(yaw) > 1e-9 for (yaw, _h, _d) in rec.pans)
+
+
+def test_stand_up_straight_off_pans_through_centre():
+    """Default (off) pans to EVERY position including centre — unchanged."""
+    centred = []
+    ctrl, rec = make_controller(center_to_neutral=lambda: centred.append(True))
+    plan = ctrl.sweep_plan
+    for _ in range(len(plan)):
+        ctrl.step()
+    assert centred == []
+    assert [p[0] for p in rec.pans] == [pos[0] for pos in plan]
+
+
+def test_stand_up_straight_noop_without_injection():
+    """stand_up_straight on but no center_to_neutral injected -> falls back to a
+    normal pan (best-effort; never crashes)."""
+    ctrl, rec = make_controller(stand_up_straight=True)  # no center_to_neutral
+    plan = ctrl.sweep_plan
+    for _ in range(len(plan)):
+        ctrl.step()
+    assert [p[0] for p in rec.pans] == [pos[0] for pos in plan]
+
+
 def test_fakedetection_matches_real_detection_contract():
     """The fake + the patrol's Detection Protocol MUST expose the same ranking
     attribute the REAL guard.vision.Detection does. This is the guard against

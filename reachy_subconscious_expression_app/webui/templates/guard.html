@@ -2,7 +2,35 @@
 {% block content %}
 
 <section>
-  <h2>Guard</h2>
+  <div class="section-head">
+    <h2 style="margin-bottom:0">Guard</h2>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <!-- Stand-up-straight-now: an ACTION (not a setting), so it lives on the
+           tab. Self-contained component so it doesn't depend on the settings
+           modal's scope. POSTs the same control verb. -->
+      <span x-data="{ msg: '', async run() {
+              this.msg = '';
+              try {
+                const r = await fetch('/control/stand_up_straight', { method: 'POST' });
+                const b = await r.json();
+                this.msg = (r.ok && b.ok) ? 'done ✓' : (b.error || 'failed');
+              } catch (e) { this.msg = 'failed'; }
+            } }" style="display:inline-flex;align-items:center;gap:6px">
+        <button type="button" class="btn" @click="run()" data-testid="guard-stand-now"
+                title="Square the robot to its neutral upright posture now">
+          Stand up straight now
+        </button>
+        <span class="muted" style="font-size:11px" x-text="msg"></span>
+      </span>
+      <!-- Opens the Guard settings modal (the dialog lives in its own component
+           below; reached via an Alpine window event so the gear can sit up here
+           while all the settings markup stays self-contained). -->
+      <button class="icon-btn" x-data @click="$dispatch('guard-settings-open')"
+              data-testid="guard-settings-open" title="Guard settings">
+        <span class="gear">⚙</span> Settings
+      </button>
+    </div>
+  </div>
   <p class="muted">
     Reachy's sentry mode. When guarding, the robot slowly pans the room looking
     for people and animals, narrates what it sees, and saves a frame at every
@@ -13,22 +41,24 @@
   </p>
 </section>
 
-<!-- Guard control + live feed. One component: it loads the persistent "guard on
-     boot" arm state once (GET /config) and polls the LIVE engaged state
-     (/guard/status) so the operator sees both "armed for next boot" and "active
-     right now", and the <img> stream only mounts while guard is actually
-     engaged (the server enforces the same privacy gate on /guard/stream). -->
+<!-- Guard control + live view + recent strip + browse-all lightbox.
+     Loads the persistent "guard on boot" arm state (GET /config), polls the
+     LIVE engaged state (/guard/status), shows the live <img> stream (only while
+     engaged — the server enforces the same privacy gate on /guard/stream) with
+     the 5 most-recent saved frames in a vertical strip alongside, and a
+     "Browse all" button that opens a lightbox over the full gallery. -->
 <section x-data="{
-    armed: null,            /* persistent guard-on-boot toggle (null until loaded) */
-    armBusy: false,
-    armMsg: '',
+    armed: false,           /* guard-on-boot toggle (default off) */
+    armBusy: false, armMsg: '',
     engaged: null,          /* live: is guard active right now (null = unpolled) */
     poll: null,
+    recent: [], count: 0, recentPoll: null,
+    lb: false, all: [], idx: 0, lbBusy: false,
     async loadArm() {
       try {
         const b = await (await fetch('/config')).json();
         const s = (b.settings || []).find(x => x.key === 'guard_on_boot');
-        this.armed = s ? !!s.value.enabled : null;
+        this.armed = s ? !!s.value.enabled : false;
       } catch (e) { console.warn('guard arm load failed', e); }
     },
     async toggleArm() {
@@ -51,7 +81,43 @@
         this.engaged = !!b.guard_mode_engaged;
       } catch (e) { console.warn('guard status fetch failed', e); this.engaged = false; }
     },
-  }" x-init="loadArm(); fetchEngaged(); poll = setInterval(() => fetchEngaged(), 3000)">
+    async fetchRecent() {
+      try {
+        const r = await fetch('/guard/gallery?offset=0&limit=5');
+        const b = await r.json();
+        this.count = b.count || 0;
+        this.recent = b.entries || [];
+      } catch (e) { console.warn('guard recent fetch failed', e); }
+    },
+    async openBrowse(startId) {
+      this.lbBusy = true;
+      try {
+        const r = await fetch('/guard/gallery?offset=0&limit=200');
+        const b = await r.json();
+        this.all = b.entries || [];
+        let i = 0;
+        if (startId) { const j = this.all.findIndex(e => e.id === startId); if (j >= 0) i = j; }
+        this.idx = i;
+        this.lb = this.all.length > 0;
+      } catch (e) { console.warn('guard browse fetch failed', e); }
+      this.lbBusy = false;
+    },
+    closeBrowse() { this.lb = false; },
+    prev() { if (this.idx > 0) this.idx--; },
+    next() { if (this.idx < this.all.length - 1) this.idx++; },
+    jump(i) { this.idx = i; },
+    angleLabel(y) {
+      if (y === null || y === undefined) return '—';
+      if (y > 0.1)  return 'left '  + y.toFixed(2);
+      if (y < -0.1) return 'right ' + y.toFixed(2);
+      return 'center';
+    },
+    detLabel(dets) { return (dets && dets.length) ? dets.map(d => d.label).join(', ') : ''; },
+    when(ts) { try { return ts ? new Date(ts*1000).toLocaleTimeString() : ''; } catch (e) { return ''; } },
+  }" x-init="loadArm(); fetchEngaged(); fetchRecent();
+            poll = setInterval(() => fetchEngaged(), 3000);
+            recentPoll = setInterval(() => fetchRecent(), 5000)"
+   @keydown.window.escape="closeBrowse()">
 
   <h3 style="margin-bottom:4px">Guard on boot</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
@@ -62,7 +128,7 @@
   <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px">
     <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
       <input type="checkbox" x-model="armed" @change="toggleArm()"
-             :disabled="armed === null || armBusy" data-testid="guard-arm-toggle">
+             :disabled="armBusy" data-testid="guard-arm-toggle">
       <span>Guard mode on boot</span>
     </label>
     <span style="font-size:11px;color:#888" x-text="armMsg"></span>
@@ -92,102 +158,401 @@
     </template>
   </div>
 
-  <!-- Live camera feed — only while engaged -->
-  <template x-if="engaged === true">
-    <div style="margin-top:12px" data-testid="guard-active">
-      <img src="/guard/stream" alt="Guard mode live camera feed"
-           data-testid="guard-stream-img"
-           style="max-width:100%;border:1px solid #333;border-radius:6px;background:#111">
-      <p class="muted" style="font-size:11px;margin-top:6px">
-        Live camera feed, refreshed continuously while panning. The stream stops
-        the instant guard mode is disengaged.
-      </p>
+  <!-- Live view + recent-5 strip, side by side -->
+  <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-top:12px">
+    <!-- live camera (only while engaged) -->
+    <div style="flex:1 1 320px;min-width:260px">
+      <template x-if="engaged === true">
+        <div data-testid="guard-active">
+          <img src="/guard/stream" alt="Guard mode live camera feed"
+               data-testid="guard-stream-img"
+               style="width:100%;border:1px solid #333;border-radius:6px;background:#111">
+          <p class="muted" style="font-size:11px;margin-top:6px">
+            Live camera feed, refreshed continuously while panning. The stream
+            stops the instant guard mode is disengaged.
+          </p>
+        </div>
+      </template>
+      <template x-if="engaged === false">
+        <div data-testid="guard-inactive"
+             style="border:1px dashed #333;border-radius:6px;background:#111;
+                    aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;
+                    color:#6b7280;font-size:12px;text-align:center;padding:10px">
+          The live camera feed is only available while guard mode is engaged.
+        </div>
+      </template>
     </div>
-  </template>
-  <template x-if="engaged === false">
-    <p class="muted" style="font-size:12px;margin-top:12px" data-testid="guard-inactive">
-      The live camera feed is only available while guard mode is engaged.
-    </p>
+
+    <!-- recent 5 thumbnails, vertical. These are NEVER rotated out, so they
+         always show what we just saw (object ID may still be completing). -->
+    <div style="width:148px;flex:0 0 auto" data-testid="guard-recent-strip">
+      <div class="muted" style="font-size:11px;margin-bottom:4px">Recent</div>
+      <template x-if="recent.length === 0">
+        <p class="muted" style="font-size:11px" data-testid="guard-recent-empty">
+          No frames yet.
+        </p>
+      </template>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <template x-for="e in recent" :key="e.id">
+          <figure style="margin:0;border:1px solid #333;border-radius:6px;overflow:hidden;
+                         background:#111;cursor:pointer" @click="openBrowse(e.id)"
+                  data-testid="guard-recent-thumb">
+            <img :src="'/guard/gallery/image/' + e.id" loading="lazy" :alt="'Guard frame ' + e.id"
+                 style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover">
+            <figcaption style="padding:3px 5px;font-size:9px;line-height:1.35">
+              <span x-text="angleLabel(e.body_yaw)"></span>
+              <span class="muted" x-text="' · ' + when(e.ts)"></span>
+              <template x-if="detLabel(e.detections)">
+                <span style="color:#fca5a5;display:block" x-text="'⚑ ' + detLabel(e.detections)"></span>
+              </template>
+            </figcaption>
+          </figure>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <!-- Browse-all: opens a lightbox over the full RAM gallery. -->
+  <div style="margin-top:12px;display:flex;align-items:center;gap:10px">
+    <button type="button" class="btn" @click="openBrowse()"
+            :disabled="lbBusy || count === 0" data-testid="guard-browse-all">
+      <span x-text="lbBusy ? 'Loading…' : ('Browse all (' + count + ')')"></span>
+    </button>
+    <span class="muted" style="font-size:11px">
+      Older un-identified frames are rotated out (see Guard settings); the recent
+      strip above is always kept.
+    </span>
+  </div>
+
+  <!-- Lightbox: full image + prev/next + a thumbnail grid to jump around. The
+       grid carries the gallery-grid testid the Guard-tab test pins. -->
+  <template x-if="lb">
+    <div class="modal-overlay" data-testid="guard-lightbox" @click.self="closeBrowse()">
+      <div class="modal-card modal-card--wide">
+        <div class="modal-head">
+          <span class="muted" style="font-size:12px"
+                x-text="'Frame ' + (idx + 1) + ' / ' + all.length"></span>
+          <button type="button" class="modal-close" @click="closeBrowse()"
+                  data-testid="guard-lightbox-close">Close ✕</button>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" class="btn" @click="prev()" :disabled="idx === 0"
+                  data-testid="guard-lightbox-prev">‹</button>
+          <div style="flex:1 1 auto;text-align:center">
+            <template x-if="all[idx]">
+              <img :src="'/guard/gallery/image/' + all[idx].id" :alt="'Guard frame ' + all[idx].id"
+                   data-testid="guard-lightbox-img"
+                   style="max-width:100%;max-height:64vh;border-radius:6px;background:#111">
+            </template>
+            <p class="muted" style="font-size:11px;margin:6px 0 0">
+              <template x-if="all[idx]">
+                <span>
+                  <span x-text="angleLabel(all[idx].body_yaw)"></span>
+                  <span x-text="' · ' + when(all[idx].ts)"></span>
+                  <template x-if="detLabel(all[idx].detections)">
+                    <span style="color:#fca5a5" x-text="' · ⚑ ' + detLabel(all[idx].detections)"></span>
+                  </template>
+                </span>
+              </template>
+            </p>
+          </div>
+          <button type="button" class="btn" @click="next()" :disabled="idx >= all.length - 1"
+                  data-testid="guard-lightbox-next">›</button>
+        </div>
+
+        <div data-testid="guard-gallery-grid"
+             style="display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));
+                    gap:6px;margin-top:12px">
+          <template x-for="(e, i) in all" :key="e.id">
+            <img :src="'/guard/gallery/image/' + e.id" loading="lazy" :alt="'Guard frame ' + e.id"
+                 @click="jump(i)"
+                 :style="'width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:4px;cursor:pointer;'
+                         + (i === idx ? 'outline:2px solid #fca5a5' : 'border:1px solid #333')">
+          </template>
+        </div>
+      </div>
+    </div>
   </template>
 </section>
 
-<!-- Guard gallery: the durable record. Unlike the live stream (latest frame
-     only, gated on guard engaged), this shows EVERY frame the patrol saved,
-     newest first, so the operator can scrub back through what the robot saw
-     after a sweep. Stored in tmpfs (RAM) so it clears on reboot. -->
+<!-- Guard settings: how the patrol moves + expresses, and gallery retention.
+     Lives behind the gear icon in the page header (opened via the
+     'guard-settings-open' window event) so the tab stays uncluttered. One
+     component, one /config fetch; each control PUTs /config/{key}. -->
 <section x-data="{
-    entries: [],
-    count: 0,
-    offset: 0,
-    pageSize: 60,
-    galleryPoll: null,
-    async fetchGallery() {
+    open: false,
+    loaded: false,
+    pan: 60,
+    angle: 34,
+    express: { enabled: true, emotions: [], order: 'random', choices: [] },
+    stand: { enabled: true, neutral_head_up: 0, neutral_antenna_angle: 0.1745 },
+    rotate: true,
+    panMsg: '', angleMsg: '', exprMsg: '', standMsg: '', rotMsg: '', standNowMsg: '',
+    showEmotions: false,
+    async load() {
       try {
-        const r = await fetch('/guard/gallery?offset=' + this.offset + '&limit=' + this.pageSize);
+        const b = await (await fetch('/config')).json();
+        const s = (b.settings || []);
+        const get = (k) => (s.find(x => x.key === k) || {}).value;
+        const pv = get('guard_pan_interval'); if (pv) this.pan = pv.seconds;
+        const av = get('guard_pan_angle'); if (av) this.angle = av.degrees;
+        const ev = get('guard_express');
+        if (ev) this.express = {
+          enabled: !!ev.enabled,
+          emotions: ev.emotions || [],
+          order: ev.order || 'random',
+          choices: ev.choices || [],
+        };
+        const sv = get('guard_stand_up_straight');
+        if (sv) this.stand = {
+          enabled: !!sv.enabled,
+          neutral_head_up: sv.neutral_head_up,
+          neutral_antenna_angle: sv.neutral_antenna_angle,
+        };
+        const rv = get('guard_gallery_rotate_unidentified');
+        if (rv) this.rotate = !!rv.enabled;
+      } catch (e) { console.warn('guard settings load failed', e); }
+      this.loaded = true;
+    },
+    async put(key, value) {
+      const r = await fetch('/config/' + key, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(value),
+      });
+      const b = await r.json();
+      if (!(r.ok && b.ok)) throw new Error(b.error || 'rejected');
+      return b.value;
+    },
+    get panWarn() { return Number(this.pan) <= 1; },
+    async savePan() {
+      this.panMsg = '';
+      try { const v = await this.put('guard_pan_interval', { seconds: Number(this.pan) });
+            this.pan = v.seconds; this.panMsg = 'saved ✓'; }
+      catch (e) { this.panMsg = e.message || 'save failed'; }
+    },
+    async saveAngle() {
+      this.angleMsg = '';
+      try { const v = await this.put('guard_pan_angle', { degrees: Number(this.angle) });
+            this.angle = v.degrees; this.angleMsg = 'saved ✓'; }
+      catch (e) { this.angleMsg = e.message || 'save failed'; }
+    },
+    async standNow() {
+      this.standNowMsg = '';
+      try {
+        const r = await fetch('/control/stand_up_straight', { method: 'POST' });
         const b = await r.json();
-        this.count = b.count || 0;
-        this.entries = b.entries || [];
-        /* if frames were pruned out from under this page, step back to a real one */
-        if (this.offset > 0 && this.entries.length === 0) {
-          this.offset = Math.max(0, this.offset - this.pageSize);
-          return this.fetchGallery();
-        }
-      } catch (e) { console.warn('guard gallery fetch failed', e); }
+        this.standNowMsg = (r.ok && b.ok) ? 'done ✓' : (b.error || 'failed');
+      } catch (e) { this.standNowMsg = 'failed'; }
     },
-    nextPage() { if (this.offset + this.pageSize < this.count) { this.offset += this.pageSize; this.fetchGallery(); } },
-    prevPage() { if (this.offset > 0) { this.offset = Math.max(0, this.offset - this.pageSize); this.fetchGallery(); } },
-    angleLabel(y) {
-      if (y === null || y === undefined) return '—';
-      if (y > 0.1)  return 'left '  + y.toFixed(2);
-      if (y < -0.1) return 'right ' + y.toFixed(2);
-      return 'center';
+    async saveExprEnabled() {
+      this.exprMsg = '';
+      try { const v = await this.put('guard_express', { enabled: this.express.enabled });
+            this.express.enabled = !!v.enabled; this.exprMsg = 'saved ✓'; }
+      catch (e) { this.exprMsg = e.message || 'save failed'; }
     },
-    detLabel(dets) { return (dets && dets.length) ? dets.map(d => d.label).join(', ') : ''; },
-    when(ts) { try { return ts ? new Date(ts*1000).toLocaleTimeString() : ''; } catch (e) { return ''; } },
-  }" x-init="
-    fetchGallery();
-    galleryPoll = setInterval(() => fetchGallery(), 5000);
-  ">
-  <h3>Guard gallery</h3>
-  <p class="muted" style="font-size:11px;margin-bottom:8px">
-    Every frame the patrol saved, newest first — scrub back through what the robot saw.
-    Stored in RAM (tmpfs), cleared on reboot.<span x-text="' · ' + count + ' frames'"></span>
+    async toggleEmotion(name) {
+      const i = this.express.emotions.indexOf(name);
+      if (i >= 0) {
+        // Always keep at least one emotion selected — with none chosen there'd
+        // be nothing to express on a lock-on.
+        if (this.express.emotions.length <= 1) { this.exprMsg = 'keep at least one'; return; }
+        this.express.emotions.splice(i, 1);
+      } else {
+        this.express.emotions.push(name);
+      }
+      this.exprMsg = '';
+      try { const v = await this.put('guard_express', { emotions: this.express.emotions });
+            this.express.emotions = v.emotions; this.exprMsg = 'saved ✓'; }
+      catch (e) { this.exprMsg = e.message || 'save failed'; }
+    },
+    async saveOrder() {
+      this.exprMsg = '';
+      try { const v = await this.put('guard_express', { order: this.express.order });
+            this.express.order = v.order; this.exprMsg = 'saved ✓'; }
+      catch (e) { this.exprMsg = e.message || 'save failed'; }
+    },
+    async saveStandEnabled() {
+      this.standMsg = '';
+      try { const v = await this.put('guard_stand_up_straight', { enabled: this.stand.enabled });
+            this.stand.enabled = !!v.enabled; this.standMsg = 'saved ✓'; }
+      catch (e) { this.standMsg = e.message || 'save failed'; }
+    },
+    async saveStandPose() {
+      this.standMsg = '';
+      try { const v = await this.put('guard_stand_up_straight', {
+              neutral_head_up: Number(this.stand.neutral_head_up),
+              neutral_antenna_angle: Number(this.stand.neutral_antenna_angle) });
+            this.stand.neutral_head_up = v.neutral_head_up;
+            this.stand.neutral_antenna_angle = v.neutral_antenna_angle;
+            this.standMsg = 'saved ✓'; }
+      catch (e) { this.standMsg = e.message || 'save failed'; }
+    },
+    async saveRotate() {
+      this.rotMsg = '';
+      try { const v = await this.put('guard_gallery_rotate_unidentified', { enabled: this.rotate });
+            this.rotate = !!v.enabled; this.rotMsg = 'saved ✓'; }
+      catch (e) { this.rotMsg = e.message || 'save failed'; }
+    },
+  }" x-init="load()"
+   @guard-settings-open.window="open = true"
+   @keydown.window.escape="open = false">
+
+  <!-- Modal: opened by the gear in the page header. Click-outside / Close / Esc
+       all dismiss. The settings markup stays in the DOM (x-show), so deep-links
+       and content tests still see it. -->
+  <div class="modal-overlay" x-show="open" x-cloak @click.self="open = false"
+       data-testid="guard-settings-modal">
+   <div class="modal-card">
+    <div class="modal-head">
+      <h3 class="modal-title">Guard settings</h3>
+      <button class="modal-close" @click="open = false"
+              data-testid="guard-settings-close">Close ✕</button>
+    </div>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Tune how the patrol moves and expresses while guarding. Changes take effect
+      on the next patrol engage.
+    </p>
+
+  <!-- Actual pause between pans -->
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <span>Pause between pans</span>
+      <input type="number" min="0" step="5" x-model.number="pan" :disabled="!loaded"
+             data-testid="guard-pan-input" style="width:80px">
+      <span class="muted" style="font-size:12px">seconds</span>
+    </label>
+    <button type="button" class="btn" @click="savePan()" :disabled="!loaded"
+            data-testid="guard-pan-save">Save</button>
+    <span style="font-size:11px;color:#888" x-text="panMsg"></span>
+  </div>
+  <p class="muted" style="font-size:11px;margin:0 0 2px">
+    The actual time the patrol waits between pans — its base sweep cadence.
+    Higher = slower, calmer watch. Default 60s.
+  </p>
+  <p x-show="panWarn" data-testid="guard-pan-warn"
+     style="font-size:11px;color:#fbbf24;margin:0 0 10px">
+    ⚠ At ≤ 1s the head pans almost constantly, which tends to make it dip over
+    time. Consider a longer pause.
   </p>
 
-  <template x-if="entries.length === 0">
-    <p class="muted" style="font-size:12px" data-testid="guard-gallery-empty">
-      No guard frames yet — engage Guard mode and let it complete a sweep.
-    </p>
-  </template>
+  <!-- Pan angle (rotation each side of centre) -->
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <span>Pan angle</span>
+      <input type="number" min="1" step="5" x-model.number="angle" :disabled="!loaded"
+             data-testid="guard-angle-input" style="width:80px">
+      <span class="muted" style="font-size:12px">degrees each side</span>
+    </label>
+    <button type="button" class="btn" @click="saveAngle()" :disabled="!loaded"
+            data-testid="guard-angle-save">Save</button>
+    <span style="font-size:11px;color:#888" x-text="angleMsg"></span>
+  </div>
+  <p class="muted" style="font-size:11px;margin:0 0 10px">
+    How far the patrol rotates each side of centre. Larger = a wider sweep of the
+    room. Default 34°.
+  </p>
 
-  <div data-testid="guard-gallery-grid"
-       style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">
-    <template x-for="e in entries" :key="e.id">
-      <figure style="margin:0;border:1px solid #333;border-radius:6px;overflow:hidden;background:#111">
-        <img :src="'/guard/gallery/image/' + e.id" loading="lazy" :alt="'Guard frame ' + e.id"
-             style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover">
-        <figcaption style="padding:4px 6px;font-size:10px;line-height:1.4">
-          <span x-text="angleLabel(e.body_yaw)"></span>
-          <span class="muted" x-text="' · ' + when(e.ts)"></span>
-          <template x-if="detLabel(e.detections)">
-            <span style="color:#fca5a5;display:block" x-text="'⚑ ' + detLabel(e.detections)"></span>
-          </template>
-        </figcaption>
-      </figure>
-    </template>
+  <!-- Express on person detection (+ emotion picker + order) -->
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0 2px">
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" x-model="express.enabled" @change="saveExprEnabled()"
+             :disabled="!loaded" data-testid="guard-express-toggle">
+      <span>Express on person detection</span>
+    </label>
+    <span style="font-size:11px;color:#888" x-text="exprMsg"></span>
+  </div>
+  <p class="muted" style="font-size:11px;margin:0 0 4px">
+    Play an expressive emotion the moment a person or animal is identified
+    (on top of announcing + head-tracking). On by default.
+  </p>
+  <div x-show="express.enabled" style="margin:0 0 10px 22px">
+    <details data-testid="guard-express-picker" @toggle="showEmotions = $event.target.open">
+      <summary style="font-size:12px;cursor:pointer">
+        Choose emotions
+        <span class="muted" x-text="'(' + express.emotions.length + ' of ' + express.choices.length + ')'"></span>
+      </summary>
+      <div style="display:flex;flex-direction:column;gap:4px;margin:6px 0 8px">
+        <template x-for="name in express.choices" :key="name">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px">
+            <input type="checkbox" :value="name"
+                   :checked="express.emotions.includes(name)"
+                   @change="toggleEmotion(name)"
+                   :disabled="!loaded || (express.emotions.length <= 1 && express.emotions.includes(name))"
+                   data-testid="guard-express-emotion">
+            <span x-text="name"></span>
+          </label>
+        </template>
+      </div>
+    </details>
+    <div style="display:flex;align-items:center;gap:14px;font-size:12px;margin-top:4px">
+      <span class="muted">Selection order</span>
+      <label style="display:inline-flex;align-items:center;gap:4px">
+        <input type="radio" value="random" x-model="express.order" @change="saveOrder()"
+               :disabled="!loaded" data-testid="guard-express-order-random">
+        <span>Random</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:4px">
+        <input type="radio" value="sequential" x-model="express.order" @change="saveOrder()"
+               :disabled="!loaded" data-testid="guard-express-order-sequential">
+        <span>Sequential</span>
+      </label>
+    </div>
   </div>
 
-  <!-- Pagination: only one page (≤ pageSize) is in the DOM at a time, so a big
-       RAM gallery never floods the browser. Hidden when it all fits on a page. -->
-  <div x-show="count > pageSize"
-       style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12px">
-    <button type="button" class="btn" @click="prevPage()" :disabled="offset === 0"
-            data-testid="guard-gallery-prev">‹ Newer</button>
-    <span class="muted"
-          x-text="'frames ' + (count === 0 ? 0 : offset + 1) + '–' + Math.min(offset + pageSize, count) + ' of ' + count"></span>
-    <button type="button" class="btn" @click="nextPage()"
-            :disabled="offset + pageSize >= count"
-            data-testid="guard-gallery-next">Older ›</button>
+  <!-- Stand up straight at centre (+ neutral pose) -->
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0 2px">
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" x-model="stand.enabled" @change="saveStandEnabled()"
+             :disabled="!loaded" data-testid="guard-stand-toggle">
+      <span>Stand up straight at centre</span>
+    </label>
+    <span style="font-size:11px;color:#888" x-text="standMsg"></span>
+  </div>
+  <p class="muted" style="font-size:11px;margin:0 0 4px">
+    Each time the sweep crosses centre, square to a clean neutral posture before
+    any further movement, so it keeps standing up straight through a long watch.
+    On by default.
+  </p>
+  <div x-show="stand.enabled" style="margin:0 0 10px 22px"
+       data-testid="guard-stand-pose">
+    <div class="muted" style="font-size:11px;margin-bottom:4px">
+      Neutral posture — facing forward (yaw 0). Head 0° = level (cures a dipped
+      head); antennas splay symmetrically (±). SDK default ±0.1745 rad (±10°):
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px">
+        <span>Head pitch</span>
+        <input type="number" min="-30" max="30" step="1" x-model.number="stand.neutral_head_up"
+               :disabled="!loaded" data-testid="guard-stand-headup" style="width:72px">
+        <span class="muted">° up</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px">
+        <span>Antenna splay</span>
+        <input type="number" min="0" step="0.05" x-model.number="stand.neutral_antenna_angle"
+               :disabled="!loaded" data-testid="guard-stand-antenna" style="width:72px">
+        <span class="muted">rad (±)</span>
+      </label>
+      <button type="button" class="btn" @click="saveStandPose()" :disabled="!loaded"
+              data-testid="guard-stand-pose-save">Save pose</button>
+    </div>
+  </div>
+
+  <!-- Gallery: rotate out unidentified frames -->
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:8px 0 2px">
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" x-model="rotate" @change="saveRotate()"
+             :disabled="!loaded" data-testid="guard-rotate-toggle">
+      <span>Rotate out unidentified frames</span>
+    </label>
+    <span style="font-size:11px;color:#888" x-text="rotMsg"></span>
+  </div>
+  <p class="muted" style="font-size:11px;margin:0">
+    Delete older gallery frames where computer vision identified nothing — keeping
+    the most recent few regardless — so the archive fills with frames that
+    actually saw something. On by default.
+  </p>
+   </div>
   </div>
 </section>
 

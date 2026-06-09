@@ -340,6 +340,31 @@ def execute_desire(
                 return None
         return None
 
+    # Special case: stand_up_straight is a marker for "assume the neutral guard
+    # posture NOW" — head UP, antennas raised slightly, facing forward — using
+    # the operator's configured angles (guard.settings). Same posture the patrol
+    # squares to at centre, exposed as a manual control. Direct motion, no
+    # recorded primitive.
+    if "stand_up_straight" in desire.primitives:
+        if reachy is not None:
+            try:
+                from reachy_mini.utils import create_head_pose
+                from ..guard import settings as gs
+                a = gs.neutral_antenna_angle()
+                # head pitch up (degrees; 0 = level) + symmetric antenna splay
+                # [-a, +a] + facing forward (yaw 0) — one atomic goto_target.
+                pose = create_head_pose(pitch=gs.neutral_head_up(), degrees=True)
+                reachy.goto_target(
+                    head=pose, antennas=[-a, a], body_yaw=0.0, duration=1.0)
+                if wake_motors_fn:
+                    wake_motors_fn()
+                log.info("stand_up_straight: neutral posture applied")
+                return None
+            except Exception:
+                log.debug("stand_up_straight failed (non-fatal)", exc_info=True)
+                return None
+        return None
+
     # M20.13 — resolve the FULL primitive list. When >1, we play each stage
     # sequentially with TTS aplay running in parallel from stage 1 onward
     # so the body looks alive for the duration of the announcement. When

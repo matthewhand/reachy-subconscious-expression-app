@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import signal
 import subprocess
@@ -1450,6 +1451,23 @@ class Guardian:
                       exc_info=True)
             return None
 
+    def _guard_head_pose_up(self, pitch_deg: float):
+        """A neutral head pose pitched UP by ``pitch_deg`` degrees (0 = level) —
+        the stand-up-straight head pose.
+
+        Built with the SDK's ``create_head_pose`` (a real, importable helper;
+        pitch 0 returns the identity/neutral pose). Returns None only if the SDK
+        helper isn't importable, in which case the caller pans on body yaw alone.
+        Never raises into the patrol loop."""
+        try:
+            from reachy_mini.utils import create_head_pose  # type: ignore
+
+            return create_head_pose(pitch=float(pitch_deg), degrees=True)
+        except Exception:
+            log.debug("guard head-up pose derive failed; body-yaw only",
+                      exc_info=True)
+            return None
+
     def _guard_patrol_loop(self) -> None:
         """Daemon patrol loop — the SOLE motor driver while guard is engaged.
 
@@ -1481,7 +1499,11 @@ class Guardian:
           * Every robot call is wrapped in try/except + logging; this thread
             MUST NEVER crash the guardian.
         """
-        from ..guard.patrol import PatrolController
+        from ..guard.patrol import (
+            DEFAULT_ALERT_EMOTIONS,
+            PatrolController,
+            build_sweep_plan,
+        )
 
         reachy = self._reachy
         log.info("guard patrol loop started (reachy=%s)",
@@ -1695,6 +1717,34 @@ class Guardian:
             except Exception:
                 log.debug("reset head to neutral failed (non-fatal)", exc_info=True)
 
+        def _center_to_neutral() -> None:
+            # "Stand up straight": square the robot to a clean neutral posture —
+            # head UP, antennas raised slightly, facing FORWARD (body_yaw 0) — as
+            # the sweep crosses centre, before any further patrol motion. Runs on
+            # the patrol thread (sole motor driver in guard), so it's race-free
+            # with the pan/track moves. The head-up amount + antenna angle are
+            # operator-tunable (guard.settings, read live each call so a
+            # dashboard tweak lands on the next centre). Best-effort: never wedge
+            # the patrol.
+            if reachy is None:
+                return
+            try:
+                from ..guard import settings as _gs
+                head_up = _gs.neutral_head_up()        # pitch degrees (0 = level)
+                antenna_angle = _gs.neutral_antenna_angle()  # splay magnitude (rad)
+            except Exception:
+                head_up, antenna_angle = 0.0, 0.1745
+            try:
+                # Head (pitch up / level) + symmetric antenna splay [-a, +a] +
+                # facing forward (yaw 0), in one atomic goto_target.
+                pose = self._guard_head_pose_up(head_up)
+                reachy.goto_target(
+                    head=pose, antennas=[-antenna_angle, antenna_angle],
+                    body_yaw=0.0, duration=1.0)
+            except Exception:
+                log.debug("guard center-to-neutral failed (non-fatal)",
+                          exc_info=True)
+
         def _play_guard_emotion(name: str) -> None:
             # Intruder-alert expression: play a named emotion DIRECTLY on the
             # shared robot handle. Unlike _play_primitive (which enqueues for the
@@ -1758,8 +1808,33 @@ class Guardian:
             except Exception:
                 _continuous = False
             _brisk_len = 10 ** 9 if _continuous else None
-            log.info("guard patrol cadence: settle=%.1fs base=%.1fs continuous=%s",
-                     settle_s, base_delay, _continuous)
+            # Operator controls (persistent, dashboard-tunable): the ACTUAL pause
+            # between pans, the expression-on-detection toggle + eligible pool +
+            # order, and stand-up-straight centring. Read fresh each engage so a
+            # dashboard change takes effect on the next patrol. Best-effort: a
+            # broken read must never abort the patrol — fall back to defaults.
+            try:
+                from ..guard import settings as _gs
+                _pan_interval = _gs.pan_interval_s()
+                _pan_angle_deg = _gs.pan_angle_deg()
+                _express = _gs.express_on_detection()
+                _express_emotions = _gs.express_emotions()
+                _express_order = _gs.express_order()
+                _stand_straight = _gs.stand_up_straight()
+            except Exception:
+                log.debug("guard settings read failed; using defaults",
+                          exc_info=True)
+                _pan_interval, _pan_angle_deg, _express = 60.0, 34.0, True
+                _express_emotions, _express_order = list(DEFAULT_ALERT_EMOTIONS), "random"
+                _stand_straight = True
+            # The configured pause IS the patrol's base inter-move cadence; the
+            # configured angle is the sweep's yaw extent each side of centre.
+            base_delay = _pan_interval
+            _sweep_plan = build_sweep_plan(yaw_extent=math.radians(_pan_angle_deg))
+            log.info("guard patrol cadence: settle=%.1fs pan_interval=%.1fs "
+                     "pan_angle=%.0f° continuous=%s express=%s order=%s stand_straight=%s",
+                     settle_s, base_delay, _pan_angle_deg, _continuous, _express,
+                     _express_order, _stand_straight)
             try:
                 controller = PatrolController(
                     pan_to=_pan_to,
@@ -1771,6 +1846,7 @@ class Guardian:
                     play_emotion=_play_guard_emotion,
                     sleep=time.sleep,
                     now=time.monotonic,
+                    sweep_plan=_sweep_plan,
                     settle_s=settle_s,
                     base_delay=base_delay,
                     brisk_sweep_len=_brisk_len,
@@ -1781,6 +1857,12 @@ class Guardian:
                         os.environ.get("REACHY_GUARD_TRACK_TIMEOUT_S", "180")),
                     track_return_announce="All clear. Returning to patrol.",
                     idle_primitive="attentive1",
+                    # Operator controls (guard.settings).
+                    alert_emotions=_express_emotions,
+                    express_on_detection=_express,
+                    express_order=_express_order,
+                    stand_up_straight=_stand_straight,
+                    center_to_neutral=_center_to_neutral,
                 )
             except Exception:
                 log.exception("guard patrol controller build failed; aborting patrol")

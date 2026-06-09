@@ -321,6 +321,29 @@ def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path):
     fake_reachy.set_target.assert_not_called()
 
 
+def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reachy, tmp_path):
+    """The ``stand_up_straight`` marker squares to the neutral posture via one
+    ``goto_target`` — level head (pitch 0), symmetric antenna splay [-a, +a],
+    facing forward (yaw 0) — using the SDK's real API (no recorded primitive)."""
+    from reachy_subconscious_expression_app.guard import settings as gs
+
+    monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
+    monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
+
+    reg = _stub_registry()
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["stand_up_straight"])
+    execute_desire(d, fake_reachy, reg)
+
+    fake_reachy.goto_target.assert_called_once()
+    kw = fake_reachy.goto_target.call_args.kwargs
+    a = gs.NEUTRAL_ANTENNA_ANGLE_DEFAULT
+    assert kw["antennas"] == [-a, a]          # symmetric splay
+    assert kw["body_yaw"] == 0.0              # facing forward
+    assert kw["head"].shape == (4, 4)         # a real head pose was built
+    fake_reachy.play_move.assert_not_called()
+
+
 def test_tts_only_false_plays_motion_byte_for_byte(monkeypatch, fake_reachy):
     """Default (tts_only=False) is unchanged: a desire with a resolvable
     primitive plays motion (play_move called). Guards the byte-for-byte default."""

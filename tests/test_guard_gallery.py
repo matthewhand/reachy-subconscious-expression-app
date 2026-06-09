@@ -9,7 +9,20 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from reachy_subconscious_expression_app.guard import settings as guard_settings
 from reachy_subconscious_expression_app.guard.gallery import GuardGallery
+
+
+@pytest.fixture(autouse=True)
+def _isolate_guard_settings(tmp_path, monkeypatch):
+    """save() now consults guard.settings for the rotate-unidentified flag.
+    Point it at a per-test (nonexistent) file so every test reads the clean
+    default (rotate ON) without touching the operator's real settings."""
+    monkeypatch.setattr(
+        guard_settings, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
+    monkeypatch.delenv("REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED", raising=False)
 
 
 def _jpg(n: int = 64, fill: bytes = b"\xff") -> bytes:
@@ -149,6 +162,45 @@ def test_prune_all_unlabelled_still_oldest_first(tmp_path):
     kept = {m["id"] for m in g.list_entries()}
     assert g.count() == 3
     assert kept == set(ids[-3:])                     # newest three
+
+
+def test_prune_unidentified_keeps_recent_and_labelled(tmp_path):
+    """Rotation drops UNLABELLED frames but keeps the newest ``keep_recent`` and
+    any labelled frame regardless of age."""
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
+    ids = [g.save(_jpg(), ts=float(i)) for i in range(5)]   # 0..4 oldest..newest
+    g.annotate(ids[0], [{"label": "person", "confidence": 0.9}])  # old but labelled
+    removed = g.prune_unidentified(keep_recent=2)
+    # newest 2 (ids[3], ids[4]) exempt; ids[0] labelled -> kept;
+    # ids[1], ids[2] unlabelled + older -> removed.
+    assert removed == 2
+    kept = {m["id"] for m in g.list_entries()}
+    assert kept == {ids[0], ids[3], ids[4]}
+
+
+def test_prune_unidentified_noop_when_within_recent(tmp_path):
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
+    [g.save(_jpg(), ts=float(i)) for i in range(3)]
+    assert g.prune_unidentified(keep_recent=5) == 0       # 3 <= 5 -> nothing
+    assert g.count() == 3
+
+
+def test_save_auto_rotates_unidentified_when_enabled(tmp_path, monkeypatch):
+    """With the setting ON (the default), each save rotates out unlabelled frames
+    older than the recent-keep window (5)."""
+    monkeypatch.setenv("REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED", "on")
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
+    ids = [g.save(_jpg(), ts=float(i)) for i in range(7)]  # 0..6
+    kept = {m["id"] for m in g.list_entries()}
+    assert kept == set(ids[-5:])                          # newest 5 only
+    assert ids[0] not in kept and ids[1] not in kept
+
+
+def test_save_does_not_rotate_when_disabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED", "off")
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
+    [g.save(_jpg(), ts=float(i)) for i in range(7)]
+    assert g.count() == 7                                  # nothing rotated
 
 
 def test_list_entries_pagination(tmp_path):

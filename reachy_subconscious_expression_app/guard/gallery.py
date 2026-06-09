@@ -164,6 +164,7 @@ class GuardGallery:
                 json.dumps(meta).encode("utf-8"),
             )
             self._prune()
+            self._maybe_rotate_unidentified()
             return eid
         except Exception:  # noqa: BLE001 — capture must never crash the patrol
             log.debug("guard.gallery: save failed (non-fatal)", exc_info=True)
@@ -251,6 +252,49 @@ class GuardGallery:
             return bool(meta.get("detections"))
         except Exception:  # noqa: BLE001
             return False
+
+    def prune_unidentified(self, *, keep_recent: int = 5) -> int:
+        """Rotate out UNLABELLED frames (no CV detection), keeping the newest
+        ``keep_recent`` regardless.
+
+        The most-recent frames are always retained so the live "recent" strip
+        shows raw recency (a frame may also be awaiting its ``annotate``); only
+        the OLDER archive is filtered down to frames that actually identified
+        something — by the time a frame ages past ``keep_recent`` its detection
+        pass has long completed. Best-effort: returns the number removed and
+        never raises into the patrol loop.
+        """
+        try:
+            jpgs = sorted(self.root.glob("*.jpg"))  # oldest first
+        except OSError:
+            return 0
+        keep_recent = max(0, keep_recent)
+        if len(jpgs) <= keep_recent:
+            return 0
+        older = jpgs if keep_recent == 0 else jpgs[:-keep_recent]
+        removed = 0
+        for p in older:
+            if not self._is_labelled(p):
+                self._remove_entry(p)
+                removed += 1
+        if removed:
+            log.debug("guard.gallery: rotated %d unidentified frame(s)", removed)
+        return removed
+
+    def _maybe_rotate_unidentified(self) -> None:
+        """Apply :meth:`prune_unidentified` when the operator setting is on.
+
+        Reads ``guard.settings`` live (best-effort) so a dashboard toggle takes
+        effect on the next capture. A read/import failure simply skips rotation
+        — the count/byte caps in ``_prune`` still bound the gallery."""
+        try:
+            from . import settings as gs
+            if not gs.gallery_rotate_unidentified():
+                return
+            self.prune_unidentified(keep_recent=gs.GALLERY_RECENT_KEEP)
+        except Exception:  # noqa: BLE001 — rotation is a nicety, never load-bearing
+            log.debug("guard.gallery: rotate-unidentified skipped (non-fatal)",
+                      exc_info=True)
 
     def _prune(self) -> None:
         """Enforce both ceilings (count, bytes), but PRIORITISE keeping frames

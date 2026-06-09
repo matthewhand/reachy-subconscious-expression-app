@@ -209,6 +209,23 @@ class PatrolController:
     alert_emotions: Sequence[str] = DEFAULT_ALERT_EMOTIONS
     play_emotion: Optional[Callable[[str], None]] = None
     choose: Callable[[Sequence[Any]], Any] = random.choice
+    # ---- operator controls (guard.settings) ------------------------------
+    # When False, a person/animal lock-on announces + tracks but plays NO
+    # expressive alert emotion/"dance". Default True keeps the expressive burst.
+    express_on_detection: bool = True
+    # How the eligible ``alert_emotions`` are picked on each lock-on:
+    #   "random"     — one chosen via ``choose`` (the default flavour).
+    #   "sequential" — cycle through ``alert_emotions`` in order across lock-ons
+    #                  (deterministic rotation, wrapping at the end).
+    express_order: str = "random"
+    # When True (and ``center_to_neutral`` is injected), each sweep step that
+    # lands on the centre position resets the robot to a clean neutral posture
+    # (head up, antennas raised slightly, facing forward) BEFORE capture/detect
+    # — so a long patrol keeps "standing up straight" instead of drifting. The
+    # plain ``pan_to`` is used for every non-centre position. Default False so
+    # existing behaviour (and unit tests) are unchanged unless wired.
+    stand_up_straight: bool = False
+    center_to_neutral: Optional[Callable[[], None]] = None
 
     # ---- mutable patrol state (not constructor args) ---------------------
     _pos_index: int = field(default=0, init=False)
@@ -219,6 +236,8 @@ class PatrolController:
     # Wall-clock time of the last successful track match — drives the
     # time-based lost timeout when ``track_lost_timeout_s`` is set.
     _last_match_t: float = field(default=0.0, init=False)
+    # Rotation cursor for ``express_order == "sequential"``.
+    _emotion_seq: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
         if not self.sweep_plan:
@@ -310,9 +329,24 @@ class PatrolController:
             return phrase
 
     def _step_sweep(self) -> None:
-        """One sweep cycle: pan → settle → capture → detect."""
+        """One sweep cycle: pan → settle → capture → detect.
+
+        When ``stand_up_straight`` is on and this step lands on the centre
+        position, the robot first assumes a clean neutral posture (head up,
+        antennas raised slightly, facing forward) via the injected
+        ``center_to_neutral`` instead of a bare pan — so the patrol re-squares
+        itself each time it crosses centre, BEFORE any capture/detect or the
+        moves that follow. Every non-centre position pans as normal.
+        """
         body_yaw, head_hint = self.sweep_plan[self._pos_index]
-        self.pan_to(body_yaw, head_hint, self.settle_s)
+        if (
+            self.stand_up_straight
+            and self.center_to_neutral is not None
+            and abs(body_yaw) < 1e-9
+        ):
+            self.center_to_neutral()
+        else:
+            self.pan_to(body_yaw, head_hint, self.settle_s)
         self.sleep(self.settle_s)
         frame = self.capture_frame()
         detections = list(self.detect(frame))
@@ -376,13 +410,24 @@ class PatrolController:
     def _play_alert_emotion(self) -> None:
         """Express one random alert emotion on lock-on (best-effort).
 
-        No-op unless both an ``alert_emotions`` pool and a ``play_emotion``
-        sink are injected. Any failure to play is swallowed — an expressive
-        flourish must never wedge or crash the patrol.
+        No-op when the operator has turned ``express_on_detection`` off, or
+        unless both an ``alert_emotions`` pool and a ``play_emotion`` sink are
+        injected. Any failure to play is swallowed — an expressive flourish must
+        never wedge or crash the patrol.
         """
+        if not self.express_on_detection:
+            return
         if not (self.play_emotion and self.alert_emotions):
             return
-        name = self.choose(list(self.alert_emotions))
+        pool = list(self.alert_emotions)
+        if self.express_order == "sequential":
+            # Deterministic rotation through the eligible pool, wrapping at the
+            # end. The cursor persists across lock-ons so consecutive sightings
+            # cycle rather than repeat.
+            name = pool[self._emotion_seq % len(pool)]
+            self._emotion_seq += 1
+        else:
+            name = self.choose(pool)
         try:
             self.play_emotion(name)
         except Exception:  # noqa: BLE001 — expression is a nicety, never load-bearing
