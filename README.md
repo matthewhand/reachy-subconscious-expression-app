@@ -146,6 +146,14 @@ sleep/wake control channel, and the mitigations that let the folded conv
 loop share the motors safely (M62 / M79 / M80 / M81 / M82), see
 [docs/STATE_MACHINE.md](docs/STATE_MACHINE.md).
 
+For the **operational modes** (Chat / Guard / Notification / Sleep), the
+motor groups (base / head / antenna) each one drives, and the exclusivity
+rules that stop two threads commanding the same motor, see
+[docs/OPERATIONAL_MODES.md](docs/OPERATIONAL_MODES.md) (model +
+per-mode sequence diagrams; data lives in `motor_groups.py`). The WebUI
+**Diary** tab logs every expression/dance played with the head pose
+afterwards, so you can curate which moves leave the head facing down.
+
 For status — what's working, what's planned, what's gated — see
 [ROADMAP.md in the docs repo](../reachy-boot/ROADMAP.md). For host
 modifications (chat-on-boot, motors-on-boot), see

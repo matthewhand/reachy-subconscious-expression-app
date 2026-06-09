@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Diary</h2>
+  <p class="muted">
+    Every expression/dance the robot plays — in any mode — is logged here with
+    the head's resting pose afterwards. Use the summary to curate a safe-list:
+    moves that end <em>facing down</em> are the ones that leave the head pointing
+    at the floor in guard mode.
+  </p>
+</section>
+
+<!-- Curation summary: per-primitive verdict, worst-first. -->
+<section x-data="{
+    rows: [],
+    err: '',
+    async load() {
+      try {
+        const b = await (await fetch('/diary/summary')).json();
+        this.rows = b.rows || [];
+      } catch (e) { this.err = 'summary load failed'; }
+    },
+    badge(v) {
+      return { avoid:'#ea580c', sometimes:'#ca8a04', safe:'#16a34a', unknown:'#888' }[v] || '#888';
+    },
+  }" x-init="load(); setInterval(() => load(), 10000)"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
+  <h3 style="margin-bottom:4px">Curation summary</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    Worst-first. <code>verdict</code> is derived from how often the move ends
+    facing down. <code>worst pitch</code> is the most nose-down end-state seen
+    (negative = down).
+  </p>
+  <div x-show="err" style="color:#ea580c;font-size:12px" x-text="err"></div>
+  <div x-show="!rows.length && !err" class="muted" style="font-size:12px">
+    No activity recorded yet — play an expression or run guard mode.
+  </div>
+  <table x-show="rows.length" style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
+    <thead>
+      <tr style="text-align:left;color:#888;border-bottom:1px solid #2a2a2a">
+        <th style="padding:4px 6px">Verdict</th>
+        <th style="padding:4px 6px">Primitive</th>
+        <th style="padding:4px 6px">Kind</th>
+        <th style="padding:4px 6px">Plays</th>
+        <th style="padding:4px 6px">Mean pitch°</th>
+        <th style="padding:4px 6px">Worst pitch°</th>
+        <th style="padding:4px 6px">Facing-down rate</th>
+      </tr>
+    </thead>
+    <tbody>
+      <template x-for="r in rows" :key="r.primitive + '/' + r.kind">
+        <tr style="border-bottom:1px solid #1c1c1c" :data-testid="'diary-row-' + r.primitive">
+          <td style="padding:4px 6px">
+            <span :style="'color:' + badge(r.verdict) + ';font-weight:600'" x-text="r.verdict"></span>
+          </td>
+          <td style="padding:4px 6px;font-family:monospace" x-text="r.primitive"></td>
+          <td style="padding:4px 6px;color:#888" x-text="r.kind"></td>
+          <td style="padding:4px 6px" x-text="r.count"></td>
+          <td style="padding:4px 6px" x-text="r.mean_pitch_deg ?? '—'"></td>
+          <td style="padding:4px 6px" x-text="r.worst_pitch_deg ?? '—'"></td>
+          <td style="padding:4px 6px" x-text="(r.facing_down_rate * 100).toFixed(0) + '%'"></td>
+        </tr>
+      </template>
+    </tbody>
+  </table>
+</section>
+
+<!-- Recent activity log. -->
+<section x-data="{
+    entries: [],
+    count: 0,
+    limit: 100,
+    err: '',
+    async load() {
+      try {
+        const b = await (await fetch('/diary/data?limit=' + this.limit)).json();
+        this.entries = b.entries || [];
+        this.count = b.count || 0;
+      } catch (e) { this.err = 'log load failed'; }
+    },
+    fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
+  }" x-init="load(); setInterval(() => load(), 5000)"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:18px">
+  <h3 style="margin-bottom:4px">Recent activity
+    <span class="muted" style="font-size:11px;font-weight:400" x-text="'(' + count + ' total)'"></span>
+  </h3>
+  <div x-show="err" style="color:#ea580c;font-size:12px" x-text="err"></div>
+  <table x-show="entries.length" style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
+    <thead>
+      <tr style="text-align:left;color:#888;border-bottom:1px solid #2a2a2a">
+        <th style="padding:4px 6px">When</th>
+        <th style="padding:4px 6px">Mode</th>
+        <th style="padding:4px 6px">Primitive</th>
+        <th style="padding:4px 6px">Kind</th>
+        <th style="padding:4px 6px">Pitch°</th>
+        <th style="padding:4px 6px">Tilt°</th>
+        <th style="padding:4px 6px">Head</th>
+      </tr>
+    </thead>
+    <tbody>
+      <template x-for="(e, i) in entries" :key="i">
+        <tr style="border-bottom:1px solid #1c1c1c">
+          <td style="padding:4px 6px;color:#888;white-space:nowrap" x-text="fmt(e.ts)"></td>
+          <td style="padding:4px 6px" x-text="e.mode"></td>
+          <td style="padding:4px 6px;font-family:monospace" x-text="e.primitive"></td>
+          <td style="padding:4px 6px;color:#888" x-text="e.kind"></td>
+          <td style="padding:4px 6px" x-text="e.head?.pitch_deg ?? '—'"></td>
+          <td style="padding:4px 6px" x-text="e.head?.tilt_deg ?? '—'"></td>
+          <td style="padding:4px 6px">
+            <span x-show="e.facing_down" style="color:#ea580c;font-weight:600">facing down</span>
+            <span x-show="!e.facing_down" style="color:#16a34a">ok</span>
+          </td>
+        </tr>
+      </template>
+    </tbody>
+  </table>
+</section>
+
+{% endblock %}

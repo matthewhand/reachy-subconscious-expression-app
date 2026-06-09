@@ -1,0 +1,187 @@
+# Operational modes & motor ownership
+
+This document is the canonical picture of the robot's **operational modes**
+(Chat, Guard, Notification, Sleep), the **motor groups** each one drives, and
+the **exclusivity rules** that guarantee two threads never command the same
+motor at once ("=disaster").
+
+It complements [`STATE_MACHINE.md`](STATE_MACHINE.md) (the guardian lifecycle
+states/transitions). The data model below is code, not prose — see
+[`motor_groups.py`](../reachy_subconscious_expression_app/motor_groups.py),
+which the test suite checks (`tests/test_motor_groups.py`).
+
+- Mode/motor model + helpers: `motor_groups.py`
+- Enforcement: `guardian/orchestrator.py` (`_guard_motor_paused`,
+  `_subconscious_motor_busy`), `motor_lock.py` (single-owner lock)
+- Subconscious motor loop: `subconscious/service.py`,
+  `subconscious/motion_executor.py`
+- Guard patrol: `guardian/orchestrator.py` (`_guard_patrol_loop`)
+
+---
+
+## 1. Motor groups
+
+The actuators split into three independently ownable groups:
+
+| Group | Joints | Notes |
+|-------|--------|-------|
+| **BASE** | `body_yaw` | The turntable the whole robot sits on; guard pans it. |
+| **HEAD** | `head_pitch`, `head_roll`, `head_yaw` | Commanded as a 4×4 pose via `goto_pose` (the daemon runs the Stewart-platform IK). |
+| **ANTENNA** | `antenna_left`, `antenna_right` | Noise-follow idle + expression flicks. Idle in guard. |
+
+> The operator model: *in guard, mostly drive BASE; let detections drive HEAD;
+> antennas only move for expressions.* The matrix in §3 encodes exactly that.
+
+---
+
+## 2. The two motor-owner threads
+
+At any instant **one thread** is the sole motor writer, enforced by
+`motor_lock` (cross-thread + cross-process):
+
+- **`subconscious`** — owns motors in IDLE / CHAT, and for NOTIFICATION
+  announcements. Plays expressions/dances via `motion_executor`, antenna idle
+  via the noise-follow loop.
+- **`patrol`** — owns motors in GUARD. Pans BASE, looks/tracks/alerts with HEAD.
+  While it runs, the subconscious is **motor-paused** (`_guard_motor_paused`),
+  so it speaks but does not move.
+
+---
+
+## 3. Mode → motor-group control matrix
+
+`DRIVES` = actively commands · `SUPPRESSED` = held still on purpose ·
+`DISABLED` = de-energised.
+
+| Mode | Owner | BASE | HEAD | ANTENNA | Mic |
+|------|-------|------|------|---------|-----|
+| **SLEEP** | — | DISABLED | DISABLED | DISABLED | armed (wake) |
+| **IDLE** | subconscious | DRIVES | DRIVES | DRIVES | armed |
+| **CHAT** | subconscious | DRIVES | DRIVES | DRIVES | disarmed (VAD) |
+| **GUARD** | patrol | DRIVES | DRIVES | SUPPRESSED | armed* |
+| **NOTIFICATION** | subconscious | DRIVES† | DRIVES† | DRIVES† | n/a (overlay) |
+
+\* guard wake-word is ignored mid-conversation.
+† NOTIFICATION rides the subconscious queue; **under guard it is TTS-only**
+(motors SUPPRESSED) because the subconscious is motor-paused.
+
+---
+
+## 4. Exclusivity rules
+
+The safety property: **at most one thread drives a given group at a time.**
+Because there are only two owner threads, this reduces to: *GUARD can never be
+a motor owner at the same time as any subconscious-owned mode.*
+
+```mermaid
+graph LR
+    subgraph subconscious[owner: subconscious]
+        IDLE
+        CHAT
+        NOTIF[NOTIFICATION]
+    end
+    subgraph patrol[owner: patrol]
+        GUARD
+    end
+    GUARD <-->|mutually exclusive| IDLE
+    GUARD <-->|mutually exclusive| CHAT
+    GUARD <-->|mutually exclusive| NOTIF
+```
+
+- **GUARD ⊥ CHAT** — the guard wake-word is ignored in LISTENING/THINKING/
+  SPEAKING/MUTED; guard also exits on `sleep()`.
+- **GUARD ⊥ IDLE / NOTIFICATION** — entering guard sets `_guard_motor_paused`,
+  routing every subconscious desire to TTS-only; exiting clears it only once the
+  patrol thread is **confirmed stopped** (`_reconcile_guard_patrol_exit`).
+- **Same-owner modes (IDLE/CHAT/NOTIFICATION)** serialize on the single
+  subconscious thread — no cross-thread collision, so they are *not* exclusive.
+- **ENTER race** — the patrol waits on `_subconscious_motor_busy` before its
+  first command so it can't collide with an in-flight subconscious write.
+
+`motor_groups.EXCLUSIVE_MODE_PAIRS` encodes these; the invariant is asserted in
+`test_cross_owner_motor_modes_must_be_exclusive`.
+
+---
+
+## 5. Per-mode sequence diagrams
+
+### Chat
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant G as Guardian
+    participant C as Conscious (conv)
+    participant S as Subconscious
+    participant M as Motors
+    User->>G: wake-word
+    G->>G: SLEEPING → IDLE, restore volume
+    G->>S: spawn (motor_paused=False)
+    G->>M: greet gesture (via desire)
+    G->>G: disarm wake-word (M59.7), IDLE → LISTENING
+    C->>S: enqueue gesture desires (movement bridge)
+    S->>M: play expressions (BASE+HEAD+ANTENNA)
+    User->>C: speech (VAD)
+    C-->>User: TTS reply
+    Note over G: end / sleep verb → terminate conv, re-arm wake-word
+```
+
+### Guard
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant G as Guardian
+    participant P as Patrol thread
+    participant S as Subconscious
+    participant Cam as Camera
+    participant M as Motors
+    User->>G: guard wake-word (alexa) [ignored if mid-chat]
+    G->>S: set _guard_motor_paused=True (TTS-only)
+    G->>P: start patrol (sole motor driver)
+    loop patrol
+        P->>Cam: grab frame, detect
+        P->>M: pan BASE + level HEAD
+        alt intruder detected
+            P->>M: look_at + alert emotion (HEAD)
+            P->>M: sleep 2s → reset HEAD to neutral
+        end
+    end
+    User->>G: guard wake-word again → stop patrol, resume subconscious
+```
+
+### Notification
+
+```mermaid
+sequenceDiagram
+    participant HA as Home Assistant / MQTT
+    participant Q as Notify queue
+    participant S as Subconscious (drainer)
+    participant M as Motors
+    HA->>Q: POST /notify
+    S->>Q: drain (≤1/tick), classify → MotionDesire
+    alt guard engaged (motor-paused)
+        S-->>S: speak announcement only (no motors)
+    else not guarding
+        S->>M: emotion + speak (BASE+HEAD+ANTENNA)
+    end
+    Note over S: quiet mode batches non-critical; critical always announces
+```
+
+### Sleep
+
+```mermaid
+sequenceDiagram
+    participant G as Guardian
+    participant P as Patrol
+    participant S as Subconscious
+    participant M as Motors
+    G->>G: sleep verb / inactivity timeout
+    opt guard engaged
+        G->>P: exit guard (stop patrol, clear pause)
+    end
+    G->>S: stop subconscious
+    G->>M: goto_sleep + disable_motors
+    G->>G: re-arm wake-word, fade volume, → SLEEPING
+    Note over G: only wake-word/verb leaves SLEEPING
+```

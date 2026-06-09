@@ -125,7 +125,7 @@ def register(app) -> None:
             from ...schema import MotionDesire
             queue = DesiresQueue()
             queue.enqueue(MotionDesire(
-                source="webui",
+                source="reaction",  # operator-triggered; "webui" is not a valid Source literal
                 intent="calm",
                 prosody="calm",
                 intensity=0.2,

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block content %}
+
+<style>
+  /* dashed connector animates (dashes "flow" toward the owner) while driving */
+  @keyframes lockflow { to { stroke-dashoffset: -16; } }
+  .lock-line--driving { animation: lockflow 0.6s linear infinite; }
+</style>
+
+<section>
+  <h2>Motors</h2>
+  <p class="muted">
+    Live view of which process holds each motor group. A dotted line connects a
+    group to the process currently locking it; it animates while that group is
+    actively moving. The single-owner rule means each group has at most one
+    owner at a time — see <a href="/diary">Diary</a> for what each expression
+    leaves behind, and <code>docs/OPERATIONAL_MODES.md</code> for the full model.
+  </p>
+</section>
+
+<section x-data="{
+    mode: '', primitive: null, guard: false, gstate: '',
+    groups: {},
+    order: ['antenna', 'head', 'base'],
+    src: { antenna: {x:210,y:70}, head: {x:210,y:180}, base: {x:210,y:290} },
+    node: { subconscious: {x:410,y:130}, patrol: {x:410,y:250} },
+    color(s) { return { driving:'#16a34a', locked:'#ca8a04', disabled:'#555' }[s] || '#555'; },
+    target(owner) { return this.node[owner] || {x:410,y:190}; },
+    async load() {
+      try {
+        const b = await (await fetch('/motor_locks')).json();
+        this.mode = b.mode; this.primitive = b.current_primitive;
+        this.guard = b.guard_engaged; this.gstate = b.guardian_state;
+        this.groups = b.groups || {};
+      } catch (e) { /* keep last good */ }
+    },
+  }" x-init="load(); setInterval(() => load(), 1000)"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
+
+  <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+    <span class="chip" :class="guard ? 'chip--awake' : ''"
+          x-text="'mode: ' + (mode || '?')" data-testid="motors-mode"></span>
+    <span class="muted" style="font-size:12px" x-text="'guardian: ' + (gstate || '?')"></span>
+    <span class="muted" style="font-size:12px"
+          x-text="primitive ? ('playing: ' + primitive) : 'idle (no primitive)'"></span>
+  </div>
+
+  <svg viewBox="0 0 560 340" style="width:100%;max-width:560px;height:auto;background:#0c0c0c;border:1px solid #222;border-radius:8px">
+    <!-- connector lines (drawn first, under the boxes) -->
+    <template x-for="g in order" :key="'line-'+g">
+      <line x-show="groups[g] && groups[g].owner"
+            :x1="src[g].x" :y1="src[g].y"
+            :x2="target(groups[g] && groups[g].owner).x" :y2="target(groups[g] && groups[g].owner).y"
+            :stroke="color(groups[g] && groups[g].state)"
+            stroke-width="2" stroke-dasharray="4 4"
+            :class="(groups[g] && groups[g].state === 'driving') ? 'lock-line--driving' : ''"
+            :data-testid="'lockline-'+g"></line>
+    </template>
+
+    <!-- motor-group boxes (left) -->
+    <template x-for="g in order" :key="'box-'+g">
+      <g>
+        <rect :x="40" :y="src[g].y - 26" width="170" height="52" rx="8"
+              fill="#141414" :stroke="color(groups[g] && groups[g].state)" stroke-width="2"></rect>
+        <text :x="54" :y="src[g].y - 6" fill="#eee" font-size="14"
+              font-weight="600" x-text="g.toUpperCase()"></text>
+        <text :x="54" :y="src[g].y + 14" :fill="color(groups[g] && groups[g].state)"
+              font-size="11" x-text="(groups[g] && groups[g].state) || '—'"></text>
+      </g>
+    </template>
+
+    <!-- owner nodes (right) -->
+    <g>
+      <rect x="410" y="104" width="120" height="52" rx="8" fill="#141414" stroke="#3b82f6" stroke-width="2"></rect>
+      <text x="470" y="130" fill="#cbd5ff" font-size="12" text-anchor="middle">subconscious</text>
+      <text x="470" y="146" fill="#888" font-size="10" text-anchor="middle">chat / idle / notify</text>
+      <rect x="410" y="224" width="120" height="52" rx="8" fill="#141414" stroke="#ea580c" stroke-width="2"></rect>
+      <text x="470" y="250" fill="#ffd9c2" font-size="12" text-anchor="middle">patrol</text>
+      <text x="470" y="266" fill="#888" font-size="10" text-anchor="middle">guard</text>
+    </g>
+  </svg>
+
+  <!-- legend + per-group detail -->
+  <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:12px">
+    <span><span style="color:#16a34a">━━</span> driving (moving now)</span>
+    <span><span style="color:#ca8a04">┄┄</span> locked (held by owner)</span>
+    <span><span style="color:#555">┄┄</span> disabled (motors off)</span>
+  </div>
+  <table style="width:100%;max-width:560px;border-collapse:collapse;font-size:12px;margin-top:10px">
+    <thead><tr style="text-align:left;color:#888;border-bottom:1px solid #2a2a2a">
+      <th style="padding:4px 6px">Group</th><th style="padding:4px 6px">Owner</th><th style="padding:4px 6px">State</th>
+    </tr></thead>
+    <tbody>
+      <template x-for="g in order" :key="'row-'+g">
+        <tr style="border-bottom:1px solid #1c1c1c">
+          <td style="padding:4px 6px;font-family:monospace" x-text="g"></td>
+          <td style="padding:4px 6px" x-text="(groups[g] && groups[g].owner) || '—'"></td>
+          <td style="padding:4px 6px" :style="'color:' + color(groups[g] && groups[g].state)"
+              x-text="(groups[g] && groups[g].state) || '—'"></td>
+        </tr>
+      </template>
+    </tbody>
+  </table>
+</section>
+
+{% endblock %}

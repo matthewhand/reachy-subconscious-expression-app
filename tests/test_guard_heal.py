@@ -71,9 +71,11 @@ def test_cooldown_elapsed_allows_reheal():
     assert last_t == now
 
 
-def test_label_blacklist_defaults_to_cat(monkeypatch):
+def test_label_blacklist_defaults_to_cat_and_face(monkeypatch):
+    # Default blacklist is "cat, face" — both are frequent false positives on
+    # this camera (operator asked to add 'face' alongside 'cat').
     monkeypatch.delenv("REACHY_GUARD_LABEL_BLACKLIST", raising=False)
-    assert _guard_label_blacklist() == frozenset({"cat"})
+    assert _guard_label_blacklist() == frozenset({"cat", "face"})
 
 
 def test_label_blacklist_env_override_csv_lowercased(monkeypatch):

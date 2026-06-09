@@ -1762,8 +1762,18 @@ class Guardian:
                 kind = prim.kind if prim is not None else "emotion"
                 move = build_move(name, kind)
                 reachy.play_move(move)
-                # After emotion finishes, sleep then reset head to neutral.
+                # After emotion finishes, sleep so the pose settles.
                 time.sleep(2.0)
+                # Activity diary: record the guard emotion + its head end-state
+                # BEFORE we reset to neutral, so the operator can see which guard
+                # expressions leave the head facing down. Best-effort.
+                try:
+                    from ..activity_diary import log_activity
+                    log_activity(primitive=name, kind=kind, mode="guard",
+                                 source="guard", intent="alert")
+                except Exception:
+                    log.debug("guard diary log failed (non-fatal)", exc_info=True)
+                # Then reset head to neutral.
                 _reset_head_to_neutral()
             except Exception:
                 log.debug("guard alert emotion %r failed (non-fatal)", name,

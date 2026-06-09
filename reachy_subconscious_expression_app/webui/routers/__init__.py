@@ -27,6 +27,9 @@ from . import (
     guard_stream,
     guard_gallery,
     config,
+    diary,
+    settings,
+    motors,
 )
 
 
@@ -49,3 +52,6 @@ def register_all(app) -> None:
     credentials.register(app)
     agents.register(app)
     config.register(app)
+    diary.register(app)
+    settings.register(app)
+    motors.register(app)
