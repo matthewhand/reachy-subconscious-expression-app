@@ -185,6 +185,33 @@ def test_prune_unidentified_noop_when_within_recent(tmp_path):
     assert g.count() == 3
 
 
+def test_prune_unidentified_keep_recent_zero_removes_all_unlabelled(tmp_path):
+    """``keep_recent=0`` means NO recency exemption: every unlabelled frame is
+    rotated out (including the newest), while labelled frames stay put."""
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
+    ids = [g.save(_jpg(), ts=float(i)) for i in range(4)]   # 0..3 oldest..newest
+    g.annotate(ids[1], [{"label": "person", "confidence": 0.9}])  # only labelled one
+    removed = g.prune_unidentified(keep_recent=0)
+    assert removed == 3                                   # all unlabelled gone
+    kept = {m["id"] for m in g.list_entries()}
+    assert kept == {ids[1]}                               # labelled survives alone
+    assert ids[-1] not in kept                            # even the newest went
+
+
+def test_save_survives_broken_rotate_setting(tmp_path, monkeypatch):
+    """_maybe_rotate_unidentified is best-effort: if the guard.settings read
+    blows up, save() must still persist the frame and return its id."""
+    def _boom():
+        raise RuntimeError("settings read blew up")
+
+    monkeypatch.setattr(guard_settings, "gallery_rotate_unidentified", _boom)
+    g = _gallery(tmp_path)
+    eid = g.save(_jpg(), ts=1.0)
+    assert eid is not None
+    assert (g.root / f"{eid}.jpg").exists()
+    assert g.count() == 1
+
+
 def test_save_auto_rotates_unidentified_when_enabled(tmp_path, monkeypatch):
     """With the setting ON (the default), each save rotates out unlabelled frames
     older than the recent-keep window (5)."""

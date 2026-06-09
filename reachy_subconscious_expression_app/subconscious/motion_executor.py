@@ -344,7 +344,8 @@ def execute_desire(
     # posture NOW" — head UP, antennas raised slightly, facing forward — using
     # the operator's configured angles (guard.settings). Same posture the patrol
     # squares to at centre, exposed as a manual control. Direct motion, no
-    # recorded primitive.
+    # recorded primitive — and like neutral_pose it is deliberately NOT logged
+    # to the activity diary (operator reset, not an expression).
     if "stand_up_straight" in desire.primitives:
         if reachy is not None:
             try:

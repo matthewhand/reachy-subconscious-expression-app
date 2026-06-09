@@ -125,6 +125,16 @@ def test_guard_stand_partial_puts():
     assert st.put({"neutral_antenna_angle": 99})[0] is False  # out of range
 
 
+def test_guard_stand_put_empty_payload_rejected():
+    ok, err = reg._guard_stand_put({})
+    assert ok is False and err
+
+
+def test_guard_express_put_empty_payload_rejected():
+    ok, err = reg._guard_express_put({})
+    assert ok is False and err
+
+
 def test_guard_gallery_rotate_put_roundtrip():
     gr = reg.by_key("guard_gallery_rotate_unidentified")
     assert gr.put({"enabled": False})[0] is True

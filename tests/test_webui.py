@@ -938,3 +938,36 @@ def test_wake_writes_bare_verb_via_overridable_channel(client, _sim_request_isol
     verb, arg = lc.consume_guardian_request_full(_sim_request_isolation)
     assert verb == lc.VERB_WAKE
     assert arg is None
+
+
+# ---- /control/stand_up_straight — manual neutral-posture control ------------
+
+
+@pytest.fixture
+def _isolated_desires_queue(tmp_path, monkeypatch):
+    """Redirect the desires queue the control routes construct (`DesiresQueue()`)
+    to a tmp file so the test never touches the real /tmp/reachy-desires.jsonl."""
+    from reachy_subconscious_expression_app import queue as queue_mod
+    p = tmp_path / "desires.jsonl"
+    real = queue_mod.DesiresQueue
+    monkeypatch.setattr(queue_mod, "DesiresQueue", lambda: real(path=p))
+    return p
+
+
+def test_control_stand_up_straight_queues_desire(client, _isolated_desires_queue):
+    """POST /control/stand_up_straight → 200 + {ok, action} and a
+    ``stand_up_straight``-marker desire lands on the desires queue (the WebUI
+    is a sidecar — it signals the subconscious motor owner, never drives
+    motors itself)."""
+    import json
+    r = client.post("/control/stand_up_straight")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "action": "stand_up_straight"}
+    # Exactly one desire landed on the (redirected) queue...
+    lines = _isolated_desires_queue.read_text().splitlines()
+    assert len(lines) == 1
+    obj = json.loads(lines[0])
+    # ...carrying the marker primitive the motion executor special-cases.
+    assert obj["primitives"] == ["stand_up_straight"]
+    assert obj["source"] == "reaction"
+    assert obj["intent"] == "calm"

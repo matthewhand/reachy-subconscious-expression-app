@@ -344,6 +344,58 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     fake_reachy.play_move.assert_not_called()
 
 
+def test_stand_up_straight_with_no_reachy_returns_none(monkeypatch, tmp_path):
+    """``stand_up_straight`` with reachy=None must be a graceful no-op: the
+    executor returns None without crashing (there is no motor handle to drive,
+    so there is nothing to do)."""
+    from reachy_subconscious_expression_app.guard import settings as gs
+
+    monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
+
+    reg = _stub_registry()
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["stand_up_straight"])
+    plan = execute_desire(d, None, reg)
+    assert plan is None
+
+
+def test_stand_up_straight_goto_target_failure_is_swallowed(monkeypatch, fake_reachy, tmp_path):
+    """If the direct-motion call blows up (e.g. create_head_pose / goto_target
+    raises), the ``stand_up_straight`` branch must swallow it and return None —
+    no exception may escape into the run loop."""
+    from reachy_subconscious_expression_app.guard import settings as gs
+
+    monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
+
+    fake_reachy.goto_target.side_effect = RuntimeError("motors offline")
+
+    reg = _stub_registry()
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["stand_up_straight"])
+    plan = execute_desire(d, fake_reachy, reg)  # must NOT raise
+    assert plan is None
+    fake_reachy.goto_target.assert_called_once()
+    fake_reachy.play_move.assert_not_called()
+
+
+def test_log_activity_failure_does_not_break_execute(monkeypatch, fake_reachy):
+    """The activity-diary hook at the end of execute_desire is best-effort:
+    a raising log_activity must not disturb the motor path — the desire still
+    completes and its plan is returned."""
+    from reachy_subconscious_expression_app import activity_diary as ad
+
+    def _boom(**kwargs):
+        raise RuntimeError("diary on fire")
+    monkeypatch.setattr(ad, "log_activity", _boom)
+
+    reg = _stub_registry(emotions=("welcoming1",))
+    d = MotionDesire(source="tool_call", intent="greet", intensity=0.5)
+    plan = execute_desire(d, fake_reachy, reg)  # must NOT raise
+    assert plan is not None
+    assert plan.primitive_name == "welcoming1"
+    fake_reachy.play_move.assert_called_once()
+
+
 def test_tts_only_false_plays_motion_byte_for_byte(monkeypatch, fake_reachy):
     """Default (tts_only=False) is unchanged: a desire with a resolvable
     primitive plays motion (play_move called). Guards the byte-for-byte default."""

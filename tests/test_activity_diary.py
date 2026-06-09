@@ -86,6 +86,60 @@ def test_log_never_raises_on_bad_head(diary_file, monkeypatch):
     assert d.read_activities()["count"] == 0
 
 
+def test_trim_keeps_newest_max_entries(diary_file, level_head, monkeypatch):
+    """Once the file grows past TRIM_TRIGGER lines, the lazy trim rewrites it
+    with only the newest MAX_ENTRIES — verified with tiny constants so the
+    test doesn't have to write thousands of lines."""
+    monkeypatch.setattr(d, "TRIM_TRIGGER", 10)
+    monkeypatch.setattr(d, "MAX_ENTRIES", 5)
+    # 11 appends: the 11th pushes the file past the trigger (11 > 10).
+    for i in range(11):
+        d.log_activity(primitive=f"prim_{i}", kind="emotion", mode="subconscious")
+    lines = diary_file.read_text().splitlines()
+    assert len(lines) == 5
+    got = d.read_activities()
+    assert got["count"] == 5
+    # Newest-first: the survivors are the LAST five written (prim_10..prim_6).
+    assert [e["primitive"] for e in got["entries"]] == \
+        [f"prim_{i}" for i in range(10, 5, -1)]
+
+
+def test_no_trim_below_trigger(diary_file, level_head, monkeypatch):
+    """At or below TRIM_TRIGGER lines nothing is rewritten — the append path
+    stays cheap and every entry survives."""
+    monkeypatch.setattr(d, "TRIM_TRIGGER", 10)
+    monkeypatch.setattr(d, "MAX_ENTRIES", 5)
+    for i in range(10):  # exactly the trigger — len(lines) <= TRIM_TRIGGER
+        d.log_activity(primitive=f"prim_{i}", kind="emotion", mode="subconscious")
+    assert len(diary_file.read_text().splitlines()) == 10
+
+
+def test_euler_from_null_quat_returns_none():
+    """A zero-norm quaternion can't be decomposed — must return None, not NaN
+    or a ZeroDivisionError."""
+    assert d._euler_deg_from_quat([0.0, 0.0, 0.0, 0.0]) is None
+
+
+def test_log_activity_completes_with_null_quat_head_pose(diary_file, monkeypatch):
+    """A head pose carrying a null/zero quat (e.g. daemon glitch) must not
+    break the diary: the entry is still written, just without euler angles or
+    the facing_down flag."""
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.subconscious.motor_state."
+        "read_joint_positions",
+        lambda path=None: {"head_pose": {"quat": [0.0, 0.0, 0.0, 0.0],
+                                         "pos": [0.0, 0.0, 0.0]}},
+    )
+    d.log_activity(primitive="nod", kind="emotion", mode="subconscious")
+    got = d.read_activities()
+    assert got["count"] == 1
+    e = got["entries"][0]
+    # Raw pose recorded; no decomposed angles, no facing_down verdict.
+    assert e["head"]["quat"] == [0.0, 0.0, 0.0, 0.0]
+    assert "pitch_deg" not in e["head"]
+    assert "facing_down" not in e
+
+
 # ---- WebUI routes --------------------------------------------------------
 
 @pytest.fixture

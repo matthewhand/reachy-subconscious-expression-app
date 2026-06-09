@@ -126,3 +126,47 @@ def test_malformed_file_falls_back_to_defaults():
     assert gs.pan_interval_s() == 60.0
     assert gs.express_on_detection() is True
     assert gs.gallery_rotate_unidentified() is True
+
+
+def test_corrupt_json_all_getters_return_defaults():
+    # A truncated / garbage settings file must never raise — every getter
+    # silently falls back to its default.
+    gs.GUARD_SETTINGS_FILE.write_text("{not json")
+    assert gs.pan_interval_s() == 60.0
+    assert gs.pan_angle_deg() == 34.0
+    assert gs.express_on_detection() is True
+    assert gs.express_emotions() == list(gs.ALERT_EMOTION_CHOICES)
+    assert gs.express_order() == "random"
+    assert gs.stand_up_straight() is True
+    assert gs.neutral_head_up() == gs.NEUTRAL_HEAD_UP_DEFAULT
+    assert gs.neutral_antenna_angle() == gs.NEUTRAL_ANTENNA_ANGLE_DEFAULT
+    assert gs.gallery_rotate_unidentified() is True
+    # And the snapshot aggregator stays default too.
+    assert gs.settings()["pan_interval_s"] == 60.0
+
+
+@pytest.mark.parametrize("body", ["123", '"str"', "[1, 2, 3]", "null", "true"])
+def test_non_dict_json_falls_back_to_defaults(body):
+    # Valid JSON that isn't an object is treated as no settings at all.
+    gs.GUARD_SETTINGS_FILE.write_text(body)
+    assert gs.pan_interval_s() == 60.0
+    assert gs.pan_angle_deg() == 34.0
+    assert gs.express_on_detection() is True
+    assert gs.express_emotions() == list(gs.ALERT_EMOTION_CHOICES)
+    assert gs.express_order() == "random"
+    assert gs.stand_up_straight() is True
+    assert gs.neutral_head_up() == gs.NEUTRAL_HEAD_UP_DEFAULT
+    assert gs.neutral_antenna_angle() == gs.NEUTRAL_ANTENNA_ANGLE_DEFAULT
+    assert gs.gallery_rotate_unidentified() is True
+
+
+def test_set_settings_write_failure_reports_not_raises(monkeypatch):
+    # A failing disk must surface as (False, message) — never an exception.
+    def _boom(data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(gs, "_write", _boom)
+    ok, msg = gs.set_settings(pan_interval_s=10)
+    assert ok is False
+    assert msg  # non-empty error message
+    assert "disk full" in msg
