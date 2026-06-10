@@ -17,6 +17,10 @@ response-model changed; the assembled ``app`` and every importable name on
 from __future__ import annotations
 
 from . import (
+    home,
+    state,
+    behaviours,
+    ws,
     config_tabs,
     mcp_bridges,
     credentials,
@@ -37,11 +41,16 @@ def register_all(app) -> None:
     """Attach every router group to ``app`` in route-declaration order.
 
     Order mirrors the original top-to-bottom declaration order in
-    ``server.py`` so the resulting ``app.routes`` table is identical. The
-    notification request-validation handler, ``/notify`` exception handler,
-    ``/state`` aggregator, websocket, landing endpoint and OpenAPI override
-    remain in ``server.py`` and are wired there.
+    ``server.py`` so the resulting ``app.routes`` table is identical (the
+    one exception: the ``/api`` landing endpoint is registered at server
+    import time and now precedes the routes below — no path overlaps, so
+    matching is unaffected). The request-validation exception handler and
+    OpenAPI override remain in ``server.py`` and are wired there.
     """
+    home.register(app)
+    state.register(app)
+    behaviours.register(app)
+    ws.register(app)
     config_tabs.register(app)
     mcp_bridges.register(app)
     notifications.register(app)
