@@ -165,6 +165,29 @@ def test_sleep_returns_immediately_with_message(queue_path):
     assert lines[0]["intensity"] == 0.0
 
 
+def test_sleep_writes_guardian_request_verb(queue_path, tmp_path, monkeypatch):
+    # The real signal: the 'sleep' verb lands in the guardian-request control
+    # file (same write_guardian_request contract as the WebUI /sleep route).
+    req = tmp_path / "guardian-request.txt"
+    monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(req))
+    from sleep import SleepTool
+    result = asyncio.run(SleepTool()(_fake_deps(), reason="end of demo"))
+    assert result["sleeping"] is True
+    from reachy_subconscious_expression_app import live_contracts
+    assert req.read_text() == f"{live_contracts.VERB_SLEEP}\n"
+
+
+def test_sleep_still_reports_sleeping_when_verb_write_fails(queue_path, monkeypatch):
+    # write_guardian_request never raises; a False return is logged but the
+    # calm desire already enqueued, so the tool still acknowledges sleep.
+    from reachy_subconscious_expression_app import live_contracts
+    monkeypatch.setattr(live_contracts, "write_guardian_request", lambda *a, **k: False)
+    from sleep import SleepTool
+    result = asyncio.run(SleepTool()(_fake_deps()))
+    assert result["sleeping"] is True
+    assert len(_read_lines(queue_path)) == 1
+
+
 # ---- queue mechanics ------------------------------------------------------
 
 def test_queue_enqueue_then_drain(queue_path):

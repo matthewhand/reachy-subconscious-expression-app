@@ -1,8 +1,12 @@
 """Tool: sleep — signal the guardian to enter SLEEPING state.
 
-For M5 this is a stub: writes a sentinel desire with intent='calm' to the queue
-so the subconscious-aware downstream knows the conscious thread asked to end.
-M8 replaces it with a real signal to the guardian thread.
+Does two things:
+1. Writes the ``sleep`` verb to the shared guardian-request control file via
+   ``live_contracts.write_guardian_request`` — the same atomic, env-overridable
+   (REACHY_GUARDIAN_REQUEST_FILE) contract the WebUI /sleep route uses. The
+   guardian's ``_request_poll_loop`` consumes it and runs the goto_sleep path.
+2. Enqueues a calm MotionDesire so the subconscious provides the wind-down
+   body language while the guardian closes the conscious thread.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from typing import Any, Dict
 
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
+from reachy_subconscious_expression_app import live_contracts
 from reachy_subconscious_expression_app.tool_helpers import build_desire, get_queue
 
 logger = logging.getLogger(__name__)
@@ -53,8 +58,12 @@ class SleepTool(Tool):
         except Exception as e:
             logger.exception("sleep enqueue failed")
             return {"sleeping": False, "error": str(e)}
-        # In M8, this will signal the guardian's sleep_event and the conscious
-        # thread will close gracefully. For M5 we just acknowledge.
+        # Signal the guardian for real: its _request_poll_loop consumes the
+        # verb and runs the goto_sleep path. write_guardian_request never
+        # raises (returns False on failure); the calm desire is already
+        # queued, so we still report sleeping and just log the miss.
+        if not live_contracts.write_guardian_request(live_contracts.VERB_SLEEP):
+            logger.warning("sleep verb write failed (reason=%r)", reason)
         return {
             "sleeping": True,
             "message": f"Going to sleep. Wake me by saying 'okay nabu'. ({reason})",
