@@ -83,35 +83,87 @@ class FoldedApp:
         log.info("folded app: opening the single ReachyMini (sole motor owner)")
         try:
             with motor_lock(name="folded-app"), ReachyMini() as reachy:
-                # Subconscious TTS now shares the one audio device with conv.
-                set_sink(MediaAudioSink(reachy))
-                hook = InProcessConsciousHook(
-                    reachy=reachy,
-                    queue=self.queue,
-                    settings_app=self.settings_app,
-                    instance_path=self.instance_path,
-                )
-                self._guardian = Guardian(
-                    queue=self.queue, conscious=hook, reachy=reachy,
-                    # M62 — the conv loop runs continuously in-process, so the
-                    # wake-word lockout can't ride wake()/sleep() state edges; it
-                    # follows the conversation-activity heartbeat instead.
-                    manage_wake_for_conversation=True,
-                )
-                log.info("folded app: handing shared connection to guardian")
-                try:
-                    return self._guardian.run()
-                finally:
-                    # Revert to the default aplay sink so a subsequent
-                    # standalone run (or tests) isn't left pushing to a closed
-                    # media handle.
-                    reset_sink()
+                return self._serve(reachy)
         except MotorLockHeld as e:
             log.error("folded app refusing to start — motor lock held: %s", e)
             return 3
         except Exception as e:
             log.exception("folded app crashed: %s", e)
             return 2
+
+    def run_injected(self, reachy: object) -> int:
+        """M63 — daemon-managed entry: serve on an ALREADY-OPEN connection.
+
+        The Reachy Mini daemon's app framework (``ReachyMiniApp.wrapped_run``)
+        opens the single ``ReachyMini`` itself and injects it into
+        ``run(reachy_mini, stop_event)`` — under daemon management we must NOT
+        construct our own (the daemon's ``RobotAppLock`` already made us the one
+        managed motor owner, and a second connection would be exactly the dual-
+        owner bug M62 killed). So this path:
+
+          * never imports/constructs ``ReachyMini``,
+          * skips ``wait_for_daemon`` (we were *launched by* the daemon) and the
+            M77.1 media self-heal (the framework picked the media backend before
+            connecting),
+          * STILL takes our file ``motor_lock`` — that is the cross-deploy-mode
+            mutex: if the standalone systemd folded app is somehow live, we
+            refuse (rc 3) instead of fighting it for the motors, and while we
+            hold it no stray standalone process can start underneath us.
+
+        Lifetime of ``reachy`` is owned by the caller (the framework's ``with``
+        block); we only borrow it for the duration of the guardian run.
+        """
+        if self._stop.is_set():
+            log.info("stop requested before serve; exiting")
+            return 0
+        try:
+            with motor_lock(name="daemon-app"):
+                log.info("folded app (daemon-managed): serving on the "
+                         "injected connection")
+                return self._serve(reachy)
+        except MotorLockHeld as e:
+            log.error("daemon-managed app refusing to start — motor lock "
+                      "held (standalone deploy still live?): %s", e)
+            return 3
+        except Exception as e:
+            log.exception("daemon-managed app crashed: %s", e)
+            return 2
+
+    def _serve(self, reachy: object) -> int:
+        """Wire sink + hook + guardian onto ``reachy`` and block until stop.
+
+        Shared by both connection-ownership modes: ``run()`` (standalone — we
+        opened ``reachy`` ourselves) and ``run_injected()`` (M63 daemon-managed
+        — the framework opened it). Must not open/close connections itself.
+        """
+        # Subconscious TTS now shares the one audio device with conv.
+        set_sink(MediaAudioSink(reachy))
+        hook = InProcessConsciousHook(
+            reachy=reachy,
+            queue=self.queue,
+            settings_app=self.settings_app,
+            instance_path=self.instance_path,
+        )
+        self._guardian = Guardian(
+            queue=self.queue, conscious=hook, reachy=reachy,
+            # M62 — the conv loop runs continuously in-process, so the
+            # wake-word lockout can't ride wake()/sleep() state edges; it
+            # follows the conversation-activity heartbeat instead.
+            manage_wake_for_conversation=True,
+        )
+        log.info("folded app: handing shared connection to guardian")
+        try:
+            # A stop() that raced guardian construction must still win: stop()
+            # only forwards to the guardian it can see, so re-check the flag
+            # now that self._guardian is assigned.
+            if self._stop.is_set():
+                self._guardian.stop()
+            return self._guardian.run()
+        finally:
+            # Revert to the default aplay sink so a subsequent
+            # standalone run (or tests) isn't left pushing to a closed
+            # media handle.
+            reset_sink()
 
 
 def main() -> int:

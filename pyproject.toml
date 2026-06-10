@@ -28,6 +28,17 @@ dev = ["pytest", "pytest-asyncio", "httpx"]
 [project.scripts]
 reachy-subconscious-expression-webui = "reachy_subconscious_expression_app.webui.__main__:main"
 
+# M63 — daemon discovery: the Reachy Mini daemon lists this group to populate
+# its app dashboard and launches the app as
+# `python -u -m reachy_subconscious_expression_app.main` (the entry point's
+# module), injecting the single ReachyMini into
+# ReachySubconsciousExpressionApp.run(). Additive: the standalone systemd
+# deploy ignores this entirely. NAMING IS LOAD-BEARING for the user-gated HF
+# publish: `reachy_mini.apps.assistant.check` requires entry-point name ==
+# project name, module == <pkg>.main, class == CamelCase(<pkg>).
+[project.entry-points."reachy_mini_apps"]
+reachy_subconscious_expression_app = "reachy_subconscious_expression_app.main:ReachySubconsciousExpressionApp"
+
 [tool.setuptools.packages.find]
 include = ["reachy_subconscious_expression_app*"]
 

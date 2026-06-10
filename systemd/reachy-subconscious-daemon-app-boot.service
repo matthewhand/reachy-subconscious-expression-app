@@ -1,0 +1,23 @@
+[Unit]
+Description=Reachy Subconscious Expression — optional boot trigger for DAEMON-MANAGED mode (M63)
+# The tiny remnant of the old host hacks: in daemon-managed mode the app is a
+# regular ReachyMiniApp the daemon launches on demand from its dashboard; this
+# oneshot merely asks the daemon to auto-start it after boot. NOT part of the
+# standalone deployment — install/enable it ONLY at the user-gated M63 cutover
+# (and with the standalone reachy-subconscious-guardian/webui units disabled:
+# one deploy mode at a time).
+After=reachy-mini-daemon.service
+Requires=reachy-mini-daemon.service
+
+[Service]
+Type=oneshot
+User=pollen
+# After= only orders against the unit, not against the daemon HTTP API being
+# up — retry for up to ~2 min before giving up. `--fail` makes a daemon-side
+# error (e.g. another app already running) exit non-zero so it shows in
+# systemctl status; RemainAfterExit keeps the result visible.
+ExecStart=/bin/bash -c 'for i in $(seq 1 60); do curl -sf -X POST http://127.0.0.1:8000/api/apps/start-app/reachy_subconscious_expression_app && exit 0; sleep 2; done; exit 1'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

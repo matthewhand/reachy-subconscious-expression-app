@@ -1,3 +1,16 @@
+---
+title: Reachy Subconscious Expression
+emoji: 🌒
+colorFrom: indigo
+colorTo: purple
+sdk: static
+pinned: false
+short_description: Subconscious body language for Reachy Mini chats
+tags:
+ - reachy_mini
+ - reachy_mini_python_app
+---
+
 # reachy-subconscious-expression-app
 
 > **Reachy, present.** A Reachy Mini that listens, reacts, and moves on
@@ -116,6 +129,22 @@ Reachy + the persona / wake-word map: who wakes from which word, in which
 voice). The
 [user guide in the docs repo](../reachy-boot/USER_GUIDE.md) walks all
 12 tabs with screenshots + common workflows.
+
+## Two deploy modes
+
+* **Standalone / dedicated mode** (documented dev + fallback path): systemd
+  runs `python -m reachy_subconscious_expression_app.folded_app` (which opens
+  its own `ReachyMini` under the file motor-lock) plus the sidecar WebUI unit
+  — see `systemd/`.
+* **Daemon-managed mode (M63)**: the Reachy Mini daemon discovers
+  `ReachySubconsciousExpressionApp` via the `reachy_mini_apps` entry point,
+  launches `python -u -m reachy_subconscious_expression_app.main`, and injects
+  the single robot connection into `run(reachy_mini, stop_event)`. The app
+  never opens its own connection in this mode; the WebUI runs as an in-process
+  thread and is advertised to the daemon dashboard via `custom_app_url`
+  (port 8082). The file motor-lock is still taken as the cross-mode mutex, so
+  a still-enabled standalone deployment makes the daemon-managed app refuse
+  cleanly instead of fighting for the motors. Run one mode at a time.
 
 ## Three threads, one process
 

@@ -221,3 +221,108 @@ def test_run_survives_media_acquire_failure(monkeypatch):
     app = folded_app.FoldedApp()
     assert app.run() == 0
     assert _FakeGuardian.last is not None and _FakeGuardian.last.ran is True
+
+
+# ---- M63: run_injected — daemon-managed serving on a borrowed handle -------
+#
+# The daemon's app framework opens THE ReachyMini and injects it; the folded
+# shell must serve on that handle without ever constructing its own, while
+# still taking the file motor_lock as the cross-deploy-mode mutex (a live
+# standalone deploy ⇒ refuse with rc 3, don't fight for the motors).
+
+def _patch_injected_common(monkeypatch):
+    """Like _patch_common but ReachyMini construction is FORBIDDEN."""
+    import reachy_mini
+
+    def _forbidden(*a, **k):
+        raise AssertionError("run_injected constructed its own ReachyMini")
+
+    monkeypatch.setattr(reachy_mini, "ReachyMini", _forbidden)
+
+    def _no_wait(ev):
+        raise AssertionError("run_injected must not gate on wait_for_daemon")
+
+    monkeypatch.setattr(folded_app, "wait_for_daemon", _no_wait)
+    locks = []
+
+    def _lock(name=None):
+        locks.append(name)
+        return contextlib.nullcontext()
+
+    monkeypatch.setattr(folded_app, "motor_lock", _lock)
+    sinks = []
+    monkeypatch.setattr(folded_app, "set_sink", lambda s: sinks.append(s))
+    monkeypatch.setattr(folded_app, "reset_sink", lambda: None)
+    return locks, sinks
+
+
+def test_run_injected_serves_on_the_borrowed_handle(monkeypatch):
+    locks, sinks = _patch_injected_common(monkeypatch)
+    monkeypatch.setattr(folded_app, "Guardian", _FakeGuardian)
+
+    injected = _FakeReachy()
+    app = folded_app.FoldedApp()
+    assert app.run_injected(injected) == 0
+
+    g = _FakeGuardian.last
+    assert g is not None and g.ran is True
+    assert g.kwargs["reachy"] is injected
+    assert isinstance(g.kwargs["conscious"], InProcessConsciousHook)
+    assert len(sinks) == 1 and isinstance(sinks[0], MediaAudioSink)
+    assert sinks[0]._reachy is injected
+    # Cross-deploy-mode mutex still taken, under its own name.
+    assert locks == ["daemon-app"]
+
+
+def test_run_injected_returns_3_on_motor_lock_held(monkeypatch):
+    _patch_injected_common(monkeypatch)
+    monkeypatch.setattr(folded_app, "Guardian", _FakeGuardian)
+
+    def _held(name=None):
+        raise MotorLockHeld("standalone folded app still live")
+
+    monkeypatch.setattr(folded_app, "motor_lock", _held)
+    assert folded_app.FoldedApp().run_injected(_FakeReachy()) == 3
+
+
+def test_run_injected_returns_0_if_stopped_before_serve(monkeypatch):
+    _patch_injected_common(monkeypatch)
+    monkeypatch.setattr(folded_app, "Guardian", _FakeGuardian)
+    _FakeGuardian.last = None
+    app = folded_app.FoldedApp()
+    app.stop()
+    assert app.run_injected(_FakeReachy()) == 0
+    assert _FakeGuardian.last is None  # never wired a guardian
+
+
+def test_run_injected_returns_2_on_crash(monkeypatch):
+    _patch_injected_common(monkeypatch)
+
+    class _Boom:
+        def __init__(self, **kwargs):
+            raise RuntimeError("wiring exploded")
+
+    monkeypatch.setattr(folded_app, "Guardian", _Boom)
+    assert folded_app.FoldedApp().run_injected(_FakeReachy()) == 2
+
+
+def test_serve_recheck_wins_a_stop_construction_race(monkeypatch):
+    """A stop() that lands between run_injected's top check and guardian
+    construction must still stop the guardian (stop() only forwards to a
+    guardian it can see; _serve re-checks once self._guardian is assigned)."""
+    _patch_injected_common(monkeypatch)
+
+    class _StoppableGuardian(_FakeGuardian):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.stop_calls = 0
+
+        def stop(self):
+            self.stop_calls += 1
+
+    monkeypatch.setattr(folded_app, "Guardian", _StoppableGuardian)
+    app = folded_app.FoldedApp()
+    app._stop.set()  # simulate the race: flag set, guardian not yet built
+    assert app._serve(_FakeReachy()) == 0
+    g = _FakeGuardian.last
+    assert g is not None and g.stop_calls == 1 and g.ran is True
