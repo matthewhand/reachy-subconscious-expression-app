@@ -69,9 +69,23 @@ class TranscriptTap(logging.Handler):
             if role is None or not content:
                 return
             self._append(role, content)
+            self._record_mood(role)
         except Exception:
             # A logging handler must never raise into the emitting thread.
             pass
+
+    def _record_mood(self, role: str) -> None:
+        """M27 — a finalized *user* turn nudges the live mood (someone is
+        talking to us). Best-effort bookkeeping, same contract as the rest of
+        this handler: a mood failure must never disturb the conv loop."""
+        if role != "user":
+            return
+        try:
+            from ..mood_state import record_event
+            record_event("user_speaks")
+        except Exception:
+            log.debug("mood record_event(user_speaks) failed (non-fatal)",
+                      exc_info=True)
 
     def _extract(self, record: logging.LogRecord) -> tuple[str | None, str]:
         """Pull ``(role, content)`` from a transcript record, or ``(None, "")``.

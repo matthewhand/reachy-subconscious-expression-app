@@ -75,6 +75,24 @@ def _isolate_persona_file(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_mood_state(monkeypatch, tmp_path):
+    """Redirect the module-level mood singleton into the test's tmp dir.
+
+    ``mood_state.record_event()`` is wired into production paths the suite
+    exercises constantly — guardian ``wake()``/``sleep()``, the transcript
+    tap, the notification drainer, the conv agent tool. The singleton's
+    default ``MoodState`` persists to a REAL file under ``Path.home()``, so
+    without this fixture every such test would mutate the operator's live
+    mood file (and tests would smear mood deltas into each other). A fresh
+    per-test instance keeps the suite hermetic; tests that want a specific
+    state still construct their own ``MoodState(state_path=...)``."""
+    from reachy_subconscious_expression_app import mood_state as ms
+    monkeypatch.setattr(
+        ms, "_DEFAULT", ms.MoodState(state_path=tmp_path / "mood_state.json")
+    )
+
+
+@pytest.fixture(autouse=True)
 def _noop_volume_controller_by_default(request, monkeypatch):
     """Keep guardian sleep()/wake() tests from shelling out to real ALSA amixer (M90).
 
