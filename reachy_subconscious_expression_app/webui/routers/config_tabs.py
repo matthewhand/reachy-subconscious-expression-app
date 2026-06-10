@@ -34,6 +34,29 @@ class _WakeArmedBody(BaseModel):
     default: str | None = None
 
 
+class NetworkTTSConfig(BaseModel):
+    """M93 — JSON body for /voice/network/save.
+
+    JSON (not Form) per the M49.9 middleware policy: new mutating endpoints
+    must take application/json so cross-origin form posts get preflighted;
+    the _FORM_EXEMPT_PATHS list shrinks rather than grows."""
+    # `model` is the OpenAI-compat field name; silence pydantic's protected-
+    # namespace warning rather than renaming the wire format.
+    model_config = ConfigDict(protected_namespaces=())
+
+    url: str = ""
+    model: str = ""
+    voice: str = ""
+    instructions: str = ""
+    key: str = ""           # empty = keep the stored secret
+    clear_key: bool = False
+
+
+class NetworkTTSTestRequest(BaseModel):
+    """M93 — JSON body for /voice/network/test."""
+    text: str = "Network voice check: one, two, three."
+
+
 def register(app) -> None:
     from .. import server as S
 
@@ -353,8 +376,15 @@ def register(app) -> None:
     @app.get("/voice", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def voice(request: Request) -> HTMLResponse:
+        # M93: `network` carries the effective REACHY_TTS_NETWORK_* values so
+        # the panel pre-populates. network_status() NEVER includes the key
+        # value — only set/length/last-4 — so this FAMILY-tier GET cannot
+        # leak the secret (writes stay ADMIN below, matching /credentials/set).
+        from reachy_subconscious_expression_app.credentials import DEFAULT_ENV_FILE
         from reachy_subconscious_expression_app.tts import engines as tts
-        return _render(request, "voice", sel=tts.current_selection())
+        return _render(request, "voice", sel=tts.current_selection(),
+                       network=tts.network_status(),
+                       env_path=str(DEFAULT_ENV_FILE))
 
     @app.post("/voice/select", tags=["expression"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse, "description": "Engine selection failed."}})
@@ -381,6 +411,86 @@ def register(app) -> None:
         except Exception as e:
             log.exception("voice/preview failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    # M93 — structured network-TTS (M28) config panel on the Voice tab.
+    #
+    # Tier rationale: the save route writes REACHY_TTS_NETWORK_KEY into
+    # ~/reachy-boot/.env — the established tier for secret-writing is ADMIN
+    # (/credentials/set), so this matches it. The test-speak route only
+    # exercises the already-configured engine (no secret in, no secret out)
+    # and matches /voice/preview at FAMILY.
+    @app.post("/voice/network/save", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400})
+    async def voice_network_save(cfg: NetworkTTSConfig) -> JSONResponse:
+        """Persist the REACHY_TTS_NETWORK_* family to the .env file.
+
+        Semantics:
+          - url/model/voice/instructions are written as submitted (stripped);
+            an emptied field writes `KEY=` — an explicit live clear that
+            shadows any stale unit-start process-env snapshot (see
+            tts.engines.resolve_network_env precedence).
+          - `key` empty means KEEP the stored secret (standard password-field
+            contract); non-empty overwrites it. `clear_key=1` clears it.
+          - Applies WITHOUT restart: the engine re-reads the .env at
+            speak-time, so the very next utterance uses the new values.
+        """
+        from reachy_subconscious_expression_app.credentials import write_env_file
+        from reachy_subconscious_expression_app.tts import engines as tts
+        updates = {
+            tts.NETWORK_URL_ENV: cfg.url.strip(),
+            tts.NETWORK_MODEL_ENV: cfg.model.strip(),
+            tts.NETWORK_VOICE_ENV: cfg.voice.strip(),
+            tts.NETWORK_INSTRUCTIONS_ENV: cfg.instructions.strip(),
+        }
+        if cfg.clear_key:
+            updates[tts.NETWORK_KEY_ENV] = ""
+        elif cfg.key.strip():
+            updates[tts.NETWORK_KEY_ENV] = cfg.key.strip()
+        try:
+            changed = write_env_file(updates)
+        except ValueError as e:
+            return JSONResponse(
+                {"ok": False, "error": str(e),
+                 "hint": "Values must be single-line (no newlines)."},
+                status_code=400)
+        status = tts.network_status()
+        log.info("voice/network/save: %d keys changed, available=%s",
+                 changed, status["available"])
+        return JSONResponse({"ok": True, "changed": changed,
+                             "available": status["available"],
+                             "key_set": status["key_set"],
+                             "key_last4": status["key_last4"]})
+
+    @app.post("/voice/network/test", tags=["expression"], dependencies=_FAMILY,
+              responses={400: _ERR_400,
+                         502: {"model": ErrorResponse,
+                               "description": "Network TTS synthesis failed."}})
+    async def voice_network_test(
+        req: NetworkTTSTestRequest | None = None,
+    ) -> JSONResponse:
+        """Test-speak through the network engine ONLY — no espeak fallback.
+
+        /voice/preview falls back to espeak on engine failure, which would
+        mask a misconfigured URL/key with a working on-device voice. A config
+        test must be truthful, so we drive the engine + sink directly."""
+        from reachy_subconscious_expression_app.tts import engines as tts
+        from reachy_subconscious_expression_app.tts.audio_sink import get_sink
+        text = (req or NetworkTTSTestRequest()).text
+        eng = tts.ENGINES.get("network")
+        if eng is None or not eng.is_available():
+            return JSONResponse(
+                {"ok": False, "error": "network TTS not configured",
+                 "hint": "Set URL and KEY in the panel above, then save."},
+                status_code=400)
+        wav = eng.synthesize_to_wav(text)
+        if wav is None:
+            return JSONResponse(
+                {"ok": False, "error": "network synthesis failed",
+                 "hint": "Check the URL, key, and model name; see the tts log "
+                         "for the upstream error."},
+                status_code=502)
+        ok = get_sink().play_blocking(wav)
+        return JSONResponse({"ok": bool(ok), "engine_id": "network"})
 
     @app.get("/personas", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)

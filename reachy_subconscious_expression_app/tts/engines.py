@@ -318,12 +318,107 @@ NETWORK_MODEL_ENV = "REACHY_TTS_NETWORK_MODEL"    # default 'tts-1'
 NETWORK_VOICE_ENV = "REACHY_TTS_NETWORK_VOICE"    # default 'alloy'
 NETWORK_INSTRUCTIONS_ENV = "REACHY_TTS_NETWORK_INSTRUCTIONS"  # optional stage-direction
 
+# The full key family, in the order the M93 Voice-tab panel renders them.
+NETWORK_ENV_KEYS = (
+    NETWORK_URL_ENV, NETWORK_KEY_ENV, NETWORK_MODEL_ENV,
+    NETWORK_VOICE_ENV, NETWORK_INSTRUCTIONS_ENV,
+)
+
+
+# ---------- M93: speak-time env resolution for REACHY_TTS_NETWORK_* -------
+#
+# Why not plain os.environ: the systemd units snapshot ~/reachy-boot/.env
+# into the process environment ONCE at unit start (EnvironmentFile=). The
+# M93 Voice-tab panel writes new values into that file while the services
+# keep running, so an os.environ lookup would keep serving the stale
+# unit-start snapshot until the next restart — and the whole point of the
+# panel is "save, then click test-speak" with no restart.
+#
+# Resolution precedence, highest first:
+#
+#   1. ~/reachy-boot/.env — re-read fresh on every call (with an mtime_ns
+#      cache so the hot path is a single stat()). A key PRESENT in the file
+#      wins even when its value is empty: writing `KEY=` via the UI is an
+#      explicit live clear and must shadow the stale process-env snapshot.
+#      (Removing the line entirely — e.g. Credentials-tab "Clear" — lets
+#      tier 2 resurface until the next restart; documented trade-off.)
+#   2. process env — covers the dev-shell `export REACHY_TTS_NETWORK_URL=…`
+#      case when the .env has no entry for that key at all, and any
+#      environment where no .env exists.
+#
+# The .env is tiny (well under a KB), so even a full re-parse per speak()
+# would be fine; the cache just makes is_available() — called by the
+# failover chain on every utterance and by the WebUI engine table — ~free.
+
+_boot_env_cache: tuple[Path, int, dict[str, str]] | None = None  # (path, mtime_ns, parsed)
+
+
+def _boot_env() -> dict[str, str]:
+    """Parsed ~/reachy-boot/.env (or {} if absent/unreadable), mtime-cached.
+
+    Resolves ``credentials.DEFAULT_ENV_FILE`` per call (not at import) so
+    test fixtures that monkeypatch the constant are honoured."""
+    global _boot_env_cache
+    from .. import credentials
+    path = credentials.DEFAULT_ENV_FILE
+    try:
+        st = path.stat()
+    except OSError:
+        _boot_env_cache = None
+        return {}
+    cached = _boot_env_cache
+    if cached is not None and cached[0] == path and cached[1] == st.st_mtime_ns:
+        return cached[2]
+    try:
+        parsed = credentials.read_env_file(path)
+    except Exception:
+        # Never let a half-written/unreadable .env break the speak path —
+        # fall back to the process-env tier.
+        log.warning("could not parse %s; using process env only", path, exc_info=True)
+        _boot_env_cache = None
+        return {}
+    _boot_env_cache = (path, st.st_mtime_ns, parsed)
+    return parsed
+
+
+def resolve_network_env(name: str) -> str:
+    """Effective value for one REACHY_TTS_NETWORK_* key.
+
+    Precedence: fresh .env read (UI-saved values, applies without restart)
+    > process env (unit-start snapshot / dev-shell export). See the block
+    comment above for the full rationale. Returns "" when unset anywhere."""
+    env = _boot_env()
+    if name in env:
+        return env[name]
+    return os.environ.get(name, "")
+
+
+def network_status() -> dict:
+    """For the WebUI Voice tab (M93): effective network-TTS config.
+
+    SECURITY: the KEY value itself is NEVER included — only set/length and,
+    for keys long enough that it can't reconstruct a meaningful fraction of
+    the secret (>= 8 chars), the last 4 characters as a rotation hint."""
+    key = resolve_network_env(NETWORK_KEY_ENV)
+    return {
+        "url": resolve_network_env(NETWORK_URL_ENV),
+        "model": resolve_network_env(NETWORK_MODEL_ENV),
+        "voice": resolve_network_env(NETWORK_VOICE_ENV),
+        "instructions": resolve_network_env(NETWORK_INSTRUCTIONS_ENV),
+        "key_set": bool(key),
+        "key_length": len(key),
+        "key_last4": key[-4:] if len(key) >= 8 else "",
+        "available": NetworkTTSEngine().is_available(),
+    }
+
 
 class NetworkTTSEngine:
     """Off-device TTS via an OpenAI-compatible /v1/audio/speech endpoint.
 
-    Reads URL + key + model from env. Available only when both URL + key
-    are set; otherwise reports is_available()=False so the failover chain
+    Reads URL + key + model via the M93 speak-time resolver (fresh
+    ~/reachy-boot/.env beats the stale process-env snapshot — see
+    resolve_network_env above). Available only when both URL + key are
+    set; otherwise reports is_available()=False so the failover chain
     picks the next engine (piper → espeak).
 
     The optional `instructions` parameter (a stage-direction like
@@ -334,17 +429,23 @@ class NetworkTTSEngine:
     engine_id = "network"
 
     def is_available(self) -> bool:
-        return bool(os.environ.get(NETWORK_URL_ENV) and os.environ.get(NETWORK_KEY_ENV))
+        # Via the M93 resolver (not os.environ): a Voice-tab save of URL+KEY
+        # must flip availability live so the failover chain re-evaluates
+        # without a service restart.
+        return bool(resolve_network_env(NETWORK_URL_ENV)
+                    and resolve_network_env(NETWORK_KEY_ENV))
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
         if not self.is_available():
             return None
-        url = os.environ[NETWORK_URL_ENV].rstrip("/")
-        key = os.environ[NETWORK_KEY_ENV]
-        model = os.environ.get(NETWORK_MODEL_ENV) or "tts-1"
-        chosen_voice = voice or os.environ.get(NETWORK_VOICE_ENV) or "alloy"
-        instructions = instructions or os.environ.get(NETWORK_INSTRUCTIONS_ENV)
+        # Speak-time resolution (M93): fresh .env beats the stale unit-start
+        # process-env snapshot; see resolve_network_env for the precedence.
+        url = resolve_network_env(NETWORK_URL_ENV).rstrip("/")
+        key = resolve_network_env(NETWORK_KEY_ENV)
+        model = resolve_network_env(NETWORK_MODEL_ENV) or "tts-1"
+        chosen_voice = voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
+        instructions = instructions or resolve_network_env(NETWORK_INSTRUCTIONS_ENV) or None
 
         cache_key = _checksum(text, f"{model}|{chosen_voice}|{instructions or ''}")
         out = _out_dir() / f"network-{cache_key}.wav"
@@ -415,7 +516,9 @@ def resolve_instructions(explicit: str | None, prosody: str | None) -> str | Non
     """
     if explicit and explicit.strip():
         return explicit.strip()
-    env_global = os.environ.get(NETWORK_INSTRUCTIONS_ENV)
+    # M93: resolver, not os.environ — a Voice-tab edit of the global
+    # stage-direction applies to the next utterance without a restart.
+    env_global = resolve_network_env(NETWORK_INSTRUCTIONS_ENV)
     if env_global:
         return env_global
     if os.environ.get(PROSODY_INSTRUCTIONS_ENV, "1") != "0" and prosody:

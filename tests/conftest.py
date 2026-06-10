@@ -166,3 +166,24 @@ def _noop_volume_controller_by_default(request, monkeypatch):
         _NoOpVolume,
         raising=True,
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_credentials_env_file(monkeypatch, tmp_path):
+    """Redirect the M16 credentials ``.env`` default away from the operator's
+    real ``~/reachy-boot/.env`` (M93).
+
+    Two reasons: (a) tests must never read the live secrets file, and
+    (b) M93 made the network TTS engine re-read this file at *speak time*
+    (``tts.engines.resolve_network_env``), so an operator-configured
+    ``REACHY_TTS_NETWORK_*`` entry on the host would flip engine
+    availability under any test that only manipulates ``os.environ``
+    (e.g. the M28 ``is_available`` cases). The default points at a
+    nonexistent per-test file, so the resolver and ``list_credentials``
+    fall straight through to the process-env tier — exactly the pre-M93
+    semantics. Tests that exercise the file tier monkeypatch
+    ``credentials.DEFAULT_ENV_FILE`` to their own tmp path (the
+    established ``test_credentials.py`` / ``test_daemon_app.py`` pattern).
+    """
+    from reachy_subconscious_expression_app import credentials
+    monkeypatch.setattr(credentials, "DEFAULT_ENV_FILE", tmp_path / "boot.env")

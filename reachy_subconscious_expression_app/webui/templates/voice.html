@@ -11,20 +11,108 @@
   </p>
 </section>
 
-<section class="prompt-card">
-  <h3>Off-device TTS (M28)</h3>
-  <p class="muted" style="font-size:13px">
-    Configure via env vars on the host (e.g. exported in <code>~/reachy-boot/.env</code>):
-  </p>
-  <pre class="ascii" style="font-size:11px;line-height:1.4">REACHY_TTS_NETWORK_URL=https://api.openai.com/v1
-REACHY_TTS_NETWORK_KEY=sk-...
-REACHY_TTS_NETWORK_MODEL=tts-1                 # or tts-1-hd
-REACHY_TTS_NETWORK_VOICE=alloy                  # or echo, fable, onyx, nova, shimmer
-REACHY_TTS_NETWORK_INSTRUCTIONS=speak warmly   # optional stage-direction (gpt-4o-mini-tts honors it)</pre>
+<!-- M93 — structured network-TTS config panel (replaces the static env-var docs) -->
+<section class="prompt-card"
+         x-data="{ saved: false, savedAt: null, error: null, busy: false,
+                   testing: false, testResult: null,
+                   available: {{ 'true' if network.available else 'false' }},
+                   keySet: {{ 'true' if network.key_set else 'false' }},
+                   keyLast4: {{ network.key_last4|tojson }} }">
+  <h3>
+    Off-device TTS (M28)
+    <span class="badge on-device" x-show="available" data-testid="network-tts-available">✓ available</span>
+    <span class="badge" x-show="!available" data-testid="network-tts-unavailable">not configured</span>
+  </h3>
   <p class="muted" style="font-size:12px">
-    Detected as available when URL + KEY are both set. When unavailable, the failover chain
-    skips it; that's also why a stale config never breaks announcements.
+    OpenAI-compatible <code>/v1/audio/speech</code> endpoint. Detected as available when
+    URL + key are both set; when unavailable, the failover chain skips it.
+    Stored in <code>{{ env_path }}</code> — saves apply to the <strong>next utterance,
+    no restart needed</strong> (the engine re-reads the file at speak time).
   </p>
+  <form @submit.prevent="
+    busy = true; saved = false; error = null;
+    const fd = new FormData($el);
+    fetch('/voice/network/save', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: fd.get('url') || '', model: fd.get('model') || '',
+          voice: fd.get('voice') || '', instructions: fd.get('instructions') || '',
+          key: fd.get('key') || '', clear_key: fd.get('clear_key') === '1',
+        }) })
+      .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+      .then(o => {
+        busy = false;
+        if (o.ok && o.body.ok) {
+          saved = true; savedAt = new Date().toLocaleTimeString();
+          available = o.body.available; keySet = o.body.key_set;
+          keyLast4 = o.body.key_last4;
+          $el.querySelector('input[name=key]').value = '';
+        } else { error = (o.body && o.body.error) || 'save failed'; }
+      })
+  ">
+    <table>
+      <tbody>
+        <tr>
+          <td style="white-space:nowrap"><code>URL</code></td>
+          <td><input type="text" name="url" value="{{ network.url }}"
+                     placeholder="https://api.openai.com/v1"
+                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+        </tr>
+        <tr>
+          <td style="white-space:nowrap"><code>KEY</code></td>
+          <td>
+            <input type="password" name="key" value="" autocomplete="new-password"
+                   :placeholder="keySet ? 'unchanged — leave blank to keep' : 'sk-...'"
+                   style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+            <div class="muted" style="font-size:11px;margin-top:2px">
+              <template x-if="keySet">
+                <span data-testid="network-key-status">
+                  <span class="t-ok">•••••••••</span>
+                  key set<span x-show="keyLast4"> (ends …<span x-text="keyLast4"></span>)</span>
+                  — <label style="cursor:pointer"><input type="checkbox" name="clear_key" value="1"> clear on save</label>
+                </span>
+              </template>
+              <template x-if="!keySet">
+                <span data-testid="network-key-status">key not set</span>
+              </template>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="white-space:nowrap"><code>MODEL</code></td>
+          <td><input type="text" name="model" value="{{ network.model }}"
+                     placeholder="tts-1 (or tts-1-hd, gpt-4o-mini-tts)"
+                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+        </tr>
+        <tr>
+          <td style="white-space:nowrap"><code>VOICE</code></td>
+          <td><input type="text" name="voice" value="{{ network.voice }}"
+                     placeholder="alloy (or echo, fable, onyx, nova, shimmer)"
+                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+        </tr>
+        <tr>
+          <td style="white-space:nowrap"><code>INSTRUCTIONS</code></td>
+          <td><input type="text" name="instructions" value="{{ network.instructions }}"
+                     placeholder="optional stage-direction, e.g. speak warmly (gpt-4o-mini-tts honors it)"
+                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="actions">
+      <button type="submit" class="btn btn--primary" :disabled="busy">Save</button>
+      <button type="button" class="btn" :disabled="testing || !available" @click="
+        testing = true; testResult = null;
+        fetch('/voice/network/test', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' }, body: '{}' })
+          .then(r => r.json())
+          .then(d => { testing = false; testResult = d; })
+      "><span x-text="testing ? 'speaking...' : 'Test speak'"></span></button>
+      <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span> — live now</span>
+      <span class="t-danger" style="font-size:12px" x-show="error" x-text="error"></span>
+      <span class="muted" style="font-size:12px" x-show="testResult"
+            x-text="testResult ? (testResult.ok ? '✓ network voice OK' : '✗ ' + (testResult.error || 'failed') + (testResult.hint ? ' — ' + testResult.hint : '')) : ''"></span>
+    </div>
+  </form>
 </section>
 
 <section class="prompt-card" x-data="{ saved: false, savedAt: null, previewMsg: null }">
