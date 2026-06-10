@@ -235,6 +235,25 @@ def _hud_2d_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _topbar_thumb_get() -> dict:
+    from . import topbar_thumb as tt
+    return {"enabled": tt.enabled(), "prefer_cv": tt.prefer_cv()}
+
+
+def _topbar_thumb_put(v: dict) -> tuple[bool, str]:
+    from . import topbar_thumb as tt
+    try:
+        if not isinstance(v, dict) or not ({"enabled", "prefer_cv"} & set(v)):
+            return False, "expected {enabled: bool, prefer_cv: bool}"
+        if "enabled" in v:
+            tt.set_enabled(bool(v["enabled"]))
+        if "prefer_cv" in v:
+            tt.set_prefer_cv(bool(v["prefer_cv"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool, prefer_cv: bool}"
+
+
 def _notify_batch_llm_get() -> dict:
     from ..notifications import batch_summary_llm_active
     return {"enabled": batch_summary_llm_active()}
@@ -391,6 +410,22 @@ REGISTRY: list[Setting] = [
               "off to hide the HUD (the 3D widget stays either way)."),
         fields=[Field("enabled", "bool", "2D HUD")],
         get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
+    ),
+    Setting(
+        key="topbar_thumb",
+        label="Top-bar capture thumbnail (M94)",
+        help=("When on (default), the top bar on every page shows the most "
+              "recent guard-camera capture as a small thumbnail (click "
+              "through to the Guard tab gallery). \"Prefer CV detections\" "
+              "(also default on) picks the newest capture in which computer "
+              "vision identified something over the plain newest frame, "
+              "falling back to newest when nothing was identified. Same "
+              "privacy rules as the gallery itself — no new camera surface."),
+        fields=[Field("enabled", "bool", "Show capture thumbnail"),
+                Field("prefer_cv", "bool", "Prefer CV detections",
+                      enabled_by="enabled")],
+        get=_topbar_thumb_get, put=_topbar_thumb_put,
+        tier="family", auto_save=True,
     ),
     Setting(
         key="notify_batch_summary_llm",

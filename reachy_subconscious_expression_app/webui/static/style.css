@@ -66,6 +66,22 @@ header {
   opacity: 0.7; padding-left: 2px;
   border-left: 1px solid var(--border); margin-left: 2px;
 }
+/* M94 — top-bar latest-capture thumbnail (click-through to the Guard tab) */
+.topbar-thumb {
+  position: relative; display: inline-flex; align-items: center;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-3); padding: 2px; line-height: 0;
+}
+.topbar-thumb:hover { border-color: #888; }
+.topbar-thumb .topbar-thumb-img {
+  height: 26px; width: auto; max-width: 48px;
+  object-fit: cover; border-radius: 4px; display: block;
+}
+.topbar-thumb .topbar-thumb-dot {
+  position: absolute; top: -3px; right: -3px;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #84d68a; border: 1px solid var(--bg-3);
+}
 /* always-on e-stop — must read as "danger" at a glance */
 .btn-estop {
   display: inline-flex; align-items: center; gap: 7px;

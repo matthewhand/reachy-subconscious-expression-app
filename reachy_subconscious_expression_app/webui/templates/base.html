@@ -46,6 +46,24 @@
          Present on every page (lives in base.html), so the kill is one click
          away no matter where the operator is. -->
     <div class="topbar-actions">
+      {% if topbar_thumb %}
+      <!-- M94 — most-recent guard-camera capture, polled gently (15 s) from
+           the read-only /guard/latest_capture route; clicks through to the
+           Guard tab gallery. Server-side gated: while the Settings toggle is
+           off this whole block (markup + polling script) is never emitted.
+           Hidden (x-show) whenever nothing is viewable — empty gallery or a
+           privacy refusal both surface as a non-OK poll response. -->
+      <a href="/guard" class="topbar-thumb" data-testid="topbar-thumb" x-cloak
+         x-data="topbarThumb({{ 'true' if topbar_thumb_prefer_cv else 'false' }})"
+         x-show="cap" :title="thumbTitle()">
+        <img class="topbar-thumb-img" data-testid="topbar-thumb-img"
+             :src="cap ? cap.url : ''" alt="Latest guard capture">
+        <span class="topbar-thumb-dot" data-testid="topbar-thumb-dot"
+              title="CV detection on this frame"
+              x-show="cap && cap.detections && cap.detections.length"></span>
+      </a>
+      <script defer src="/static/topbar_thumb.js"></script>
+      {% endif %}
       <template x-if="wsState && wsState.ambient_noise">
         <span class="noise-ticker"
               data-testid="topbar-noise-ticker"

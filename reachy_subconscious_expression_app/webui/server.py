@@ -404,6 +404,13 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("page", template)
     ctx.setdefault("settings_nav", SETTINGS_NAV)
     ctx.setdefault("in_settings", ctx["page"] in SETTINGS_SLUGS)
+    # M94 — the top-bar capture thumbnail lives in base.html (every page), so
+    # its registry toggles ride along with every render. Read at request time
+    # (two tiny file reads) so a Settings flip shows up on the next page load
+    # without a restart — same liveness contract as the M92 hud_2d gate.
+    from . import topbar_thumb as _tt
+    ctx.setdefault("topbar_thumb", _tt.enabled())
+    ctx.setdefault("topbar_thumb_prefer_cv", _tt.prefer_cv())
     return TEMPLATES.TemplateResponse(request, f"{template}.html", ctx)
 
 

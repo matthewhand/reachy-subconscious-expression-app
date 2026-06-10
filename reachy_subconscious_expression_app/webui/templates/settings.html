@@ -58,9 +58,11 @@
         <template x-for="f in s.fields" :key="f.name">
           <div>
             <label x-show="f.type === 'bool'"
-                   style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+                   style="display:inline-flex;align-items:center;gap:6px;font-size:13px"
+                   :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
               <input type="checkbox" x-model="s.value[f.name]"
                      @change="s.auto_save && save(s)"
+                     :disabled="f.enabled_by && !s.value[f.enabled_by]"
                      :data-testid="s.key + '-' + f.name">
               <span x-text="f.label"></span>
             </label>

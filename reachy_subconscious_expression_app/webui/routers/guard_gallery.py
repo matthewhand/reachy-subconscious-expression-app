@@ -1,4 +1,5 @@
-"""Guard-mode gallery routes (``/guard/gallery`` + ``/guard/gallery/image/{id}``).
+"""Guard-mode gallery routes (``/guard/gallery``, ``/guard/gallery/image/{id}``,
+``/guard/latest_capture``).
 
 The durable companion to the live ``/guard/stream``: where the stream only ever
 holds the single latest frame, the gallery lets the operator **scrub back
@@ -66,3 +67,46 @@ def register(app) -> None:
             return JSONResponse(
                 {"ok": False, "error": "gallery frame not found"}, status_code=404)
         return Response(content=data, media_type="image/jpeg")
+
+    @app.get("/guard/latest_capture", tags=["control"], dependencies=_FAMILY,
+             responses={404: {"model": ErrorResponse,
+                              "description": "No viewable capture in the gallery."}})
+    async def guard_latest_capture(prefer_detection: int = 0) -> JSONResponse:
+        """M94 — the single capture the top-bar thumbnail should show.
+
+        Read-only selector over the same tmpfs gallery as ``/guard/gallery``:
+        by default the newest frame; with ``?prefer_detection=1`` the newest
+        frame whose sidecar carries M86 CV detections, falling back to the
+        plain newest when no detection-bearing frame exists. Returns
+        ``{ok, id, ts, session, url, detections, via_detection}`` where
+        ``url`` is the existing ``/guard/gallery/image/{id}`` route (this
+        endpoint serves metadata only, never image bytes) and ``detections``
+        is the list of detection labels on the chosen frame.
+
+        PRIVACY: IDENTICAL gating to ``/guard/gallery`` — FAMILY tier, NOT
+        gated on guard mode being currently engaged (the gallery is a
+        historical record; see the module docstring). This route refuses
+        exactly when the gallery refuses and adds no new camera surface.
+        An empty/missing gallery is a 404 (the thumbnail hides itself)."""
+        entries = GuardGallery().list_entries()
+        if not entries:
+            return JSONResponse(
+                {"ok": False, "error": "no captures"}, status_code=404)
+        chosen = entries[0]                      # newest-by-time
+        via_detection = False
+        if prefer_detection:
+            for e in entries:                    # newest-first scan
+                if e.get("detections"):
+                    chosen = e
+                    via_detection = True
+                    break
+        labels = [d.get("label", "?") for d in (chosen.get("detections") or [])]
+        return JSONResponse({
+            "ok": True,
+            "id": chosen.get("id"),
+            "ts": chosen.get("ts"),
+            "session": chosen.get("session"),
+            "url": f"/guard/gallery/image/{chosen.get('id')}",
+            "detections": labels,
+            "via_detection": via_detection,
+        })
