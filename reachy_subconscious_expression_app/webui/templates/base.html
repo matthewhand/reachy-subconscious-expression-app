@@ -98,11 +98,24 @@
     {% for group_label, group_items in nav_groups %}
       <span class="nav-group-label">{{ group_label }}</span>
       {% for slug, label in group_items %}
-        <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}">{{ label }}</a>
+        <a href="/{{ slug }}" class="{{ 'active' if page == slug or (slug == 'settings' and in_settings) else '' }}">{{ label }}</a>
       {% endfor %}
       {% if not loop.last %}<span class="nav-sep">|</span>{% endif %}
     {% endfor %}
   </nav>
+
+  {% if in_settings %}
+  <nav class="subnav" data-testid="settings-subnav">
+    {% for group_label, group_items in settings_nav %}
+      <span class="nav-group-label">{{ group_label }}</span>
+      {% for slug, label in group_items %}
+        <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}"
+           data-testid="settings-link-{{ slug }}">{{ label }}</a>
+      {% endfor %}
+      {% if not loop.last %}<span class="nav-sep">|</span>{% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
 
   <main>
     {% block content %}{% endblock %}

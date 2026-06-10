@@ -351,9 +351,11 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 
 # ---------- helpers -------------------------------------------------------
 
-# Visual grouping for the top nav (12 flat tabs → 3 buckets) — purely
-# presentational. `NAV` (flat) is kept as a derived list so any older
-# callers / tests that still reference the flat shape continue to work.
+# Top nav: five Live tabs for operating the robot, plus the single Settings
+# tab. Everything configurable lives under Settings; its sections are a
+# second nav row (SETTINGS_NAV below) rendered by base.html while inside the
+# area. `NAV` (flat) is kept as a derived list so any older callers / tests
+# that still reference the flat shape continue to work.
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Live", [
         ("overview", "Overview"),
@@ -361,15 +363,30 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("guard", "Guard"),
         ("motors", "Motors"),
         ("diary", "Diary"),
-        ("behaviours", "Behaviours"),
     ]),
     ("Configure", [
+        ("settings", "Settings"),
+    ]),
+]
+NAV = [item for _, items in NAV_GROUPS for item in items]
+
+# Settings-area sections. `/settings` itself is the Behaviour section
+# (registry toggles + quiet/notification controls); the other sections keep
+# their existing routes and templates — they just render under the Settings
+# tab with this sub-nav instead of owning top-level tabs.
+SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
+    ("General", [
+        ("settings", "Behaviour"),
+    ]),
+    ("Models & voice", [
         ("backends", "Backends"),
         ("voice", "Voice"),
+        ("prompts", "Prompts"),
+    ]),
+    ("Identity", [
         ("personas", "Personas"),
         ("wake_words", "Wake words"),
         ("credentials", "Credentials"),
-        ("prompts", "Prompts"),
     ]),
     ("Extend", [
         ("tools", "Tools"),
@@ -378,13 +395,15 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("mcp_bridges", "MCP Bridges"),
     ]),
 ]
-NAV = [item for _, items in NAV_GROUPS for item in items]
+SETTINGS_SLUGS = {slug for _, items in SETTINGS_NAV for slug, _ in items}
 
 
 def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("nav", NAV)
     ctx.setdefault("nav_groups", NAV_GROUPS)
     ctx.setdefault("page", template)
+    ctx.setdefault("settings_nav", SETTINGS_NAV)
+    ctx.setdefault("in_settings", ctx["page"] in SETTINGS_SLUGS)
     return TEMPLATES.TemplateResponse(request, f"{template}.html", ctx)
 
 

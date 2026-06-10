@@ -167,6 +167,12 @@ def test_signals_tab_renders_m59_panels(client):
     assert "realtime-api-badge" in html
     assert "expression-model-badge" in html
     assert "motion-state" in html
+
+
+def test_motors_tab_renders_m59_estops(client):
+    """The M59.4/5 e-stop buttons moved to the Motors tab with the rest of
+    the operator controls (Signals is read-only telemetry now)."""
+    html = client.get("/motors").text
     assert "terminate-motors-btn" in html
     assert "terminate-conversation-btn" in html
     # destructive styling + "no animation" labelling

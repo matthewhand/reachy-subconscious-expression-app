@@ -22,7 +22,7 @@ from __future__ import annotations
 # primitives are only used in decorators (evaluated when register() runs) and
 # handler bodies (resolved via the closure), so those stay register()-locals.
 from fastapi import Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 
 def register(app) -> None:
@@ -60,10 +60,12 @@ def register(app) -> None:
     async def wake_words(request: Request) -> HTMLResponse:
         return _render(request, "wake_words", words=src.wake_words())
 
-    @app.get("/behaviours", response_class=HTMLResponse, tags=["webui"],
-             dependencies=_FAMILY)
-    async def behaviours(request: Request) -> HTMLResponse:
-        return _render(request, "behaviours")
+    @app.get("/behaviours", tags=["webui"], dependencies=_FAMILY)
+    async def behaviours(request: Request) -> RedirectResponse:
+        # The Behaviours tab folded into the Settings page (its registry cards
+        # + quiet-mode panel render there now). Kept as a redirect so old
+        # bookmarks and in-app links keep working.
+        return RedirectResponse(url="/settings", status_code=307)
 
     @app.get("/guard", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
@@ -348,18 +350,9 @@ def register(app) -> None:
     @app.get("/signals", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def signals(request: Request) -> HTMLResponse:
-        # M71 — the armed wake models feed the "simulate wake" picker so an
-        # operator can fire any armed wake-word without being in the room.
-        try:
-            from reachy_subconscious_expression_app.guardian.orchestrator import (
-                resolve_wake_models,
-            )
-            wake_models = list(resolve_wake_models())
-        except Exception:
-            log.debug("resolve_wake_models failed for signals page", exc_info=True)
-            wake_models = []
-        return _render(request, "signals", snap=src.signals_snapshot(),
-                       wake_models=wake_models)
+        # Read-only telemetry. (The M71 simulate-wake picker moved to the
+        # Motors tab along with the rest of the operator controls.)
+        return _render(request, "signals", snap=src.signals_snapshot())
 
     @app.get("/skills", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)

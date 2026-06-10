@@ -7,7 +7,9 @@
 </section>
 
 <!-- M59 — live conversation pipeline: listening state, motion state,
-     heard-text + categorisation feed, realtime-API identity, e-stop controls -->
+     heard-text + categorisation feed, realtime-API identity. (The simulation,
+     reset-head and e-stop controls moved to the Motors tab; quiet-mode and
+     notification-LLM config moved to Settings.) -->
 <section x-data="{
     guardian: null,
     convBackend: null,
@@ -15,44 +17,6 @@
     modelId: null,
     motor: null,
     poll: null,
-    busy: false,
-    lastAction: null,
-    /* M71 — simulation controls (operator not in the room) */
-    simBusy: false,
-    simModel: {{ (wake_models[0] | tojson) if wake_models else '""' }},
-    simText: '',
-    simRole: 'user',
-    simResult: null,
-    async simulateWake() {
-      this.simBusy = true; this.simResult = null;
-      try {
-        const fd = new FormData();
-        fd.append('model', this.simModel || '');
-        const r = await fetch('/simulate/wake', { method: 'POST', body: fd });
-        const body = await r.json();
-        this.simResult = body.ok
-          ? ('wake simulated: ' + (body.model || '(default)'))
-          : ('failed: ' + (body.error || '?'));
-      } catch (e) { this.simResult = 'failed: ' + e; }
-      finally { this.simBusy = false; }
-    },
-    async simulateText() {
-      const t = (this.simText || '').trim();
-      if (!t) { this.simResult = 'enter some text first'; return; }
-      this.simBusy = true; this.simResult = null;
-      try {
-        const fd = new FormData();
-        fd.append('text', t);
-        fd.append('role', this.simRole);
-        const r = await fetch('/simulate/text', { method: 'POST', body: fd });
-        const body = await r.json();
-        this.simResult = body.ok
-          ? ('sent ' + body.chars + ' chars as role=' + body.role)
-          : ('failed: ' + (body.error || '?'));
-        if (body.ok) this.simText = '';
-      } catch (e) { this.simResult = 'failed: ' + e; }
-      finally { this.simBusy = false; }
-    },
     stateColor(s) {
       return ({
         SLEEPING:  '#6b7280',  /* gray   */
@@ -93,23 +57,6 @@
         this.transcript = (body.events || []).slice().reverse();
         this.modelId = body.model_id;
       } catch (e) { console.warn('transcript fetch failed', e); }
-    },
-    async terminate(kind) {
-      const url = kind === 'motors'
-        ? '/control/terminate_motors'
-        : '/control/terminate_conversation';
-      const label = kind === 'motors' ? 'motors' : 'conversation';
-      if (!window.confirm('Terminate ' + label + ' now? This signals the guardian to stop immediately (no animation).')) return;
-      this.busy = true;
-      try {
-        const r = await fetch(url, { method: 'POST' });
-        const body = await r.json();
-        this.lastAction = body.ok ? ('sent: ' + body.verb) : ('failed: ' + (body.error || '?'));
-      } catch (e) {
-        this.lastAction = 'failed: ' + e;
-      } finally {
-        this.busy = false;
-      }
     },
   }" x-init="
     fetchAll();
@@ -191,303 +138,8 @@
     </template>
   </div>
 
-  <!-- M71 — simulation controls (test wake + text→query without being present) -->
-  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
-    <h4 style="margin:0 0 4px 0">Simulation (M71)</h4>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      Drive the robot remotely — no need to be in the room. Simulate a
-      wake-word hit (full wake path: persona switch, greeting, conversation
-      start) or send typed text into the live conversation as a spoken-style
-      turn.
-    </p>
-
-    <!-- simulate wake-word -->
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-      <label style="font-size:12px;color:#aaa">wake model:</label>
-      <select x-model="simModel" data-testid="sim-wake-model"
-              style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
-        {% for m in wake_models %}
-        <option value="{{ m }}">{{ m }}</option>
-        {% endfor %}
-        {% if not wake_models %}
-        <option value="">(no armed models — guardian default)</option>
-        {% endif %}
-      </select>
-      <button type="button" class="btn btn--primary"
-              data-testid="simulate-wake-btn"
-              :disabled="simBusy"
-              @click="simulateWake()">
-        Simulate wake-word
-      </button>
-    </div>
-
-    <!-- send text into live conversation -->
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <input type="text" x-model="simText" data-testid="sim-text-input"
-             placeholder="Type a message to send to Reachy…"
-             @keydown.enter.prevent="simulateText()"
-             style="flex:1;min-width:220px;background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:5px 8px;font-size:13px">
-      <select x-model="simRole" data-testid="sim-text-role"
-              style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
-        <option value="user">as user (LLM responds)</option>
-        <option value="system">as system note</option>
-      </select>
-      <button type="button" class="btn btn--primary"
-              data-testid="simulate-text-btn"
-              :disabled="simBusy"
-              @click="simulateText()">
-        Send text
-      </button>
-    </div>
-    <p class="muted" style="font-size:11px;margin-top:6px" x-show="simResult"
-       x-text="'simulation — ' + simResult"></p>
-  </div>
-
-  <!-- Motor controls: reset head to neutral -->
-  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a"
-       x-data="{
-         resetBusy: false,
-         resetMsg: null,
-         async resetHead() {
-           this.resetBusy = true;
-           this.resetMsg = null;
-           try {
-             const r = await fetch('/control/reset_head', { method: 'POST' });
-             const b = await r.json();
-             this.resetMsg = b.ok ? 'head reset to neutral' : ('failed: ' + (b.error || '?'));
-           } catch (e) { this.resetMsg = 'failed: ' + e; }
-           finally {
-             this.resetBusy = false;
-             setTimeout(() => { this.resetMsg = null; }, 3000);
-           }
-         },
-       }">
-    <h4 style="margin:0 0 4px 0">Motor controls</h4>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      Reset the head to neutral (level, center) position. Useful after expressions
-      that leave the head tilted or facing down (disabled in guard mode).
-    </p>
-    <button type="button" class="btn"
-            :disabled="resetBusy"
-            @click="resetHead()">
-      <span x-text="resetBusy ? 'resetting…' : 'Reset head to neutral'"></span>
-    </button>
-    <span style="font-size:11px;color:#888;margin-left:8px" x-show="resetMsg" x-text="resetMsg"></span>
-  </div>
-
-  <!-- destructive e-stop controls (M59.4 / M59.5) -->
-  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
-    <h4 style="margin:0 0 4px 0">Emergency controls</h4>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      These signal the guardian to stop <strong>immediately, with no
-      animation</strong>. Destructive — use only when needed.
-    </p>
-    <button type="button" class="btn btn--danger"
-            data-testid="terminate-motors-btn"
-            :disabled="busy"
-            @click="terminate('motors')">
-      Terminate motors (no animation)
-    </button>
-    <button type="button" class="btn btn--danger"
-            data-testid="terminate-conversation-btn"
-            :disabled="busy"
-            @click="terminate('conversation')"
-            style="margin-left:8px">
-      Terminate conversation (no animation)
-    </button>
-    <p class="muted" style="font-size:11px;margin-top:6px" x-show="lastAction"
-       x-text="'last control action — ' + lastAction"></p>
-  </div>
 </section>
 
-<section x-data="{
-    quiet: { active: false, until: null, until_iso: null, seconds_remaining: null },
-    llmBatch: { active: true, source: 'default' },
-    llmInterpret: { active: true, source: 'default' },
-    introPool: { mode: 'by_source', modes: ['fixed','by_source','random_pool'], default: 'by_source', source: 'default' },
-    ticker: null,
-    async fetchQuiet() {
-      try {
-        const r = await fetch('/notify/quiet');
-        this.quiet = await r.json();
-      } catch (e) { console.warn('quiet fetch failed', e); }
-    },
-    async fetchLlmBatch() {
-      try {
-        const r = await fetch('/notify/batch_summary_llm');
-        this.llmBatch = await r.json();
-      } catch (e) { console.warn('llmBatch fetch failed', e); }
-    },
-    async toggleLlmBatch() {
-      const next = !this.llmBatch.active;
-      const r = await fetch('/notify/batch_summary_llm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active: next }),
-      });
-      this.llmBatch = await r.json();
-    },
-    async resetLlmBatch() {
-      const r = await fetch('/notify/batch_summary_llm', { method: 'DELETE' });
-      this.llmBatch = await r.json();
-    },
-    async fetchLlmInterpret() {
-      try {
-        const r = await fetch('/notify/interpret_mode');
-        this.llmInterpret = await r.json();
-      } catch (e) { console.warn('llmInterpret fetch failed', e); }
-    },
-    async toggleLlmInterpret() {
-      const next = !this.llmInterpret.active;
-      const r = await fetch('/notify/interpret_mode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active: next }),
-      });
-      this.llmInterpret = await r.json();
-    },
-    async resetLlmInterpret() {
-      const r = await fetch('/notify/interpret_mode', { method: 'DELETE' });
-      this.llmInterpret = await r.json();
-    },
-    async fetchIntroPool() {
-      try {
-        const r = await fetch('/notify/intro_pool_mode');
-        this.introPool = await r.json();
-      } catch (e) { console.warn('introPool fetch failed', e); }
-    },
-    async setIntroPool(mode) {
-      const r = await fetch('/notify/intro_pool_mode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode }),
-      });
-      this.introPool = await r.json();
-    },
-    async resetIntroPool() {
-      const r = await fetch('/notify/intro_pool_mode', { method: 'DELETE' });
-      this.introPool = await r.json();
-    },
-    async enableQuiet() {
-      const r = await fetch('/notify/quiet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ seconds: 1800 }),
-      });
-      this.quiet = await r.json();
-    },
-    async cancelQuiet() {
-      const r = await fetch('/notify/quiet', { method: 'DELETE' });
-      this.quiet = await r.json();
-    },
-    fmtRemaining() {
-      const s = this.quiet.seconds_remaining;
-      if (s == null || s < 0) return '—';
-      const m = Math.floor(s / 60), sec = s % 60;
-      return `${m}m ${sec.toString().padStart(2, '0')}s`;
-    },
-    fmtUntilLocal() {
-      if (!this.quiet.until) return '';
-      const d = new Date(this.quiet.until * 1000);
-      return d.toLocaleTimeString();
-    },
-  }" x-init="
-    fetchQuiet();
-    fetchLlmBatch();
-    fetchLlmInterpret();
-    fetchIntroPool();
-    ticker = setInterval(() => {
-      if (quiet.active && quiet.seconds_remaining !== null && quiet.seconds_remaining > 0) {
-        quiet.seconds_remaining = Math.max(0, quiet.seconds_remaining - 1);
-        if (quiet.seconds_remaining === 0) { fetchQuiet(); }
-      }
-    }, 1000);
-  ">
-  <h3>Quiet mode (M20.8)</h3>
-  <p class="muted">When active, the robot skips non-critical notifications and batches them into one summary announcement after the window expires. Critical urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode.</p>
-  <template x-if="!quiet.active">
-    <button type="button" class="btn btn--primary" @click="enableQuiet()">Enable quiet (30 min)</button>
-  </template>
-  <template x-if="quiet.active">
-    <div>
-      <button type="button" class="btn btn--danger" @click="cancelQuiet()">
-        Cancel quiet (<span x-text="fmtRemaining()"></span> remaining)
-      </button>
-      <p class="muted" style="font-size:11px;margin-top:6px">
-        Until <span x-text="fmtUntilLocal()"></span> local
-        (<span x-text="quiet.until_iso"></span>).
-      </p>
-    </div>
-  </template>
-
-  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
-    <h4 style="margin:0 0 4px 0">🤖 LLM-summarised batch (M20.9)</h4>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      When ON (default), the expiry-batch is one natural-sounding sentence
-      generated by the expression LLM instead of the rule-based
-      <code>"You have N notifications: from L1: m1; …"</code> concat. Falls
-      back to the rule-based string on any LLM failure.
-    </p>
-    <button type="button" class="btn" @click="toggleLlmBatch()">
-      <span x-text="llmBatch.active ? 'Disable LLM summary' : 'Enable LLM summary'"></span>
-    </button>
-    <button type="button" class="btn btn--ghost" @click="resetLlmBatch()" style="margin-left:6px">
-      Reset to default (on)
-    </button>
-    <p class="muted" style="font-size:11px;margin-top:6px">
-      Current: <strong x-text="llmBatch.active ? 'ON' : 'OFF'"></strong>
-      (source: <span x-text="llmBatch.source"></span>)
-    </p>
-  </div>
-
-  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
-    <h4 style="margin:0 0 4px 0">🗣️ LLM brief mode (M20.12, default on)</h4>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      Each notification is rephrased by the expression LLM into a shorter
-      spoken version (≤140 chars). Replaces any sender-provided
-      <code>spoken_announcement</code> so brevity wins. Falls back to the
-      original on any LLM failure.
-    </p>
-    <button type="button" class="btn" @click="toggleLlmInterpret()">
-      <span x-text="llmInterpret.active ? 'Disable LLM brief mode' : 'Enable LLM brief mode'"></span>
-    </button>
-    <button type="button" class="btn btn--ghost" @click="resetLlmInterpret()" style="margin-left:6px">
-      Reset to default (on)
-    </button>
-    <p class="muted" style="font-size:11px;margin-top:6px">
-      Current: <strong x-text="llmInterpret.active ? 'ON' : 'OFF'"></strong>
-      (source: <span x-text="llmInterpret.source"></span>)
-    </p>
-  </div>
-
-  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
-    <h4 style="margin:0 0 4px 0">👋 Intro attention pool (M20.10)</h4>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      Body language fires BEFORE the espeak intro line — Reachy "perks up"
-      first. Pick how the wind-up primitive is chosen:
-      <strong>fixed</strong> (always <code>thoughtful1</code>),
-      <strong>by_source</strong> (sender-shaped — <code>ha:</code>→curious,
-      <code>agent:</code>→attentive, etc.), or
-      <strong>random_pool</strong> (random from the union of all pools).
-    </p>
-    <template x-for="m in introPool.modes">
-      <button type="button"
-              class="btn"
-              :class="introPool.mode === m ? 'btn--success' : ''"
-              @click="setIntroPool(m)"
-              style="margin-right:6px"
-              x-text="m"></button>
-    </template>
-    <button type="button" class="btn btn--ghost" @click="resetIntroPool()" style="margin-left:6px">
-      Reset to default
-    </button>
-    <p class="muted" style="font-size:11px;margin-top:6px">
-      Current mode: <strong x-text="introPool.mode"></strong>
-      (default: <span x-text="introPool.default"></span>,
-      source: <span x-text="introPool.source"></span>)
-    </p>
-  </div>
-</section>
 
 <!-- M50.3 — live ambient noise meter + auto-quiet history -->
 <section x-data="{
@@ -628,7 +280,7 @@
     <code>/tmp/reachy-ambient-noise.json</code>.
   </p>
 
-  <!-- (The "Antennas follow noise" on/off toggle lives on the Behaviours tab,
+  <!-- (The "Antennas follow noise" on/off toggle lives on the Settings page,
        alongside auto-sleep + quiet mode; the antenna % per class is shown
        below for reference.) -->
 

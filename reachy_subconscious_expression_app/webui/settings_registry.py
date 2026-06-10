@@ -2,11 +2,11 @@
 
 Before this, each toggle (antenna, auto-sleep, …) was reimplemented three
 times: a bespoke GET/POST endpoint, a bespoke Alpine load/save block in the
-Behaviours tab, and ad-hoc validation. This registry collapses that: a setting
+Settings page, and ad-hoc validation. This registry collapses that: a setting
 is **one** :class:`Setting` entry — a value getter, a validating setter, the
-auth tier for writes, and a UI ``fields`` spec the Behaviours tab renders
+auth tier for writes, and a UI ``fields`` spec the Settings page renders
 itself from. The unified ``/config`` API (``routers/config.py``) and the
-Behaviours template both read this list, so **adding a new toggle is one entry
+Settings template both read this list, so **adding a new toggle is one entry
 here** — no new endpoint, no new template code.
 
 Each setting's *value* is a small JSON dict (e.g. ``{"enabled": true}`` or
@@ -156,7 +156,7 @@ def _guard_express_get() -> dict:
 
 def _guard_express_put(v: dict) -> tuple[bool, str]:
     """Accepts any subset of {enabled, emotions, order} so the bespoke guard UI
-    (toggle / checkbox list / order radio) and the generic Behaviours toggle can
+    (toggle / checkbox list / order radio) and the generic Settings toggle can
     both write through the same setting."""
     from ..guard import settings as gs
     kw: dict = {}

@@ -6,7 +6,7 @@ reboot — a sentry that survives a power-cycle while the operator is away.
 Default OFF. Persistent (a tiny on/off file in the state dir).
 
 The guardian reads :func:`enabled` at startup; the WebUI settings registry
-wraps :func:`enabled`/:func:`set_enabled` so it appears as a Behaviours toggle.
+wraps :func:`enabled`/:func:`set_enabled` so it appears as a Settings toggle.
 """
 
 from __future__ import annotations

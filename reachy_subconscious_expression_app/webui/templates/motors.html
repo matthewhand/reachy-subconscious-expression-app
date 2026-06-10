@@ -103,4 +103,171 @@
   </table>
 </section>
 
+<!-- Operator controls (moved from the Signals tab so Signals stays read-only
+     telemetry): reset head, M71 remote simulation, and the M59.4/5 e-stops. -->
+<section style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
+         x-data="{
+           resetBusy: false,
+           resetMsg: null,
+           async resetHead() {
+             this.resetBusy = true;
+             this.resetMsg = null;
+             try {
+               const r = await fetch('/control/reset_head', { method: 'POST' });
+               const b = await r.json();
+               this.resetMsg = b.ok ? 'head reset to neutral' : ('failed: ' + (b.error || '?'));
+             } catch (e) { this.resetMsg = 'failed: ' + e; }
+             finally {
+               this.resetBusy = false;
+               setTimeout(() => { this.resetMsg = null; }, 3000);
+             }
+           },
+         }">
+  <h3 style="margin:0 0 4px 0">Motor controls</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    Reset the head to neutral (level, center) position. Useful after expressions
+    that leave the head tilted or facing down (disabled in guard mode).
+  </p>
+  <button type="button" class="btn"
+          :disabled="resetBusy"
+          @click="resetHead()">
+    <span x-text="resetBusy ? 'resetting…' : 'Reset head to neutral'"></span>
+  </button>
+  <span style="font-size:11px;color:#888;margin-left:8px" x-show="resetMsg" x-text="resetMsg"></span>
+</section>
+
+<!-- M71 — simulation controls (test wake + text→query without being present) -->
+<section style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
+         x-data="{
+           simBusy: false,
+           simModel: {{ (wake_models[0] | tojson) if wake_models else '""' }},
+           simText: '',
+           simRole: 'user',
+           simResult: null,
+           async simulateWake() {
+             this.simBusy = true; this.simResult = null;
+             try {
+               const fd = new FormData();
+               fd.append('model', this.simModel || '');
+               const r = await fetch('/simulate/wake', { method: 'POST', body: fd });
+               const body = await r.json();
+               this.simResult = body.ok
+                 ? ('wake simulated: ' + (body.model || '(default)'))
+                 : ('failed: ' + (body.error || '?'));
+             } catch (e) { this.simResult = 'failed: ' + e; }
+             finally { this.simBusy = false; }
+           },
+           async simulateText() {
+             const t = (this.simText || '').trim();
+             if (!t) { this.simResult = 'enter some text first'; return; }
+             this.simBusy = true; this.simResult = null;
+             try {
+               const fd = new FormData();
+               fd.append('text', t);
+               fd.append('role', this.simRole);
+               const r = await fetch('/simulate/text', { method: 'POST', body: fd });
+               const body = await r.json();
+               this.simResult = body.ok
+                 ? ('sent ' + body.chars + ' chars as role=' + body.role)
+                 : ('failed: ' + (body.error || '?'));
+               if (body.ok) this.simText = '';
+             } catch (e) { this.simResult = 'failed: ' + e; }
+             finally { this.simBusy = false; }
+           },
+         }">
+  <h3 style="margin:0 0 4px 0">Simulation (M71)</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    Drive the robot remotely — no need to be in the room. Simulate a
+    wake-word hit (full wake path: persona switch, greeting, conversation
+    start) or send typed text into the live conversation as a spoken-style
+    turn.
+  </p>
+
+  <!-- simulate wake-word -->
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <label style="font-size:12px;color:#aaa">wake model:</label>
+    <select x-model="simModel" data-testid="sim-wake-model"
+            style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+      {% for m in wake_models %}
+      <option value="{{ m }}">{{ m }}</option>
+      {% endfor %}
+      {% if not wake_models %}
+      <option value="">(no armed models — guardian default)</option>
+      {% endif %}
+    </select>
+    <button type="button" class="btn btn--primary"
+            data-testid="simulate-wake-btn"
+            :disabled="simBusy"
+            @click="simulateWake()">
+      Simulate wake-word
+    </button>
+  </div>
+
+  <!-- send text into live conversation -->
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+    <input type="text" x-model="simText" data-testid="sim-text-input"
+           placeholder="Type a message to send to Reachy…"
+           @keydown.enter.prevent="simulateText()"
+           style="flex:1;min-width:220px;background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:5px 8px;font-size:13px">
+    <select x-model="simRole" data-testid="sim-text-role"
+            style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+      <option value="user">as user (LLM responds)</option>
+      <option value="system">as system note</option>
+    </select>
+    <button type="button" class="btn btn--primary"
+            data-testid="simulate-text-btn"
+            :disabled="simBusy"
+            @click="simulateText()">
+      Send text
+    </button>
+  </div>
+  <p class="muted" style="font-size:11px;margin-top:6px" x-show="simResult"
+     x-text="'simulation — ' + simResult"></p>
+</section>
+
+<!-- destructive e-stop controls (M59.4 / M59.5) -->
+<section style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
+         x-data="{
+           busy: false,
+           lastAction: null,
+           async terminate(kind) {
+             const url = kind === 'motors'
+               ? '/control/terminate_motors'
+               : '/control/terminate_conversation';
+             const label = kind === 'motors' ? 'motors' : 'conversation';
+             if (!window.confirm('Terminate ' + label + ' now? This signals the guardian to stop immediately (no animation).')) return;
+             this.busy = true;
+             try {
+               const r = await fetch(url, { method: 'POST' });
+               const body = await r.json();
+               this.lastAction = body.ok ? ('sent: ' + body.verb) : ('failed: ' + (body.error || '?'));
+             } catch (e) {
+               this.lastAction = 'failed: ' + e;
+             } finally {
+               this.busy = false;
+             }
+           },
+         }">
+  <h3 style="margin:0 0 4px 0">Emergency controls</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    These signal the guardian to stop <strong>immediately, with no
+    animation</strong>. Destructive — use only when needed.
+  </p>
+  <button type="button" class="btn btn--danger"
+          data-testid="terminate-motors-btn"
+          :disabled="busy"
+          @click="terminate('motors')">
+    Terminate motors (no animation)
+  </button>
+  <button type="button" class="btn btn--danger"
+          data-testid="terminate-conversation-btn"
+          :disabled="busy"
+          @click="terminate('conversation')"
+          style="margin-left:8px">
+    Terminate conversation (no animation)
+  </button>
+  <p class="muted" style="font-size:11px;margin-top:6px" x-show="lastAction"
+     x-text="'last control action — ' + lastAction"></p>
+</section>
+
 {% endblock %}

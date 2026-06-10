@@ -3,7 +3,7 @@
 One pair of routes (`GET /config`, `GET`/`PUT /config/{key}`) serves *every*
 entry in ``webui.settings_registry`` with one uniform envelope, instead of a
 bespoke endpoint per toggle. A new operator setting is a single registry entry;
-it gets this API (and the registry-driven Behaviours tab) for free.
+it gets this API (and the registry-driven Settings page) for free.
 
 PUT is FAMILY-tier (all current settings are family; the registry carries a
 per-setting ``tier`` for when an admin-only setting is added). Reads are open,

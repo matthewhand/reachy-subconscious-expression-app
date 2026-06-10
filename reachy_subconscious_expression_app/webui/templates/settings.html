@@ -2,38 +2,19 @@
 {% block content %}
 
 <section>
-  <h2>Settings</h2>
+  <h2>Settings — Behaviour</h2>
   <p class="muted">
-    All configuration in one place. Quick toggles are below; the detailed
-    configuration areas each have their own page — follow the links. Operational
-    controls (modes, live status, guard, diary) stay on the
-    <a href="/overview">Overview</a> and other Live tabs.
+    Every automatic behaviour and notification control in one place. Settings
+    persist across a reboot and apply live — no restart needed. The other
+    configuration areas (models, voice, identity, extensions) are in the
+    sub-navigation above. Operational controls stay on the Live tabs.
   </p>
 </section>
 
-<!-- Configuration index: links to the detailed config tabs, grouped. -->
-<section style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
-  <h3 style="margin-bottom:8px">Configuration areas</h3>
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px">
-    {% set groups = [
-      ("Models & voice", [("backends","Backends"),("voice","Voice"),("prompts","Prompts")]),
-      ("Identity", [("personas","Personas"),("wake_words","Wake words"),("credentials","Credentials")]),
-      ("Extend", [("tools","Tools"),("skills","Skills"),("agents","Agents"),("mcp_bridges","MCP Bridges")]),
-    ] %}
-    {% for group_label, items in groups %}
-      <div style="border:1px solid #2a2a2a;border-radius:6px;padding:10px">
-        <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">{{ group_label }}</div>
-        {% for slug, label in items %}
-          <a href="/{{ slug }}" data-testid="settings-link-{{ slug }}"
-             style="display:block;padding:3px 0;color:#7aa2f7;text-decoration:none">{{ label }} →</a>
-        {% endfor %}
-      </div>
-    {% endfor %}
-  </div>
-</section>
-
-<!-- Registry-driven quick toggles (same data as the Behaviours tab:
-     GET /config → cards). Adding a new toggle is a single registry entry. -->
+<!-- Generic, registry-driven settings. Each setting in webui.settings_registry
+     becomes a card here automatically: bool fields are checkboxes, number
+     fields are inputs (greyed when their `enabled_by` toggle is off). Pure
+     toggles save on change; multi-field settings use a Save button. -->
 <section x-data="{
     settings: [],
     async load() {
@@ -57,13 +38,11 @@
       } catch (e) { s._msg = 'save failed'; }
       s._busy = false;
     },
-  }" x-init="load()"
-   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:18px">
-  <h3 style="margin-bottom:8px">Quick toggles</h3>
+  }" x-init="load()">
   <template x-for="s in settings" :key="s.key">
-    <div style="border-top:1px solid #1c1c1c;padding-top:10px;margin-top:10px"
+    <div style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
          :data-testid="'setting-' + s.key">
-      <h4 style="margin-bottom:4px" x-text="s.label"></h4>
+      <h3 style="margin-bottom:4px" x-text="s.label"></h3>
       <p class="muted" style="font-size:11px;margin-top:0" x-text="s.help"></p>
       <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
         <template x-for="f in s.fields" :key="f.name">
@@ -93,10 +72,191 @@
       </div>
     </div>
   </template>
-  <p class="muted" style="font-size:11px;margin-top:12px">
-    More behaviour toggles (incl. quiet mode) live on the
-    <a href="/behaviours">Behaviours</a> tab.
+</section>
+
+<!-- Quiet mode + notification-LLM controls (moved here from the Signals and
+     Behaviours tabs so they have exactly one home). Quiet mode is a timed,
+     auto-expiring window — a different model from the persistent registry
+     settings above — so it keeps its own panel. -->
+<section x-data="{
+    active: false,
+    minutes: 30,
+    remaining: null,
+    msg: '',
+    poll: null,
+    llmBatch: { active: true, source: 'default' },
+    llmInterpret: { active: true, source: 'default' },
+    introPool: { mode: 'by_source', modes: ['fixed','by_source','random_pool'], default: 'by_source', source: 'default' },
+    async load() {
+      try {
+        const b = await (await fetch('/notify/quiet')).json();
+        this.active = !!b.active;
+        this.remaining = b.seconds_remaining;
+      } catch (e) { console.warn('quiet load failed', e); }
+    },
+    async enable() {
+      try {
+        await fetch('/notify/quiet', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ seconds: Math.max(1, Math.round(parseFloat(this.minutes) * 60)) }) });
+        this.msg = 'quiet on'; await this.load();
+      } catch (e) { this.msg = 'failed'; }
+    },
+    async disable() {
+      try { await fetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; await this.load(); }
+      catch (e) { this.msg = 'failed'; }
+    },
+    async fetchLlmBatch() {
+      try {
+        const r = await fetch('/notify/batch_summary_llm');
+        this.llmBatch = await r.json();
+      } catch (e) { console.warn('llmBatch fetch failed', e); }
+    },
+    async toggleLlmBatch() {
+      const next = !this.llmBatch.active;
+      const r = await fetch('/notify/batch_summary_llm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: next }),
+      });
+      this.llmBatch = await r.json();
+    },
+    async resetLlmBatch() {
+      const r = await fetch('/notify/batch_summary_llm', { method: 'DELETE' });
+      this.llmBatch = await r.json();
+    },
+    async fetchLlmInterpret() {
+      try {
+        const r = await fetch('/notify/interpret_mode');
+        this.llmInterpret = await r.json();
+      } catch (e) { console.warn('llmInterpret fetch failed', e); }
+    },
+    async toggleLlmInterpret() {
+      const next = !this.llmInterpret.active;
+      const r = await fetch('/notify/interpret_mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: next }),
+      });
+      this.llmInterpret = await r.json();
+    },
+    async resetLlmInterpret() {
+      const r = await fetch('/notify/interpret_mode', { method: 'DELETE' });
+      this.llmInterpret = await r.json();
+    },
+    async fetchIntroPool() {
+      try {
+        const r = await fetch('/notify/intro_pool_mode');
+        this.introPool = await r.json();
+      } catch (e) { console.warn('introPool fetch failed', e); }
+    },
+    async setIntroPool(mode) {
+      const r = await fetch('/notify/intro_pool_mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      this.introPool = await r.json();
+    },
+    async resetIntroPool() {
+      const r = await fetch('/notify/intro_pool_mode', { method: 'DELETE' });
+      this.introPool = await r.json();
+    },
+  }" x-init="load(); fetchLlmBatch(); fetchLlmInterpret(); fetchIntroPool();
+             poll = setInterval(() => load(), 5000)"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
+  <h3 style="margin-bottom:4px">Quiet mode</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    Suppresses spoken notification announcements for a set time and batches
+    them into one summary announcement after the window expires. Critical
+    urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode. Auto-expires.
+    Off by default.
   </p>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <span data-testid="quiet-state"
+          :style="'font-weight:600;color:' + (active ? '#ea580c' : '#888')"
+          x-text="active ? 'Quiet mode ON' : 'Quiet mode OFF'"></span>
+    <span class="muted" style="font-size:11px" x-show="active && remaining != null"
+          x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
+      minutes
+      <input type="number" min="1" step="1" x-model="minutes" data-testid="quiet-minutes"
+             style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+    </label>
+    <button type="button" class="btn" @click="enable()" data-testid="quiet-enable">
+      <span x-text="active ? 'Extend' : 'Quiet for N min'"></span>
+    </button>
+    <button type="button" class="btn" @click="disable()" data-testid="quiet-disable" x-show="active">Turn off</button>
+    <span style="font-size:11px;color:#888" x-text="msg"></span>
+  </div>
+
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">🤖 LLM-summarised batch (M20.9)</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      When ON (default), the expiry-batch is one natural-sounding sentence
+      generated by the expression LLM instead of the rule-based
+      <code>"You have N notifications: from L1: m1; …"</code> concat. Falls
+      back to the rule-based string on any LLM failure.
+    </p>
+    <button type="button" class="btn" @click="toggleLlmBatch()">
+      <span x-text="llmBatch.active ? 'Disable LLM summary' : 'Enable LLM summary'"></span>
+    </button>
+    <button type="button" class="btn btn--ghost" @click="resetLlmBatch()" style="margin-left:6px">
+      Reset to default (on)
+    </button>
+    <p class="muted" style="font-size:11px;margin-top:6px">
+      Current: <strong x-text="llmBatch.active ? 'ON' : 'OFF'"></strong>
+      (source: <span x-text="llmBatch.source"></span>)
+    </p>
+  </div>
+
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">🗣️ LLM brief mode (M20.12, default on)</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Each notification is rephrased by the expression LLM into a shorter
+      spoken version (≤140 chars). Replaces any sender-provided
+      <code>spoken_announcement</code> so brevity wins. Falls back to the
+      original on any LLM failure.
+    </p>
+    <button type="button" class="btn" @click="toggleLlmInterpret()">
+      <span x-text="llmInterpret.active ? 'Disable LLM brief mode' : 'Enable LLM brief mode'"></span>
+    </button>
+    <button type="button" class="btn btn--ghost" @click="resetLlmInterpret()" style="margin-left:6px">
+      Reset to default (on)
+    </button>
+    <p class="muted" style="font-size:11px;margin-top:6px">
+      Current: <strong x-text="llmInterpret.active ? 'ON' : 'OFF'"></strong>
+      (source: <span x-text="llmInterpret.source"></span>)
+    </p>
+  </div>
+
+  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+    <h4 style="margin:0 0 4px 0">👋 Intro attention pool (M20.10)</h4>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Body language fires BEFORE the espeak intro line — Reachy "perks up"
+      first. Pick how the wind-up primitive is chosen:
+      <strong>fixed</strong> (always <code>thoughtful1</code>),
+      <strong>by_source</strong> (sender-shaped — <code>ha:</code>→curious,
+      <code>agent:</code>→attentive, etc.), or
+      <strong>random_pool</strong> (random from the union of all pools).
+    </p>
+    <template x-for="m in introPool.modes">
+      <button type="button"
+              class="btn"
+              :class="introPool.mode === m ? 'btn--success' : ''"
+              @click="setIntroPool(m)"
+              style="margin-right:6px"
+              x-text="m"></button>
+    </template>
+    <button type="button" class="btn btn--ghost" @click="resetIntroPool()" style="margin-left:6px">
+      Reset to default
+    </button>
+    <p class="muted" style="font-size:11px;margin-top:6px">
+      Current mode: <strong x-text="introPool.mode"></strong>
+      (default: <span x-text="introPool.default"></span>,
+      source: <span x-text="introPool.source"></span>)
+    </p>
+  </div>
 </section>
 
 {% endblock %}

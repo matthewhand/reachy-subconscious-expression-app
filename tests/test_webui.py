@@ -54,7 +54,8 @@ def test_ws_state_payload_includes_ambient_noise():
 @pytest.mark.parametrize("path", [
     "/overview", "/wake_words", "/backends", "/tools",
     "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges", "/skills",
-    "/guard", "/behaviours",
+    "/guard", "/motors", "/diary", "/settings",
+    "/behaviours",  # redirects to /settings (folded into the Settings area)
 ])
 def test_all_six_tabs_render_html(client, path):
     r = client.get(path)
@@ -831,13 +832,17 @@ def _sim_inject_isolation(tmp_path, monkeypatch):
     return p
 
 
-def test_signals_renders_simulation_panel(client):
-    """The signals tab carries the M71 simulation buttons + model picker."""
-    r = client.get("/signals")
+def test_motors_renders_simulation_panel(client):
+    """The Motors tab carries the M71 simulation buttons + model picker
+    (moved off Signals so Signals stays read-only telemetry)."""
+    r = client.get("/motors")
     assert r.status_code == 200
     assert 'data-testid="simulate-wake-btn"' in r.text
     assert 'data-testid="simulate-text-btn"' in r.text
     assert 'data-testid="sim-text-input"' in r.text
+    # ...and Signals no longer embeds them
+    r = client.get("/signals")
+    assert 'data-testid="simulate-wake-btn"' not in r.text
 
 
 def test_simulate_wake_writes_verb_with_model(client, _sim_request_isolation):

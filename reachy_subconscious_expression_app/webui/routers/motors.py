@@ -55,9 +55,19 @@ def register(app) -> None:
     @app.get("/motors", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def motors(request: Request) -> HTMLResponse:
-        """Render the Motors lock-diagram tab (render-only; data via
-        /motor_locks)."""
-        return _render(request, "motors")
+        """Render the Motors tab: the lock diagram (data via /motor_locks)
+        plus the operator controls (reset head, M71 simulation, e-stops) that
+        moved here from Signals. The armed wake models feed the
+        "simulate wake" picker."""
+        try:
+            from reachy_subconscious_expression_app.guardian.orchestrator import (
+                resolve_wake_models,
+            )
+            wake_models = list(resolve_wake_models())
+        except Exception:
+            S.log.debug("resolve_wake_models failed for motors page", exc_info=True)
+            wake_models = []
+        return _render(request, "motors", wake_models=wake_models)
 
     @app.get("/motor_locks", tags=["webui"], dependencies=_FAMILY)
     async def motor_locks() -> JSONResponse:

@@ -1,4 +1,5 @@
-"""Tests for the consolidated Settings page (non-destructive first cut)."""
+"""Tests for the Settings area: the `/settings` Behaviour page, the
+settings sub-navigation, and the Behaviours-tab redirect."""
 
 from __future__ import annotations
 
@@ -13,20 +14,57 @@ def client():
     return TestClient(server.app)
 
 
-def test_settings_page_renders(client):
+def test_settings_page_renders_behaviour_section(client):
+    """`/settings` is the Behaviour section: the registry-driven settings
+    cards plus the quiet-mode / notification-LLM controls."""
     r = client.get("/settings")
     assert r.status_code == 200
-    assert "Configuration areas" in r.text
-    assert "Quick toggles" in r.text
-    # pulls registry settings from the unified config API
+    # registry cards pull from the unified config API
     assert "/config" in r.text
+    assert "'setting-' + s.key" in r.text
+    # quiet mode lives here now (one home), with its timed-window controls
+    assert "Quiet mode" in r.text
+    assert 'data-testid="quiet-enable"' in r.text
+    assert 'data-testid="quiet-minutes"' in r.text
+    # the notification-LLM controls moved here from Signals
+    assert "/notify/batch_summary_llm" in r.text
+    assert "/notify/interpret_mode" in r.text
+    assert "/notify/intro_pool_mode" in r.text
 
 
-def test_settings_links_to_config_tabs(client):
+def test_settings_subnav_lists_every_section(client):
+    """The settings sub-nav (base.html, gated on in_settings) links every
+    configuration section."""
     r = client.get("/settings")
-    for slug in ("backends", "voice", "personas", "wake_words", "credentials",
-                 "prompts", "tools", "skills", "agents", "mcp_bridges"):
-        assert f'href="/{slug}"' in r.text, f"missing link to /{slug}"
+    assert 'data-testid="settings-subnav"' in r.text
+    for slug in ("backends", "voice", "prompts", "personas", "wake_words",
+                 "credentials", "tools", "skills", "agents", "mcp_bridges"):
+        assert f'data-testid="settings-link-{slug}"' in r.text, slug
+
+
+def test_subnav_present_on_config_sections_only(client):
+    """Config sections render the sub-nav and highlight the Settings tab;
+    Live tabs don't carry the sub-nav."""
+    r = client.get("/voice")
+    assert r.status_code == 200
+    assert 'data-testid="settings-subnav"' in r.text
+    for path in ("/overview", "/signals", "/motors", "/diary"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert 'data-testid="settings-subnav"' not in r.text, path
+
+
+def test_top_nav_is_six_tabs(client):
+    """Live tabs + the single Settings tab; the old Configure/Extend tab
+    rows are gone from the top nav."""
+    r = client.get("/overview")
+    assert r.status_code == 200
+    for slug in ("overview", "signals", "guard", "motors", "diary", "settings"):
+        assert f'href="/{slug}"' in r.text, slug
+    # old top-level config tabs no longer in the main nav (no sub-nav here)
+    assert 'data-testid="settings-subnav"' not in r.text
+    assert 'href="/behaviours"' not in r.text
+    assert 'href="/backends"' not in r.text
 
 
 def test_settings_button_present_on_every_page(client):
@@ -39,7 +77,21 @@ def test_settings_button_present_on_every_page(client):
         assert 'href="/settings"' in r.text
 
 
-def test_existing_config_tabs_still_work(client):
-    """Non-destructive: the per-area tabs are untouched and still render."""
-    for path in ("/backends", "/voice", "/personas", "/behaviours"):
-        assert client.get(path).status_code == 200
+def test_behaviours_redirects_to_settings(client):
+    """The Behaviours tab folded into Settings; the old URL redirects so
+    bookmarks keep working."""
+    r = client.get("/behaviours", follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == "/settings"
+    # and following it lands on the Behaviour section
+    r = client.get("/behaviours")
+    assert r.status_code == 200
+    assert "Quiet mode" in r.text
+
+
+def test_config_sections_still_work(client):
+    """The per-area section routes are untouched and still render."""
+    for path in ("/backends", "/voice", "/personas", "/wake_words",
+                 "/credentials", "/prompts", "/tools", "/skills",
+                 "/agents", "/mcp_bridges"):
+        assert client.get(path).status_code == 200, path

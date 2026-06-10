@@ -1,11 +1,11 @@
-"""Settings landing page — one place for all configuration.
+"""Settings — Behaviour section (the `/settings` page).
 
-First cut (non-destructive): a dedicated ``/settings`` page that surfaces the
-registry-driven quick toggles (the same ones the Behaviours tab shows) and a
-grouped index of links to every detailed configuration tab. The existing
-per-area tabs (backends, voice, personas, …) are left in place and keep
-working; this page is the consolidated entry point the operator asked for so
-the front page can stay focused on operational modes.
+The Settings area owns all configuration: `/settings` itself renders the
+Behaviour section (every registry-driven toggle plus the quiet-mode /
+notification-LLM controls), and the other sections (backends, voice,
+personas, …) keep their existing routes, rendered under the Settings tab
+with the ``SETTINGS_NAV`` sub-navigation (see ``server.py`` / ``base.html``).
+The old Behaviours tab redirects here.
 
 M53 ``register(app)`` pattern: shared ``_render``/``_FAMILY`` are captured from
 the live ``server`` module inside ``register``.
