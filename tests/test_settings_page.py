@@ -101,3 +101,74 @@ def test_config_sections_still_work(client):
                  "/credentials", "/prompts", "/tools", "/skills",
                  "/agents", "/mcp_bridges"):
         assert client.get(path).status_code == 200, path
+
+
+# --------------------------------------------------------------------------
+# Night-time volume panel (M58.2) — bespoke panel like quiet mode: a live
+# clock-driven phase badge + HH:MM time fields the generic registry renderer
+# doesn't model. The /night_volume routes themselves are contract-tested in
+# test_night_volume.py; here we cover the panel render and the exact
+# request shape the panel's Save posts (all four fields, merge-safe).
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def nv_isolated(tmp_path, monkeypatch):
+    """Point the night-volume override file at a tmp dir so panel round-trip
+    tests don't touch the live ~/.local/state file."""
+    from reachy_subconscious_expression_app import night_volume as nv
+    monkeypatch.setattr(nv, "STATE_FILE", tmp_path / "night-volume.json")
+    for var in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT):
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_settings_page_renders_night_volume_panel(client):
+    """The panel is on /settings with the phase badge, all four editable
+    fields, a Save button, and the message span validation errors land in."""
+    r = client.get("/settings")
+    assert r.status_code == 200
+    assert "Night-time volume" in r.text
+    assert "/night_volume" in r.text
+    for tid in ("night-volume-panel", "night-volume-phase",
+                "night-volume-enabled", "night-volume-start",
+                "night-volume-end", "night-volume-pct",
+                "night-volume-save", "night-volume-msg"):
+        assert f'data-testid="{tid}"' in r.text, tid
+    # HH:MM fields render as native time inputs
+    assert 'type="time"' in r.text
+
+
+def test_night_volume_panel_save_round_trip(client, nv_isolated):
+    """Save posts the full field set (the panel's exact body shape); the
+    follow-up GET the panel does reflects it, phase included."""
+    body = {"enabled": True, "start": "21:30", "end": "06:45", "volume_pct": 15}
+    r = client.post("/night_volume", json=body)
+    assert r.status_code == 200 and r.json()["ok"] is True
+    got = client.get("/night_volume").json()
+    assert got["enabled"] is True
+    assert got["start"] == "21:30" and got["end"] == "06:45"
+    assert got["volume_pct"] == 15
+    assert got["phase"] in ("day", "night")
+
+
+def test_night_volume_panel_disable_round_trip_shows_disabled_phase(client, nv_isolated):
+    """Unticking the toggle + Save flips the phase badge to 'Disabled'."""
+    r = client.post("/night_volume", json={
+        "enabled": False, "start": "22:00", "end": "07:00", "volume_pct": 20})
+    assert r.status_code == 200
+    got = client.get("/night_volume").json()
+    assert got["enabled"] is False and got["phase"] == "disabled"
+
+
+def test_night_volume_panel_validation_error_surfaces(client, nv_isolated):
+    """A malformed HH:MM 400s with a human-readable error string — the
+    panel shows b.error verbatim in the msg span — and persists nothing."""
+    r = client.post("/night_volume", json={
+        "enabled": True, "start": "9pm", "end": "07:00", "volume_pct": 20})
+    assert r.status_code == 400
+    b = r.json()
+    assert b["ok"] is False
+    assert isinstance(b.get("error"), str) and "start" in b["error"]
+    # nothing persisted: config still defaults
+    got = client.get("/night_volume").json()
+    assert got["start"] == "22:00"

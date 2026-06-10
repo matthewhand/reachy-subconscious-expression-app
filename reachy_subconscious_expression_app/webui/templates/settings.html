@@ -157,4 +157,93 @@
 
 </section>
 
+<!-- Night-time volume (M58). Like quiet mode above, this keeps its own
+     panel rather than a registry card: it has a live clock-driven phase
+     badge (day / night / disabled) and HH:MM time-of-day fields, which the
+     generic bool/number/choice renderer doesn't model. The /night_volume
+     routes use merge semantics; Save posts the full set of fields. The
+     scheduler re-reads the file every minute, so edits apply live. -->
+<section x-data="{
+    phase: null,
+    pre_night: null,
+    enabled: true,
+    start: '22:00',
+    end: '07:00',
+    volume_pct: 20,
+    msg: '',
+    poll: null,
+    async load(full) {
+      try {
+        const b = await (await fetch('/night_volume')).json();
+        this.phase = b.phase;
+        this.pre_night = b.pre_night_volume;
+        if (full) {
+          this.enabled = !!b.enabled;
+          this.start = b.start;
+          this.end = b.end;
+          this.volume_pct = b.volume_pct;
+        }
+      } catch (e) { console.warn('night-volume load failed', e); }
+    },
+    async save() {
+      this.msg = '';
+      try {
+        const r = await fetch('/night_volume', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: !!this.enabled, start: this.start, end: this.end,
+            volume_pct: Math.max(0, Math.min(100, Math.round(parseFloat(this.volume_pct) || 0))) }) });
+        const b = await r.json();
+        if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
+        else { this.msg = b.error || 'rejected'; }
+      } catch (e) { this.msg = 'save failed'; }
+    },
+  }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
+   data-testid="night-volume-panel">
+  <h3 style="margin-bottom:4px">Night-time volume</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    Dims the speaker to a low level during the night window (default
+    22:00 → 07:00 at 20 %) so late announcements don't wake the house,
+    then restores the pre-night day level in the morning. The window may
+    wrap midnight. Edits apply within a minute — no restart. On by
+    default.
+  </p>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <span data-testid="night-volume-phase"
+          :style="'font-weight:600;color:' + (phase === 'night' ? '#ea580c' : '#888')"
+          x-text="phase === 'night' ? 'NIGHT — dimmed' : phase === 'day' ? 'Day' : phase === 'disabled' ? 'Disabled' : '…'"></span>
+    <span class="muted" style="font-size:11px"
+          x-show="phase === 'night' && pre_night != null"
+          x-text="'day level ' + pre_night + '% restores at end of window'"></span>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="checkbox" x-model="enabled" data-testid="night-volume-enabled">
+      <span>Night-time volume</span>
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+           :style="!enabled ? 'opacity:0.5' : ''">
+      from
+      <input type="time" x-model="start" :disabled="!enabled"
+             data-testid="night-volume-start"
+             style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+           :style="!enabled ? 'opacity:0.5' : ''">
+      to
+      <input type="time" x-model="end" :disabled="!enabled"
+             data-testid="night-volume-end"
+             style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+           :style="!enabled ? 'opacity:0.5' : ''">
+      night volume %
+      <input type="number" min="0" max="100" step="5" x-model.number="volume_pct"
+             :disabled="!enabled" data-testid="night-volume-pct"
+             style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+    </label>
+    <button type="button" class="btn" @click="save()" data-testid="night-volume-save">Save</button>
+    <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg"></span>
+  </div>
+
+</section>
+
 {% endblock %}
