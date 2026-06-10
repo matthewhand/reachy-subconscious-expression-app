@@ -179,3 +179,72 @@ def test_view_survives_a_broken_getter():
     bad = reg.Setting(key="x", label="X", help="", fields=[],
                       get=_boom, put=lambda v: (True, ""))
     assert bad.view()["value"] == {}   # best-effort, no raise
+
+
+# ---- notify_* settings (the /notify toggles as registry entries) ----------
+
+
+@pytest.fixture
+def _notify_isolation(tmp_path, monkeypatch):
+    """Redirect all three notify override files to tmp paths."""
+    from reachy_subconscious_expression_app import notifications as notif_mod
+    monkeypatch.setattr(notif_mod, "BATCH_SUMMARY_LLM_FILE",
+                        tmp_path / "batch-llm")
+    monkeypatch.setattr(notif_mod, "INTERPRET_MODE_FILE",
+                        tmp_path / "interpret-mode")
+    monkeypatch.setattr(notif_mod, "INTRO_POOL_MODE_FILE",
+                        tmp_path / "intro-pool")
+
+
+def test_notify_settings_in_snapshot_with_defaults(_notify_isolation):
+    snap = {s["key"]: s for s in reg.snapshot()}
+    batch = snap["notify_batch_summary_llm"]
+    assert batch["value"] == {"enabled": True}          # default on
+    assert batch["auto_save"] is True
+    assert batch["resettable"] is True
+
+    brief = snap["notify_interpret_mode"]
+    assert brief["value"] == {"enabled": True}          # default on
+    assert brief["resettable"] is True
+
+    pool = snap["notify_intro_pool"]
+    assert pool["value"] == {"mode": "by_source"}       # default
+    f = pool["fields"][0]
+    assert f["type"] == "choice"
+    assert f["options"] == ["fixed", "by_source", "random_pool"]
+    assert pool["resettable"] is True
+
+    # the plain persistent settings are NOT resettable (no baked-in override)
+    assert snap["antenna"]["resettable"] is False
+
+
+def test_notify_batch_llm_put_and_clear(_notify_isolation):
+    s = reg.by_key("notify_batch_summary_llm")
+    ok, err = s.put({"enabled": False})
+    assert ok, err
+    assert s.get() == {"enabled": False}
+    assert s.clear() is True                            # override removed
+    assert s.get() == {"enabled": True}                 # back to default
+    assert s.clear() is False                           # nothing left to clear
+
+
+def test_notify_interpret_put_and_clear(_notify_isolation):
+    s = reg.by_key("notify_interpret_mode")
+    ok, _ = s.put({"enabled": False})
+    assert ok
+    assert s.get() == {"enabled": False}
+    assert s.clear() is True
+    assert s.get() == {"enabled": True}
+
+
+def test_notify_intro_pool_put_validates_and_clears(_notify_isolation):
+    s = reg.by_key("notify_intro_pool")
+    ok, _ = s.put({"mode": "random_pool"})
+    assert ok
+    assert s.get() == {"mode": "random_pool"}
+    ok, err = s.put({"mode": "bogus"})
+    assert not ok and "bogus" in err
+    ok, err = s.put({})
+    assert not ok
+    assert s.clear() is True
+    assert s.get() == {"mode": "by_source"}

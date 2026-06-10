@@ -16,20 +16,26 @@ def client():
 
 def test_settings_page_renders_behaviour_section(client):
     """`/settings` is the Behaviour section: the registry-driven settings
-    cards plus the quiet-mode / notification-LLM controls."""
+    cards plus the timed quiet-mode panel."""
     r = client.get("/settings")
     assert r.status_code == 200
     # registry cards pull from the unified config API
     assert "/config" in r.text
     assert "'setting-' + s.key" in r.text
-    # quiet mode lives here now (one home), with its timed-window controls
+    # the generic renderer covers choice fields + reset-to-default (the
+    # notification-LLM toggles are plain registry settings now)
+    assert "f.type === 'choice'" in r.text
+    assert "s.key + '-reset'" in r.text
+    # quiet mode lives here (one home), with its timed-window controls —
+    # the only remaining bespoke /notify panel
     assert "Quiet mode" in r.text
     assert 'data-testid="quiet-enable"' in r.text
     assert 'data-testid="quiet-minutes"' in r.text
-    # the notification-LLM controls moved here from Signals
-    assert "/notify/batch_summary_llm" in r.text
-    assert "/notify/interpret_mode" in r.text
-    assert "/notify/intro_pool_mode" in r.text
+    assert "/notify/quiet" in r.text
+    # the bespoke LLM panels are gone (registry cards render them instead)
+    assert "/notify/batch_summary_llm" not in r.text
+    assert "/notify/interpret_mode" not in r.text
+    assert "/notify/intro_pool_mode" not in r.text
 
 
 def test_settings_subnav_lists_every_section(client):

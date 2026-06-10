@@ -72,3 +72,45 @@ def test_put_config_invalid_400(client):
 
 def test_put_config_unknown_404(client):
     assert client.put("/config/nope", json={"x": 1}).status_code == 404
+
+
+# ---- DELETE /config/{key} — reset-to-default ------------------------------
+
+
+@pytest.fixture
+def _notify_isolation(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app import notifications as notif_mod
+    monkeypatch.setattr(notif_mod, "BATCH_SUMMARY_LLM_FILE", tmp_path / "batch-llm")
+    monkeypatch.setattr(notif_mod, "INTRO_POOL_MODE_FILE", tmp_path / "intro-pool")
+
+
+def test_delete_config_resets_to_default(client, _notify_isolation):
+    client.put("/config/notify_batch_summary_llm", json={"enabled": False})
+    assert client.get("/config/notify_batch_summary_llm").json()["value"] == {"enabled": False}
+    r = client.delete("/config/notify_batch_summary_llm")
+    assert r.status_code == 200
+    b = r.json()
+    assert b["ok"] is True and b["cleared"] is True
+    assert b["value"] == {"enabled": True}              # default on
+    # idempotent: a second reset clears nothing but still succeeds
+    assert client.delete("/config/notify_batch_summary_llm").json()["cleared"] is False
+
+
+def test_delete_config_choice_setting(client, _notify_isolation):
+    r = client.put("/config/notify_intro_pool", json={"mode": "fixed"})
+    assert r.status_code == 200
+    r = client.put("/config/notify_intro_pool", json={"mode": "bogus"})
+    assert r.status_code == 400
+    r = client.delete("/config/notify_intro_pool")
+    assert r.json()["value"] == {"mode": "by_source"}
+
+
+def test_delete_config_not_resettable_400(client):
+    r = client.delete("/config/antenna")
+    assert r.status_code == 400
+    assert r.json()["ok"] is False
+
+
+def test_delete_config_unknown_404(client):
+    r = client.delete("/config/nope")
+    assert r.status_code == 404
