@@ -77,6 +77,32 @@ _PARAMETERS_SCHEMA: Dict[str, Any] = {
 }
 
 
+# M27 — tool-completion statuses mapped to a mood event. "working" and
+# "unavailable" are neutral (neither a success nor a failure of real work),
+# so they record nothing.
+_MOOD_FOR_STATUS: Dict[str, str] = {
+    "done":      "tool_call_succeeded",
+    "error":     "tool_call_failed",
+    "failed":    "tool_call_failed",
+    "cancelled": "tool_call_failed",
+}
+
+
+def _record_mood_for_status(status: Any) -> None:
+    """M27 — nudge the live mood from the delegation outcome. Best-effort
+    bookkeeping, same contract as the activity diary: a mood failure must
+    never break the tool round-trip."""
+    kind = _MOOD_FOR_STATUS.get(status) if isinstance(status, str) else None
+    if kind is None:
+        return
+    try:
+        from ..mood_state import record_event
+        record_event(kind)
+    except Exception:
+        log.debug("mood record_event(%s) failed (non-fatal)", kind,
+                  exc_info=True)
+
+
 def _tool_timeout_s() -> float:
     """How long to wait for the agent. Env REACHY_AGENT_TOOL_TIMEOUT_S overrides."""
     raw = os.environ.get("REACHY_AGENT_TOOL_TIMEOUT_S")
@@ -184,13 +210,18 @@ class DelegateToAgentTool:
             return {"status": "error", "detail": "No task was provided to delegate."}
         log.info("delegate_to_agent: delegating task (%d chars)", len(task))
         try:
-            return await self._runner(task)
+            result = await self._runner(task)
         except Exception:
             log.exception("delegate_to_agent: runner raised")
-            return {
+            result = {
                 "status": "error",
                 "detail": "Could not reach the background agent.",
             }
+        # M27 — record the completion outcome on the live mood (succeeded /
+        # failed); neutral statuses record nothing. Never raises.
+        _record_mood_for_status(result.get("status") if isinstance(result, dict)
+                                else None)
+        return result
 
 
 def install_agent_tool(tool: DelegateToAgentTool | None = None):

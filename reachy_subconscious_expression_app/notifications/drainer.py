@@ -100,6 +100,17 @@ _NOTIFY_TO_DESIRE_INTENT = {
 }
 
 
+def _record_mood_announce() -> None:
+    """M27 — an announce reaching the body nudges the live mood (milestone/
+    notification delivered). Best-effort bookkeeping, same contract as the
+    activity diary: a mood failure must never break the drain loop."""
+    try:
+        from ..mood_state import record_event
+        record_event("milestone_done")
+    except Exception:
+        log.debug("drainer: mood record_event failed (non-fatal)", exc_info=True)
+
+
 def drain_notifications_to_desires(
     *,
     notif_queue=None,            # NotificationQueue | MQTTNotificationQueue | None
@@ -233,6 +244,7 @@ def drain_notifications_to_desires(
             except Exception:
                 log.debug("drainer: persist coalesce failed", exc_info=True)
             out["drained"] += 1
+            _record_mood_announce()
             log.info("drainer: quiet-mode CRITICAL bypass drained id=%s",
                      queued.id[:8] if isinstance(queued.id, str) else queued.id)
         return out
@@ -448,6 +460,7 @@ def drain_notifications_to_desires(
             log.debug("drainer: persist coalesce failed", exc_info=True)
         out["drained"] += 1
         processed += 1
+        _record_mood_announce()
         log.info("drainer: enqueued desire for notification id=%s "
                  "urgency=%s intent=%s silent=%s",
                  queued.id[:8] if isinstance(queued.id, str) else queued.id,
