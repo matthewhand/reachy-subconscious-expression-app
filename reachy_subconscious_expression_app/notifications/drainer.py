@@ -186,42 +186,94 @@ def drain_notifications_to_desires(
     # summary. If no critical items, return zeros — do NOT mark anything
     # delivered.
     if quiet_mode_active(now):
-        critical_items = [q for q in pending
-                          if _is_critical(NotificationRequest.model_validate(q.request))]
+        # M24 QA 2026-06-10 (finding 5): the bypass predicate must see the
+        # announce-time classification, not just the raw request urgency —
+        # a request sent WITHOUT explicit urgency used to sit invisible to
+        # this gate until quiet expired, however critical its content.
+        # Rows lacking both an explicit urgency and a persisted
+        # classification are classified ONCE here and the result persisted
+        # on the row, bounding the LLM cost at one call per notification.
+        critical_items: list[tuple] = []   # (queued, req, classified|None)
+        for q_row in pending:
+            try:
+                r = NotificationRequest.model_validate(q_row.request)
+            except Exception:
+                log.exception("drainer: skipping malformed notification "
+                              "id=%s (quiet gate)", getattr(q_row, "id", "?"))
+                out["errors"] += 1
+                continue
+            cls = None
+            if getattr(q_row, "classified", None):
+                try:
+                    cls = NotificationClassification.model_validate(
+                        q_row.classified)
+                except Exception:
+                    cls = None
+            if cls is None and r.urgency is None:
+                try:
+                    pre = (r.data or {}).get("classified") if r.data else None
+                    if pre and isinstance(pre, dict):
+                        cls = NotificationClassification.model_validate(pre)
+                    else:
+                        cls = n.classify_notification(r)
+                except Exception:
+                    log.exception("drainer: classify failed (quiet gate)")
+                    cls = None
+                if cls is None:
+                    cls = fallback_classification(r)
+                try:
+                    notif_q.set_classified(q_row.id, cls.model_dump())
+                except Exception:
+                    log.exception("drainer: persist classification failed "
+                                  "(quiet gate)")
+            if _is_critical(r, cls):
+                critical_items.append((q_row, r, cls))
         if not critical_items:
             log.info("drainer: quiet mode active, no critical items — "
                      "skipping tick (%d non-critical queued)", len(pending))
             return out
         # Drain ONLY the critical items, bypassing max_per_tick.
-        for queued in critical_items:
-            try:
-                req = NotificationRequest.model_validate(queued.request)
-            except Exception:
-                log.exception("drainer: skipping malformed critical id=%s",
-                              getattr(queued, "id", "?"))
-                out["errors"] += 1
-                continue
-            classified = None
-            try:
-                pre = (req.data or {}).get("classified") if req.data else None
-                if pre and isinstance(pre, dict):
-                    classified = NotificationClassification.model_validate(pre)
-                else:
-                    classified = n.classify_notification(req)
-            except Exception:
-                log.exception("drainer: classify failed (quiet+critical)")
-                classified = None
+        for queued, req, classified in critical_items:
             if classified is None:
-                classified = fallback_classification(req)
+                # Explicit-critical row not yet classified (the gate only
+                # auto-classifies urgency-less rows) — resolve + persist.
+                try:
+                    pre = (req.data or {}).get("classified") if req.data else None
+                    if pre and isinstance(pre, dict):
+                        classified = NotificationClassification.model_validate(pre)
+                    else:
+                        classified = n.classify_notification(req)
+                except Exception:
+                    log.exception("drainer: classify failed (quiet+critical)")
+                    classified = None
+                if classified is None:
+                    classified = fallback_classification(req)
+                try:
+                    notif_q.set_classified(queued.id, classified.model_dump())
+                except Exception:
+                    log.exception("drainer: persist classification failed "
+                                  "(quiet+critical)")
             # M24 QA 2026-06-10 (finding 4): the bypass must honour the same
             # coalesce window as the normal path — a flood of N identical
             # criticals during quiet hours used to play N times in ONE tick
             # (quiet mode amplifying exactly the duplicate burst the 60s
             # window exists to collapse). Duplicates inside the window are
             # marked delivered+acked like the normal skip branch would.
+            # M24 QA 2026-06-10 (obs 4a): re-fires of the SAME still-unacked
+            # critical follow the M21 60→180→540s backoff, mirroring the
+            # normal path — without this, dropping the auto-ACK below would
+            # re-fire the alarm every flat 60s window all night.
             key = _hash_key(req)
             last = state.get(key)
-            if last is not None and (now - last) < coalesce_window_s:
+            effective_window = coalesce_window_s
+            try:
+                ac = int(getattr(queued, "announce_count", 0) or 0)
+            except Exception:
+                ac = 0
+            if ac > 0:
+                effective_window = max(coalesce_window_s,
+                                       _next_reannounce_delay(ac))
+            if last is not None and (now - last) < effective_window:
                 out["skipped_coalesced"] += 1
                 if not queued.delivered:
                     try:
@@ -231,8 +283,9 @@ def drain_notifications_to_desires(
                         log.exception(
                             "drainer: mark duplicate critical failed")
                         out["errors"] += 1
-                log.info("drainer: quiet-mode critical duplicate coalesced "
-                         "(source=%s msg=%r)", req.source, req.message[:40])
+                    log.info("drainer: quiet-mode critical duplicate "
+                             "coalesced (source=%s msg=%r)",
+                             req.source, req.message[:40])
                 continue
             try:
                 built = _build_desire_from_notification(req, classified)
@@ -253,9 +306,16 @@ def drain_notifications_to_desires(
                     break
             if enqueue_failed:
                 continue
+            # M24 QA 2026-06-10 (obs 4a) design call: NO auto-ACK. The old
+            # mark_acknowledged here meant a critical played ONCE during
+            # quiet hours and went silent — inverting the "critical must
+            # nag until explicit ACK" carve-out exactly when the user is
+            # asleep (and, with M58 night-volume, at the dimmed level).
+            # Delivered-but-unacked criticals re-surface via
+            # peek_due_for_announce and re-fire on the backoff schedule
+            # above until explicitly ACKed.
             try:
                 notif_q.mark_delivered(queued.id)
-                notif_q.mark_acknowledged(queued.id)
             except Exception:
                 log.exception("drainer: mark critical delivered failed")
                 out["errors"] += 1
@@ -415,22 +475,38 @@ def drain_notifications_to_desires(
         except Exception:
             log.debug("drainer: content-hash observe failed", exc_info=True)
 
-        # Classify (LLM, with fallback)
+        # Classify (LLM, with fallback). M24 QA 2026-06-10 (finding 5) —
+        # a classification persisted on the row at a previous announce is
+        # reused, so re-fires don't re-pay the LLM call and the lifecycle
+        # stays consistent across fires; a fresh result is persisted so the
+        # ACK lifecycle (mark_delivered / peek_due_for_announce) keys off it.
         classified = None
-        try:
-            # Honor a pre-classified payload in data.classified — avoids the LLM
-            # call entirely when an upstream HA automation has done it for us.
-            pre = (req.data or {}).get("classified") if req.data else None
-            if pre and isinstance(pre, dict):
-                classified = NotificationClassification.model_validate(pre)
-            else:
-                classified = n.classify_notification(req)
-        except Exception:
-            log.exception("drainer: classify_notification raised")
-            classified = None
-
+        if getattr(queued, "classified", None):
+            try:
+                classified = NotificationClassification.model_validate(
+                    queued.classified)
+            except Exception:
+                classified = None
         if classified is None:
-            classified = fallback_classification(req)
+            try:
+                # Honor a pre-classified payload in data.classified — avoids the LLM
+                # call entirely when an upstream HA automation has done it for us.
+                pre = (req.data or {}).get("classified") if req.data else None
+                if pre and isinstance(pre, dict):
+                    classified = NotificationClassification.model_validate(pre)
+                else:
+                    classified = n.classify_notification(req)
+            except Exception:
+                log.exception("drainer: classify_notification raised")
+                classified = None
+
+            if classified is None:
+                classified = fallback_classification(req)
+            try:
+                notif_q.set_classified(queued.id, classified.model_dump())
+            except Exception:
+                log.debug("drainer: persist classification failed",
+                          exc_info=True)
 
         # Build the desire(s). M20.7 — one notification may now yield TWO
         # desires (espeak intro + piper content). The rate cap below still

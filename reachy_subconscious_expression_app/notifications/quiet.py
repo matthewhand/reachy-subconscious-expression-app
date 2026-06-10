@@ -26,7 +26,8 @@ import os
 import time
 from pathlib import Path
 
-from .models import NotificationClassification, NotificationRequest
+from .models import (NotificationClassification, NotificationRequest,
+                     effective_urgency)
 from ..state_paths import persistent_path as _persistent_path
 
 
@@ -98,6 +99,9 @@ def clear_quiet_mode() -> bool:
 def _is_critical(req: NotificationRequest,
                  classified: NotificationClassification | None = None) -> bool:
     """Quiet-mode bypass predicate. Only `critical` skips the gate; high
-    is loud but still batchable."""
-    urgency = (classified.urgency if classified else None) or req.urgency
-    return urgency == "critical"
+    is loud but still batchable. M24 QA 2026-06-10 (finding 5): takes the
+    HIGHER of request + classified urgency, so an LLM downgrade can't mute
+    an explicit critical and an LLM upgrade gains the bypass."""
+    return effective_urgency(
+        req.urgency,
+        classified.urgency if classified else None) == "critical"

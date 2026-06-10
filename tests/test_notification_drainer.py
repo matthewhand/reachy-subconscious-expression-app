@@ -889,11 +889,19 @@ def test_quiet_mode_lets_critical_through(
     assert len(desires) in (1, 2)
     texts = " ".join((d.announce_text or "") for d in desires)
     assert "FIRE ALARM" in texts
-    # The 2 non-critical are still pending
+    # M24 QA obs 4a design call (2026-06-10): the critical is delivered but
+    # NOT auto-ACKed — it stays in peek_due_for_announce alongside the 2
+    # non-critical pendings and will re-fire on the M21 backoff schedule
+    # until explicitly ACKed. (The old behaviour — one play then silence —
+    # inverted the critical carve-out exactly when the user was asleep.)
     remaining = notif_q.peek_due_for_announce()
-    assert len(remaining) == 2
-    assert {(NotificationRequest.model_validate(q.request).urgency)
-            for q in remaining} <= {"low", "medium"}
+    assert len(remaining) == 3
+    crit = [q for q in remaining
+            if NotificationRequest.model_validate(q.request).urgency
+            == "critical"]
+    assert len(crit) == 1
+    assert crit[0].delivered is True and crit[0].acknowledged is False
+    assert crit[0].announce_count == 1
 
 
 def test_quiet_mode_expired_no_batch_when_lt_2_pending(
@@ -2039,7 +2047,10 @@ def test_coalesce_key_normalization_collapses_case_and_whitespace(
         coalesce_state=state,
     )
     assert out2["drained"] == 0
-    assert out2["skipped_coalesced"] == 1
+    # M24 finding 5: the stubbed "high" classification on a "medium"
+    # request now (by design) keeps the first row unacked, so it
+    # re-surfaces here as a second coalesce-skip alongside the duplicate.
+    assert out2["skipped_coalesced"] == 2
 
 
 def test_persistent_coalesce_state_survives_re_import(
@@ -2085,7 +2096,10 @@ def test_persistent_coalesce_state_survives_re_import(
         coalesce_state=fresh_state,
     )
     assert out2["drained"] == 0
-    assert out2["skipped_coalesced"] == 1
+    # M24 finding 5: the stubbed "high" classification on a "medium"
+    # request now (by design) keeps the first row unacked, so it
+    # re-surfaces here as a second coalesce-skip alongside the duplicate.
+    assert out2["skipped_coalesced"] == 2
 
 
 def test_content_hash_observability_logs_warn_without_blocking(
@@ -2998,10 +3012,16 @@ def test_quiet_bypass_coalesces_duplicate_critical_flood(
 
     assert out["drained"] == 1, f"flood amplified: {out}"
     assert out["skipped_coalesced"] == 3
-    # All four rows are resolved (no quiet-hours nag backlog) …
+    # M24 QA obs 4a design call (2026-06-10): the 3 collapsed duplicates
+    # are resolved (delivered+acked), but the ONE played critical stays
+    # delivered-but-UNACKED — it must keep nagging on the M21 backoff
+    # schedule until explicitly ACKed, even during quiet hours.
     rows = [json.loads(l) for l in notif_q.path.read_text().splitlines()
             if l.strip()]
-    assert all(r["delivered"] and r["acknowledged"] for r in rows)
+    assert all(r["delivered"] for r in rows)
+    unacked = [r for r in rows if not r["acknowledged"]]
+    assert len(unacked) == 1
+    assert unacked[0]["announce_count"] == 1
     # … and exactly ONE play reached the motors. A remote-source play is
     # the M20.7 intro+content desire PAIR, so assert one pair, not 4 pairs.
     desire_lines = [l for l in desires_q.path.read_text().splitlines()
@@ -3031,3 +3051,167 @@ def test_quiet_bypass_distinct_criticals_all_play(
         notif_queue=notif_q, desires_queue=desires_q, coalesce_state={})
     assert out["drained"] == 2
     assert out["skipped_coalesced"] == 0
+
+
+# ---- M24 QA 2026-06-10 design calls: finding 5 (persist classification in
+# the urgency lifecycle) + obs 4a (no quiet-hours critical auto-ACK) -------
+
+
+def _critical_classification(text: str = "Fire!"):
+    from reachy_subconscious_expression_app.notifications import (
+        NotificationClassification,
+    )
+    return NotificationClassification(
+        urgency="critical", intent="alert",
+        spoken_announcement=text, prosody="serious")
+
+
+def test_effective_urgency_rank_max():
+    from reachy_subconscious_expression_app.notifications.models import (
+        effective_urgency,
+    )
+    assert effective_urgency(None, None) == "medium"
+    assert effective_urgency("low", None) == "low"
+    assert effective_urgency(None, "critical") == "critical"
+    # Explicit urgency can never be DOWNGRADED by the classifier …
+    assert effective_urgency("critical", "medium") == "critical"
+    # … but can be upgraded by it.
+    assert effective_urgency("medium", "high") == "high"
+    # Garbage values are ignored.
+    assert effective_urgency("nope", "also-nope") == "medium"
+    assert effective_urgency("nope", "high") == "high"
+
+
+def test_set_classified_persists_and_is_idempotent(notif_q):
+    from reachy_subconscious_expression_app.notifications import (
+        NotificationRequest,
+    )
+    nid = notif_q.enqueue(NotificationRequest(message="hi", source="x")).id
+    cls = _critical_classification().model_dump()
+    assert notif_q.set_classified(nid, cls) is True
+    assert notif_q.set_classified(nid, cls) is False  # no change → no write
+    row = [q for q in notif_q.peek_undelivered() if q.id == nid][0]
+    assert row.classified == cls
+
+
+def test_classified_critical_without_explicit_urgency_bypasses_quiet(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+    _quiet_file_isolation,
+):
+    """Finding 5: a request sent WITHOUT urgency that the LLM classifies as
+    critical must bypass quiet mode (it used to sit queued until quiet
+    expired). The classification is persisted on the row, bounding the LLM
+    to one call, and the row stays unacked (obs 4a)."""
+    _quiet_file_isolation.write_text(str(time.time() + 3600))
+    calls = []
+
+    def _classify(req, **kw):
+        calls.append(req.message)
+        return _critical_classification("Smoke in the kitchen!")
+
+    monkeypatch.setattr(notif_mod, "classify_notification", _classify)
+    notif_q.enqueue(NotificationRequest(
+        message="Smoke detected", source="ha:smoke"))   # NO urgency field
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state={})
+    assert out["drained"] == 1 and out["errors"] == 0
+    rows = [json.loads(l) for l in notif_q.path.read_text().splitlines()
+            if l.strip()]
+    assert rows[0]["classified"]["urgency"] == "critical"
+    assert rows[0]["delivered"] is True
+    assert rows[0]["acknowledged"] is False   # obs 4a: no auto-ACK
+    # One LLM call total — the gate classified + persisted, the loop reused.
+    assert len(calls) == 1
+
+
+def test_classified_critical_gets_reannounce_lifecycle(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+):
+    """Finding 5 (normal path): classified-critical on an urgency-less
+    request stays in peek_due_for_announce after delivery — it now has the
+    M21 nag lifecycle that only explicit urgency used to get."""
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: _critical_classification())
+    notif_q.enqueue(NotificationRequest(
+        message="Leak under the sink", source="ha:leak"))   # NO urgency
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state={})
+    assert out["drained"] == 1
+    due = notif_q.peek_due_for_announce()
+    assert len(due) == 1
+    assert due[0].delivered is True and due[0].acknowledged is False
+
+
+def test_llm_downgrade_cannot_mute_explicit_critical_in_quiet(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+    _quiet_file_isolation,
+):
+    """Rank-max guard: an explicit-critical request whose row carries a
+    (mis)classification of medium must STILL bypass quiet mode."""
+    from reachy_subconscious_expression_app.notifications import (
+        NotificationClassification,
+    )
+    _quiet_file_isolation.write_text(str(time.time() + 3600))
+    nid = notif_q.enqueue(NotificationRequest(
+        message="FIRE", urgency="critical", source="ha:smoke")).id
+    notif_q.set_classified(nid, NotificationClassification(
+        urgency="medium", intent="inform",
+        spoken_announcement="Fire.", prosody="calm").model_dump())
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state={})
+    assert out["drained"] == 1
+
+
+def test_quiet_critical_refires_on_backoff_until_acked(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+    _quiet_file_isolation,
+):
+    """Obs 4a: during quiet hours an unACKed critical re-fires on the M21
+    backoff schedule (60s after the 1st play), and an explicit ACK ends
+    the nagging."""
+    _quiet_file_isolation.write_text(str(time.time() + 3600))
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: _critical_classification())
+    nid = notif_q.enqueue(NotificationRequest(
+        message="CO alarm", urgency="critical", source="ha:co")).id
+
+    state: dict = {}
+    out1 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=state)
+    assert out1["drained"] == 1
+
+    # Inside the 60s window: skipped, NOT re-played, still unacked.
+    out2 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=state)
+    assert out2["drained"] == 0 and out2["skipped_coalesced"] == 1
+
+    # Age the coalesce entry past the announce_count=1 backoff (60s):
+    # the same row re-fires and the count moves to 2.
+    key = list(state.keys())[0]
+    state[key] -= 61
+    out3 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=state)
+    assert out3["drained"] == 1
+    row = [json.loads(l) for l in notif_q.path.read_text().splitlines()
+           if l.strip()][0]
+    assert row["announce_count"] == 2 and row["acknowledged"] is False
+
+    # Next backoff is 180s — 61s is no longer enough.
+    state[key] -= 61
+    out4 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=state)
+    assert out4["drained"] == 0 and out4["skipped_coalesced"] == 1
+
+    # Explicit ACK ends the lifecycle: nothing due, nothing drains.
+    notif_q.mark_acknowledged(nid)
+    state[key] -= 1000
+    out5 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=state)
+    assert out5["drained"] == 0
+    assert notif_q.peek_due_for_announce() == []

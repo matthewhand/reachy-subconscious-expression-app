@@ -28,6 +28,7 @@ from .models import (
     MAX_REANNOUNCE_COUNT,
     NotificationRequest,
     QueuedNotification,
+    effective_urgency,
     log,
 )
 from ..state_paths import persistent_path as _persistent_path
@@ -300,7 +301,9 @@ class NotificationQueue:
                             d["delivered"] = True
                             d["delivered_at"] = time.time()
                             d["announce_count"] = (d.get("announce_count") or 0) + 1
-                            urgency = (d.get("request") or {}).get("urgency") or "medium"
+                            urgency = effective_urgency(
+                                (d.get("request") or {}).get("urgency"),
+                                (d.get("classified") or {}).get("urgency"))
                             # Auto-ACK low/medium; high/critical needs explicit ACK
                             if urgency in ("low", "medium"):
                                 d["acknowledged"] = True
@@ -321,7 +324,9 @@ class NotificationQueue:
                             # acknowledged rows (those return False).
                             d["delivered_at"] = time.time()
                             d["announce_count"] = (d.get("announce_count") or 0) + 1
-                            urgency = (d.get("request") or {}).get("urgency") or "medium"
+                            urgency = effective_urgency(
+                                (d.get("request") or {}).get("urgency"),
+                                (d.get("classified") or {}).get("urgency"))
                             # Carve-out: `critical` (fire/leak/safety) MUST
                             # keep nagging until explicit ACK — never burns in.
                             if urgency != "critical" and d["announce_count"] >= MAX_REANNOUNCE_COUNT:
@@ -410,6 +415,39 @@ class NotificationQueue:
         )
         return kept
 
+    def set_classified(self, notification_id: str, classified: dict) -> bool:
+        """M24 QA 2026-06-10 (finding 5) — persist the announce-time
+        classification onto the queued row so the urgency lifecycle
+        (mark_delivered auto-ACK/burn-in, peek_due_for_announce re-announce,
+        the quiet-mode critical bypass) keys off it instead of only the raw
+        request urgency. Idempotent; returns True when the row changed."""
+        if not self.path.exists():
+            return False
+        changed = False
+        with self._locked():
+            rewritten: list[str] = []
+            for line in self.path.read_text().splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    rewritten.append(line)
+                    continue
+                if d.get("id") == notification_id \
+                        and d.get("classified") != classified:
+                    d["classified"] = classified
+                    changed = True
+                rewritten.append(json.dumps(d))
+            if changed:
+                # Same atomic-replace contract as mark_delivered — a reader
+                # in the other process must never see a partial file.
+                tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+                tmp.write_text("\n".join(rewritten) + "\n")
+                os.replace(tmp, self.path)
+        return changed
+
     def peek_due_for_announce(self) -> list[QueuedNotification]:
         """M21 — return notifications that still need attention:
         urgent + unacknowledged (re-announce on next idle tick), OR
@@ -448,7 +486,9 @@ class NotificationQueue:
                 if d.get("burnedin"):
                     continue   # hit re-announce cap; quiescent until ACK
                 # Only urgent ones loop until ACK
-                urgency = (d.get("request") or {}).get("urgency") or "medium"
+                urgency = effective_urgency(
+                                (d.get("request") or {}).get("urgency"),
+                                (d.get("classified") or {}).get("urgency"))
                 if urgency not in ("high", "critical"):
                     continue
                 filtered = {k: d[k] for k in known if k in d}

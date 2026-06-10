@@ -67,6 +67,32 @@ def _next_reannounce_delay(announce_count: int) -> float:
         return _REANNOUNCE_BACKOFF_S[idx]
     return _REANNOUNCE_BACKOFF_S[-1]
 
+
+_URGENCY_LIFECYCLE_RANK: dict[str, int] = {
+    "low": 0, "medium": 1, "high": 2, "critical": 3,
+}
+
+
+def effective_urgency(request_urgency: str | None,
+                      classified_urgency: str | None) -> str:
+    """M24 QA 2026-06-10 (finding 5) — the urgency the LIFECYCLE keys off:
+    the HIGHER-ranked of the explicit request urgency and the persisted
+    announce-time classification. An LLM misclassification can never
+    downgrade an explicit urgency; a request sent without one gains the
+    full lifecycle (M21 nag schedule, quiet bypass, no auto-ACK) when the
+    classifier rates it above the sender's silence. Unknown values are
+    ignored; both missing → "medium" (the historical default).
+    """
+    req = request_urgency if request_urgency in _URGENCY_LIFECYCLE_RANK else None
+    cls = classified_urgency if classified_urgency in _URGENCY_LIFECYCLE_RANK else None
+    if req is None and cls is None:
+        return "medium"
+    if req is None:
+        return cls  # type: ignore[return-value]
+    if cls is None:
+        return req
+    return req if _URGENCY_LIFECYCLE_RANK[req] >= _URGENCY_LIFECYCLE_RANK[cls] else cls
+
 Urgency = Literal["low", "medium", "high", "critical"]
 NotifyIntent = Literal["alert", "inform", "celebrate", "reminder", "question", "status"]
 Prosody = Literal["calm", "warm", "energetic", "terse", "serious"]
