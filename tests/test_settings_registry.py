@@ -11,12 +11,14 @@ import pytest
 from reachy_subconscious_expression_app import antenna, autosleep
 from reachy_subconscious_expression_app.guard import boot as guard_boot
 from reachy_subconscious_expression_app.guard import settings as guard_settings
+from reachy_subconscious_expression_app.webui import hud
 from reachy_subconscious_expression_app.webui import settings_registry as reg
 
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
+    monkeypatch.setattr(hud, "HUD_2D_FILE", tmp_path / "hud-2d")
     monkeypatch.setattr(autosleep, "AUTOSLEEP_FILE", tmp_path / "autosleep.json")
     monkeypatch.setattr(guard_boot, "GUARD_ON_BOOT_FILE", tmp_path / "guard-on-boot")
     monkeypatch.setattr(
@@ -248,3 +250,33 @@ def test_notify_intro_pool_put_validates_and_clears(_notify_isolation):
     assert not ok
     assert s.clear() is True
     assert s.get() == {"mode": "by_source"}
+
+
+# --- M92 — 2D HUD toggle ---------------------------------------------------
+
+
+def test_hud_2d_in_snapshot_default_on():
+    snap = reg.snapshot()
+    s = next(x for x in snap if x["key"] == "hud_2d")
+    assert s["value"] == {"enabled": True}      # default ON
+    assert s["auto_save"] is True               # single bool -> instant save
+    assert s["tier"] == "family"
+    assert [f["name"] for f in s["fields"]] == ["enabled"]
+    assert s["fields"][0]["type"] == "bool"
+
+
+def test_hud_2d_put_roundtrip_and_persists():
+    setting = reg.by_key("hud_2d")
+    ok, err = setting.put({"enabled": False})
+    assert ok and err == ""
+    assert setting.get() == {"enabled": False}
+    # persisted to the file-backed toggle (survives a reboot)
+    assert hud.HUD_2D_FILE.read_text().strip() == "off"
+    ok, _ = setting.put({"enabled": True})
+    assert ok and setting.get() == {"enabled": True}
+
+
+def test_hud_2d_put_rejects_missing_key():
+    setting = reg.by_key("hud_2d")
+    ok, err = setting.put({})
+    assert not ok and "enabled" in err

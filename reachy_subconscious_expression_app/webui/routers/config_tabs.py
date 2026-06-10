@@ -352,7 +352,13 @@ def register(app) -> None:
     async def signals(request: Request) -> HTMLResponse:
         # Read-only telemetry. (The M71 simulate-wake picker moved to the
         # Motors tab along with the rest of the operator controls.)
-        return _render(request, "signals", snap=src.signals_snapshot())
+        # M92 — `hud_2d` gates the 2D HUD section server-side: the template
+        # only emits the HUD markup while the registry toggle (Settings →
+        # "2D HUD", default on) is on. Read at request time so a flip shows
+        # up on the next page load without a restart.
+        from .. import hud as hud2d
+        return _render(request, "signals", snap=src.signals_snapshot(),
+                       hud_2d=hud2d.enabled())
 
     @app.get("/skills", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)

@@ -221,6 +221,20 @@ def _guard_gallery_rotate_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _hud_2d_get() -> dict:
+    from . import hud
+    return {"enabled": hud.enabled()}
+
+
+def _hud_2d_put(v: dict) -> tuple[bool, str]:
+    from . import hud
+    try:
+        hud.set_enabled(bool(v["enabled"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
 def _notify_batch_llm_get() -> dict:
     from ..notifications import batch_summary_llm_active
     return {"enabled": batch_summary_llm_active()}
@@ -366,6 +380,17 @@ REGISTRY: list[Setting] = [
               "Off by default. Tune the class thresholds on the Signals tab."),
         fields=[Field("enabled", "bool", "Antennas follow noise")],
         get=_antenna_get, put=_antenna_put, tier="family", auto_save=True,
+    ),
+    Setting(
+        key="hud_2d",
+        label="2D HUD",
+        help=("When on (default), the Signals tab shows the M92 2D HUD — a "
+              "schematic of the robot with callout boxes (head, antennas, "
+              "Stewart neck, body-yaw base, camera, mic, speaker) that light "
+              "up while their part is in use and fade out afterwards. Turn "
+              "off to hide the HUD (the 3D widget stays either way)."),
+        fields=[Field("enabled", "bool", "2D HUD")],
+        get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
     ),
     Setting(
         key="notify_batch_summary_llm",
