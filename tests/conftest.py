@@ -91,6 +91,22 @@ def _isolate_persona_file(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_wake_armed_set(monkeypatch, tmp_path):
+    """Redirect the M67 file-backed wake-word armed-set into the test's tmp dir.
+
+    ``wakewords.armed_set.armed_file()`` resolves ``REACHY_WAKE_ARMED_FILE``
+    on every call, so defaulting it here guarantees no test can read the
+    operator's real ``~/.local/state/reachy/wake-armed.json`` — or, far
+    worse, WRITE it via ``POST /wake_words/armed`` and live-re-arm the
+    RUNNING robot's listener (the guardian polls that file once a second).
+    Resolution-at-call-time + per-test env keeps it hermetic regardless of
+    import order (the personas-file lesson above). Tests needing a specific
+    path still override the env var in their own body.
+    """
+    monkeypatch.setenv("REACHY_WAKE_ARMED_FILE", str(tmp_path / "wake-armed.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_mood_state(monkeypatch, tmp_path):
     """Redirect the module-level mood singleton into the test's tmp dir.
 

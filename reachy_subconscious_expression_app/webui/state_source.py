@@ -103,6 +103,13 @@ class WakeWord:
     library: str  # "microWakeWord" | "openWakeWord"
     selected: bool
     is_stop: bool = False
+    # M67 — interactive Wake Words tab fields. Defaults keep the legacy
+    # wake_words(selected_name=...) callers byte-compatible.
+    armed: bool = False
+    is_default: bool = False
+    broken: bool = False
+    broken_reason: str = ""
+    mode: str = ""  # display-only, via capabilities.wake_mode_for (M64 seam)
 
 
 def _wakeword_library(json_path: Path) -> str:
@@ -118,11 +125,22 @@ def _wakeword_library(json_path: Path) -> str:
     return "microWakeWord"
 
 
-def wake_words(selected_name: str = "okay_nabu") -> list[WakeWord]:
+def wake_words(selected_name: str = "okay_nabu",
+               armed_names: set[str] | None = None,
+               default_name: str | None = None) -> list[WakeWord]:
     """List bundled wake words discovered in WAKEWORDS_DIR.
 
     Each is a .json + .tflite pair. Names ending in 'stop' are stop-words.
+
+    M67 — when ``armed_names`` is given (the interactive tab), each row also
+    carries armed / is_default / broken(+reason) / mode; ``selected`` then
+    mirrors ``armed`` so legacy template classes keep highlighting the live
+    set. Legacy callers passing only ``selected_name`` are unchanged.
     """
+    from reachy_subconscious_expression_app.capabilities import wake_mode_for
+    from reachy_subconscious_expression_app.wakewords.armed_set import (
+        BROKEN_MODELS,
+    )
     if not WAKEWORDS_DIR.exists():
         return []
     items: list[WakeWord] = []
@@ -131,11 +149,18 @@ def wake_words(selected_name: str = "okay_nabu") -> list[WakeWord]:
         if name == "openWakeWord":
             continue
         lib = _wakeword_library(json_path)
+        armed = (name in armed_names) if armed_names is not None else False
         items.append(WakeWord(
             name=name,
             library=lib,
-            selected=(name == selected_name),
+            selected=(armed if armed_names is not None
+                      else name == selected_name),
             is_stop=(name == "stop"),
+            armed=armed,
+            is_default=(name == default_name),
+            broken=(name in BROKEN_MODELS),
+            broken_reason=BROKEN_MODELS.get(name, ""),
+            mode=wake_mode_for(name),
         ))
     return items
 

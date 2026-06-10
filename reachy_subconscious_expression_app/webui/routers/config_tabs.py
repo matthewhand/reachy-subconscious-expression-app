@@ -23,6 +23,15 @@ from __future__ import annotations
 # handler bodies (resolved via the closure), so those stay register()-locals.
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict
+
+
+class _WakeArmedBody(BaseModel):
+    """POST /wake_words/armed body (M67). ``default`` optional — omitted
+    keeps/derives the head of the armed list as the default."""
+    model_config = ConfigDict(extra="forbid")
+    armed: list[str]
+    default: str | None = None
 
 
 def register(app) -> None:
@@ -55,10 +64,82 @@ def register(app) -> None:
             armed=armed,
         )
 
+    def _wake_armed_payload() -> dict:
+        """Effective armed-set view shared by the tab render + the JSON GET.
+
+        ``armed``/``default`` come from the FULL precedence chain
+        (file > REACHY_WAKE_MODELS env > DEFAULT_WAKE_MODELS) via
+        ``resolve_wake_models``; ``source`` says which layer won so the UI
+        can explain itself.
+        """
+        import os as _os
+        from reachy_subconscious_expression_app.guardian.orchestrator import (
+            resolve_wake_models,
+        )
+        from reachy_subconscious_expression_app.wakewords import armed_set
+        from reachy_subconscious_expression_app.wakewords.registry import (
+            STOP_WORD_NAME, list_models,
+        )
+        resolved = resolve_wake_models()
+        default = armed_set.effective_default(resolved)
+        if armed_set.armed_override() is not None:
+            source = "file"
+        elif (_os.environ.get("REACHY_WAKE_MODELS") or "").strip():
+            source = "env"
+        else:
+            source = "defaults"
+        names = sorted(list_models().keys())
+        return {
+            "armed": resolved,
+            "default": default,
+            "source": source,
+            "available": names,
+            "broken": dict(armed_set.BROKEN_MODELS),
+            "stop_word": STOP_WORD_NAME,
+        }
+
     @app.get("/wake_words", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def wake_words(request: Request) -> HTMLResponse:
-        return _render(request, "wake_words", words=src.wake_words())
+        """M67 — interactive Wake Words tab: per-model arm toggles, default
+        picker, broken-model badges, armed count. Saves apply live (~1-3 s,
+        no restart) via the guardian's armed-set file poll."""
+        payload = _wake_armed_payload()
+        return _render(
+            request, "wake_words",
+            words=src.wake_words(armed_names=set(payload["armed"]),
+                                 default_name=payload["default"]),
+            # Seeded into the Alpine x-data attribute as single-quoted JS
+            # strings (model names are [a-z_]) — double-quoted JSON would
+            # terminate the double-quoted HTML attribute.
+            armed_seed=payload["armed"],
+            default_name=payload["default"],
+            armed_source=payload["source"],
+        )
+
+    @app.get("/wake_words/armed", tags=["control"], dependencies=_FAMILY)
+    async def get_wake_armed() -> dict:
+        """M67 — the effective armed-set (resolved through the file > env >
+        defaults precedence chain) + which layer won + the broken map."""
+        return _wake_armed_payload()
+
+    @app.post("/wake_words/armed", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_wake_armed(body: _WakeArmedBody) -> JSONResponse:
+        """M67 — persist the armed-set (+ default) to the file-backed store
+        (FAMILY). 400 on: empty set (at least one model must stay armed),
+        unknown names, the stop-word, the known-broken ``hey_monster``, or a
+        default outside the armed set. The RUNNING guardian polls the file
+        once a second and re-arms the listener in-place — applied in
+        typically <2 s (worst ~3 s), no service restart."""
+        from reachy_subconscious_expression_app.wakewords import armed_set
+
+        try:
+            armed_set.set_armed(body.armed, default=body.default)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)},
+                                status_code=400)
+        return JSONResponse({"ok": True, **_wake_armed_payload()})
 
     @app.get("/behaviours", tags=["webui"], dependencies=_FAMILY)
     async def behaviours(request: Request) -> RedirectResponse:

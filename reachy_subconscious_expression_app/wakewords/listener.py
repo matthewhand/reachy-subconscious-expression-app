@@ -89,6 +89,7 @@ class WakeWordListener:
         *,
         sample_rate: int = SAMPLE_RATE_HZ,
         block_size: int = BLOCK_SIZE,
+        sensitivity: Optional[WakeSensitivitySchedule] = None,
     ) -> None:
         if isinstance(model_name, str):
             self.model_names: list[str] = [model_name]
@@ -121,7 +122,11 @@ class WakeWordListener:
         # real wake is accepted. NOT engaged is the identity state: is_locked
         # False, effective_threshold == base — so until on_sleep() is ever
         # called the detection path below is byte-for-byte unchanged.
-        self._sensitivity = WakeSensitivitySchedule()
+        # M67 — ``sensitivity`` lets the guardian's live re-arm hand the
+        # REPLACEMENT listener the outgoing listener's schedule, so a model
+        # swap during the post-sleep lockout/ramp cannot reset the curve.
+        # None (every other caller) keeps the historical fresh instance.
+        self._sensitivity = sensitivity or WakeSensitivitySchedule()
 
     # ---- lifecycle -------------------------------------------------------
 

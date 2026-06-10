@@ -39,6 +39,37 @@ GUARD_WAKE_MODEL = "alexa"
 STOP_WORD = "stop"
 
 
+def wake_mode_for(wake_id: str) -> str:
+    """M64 SEAM — the display MODE of a wake-word (what saying it does).
+
+    M67 shows this in the Wake Words table; M64 (wakeword → mode routing,
+    NOT built yet) will replace this static derivation with its file-backed,
+    WebUI-editable mapping — when it lands, THIS function is the single
+    call-site to repoint (the UI and routes already read modes only through
+    it; no routing decisions are made off this value today).
+
+    Static derivation, mirroring the orchestrator's actual dispatch:
+      * the help word   -> "help / announce (action)"
+      * the guard word  -> "guard toggle (action)"
+      * persona words   -> "chat — <Persona>"
+      * the stop word   -> "stop word"
+      * anything else   -> "unassigned"
+    """
+    if wake_id == HELP_WAKE_MODEL:
+        return "help / announce (action)"
+    if wake_id == GUARD_WAKE_MODEL:
+        return "guard toggle (action)"
+    if wake_id == STOP_WORD:
+        return "stop word"
+    try:
+        p = personas.persona_for_wake(wake_id)
+    except Exception:
+        p = None
+    if p is not None:
+        return f"chat — {p.name}"
+    return "unassigned"
+
+
 def humanize_wake_id(wake_id: str) -> str:
     """``"okay_nabu"`` -> ``"okay nabu"`` so TTS reads it as words, not an id."""
     return wake_id.replace("_", " ").strip()

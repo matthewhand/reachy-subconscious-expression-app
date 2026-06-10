@@ -33,6 +33,7 @@ from ..subconscious.service import SubconsciousService
 from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..volume import VolumeController
+from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
@@ -151,13 +152,30 @@ def resolve_wake_models(
     env_value: str | None = None,
     available: dict | None = None,
 ) -> list[str]:
-    """Parse REACHY_WAKE_MODELS (CSV) and validate names against the bundled set.
+    """Resolve the armed wake-model list. Precedence (M67):
 
-    Empty / unset → ``DEFAULT_WAKE_MODELS``. Unknown names log WARN and are
-    dropped. If every name is unknown, falls back to ``[DEFAULT_WAKE]`` so the
-    listener can still start (better one model than none).
+        file-backed armed-set (``wakewords.armed_set``, WebUI-managed)
+          > ``REACHY_WAKE_MODELS`` env (CSV)
+          > ``DEFAULT_WAKE_MODELS``
+
+    The file override is validated + default-first ordered by
+    ``armed_set.armed_override``; an unusable file (absent / corrupt / no
+    valid names) falls through to the historical env chain. Env parsing:
+    empty / unset → ``DEFAULT_WAKE_MODELS``; unknown names log WARN and are
+    dropped; if every name is unknown, falls back to ``[DEFAULT_WAKE]`` so
+    the listener can still start (better one model than none). Passing an
+    explicit ``env_value`` (tests) skips the file override — it asks
+    specifically for the env-parse behaviour.
     """
     if env_value is None:
+        # M67 — the operator's file-backed armed-set wins over everything.
+        try:
+            file_set = wake_armed_set.armed_override(available=available)
+        except Exception:
+            log.exception("armed-set file read failed; falling back to env")
+            file_set = None
+        if file_set is not None:
+            return file_set
         env_value = os.environ.get("REACHY_WAKE_MODELS", "")
     raw = [tok.strip() for tok in env_value.split(",") if tok.strip()]
     if not raw:
@@ -407,6 +425,18 @@ class Guardian:
             self.wake_models = [wake_model]
         else:
             self.wake_models = list(wake_model)
+        # M67 — an EXPLICIT ctor wake_model pins the set: the file-backed
+        # armed-set poll must not override a caller that asked for specific
+        # models (tests, special deployments). The config-driven default
+        # (wake_model=None — every live entrypoint) stays live-reloadable.
+        self._wake_models_pinned = wake_model is not None
+        # M67 — change-detection token for the armed-set file ((mtime_ns,
+        # size) or None); baselined when the listener starts so a pre-boot
+        # file doesn't trigger a spurious re-arm on the first tick.
+        self._wake_armed_sig: tuple[int, int] | None = None
+        # M67 — injectable listener factory so re-arm tests swap in a fake
+        # without monkeypatching the module symbol.
+        self._listener_factory = WakeWordListener
         # Back-compat: expose the first model as .wake_model so existing
         # callers that read it (e.g. log scrapers) keep working.
         self.wake_model = self.wake_models[0]
@@ -536,6 +566,81 @@ class Guardian:
             self._listener.resume()
         except Exception:
             log.debug("arm wake-word failed (non-fatal)", exc_info=True)
+
+    # ---- M67 — live re-arm on armed-set file change -----------------------
+
+    def _poll_wake_armed_set(self) -> bool:
+        """One cheap change-detection tick for the file-backed armed-set.
+
+        Called from the main run loop once a second. Compares the store
+        file's (mtime_ns, size) signature against the last seen value; on a
+        change, re-resolves the full precedence chain and — when the model
+        list actually differs — swaps the listener via
+        :meth:`_rearm_listener`. Returns True iff a re-arm happened.
+
+        Re-arm latency: <=1 s poll + the old listener's stop-join (bounded
+        2 s) + new detector load (~tens of ms per model) — typically <2 s,
+        worst-case ~3 s. No service restart.
+
+        Skipped entirely when the ctor pinned an explicit model set, or
+        before run() has started a listener (nothing to re-arm yet).
+        """
+        if self._wake_models_pinned or self._listener is None:
+            return False
+        sig = wake_armed_set.file_signature()
+        if sig == self._wake_armed_sig:
+            return False
+        self._wake_armed_sig = sig
+        new_models = resolve_wake_models()
+        if new_models == self.wake_models:
+            log.info("armed-set file changed but resolves to the current "
+                     "set %s — listener kept", self.wake_models)
+            return False
+        return self._rearm_listener(new_models)
+
+    def _rearm_listener(self, new_models: list[str]) -> bool:
+        """Swap the live listener for one armed with ``new_models``.
+
+        Runs under ``_lifecycle_lock`` so it can't interleave with a
+        sleep()/wake() that pauses/resumes the listener mid-swap. The
+        replacement CARRIES OVER the two pieces of live listener state:
+
+          * the M59.7 arm gate — a swap during an active conversation must
+            come up PAUSED, or the robot's own TTS could false-trigger it;
+          * the M89 sleep→wake sensitivity schedule (shared instance, via
+            the listener's ``sensitivity=`` ctor arg) — a swap during the
+            post-sleep lockout/ramp must not reset the curve.
+
+        Best-effort: any failure leaves whatever listener is currently
+        assigned running and returns False (next file change retries).
+        """
+        with self._lifecycle_lock:
+            old = self._listener
+            if old is None:
+                return False
+            try:
+                new = self._listener_factory(
+                    new_models, on_detected=self._on_wake_event,
+                    sensitivity=old.sensitivity_schedule,
+                )
+                if not old.is_armed():
+                    new.pause()
+                old.stop()
+                self._listener = new
+                new.start()
+            except Exception:
+                log.exception("listener re-arm failed; keeping current set %s",
+                              self.wake_models)
+                return False
+            previous = self.wake_models
+            self.wake_models = list(new_models)
+            self.wake_model = self.wake_models[0]
+            log.info("listener re-armed on armed-set change: %s -> %s",
+                     previous, self.wake_models)
+            # Republish so the WebUI badge reflects the (possibly changed)
+            # armed flag of the fresh listener immediately.
+            self._publish_state()
+            return True
 
     def _engage_sleep_sensitivity(self) -> None:
         """M89 — start the sleep→wake sensitivity curve on the listener.
@@ -730,10 +835,13 @@ class Guardian:
         # Wake-word listener is always alive — even while SLEEPING. That's the
         # mic-driven path back to IDLE. Pass the full list so all configured
         # wake models load in parallel (default pair: okay_nabu + okay_computer).
-        self._listener = WakeWordListener(
+        self._listener = self._listener_factory(
             self.wake_models, on_detected=self._on_wake_event,
         )
         self._listener.start()
+        # M67 — baseline the armed-set file signature AFTER the listener is
+        # up so the poll below only reacts to changes made from now on.
+        self._wake_armed_sig = wake_armed_set.file_signature()
 
         # M59.1 — publish once at startup so the WebUI shows the real state
         # before any transition happens (e.g. boot-into-IDLE). MUST come
@@ -841,9 +949,17 @@ class Guardian:
             except Exception:
                 log.exception("boot announce enqueue failed (non-fatal)")
 
-        # Main loop just waits; the work happens in event handlers.
+        # Main loop waits 1 s per tick; the work happens in event handlers.
+        # M67 — each tick also runs the cheap armed-set change check (one
+        # stat()); on a file change the listener is swapped in-place, so a
+        # WebUI save applies in ~1 s + the old listener's stop-join (<=2 s)
+        # — worst-case ~3 s, NO service restart.
         while not self._stop.is_set():
             self._stop.wait(1.0)
+            try:
+                self._poll_wake_armed_set()
+            except Exception:
+                log.exception("armed-set poll raised; continuing")
 
         log.info("guardian stopping")
         self._stop_subconscious()

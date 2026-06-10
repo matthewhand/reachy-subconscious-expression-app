@@ -3,36 +3,125 @@
 
 <section>
   <h2>Wake words</h2>
-  <p class="muted">9 wake-word models bundled, all on-device (pymicro_wakeword + pyopen_wakeword). The guardian's listener loads multiple models simultaneously and any of them can wake the robot.</p>
+  <p class="muted">9 wake-word models bundled, all on-device (pymicro_wakeword + pyopen_wakeword). The guardian's listener loads every armed model simultaneously and any of them can wake the robot.</p>
   <p class="muted">
-    The active set is controlled by the <code>REACHY_WAKE_MODELS</code> env var (CSV of model names from the table below). Unset / empty falls back to the default pair: <code>okay_nabu</code> + <code>okay_computer</code>. <code>stop</code> is always loaded as a stop-word.
-  </p>
-  <p class="muted">
-    To change: edit <code>~/reachy-boot/.env</code> (e.g. <code>REACHY_WAKE_MODELS=okay_nabu,hey_luna</code>) then restart the guardian service. A UI control for live selection is not yet wired.
+    Arm/disarm models and pick the default below — saves persist to the file-backed armed-set
+    (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian re-arms the
+    listener live (typically &lt;2&nbsp;s, no restart). Precedence: this page's saved set
+    &gt; the <code>REACHY_WAKE_MODELS</code> env var &gt; the built-in default set.
+    Current source: <code data-testid="wake-armed-source">{{ armed_source }}</code>.
+    <code>stop</code> is always loaded as the stop-word, never armable.
   </p>
 </section>
 
-<div class="scroll-x">
-<table class="wake-words">
-  <thead>
-    <tr><th>Wake word</th><th>Library</th><th>Status</th></tr>
-  </thead>
-  <tbody>
-    {% for w in words %}
-      <tr class="{{ 'selected' if w.selected else '' }} {{ 'stop-word' if w.is_stop else '' }}">
-        <td><code>{{ w.name }}</code></td>
-        <td>{{ w.library }}</td>
-        <td>
-          <span class="badge on-device">🤖</span>
-          {% if w.is_stop %}stop-word (always on){% elif w.selected %}selected{% else %}available{% endif %}
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="3" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
-    {% endfor %}
-  </tbody>
-</table>
-</div>
+<!-- M67 — interactive armed-set editor. State lives in this Alpine component
+     (seeded server-side); Save POSTs the whole set to /wake_words/armed with
+     merge-free replace semantics. At least one model must stay armed (the
+     server 400s otherwise); the default radio is constrained to armed rows
+     and re-homed client-side when its row is disarmed. -->
+<section class="prompt-card" x-data="{
+    armed: [{% for n in armed_seed %}'{{ n }}',{% endfor %}],
+    def: '{{ default_name }}',
+    msg: '',
+    ok: null,
+    isArmed(n) { return this.armed.includes(n) },
+    toggle(n) {
+      if (this.isArmed(n)) {
+        this.armed = this.armed.filter(x => x !== n);
+        if (this.def === n) this.def = this.armed[0] || '';
+      } else {
+        this.armed = this.armed.concat([n]);
+        if (!this.def) this.def = n;
+      }
+    },
+    async save() {
+      this.msg = ''; this.ok = null;
+      try {
+        const r = await fetch('/wake_words/armed', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ armed: this.armed, default: this.def || null }) });
+        const b = await r.json();
+        this.ok = r.ok && b.ok;
+        this.msg = this.ok ? 'saved ✓ — listener re-arms within ~2 s'
+                           : (b.error || 'rejected');
+      } catch (e) { this.ok = false; this.msg = 'save failed'; }
+    },
+  }">
+  <div class="meta" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <strong data-testid="wake-armed-count"
+            x-text="armed.length + ' of {{ words | selectattr('is_stop', 'false') | list | length }} models armed'"></strong>
+    <span class="muted" style="font-size:12px">default: <code x-text="def || '—'"></code></span>
+  </div>
+
+  <div class="scroll-x">
+  <table class="wake-words">
+    <thead>
+      <tr><th>Armed</th><th>Default</th><th>Wake word</th><th>Mode</th><th>Library</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      {% for w in words %}
+        <tr :class="isArmed('{{ w.name }}') ? 'selected' : ''"
+            class="{{ 'stop-word' if w.is_stop else '' }}">
+          <td>
+            {% if w.is_stop or w.broken %}
+              <input type="checkbox" disabled data-testid="wake-toggle-{{ w.name }}">
+            {% else %}
+              <input type="checkbox" :checked="isArmed('{{ w.name }}')"
+                     @change="toggle('{{ w.name }}')"
+                     data-testid="wake-toggle-{{ w.name }}">
+            {% endif %}
+          </td>
+          <td>
+            {% if w.is_stop or w.broken %}
+              <input type="radio" name="default_wake" disabled
+                     data-testid="wake-default-{{ w.name }}">
+            {% else %}
+              <input type="radio" name="default_wake"
+                     :checked="def === '{{ w.name }}'"
+                     :disabled="!isArmed('{{ w.name }}')"
+                     @change="def = '{{ w.name }}'"
+                     data-testid="wake-default-{{ w.name }}">
+            {% endif %}
+          </td>
+          <td><code>{{ w.name }}</code></td>
+          <td class="muted" style="font-size:12px">{{ w.mode }}</td>
+          <td>{{ w.library }}</td>
+          <td>
+            {% if w.broken %}
+              <span class="badge" data-testid="wake-broken-badge"
+                    style="background:#7f1d1d;color:#fecaca"
+                    title="{{ w.broken_reason }}">broken — not armable</span>
+            {% elif w.is_stop %}
+              <span class="badge on-device">🤖</span> stop-word (always on)
+            {% else %}
+              <span class="badge on-device">🤖</span>
+              <span x-text="isArmed('{{ w.name }}') ? 'armed' : 'available'"></span>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="actions">
+    <button type="button" class="btn btn--primary" @click="save()"
+            data-testid="wake-save">Save armed set</button>
+    <span data-testid="wake-save-msg" x-show="msg" x-transition
+          :style="'font-size:12px;color:' + (ok ? '#4ade80' : '#f87171')"
+          x-text="msg"></span>
+  </div>
+  <p class="muted" style="font-size:11px">
+    At least one model must stay armed. <code>hey_monster</code> (Boris) is
+    known-broken — its bundled .tflite is incompatible with the
+    pymicro_wakeword runtime — and cannot be armed until a replacement model
+    ships; the Boris persona stays selectable on the Personas tab. The
+    <em>Mode</em> column is informational today; wakeword→mode routing lands
+    with M64.
+  </p>
+</section>
 
 <section>
   <h3>Background</h3>
