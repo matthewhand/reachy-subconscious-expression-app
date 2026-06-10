@@ -5,7 +5,7 @@ source-of-truth for screenshots referenced by USER_GUIDE.md in the
 docs repo.
 
 Run via:
-    pytest tests/e2e/test_capture_screenshots.py
+    REACHY_CAPTURE_SCREENSHOTS=1 pytest tests/e2e/test_capture_screenshots.py
 
 Output: writes a PNG per tab to either
     $REACHY_SCREENSHOTS_DIR  (if set)
@@ -14,6 +14,12 @@ or
 
 When you regenerate, commit the diff in the docs repo so the guide
 images stay current with the live UI.
+
+Skipped unless REACHY_CAPTURE_SCREENSHOTS=1 (2026-06-10): live-data
+widgets (charts, uptime counters) make every capture byte-differ, so a
+routine full-suite run perpetually dirtied the docs repo with rendering
+jitter. Regeneration is now an explicit act, like the docs commit it
+feeds. The render-at-200 smoke coverage lives on in the other e2e suites.
 """
 
 from __future__ import annotations
@@ -33,10 +39,18 @@ def _has_playwright_browser() -> bool:
     return cache.exists() and any(p.name.startswith("chromium") for p in cache.iterdir())
 
 
-pytestmark = pytest.mark.skipif(
-    not _has_playwright_browser(),
-    reason="playwright + chromium not installed",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not _has_playwright_browser(),
+        reason="playwright + chromium not installed",
+    ),
+    pytest.mark.skipif(
+        os.environ.get("REACHY_CAPTURE_SCREENSHOTS") != "1",
+        reason="screenshot regeneration is explicit — set "
+               "REACHY_CAPTURE_SCREENSHOTS=1 (captures byte-differ every "
+               "run and dirty the docs repo)",
+    ),
+]
 
 
 # 12 tabs in nav order — order matters for the user guide layout
