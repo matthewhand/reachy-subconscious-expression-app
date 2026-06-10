@@ -231,3 +231,47 @@ def test_agent_tool_survives_raising_record_event(mood_broken):
     tool = DelegateToAgentTool(runner=_runner_done)
     out = asyncio.run(tool(None, task="look this up"))
     assert out == {"status": "done", "output": "the answer"}
+
+
+# ---- transcript tap (chat content sentiment, M27 finish) ---------------------
+
+
+def test_compliment_turn_layers_user_compliment(tmp_path, mood_spy):
+    tap = tt.install_transcript_tap(tmp_path / "chat.jsonl")
+    try:
+        _log_transcript("user", "good robot, well done!")
+    finally:
+        tt.remove_transcript_tap(tap)
+    assert mood_spy == ["user_speaks", "user_compliment"]
+
+
+def test_complaint_turn_layers_user_complaint(tmp_path, mood_spy):
+    tap = tt.install_transcript_tap(tmp_path / "chat.jsonl")
+    try:
+        _log_transcript("user", "stop it, you are too loud")
+    finally:
+        tt.remove_transcript_tap(tap)
+    assert mood_spy == ["user_speaks", "user_complaint"]
+
+
+def test_assistant_compliment_text_records_nothing(tmp_path, mood_spy):
+    """Sentiment only applies to USER turns — the robot praising itself
+    must not feed its own mood."""
+    tap = tt.install_transcript_tap(tmp_path / "chat.jsonl")
+    try:
+        _log_transcript("assistant", "great, well done, thank you")
+    finally:
+        tt.remove_transcript_tap(tap)
+    assert mood_spy == []
+
+
+def test_sentiment_turn_still_appends_when_mood_breaks(tmp_path, mood_broken):
+    """Failure isolation holds on the new content path too."""
+    hist = tmp_path / "chat.jsonl"
+    tap = tt.install_transcript_tap(hist)
+    try:
+        _log_transcript("user", "good robot")
+    finally:
+        tt.remove_transcript_tap(tap)
+    assert tap.written == 1
+    assert "good robot" in hist.read_text()
