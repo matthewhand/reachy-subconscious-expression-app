@@ -34,6 +34,7 @@ from . import (
     diary,
     settings,
     motors,
+    express,
 )
 
 
@@ -64,3 +65,4 @@ def register_all(app) -> None:
     diary.register(app)
     settings.register(app)
     motors.register(app)
+    express.register(app)

@@ -11,7 +11,7 @@ directly.
 from __future__ import annotations
 
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 # ---------- auto-sleep config (toggle + idle timeout) --------------------
@@ -41,6 +41,15 @@ class _AntennaBody(BaseModel):
     enabled: bool
 
 
+class _NightVolumeBody(BaseModel):
+    """POST /night_volume body — all fields optional (merge semantics)."""
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+    start: str | None = None        # "HH:MM"
+    end: str | None = None          # "HH:MM"
+    volume_pct: int | None = None   # 0..100
+
+
 def register(app) -> None:
     from .. import server as S
 
@@ -67,6 +76,32 @@ def register(app) -> None:
                 {"ok": False, "error": "idle_s must be a positive number"},
                 status_code=400)
         return JSONResponse({"ok": True, "enabled": body.enabled, "idle_s": body.idle_s})
+
+    @app.get("/night_volume", tags=["control"])
+    async def get_night_volume() -> dict:
+        """M58 — night-volume status: effective config + current phase
+        (day / night / disabled) + the stored pre-night day level."""
+        from reachy_subconscious_expression_app import night_volume
+
+        return night_volume.status()
+
+    @app.post("/night_volume", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_night_volume(body: _NightVolumeBody) -> JSONResponse:
+        """M58 — persist night-volume config (FAMILY). Merge semantics:
+        only the supplied fields change. The scheduler re-reads the file
+        every minute, so edits apply without a restart. 400 on a malformed
+        HH:MM."""
+        from reachy_subconscious_expression_app import night_volume
+
+        try:
+            cfg = night_volume.set_config(
+                enabled=body.enabled, start=body.start,
+                end=body.end, volume_pct=body.volume_pct)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)},
+                                status_code=400)
+        return JSONResponse({"ok": True, **cfg})
 
     @app.get("/antenna", tags=["control"])
     async def get_antenna() -> dict:

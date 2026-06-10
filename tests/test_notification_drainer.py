@@ -2678,7 +2678,7 @@ def test_m2013_executor_early_stops_when_tts_finishes_mid_sequence(
     # Stub the TTS pipeline: get_engine returns a fake engine whose
     # synthesize_to_wav returns the fake wav path immediately.
     class _FakeEngine:
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             return str(fake_wav)
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.tts.engines.get_engine",
@@ -2762,7 +2762,7 @@ def test_m2013_executor_closer_holds_when_tts_outlasts_sequence(
     )
 
     class _FakeEngine:
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             return str(fake_wav)
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.tts.engines.get_engine",
@@ -2841,7 +2841,7 @@ def test_m2013_executor_single_stage_preserves_legacy_aplay_path(
     )
 
     class _FakeEngine:
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             return str(fake_wav)
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.tts.engines.get_engine",
@@ -2899,3 +2899,135 @@ def test_m2013_notify_anim_max_stages_helper_env_parsing(monkeypatch):
     assert _notify_anim_max_stages() == 1  # clamped
     monkeypatch.setenv("REACHY_NOTIFY_ANIM_MAX_STAGES", "abc")
     assert _notify_anim_max_stages() == 3  # fallback to default
+
+
+# ---- M24 QA 2026-06-10 finding 1: the coalesce-skip branch must not consume
+# the M21 re-announce cap ---------------------------------------------------
+
+
+def test_skip_branch_does_not_burn_unacked_urgent_with_shared_state(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+):
+    """Production runs ONE shared coalesce dict across ticks (the module-level
+    _COALESCE_STATE). A high notification that played once is re-surfaced by
+    peek_due_for_announce on the very next 0.1s tick, lands in the coalesce
+    window, and the skip branch used to mark_delivered the SAME id — bumping
+    announce_count 10x/sec until burnedin ~0.3s after the first play. The M21
+    60→180→540s backoff never got to fire a second play.
+
+    Contract: announce_count only increments when a desire is actually
+    enqueued; in-window skip ticks must leave the row untouched."""
+    _force_high_classification(monkeypatch)
+    notif_q.enqueue(NotificationRequest(
+        message="Door forced open", urgency="high",
+        source="agent:cc-dograh",
+    ))
+
+    shared_state: dict = {}     # ONE dict across all ticks, like production
+    plays = 0
+    for _ in range(5):
+        out = drain_notifications_to_desires(
+            notif_queue=notif_q, desires_queue=desires_q,
+            coalesce_state=shared_state,
+        )
+        plays += out["drained"]
+
+    assert plays == 1           # only the first tick is outside the window
+    d = json.loads(notif_q.path.read_text().splitlines()[0])
+    # The whole point: skip ticks didn't inflate the count or burn it in.
+    assert d["announce_count"] == 1
+    assert not d.get("burnedin")
+    # …so the backoff re-fire is still alive for when the window elapses.
+    assert notif_q.peek_due_for_announce() != []
+
+
+def test_skip_branch_still_collapses_true_duplicates(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+):
+    """A genuinely NEW duplicate id (same source+message, never delivered)
+    inside the window must still be marked delivered by the skip branch —
+    that's the dedupe working as designed."""
+    _force_high_classification(monkeypatch)
+    notif_q.enqueue(NotificationRequest(
+        message="Door forced open", urgency="high", source="agent:cc-dograh"))
+
+    shared_state: dict = {}
+    out1 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=shared_state)
+    assert out1["drained"] == 1
+
+    dup = notif_q.enqueue(NotificationRequest(
+        message="Door forced open", urgency="high", source="agent:cc-dograh"))
+    out2 = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=shared_state)
+    assert out2["skipped_coalesced"] >= 1
+    rows = {json.loads(l)["id"]: json.loads(l)
+            for l in notif_q.path.read_text().splitlines() if l.strip()}
+    assert rows[str(dup.id)]["delivered"] is True
+
+
+# ---- M24 QA 2026-06-10 finding 4: quiet-mode critical bypass must coalesce
+
+
+def test_quiet_bypass_coalesces_duplicate_critical_flood(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+    _quiet_file_isolation,
+):
+    """During quiet hours a flood of N identical criticals used to play N
+    times in one tick (the bypass never consulted the coalesce window).
+    Quiet mode must not AMPLIFY duplicate bursts — one play, the rest
+    collapsed (delivered+acked) like the normal path's skip branch."""
+    _quiet_file_isolation.write_text(str(time.time() + 3600))
+    monkeypatch.setattr(
+        notif_mod, "classify_notification",
+        lambda req, **kw: NotificationClassification(
+            urgency="critical", intent="alert",
+            spoken_announcement="Fire!", prosody="serious"))
+
+    for _ in range(4):
+        notif_q.enqueue(NotificationRequest(
+            message="Smoke detected in kitchen", urgency="critical",
+            source="ha:smoke_1"))
+
+    shared_state: dict = {}
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=shared_state)
+
+    assert out["drained"] == 1, f"flood amplified: {out}"
+    assert out["skipped_coalesced"] == 3
+    # All four rows are resolved (no quiet-hours nag backlog) …
+    rows = [json.loads(l) for l in notif_q.path.read_text().splitlines()
+            if l.strip()]
+    assert all(r["delivered"] and r["acknowledged"] for r in rows)
+    # … and exactly ONE play reached the motors. A remote-source play is
+    # the M20.7 intro+content desire PAIR, so assert one pair, not 4 pairs.
+    desire_lines = [l for l in desires_q.path.read_text().splitlines()
+                    if l.strip()] if desires_q.path.exists() else []
+    assert len(desire_lines) <= 2, f"{len(desire_lines)} desires for 1 play"
+
+
+def test_quiet_bypass_distinct_criticals_all_play(
+    notif_q, desires_q, monkeypatch, _snooze_file_isolation,
+    _quiet_file_isolation,
+):
+    """Distinct critical messages (different coalesce keys) must ALL bypass
+    quiet mode in the same tick — the window only collapses duplicates."""
+    _quiet_file_isolation.write_text(str(time.time() + 3600))
+    monkeypatch.setattr(
+        notif_mod, "classify_notification",
+        lambda req, **kw: NotificationClassification(
+            urgency="critical", intent="alert",
+            spoken_announcement="Alert!", prosody="serious"))
+
+    notif_q.enqueue(NotificationRequest(
+        message="Smoke detected", urgency="critical", source="ha:smoke_1"))
+    notif_q.enqueue(NotificationRequest(
+        message="CO detected", urgency="critical", source="ha:co_1"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state={})
+    assert out["drained"] == 2
+    assert out["skipped_coalesced"] == 0

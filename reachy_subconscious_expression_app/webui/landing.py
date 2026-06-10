@@ -240,6 +240,7 @@ _PREFIX_TO_CATEGORY: list[tuple[str, str]] = [
     ("/skills", "skills"),
     ("/prompts", "admin"),
     ("/primitives", "primitives"),
+    ("/express", "expression"),
     ("/sleep", "lifecycle"),
     ("/wake", "lifecycle"),
     ("/health", "lifecycle"),

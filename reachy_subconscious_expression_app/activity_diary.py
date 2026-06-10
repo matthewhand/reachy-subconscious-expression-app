@@ -4,7 +4,8 @@ in ANY mode, tagged with the robot's HEAD END-STATE after the move settled.
 Motivation (operator request): in guard mode some expressions/dances leave the
 head tilted or facing downward. There was no way to tell which primitives are
 "safe" (end roughly level) versus which leave the head pointing at the floor.
-This diary records, per played primitive, the post-move head pose so the
+This diary records, per played primitive, the post-move head pose — flagging
+both a nose-down pitch ("facing down") and a sideways roll ("tilted") — so the
 operator can curate a safe-list from real data instead of guesswork.
 
 Two execution paths feed this log (they are SEPARATE code paths — see the
@@ -45,6 +46,12 @@ TRIM_TRIGGER = 3000
 # Operator-tunable: the raw pitch is always recorded, so the flag is just a
 # convenience and can be recomputed/retuned from the stored data.
 FACING_DOWN_DEG = float(os.environ.get("REACHY_DIARY_FACING_DOWN_DEG", "12"))
+
+# Heuristic threshold (degrees) past which we flag the head as "tilted" — a
+# sideways ROLL away from level. Roll, not total tilt: a head merely turned to
+# the side (yaw, e.g. guard panning) is still a neutral stance. Same deal as
+# above: the raw roll is always recorded, so the flag is retunable after the fact.
+TILTED_DEG = float(os.environ.get("REACHY_DIARY_TILTED_DEG", "15"))
 
 
 def diary_path() -> Path:
@@ -116,7 +123,9 @@ def log_activity(
     duration_s: float | None = None,
     primitives: list[str] | None = None,
 ) -> None:
-    """Append one diary entry for a played primitive plus the head end-state.
+    """Append one diary entry for a played primitive plus the head end-state,
+    flagging ``facing_down`` (nose-down pitch) and ``tilted`` (sideways roll)
+    when the pose is known.
 
     Best-effort: any failure is swallowed (logged at debug) so the caller — a
     motor-execution path — is never disturbed. ``mode`` is "subconscious" or
@@ -139,6 +148,8 @@ def log_activity(
             entry["primitives"] = primitives
         if head and "pitch_deg" in head:
             entry["facing_down"] = bool(head["pitch_deg"] < -FACING_DOWN_DEG)
+        if head and "roll_deg" in head:
+            entry["tilted"] = bool(abs(head["roll_deg"]) > TILTED_DEG)
         p = diary_path()
         with p.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -193,11 +204,14 @@ def read_activities(offset: int = 0, limit: int = 100) -> dict[str, Any]:
 
 def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
     """Aggregate per-primitive curation stats over the whole diary — the
-    operator's "which expressions leave the head down?" view.
+    operator's "which expressions leave the head down or tilted?" view.
 
-    One row per (primitive, kind): play count, mean/worst pitch, how often it
-    ended facing-down, and a derived verdict. Sorted worst-first (most likely
-    to leave the head down) so the risky ones surface at the top.
+    One row per (primitive, kind): play count, mean/worst pitch, mean/worst
+    roll, how often it ended facing-down or tilted (``off_neutral_rate``: the
+    fraction of entries flagged facing-down OR tilted — an entry that is both
+    counts once), and a derived verdict. Sorted worst-first (most likely to
+    leave the head off neutral) so the risky ones surface at the top. Legacy
+    entries written before roll was recorded just count as not-tilted.
     """
     all_entries = read_activities(offset=0, limit=500)["entries"]
     # read_activities caps at 500; pull the full set for the summary instead.
@@ -225,16 +239,24 @@ def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
         kind = e.get("kind") or "?"
         head = e.get("head") or {}
         pitch = head.get("pitch_deg")
+        roll = head.get("roll_deg")
         key = (name, kind)
         r = rows.setdefault(key, {
             "primitive": name, "kind": kind, "count": 0,
-            "_pitches": [], "facing_down_count": 0, "last_ts": None,
+            "_pitches": [], "_rolls": [], "facing_down_count": 0,
+            "tilted_count": 0, "off_neutral_count": 0, "last_ts": None,
         })
         r["count"] += 1
         if isinstance(pitch, (int, float)):
             r["_pitches"].append(float(pitch))
+        if isinstance(roll, (int, float)):
+            r["_rolls"].append(float(roll))
         if e.get("facing_down"):
             r["facing_down_count"] += 1
+        if e.get("tilted"):  # missing key (legacy entry) == not tilted
+            r["tilted_count"] += 1
+        if e.get("facing_down") or e.get("tilted"):
+            r["off_neutral_count"] += 1  # per-entry OR — no double count
         ts = e.get("ts")
         if isinstance(ts, (int, float)):
             r["last_ts"] = ts if r["last_ts"] is None else max(r["last_ts"], ts)
@@ -244,23 +266,33 @@ def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
         if r["count"] < min_samples:
             continue
         pitches = r.pop("_pitches")
+        rolls = r.pop("_rolls")
         mean_pitch = round(sum(pitches) / len(pitches), 2) if pitches else None
         worst_pitch = round(min(pitches), 2) if pitches else None  # most nose-down
+        mean_roll = round(sum(rolls) / len(rolls), 2) if rolls else None
+        # Most-tilted roll either way: largest magnitude, sign kept.
+        worst_roll = round(max(rolls, key=abs), 2) if rolls else None
         down_rate = round(r["facing_down_count"] / r["count"], 2) if r["count"] else 0.0
-        if down_rate >= 0.5:
+        tilted_rate = round(r["tilted_count"] / r["count"], 2) if r["count"] else 0.0
+        off_rate = round(r["off_neutral_count"] / r["count"], 2) if r["count"] else 0.0
+        if off_rate >= 0.5:
             verdict = "avoid"
-        elif down_rate > 0.0:
+        elif off_rate > 0.0:
             verdict = "sometimes"
-        elif mean_pitch is not None:
+        elif mean_pitch is not None or mean_roll is not None:
             verdict = "safe"
         else:
             verdict = "unknown"
         r["mean_pitch_deg"] = mean_pitch
         r["worst_pitch_deg"] = worst_pitch
+        r["mean_roll_deg"] = mean_roll
+        r["worst_roll_deg"] = worst_roll
         r["facing_down_rate"] = down_rate
+        r["tilted_rate"] = tilted_rate
+        r["off_neutral_rate"] = off_rate
         r["verdict"] = verdict
         out.append(r)
-    # Worst-first: highest facing-down rate, then most nose-down worst pitch.
-    out.sort(key=lambda r: (-r["facing_down_rate"],
+    # Worst-first: highest off-neutral rate, then most nose-down worst pitch.
+    out.sort(key=lambda r: (-r["off_neutral_rate"],
                             (r["worst_pitch_deg"] if r["worst_pitch_deg"] is not None else 0)))
     return out

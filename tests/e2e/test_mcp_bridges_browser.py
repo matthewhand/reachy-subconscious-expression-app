@@ -96,7 +96,7 @@ def test_edit_panel_opens_and_saves_fragment(live_server, page):
     fragment_textarea.fill("Notion tip line via e2e")
 
     with page.expect_response(lambda r: r.url.endswith("/mcp_bridges/prompt_fragment")):
-        tb.locator("button:has-text('save fragment')").click()
+        tb.locator("tr.prompt-editor button:has-text('Save')").first.click()
 
     tb.locator("text=✓ saved").wait_for(state="visible", timeout=3000)
 
@@ -122,7 +122,7 @@ def test_tool_filter_save_persists(live_server, page):
     tools_input.fill("chat_postMessage, conversations_list")
 
     with page.expect_response(lambda r: r.url.endswith("/mcp_bridges/tool_filter")):
-        tb.locator("button:has-text('save filter')").click()
+        tb.locator("tr.prompt-editor button:has-text('Save')").nth(1).click()
 
     # Reload and confirm the row's filter column reflects the new state
     page.goto(f"{live_server}/mcp_bridges")
@@ -155,7 +155,7 @@ def test_add_custom_server_form(live_server, page):
     page.wait_for_selector("code:text-is('e2e_custom_x')", timeout=5000)
     tb = _server_tbody(page, "e2e_custom_x")
     assert "custom" in tb.inner_text()
-    assert tb.locator("button:has-text('remove')").count() == 1
+    assert tb.locator("button:has-text('Delete')").count() == 1
 
 
 # ---- Full-stack live test: browser → backend → uvx → HA -----------------

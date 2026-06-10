@@ -1,6 +1,6 @@
 """Activity-diary tab — a rolling log of every expression/dance played (in any
 mode) with the head end-state after each, plus a per-primitive curation summary
-("which expressions leave the head facing down?").
+("which expressions leave the head facing down or tilted?").
 
 Read-only operator view over :mod:`reachy_subconscious_expression_app.activity_diary`
 (the motor paths write it). Mirrors the M53 ``register(app)`` pattern: shared
@@ -32,13 +32,15 @@ def register(app) -> None:
     async def diary_data(offset: int = 0, limit: int = 100) -> JSONResponse:
         """Diary entries, newest first, paginated. ``{count, offset, limit,
         entries:[{ts, primitive, kind, mode, source, intent, head:{pitch_deg,
-        tilt_deg, ...}, facing_down}]}``. Best-effort: empty when no diary yet."""
+        roll_deg, tilt_deg, ...}, facing_down, tilted}]}``. Best-effort: empty
+        when no diary yet."""
         return JSONResponse(read_activities(offset=offset, limit=limit))
 
     @app.get("/diary/summary", tags=["webui"], dependencies=_FAMILY)
     async def diary_summary(min_samples: int = 1) -> JSONResponse:
         """Per-primitive curation stats, worst-first: ``[{primitive, kind,
-        count, mean_pitch_deg, worst_pitch_deg, facing_down_rate, verdict}]``.
-        Verdict is avoid / sometimes / safe based on how often it ended
-        facing-down."""
+        count, mean_pitch_deg, worst_pitch_deg, mean_roll_deg, worst_roll_deg,
+        facing_down_rate, tilted_rate, off_neutral_rate, verdict}]``. Verdict
+        is avoid / sometimes / safe based on how often it ended off-neutral
+        (facing-down or tilted)."""
         return JSONResponse({"rows": summarize(min_samples=max(1, min_samples))})

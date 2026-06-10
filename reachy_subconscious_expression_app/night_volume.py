@@ -1,0 +1,258 @@
+"""M58 — night-time volume mode: auto-dim during configurable night hours.
+
+User-requested 2026-05-17 ("we should have it night time volume mode
+(default 20%) during night time hours (configurable as well)") after a
+full shutdown of the services because a 2am wake-word + TTS reply would
+wake the house.
+
+Design (M58.1, the substrate):
+- A daemon thread polls once a minute and compares wall-clock time against
+  the configured window (default 22:00 → 07:00, i.e. wraps midnight).
+- On the day→night transition it stores the CURRENT volume (so the day
+  level is restored faithfully, whatever it was) and sets PCM to
+  ``volume_pct`` (default 20).
+- On night→day it restores the stored pre-night level (fallback 100%).
+- Config precedence: file override (``~/.local/state/reachy/
+  night-volume.json``, editable live by the WebUI) > ``REACHY_NIGHT_VOLUME_*``
+  env > defaults. The file is read EVERY tick so WebUI edits apply within
+  a minute, no restart.
+- The apply is skipped when the level is already where it should be, and
+  the phase transition is tracked in the same JSON file so a process
+  restart mid-night doesn't re-dim (or worse, "restore" a wrong level).
+- Belt-and-braces try/except everywhere — the scheduler must never take
+  down the body service (same contract as auto_quiet / power / watchdog).
+
+M58.2 (WebUI panel) consumes config()/set_config()/status(). M58.3
+(suspend the wake-word overnight) is deliberately NOT here — needs a
+design sign-off (total silence vs emergency wake).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .state_paths import persistent_path as _persistent_path
+from .volume import VolumeController
+
+log = logging.getLogger("night-volume")
+
+STATE_FILE = _persistent_path("REACHY_NIGHT_VOLUME_FILE", "night-volume.json")
+
+ENV_ENABLED = "REACHY_NIGHT_VOLUME_ENABLED"   # "0" disables (default on)
+ENV_START = "REACHY_NIGHT_VOLUME_START"       # "HH:MM" (default 22:00)
+ENV_END = "REACHY_NIGHT_VOLUME_END"           # "HH:MM" (default 07:00)
+ENV_PCT = "REACHY_NIGHT_VOLUME_PCT"           # int percent (default 20)
+
+DEFAULT_START = "22:00"
+DEFAULT_END = "07:00"
+DEFAULT_PCT = 20
+POLL_S = 60.0
+
+
+def _parse_hhmm(text: str) -> int | None:
+    """'HH:MM' → minutes-since-midnight, or None on any malformation."""
+    try:
+        h, m = str(text).strip().split(":")
+        h, m = int(h), int(m)
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return h * 60 + m
+    except Exception:
+        pass
+    return None
+
+
+def is_night(now_minutes: int, start: str, end: str) -> bool:
+    """True when ``now_minutes`` (minutes since midnight) falls inside the
+    [start, end) window. Handles the wrap-midnight case (22:00→07:00) and
+    the degenerate start==end (window never active)."""
+    s, e = _parse_hhmm(start), _parse_hhmm(end)
+    if s is None or e is None or s == e:
+        return False
+    if s < e:
+        return s <= now_minutes < e
+    return now_minutes >= s or now_minutes < e
+
+
+def _read_state_file() -> dict:
+    try:
+        if STATE_FILE.exists():
+            d = json.loads(STATE_FILE.read_text())
+            if isinstance(d, dict):
+                return d
+    except Exception:
+        log.debug("night-volume state file unreadable (non-fatal)",
+                  exc_info=True)
+    return {}
+
+
+def _write_state_file(d: dict) -> None:
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_suffix(STATE_FILE.suffix + ".tmp")
+        tmp.write_text(json.dumps(d, indent=2))
+        os.replace(tmp, STATE_FILE)
+    except Exception:
+        log.debug("night-volume state write failed (non-fatal)", exc_info=True)
+
+
+def config() -> dict:
+    """Effective config: file override > env > defaults. Read per tick."""
+    file_cfg = _read_state_file()
+
+    def _pick(file_key: str, env_var: str, default):
+        if file_key in file_cfg and file_cfg[file_key] is not None:
+            return file_cfg[file_key]
+        env = os.environ.get(env_var)
+        return env if env is not None else default
+
+    enabled_raw = _pick("enabled", ENV_ENABLED, "1")
+    enabled = str(enabled_raw).strip().lower() not in ("0", "false", "no", "off")
+    start = str(_pick("start", ENV_START, DEFAULT_START))
+    end = str(_pick("end", ENV_END, DEFAULT_END))
+    try:
+        pct = max(0, min(100, int(_pick("volume_pct", ENV_PCT, DEFAULT_PCT))))
+    except Exception:
+        pct = DEFAULT_PCT
+    if _parse_hhmm(start) is None:
+        start = DEFAULT_START
+    if _parse_hhmm(end) is None:
+        end = DEFAULT_END
+    return {"enabled": enabled, "start": start, "end": end, "volume_pct": pct}
+
+
+def set_config(*, enabled: bool | None = None, start: str | None = None,
+               end: str | None = None, volume_pct: int | None = None) -> dict:
+    """WebUI write path: merge the given fields into the file override.
+
+    Validates HH:MM and clamps pct; raises ValueError on malformed times so
+    the route can 400 instead of silently persisting garbage."""
+    d = _read_state_file()
+    if enabled is not None:
+        d["enabled"] = bool(enabled)
+    if start is not None:
+        if _parse_hhmm(start) is None:
+            raise ValueError(f"start must be HH:MM, got {start!r}")
+        d["start"] = start
+    if end is not None:
+        if _parse_hhmm(end) is None:
+            raise ValueError(f"end must be HH:MM, got {end!r}")
+        d["end"] = end
+    if volume_pct is not None:
+        d["volume_pct"] = max(0, min(100, int(volume_pct)))
+    _write_state_file(d)
+    return config()
+
+
+def status(now: datetime | None = None) -> dict:
+    """Current phase + config — the WebUI badge payload."""
+    cfg = config()
+    t = now or datetime.now()
+    minutes = t.hour * 60 + t.minute
+    night = cfg["enabled"] and is_night(minutes, cfg["start"], cfg["end"])
+    persisted = _read_state_file()
+    return {
+        **cfg,
+        "phase": ("disabled" if not cfg["enabled"]
+                  else "night" if night else "day"),
+        "applied_phase": persisted.get("applied_phase"),
+        "pre_night_volume": persisted.get("pre_night_volume"),
+    }
+
+
+@dataclass
+class NightVolumeScheduler:
+    """One-minute poll loop applying the night/day volume transitions."""
+
+    controller: VolumeController | None = None
+    poll_s: float = POLL_S
+
+    def __post_init__(self) -> None:
+        self._ctl = self.controller or VolumeController()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # ---- one tick --------------------------------------------------------
+
+    def tick(self, now: datetime | None = None) -> str:
+        """Returns a small verdict string for tests/logging."""
+        cfg = config()
+        if not cfg["enabled"]:
+            return "disabled"
+        t = now or datetime.now()
+        minutes = t.hour * 60 + t.minute
+        night = is_night(minutes, cfg["start"], cfg["end"])
+        state = _read_state_file()
+        applied = state.get("applied_phase")
+
+        if night and applied != "night":
+            # day → night: remember the day level, then dim.
+            current = self._ctl.current_percent()
+            if current is not None and current != cfg["volume_pct"]:
+                state["pre_night_volume"] = current
+            ok = self._ctl.set_percent(cfg["volume_pct"])
+            if not ok:
+                return "dim-failed"   # retry next tick; don't record phase
+            state["applied_phase"] = "night"
+            _write_state_file(state)
+            log.info("night-volume: dimmed to %d%% (day level was %s)",
+                     cfg["volume_pct"], state.get("pre_night_volume"))
+            return "dimmed"
+
+        if not night and applied == "night":
+            # night → day: restore the stored day level.
+            restore = state.get("pre_night_volume")
+            try:
+                restore = int(restore) if restore is not None else 100
+            except Exception:
+                restore = 100
+            ok = self._ctl.set_percent(restore)
+            if not ok:
+                return "restore-failed"
+            state["applied_phase"] = "day"
+            _write_state_file(state)
+            log.info("night-volume: restored day level %d%%", restore)
+            return "restored"
+
+        return "noop"
+
+    # ---- thread plumbing ---------------------------------------------------
+
+    def run_loop(self) -> None:
+        cfg = config()
+        log.info("night-volume: scheduler started (enabled=%s window=%s→%s "
+                 "pct=%d poll=%ds)", cfg["enabled"], cfg["start"], cfg["end"],
+                 cfg["volume_pct"], int(self.poll_s))
+        while not self._stop.is_set():
+            try:
+                self.tick()
+            except Exception:
+                log.exception("night-volume: tick raised; continuing")
+            self._stop.wait(self.poll_s)
+        log.info("night-volume: scheduler stopped")
+
+    def start(self) -> threading.Thread:
+        if self._thread is not None and self._thread.is_alive():
+            return self._thread
+        self._stop.clear()
+        t = threading.Thread(target=self.run_loop,
+                             name="night-volume-scheduler", daemon=True)
+        self._thread = t
+        t.start()
+        return t
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def spawn_default_scheduler() -> NightVolumeScheduler:
+    """Construct from env/file config + start the daemon thread."""
+    sched = NightVolumeScheduler()
+    sched.start()
+    return sched

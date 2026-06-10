@@ -835,3 +835,118 @@ def test_peek_undelivered_skips_narrator_history_silently(tmp_path, caplog):
 
     assert [n.id for n in out] == ["abc123"]     # narrator skipped, pending returned
     assert "malformed" not in caplog.text         # no warning spam for narrator rows
+
+
+# ---- M24 QA 2026-06-10 findings 2/3/6/7 pinning tests ------------------------
+
+
+def test_queue_locked_creates_sidecar_flock_file(tmp_path):
+    """Finding 2: the queue serialises across PROCESSES via an flock on a
+    sidecar file (M72 pattern ported from DesiresQueue), not just a
+    threading.Lock the other process can't see."""
+    q = NotificationQueue(path=tmp_path / "n.jsonl")
+    q.enqueue(NotificationRequest(message="x", source="t"))
+    assert (tmp_path / "n.jsonl.lock").exists()
+
+
+def test_rewrite_is_atomic_no_tmp_leftover(tmp_path):
+    """Finding 2: _rewrite must atomically replace (tmp+rename), never
+    truncate in place, and must not leave the tmp file behind."""
+    q = NotificationQueue(path=tmp_path / "n.jsonl")
+    item = q.enqueue(NotificationRequest(message="x", urgency="low", source="t"))
+    assert q.mark_delivered(item.id) is True
+    assert not (tmp_path / "n.jsonl.tmp").exists()
+    rows = [json.loads(l) for l in q.path.read_text().splitlines() if l.strip()]
+    assert rows and rows[0]["delivered"] is True
+
+
+def test_concurrent_append_during_rewrite_not_lost(tmp_path):
+    """Finding 2 (the actual loss mode): an enqueue from 'another process'
+    (here: a second queue instance on another thread, distinct fds — flock
+    blocks the same way) landing while a rewrite is in flight must survive.
+    Pre-fix, read_text→write_text overwrote the appended row."""
+    import threading as _t
+
+    q1 = NotificationQueue(path=tmp_path / "n.jsonl")
+    q2 = NotificationQueue(path=tmp_path / "n.jsonl")
+    item = q1.enqueue(NotificationRequest(message="first", urgency="low",
+                                          source="t"))
+
+    stop = _t.Event()
+    appended: list[str] = []
+
+    def hammer_appends():
+        i = 0
+        while not stop.is_set() and i < 50:
+            it = q2.enqueue(NotificationRequest(
+                message=f"burst-{i}", source="t2"))
+            appended.append(it.id)
+            i += 1
+
+    t = _t.Thread(target=hammer_appends)
+    t.start()
+    for _ in range(20):
+        q1.mark_delivered(item.id)      # each call is a full rewrite
+    stop.set()
+    t.join(timeout=10)
+
+    ids_on_disk = {json.loads(l)["id"]
+                   for l in q1.path.read_text().splitlines() if l.strip()}
+    missing = [i for i in appended if i not in ids_on_disk]
+    assert not missing, f"lost {len(missing)}/{len(appended)} concurrent appends"
+
+
+def test_stats_skips_narrator_history_rows(tmp_path):
+    """Finding 6: narrator broadcast-history rows share the file but must
+    not inflate the `pending` count POST /notify returns."""
+    q = NotificationQueue(path=tmp_path / "n.jsonl")
+    q.enqueue(NotificationRequest(message="real", source="t"))
+    with q.path.open("a") as f:
+        f.write(json.dumps({"ts": 1.0, "title": "tale", "body": "…",
+                            "urgency": "low", "aphorism": "x",
+                            "desire_ids": []}) + "\n")
+    st = q.stats()
+    assert st["total"] == 1
+    assert st["pending"] == 1
+
+
+def test_consume_pre_prompt_does_not_drop_concurrent_append(tmp_path, monkeypatch):
+    """Finding 3: consume renames FIRST then reads the snapshot — an entry
+    appended after the rename lands in a fresh file and survives for the
+    next consume (pre-fix, read-then-unlink deleted it unread)."""
+    from reachy_subconscious_expression_app.notifications import silent
+
+    p = tmp_path / "pre-prompts.jsonl"
+    req = NotificationRequest(message="early", urgency="low", source="t")
+    silent.append_pre_prompt_entry(req, None, path=p)
+
+    real_read = Path.read_text
+
+    def read_then_append(self, *a, **kw):
+        out = real_read(self, *a, **kw)
+        if self.suffix.endswith(".consuming"):
+            # Simulate the drainer appending mid-consume (post-rename).
+            silent.append_pre_prompt_entry(
+                NotificationRequest(message="late", urgency="low", source="t"),
+                None, path=p)
+        return out
+
+    monkeypatch.setattr(Path, "read_text", read_then_append)
+    first = silent.consume_pre_prompt(path=p)
+    monkeypatch.undo()
+    assert [r["message"] for r in first] == ["early"]
+    second = silent.consume_pre_prompt(path=p)
+    assert [r["message"] for r in second] == ["late"]
+
+
+def test_set_quiet_window_atomic_no_tmp_leftover(tmp_path, monkeypatch):
+    """Finding 7: the quiet file is written via tmp+rename so a reader can
+    never see a truncated empty file mid-write."""
+    import reachy_subconscious_expression_app.notifications as notif_mod
+    from reachy_subconscious_expression_app.notifications import quiet
+    p = tmp_path / "quiet-until"
+    monkeypatch.setattr(notif_mod, "QUIET_FILE", p, raising=False)
+    monkeypatch.setattr(quiet, "QUIET_FILE", p, raising=False)
+    until = quiet.set_quiet_window(60)
+    assert float(p.read_text()) == until
+    assert not p.with_suffix(p.suffix + ".tmp").exists()

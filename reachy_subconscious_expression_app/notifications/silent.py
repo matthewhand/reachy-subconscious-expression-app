@@ -103,8 +103,21 @@ def consume_pre_prompt(path: Path | None = None) -> list[dict]:
     p = path or getattr(_pkg(), "PRE_PROMPT_FILE", PRE_PROMPT_FILE)
     if not p.exists():
         return []
+    # M24 QA 2026-06-10 (finding 3): rename FIRST, then read the renamed
+    # snapshot. The old read-then-unlink had a TOCTOU hole: the drainer
+    # (other process) could append an entry between the read and the unlink
+    # and that low/medium notification's only delivery channel was deleted
+    # unread. After the atomic rename, concurrent appends recreate a fresh
+    # file that survives for the next consume.
+    snap = p.with_suffix(p.suffix + ".consuming")
+    try:
+        p.replace(snap)
+    except FileNotFoundError:
+        return []
+    except Exception:
+        return []
     rows: list[dict] = []
-    for line in p.read_text().splitlines():
+    for line in snap.read_text().splitlines():
         line = line.strip()
         if not line:
             continue
@@ -113,7 +126,7 @@ def consume_pre_prompt(path: Path | None = None) -> list[dict]:
         except Exception:
             continue
     try:
-        p.unlink()
+        snap.unlink()
     except Exception:
         pass
     return rows

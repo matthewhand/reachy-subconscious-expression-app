@@ -3,6 +3,10 @@ its WebUI routes."""
 
 from __future__ import annotations
 
+import importlib
+import json
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -52,6 +56,37 @@ def test_facing_down_flag_set_when_nose_down(diary_file, down_head):
     assert e["facing_down"] is True
 
 
+def test_tilted_flag_around_threshold(diary_file, monkeypatch):
+    """abs(roll) strictly past TILTED_DEG (default 15) flags ``tilted`` in
+    either direction; at or under the threshold it stays False."""
+    for roll, expect in [(-15.5, True), (15.5, True), (15.0, False), (-14.5, False)]:
+        monkeypatch.setattr(d, "_read_head_end_state",
+                            lambda roll=roll: {"pitch_deg": 0.0, "roll_deg": roll,
+                                               "yaw_deg": 0.0, "tilt_deg": abs(roll)})
+        d.log_activity(primitive="lean", kind="emotion", mode="subconscious")
+        e = d.read_activities()["entries"][0]  # newest first
+        assert e["tilted"] is expect, f"roll={roll}"
+
+
+def test_tilted_deg_env_override(diary_file, monkeypatch):
+    """REACHY_DIARY_TILTED_DEG retunes the tilted threshold. It is read at
+    import time, so reload the module to pick it up (and to restore it)."""
+    monkeypatch.setenv("REACHY_DIARY_TILTED_DEG", "5")
+    importlib.reload(d)
+    try:
+        assert d.TILTED_DEG == 5.0
+        monkeypatch.setattr(d, "_read_head_end_state",
+                            lambda: {"pitch_deg": 0.0, "roll_deg": 8.0,
+                                     "yaw_deg": 0.0, "tilt_deg": 8.0})
+        # 8° is under the default 15° but past the overridden 5°.
+        d.log_activity(primitive="wiggle", kind="emotion", mode="subconscious")
+        assert d.read_activities()["entries"][0]["tilted"] is True
+    finally:
+        monkeypatch.delenv("REACHY_DIARY_TILTED_DEG")
+        importlib.reload(d)
+        assert d.TILTED_DEG == 15.0
+
+
 def test_read_is_newest_first(diary_file, level_head):
     d.log_activity(primitive="first", kind="emotion", mode="subconscious")
     d.log_activity(primitive="second", kind="emotion", mode="subconscious")
@@ -74,6 +109,62 @@ def test_summary_verdict_safe_when_level(diary_file, level_head):
     row = next(r for r in d.summarize() if r["primitive"] == "gentle_nod")
     assert row["verdict"] == "safe"
     assert row["facing_down_rate"] == 0.0
+    assert row["tilted_rate"] == 0.0
+    assert row["off_neutral_rate"] == 0.0
+
+
+def test_summary_off_neutral_rate_no_double_count(diary_file, monkeypatch):
+    """off_neutral_rate is the per-entry OR of facing_down/tilted: a down
+    entry + a tilted entry + a BOTH entry + a level one = 3/4, not 4/4."""
+    poses = iter([
+        {"pitch_deg": -30.0, "roll_deg": 0.0},    # facing down only
+        {"pitch_deg": 0.0, "roll_deg": 25.0},     # tilted only
+        {"pitch_deg": -30.0, "roll_deg": -26.0},  # both — counts once
+        {"pitch_deg": 0.0, "roll_deg": 0.0},      # neutral
+    ])
+    monkeypatch.setattr(d, "_read_head_end_state", lambda: next(poses))
+    for _ in range(4):
+        d.log_activity(primitive="mix", kind="dance", mode="guard")
+    row = next(r for r in d.summarize() if r["primitive"] == "mix")
+    assert row["facing_down_rate"] == 0.5
+    assert row["tilted_rate"] == 0.5
+    assert row["off_neutral_rate"] == 0.75
+    assert row["worst_roll_deg"] == -26.0  # largest |roll|, sign kept
+    assert row["verdict"] == "avoid"
+
+
+def test_summary_verdict_driven_by_tilt_alone(diary_file, monkeypatch):
+    """A move whose pitch is always fine but that sometimes ends tilted
+    sideways must still be flagged — the verdict follows off_neutral_rate."""
+    poses = iter([
+        {"pitch_deg": 0.0, "roll_deg": 20.0},  # tilted, pitch fine
+        {"pitch_deg": 0.0, "roll_deg": 0.0},
+        {"pitch_deg": 0.0, "roll_deg": 0.0},
+    ])
+    monkeypatch.setattr(d, "_read_head_end_state", lambda: next(poses))
+    for _ in range(3):
+        d.log_activity(primitive="side_lean", kind="emotion", mode="subconscious")
+    row = next(r for r in d.summarize() if r["primitive"] == "side_lean")
+    assert row["facing_down_rate"] == 0.0
+    assert row["off_neutral_rate"] == 0.33
+    assert row["verdict"] == "sometimes"
+
+
+def test_summary_handles_legacy_entries_without_roll(diary_file):
+    """Entries written before roll/tilted were recorded must not crash the
+    summary — missing keys count as not-tilted and contribute no roll stats."""
+    legacy = {"ts": round(time.time(), 3), "primitive": "old_nod",
+              "kind": "emotion", "mode": "subconscious",
+              "head": {"pitch_deg": -20.0, "tilt_deg": 20.0},
+              "facing_down": True}
+    diary_file.write_text(json.dumps(legacy) + "\n")
+    row = next(r for r in d.summarize() if r["primitive"] == "old_nod")
+    assert row["facing_down_rate"] == 1.0
+    assert row["tilted_rate"] == 0.0
+    assert row["off_neutral_rate"] == 1.0
+    assert row["mean_roll_deg"] is None
+    assert row["worst_roll_deg"] is None
+    assert row["verdict"] == "avoid"
 
 
 def test_log_never_raises_on_bad_head(diary_file, monkeypatch):
@@ -153,6 +244,8 @@ def test_diary_tab_renders(client):
     assert "Curation summary" in r.text
     assert "/diary/summary" in r.text
     assert "/diary/data" in r.text
+    assert "Worst roll" in r.text
+    assert "Off-neutral rate" in r.text
 
 
 def test_diary_tab_in_nav(client):
@@ -175,4 +268,6 @@ def test_diary_summary_endpoint_shape(client, diary_file, down_head):
     r = client.get("/diary/summary")
     assert r.status_code == 200
     rows = r.json()["rows"]
-    assert any(row["primitive"] == "big_bow" for row in rows)
+    row = next(row for row in rows if row["primitive"] == "big_bow")
+    assert row["off_neutral_rate"] == 1.0
+    assert "worst_roll_deg" in row

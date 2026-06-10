@@ -22,6 +22,7 @@ back through the package object.
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -72,7 +73,12 @@ def set_quiet_window(seconds: float = DEFAULT_QUIET_WINDOW_S) -> float:
     p = _quiet_file()
     p.parent.mkdir(parents=True, exist_ok=True)
     until = time.time() + float(seconds)
-    p.write_text(str(until))
+    # Atomic write (M24 QA 2026-06-10 finding 7): a drainer read landing in
+    # a write_text truncation window parsed "" as quiet-off and could leak
+    # one non-critical announcement mid-quiet.
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(str(until))
+    os.replace(tmp, p)
     return until
 
 

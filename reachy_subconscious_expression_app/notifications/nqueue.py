@@ -15,6 +15,11 @@ import json
 import os
 import threading
 import time
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-Linux only
+    fcntl = None  # type: ignore[assignment]
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
@@ -26,6 +31,9 @@ from .models import (
     log,
 )
 from ..state_paths import persistent_path as _persistent_path
+
+# Emit the "no fcntl" warning at most once per process, not once per call.
+_warned_no_fcntl = False
 
 
 # M51 — persistent state moved off /tmp (tmpfs) onto ~/.local/state/reachy/.
@@ -150,6 +158,48 @@ class NotificationQueue:
         self.path = path or DEFAULT_QUEUE_PATH
         self._lock = threading.Lock()
 
+    @property
+    def _flock_path(self) -> Path:
+        """Sidecar lock file (M72 pattern, ported from DesiresQueue after the
+        2026-06-10 M24 QA pass). Separate from the data file so the lock fd
+        survives the data file's atomic replace in _rewrite()."""
+        return self.path.with_suffix(self.path.suffix + ".lock")
+
+    def _locked(self):
+        """Cross-process + cross-thread exclusive section.
+
+        The webui process (enqueue, /notify/ack, /notify/mark_delivered) and
+        the subconscious process (the 10Hz drainer rewrite) share this JSONL.
+        With only a threading.Lock, an append could land between the other
+        process's read and truncating write and be silently overwritten — a
+        fire alarm could vanish AFTER its POST /notify returned ok. flock on
+        a sidecar serialises them; non-Linux degrades to thread-lock-only
+        with a one-time warning (same contract as DesiresQueue).
+        """
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _ctx():
+            global _warned_no_fcntl
+            with self._lock:
+                if fcntl is None:  # pragma: no cover - non-Linux only
+                    if not _warned_no_fcntl:
+                        log.warning(
+                            "fcntl unavailable; notification queue runs "
+                            "WITHOUT cross-process locking (writes may be "
+                            "lost under concurrency).")
+                        _warned_no_fcntl = True
+                    yield
+                    return
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with open(self._flock_path, "a") as lock_fh:
+                    fcntl.flock(lock_fh, fcntl.LOCK_EX)
+                    try:
+                        yield
+                    finally:
+                        fcntl.flock(lock_fh, fcntl.LOCK_UN)
+        return _ctx()
+
     def enqueue(self, req: NotificationRequest, *,
                 source: str | None = None) -> QueuedNotification:
         item = QueuedNotification(
@@ -157,7 +207,7 @@ class NotificationQueue:
             received_at=time.time(),
             request={**req.model_dump(), "source": source or req.source or "rest"},
         )
-        with self._lock:
+        with self._locked():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(asdict(item)) + "\n")
@@ -180,7 +230,7 @@ class NotificationQueue:
                  "acknowledged", "acknowledged_at", "announce_count",
                  "burnedin"}
         out: list[QueuedNotification] = []
-        with self._lock:
+        with self._locked():
             for line in self.path.read_text().splitlines():
                 line = line.strip()
                 if not line:
@@ -222,7 +272,7 @@ class NotificationQueue:
         if not self.path.exists():
             return False
         changed = False
-        with self._lock:
+        with self._locked():
             lines = self.path.read_text().splitlines()
             rewritten: list[str] = []
             # Parallel to `rewritten`: the parsed dict for each emitted line,
@@ -287,7 +337,11 @@ class NotificationQueue:
             # M24 (bug 11): reclaim fully-resolved history so the file cannot
             # grow without bound (and the O(n)-per-tick drain stays bounded).
             rewritten = self._compact_terminal(rewritten, parsed)
-            self.path.write_text("\n".join(rewritten) + "\n")
+            # Atomic replace: a reader in the other process must never see
+            # a truncated/partial file (write_text truncates in place).
+            tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+            tmp.write_text("\n".join(rewritten) + "\n")
+            os.replace(tmp, self.path)
         return changed
 
     def _compact_terminal(self, rewritten: list[str],
@@ -378,7 +432,7 @@ class NotificationQueue:
                  "delivered", "delivered_at",
                  "acknowledged", "acknowledged_at", "announce_count",
                  "burnedin"}
-        with self._lock:
+        with self._locked():
             for line in self.path.read_text().splitlines():
                 line = line.strip()
                 if not line:
@@ -410,7 +464,7 @@ class NotificationQueue:
         if not self.path.exists():
             return {"total": 0, "pending": 0, "delivered": 0}
         total = pending = delivered = 0
-        with self._lock:
+        with self._locked():
             for line in self.path.read_text().splitlines():
                 line = line.strip()
                 if not line:
@@ -418,6 +472,12 @@ class NotificationQueue:
                 try:
                     d = json.loads(line)
                 except Exception:
+                    continue
+                # M24 QA 2026-06-10 (finding 6): narrator broadcast-history
+                # rows share this file but are never pending notifications —
+                # peek_* already skip them; stats must too or POST /notify's
+                # `pending` field inflates by up to 200 retained rows.
+                if _is_narrator_history_row(d):
                     continue
                 total += 1
                 if d.get("delivered"):

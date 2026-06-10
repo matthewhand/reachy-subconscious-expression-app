@@ -170,7 +170,8 @@ class TTSEngine(Protocol):
     engine_id: str
 
     def is_available(self) -> bool: ...
-    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None: ...
+    def synthesize_to_wav(self, text: str, voice: str | None = None,
+                          instructions: str | None = None) -> Path | None: ...
 
 
 # ---------- espeak (error fallback) ---------------------------------------
@@ -182,7 +183,8 @@ class EspeakEngine:
         from shutil import which
         return which("espeak") is not None
 
-    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+    def synthesize_to_wav(self, text: str, voice: str | None = None,
+                          instructions: str | None = None) -> Path | None:
         out = _out_dir() / f"espeak-{_checksum(text, voice or '')}.wav"
         if out.exists():
             return out
@@ -240,7 +242,8 @@ class PiperEngine:
             log.warning("piper voice load failed for %r: %s", voice_id, e)
             return None
 
-    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+    def synthesize_to_wav(self, text: str, voice: str | None = None,
+                          instructions: str | None = None) -> Path | None:
         vid = voice or DEFAULT_PIPER_VOICE
         v = self._load_voice(vid)
         if v is None:
@@ -285,7 +288,8 @@ class SupertonicEngine:
             log.warning("supertonic load failed: %s", e)
             return None
 
-    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+    def synthesize_to_wav(self, text: str, voice: str | None = None,
+                          instructions: str | None = None) -> Path | None:
         vname = voice or DEFAULT_SUPERTONIC_VOICE
         tts = self._load()
         if tts is None:
@@ -332,14 +336,15 @@ class NetworkTTSEngine:
     def is_available(self) -> bool:
         return bool(os.environ.get(NETWORK_URL_ENV) and os.environ.get(NETWORK_KEY_ENV))
 
-    def synthesize_to_wav(self, text: str, voice: str | None = None) -> Path | None:
+    def synthesize_to_wav(self, text: str, voice: str | None = None,
+                          instructions: str | None = None) -> Path | None:
         if not self.is_available():
             return None
         url = os.environ[NETWORK_URL_ENV].rstrip("/")
         key = os.environ[NETWORK_KEY_ENV]
         model = os.environ.get(NETWORK_MODEL_ENV) or "tts-1"
         chosen_voice = voice or os.environ.get(NETWORK_VOICE_ENV) or "alloy"
-        instructions = os.environ.get(NETWORK_INSTRUCTIONS_ENV)
+        instructions = instructions or os.environ.get(NETWORK_INSTRUCTIONS_ENV)
 
         cache_key = _checksum(text, f"{model}|{chosen_voice}|{instructions or ''}")
         out = _out_dir() / f"network-{cache_key}.wav"
@@ -380,6 +385,42 @@ class NetworkTTSEngine:
             return None
         _enforce_cache_budget(out)
         return out
+
+
+# ---------- per-utterance stage-directions (M28 extension) ----------------
+
+# Keyed off MotionDesire.prosody — the conscious LLM already colours every
+# desire with one of these five values, so they make a natural default
+# stage-direction when the caller didn't pin an explicit one. Only the
+# network engine consumes instructions; on-device engines ignore them.
+PROSODY_INSTRUCTIONS: dict[str, str] = {
+    "calm": "Speak calmly and evenly, relaxed and unhurried.",
+    "energetic": "Speak with bright, lively energy and a quick pace.",
+    "terse": "Speak briskly and matter-of-factly, no embellishment.",
+    "warm": "Speak with gentle warmth and friendliness.",
+    "serious": "Speak in a measured, serious, focused tone.",
+}
+
+PROSODY_INSTRUCTIONS_ENV = "REACHY_TTS_PROSODY_INSTRUCTIONS"  # "0" disables
+
+
+def resolve_instructions(explicit: str | None, prosody: str | None) -> str | None:
+    """Resolve the effective TTS stage-direction for one utterance.
+
+    Precedence: explicit per-desire value > operator's global
+    ``REACHY_TTS_NETWORK_INSTRUCTIONS`` env > prosody-derived default
+    (disable the last tier with ``REACHY_TTS_PROSODY_INSTRUCTIONS=0``).
+    Returns None when nothing applies — the engine then sends no
+    ``instructions`` field at all, exactly the pre-M28-extension shape.
+    """
+    if explicit and explicit.strip():
+        return explicit.strip()
+    env_global = os.environ.get(NETWORK_INSTRUCTIONS_ENV)
+    if env_global:
+        return env_global
+    if os.environ.get(PROSODY_INSTRUCTIONS_ENV, "1") != "0" and prosody:
+        return PROSODY_INSTRUCTIONS.get(prosody)
+    return None
 
 
 # ---------- registry ------------------------------------------------------
@@ -456,13 +497,14 @@ def get_engine(engine_override: str | None = None) -> tuple[str, TTSEngine]:
 
 # ---------- top-level speak() ---------------------------------------------
 
-def speak(text: str, *, engine: str | None = None, voice: str | None = None) -> bool:
+def speak(text: str, *, engine: str | None = None, voice: str | None = None,
+          instructions: str | None = None) -> bool:
     """Synthesize + play. Returns True on success."""
     if not text:
         return False
     engine_id, eng = get_engine(engine)
     log.info("speak engine=%s voice=%r text=%r", engine_id, voice, text[:60])
-    wav = eng.synthesize_to_wav(text, voice=voice)
+    wav = eng.synthesize_to_wav(text, voice=voice, instructions=instructions)
     if wav is None and engine_id != "espeak":
         # Engine failed — fall through to espeak as last resort.
         log.warning("engine %s returned no wav; falling back to espeak", engine_id)

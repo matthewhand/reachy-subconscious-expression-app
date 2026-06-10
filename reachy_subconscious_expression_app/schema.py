@@ -85,6 +85,12 @@ class MotionDesire(BaseModel):
     announce_voice: str | None = None
     # Optional override of the TTS engine (piper / supertonic / espeak).
     announce_engine: str | None = None
+    # Optional per-utterance stage-direction for the announcement (e.g.
+    # "speak with calm warmth, slightly amused"). Honoured by the network
+    # engine's `instructions` field; on-device engines ignore it. When None,
+    # the executor derives a default from `prosody` — see
+    # tts.engines.resolve_instructions for the precedence rules.
+    announce_instructions: str | None = None
 
     context: MotionDesireContext | None = None
 

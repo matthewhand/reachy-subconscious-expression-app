@@ -194,7 +194,7 @@ def test_cache_hit_skips_synth(monkeypatch, fake_reachy):
     class _SpyEngine:
         engine_id = "piper"
         def is_available(self): return True
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             synth_calls.append(text)
             return Path("/never/written.wav")
 
@@ -229,7 +229,7 @@ def test_cache_miss_when_voice_does_not_match(monkeypatch, fake_reachy, tmp_path
     class _SpyEngine:
         engine_id = "piper"
         def is_available(self): return True
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             synth_calls.append((text, voice))
             return real_wav
 
@@ -262,7 +262,7 @@ def test_cache_miss_for_non_piper_engine(monkeypatch, fake_reachy, tmp_path):
     class _SpyEngine:
         engine_id = "espeak"
         def is_available(self): return True
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             synth_calls.append(text)
             return real_wav
 
@@ -297,7 +297,7 @@ def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path):
     class _SpyEngine:
         engine_id = "piper"
         def is_available(self): return True
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             synth_calls.append((text, voice))
             return real_wav
 
@@ -418,7 +418,7 @@ def test_tts_only_announce_only_desire_still_speaks(monkeypatch, fake_reachy, tm
     class _SpyEngine:
         engine_id = "piper"
         def is_available(self): return True
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             spoke.append(text)
             return real_wav
 
@@ -465,7 +465,7 @@ def test_tts_only_uses_wake_cache_when_available(monkeypatch, fake_reachy):
     class _SpyEngine:
         engine_id = "piper"
         def is_available(self): return True
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             synth_calls.append(text)
             return Path("/never/written.wav")
 
@@ -499,7 +499,7 @@ def _make_engine_with_event(synth_block: threading.Event,
     class _BlockEngine:
         engine_id = "piper"
         def is_available(self): return True
-        def synthesize_to_wav(self, text, voice=None):
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
             ts_log.append(("synth_start", time.monotonic()))
             synth_block.wait(timeout=5.0)  # released by the test
             ts_log.append(("synth_done", time.monotonic()))

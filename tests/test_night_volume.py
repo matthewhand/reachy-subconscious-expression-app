@@ -1,0 +1,290 @@
+"""M58 — night-time volume mode: unit tests for the scheduler substrate
+plus contract tests for the /night_volume routes.
+
+Everything is injected/redirected: STATE_FILE goes to ``tmp_path``, env
+overrides are cleared, and a FakeVolume stands in for the ALSA controller —
+no amixer, no audio, no real clock (ticks take an explicit ``now``).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import List, Optional
+
+import pytest
+from fastapi.testclient import TestClient
+
+from reachy_subconscious_expression_app import night_volume as nv
+from reachy_subconscious_expression_app.webui import server
+
+
+# --------------------------------------------------------------------------
+# Fakes / fixtures
+# --------------------------------------------------------------------------
+
+
+class FakeVolume:
+    """Stands in for VolumeController: records set_percent calls."""
+
+    def __init__(self, current: Optional[int] = 80, set_ok: bool = True) -> None:
+        self.current = current
+        self.set_ok = set_ok
+        self.sets: List[int] = []
+
+    def current_percent(self) -> Optional[int]:
+        return self.current
+
+    def set_percent(self, p: int) -> bool:
+        self.sets.append(p)
+        if self.set_ok:
+            self.current = p
+        return self.set_ok
+
+
+@pytest.fixture(autouse=True)
+def _isolate(tmp_path, monkeypatch):
+    monkeypatch.setattr(nv, "STATE_FILE", tmp_path / "night-volume.json")
+    for var in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT):
+        monkeypatch.delenv(var, raising=False)
+
+
+def at(hhmm: str) -> datetime:
+    h, m = hhmm.split(":")
+    return datetime(2026, 6, 10, int(h), int(m))
+
+
+# --------------------------------------------------------------------------
+# _parse_hhmm / is_night
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text,expect", [
+    ("00:00", 0), ("07:00", 420), ("22:00", 1320), ("23:59", 1439),
+    (" 9:30 ", 570),
+])
+def test_parse_hhmm_valid(text, expect):
+    assert nv._parse_hhmm(text) == expect
+
+
+@pytest.mark.parametrize("text", ["", "7", "24:00", "12:60", "ab:cd", None, "12:00:00"])
+def test_parse_hhmm_invalid(text):
+    assert nv._parse_hhmm(text) is None
+
+
+def test_is_night_wraps_midnight():
+    # 22:00 → 07:00: inside after start, inside before end, outside midday.
+    assert nv.is_night(23 * 60, "22:00", "07:00") is True
+    assert nv.is_night(3 * 60, "22:00", "07:00") is True
+    assert nv.is_night(12 * 60, "22:00", "07:00") is False
+    # boundaries: [start, end)
+    assert nv.is_night(22 * 60, "22:00", "07:00") is True
+    assert nv.is_night(7 * 60, "22:00", "07:00") is False
+
+
+def test_is_night_simple_window_and_degenerates():
+    assert nv.is_night(2 * 60, "01:00", "05:00") is True
+    assert nv.is_night(6 * 60, "01:00", "05:00") is False
+    # start == end → never night; malformed → never night
+    assert nv.is_night(120, "01:00", "01:00") is False
+    assert nv.is_night(120, "nope", "05:00") is False
+
+
+# --------------------------------------------------------------------------
+# config() / set_config()
+# --------------------------------------------------------------------------
+
+
+def test_config_defaults():
+    assert nv.config() == {"enabled": True, "start": "22:00",
+                           "end": "07:00", "volume_pct": 20}
+
+
+def test_config_env_overrides(monkeypatch):
+    monkeypatch.setenv(nv.ENV_ENABLED, "0")
+    monkeypatch.setenv(nv.ENV_START, "21:30")
+    monkeypatch.setenv(nv.ENV_PCT, "35")
+    cfg = nv.config()
+    assert cfg["enabled"] is False
+    assert cfg["start"] == "21:30" and cfg["volume_pct"] == 35
+
+
+def test_config_file_beats_env(monkeypatch):
+    monkeypatch.setenv(nv.ENV_PCT, "35")
+    nv.set_config(volume_pct=50)
+    assert nv.config()["volume_pct"] == 50
+
+
+def test_config_malformed_file_times_fall_back():
+    nv.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    nv.STATE_FILE.write_text(json.dumps({"start": "25:99", "volume_pct": "x"}))
+    cfg = nv.config()
+    assert cfg["start"] == nv.DEFAULT_START
+    assert cfg["volume_pct"] == nv.DEFAULT_PCT
+
+
+def test_set_config_merge_semantics():
+    nv.set_config(volume_pct=30)
+    nv.set_config(start="23:00")
+    cfg = nv.config()
+    assert cfg["volume_pct"] == 30 and cfg["start"] == "23:00"
+    assert cfg["end"] == nv.DEFAULT_END  # untouched field keeps default
+
+
+def test_set_config_rejects_bad_hhmm_and_clamps_pct():
+    with pytest.raises(ValueError):
+        nv.set_config(start="24:00")
+    with pytest.raises(ValueError):
+        nv.set_config(end="late")
+    assert nv.set_config(volume_pct=250)["volume_pct"] == 100
+    assert nv.set_config(volume_pct=-5)["volume_pct"] == 0
+
+
+# --------------------------------------------------------------------------
+# status()
+# --------------------------------------------------------------------------
+
+
+def test_status_phases():
+    assert nv.status(at("23:30"))["phase"] == "night"
+    assert nv.status(at("12:00"))["phase"] == "day"
+    nv.set_config(enabled=False)
+    assert nv.status(at("23:30"))["phase"] == "disabled"
+
+
+def test_status_exposes_persisted_transition_fields():
+    s = nv.status(at("12:00"))
+    assert s["applied_phase"] is None and s["pre_night_volume"] is None
+
+
+# --------------------------------------------------------------------------
+# NightVolumeScheduler.tick()
+# --------------------------------------------------------------------------
+
+
+def make(current=80, set_ok=True):
+    vol = FakeVolume(current=current, set_ok=set_ok)
+    return nv.NightVolumeScheduler(controller=vol), vol
+
+
+def test_tick_disabled():
+    nv.set_config(enabled=False)
+    sched, vol = make()
+    assert sched.tick(at("23:00")) == "disabled"
+    assert vol.sets == []
+
+
+def test_tick_day_to_night_dims_and_stores_day_level():
+    sched, vol = make(current=80)
+    assert sched.tick(at("22:01")) == "dimmed"
+    assert vol.sets == [20]
+    state = json.loads(nv.STATE_FILE.read_text())
+    assert state["applied_phase"] == "night"
+    assert state["pre_night_volume"] == 80
+
+
+def test_tick_night_is_idempotent():
+    sched, vol = make(current=80)
+    sched.tick(at("22:01"))
+    assert sched.tick(at("23:30")) == "noop"
+    assert vol.sets == [20]  # no second dim
+
+
+def test_tick_night_to_day_restores_stored_level():
+    sched, vol = make(current=80)
+    sched.tick(at("22:01"))
+    assert sched.tick(at("07:00")) == "restored"
+    assert vol.sets == [20, 80]
+    assert json.loads(nv.STATE_FILE.read_text())["applied_phase"] == "day"
+
+
+def test_tick_restore_falls_back_to_100():
+    sched, vol = make()
+    nv._write_state_file({"applied_phase": "night",
+                          "pre_night_volume": "garbage"})
+    assert sched.tick(at("12:00")) == "restored"
+    assert vol.sets == [100]
+
+
+def test_tick_dim_failure_retries_next_tick():
+    sched, vol = make(current=80, set_ok=False)
+    assert sched.tick(at("23:00")) == "dim-failed"
+    assert nv._read_state_file().get("applied_phase") is None
+    vol.set_ok = True
+    assert sched.tick(at("23:01")) == "dimmed"
+
+
+def test_tick_restart_mid_night_does_not_redim():
+    # Process restarts at 02:00 with the transition already applied —
+    # the persisted applied_phase must prevent a second dim (which would
+    # clobber pre_night_volume with the already-dimmed level).
+    nv._write_state_file({"applied_phase": "night", "pre_night_volume": 80})
+    sched, vol = make(current=20)
+    assert sched.tick(at("02:00")) == "noop"
+    assert vol.sets == []
+    assert sched.tick(at("07:30")) == "restored"
+    assert vol.sets == [80]
+
+
+def test_tick_does_not_store_already_dimmed_level():
+    # Current volume already equals the night target: keep any prior
+    # pre_night_volume rather than recording 20 as the "day" level.
+    sched, vol = make(current=20)
+    sched.tick(at("23:00"))
+    assert nv._read_state_file().get("pre_night_volume") is None
+    sched.tick(at("08:00"))
+    assert vol.sets == [20, 100]  # restore falls back to 100
+
+
+# --------------------------------------------------------------------------
+# thread plumbing
+# --------------------------------------------------------------------------
+
+
+def test_scheduler_start_is_idempotent_and_stops():
+    sched, _ = make()
+    sched.poll_s = 0.01
+    t1 = sched.start()
+    t2 = sched.start()
+    assert t1 is t2
+    sched.stop()
+    t1.join(timeout=2)
+    assert not t1.is_alive()
+
+
+# --------------------------------------------------------------------------
+# /night_volume routes
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client():
+    return TestClient(server.app)
+
+
+def test_get_night_volume_status(client):
+    r = client.get("/night_volume")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["enabled"] is True
+    assert body["phase"] in ("day", "night")
+    assert body["start"] == "22:00" and body["volume_pct"] == 20
+
+
+def test_post_night_volume_merges_and_reflects(client):
+    r = client.post("/night_volume", json={"volume_pct": 30})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    r = client.post("/night_volume", json={"start": "23:15"})
+    assert r.status_code == 200
+    got = client.get("/night_volume").json()
+    assert got["volume_pct"] == 30 and got["start"] == "23:15"
+
+
+def test_post_night_volume_400_on_bad_time(client):
+    r = client.post("/night_volume", json={"start": "25:00"})
+    assert r.status_code == 400 and r.json()["ok"] is False
+
+
+def test_post_night_volume_rejects_unknown_field(client):
+    r = client.post("/night_volume", json={"volume": 30})
+    assert r.status_code == 422

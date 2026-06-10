@@ -213,6 +213,27 @@ def drain_notifications_to_desires(
                 classified = None
             if classified is None:
                 classified = fallback_classification(req)
+            # M24 QA 2026-06-10 (finding 4): the bypass must honour the same
+            # coalesce window as the normal path — a flood of N identical
+            # criticals during quiet hours used to play N times in ONE tick
+            # (quiet mode amplifying exactly the duplicate burst the 60s
+            # window exists to collapse). Duplicates inside the window are
+            # marked delivered+acked like the normal skip branch would.
+            key = _hash_key(req)
+            last = state.get(key)
+            if last is not None and (now - last) < coalesce_window_s:
+                out["skipped_coalesced"] += 1
+                if not queued.delivered:
+                    try:
+                        notif_q.mark_delivered(queued.id)
+                        notif_q.mark_acknowledged(queued.id)
+                    except Exception:
+                        log.exception(
+                            "drainer: mark duplicate critical failed")
+                        out["errors"] += 1
+                log.info("drainer: quiet-mode critical duplicate coalesced "
+                         "(source=%s msg=%r)", req.source, req.message[:40])
+                continue
             try:
                 built = _build_desire_from_notification(req, classified)
             except Exception:
@@ -238,7 +259,7 @@ def drain_notifications_to_desires(
             except Exception:
                 log.exception("drainer: mark critical delivered failed")
                 out["errors"] += 1
-            state[_hash_key(req)] = now
+            state[key] = now
             try:
                 _save_persisted_coalesce(state)
             except Exception:
@@ -347,11 +368,21 @@ def drain_notifications_to_desires(
                 req.source, req.message[:40], now - last,
                 total_in_window, effective_window,
             )
-            try:
-                notif_q.mark_delivered(queued.id)
-            except Exception:
-                log.exception("drainer: mark_delivered (coalesce) failed")
-                out["errors"] += 1
+            # M24 QA 2026-06-10 (finding 1): only mark TRUE duplicates
+            # (a new id never yet delivered) — collapsing them is the
+            # dedupe working. An already-delivered unacked row re-surfaced
+            # by peek_due_for_announce lands here on every 0.1s tick while
+            # inside its backoff window; mark_delivered on that SAME id
+            # bumps announce_count (nqueue's not-was-acked branch), so the
+            # 3-play cap burned in ~0.3s after the FIRST play and the
+            # M21 60→180→540s re-announce schedule never fired. The count
+            # must only ever move when a desire is actually enqueued.
+            if not queued.delivered:
+                try:
+                    notif_q.mark_delivered(queued.id)
+                except Exception:
+                    log.exception("drainer: mark_delivered (coalesce) failed")
+                    out["errors"] += 1
             try:
                 _save_persisted_coalesce(state)
             except Exception:

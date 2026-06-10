@@ -339,8 +339,11 @@ def test_sleep_acquires_lifecycle_lock(queue):
         g._lifecycle_lock.release()
     # Released — sleep() now proceeds to SLEEPING. Generous timeout: this only
     # has to confirm sleep() eventually completes (the *blocking* guarantee is
-    # the 0.25s assert above). A tight bound here flakes on a loaded machine.
-    assert done.wait(10.0)
+    # the 0.25s assert above). A tight bound here flakes on a loaded machine —
+    # 10 s was exceeded in a full-suite run on the Pi (2026-06-10) while seven
+    # Playwright tests were burning their 30 s timeouts, so match the 120 s
+    # bound the wake() twin below already uses.
+    assert done.wait(120.0)
     assert g.state.current == State.SLEEPING
     t.join(timeout=1.0)
 

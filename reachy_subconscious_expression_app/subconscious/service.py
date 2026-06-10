@@ -447,6 +447,19 @@ class SubconsciousService:
                     )
                     auto_quiet_ctrl = None
 
+                # M58 — night-time volume scheduler. Daemon thread, 60 s
+                # poll; dims PCM to the configured night level inside the
+                # configured window and restores the stored day level after.
+                # File-backed config so the WebUI edits apply live. Failures
+                # swallowed — never blocks the motor loop.
+                try:
+                    from ..night_volume import spawn_default_scheduler
+                    night_volume_sched = spawn_default_scheduler()
+                except Exception:
+                    log.exception(
+                        "night-volume scheduler failed to start (non-fatal)")
+                    night_volume_sched = None
+
                 # M70 — power-state controller. Writes the file-backed power
                 # contract (source + feature profile) that this loop and other
                 # processes read to gate "superior" features. Daemon thread;

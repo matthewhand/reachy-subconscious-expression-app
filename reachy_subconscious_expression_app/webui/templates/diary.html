@@ -6,8 +6,8 @@
   <p class="muted">
     Every expression/dance the robot plays — in any mode — is logged here with
     the head's resting pose afterwards. Use the summary to curate a safe-list:
-    moves that end <em>facing down</em> are the ones that leave the head pointing
-    at the floor in guard mode.
+    moves that end <em>facing down</em> or <em>tilted</em> are the ones that
+    leave the head off its neutral stance in guard mode.
   </p>
 </section>
 
@@ -29,8 +29,9 @@
   <h3 style="margin-bottom:4px">Curation summary</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
     Worst-first. <code>verdict</code> is derived from how often the move ends
-    facing down. <code>worst pitch</code> is the most nose-down end-state seen
-    (negative = down).
+    off-neutral (facing down OR tilted sideways). <code>worst pitch</code> is
+    the most nose-down end-state seen (negative = down); <code>worst roll</code>
+    the most sideways-tilted (sign = direction).
   </p>
   <div x-show="err" style="color:#ea580c;font-size:12px" x-text="err"></div>
   <div x-show="!rows.length && !err" class="muted" style="font-size:12px">
@@ -45,7 +46,8 @@
         <th style="padding:4px 6px">Plays</th>
         <th style="padding:4px 6px">Mean pitch°</th>
         <th style="padding:4px 6px">Worst pitch°</th>
-        <th style="padding:4px 6px">Facing-down rate</th>
+        <th style="padding:4px 6px">Worst roll°</th>
+        <th style="padding:4px 6px">Off-neutral rate</th>
       </tr>
     </thead>
     <tbody>
@@ -59,7 +61,8 @@
           <td style="padding:4px 6px" x-text="r.count"></td>
           <td style="padding:4px 6px" x-text="r.mean_pitch_deg ?? '—'"></td>
           <td style="padding:4px 6px" x-text="r.worst_pitch_deg ?? '—'"></td>
-          <td style="padding:4px 6px" x-text="(r.facing_down_rate * 100).toFixed(0) + '%'"></td>
+          <td style="padding:4px 6px" x-text="r.worst_roll_deg ?? '—'"></td>
+          <td style="padding:4px 6px" x-text="((r.off_neutral_rate ?? r.facing_down_rate) * 100).toFixed(0) + '%'"></td>
         </tr>
       </template>
     </tbody>
@@ -109,7 +112,8 @@
           <td style="padding:4px 6px" x-text="e.head?.tilt_deg ?? '—'"></td>
           <td style="padding:4px 6px">
             <span x-show="e.facing_down" style="color:#ea580c;font-weight:600">facing down</span>
-            <span x-show="!e.facing_down" style="color:#16a34a">ok</span>
+            <span x-show="e.tilted" style="color:#ca8a04;font-weight:600">tilted</span>
+            <span x-show="!e.facing_down && !e.tilted" style="color:#16a34a">ok</span>
           </td>
         </tr>
       </template>

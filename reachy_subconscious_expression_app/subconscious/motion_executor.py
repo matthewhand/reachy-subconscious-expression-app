@@ -226,6 +226,20 @@ def _safe_write(fn: Callable[..., bool], **kwargs) -> None:
         log.debug("motor_state write failed (non-fatal)", exc_info=True)
 
 
+def _instructions_for(desire: MotionDesire) -> str | None:
+    """Effective TTS stage-direction for this desire (M28 extension).
+
+    Best-effort: a broken resolve must never block speech — the instructions
+    are flavour, the utterance is the payload.
+    """
+    try:
+        from ..tts.engines import resolve_instructions
+        return resolve_instructions(desire.announce_instructions, desire.prosody)
+    except Exception:
+        log.debug("resolve_instructions failed (non-fatal)", exc_info=True)
+        return None
+
+
 def _speak_only(desire: MotionDesire) -> MotionPlan | None:
     """M86.2 — speak ``announce_text`` with ZERO motor work (guard-paused path).
 
@@ -246,6 +260,7 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
         return None
 
     wav: Path | str | None = None
+    instructions = _instructions_for(desire)
     try:
         from ..tts.engines import get_engine
         engine_id, eng = get_engine(desire.announce_engine)
@@ -263,6 +278,7 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
         if wav is None:
             wav = eng.synthesize_to_wav(
                 desire.announce_text, voice=desire.announce_voice,
+                instructions=instructions,
             )
     except Exception:
         log.exception("tts_only synth failed for desire %s; inline-speak fallback",
@@ -280,7 +296,8 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
     # Fallback: inline speak (also covers synth failure / missing wav).
     _speak(desire.announce_text,
            engine=desire.announce_engine,
-           voice=desire.announce_voice)
+           voice=desire.announce_voice,
+           instructions=instructions)
     return None
 
 
@@ -442,6 +459,7 @@ def execute_desire(
             synth_started_at = time.monotonic()
             captured_text = desire.announce_text
             captured_voice = desire.announce_voice
+            captured_instructions = _instructions_for(desire)
 
             if cache_hit_wav_path is not None:
                 # Build a pre-completed Future holding the cached path so
@@ -455,7 +473,8 @@ def execute_desire(
             else:
                 def _do_synth():
                     try:
-                        return eng.synthesize_to_wav(captured_text, voice=captured_voice)
+                        return eng.synthesize_to_wav(captured_text, voice=captured_voice,
+                                                     instructions=captured_instructions)
                     except Exception:
                         log.exception("synth thread failed")
                         return None
@@ -685,7 +704,8 @@ def execute_desire(
                 )
                 _speak(desire.announce_text,
                        engine=desire.announce_engine,
-                       voice=desire.announce_voice)
+                       voice=desire.announce_voice,
+                       instructions=_instructions_for(desire))
     else:
         # Multi-stage path — the closer (last played stage) "holds" by
         # waiting for the parallel aplay to drain. Bounded so a stuck
@@ -712,7 +732,8 @@ def execute_desire(
             )
             _speak(desire.announce_text,
                    engine=desire.announce_engine,
-                   voice=desire.announce_voice)
+                   voice=desire.announce_voice,
+                   instructions=_instructions_for(desire))
 
     # Write 3/3 (success): clear current primitive + bump counter.
     _safe_write(
@@ -753,10 +774,11 @@ def _notify_watchdog_if_attached(reachy: ReachyLike) -> None:
             log.debug("watchdog ping failed (non-fatal)", exc_info=True)
 
 
-def _speak(text: str, *, engine: str | None = None, voice: str | None = None) -> None:
+def _speak(text: str, *, engine: str | None = None, voice: str | None = None,
+           instructions: str | None = None) -> None:
     """Speak via the configured TTS engine (M22). Best-effort; never raises."""
     try:
         from ..tts import speak
-        speak(text, engine=engine, voice=voice)
+        speak(text, engine=engine, voice=voice, instructions=instructions)
     except Exception:
         log.exception("TTS failed (text=%r)", text[:50])
