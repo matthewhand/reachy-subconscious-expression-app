@@ -158,8 +158,9 @@ def _pick_intro_primitive(req: NotificationRequest, registry) -> str | None:
       - "fixed"       → INTRO_FIXED_PRIMITIVE if present, else fallback.
       - "by_source"   → INTRO_ATTENTION_POOL[prefix][0] if present, else
                         fallback. Unknown prefix → fallback.
-      - "random_pool" → uniform pick from the deduped union of all pool
-                        entries that exist in the registry, else fallback.
+      - "random_pool" → recency-weighted pick (M66) from the deduped union
+                        of all pool entries that exist in the registry,
+                        else fallback.
 
     Returns None ONLY if every candidate (chosen + fallback) is absent from
     the live registry — in that case the caller emits an intro desire with
@@ -185,7 +186,11 @@ def _pick_intro_primitive(req: NotificationRequest, registry) -> str | None:
                     seen.add(n)
                     union.append(n)
         if union:
-            return random.choice(union)
+            # M66 — recency-weighted draw over the union (was uniform).
+            # "fixed" and "by_source" stay deterministic on purpose: the
+            # operator chose those modes FOR predictability.
+            from ..recency import weighted_pick
+            return weighted_pick(union) or random.choice(union)
         return _alive(INTRO_FALLBACK_PRIMITIVE)
 
     # default / "by_source"

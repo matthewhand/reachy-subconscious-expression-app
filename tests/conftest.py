@@ -56,6 +56,22 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_recency_file(monkeypatch, tmp_path):
+    """Redirect the M66 primitive-recency store into the test's tmp dir.
+
+    ``recency.recency_file()`` resolves ``REACHY_RECENCY_FILE`` on every
+    operation and defaults to the REAL ``/tmp/reachy-primitive-recency.json``
+    shared with the running robot. The store is written by production paths
+    the suite exercises constantly (motion executor stages, drainer picks),
+    so without this fixture a test run would smear thousands of synthetic
+    "fires" into the live robot's anti-repetition weights — and weights
+    would leak between tests. Tests needing a specific path or tunables
+    still override the env vars inside their own body.
+    """
+    monkeypatch.setenv("REACHY_RECENCY_FILE", str(tmp_path / "primitive-recency.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_persona_file(monkeypatch, tmp_path):
     """Redirect the file-backed "current persona" pick into the test's tmp dir.
 

@@ -619,6 +619,16 @@ def execute_desire(
             )
             return None
         stages_played += 1
+        # M66 — feed the recency store so future picks deprioritise this
+        # primitive. Per played stage (not per desire) so partial sequences
+        # still count, and explicit-name desires (notifications, conscious
+        # tool calls) feed the same anti-repetition signal the rule-table
+        # picks consume. Best-effort; never touches the motor path.
+        try:
+            from ..recency import record_fire
+            record_fire(stage_name, stage_kind)
+        except Exception:
+            log.debug("recency record failed (non-fatal)", exc_info=True)
 
         # Multi-stage path: after stage 1, kick off aplay in parallel with
         # the remaining stages. We DO want stage 1 to finish first so the

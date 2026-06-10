@@ -34,7 +34,8 @@ class Primitive:
 # Hand-written intent→primitive mapping. Rule table v1 per DESIGN.md M4
 # decision. Each entry is (intent, prosody) → list of candidate primitive
 # names. The subconscious calls pick_for_intent(); it filters the candidates
-# by what's actually in the registry and returns one uniformly at random.
+# by what's actually in the registry and draws one at random, weighted by
+# M66 recency (recently/frequently played candidates are deprioritised).
 #
 # Prosody=None means "any prosody". When a specific prosody match exists it
 # wins over the None fallback.
@@ -90,6 +91,26 @@ ULTIMATE_FALLBACK = "yeah_nod"
 
 # Default duration_s for a dance (procedural; real duration is move-dependent).
 _DEFAULT_DANCE_DURATION_S = 3.0
+
+
+def _recency_choice(candidates: list[str], rng) -> str:
+    """M66 — one recency-weighted draw from ``candidates``.
+
+    Recently/frequently played names get a decayed weight (see recency.py)
+    so the subconscious stops looping the same primitive; weighted-RANDOM,
+    never argmax, and never a hard exclusion (a pool of one still fires).
+    Any failure in the recency layer degrades to the historical uniform
+    ``rng.choice`` so a broken store can never break a pick.
+    """
+    try:
+        from .recency import default_store
+        pick = default_store().weighted_choice(candidates, rng=rng)
+        if pick is not None:
+            return pick
+    except Exception:
+        log.debug("recency-weighted choice failed; uniform fallback",
+                  exc_info=True)
+    return rng.choice(candidates)
 
 
 class PrimitiveRegistry:
@@ -188,9 +209,11 @@ class PrimitiveRegistry:
     ) -> str:
         """Return one primitive name for (intent, prosody).
 
-        v1: rule table over INTENT_TO_PRIMITIVES, filtered by live registry,
-        chosen uniformly at random. Always returns a name that exists in the
-        registry — even if it has to fall back to ULTIMATE_FALLBACK.
+        Rule table over INTENT_TO_PRIMITIVES, filtered by live registry.
+        M66: chosen by recency-WEIGHTED random draw (recently/frequently
+        played candidates are deprioritised, never excluded) instead of the
+        v1 uniform pick. Always returns a name that exists in the registry —
+        even if it has to fall back to ULTIMATE_FALLBACK.
         """
         rng = rng or random
         all_names = set(self.all())
@@ -201,7 +224,8 @@ class PrimitiveRegistry:
         for key in candidate_keys:
             candidates = [c for c in INTENT_TO_PRIMITIVES.get(key, []) if c in all_names]
             if candidates:
-                pick = rng.choice(candidates)
+                # M66 — recency-weighted draw (was uniform rng.choice).
+                pick = _recency_choice(candidates, rng)
                 log.debug("pick_for_intent(%r, %r) -> %r from %s",
                           intent, prosody, pick, key)
                 return pick
@@ -246,6 +270,9 @@ class PrimitiveRegistry:
     def pick_for_mood(self, mood, top_n: int = 3, rng: random.Random | None = None) -> str | None:
         """Pick one primitive whose tags overlap the top categories for `mood`.
 
+        M66: the draw is recency-weighted (see recency.py) so back-to-back
+        mood picks rotate through the pool instead of looping one name.
+
         Returns None only when both: rule table is empty AND every fallback
         primitive happens to not be in the live registry.
         """
@@ -255,7 +282,8 @@ class PrimitiveRegistry:
         pool = [n for n in primitives_for_any(*cats) if n in self.all()]
         if not pool:
             return None
-        return rng.choice(pool)
+        # M66 — recency-weighted draw (was uniform rng.choice).
+        return _recency_choice(pool, rng)
 
 
 # Lazy module-level singleton so tests can substitute. The subconscious will

@@ -601,6 +601,9 @@ class _StateMood(BaseModel):
     # load instead of waiting for the next ~1 Hz WS tick.
     top_categories: list[str] = []
     candidate_primitives: list[str] = []
+    # M66 — recency-decayed selection weights, parallel to
+    # candidate_primitives (1.0 = fresh, lower = recently/frequently played).
+    candidate_weights: list[float] = []
 
 
 class _StateQueue(BaseModel):
@@ -853,14 +856,19 @@ def _mood_derived(axes) -> dict:
         from reachy_subconscious_expression_app.primitive_tags import (
             categories_for_mood, pool_for_mood,
         )
+        from .state_source import _recency_weights
         # categories_for_mood returns a list of category-name strings
         # (the `Category` literal type), so no `.name` projection here.
+        candidates = list(pool_for_mood(axes, top_n=3)[:12])
         return {
             "top_categories": list(categories_for_mood(axes, top_n=3)),
-            "candidate_primitives": list(pool_for_mood(axes, top_n=3)[:12]),
+            "candidate_primitives": candidates,
+            # M66 — recency-decayed weights, parallel list (see state_source).
+            "candidate_weights": _recency_weights(candidates),
         }
     except Exception:
-        return {"top_categories": [], "candidate_primitives": []}
+        return {"top_categories": [], "candidate_primitives": [],
+                "candidate_weights": []}
 
 
 def _state_mood() -> dict:

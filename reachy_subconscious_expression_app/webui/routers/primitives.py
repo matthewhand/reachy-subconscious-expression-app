@@ -62,6 +62,25 @@ class PrimitiveByMoodResponse(BaseModel):
     primitives: list[PrimitiveByMoodEntry]
 
 
+class RecencyEntry(BaseModel):
+    """One row of GET /primitives/recency — a primitive with recent fires."""
+    name: str
+    kind: str  # "dance" or "emotion"
+    fires: int
+    last_fired_ago_s: float
+    load: float
+    weight: float
+
+
+class RecencyResponse(BaseModel):
+    """Shape of GET /primitives/recency (M66 transparency view)."""
+    enabled: bool
+    window_s: float
+    penalty: float
+    count: int
+    entries: list[RecencyEntry]
+
+
 def _primary_mood_category(name: str) -> str | None:
     """Return the first (primary) mood category tagged for `name`, or None."""
     from reachy_subconscious_expression_app.primitive_tags import categories_for
@@ -154,3 +173,19 @@ def register(app) -> None:
             "count": len(items),
             "primitives": items,
         })
+
+    @app.get("/primitives/recency", tags=["primitives"],
+             response_model=RecencyResponse)
+    async def primitives_recency() -> JSONResponse:
+        """M66 — read-only view of the recency anti-repetition weights.
+
+        The subconscious deprioritises recently/frequently played primitives
+        (see ``recency.py``): each fire decays with a tunable half-life
+        (``window_s``) and a name's selection weight is ``penalty ** load``.
+        This endpoint surfaces the live decayed state so an operator can see
+        WHY the robot is rotating away from a primitive — sorted
+        most-penalised first. Pure read: it never mutates the store.
+        """
+        from reachy_subconscious_expression_app.recency import default_store
+
+        return JSONResponse(default_store().snapshot())

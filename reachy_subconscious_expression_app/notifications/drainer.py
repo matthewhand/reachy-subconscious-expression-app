@@ -681,7 +681,10 @@ def _build_batch_summary_desire(items: list):
     category = BATCH_URGENCY_TO_MOOD.get(urgency, "curious")
     pool = [p for p in primitives_for(category) if p in reg.all()]
     if pool:
-        prim = pool[0]
+        # M66 — recency-weighted draw (was the deterministic pool[0],
+        # which looped the same gesture for every batch of one urgency).
+        from ..recency import weighted_pick
+        prim = weighted_pick(pool) or pool[0]
     else:
         prim = "thoughtful1" if "thoughtful1" in reg.all() else None
 
@@ -782,7 +785,11 @@ def _build_desire_from_notification(req: NotificationRequest,
         category = classified.mood_category or _mood_for_intent(classified.intent)
         pool = [p for p in primitives_for(category) if p in reg.all()]
         if pool:
-            body_prim = pool[0]
+            # M66 — recency-weighted draw (was the deterministic pool[0],
+            # which played the identical body gesture for every notification
+            # of one mood category).
+            from ..recency import weighted_pick
+            body_prim = weighted_pick(pool) or pool[0]
         else:
             body_prim = "thoughtful1" if "thoughtful1" in reg.all() else None
         # M20.13 — wrap the body-mood primitive in an [opener, body, closer]

@@ -293,6 +293,18 @@ def prompts() -> list[Prompt]:
 SIGNALS_FILE = Path("/tmp/announce/last.ts")
 
 
+def _recency_weights(names: list[str]) -> list[float]:
+    """M66 — decayed selection weights for `names` (parallel list, rounded).
+
+    Best-effort: any recency-layer failure degrades to uniform 1.0s so the
+    signals tab never breaks over the anti-repetition store."""
+    try:
+        from reachy_subconscious_expression_app.recency import default_store
+        return [round(w, 4) for w in default_store().weights(names)]
+    except Exception:
+        return [1.0] * len(names)
+
+
 def signals_snapshot() -> dict:
     """Best-effort live view; M5+ will replace this with the desires-queue tail."""
     last_announce = None
@@ -309,12 +321,22 @@ def signals_snapshot() -> dict:
             categories_for_mood, pool_for_mood,
         )
         mood = default_state().snapshot()
+        candidates = pool_for_mood(mood, top_n=3)[:12]
         mood_block = {
             "valence": round(mood.valence, 3),
             "arousal": round(mood.arousal, 3),
             "engagement": round(mood.engagement, 3),
-            "top_categories": [c.name for c in categories_for_mood(mood, top_n=3)],
-            "candidate_primitives": pool_for_mood(mood, top_n=3)[:12],
+            # categories_for_mood returns plain category-name strings — the
+            # old `c.name` projection raised AttributeError on every tick and
+            # the except below silently nulled the whole mood block (latent
+            # since M27 v2; surfaced by the M66 candidate_weights tests).
+            "top_categories": list(categories_for_mood(mood, top_n=3)),
+            "candidate_primitives": candidates,
+            # M66 — recency-decayed selection weights, parallel to
+            # candidate_primitives, so the Signals mood card can show WHY
+            # a candidate is currently deprioritised. Additive key; falls
+            # back to uniform 1.0s if the recency layer is unavailable.
+            "candidate_weights": _recency_weights(candidates),
         }
     except Exception:
         # Don't let mood-read crash the signals tab.
