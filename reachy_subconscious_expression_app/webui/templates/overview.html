@@ -77,6 +77,40 @@
   <script type="module" src="/static/robot_3d.js"></script>
 </section>
 
+<section style="margin-top:24px" data-testid="routing-board">
+  <h3>Service routing</h3>
+  <p class="muted" style="font-size:12px" data-testid="routing-note">
+    {{ routing_note }} &mdash; per engine, which backend the next request would use
+    (local fallback vs network-endpoint override) and which config layer picked it.
+    Nothing here pings the backend.
+  </p>
+  <div class="scroll-x">
+  <table class="personas">
+    <thead>
+      <tr><th>Engine</th><th>Active backend</th><th>Kind</th><th>Source</th><th>Detail</th></tr>
+    </thead>
+    <tbody>
+      {% for r in routing %}
+        <tr data-testid="routing-row-{{ r.engine }}">
+          <td><code>{{ r.engine }}</code></td>
+          <td><strong>{{ r.active_backend }}</strong></td>
+          <td>
+            {% if r.kind == 'local' %}<span class="badge on-device">local</span>
+            {% elif r.kind == 'network' %}<span class="badge cloud">network</span>
+            {% elif r.kind == 'noop' %}<span class="badge switch">noop</span>
+            {% elif r.kind == 'unavailable' %}<span class="badge" style="color:#dc2626;border-color:#7f1d1d">unavailable</span>
+            {% else %}<span class="badge" style="color:#888">unknown</span>
+            {% endif %}
+          </td>
+          <td><code>{{ r.source }}</code></td>
+          <td class="muted" style="font-size:12px">{{ r.detail }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
 <section style="margin-top:24px">
   <h3>Personas &amp; wake-words</h3>
   <p class="muted">
