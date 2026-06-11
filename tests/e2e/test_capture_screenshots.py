@@ -53,11 +53,17 @@ pytestmark = [
 ]
 
 
-# 12 tabs in nav order — order matters for the user guide layout
+# Every page in nav order (NAV_GROUPS then SETTINGS_NAV in webui/server.py)
+# — order matters for the user guide layout. Live tabs first, then the
+# Settings area sections in their sub-nav order.
 TABS = [
-    "overview", "wake_words", "backends", "voice", "personas",
-    "tools", "skills", "agents", "credentials",
-    "prompts", "mcp_bridges", "signals",
+    # Live
+    "overview", "signals", "guard", "motors", "diary", "express",
+    # Settings — General / Models & voice / Identity / Extend
+    "settings",
+    "backends", "voice", "prompts",
+    "personas", "wake_words", "credentials",
+    "tools", "skills", "agents", "mcp_bridges",
 ]
 
 
