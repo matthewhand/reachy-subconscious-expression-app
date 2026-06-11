@@ -107,6 +107,19 @@ def _isolate_wake_armed_set(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_wake_mode_map(monkeypatch, tmp_path):
+    """Redirect the M64 file-backed wakeword→mode map into the test's tmp dir.
+
+    Same rationale as ``_isolate_wake_armed_set`` above:
+    ``wakewords.mode_map.mode_file()`` resolves ``REACHY_WAKE_MODE_FILE`` on
+    every call, so defaulting it here keeps tests from reading the
+    operator's real ``~/.local/state/reachy/wake-modes.json`` — or WRITING
+    it via ``POST /wake_words/mode``, which the LIVE guardian consults on
+    the very next wake event (no poll; per-event read)."""
+    monkeypatch.setenv("REACHY_WAKE_MODE_FILE", str(tmp_path / "wake-modes.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_mood_state(monkeypatch, tmp_path):
     """Redirect the module-level mood singleton into the test's tmp dir.
 

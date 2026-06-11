@@ -39,20 +39,28 @@ GUARD_WAKE_MODEL = "alexa"
 STOP_WORD = "stop"
 
 
+# Display string for a wake-word routed to the (pending-M65) ha_assist mode.
+# The mode IS selectable + persisted today; until M65 lands the guardian stub
+# falls back to expressive_chat with a WARN — say so in the table.
+HA_ASSIST_MODE_LABEL = "ha_assist (falls back — M65 pending)"
+
+
 def wake_mode_for(wake_id: str) -> str:
-    """M64 SEAM — the display MODE of a wake-word (what saying it does).
+    """The display MODE of a wake-word (what saying it does).
 
-    M67 shows this in the Wake Words table; M64 (wakeword → mode routing,
-    NOT built yet) will replace this static derivation with its file-backed,
-    WebUI-editable mapping — when it lands, THIS function is the single
-    call-site to repoint (the UI and routes already read modes only through
-    it; no routing decisions are made off this value today).
+    M64 — re-pointed (as documented since M67) from the old static
+    derivation to the file-backed, WebUI-editable ``wakewords.mode_map``.
+    The UI and routes read modes only through this function; the
+    ORCHESTRATOR's actual dispatch reads ``mode_map.mode_for`` directly
+    (this is presentation, that is routing).
 
-    Static derivation, mirroring the orchestrator's actual dispatch:
+    Derivation, mirroring the orchestrator's dispatch order (action words
+    resolve BEFORE the mode map and are never in it):
       * the help word   -> "help / announce (action)"
       * the guard word  -> "guard toggle (action)"
-      * persona words   -> "chat — <Persona>"
       * the stop word   -> "stop word"
+      * mode ha_assist  -> ``HA_ASSIST_MODE_LABEL`` (stub falls back, M65)
+      * mode expressive_chat + persona -> "chat — <Persona>"
       * anything else   -> "unassigned"
     """
     if wake_id == HELP_WAKE_MODEL:
@@ -61,6 +69,9 @@ def wake_mode_for(wake_id: str) -> str:
         return "guard toggle (action)"
     if wake_id == STOP_WORD:
         return "stop word"
+    from .wakewords import mode_map  # lazy: mode_map lazily imports us back
+    if mode_map.mode_for(wake_id) == mode_map.MODE_HA_ASSIST:
+        return HA_ASSIST_MODE_LABEL
     try:
         p = personas.persona_for_wake(wake_id)
     except Exception:

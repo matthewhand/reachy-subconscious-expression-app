@@ -34,6 +34,13 @@ class _WakeArmedBody(BaseModel):
     default: str | None = None
 
 
+class _WakeModeBody(BaseModel):
+    """POST /wake_words/mode body (M64) — re-point ONE wake-word's mode."""
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+    model: str
+    mode: str
+
+
 class NetworkTTSConfig(BaseModel):
     """M93 — JSON body for /voice/network/save.
 
@@ -109,6 +116,7 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.wakewords.registry import (
             STOP_WORD_NAME, list_models,
         )
+        from reachy_subconscious_expression_app.wakewords import mode_map
         resolved = resolve_wake_models()
         default = armed_set.effective_default(resolved)
         if armed_set.armed_override() is not None:
@@ -125,6 +133,11 @@ def register(app) -> None:
             "available": names,
             "broken": dict(armed_set.BROKEN_MODELS),
             "stop_word": STOP_WORD_NAME,
+            # M64 — routed mode per ROUTABLE model (file > defaults). Action
+            # words + the stop word are absent by design: they dispatch
+            # before mode resolution and cannot be re-pointed.
+            "modes": mode_map.effective_modes(),
+            "mode_options": list(mode_map.MODES),
         }
 
     @app.get("/wake_words", response_class=HTMLResponse, tags=["webui"],
@@ -144,6 +157,7 @@ def register(app) -> None:
             armed_seed=payload["armed"],
             default_name=payload["default"],
             armed_source=payload["source"],
+            modes=payload["modes"],
         )
 
     @app.get("/wake_words/armed", tags=["control"], dependencies=_FAMILY)
@@ -165,6 +179,25 @@ def register(app) -> None:
 
         try:
             armed_set.set_armed(body.armed, default=body.default)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)},
+                                status_code=400)
+        return JSONResponse({"ok": True, **_wake_armed_payload()})
+
+    @app.post("/wake_words/mode", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_wake_mode(body: _WakeModeBody) -> JSONResponse:
+        """M64 — re-point one wake-word's MODE in the file-backed map
+        (FAMILY). 400 on: unknown mode, unknown model, the stop-word, or an
+        action wake-word (help/guard — they dispatch before mode resolution).
+        No restart and no listener re-arm needed: the guardian consults the
+        map per wake EVENT, so the change applies on the very next wake.
+        ``ha_assist`` is selectable but STUBBED until M65 — the guardian
+        WARNs + falls back to expressive_chat."""
+        from reachy_subconscious_expression_app.wakewords import mode_map
+
+        try:
+            mode_map.set_mode(body.model, body.mode)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)

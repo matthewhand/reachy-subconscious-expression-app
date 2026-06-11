@@ -34,6 +34,7 @@ from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..volume import VolumeController
 from ..wakewords import armed_set as wake_armed_set
+from ..wakewords import mode_map as wake_mode_map
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
@@ -2203,6 +2204,46 @@ class Guardian:
         if model_name == GUARD_WAKE_MODEL:
             self._handle_guard_wake(model_name)
             return
+        # M64 — second mapping axis: every NON-ACTION wake-word routes to a
+        # MODE (wakewords.mode_map: file > defaults > expressive_chat). The
+        # action-word checks above run FIRST by design — action words are a
+        # third kind of mapping that never reaches persona/mode resolution.
+        # mode_for() never raises; the belt-and-braces except keeps any
+        # surprise on the historical chat path (a wake must never be lost).
+        try:
+            mode = wake_mode_map.mode_for(model_name)
+        except Exception:
+            log.exception("wake mode resolution failed (model=%s) — "
+                          "defaulting to expressive_chat", model_name)
+            mode = wake_mode_map.MODE_EXPRESSIVE_CHAT
+        if mode == wake_mode_map.MODE_HA_ASSIST:
+            self._handle_ha_assist_wake(model_name, score)
+            return
+        self._handle_expressive_chat_wake(model_name, score)
+
+    def _handle_ha_assist_wake(self, model_name: str, score: float) -> None:
+        """M64 STUB — the exact landing site for M65 (Home-Assistant assist).
+
+        M65 is NOT built: until it lands, a wake-word routed to ``ha_assist``
+        WARNs (pinned by test) and falls back to the expressive-chat path so
+        the wake is never swallowed. M65 replaces this body with the real HA
+        assist-pipeline session; the signature and the call site in
+        ``_on_wake_event`` are stable.
+        """
+        log.warning("wake model %r routed to mode 'ha_assist' but M65 is "
+                    "not built — falling back to expressive_chat",
+                    model_name)
+        self._handle_expressive_chat_wake(model_name, score)
+
+    def _handle_expressive_chat_wake(self, model_name: str,
+                                     score: float) -> None:
+        """The historical persona-chat wake path (mode ``expressive_chat``).
+
+        Moved VERBATIM out of ``_on_wake_event`` by M64 so the mode dispatch
+        has a named target per mode; behaviour is byte-identical to pre-M64.
+        ``score`` is unused today but kept so both mode handlers share one
+        signature (M65's ha_assist handler may want it).
+        """
         # 2026-05-29 — whichever wake-word fired selects its persona FIRST, so
         # the greeting text + voice + the about-to-start conv session all match
         # the character the user summoned. Must run before the re-synth (so the

@@ -46,6 +46,18 @@
                            : (b.error || 'rejected');
       } catch (e) { this.ok = false; this.msg = 'save failed'; }
     },
+    async setMode(n, m) {
+      this.msg = ''; this.ok = null;
+      try {
+        const r = await fetch('/wake_words/mode', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: n, mode: m }) });
+        const b = await r.json();
+        this.ok = r.ok && b.ok;
+        this.msg = this.ok ? ('mode saved ✓ — ' + n + ' → ' + m + ' (applies on the next wake)')
+                           : (b.error || 'rejected');
+      } catch (e) { this.ok = false; this.msg = 'mode save failed'; }
+    },
   }">
   <div class="meta" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
     <strong data-testid="wake-armed-count"
@@ -84,7 +96,20 @@
             {% endif %}
           </td>
           <td><code>{{ w.name }}</code></td>
-          <td class="muted" style="font-size:12px">{{ w.mode }}</td>
+          <td class="muted" style="font-size:12px">
+            {% if w.name in modes %}
+              <select data-testid="wake-mode-{{ w.name }}"
+                      title="{{ w.mode }}"
+                      @change="setMode('{{ w.name }}', $event.target.value)">
+                <option value="expressive_chat"
+                        {% if modes[w.name] == 'expressive_chat' %}selected{% endif %}>expressive_chat</option>
+                <option value="ha_assist"
+                        {% if modes[w.name] == 'ha_assist' %}selected{% endif %}>ha_assist (falls back — M65 pending)</option>
+              </select>
+            {% else %}
+              {{ w.mode }}
+            {% endif %}
+          </td>
           <td>{{ w.library }}</td>
           <td>
             {% if w.broken %}
@@ -118,8 +143,13 @@
     known-broken — its bundled .tflite is incompatible with the
     pymicro_wakeword runtime — and cannot be armed until a replacement model
     ships; the Boris persona stays selectable on the Personas tab. The
-    <em>Mode</em> column is informational today; wakeword→mode routing lands
-    with M64.
+    <em>Mode</em> column is LIVE (M64): each non-action wake-word routes to a
+    mode — <code>expressive_chat</code> (the realtime-LLM conversation) or
+    <code>ha_assist</code> (Home-Assistant assist, M65 — selectable now but
+    stubbed: it falls back to chat until M65 lands). Changes persist to
+    <code>~/.local/state/reachy/wake-modes.json</code> and apply on the next
+    wake — no restart. The help and guard ACTION words dispatch before mode
+    resolution and cannot be re-pointed.
   </p>
 </section>
 
