@@ -391,6 +391,25 @@ def register(app) -> None:
     async def prompts(request: Request) -> HTMLResponse:
         return _render(request, "prompts", prompts=src.prompts())
 
+    # UX pass 2 — backing route for the Prompts tab's "Reset to default"
+    # button. Returns the pristine stock text (the read-only ``.stock.txt``
+    # package-data snapshot — /prompts/save overwrites the live file in
+    # place, so the snapshot is the only on-disk pristine copy) alongside
+    # the current text. Read-only; FAMILY like the page itself. The button
+    # only FILLS the textarea — persisting still requires an explicit Save.
+    @app.get("/prompts/default", tags=["webui"], dependencies=_FAMILY,
+             responses={404: _ERR_404})
+    async def prompt_default(name: str) -> JSONResponse:
+        """UX pass 2 — pristine stock text for one prompt (+ current text)."""
+        for p in src.prompts():
+            if p.name == name:
+                return JSONResponse({"ok": True, "name": p.name,
+                                     "default": p.default_text,
+                                     "current": p.text})
+        return JSONResponse({"ok": False,
+                             "error": f"unknown prompt {name!r}"},
+                            status_code=404)
+
     # /prompts/save is FAMILY per critic 4's sensitivity matrix (operator
     # prompt edits are not a critical action; prompt text is consumed by the
     # LLM, not executable config). Tagged `admin` in OpenAPI for grouping but

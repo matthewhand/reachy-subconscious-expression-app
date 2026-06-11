@@ -3,11 +3,27 @@
 
 <section>
   <h2>Prompts</h2>
-  <p class="muted">Two editable system prompts. Saving writes the file on disk.</p>
+  <p class="muted">
+    Two editable system prompts. Saving writes the file on disk.
+    <em>Reset to default</em> refills the editor with the stock text —
+    it only changes the textarea; you still have to press Save.
+  </p>
 </section>
 
 {% for p in prompts %}
-  <section class="prompt-card" x-data="{ saved: false, savedAt: null }">
+  {% set slug = p.name|lower|replace(' ', '-') %}
+  <section class="prompt-card"
+           x-data='{
+             "saved": false,
+             "savedAt": null,
+             "text": {{ p.text|tojson }},
+             "loaded": {{ p.text|tojson }},
+             "resetBusy": false,
+             "resetError": null
+           }'
+           x-init="window.addEventListener('beforeunload', (e) => {
+             if (text !== loaded) { e.preventDefault(); e.returnValue = ''; }
+           })">
     <h3>{{ p.name }}</h3>
     <div class="meta">
       <div><strong>Used by:</strong> {{ p.used_by }}</div>
@@ -18,15 +34,47 @@
       const fd = new FormData($el);
       fetch('/prompts/save', { method: 'POST', body: fd })
         .then(r => r.json())
-        .then(d => { saved = d.ok; savedAt = new Date().toLocaleTimeString(); })
+        .then(d => {
+          saved = d.ok;
+          savedAt = new Date().toLocaleTimeString();
+          if (d.ok) { loaded = text; }
+        })
     ">
       <input type="hidden" name="name" value="{{ p.name }}">
-      <textarea name="text" rows="14">{{ p.text }}</textarea>
+      {# server-rendered content kept as no-JS fallback; x-model re-syncs
+         the same text into Alpine state at init. #}
+      <textarea name="text" rows="14" x-model="text"
+                data-testid="prompt-text-{{ slug }}">{{ p.text }}</textarea>
+      <div class="muted" style="font-size:11px;margin-top:2px"
+           data-testid="prompt-charcount-{{ slug }}">
+        <span x-text="text.length"></span> chars
+      </div>
       <div class="actions">
-        <button type="submit" class="btn btn--primary">Save</button>
-        <span class="saved-flash" x-show="saved" x-transition>
+        <button type="submit" class="btn btn--primary"
+                data-testid="prompt-save-{{ slug }}"
+                x-text="text !== loaded ? 'Save (unsaved changes)' : 'Save'"></button>
+        <button type="button" class="btn"
+                data-testid="prompt-reset-{{ slug }}"
+                :disabled="resetBusy" @click="
+          if (!confirm('Replace the editor contents of {{ p.name }} with the stock default? Nothing is written until you press Save.')) return;
+          resetBusy = true; resetError = null;
+          fetch('/prompts/default?name=' + encodeURIComponent('{{ p.name }}'))
+            .then(r => r.json())
+            .then(d => {
+              resetBusy = false;
+              if (d.ok) { text = d.default; }
+              else { resetError = d.error || 'failed to load default'; }
+            })
+            .catch(() => { resetBusy = false; resetError = 'failed to load default'; });
+        ">Reset to default</button>
+        <span class="badge" style="color:var(--accent);border-color:var(--accent-dim)"
+              data-testid="prompt-dirty-{{ slug }}"
+              x-show="text !== loaded" x-transition>unsaved changes</span>
+        <span class="saved-flash" x-show="saved && text === loaded" x-transition>
           ✓ saved at <span x-text="savedAt"></span>
         </span>
+        <span class="t-danger" style="font-size:11px" x-show="resetError"
+              x-text="resetError"></span>
       </div>
     </form>
   </section>

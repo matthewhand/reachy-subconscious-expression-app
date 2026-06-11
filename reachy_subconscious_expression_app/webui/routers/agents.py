@@ -38,9 +38,20 @@ def register(app) -> None:
             HERMES_URL_ENV, HERMES_KEY_ENV, hermes_url,
         )
         import os as _os
+        # UX pass 2 — lead with an answer, not an env dump: the status card
+        # REUSES the routing board's agents probe (routing.probe_row) so the
+        # verdict here can never drift from the Overview routing board.
+        from . import routing as routing_mod
+        agents_rows = ag_reg.list_agents()
+        probe = routing_mod.probe_row("agents")
+        selected_name = probe.get("active_backend", "none")
+        selected_row = next(
+            (a for a in agents_rows if a["name"] == selected_name), None)
         return _render(
             request, "agents",
-            agents=ag_reg.list_agents(),
+            agents=agents_rows,
+            probe=probe,
+            selected_row=selected_row,
             hermes_url=hermes_url() or "",
             hermes_key_present=bool(_os.environ.get(HERMES_KEY_ENV)),
             url_env=HERMES_URL_ENV,

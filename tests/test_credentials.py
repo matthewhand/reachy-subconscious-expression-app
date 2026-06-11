@@ -332,3 +332,74 @@ def test_no_reveal_endpoint(client):
     or going back to the original source."""
     r = client.get("/credentials/reveal?key=HF_TOKEN")
     assert r.status_code == 404, "reveal endpoint must not exist"
+
+
+# ---- UX pass 2: status badges + summary chip -----------------------------
+
+
+def _td(html: str, testid: str) -> str:
+    """The markup between a data-testid anchor and its closing tag."""
+    start = html.index(f'data-testid="{testid}"')
+    return html[start:html.index("</td>", start)]
+
+
+@pytest.fixture
+def one_set_key(monkeypatch, tmp_path):
+    """Hermetic credentials page: every known key unset except HA_URL,
+    sourced from a tmp-redirected DEFAULT_ENV_FILE."""
+    for c in creds.KNOWN_CREDENTIALS:
+        monkeypatch.delenv(c.key, raising=False)
+    env = tmp_path / ".env"
+    env.write_text('HA_URL="http://from-file"\n')
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", env)
+    return env
+
+
+def test_page_renders_set_badge_for_configured_key(client, one_set_key):
+    r = client.get("/credentials")
+    assert r.status_code == 200
+    cell = _td(r.text, "cred-status-HA_URL")
+    assert 'badge on-device' in cell
+    assert ">set</span>" in cell
+
+
+def test_page_renders_unset_badge_for_unconfigured_key(client, one_set_key):
+    r = client.get("/credentials")
+    cell = _td(r.text, "cred-status-HF_TOKEN")
+    assert ">unset</span>" in cell
+    assert "on-device" not in cell
+
+
+def test_page_summary_chip_counts_configured(client, one_set_key):
+    r = client.get("/credentials")
+    start = r.text.index('data-testid="credentials-summary-count"')
+    chip = r.text[start:r.text.index("</span>", start)]
+    assert f">1 of {len(creds.KNOWN_CREDENTIALS)} configured" in chip
+
+
+def test_page_summary_chip_zero_state_is_not_green(client, monkeypatch, tmp_path):
+    for c in creds.KNOWN_CREDENTIALS:
+        monkeypatch.delenv(c.key, raising=False)
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", tmp_path / "no.env")
+    r = client.get("/credentials")
+    start = r.text.index('data-testid="credentials-summary-count"')
+    line = r.text[r.text.rindex("<span", 0, start):r.text.index("</span>", start)]
+    assert f"0 of {len(creds.KNOWN_CREDENTIALS)} configured" in line
+    assert "on-device" not in line
+
+
+def test_page_never_contains_secret_value(client, monkeypatch, tmp_path):
+    """Badges are presentation-only — the stored value must never reach the
+    HTML, set or not, sensitive or not (write-only stance unchanged)."""
+    for c in creds.KNOWN_CREDENTIALS:
+        monkeypatch.delenv(c.key, raising=False)
+    secret = "hf_SUPER_SECRET_badge_regression_canary"
+    env = tmp_path / ".env"
+    env.write_text(f'HF_TOKEN="{secret}"\n')
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", env)
+    r = client.get("/credentials")
+    assert r.status_code == 200
+    assert secret not in r.text
+    cell = _td(r.text, "cred-status-HF_TOKEN")
+    assert ">set</span>" in cell
+    assert f"({len(secret)} chars)" in cell

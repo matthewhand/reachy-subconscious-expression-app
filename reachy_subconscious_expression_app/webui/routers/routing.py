@@ -285,31 +285,48 @@ def _unknown_row(engine: str, why: str) -> dict:
             "detail": why, "source": "unknown", "severity": "warn"}
 
 
+def _run_probe(engine: str, probe: Callable[[], dict]) -> dict:
+    """Run ONE probe under the board's never-raises row contract: a raising
+    probe degrades to the engine's ``unknown`` row and a malformed result is
+    patched key-by-key. Shared by :func:`build_routing_board` (all rows) and
+    :func:`probe_row` (single-engine consumers like the Agents tab) so the
+    contract lives in exactly one place."""
+    try:
+        row = probe()
+    except Exception:
+        log.warning("routing probe %r failed", engine, exc_info=True)
+        return _unknown_row(engine, "probe failed; see logs")
+    if not isinstance(row, dict):
+        log.warning("routing probe %r returned non-dict %r", engine, row)
+        return _unknown_row(engine, "probe returned malformed row")
+    for key in _REQUIRED_KEYS:
+        row.setdefault(key, "unknown")
+    # severity is additive (UX pass): default healthy probes to "info",
+    # degraded/patched rows to "warn"; clamp anything off-vocabulary.
+    if row.get("severity") not in ("info", "warn"):
+        row["severity"] = "warn" if row["kind"] == "unknown" else "info"
+    row["engine"] = engine  # the board's name wins; keeps testids stable
+    return row
+
+
+def probe_row(engine: str) -> dict:
+    """One engine's board row, same contract as :func:`build_routing_board`.
+
+    UX pass 2 — the Agents tab status card reuses the agents probe instead
+    of re-deriving the verdict. Looks ``engine`` up in ``_PROBES`` at call
+    time (not import time) so monkeypatched boards stay consistent. Never
+    raises; an unregistered engine degrades to its ``unknown`` row."""
+    for name, probe in _PROBES:
+        if name == engine:
+            return _run_probe(name, probe)
+    return _unknown_row(engine, f"no probe registered for engine {engine!r}")
+
+
 def build_routing_board() -> list[dict]:
     """All engine rows, in stable order. NEVER raises: a failing probe
     degrades to its engine's ``unknown`` row; a malformed probe result is
     patched key-by-key so the row contract always holds."""
-    rows: list[dict] = []
-    for engine, probe in _PROBES:
-        try:
-            row = probe()
-        except Exception:
-            log.warning("routing probe %r failed", engine, exc_info=True)
-            rows.append(_unknown_row(engine, "probe failed; see logs"))
-            continue
-        if not isinstance(row, dict):
-            log.warning("routing probe %r returned non-dict %r", engine, row)
-            rows.append(_unknown_row(engine, "probe returned malformed row"))
-            continue
-        for key in _REQUIRED_KEYS:
-            row.setdefault(key, "unknown")
-        # severity is additive (UX pass): default healthy probes to "info",
-        # degraded/patched rows to "warn"; clamp anything off-vocabulary.
-        if row.get("severity") not in ("info", "warn"):
-            row["severity"] = "warn" if row["kind"] == "unknown" else "info"
-        row["engine"] = engine  # the board's name wins; keeps testids stable
-        rows.append(row)
-    return rows
+    return [_run_probe(engine, probe) for engine, probe in _PROBES]
 
 
 def register(app) -> None:

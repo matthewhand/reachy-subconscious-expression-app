@@ -42,10 +42,17 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.credentials import (
             list_credentials, list_custom_credentials, DEFAULT_ENV_FILE,
         )
+        # UX pass 2 — scanability: counts feed the page-top summary chip
+        # ("N of M configured"). Pure presentation over facts the template
+        # already had (each row's `set` flag); no secret values involved.
+        known = list_credentials()
+        custom = list_custom_credentials()
         return _render(
             request, "credentials",
-            credentials=list_credentials(),
-            custom_credentials=list_custom_credentials(),
+            credentials=known,
+            custom_credentials=custom,
+            set_count=sum(1 for c in known if c.set),
+            total_count=len(known),
             env_path=str(DEFAULT_ENV_FILE),
         )
 

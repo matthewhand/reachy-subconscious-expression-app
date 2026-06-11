@@ -284,6 +284,14 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 CHAT_PROMPT_FILE = DATA_DIR / "prompts" / "chat_default.txt"
 EXPRESS_PROMPT_FILE = DATA_DIR / "prompts" / "express_default.txt"
 
+# UX pass 2 — pristine stock copies for "Reset to default". The live files
+# above double as the SAVE TARGET (/prompts/save overwrites them in place),
+# so before these snapshots existed an edited prompt's stock text survived
+# only in git. The ``.stock.txt`` twins are never written by any code path —
+# read-only package data backing the Reset button.
+CHAT_PROMPT_STOCK_FILE = DATA_DIR / "prompts" / "chat_default.stock.txt"
+EXPRESS_PROMPT_STOCK_FILE = DATA_DIR / "prompts" / "express_default.stock.txt"
+
 
 @dataclass
 class Prompt:
@@ -292,6 +300,7 @@ class Prompt:
     text: str
     used_by: str
     deploy_note: str
+    default_text: str = ""  # pristine stock text ("" if snapshot missing)
 
 
 def prompts() -> list[Prompt]:
@@ -302,6 +311,8 @@ def prompts() -> list[Prompt]:
             text=CHAT_PROMPT_FILE.read_text() if CHAT_PROMPT_FILE.exists() else "",
             used_by="backend realtime LLM (HF / OpenAI / Gemini)",
             deploy_note="Takes effect on next chat-thread restart.",
+            default_text=(CHAT_PROMPT_STOCK_FILE.read_text()
+                          if CHAT_PROMPT_STOCK_FILE.exists() else ""),
         ),
         Prompt(
             name="Express prompt",
@@ -309,6 +320,8 @@ def prompts() -> list[Prompt]:
             text=EXPRESS_PROMPT_FILE.read_text() if EXPRESS_PROMPT_FILE.exists() else "",
             used_by="expression LLM in subconscious thread (M9)",
             deploy_note="Re-read every call — edits take effect immediately.",
+            default_text=(EXPRESS_PROMPT_STOCK_FILE.read_text()
+                          if EXPRESS_PROMPT_STOCK_FILE.exists() else ""),
         ),
     ]
 
