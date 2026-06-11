@@ -280,6 +280,14 @@ def load_express_prompt() -> str:
     return p.read_text()
 
 
+def _current_express_model() -> str:
+    """The model id the express backends resolve to — the same precedence
+    ``hf_llm``/``instructor_llm`` use (env ``EXPRESS_HF_MODEL`` then the
+    curated expression default). Used only to label transcript events."""
+    from .. import llm_models
+    return os.environ.get("EXPRESS_HF_MODEL") or llm_models.EXPRESSION_DEFAULT_MODEL_ID
+
+
 class ExpressionLLM:
     """Periodic gated runner. Owns its own timer thread."""
 
@@ -426,13 +434,19 @@ class ExpressionLLM:
         self._words_at_last_call = self._cum_words
         history = load_history()
         prompt = load_express_prompt()
+        t0 = time.monotonic()
         try:
             desire = self.llm(history, prompt)
         except Exception:
             log.exception("LLM callable raised; skipping this iteration")
             return None
+        latency_s = time.monotonic() - t0
         if desire is None:
             return None
+        # M60 follow-through — publish the heard line + this categorisation to
+        # the M59 transcript ring (the conv introspection tool and the WebUI
+        # transcript feed read it). Best-effort: NEVER blocks the express loop.
+        self._publish_transcript_event(history, desire, latency_s)
         # Force the source so the executor knows this was ambient.
         try:
             desire = desire.model_copy(update={"source": "ambient"})
@@ -441,6 +455,38 @@ class ExpressionLLM:
         self.queue.enqueue(desire)
         self._last_enqueue_ts = time.monotonic()
         return desire
+
+    def _publish_transcript_event(
+        self, history: list[dict], desire: MotionDesire, latency_s: float,
+    ) -> None:
+        """Best-effort: append the newest heard user line + the LLM's
+        categorisation to the M59 transcript ring (``live_contracts``), so the
+        M60 ``describe_current_expression`` tool and the WebUI transcript feed
+        see what the express LLM made of the conversation. Mirrors the field
+        mapping of the legacy ``bin/transcript_to_motion.py`` bridge (the only
+        prior writer, dead in folded production). Swallows ALL failures —
+        publishing telemetry must never block or crash the express loop.
+        """
+        try:
+            from .. import live_contracts
+
+            text = ""
+            for rec in reversed(history):
+                if isinstance(rec, dict) and rec.get("role") == "user":
+                    text = str(rec.get("content", ""))
+                    break
+            live_contracts.append_transcript_event(
+                text=text,
+                role="user",
+                intent=getattr(desire, "intent", None),
+                primitives=getattr(desire, "primitives", None),
+                intensity=getattr(desire, "intensity", None),
+                announce_text=getattr(desire, "announce_text", None),
+                model=_current_express_model(),
+                latency_s=round(latency_s, 3),
+            )
+        except Exception:
+            log.debug("transcript event publish failed (non-fatal)", exc_info=True)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
