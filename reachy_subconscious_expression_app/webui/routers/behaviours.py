@@ -1,5 +1,6 @@
-"""Behaviour-toggle config routes — auto-sleep (``/autosleep``) and the
-antenna-listening animation (``/antenna``).
+"""Behaviour-toggle config routes — auto-sleep (``/autosleep``), the
+antenna-listening animation (``/antenna``), night volume (``/night_volume``)
+and the M70 power panel (``/power``).
 
 M53 — extracted verbatim from ``webui/server.py`` (PURE re-org, ZERO
 behaviour change). Both pairs follow the same shape: PUBLIC GET of the
@@ -39,6 +40,12 @@ class _AntennaBody(BaseModel):
     """Antenna-listening on/off."""
 
     enabled: bool
+
+
+class _PowerBody(BaseModel):
+    """POST /power body — manual power-source override."""
+    model_config = ConfigDict(extra="forbid")
+    override: str   # "ac" | "battery" | "auto" (auto clears the override)
 
 
 class _NightVolumeBody(BaseModel):
@@ -102,6 +109,46 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)
         return JSONResponse({"ok": True, **cfg})
+
+    @app.get("/power", tags=["control"])
+    async def get_power() -> dict:
+        """M70 follow-up — current power-contract state: detected ``source``
+        (None until the controller's first tick writes the contract), which
+        ``detector`` decided it (``manual_override`` when an operator override
+        is forcing the source, else ``auto`` — the detector chain / AC
+        fallback), the active feature ``profile`` (safe AC default when the
+        contract is missing), and the persisted ``override`` value."""
+        from dataclasses import asdict
+
+        from reachy_subconscious_expression_app import power
+
+        state = power.read_power_state() or {}
+        forced = power.read_manual_override()
+        return {
+            "source": state.get("source"),
+            "detector": "manual_override" if forced is not None else "auto",
+            "profile": asdict(power.profile_from_contract()),
+            "override": forced.value if forced is not None else "auto",
+            "ts": state.get("ts"),
+        }
+
+    @app.post("/power", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_power(body: _PowerBody) -> JSONResponse:
+        """M70 follow-up — persist the manual power-source override (FAMILY).
+        ``ac``/``battery`` force the source; ``auto`` clears the override so
+        the detector chain decides. 400 on anything else. The power
+        controller's ManualOverrideDetector re-reads the file every poll
+        (~10 s), so the change ripples without a restart."""
+        from reachy_subconscious_expression_app import power
+
+        try:
+            power.set_manual_override(body.override)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        forced = power.read_manual_override()
+        return JSONResponse(
+            {"ok": True, "override": forced.value if forced is not None else "auto"})
 
     @app.get("/antenna", tags=["control"])
     async def get_antenna() -> dict:

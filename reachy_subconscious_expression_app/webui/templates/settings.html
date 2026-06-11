@@ -248,4 +248,85 @@
 
 </section>
 
+<!-- Power panel (M70 follow-up). Bespoke like night volume above: a live
+     source badge + feature-profile readout the generic registry renderer
+     doesn't model. POST /power persists the manual override; the power
+     controller's detector chain re-reads it every poll (~10 s), so the
+     change ripples without a restart. 'auto' clears the override and lets
+     the detector chain (sysfs, AC fallback) decide. -->
+<section x-data="{
+    source: null,
+    detector: null,
+    profile: null,
+    override: 'auto',
+    msg: '',
+    poll: null,
+    async load(full) {
+      try {
+        const b = await (await fetch('/power')).json();
+        this.source = b.source;
+        this.detector = b.detector;
+        this.profile = b.profile;
+        if (full) this.override = b.override || 'auto';
+      } catch (e) { console.warn('power load failed', e); }
+    },
+    profileText() {
+      if (!this.profile) return '…';
+      const onoff = v => v ? 'on' : 'off';
+      return 'antennas ' + onoff(this.profile.antenna_listening)
+        + ' · full wakewords ' + onoff(this.profile.superior_wakeword)
+        + ' · hi-fi TTS ' + onoff(this.profile.superior_tts)
+        + ' · motors ' + onoff(this.profile.motor_control);
+    },
+    async save() {
+      this.msg = '';
+      try {
+        const r = await fetch('/power', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ override: this.override }) });
+        const b = await r.json();
+        if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
+        else { this.msg = b.error || 'rejected'; }
+      } catch (e) { this.msg = 'save failed'; }
+    },
+  }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
+   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
+   data-testid="power-panel">
+  <h3 style="margin-bottom:4px">Power</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    On wall power the robot allows the "superior" features (antenna
+    animation, full wake-word set, hi-fi TTS); on battery it trims to save
+    energy. Hardware sensing is blocked on this Pi, so the override below is
+    the de-facto switch: force AC or battery, or leave Auto to let the
+    detector chain decide (safe AC fallback). Applies within ~10 s.
+  </p>
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <span data-testid="power-source"
+          :style="'font-weight:600;color:' + (source === 'battery' ? '#ea580c' : source === 'ac' ? '#16a34a' : '#888')"
+          x-text="source === 'ac' ? 'AC power' : source === 'battery' ? 'BATTERY' : 'unknown'"></span>
+    <span class="muted" style="font-size:11px"
+          x-text="detector === 'manual_override' ? '(forced by override)' : '(auto-detected)'"></span>
+    <span class="muted" style="font-size:11px" data-testid="power-profile"
+          x-text="profileText()"></span>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="radio" name="power-override" value="auto" x-model="override"
+             data-testid="power-override-auto">
+      <span>Auto</span>
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="radio" name="power-override" value="ac" x-model="override"
+             data-testid="power-override-ac">
+      <span>Force AC</span>
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+      <input type="radio" name="power-override" value="battery" x-model="override"
+             data-testid="power-override-battery">
+      <span>Force battery</span>
+    </label>
+    <button type="button" class="btn" @click="save()" data-testid="power-save">Save</button>
+    <span style="font-size:11px;color:#888" x-text="msg" data-testid="power-msg"></span>
+  </div>
+
+</section>
+
 {% endblock %}
