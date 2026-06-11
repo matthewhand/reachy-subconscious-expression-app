@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Express</h2>
+  <p class="muted">
+    Operator picker over the <code>/express/*</code> family: choose a dance or
+    emotion primitive from the live catalog, <em>preview</em> what would play
+    (dry-run, nothing enqueued), then <em>fire</em> it — the request is only
+    ENQUEUED here; the subconscious motor-owner plays it on its next tick.
+    Catalog source: <code>GET /primitives</code>
+    ({{ catalog.dances | length }} dances · {{ catalog.emotions | length }} emotions).
+  </p>
+</section>
+
+<!-- M36 busy indicator — same read path as the Signals tab: the 1 Hz
+     /ws/state feed's signals.motor_controller block (current primitive +
+     derived remaining_s). wsState comes from the base.html Alpine scope. -->
+<section style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
+  <div class="prompt-card">
+    <div class="meta">
+      <div>
+        <strong>Motor state</strong> —
+        <span data-testid="express-busy"
+              :style="(wsState && wsState.signals && wsState.signals.motor_controller && wsState.signals.motor_controller.current_primitive) ? 'color:#f9c66b' : ''"
+              x-text="(wsState && wsState.signals && wsState.signals.motor_controller)
+                ? (wsState.signals.motor_controller.current_primitive
+                    ? ('playing: ' + wsState.signals.motor_controller.current_primitive
+                       + (wsState.signals.motor_controller.kind ? (' (' + wsState.signals.motor_controller.kind + ')') : '')
+                       + ' · remaining ' + ((wsState.signals.motor_controller.remaining_s !== null && wsState.signals.motor_controller.remaining_s !== undefined) ? (wsState.signals.motor_controller.remaining_s.toFixed(1) + ' s') : '—')
+                       + ' · queue ' + wsState.signals.motor_controller.queue_depth)
+                    : 'idle — ready to fire')
+                : 'motor controller offline — state unknown'"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- the picker itself -->
+<section x-data='expressPicker({{ catalog | tojson }})'
+         style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
+  <h3 style="margin:0 0 4px 0">Pick a primitive</h3>
+
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <label style="font-size:12px;color:#aaa" for="express-kind">kind:</label>
+    <select id="express-kind" x-model="kind" @change="kindChanged()"
+            data-testid="express-kind-select"
+            style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+      <option value="dance">dance ({{ catalog.dances | length }})</option>
+      <option value="emotion">emotion ({{ catalog.emotions | length }})</option>
+    </select>
+
+    <label style="font-size:12px;color:#aaa" for="express-primitive">primitive:</label>
+    <select id="express-primitive" x-model="name"
+            data-testid="express-primitive-select"
+            style="min-width:220px;background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+      <template x-for="e in list()" :key="e.name">
+        <option :value="e.name"
+                x-text="e.name + (e.mood_category ? (' · ' + e.mood_category) : '')"></option>
+      </template>
+    </select>
+
+    <label style="font-size:12px;color:#aaa" for="express-prosody">prosody:</label>
+    <select id="express-prosody" x-model="prosody"
+            data-testid="express-prosody-select"
+            style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+      <option value="calm">calm</option>
+      <option value="energetic">energetic</option>
+      <option value="terse">terse</option>
+      <option value="warm">warm</option>
+      <option value="serious">serious</option>
+    </select>
+
+    <label style="font-size:12px;color:#aaa" for="express-intensity">intensity:</label>
+    <input id="express-intensity" type="range" min="0" max="1" step="0.05"
+           x-model="intensity" data-testid="express-intensity">
+    <span class="muted" style="font-size:12px"
+          x-text="Number(intensity).toFixed(2)"></span>
+  </div>
+
+  <p class="muted" style="font-size:11px;margin:0 0 10px 0"
+     data-testid="express-primitive-description"
+     x-text="selected() ? (selected().description || '(no description)') : '(no primitive selected)'"></p>
+
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+    <button type="button" class="btn"
+            data-testid="express-preview-btn"
+            :disabled="previewBusy || !name"
+            @click="doPreview()">
+      <span x-text="previewBusy ? 'previewing…' : 'Preview (dry-run)'"></span>
+    </button>
+    <!-- disable-fire-while-playing: isPlaying(wsState) reads the M36
+         motor-state block off the shared WS feed. -->
+    <button type="button" class="btn btn--primary"
+            data-testid="express-fire-btn"
+            :disabled="fireBusy || !name || isPlaying(wsState)"
+            :title="isPlaying(wsState) ? 'a primitive is playing — wait for it to finish' : 'enqueue this primitive'"
+            @click="doFire(wsState)">
+      <span x-text="fireBusy ? 'enqueuing…' : (isPlaying(wsState) ? 'Playing…' : 'Fire')"></span>
+    </button>
+    <span class="muted" style="font-size:11px"
+          data-testid="express-fire-result"
+          x-show="fireMsg" x-text="fireMsg"></span>
+  </div>
+
+  <!-- preview result: the resolved sequence the executor would play -->
+  <div class="prompt-card" style="margin-top:10px"
+       data-testid="express-preview-result" x-show="preview" x-cloak>
+    <div class="meta">
+      <div><strong>Preview</strong> — nothing enqueued</div>
+      <div>sequence:
+        <span style="font-family:monospace" data-testid="express-preview-sequence"
+              x-text="preview ? preview.sequence.join(' → ') : ''"></span>
+      </div>
+      <div>kind: <span x-text="preview ? (preview.kind || '—') : ''"></span>
+        · mood: <span x-text="preview ? (preview.mood_category || '—') : ''"></span></div>
+      <div x-show="preview && preview.description">
+        description: <span x-text="preview ? preview.description : ''"></span></div>
+    </div>
+  </div>
+  <p class="muted" style="font-size:11px;margin-top:6px;color:#ff6b7a"
+     data-testid="express-preview-error"
+     x-show="previewErr" x-text="'preview failed: ' + previewErr"></p>
+</section>
+
+<script defer src="/static/express_picker.js"></script>
+
+{% endblock %}

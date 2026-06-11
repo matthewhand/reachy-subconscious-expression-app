@@ -36,6 +36,7 @@ from . import (
     motors,
     express,
     routing,
+    express_page,
 )
 
 
@@ -68,3 +69,4 @@ def register_all(app) -> None:
     motors.register(app)
     express.register(app)
     routing.register(app)
+    express_page.register(app)

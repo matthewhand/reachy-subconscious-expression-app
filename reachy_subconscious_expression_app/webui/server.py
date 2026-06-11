@@ -363,6 +363,7 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("guard", "Guard"),
         ("motors", "Motors"),
         ("diary", "Diary"),
+        ("express", "Express"),
     ]),
     ("Configure", [
         ("settings", "Settings"),
