@@ -19,10 +19,18 @@ Scope discipline (the whole point of this module):
 
 Row contract (stable; the Overview panel + tests consume it)::
 
-    {engine, active_backend, kind, detail, source}
+    {engine, active_backend, kind, detail, source, severity}
 
-    kind   ∈ local | network | noop | unavailable | unknown
-    source ∈ env | file | default | unknown
+    kind     ∈ local | network | noop | unavailable | unknown
+    source   ∈ env | file | default | unknown
+    severity ∈ info | warn
+
+``severity`` (additive, UX pass after M61 — ``kind`` itself is unchanged):
+``warn`` marks rows that need operator attention (configured but unusable —
+selected-but-missing-URL, noop-due-to-typo, missing token, probe failure);
+``info`` covers healthy routes AND unconfigured-by-choice rows (no agent
+selected, zero bridges active) so the Overview board renders those as a
+neutral "not configured" badge instead of an alarming red one.
 
 Probe sources per engine:
 
@@ -97,12 +105,16 @@ def _probe_tts() -> dict:
         kind = "local"
         detail = "on-device synth"
 
-    # The configured pick lost to the availability cascade — say so.
+    # The configured pick lost to the availability cascade — say so
+    # (and flag it: the operator configured something that can't serve).
+    severity = "info"
     wanted = file_sel or env_sel
     if wanted and wanted != engine_id:
         detail += f" (configured '{wanted}' unavailable; fell back)"
+        severity = "warn"
     return {"engine": "tts", "active_backend": engine_id,
-            "kind": kind, "detail": detail, "source": source}
+            "kind": kind, "detail": detail, "source": source,
+            "severity": severity}
 
 
 def _probe_expression_llm() -> dict:
@@ -117,24 +129,27 @@ def _probe_expression_llm() -> dict:
     if mode in ("instructor", "hf"):
         model = (os.environ.get("EXPRESS_HF_MODEL")
                  or llm_models.EXPRESSION_DEFAULT_MODEL_ID)
-        token_note = "HF token set" if llm_models.hf_token() else "HF token MISSING"
+        has_token = bool(llm_models.hf_token())
+        token_note = "HF token set" if has_token else "HF token MISSING"
         backend = ("instructor+hf-router" if mode == "instructor"
                    else "hf-inference (legacy)")
         return {"engine": "expression_llm", "active_backend": backend,
                 "kind": "network", "detail": f"model {model}; {token_note}",
-                "source": source}
+                "source": source,
+                "severity": "info" if has_token else "warn"}
     if mode == "noop":
         return {"engine": "expression_llm", "active_backend": "noop",
                 "kind": "noop",
                 "detail": "ambient expression LLM disabled "
                           "(set EXPRESS_LLM_MODE=instructor to enable)",
-                "source": source}
+                "source": source, "severity": "info"}
     # Unrecognised value — make_default_llm falls back to noop, loudly.
+    # noop-due-to-typo: configured, but not doing what the operator asked.
     return {"engine": "expression_llm", "active_backend": "noop",
             "kind": "noop",
             "detail": f"unrecognised EXPRESS_LLM_MODE={raw!r}; "
                       "falling back to noop",
-            "source": "env"}
+            "source": "env", "severity": "warn"}
 
 
 def _probe_conversation() -> dict:
@@ -200,9 +215,12 @@ def _probe_mcp_bridges() -> dict:
               f"base config {'present' if base else 'absent'}; "
               f"{active} total active")
     if active == 0:
+        # Unconfigured-by-choice (nothing enabled/registered) — severity
+        # stays "info" so the board shows a neutral "not configured" badge.
         return {"engine": "mcp_bridges", "active_backend": "none",
                 "kind": "unavailable", "detail": detail,
-                "source": "file" if reg.state_path.exists() else "default"}
+                "source": "file" if reg.state_path.exists() else "default",
+                "severity": "info"}
     return {"engine": "mcp_bridges",
             "active_backend": f"{active} bridge(s)",
             "kind": "local", "detail": detail,
@@ -228,15 +246,17 @@ def _probe_agents() -> dict:
         source = "default"
 
     if name == "none":
+        # No agent selected — unconfigured-by-choice, not a fault.
         return {"engine": "agents", "active_backend": "none",
                 "kind": "noop", "detail": "no agent backend selected",
-                "source": source}
+                "source": source, "severity": "info"}
     if not configured:
+        # M83: selected but unusable until the env is injected — warn.
         return {"engine": "agents", "active_backend": name,
                 "kind": "unavailable",
                 "detail": f"selected but unconfigured "
                           f"(set {hermes_mod.HERMES_URL_ENV})",
-                "source": source}
+                "source": source, "severity": "warn"}
     url = hermes_mod.hermes_url() if name == "hermes" else None
     key_note = ("key set" if hermes_mod.hermes_key() else "no key") \
         if name == "hermes" else ""
@@ -262,7 +282,7 @@ _REQUIRED_KEYS = ("engine", "active_backend", "kind", "detail", "source")
 
 def _unknown_row(engine: str, why: str) -> dict:
     return {"engine": engine, "active_backend": "unknown", "kind": "unknown",
-            "detail": why, "source": "unknown"}
+            "detail": why, "source": "unknown", "severity": "warn"}
 
 
 def build_routing_board() -> list[dict]:
@@ -283,6 +303,10 @@ def build_routing_board() -> list[dict]:
             continue
         for key in _REQUIRED_KEYS:
             row.setdefault(key, "unknown")
+        # severity is additive (UX pass): default healthy probes to "info",
+        # degraded/patched rows to "warn"; clamp anything off-vocabulary.
+        if row.get("severity") not in ("info", "warn"):
+            row["severity"] = "warn" if row["kind"] == "unknown" else "info"
         row["engine"] = engine  # the board's name wins; keeps testids stable
         rows.append(row)
     return rows

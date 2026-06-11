@@ -490,3 +490,165 @@ def test_routing_loopback_passes_without_token(enforce):
     loop = TestClient(server.app, client=("127.0.0.1", 12345))
     r = loop.get("/routing")
     assert r.status_code == 200
+
+
+# ---------- severity (UX pass — neutral "not configured" vs red badge) -------
+# Additive field on the M61 row contract (kind itself unchanged, pinned
+# above): severity ∈ {info, warn}. warn = configured-but-unusable (needs the
+# operator); info = healthy OR unconfigured-by-choice, which the Overview
+# board renders as a grey "not configured" badge instead of an alarming red
+# "unavailable" one.
+
+SEVERITIES = {"info", "warn"}
+
+
+def test_every_row_carries_severity_in_vocab():
+    r = client.get("/routing")
+    assert r.status_code == 200
+    for row in r.json()["engines"]:
+        assert row["severity"] in SEVERITIES, row
+
+
+def test_mcp_bridges_zero_active_is_info_not_warn():
+    """Zero bridges enabled/registered = unconfigured-by-choice. kind stays
+    'unavailable' (M61 pin) but severity must be info → grey badge."""
+    row = _row(routing_mod.build_routing_board(), "mcp_bridges")
+    assert row["kind"] == "unavailable"
+    assert row["severity"] == "info"
+
+
+def test_mcp_bridges_enabled_is_info():
+    reg = mcp_registry_mod.MCPRegistry()
+    assert reg.enable(reg.list_all()[0].id)
+    row = _row(routing_mod.build_routing_board(), "mcp_bridges")
+    assert row["kind"] == "local"
+    assert row["severity"] == "info"
+
+
+def test_agents_none_selected_is_info():
+    """No agent selected — benign, not a fault."""
+    row = _row(routing_mod.build_routing_board(), "agents")
+    assert row["active_backend"] == "none"
+    assert row["severity"] == "info"
+
+
+def test_agents_selected_unconfigured_is_warn():
+    """M83 scenario: selected + enabled but no HERMES_URL — genuinely
+    unusable, must stay red (warn)."""
+    assert agents_registry.set_selected("hermes")
+    assert agents_registry.set_enabled("hermes", True)
+    row = _row(routing_mod.build_routing_board(), "agents")
+    assert row["kind"] == "unavailable"
+    assert row["severity"] == "warn"
+
+
+def test_agents_configured_hermes_is_info(monkeypatch):
+    monkeypatch.setenv("HERMES_URL", "http://10.0.0.30:8080")
+    row = _row(routing_mod.build_routing_board(), "agents")
+    assert row["kind"] == "network"
+    assert row["severity"] == "info"
+
+
+def test_expression_llm_typo_noop_is_warn(monkeypatch):
+    """noop-due-to-typo: configured, but not doing what was asked → warn
+    even though kind stays 'noop'."""
+    monkeypatch.setenv("EXPRESS_LLM_MODE", "instuctor")
+    row = _row(routing_mod.build_routing_board(), "expression_llm")
+    assert row["kind"] == "noop"
+    assert row["severity"] == "warn"
+
+
+def test_expression_llm_intentional_noop_is_info(monkeypatch):
+    monkeypatch.setenv("EXPRESS_LLM_MODE", "noop")
+    row = _row(routing_mod.build_routing_board(), "expression_llm")
+    assert row["severity"] == "info"
+
+
+def test_expression_llm_missing_token_is_warn(monkeypatch):
+    monkeypatch.setenv("EXPRESS_LLM_MODE", "instructor")
+    monkeypatch.setattr(llm_models, "hf_token", lambda: None)
+    row = _row(routing_mod.build_routing_board(), "expression_llm")
+    assert row["kind"] == "network"
+    assert row["severity"] == "warn"
+
+
+def test_expression_llm_with_token_is_info(monkeypatch):
+    monkeypatch.setenv("EXPRESS_LLM_MODE", "instructor")
+    monkeypatch.setattr(llm_models, "hf_token", lambda: "tok")
+    row = _row(routing_mod.build_routing_board(), "expression_llm")
+    assert row["severity"] == "info"
+
+
+def test_tts_configured_engine_fell_back_is_warn(monkeypatch, fake_tts):
+    """Configured pick lost to the availability cascade — speech still works
+    (kind=local) but the configured engine can't serve → warn."""
+    fake_tts["network"] = _FakeEngine(available=False)
+    tts_engines.ENGINE_CONFIG_FILE.write_text("network\n")
+    row = _row(routing_mod.build_routing_board(), "tts")
+    assert row["kind"] == "local"
+    assert row["severity"] == "warn"
+
+
+def test_tts_default_is_info(fake_tts):
+    row = _row(routing_mod.build_routing_board(), "tts")
+    assert row["severity"] == "info"
+
+
+def test_probe_failure_unknown_row_is_warn(monkeypatch):
+    def _boom():
+        raise RuntimeError("synthetic probe failure")
+    monkeypatch.setattr(tts_engines, "get_engine", _boom)
+    row = _row(routing_mod.build_routing_board(), "tts")
+    assert row["kind"] == "unknown"
+    assert row["severity"] == "warn"
+
+
+def test_build_board_patches_missing_severity(monkeypatch):
+    """A probe that omits/garbles severity still yields a valid value:
+    info for a normal row, warn for a patched-to-unknown row."""
+    monkeypatch.setattr(
+        routing_mod, "_PROBES",
+        [("plain", lambda: {"engine": "plain", "active_backend": "b",
+                            "kind": "local", "detail": "", "source": "env"}),
+         ("garbled", lambda: {"engine": "garbled", "active_backend": "b",
+                              "kind": "local", "detail": "", "source": "env",
+                              "severity": "PANIC"}),
+         ("partial", lambda: {"active_backend": "x"})],
+    )
+    rows = routing_mod.build_routing_board()
+    assert rows[0]["severity"] == "info"
+    assert rows[1]["severity"] == "info"      # clamped off-vocabulary value
+    assert rows[2]["kind"] == "unknown"
+    assert rows[2]["severity"] == "warn"
+
+
+# ---------- Overview render: grey vs red ------------------------------------
+
+
+def _kind_cell(html: str, engine: str) -> str:
+    assert f'data-testid="routing-row-{engine}"' in html
+    return html.split(f'data-testid="routing-row-{engine}"', 1)[1] \
+               .split("</tr>", 1)[0]
+
+
+def test_overview_renders_grey_not_configured_for_benign_unavailable():
+    """Default isolated state: mcp_bridges has zero active bridges → the row
+    must say 'not configured' in the neutral grey style, with NO red."""
+    r = client.get("/overview")
+    assert r.status_code == 200
+    cell = _kind_cell(r.text, "mcp_bridges")
+    assert ">not configured</span>" in cell
+    assert ">unavailable</span>" not in cell
+    assert "#dc2626" not in cell
+
+
+def test_overview_renders_red_unavailable_for_broken_config():
+    """Selected-but-unconfigured agent stays the alarming red badge."""
+    assert agents_registry.set_selected("hermes")
+    assert agents_registry.set_enabled("hermes", True)
+    r = client.get("/overview")
+    assert r.status_code == 200
+    cell = _kind_cell(r.text, "agents")
+    assert ">unavailable</span>" in cell
+    assert "#dc2626" in cell
+    assert ">not configured</span>" not in cell

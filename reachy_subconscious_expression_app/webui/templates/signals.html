@@ -6,11 +6,28 @@
   <p class="muted">Live updates from <code>/ws/state</code>. M2 ships placeholder data; M5+ wires the real desires queue + state-machine transitions.</p>
 </section>
 
+<!-- UX pass — anchor quick-nav: one chip per card so the most-visited tab
+     stops being a blind scroll. Sticky within the page (.quicknav in
+     style.css); chips reuse the house .chip styling. The HUD chip is
+     gated on the same `hud_2d` registry toggle as its section. -->
+<nav class="quicknav" data-testid="signals-quicknav" aria-label="Jump to section">
+  <a class="chip" href="#sec-pipeline">Pipeline</a>
+  <a class="chip" href="#sec-ambient">Ambient</a>
+  <a class="chip" href="#sec-noise-classes">Noise classes</a>
+  <a class="chip" href="#sec-auto-quiet">Auto-quiet</a>
+  {% if hud_2d %}<a class="chip" href="#sec-hud">HUD</a>{% endif %}
+  <a class="chip" href="#sec-state">State</a>
+  <a class="chip" href="#sec-motor">Motor</a>
+  <a class="chip" href="#sec-desires">Desires</a>
+  <a class="chip" href="#sec-mood">Mood</a>
+  <a class="chip" href="#sec-announce">Announce</a>
+</nav>
+
 <!-- M59 — live conversation pipeline: listening state, motion state,
      heard-text + categorisation feed, realtime-API identity. (The simulation,
      reset-head and e-stop controls moved to the Motors tab; quiet-mode and
      notification-LLM config moved to Settings.) -->
-<section x-data="{
+<section id="sec-pipeline" x-data="{
     guardian: null,
     convBackend: null,
     transcript: [],
@@ -142,7 +159,7 @@
 
 
 <!-- M50.3 — live ambient noise meter + auto-quiet history -->
-<section x-data="{
+<section id="sec-ambient" x-data="{
     amb: null,
     hist: [],
     poll: null,
@@ -284,10 +301,16 @@
        alongside auto-sleep + quiet mode; the antenna % per class is shown
        below for reference.) -->
 
+  <!-- UX pass — the two narrow sub-cards (noise-class editor + auto-quiet
+       history) sit side by side in the established responsive 2-col grid
+       (.grid-2col-md collapses to one column on phones, same as
+       mcp_bridges). The chart above stays full-width. -->
+  <div class="grid-2col-md" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
+
   <!-- Noise classification editor: each class's RMS range + the antenna height
        it maps to, with editable cutpoints. Saved to the robot (persisted) and
        applied live — the antenna + the live badge follow within a second. -->
-  <div x-data="{
+  <div id="sec-noise-classes" x-data="{
       bands: [],
       edit: { silent: null, quiet: null, normal: null, loud: null },
       saving: false,
@@ -374,7 +397,7 @@
   </div>
 
   <!-- auto-quiet history -->
-  <div style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
+  <div id="sec-auto-quiet" style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2a2a">
     <h4 style="margin:0 0 4px 0">Auto-quiet history (last 10)</h4>
     <p class="muted" style="font-size:11px;margin-top:0">
       Every time the M50.2 controller flips quiet mode on because the
@@ -401,6 +424,8 @@
       </ul>
     </template>
   </div>
+
+  </div> <!-- /.grid-2col-md (noise classes + auto-quiet) -->
 </section>
 
 
@@ -413,7 +438,7 @@
    markers into the toggled-off page). The 3D widget below stays either
    way. #}
 {% if hud_2d %}
-<section class="hud2d" data-testid="hud-2d-section">
+<section id="sec-hud" class="hud2d" data-testid="hud-2d-section">
   <h3>2D HUD (M92)</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
     Live part call-outs: a box lights up while its part is in use, then fades
@@ -555,7 +580,7 @@
 {% endif %}
 
 <div class="signals-grid">
-  <section>
+  <section id="sec-state">
     <h3>State + transitions</h3>
     <div class="stat-row">
       <span class="label">current state</span>
@@ -564,7 +589,7 @@
     <p class="muted">Will show: SLEEPING / IDLE / LISTENING / THINKING / SPEAKING / MUTED — last 10 transitions with timestamps.</p>
   </section>
 
-  <section>
+  <section id="sec-motor">
     <h3>Motor controller (M36)</h3>
     <template x-if="wsState && wsState.signals.motor_controller">
       <div>
@@ -601,8 +626,9 @@
     </template>
     <p x-show="!wsState || !wsState.signals.motor_controller" class="muted">Motor controller offline — subconscious-body service not writing state. (Currently gated on motor safety; this UI plumbing will light up when the service is back on.)</p>
 
-    <div style="min-height:240px">
+    <div class="r3d-panel" data-testid="r3d-panel" style="min-height:240px">
       <canvas id="reachy-3d" width="640" height="240"></canvas>
+      <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
     </div>
     <script type="importmap">
     {
@@ -620,7 +646,7 @@
     <script type="module" src="/static/robot_3d.js"></script>
   </section>
 
-  <section>
+  <section id="sec-desires">
     <h3>Recent desires</h3>
     <p class="muted">M5+: tail of the last 10 motion desires with source (tool_call / reaction / ambient), intent, executed Y/N.</p>
     <ul>
@@ -639,7 +665,7 @@
        candidate_primitives fields as the WS push (see _state_mood), so the
        seeded card is shape-complete. The placeholder now shows ONLY when
        mood genuinely has no data (neither the seed nor a WS tick). -->
-  <section x-data="{
+  <section id="sec-mood" x-data="{
       moodSeed: null,
       get mood() { return (wsState && wsState.signals && wsState.signals.mood) || this.moodSeed; },
       async seedMood() {
@@ -664,7 +690,7 @@
     <p x-show="!mood" class="muted">Mood not yet wired this tick.</p>
   </section>
 
-  <section>
+  <section id="sec-announce">
     <h3>Last announce</h3>
     <template x-if="wsState && wsState.signals.last_announce">
       <div>

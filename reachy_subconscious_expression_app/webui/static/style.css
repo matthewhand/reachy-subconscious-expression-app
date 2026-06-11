@@ -310,6 +310,45 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .t-danger { color: var(--blocked); }
 .t-muted { color: var(--muted); }
 
+/* ---------- 3D viewport panel (UX pass) ----------
+   Frames the #reachy-3d canvas (Overview + Signals) per the house card
+   style and layers a status overlay over it: "3D view — connecting…"
+   until robot_3d.js renders its first robot frame (it then adds
+   .r3d-hidden), or "3D view unavailable" (.r3d-failed) when init / the
+   URDF load / the WebSocket fails before any frame arrived. */
+.r3d-panel {
+  position: relative;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-2); overflow: hidden;
+}
+.r3d-panel canvas { display: block; max-width: 100%; }
+.r3d-overlay {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-family: var(--mono); font-size: 12px;
+  letter-spacing: 0.3px;
+  background: rgba(15, 17, 21, 0.55);
+  pointer-events: none; /* orbit-drag reaches the canvas underneath */
+  transition: opacity 0.4s ease;
+}
+.r3d-overlay.r3d-hidden { opacity: 0; visibility: hidden; }
+.r3d-overlay.r3d-failed { color: var(--blocked); }
+
+/* ---------- Signals quick-nav (UX pass) ----------
+   Anchor chips at the top of the Signals tab, one per card. Sticky within
+   the page body so the strip stays reachable mid-scroll; chips reuse the
+   house .chip styling. Targets carry scroll-margin so the sticky strip
+   never covers the section heading it just jumped to. */
+.quicknav {
+  position: sticky; top: 0; z-index: 30;
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 8px 0; margin: 0 0 12px 0;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}
+.quicknav .chip { text-decoration: none; }
+.quicknav .chip:hover { color: var(--fg); border-color: var(--muted); }
+[id^="sec-"] { scroll-margin-top: 52px; }
+
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
    Goals: tables don't blow out the page width, two-column grids

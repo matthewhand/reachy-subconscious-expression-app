@@ -34,6 +34,27 @@ const BOOT_DELAY_MS = 1500;
 
 const STEWART_NAMES = ['stewart_1', 'stewart_2', 'stewart_3', 'stewart_4', 'stewart_5', 'stewart_6'];
 
+// ---- status overlay (UX pass) ---------------------------------------------
+// The template layers `#reachy-3d-overlay` over the canvas ("3D view —
+// connecting…", see .r3d-overlay in style.css). We hide it on the first
+// frame rendered WITH the robot loaded (the boot-time clear-color frame
+// doesn't count — that's exactly the black void this fixes), and swap it
+// to "3D view unavailable" when init throws, the URDF load fails, or the
+// WebSocket errors before any robot frame arrived. Render logic untouched.
+const OVERLAY_ID = 'reachy-3d-overlay';
+
+function overlayHideFirstFrame() {
+  const el = document.getElementById(OVERLAY_ID);
+  if (el) el.classList.add('r3d-hidden');
+}
+
+function overlayShowFailure() {
+  const el = document.getElementById(OVERLAY_ID);
+  if (!el || el.classList.contains('r3d-hidden')) return; // a frame made it
+  el.classList.add('r3d-failed');
+  el.textContent = '3D view unavailable';
+}
+
 function applyHeadJoints(robot, head) {
   if (!Array.isArray(head)) return;
   // Accept 6- or 7-tuple. If 6, treat as [stewart_1..6] with yaw=0.
@@ -154,6 +175,7 @@ function bootRobot(canvas) {
     requestAnimationFrame(() => {
       renderPending = false;
       renderer.render(scene, camera);
+      if (robot) overlayHideFirstFrame(); // first frame with the robot in it
     });
   }
 
@@ -208,6 +230,7 @@ function bootRobot(canvas) {
     requestRender();
   }, undefined, (err) => {
     console.error('[robot_3d] URDF load failed:', err);
+    overlayShowFailure();
   });
 
   // ---- WebSocket: /ws/state ------------------------------------------------
@@ -245,6 +268,7 @@ function bootRobot(canvas) {
       setTimeout(connectWs, 2000);
     });
     ws.addEventListener('error', () => {
+      overlayShowFailure(); // no-op once a robot frame has rendered
       try { ws.close(); } catch (_) { /* noop */ }
     });
   }
@@ -279,7 +303,12 @@ function init() {
   function boot() {
     if (booted) return;
     booted = true;
-    bootRobot(canvas);
+    try {
+      bootRobot(canvas);
+    } catch (e) {
+      console.error('[robot_3d] init failed:', e);
+      overlayShowFailure();
+    }
   }
 
   // 1) Boot on first user interaction (mouse, touch, keyboard, scroll).

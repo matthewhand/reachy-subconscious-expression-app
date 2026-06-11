@@ -57,8 +57,9 @@
     <span x-show="!persona" style="font-size:11px;color:#666">none</span>
   </div>
 
-  <div style="min-height:260px">
+  <div class="r3d-panel" data-testid="r3d-panel" style="min-height:260px">
     <canvas id="reachy-3d" width="640" height="260"></canvas>
+    <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
   </div>
   <p class="muted" style="font-size:11px">Live URDF render mirroring the head + antenna joints over <code>/ws/state</code>. Drag to orbit.</p>
   <script type="importmap">
@@ -98,7 +99,8 @@
             {% if r.kind == 'local' %}<span class="badge on-device">local</span>
             {% elif r.kind == 'network' %}<span class="badge cloud">network</span>
             {% elif r.kind == 'noop' %}<span class="badge switch">noop</span>
-            {% elif r.kind == 'unavailable' %}<span class="badge" style="color:#dc2626;border-color:#7f1d1d">unavailable</span>
+            {% elif r.kind == 'unavailable' and r.severity == 'warn' %}<span class="badge" style="color:#dc2626;border-color:#7f1d1d">unavailable</span>
+            {% elif r.kind == 'unavailable' %}<span class="badge" style="color:#888">not configured</span>
             {% else %}<span class="badge" style="color:#888">unknown</span>
             {% endif %}
           </td>

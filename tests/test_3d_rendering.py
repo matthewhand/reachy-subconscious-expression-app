@@ -511,3 +511,70 @@ def test_tick_writes_head_pose_via_daemon_fallback(monkeypatch, tmp_path):
     assert "head_pose" in out
     assert out["head_pose"]["pos"] == pytest.approx([0.1, 0.2, 0.3])
     assert out["head_pose"]["quat"] == pytest.approx([0.0, 0.0, 0.0, 1.0])
+
+
+# --- 7. loading/unavailable overlay (UX pass) -------------------------------
+# The #reachy-3d canvas used to render as a featureless black void until
+# three.js + /ws/state delivered (and forever if either failed). The fix:
+# a framed .r3d-panel wraps the canvas on BOTH pages that embed the widget,
+# with a "3D view — connecting…" overlay that robot_3d.js hides on the
+# first robot frame and swaps to "3D view unavailable" on failure. House
+# JS-test convention: template render assertions + contract greps on the JS.
+
+
+@pytest.mark.parametrize("path", ["/signals", "/overview"])
+def test_3d_panel_and_overlay_markup(client, path):
+    """Both embedding pages wrap the canvas in the framed panel + overlay."""
+    r = client.get(path)
+    assert r.status_code == 200
+    html = r.text
+    assert 'data-testid="r3d-panel"' in html
+    assert 'data-testid="r3d-overlay"' in html
+    # The element id robot_3d.js toggles, plus the connecting copy.
+    assert 'id="reachy-3d-overlay"' in html
+    assert "3D view" in html and "connecting" in html
+    # Overlay sits INSIDE the panel, layered over the canvas: the canvas
+    # appears between the panel opening and the overlay element.
+    between = html.split('data-testid="r3d-panel"', 1)[1] \
+                  .split('data-testid="r3d-overlay"', 1)[0]
+    assert 'id="reachy-3d"' in between
+
+
+def test_robot_3d_js_overlay_contract():
+    """Contract greps: hide-on-first-frame hook + failure-path swap present."""
+    text = (STATIC / "robot_3d.js").read_text()
+    # The overlay element the JS drives.
+    assert "reachy-3d-overlay" in text
+    # Hide-on-first-frame hook (class toggle, not a render-logic change).
+    assert "overlayHideFirstFrame" in text
+    assert "r3d-hidden" in text
+    # Failure path swaps the copy to the unavailable state.
+    assert "overlayShowFailure" in text
+    assert "3D view unavailable" in text
+    assert "r3d-failed" in text
+    # Wired into all three failure seams: init boot wrap, URDF load error,
+    # WS error-before-frame (3 call sites + the function definition).
+    assert text.count("overlayShowFailure(") >= 4
+
+
+def test_robot_3d_js_hides_overlay_only_after_robot_frame():
+    """The boot-time clear-color frame must NOT hide the overlay — only a
+    frame rendered with the loaded robot counts (else the black void wins)."""
+    text = (STATIC / "robot_3d.js").read_text()
+    assert "if (robot) overlayHideFirstFrame()" in text
+
+
+def test_style_css_frames_panel_and_overlay_states():
+    """House CSS: framed card panel + the two overlay states exist and use
+    the design tokens (no raw hex for the frame)."""
+    css = (STATIC / "style.css").read_text()
+    assert ".r3d-panel" in css
+    assert ".r3d-overlay" in css
+    assert ".r3d-overlay.r3d-hidden" in css
+    assert ".r3d-overlay.r3d-failed" in css
+    panel_rule = css.split(".r3d-panel {", 1)[1].split("}", 1)[0]
+    assert "var(--border)" in panel_rule
+    assert "var(--radius)" in panel_rule
+    # Drag-to-orbit must keep working through the overlay.
+    overlay_rule = css.split(".r3d-overlay {", 1)[1].split("}", 1)[0]
+    assert "pointer-events: none" in overlay_rule
