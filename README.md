@@ -165,7 +165,7 @@ subconscious drains, picks a primitive (one of 101 tagged: 20 dances +
 
 ## What's tested
 
-621 tests total (596 unit + 13 E2E browser tests). The WebUI is real
+2,689 tests total (unit + contract + 33 E2E browser tests). The WebUI is real
 (open in Chrome and click around). The MCP / Home Assistant / Hermes
 paths have been live-verified end-to-end against a real HA at
 10.0.0.111 and a real HF LLM.
