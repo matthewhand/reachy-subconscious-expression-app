@@ -235,6 +235,20 @@ def _hud_2d_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _micro_expr_mood_get() -> dict:
+    from ..subconscious import micro_expression as me
+    return {"enabled": me.mood_aware_enabled()}
+
+
+def _micro_expr_mood_put(v: dict) -> tuple[bool, str]:
+    from ..subconscious import micro_expression as me
+    try:
+        me.set_mood_aware_enabled(bool(v["enabled"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
 def _topbar_thumb_get() -> dict:
     from . import topbar_thumb as tt
     return {"enabled": tt.enabled(), "prefer_cv": tt.prefer_cv()}
@@ -410,6 +424,20 @@ REGISTRY: list[Setting] = [
               "off to hide the HUD (the 3D widget stays either way)."),
         fields=[Field("enabled", "bool", "2D HUD")],
         get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
+    ),
+    Setting(
+        key="micro_expr_mood",
+        label="Mood-aware micro-expressions (M27)",
+        help=("When on, the small \"I'm-listening\" micro-expressions fired "
+              "during a quiet conversation stretch (M87) are drawn from the "
+              "live mood's primitive pool (recency-weighted, M66) instead of "
+              "the fixed uh_huh_tilt/simple_nod/side_glance_flick rotation — "
+              "the body starts to feel its mood. Off by default: the rotation "
+              "is the hand-picked M87 behaviour. Any mood read problem falls "
+              "back to the rotation."),
+        fields=[Field("enabled", "bool", "Mood-aware micro-expressions")],
+        get=_micro_expr_mood_get, put=_micro_expr_mood_put,
+        tier="family", auto_save=True,
     ),
     Setting(
         key="topbar_thumb",

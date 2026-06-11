@@ -24,6 +24,15 @@ Fully gated + fully injected: zero effect unless a conversation is live
 (``engaged_fn``) and ambient motion isn't suppressed (``suppressed_fn`` — the
 M86.1 guard/patrol predicate). Every dependency (clock, gates, selector) is
 injected so tests are deterministic with no real randomness and no real time.
+
+M27 follow-up — mood-aware picks (flag-gated, default OFF): when the
+persistent ``mood_aware_enabled()`` toggle is on, each fire draws its
+primitive from ``pool_for_mood(mood_state.default_state().snapshot())``
+composed with the M66 recency weights (``recency.weighted_pick``) instead of
+the hand-curated rotation — the live M27 mood finally has a motor-path
+consumer. Failure-isolated: a mood read error, an empty pool, or any recency
+hiccup falls back to the exact rotation behaviour, and with the toggle off
+the code path is byte-identical to M87. Still enqueue-only (M1.7 untouched).
 """
 
 from __future__ import annotations
@@ -31,9 +40,11 @@ from __future__ import annotations
 import logging
 import os
 import random
+from pathlib import Path
 from typing import Callable, Sequence
 
 from ..schema import MotionDesire
+from ..state_paths import persistent_path
 
 log = logging.getLogger("subconscious.micro_expression")
 
@@ -56,6 +67,64 @@ MICRO_EXPRESSION_ROTATION: list[tuple[str, int]] = [
     ("simple_nod", 1),
     ("side_glance_flick", 1),
 ]
+
+
+# ---- M27 follow-up: mood-aware pick toggle (persistent, default-OFF) -------
+#
+# Default OFF, deliberately: the rotation above was the user's explicit pick
+# (M87, 2026-06-04 — "uh_huh_tilt primary"), not a stopgap, and the operator
+# pattern for new runtime behaviours on this robot is opt-in (the antenna
+# noise-follow toggle was flipped to default-off on operator request; the
+# Behaviours-tab toggles all ship off). Flipping the body's listening tics to
+# the mood pool is a behaviour change an operator should choose, not inherit.
+# Same file-backed pattern as antenna.enabled() (the registry-bool precedent):
+# missing/unreadable file == OFF; only an explicit on/1/true/yes enables. The
+# file is read at fire time (at most once per interval), so a Settings-page
+# flip in the WebUI sidecar process takes effect in the body service without
+# a restart.
+MICRO_EXPR_MOOD_FILE: Path = persistent_path(
+    "REACHY_MICRO_EXPR_MOOD_FILE", "micro-expr-mood")
+
+
+def mood_aware_enabled() -> bool:
+    """Whether micro-expression picks follow the live M27 mood. Default-OFF:
+    a missing/unreadable file means OFF — the operator opts in from the
+    Settings page (or by writing "on" to the file)."""
+    try:
+        raw = MICRO_EXPR_MOOD_FILE.read_text().strip().lower()
+    except FileNotFoundError:
+        return False
+    except Exception:
+        log.debug("mood_aware_enabled() read failed", exc_info=True)
+        return False
+    return raw in ("on", "1", "true", "yes")  # anything else -> off
+
+
+def set_mood_aware_enabled(value: bool) -> None:
+    """Persist the toggle. Atomic write (tmp + os.replace) — same pattern as
+    ``antenna.set_enabled`` / ``hud.set_enabled``."""
+    v = "on" if value else "off"
+    MICRO_EXPR_MOOD_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MICRO_EXPR_MOOD_FILE.with_suffix(
+        MICRO_EXPR_MOOD_FILE.suffix + f".tmp.{os.getpid()}")
+    tmp.write_text(v)
+    os.replace(tmp, MICRO_EXPR_MOOD_FILE)
+
+
+def _default_mood_snapshot():
+    """Production mood read: the live M27 singleton, decayed to now.
+
+    Imported lazily so this module stays import-light and a mood_state
+    problem surfaces (and is swallowed) at pick time, not import time.
+    """
+    from ..mood_state import default_state
+    return default_state().snapshot()
+
+
+def _default_mood_pool(mood) -> list[str]:
+    """Production pool: the M27 static foundation's mood->primitives ranking."""
+    from ..primitive_tags import pool_for_mood
+    return list(pool_for_mood(mood))
 
 
 def _interval_s() -> float:
@@ -107,6 +176,24 @@ class MicroExpressionEmitter:
         rotation:       the weighted ``[(name, weight), ...]`` rotation;
                         defaults to :data:`MICRO_EXPRESSION_ROTATION`.
 
+    Mood-aware mode (M27 follow-up; every hook injectable, all defaults are
+    the live production wiring):
+        mood_aware_fn:    ``Callable[[], bool]`` — gate for the mood-aware
+                          pick path. Default :func:`mood_aware_enabled` (the
+                          persistent registry toggle, default OFF).
+        mood_snapshot_fn: ``Callable[[], MoodAxes]`` — read the live mood.
+                          Default: ``mood_state.default_state().snapshot()``.
+        mood_pool_fn:     ``Callable[[MoodAxes], list[str]]`` — mood →
+                          candidate primitives. Default ``pool_for_mood``.
+        rng:              ``random.Random`` handed to the M66 recency
+                          weighted pick so tests seed the draw. Default None
+                          (module-level randomness inside ``recency``).
+
+    Any failure anywhere in the mood path (gate read, snapshot, pool,
+    recency draw) silently falls back to the rotation pick — the exact M87
+    behaviour — so the mood layer can never cost a beat, let alone crash
+    the motor loop.
+
     The first :meth:`step` only seeds the internal ``last`` timestamp and does
     NOT fire, so the robot doesn't twitch the instant the service starts.
     """
@@ -121,6 +208,10 @@ class MicroExpressionEmitter:
         suppressed_fn: Callable[[], bool] | None = None,
         selector: SelectorCallable | None = None,
         rotation: Sequence[tuple[str, int]] | None = None,
+        mood_aware_fn: Callable[[], bool] | None = None,
+        mood_snapshot_fn: Callable[[], object] | None = None,
+        mood_pool_fn: Callable[[object], Sequence[str]] | None = None,
+        rng: random.Random | None = None,
     ) -> None:
         self._enqueue = enqueue
         self._now = now
@@ -130,18 +221,54 @@ class MicroExpressionEmitter:
         self._selector = selector or _default_selector
         self._rotation = list(rotation if rotation is not None
                               else MICRO_EXPRESSION_ROTATION)
+        self._mood_aware_fn = mood_aware_fn or mood_aware_enabled
+        self._mood_snapshot_fn = mood_snapshot_fn or _default_mood_snapshot
+        self._mood_pool_fn = mood_pool_fn or _default_mood_pool
+        self._rng = rng
         # None until the first step() seeds it. Seeding on first call (rather
         # than at construction with self._now()) keeps construction clock-free
         # and means the interval is measured from when stepping actually began.
         self._last: float | None = None
 
+    def _mood_aware(self) -> bool:
+        """Is the mood-aware pick path enabled? A broken gate reads as OFF."""
+        try:
+            return bool(self._mood_aware_fn())
+        except Exception:
+            log.debug("mood-aware gate read failed; rotation pick",
+                      exc_info=True)
+            return False
+
+    def _mood_pick(self) -> str | None:
+        """One mood-pool pick composed with the M66 recency weights.
+
+        Returns the chosen primitive name, or None to fall back to the
+        rotation: on a mood-read failure, an empty pool, or any error in the
+        recency draw (``recency.weighted_pick`` itself already degrades to a
+        uniform draw before we'd ever see most failures). Never raises.
+        """
+        try:
+            mood = self._mood_snapshot_fn()
+            pool = list(self._mood_pool_fn(mood))
+            if not pool:
+                return None
+            # Reuse the M66 helper: one recency-decayed weighted draw.
+            # kind=None sums dance + emotion loads — the mood pool mixes both.
+            from .. import recency
+            return recency.weighted_pick(pool, kind=None, rng=self._rng)
+        except Exception:
+            log.debug("mood-aware pick failed; rotation fallback",
+                      exc_info=True)
+            return None
+
     def step(self) -> None:
         """One gated, throttled check. Fire at most one micro-expression.
 
         Does exactly one thing when every gate is open and the interval has
-        elapsed: pick a primitive from the weighted rotation and enqueue a small
-        ambient ``MotionDesire`` carrying it, then re-anchor the throttle.
-        Otherwise it is a no-op. Never raises.
+        elapsed: pick a primitive (from the live mood's recency-weighted pool
+        when the M27 mood-aware toggle is on, else from the weighted rotation)
+        and enqueue a small ambient ``MotionDesire`` carrying it, then
+        re-anchor the throttle. Otherwise it is a no-op. Never raises.
         """
         try:
             now = self._now()
@@ -164,9 +291,15 @@ class MicroExpressionEmitter:
             if (now - self._last) < _interval_s():
                 return
 
-            names = [name for name, _w in self._rotation]
-            weights = [w for _n, w in self._rotation]
-            picked = self._selector(names, weights)
+            # M27 follow-up: when the mood-aware toggle is on, prefer a
+            # recency-weighted draw from the live mood's pool; ANY problem
+            # (gate, mood read, empty pool, recency) returns None and we
+            # land in the unchanged rotation path below.
+            picked = self._mood_pick() if self._mood_aware() else None
+            if picked is None:
+                names = [name for name, _w in self._rotation]
+                weights = [w for _n, w in self._rotation]
+                picked = self._selector(names, weights)
 
             desire = MotionDesire(
                 source="ambient",

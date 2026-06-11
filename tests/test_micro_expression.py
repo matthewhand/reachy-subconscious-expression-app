@@ -312,3 +312,335 @@ def test_enqueue_failure_does_not_consume_interval(monkeypatch):
     # satisfied and the retry succeeds on the very next tick.
     em.step()
     assert len(enqueued) == 1
+
+
+# ---- M27 follow-up: mood-aware picks (flag-gated) ---------------------------
+#
+# Contract: with the toggle ON, the fired primitive is a recency-weighted
+# (M66) draw from pool_for_mood(live mood); with the toggle OFF, or on ANY
+# failure in the mood path (gate read, mood snapshot, empty pool), behaviour
+# is exactly the M87 rotation pick. Randomness is a seeded random.Random so
+# the statistical assertions are deterministic.
+
+import random as _random_mod
+
+from reachy_subconscious_expression_app import recency
+from reachy_subconscious_expression_app.primitive_tags import (
+    MoodAxes,
+    pool_for_mood,
+)
+from reachy_subconscious_expression_app.subconscious import (
+    micro_expression as me_mod,
+)
+from reachy_subconscious_expression_app.subconscious.micro_expression import (
+    mood_aware_enabled,
+    set_mood_aware_enabled,
+)
+
+
+@pytest.fixture()
+def _mood_isolation(tmp_path, monkeypatch):
+    """Hermetic toggle + recency files; default env tunables."""
+    monkeypatch.setattr(
+        me_mod, "MICRO_EXPR_MOOD_FILE", tmp_path / "micro-expr-mood")
+    monkeypatch.setenv("REACHY_RECENCY_FILE", str(tmp_path / "recency.json"))
+    for k in ("REACHY_RECENCY_WINDOW_S", "REACHY_RECENCY_PENALTY",
+              "REACHY_RECENCY_ENABLED"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.delenv(MICRO_EXPR_INTERVAL_ENV, raising=False)
+    return tmp_path
+
+
+def _make_mood_emitter(
+    *,
+    clock: FakeClock,
+    enqueued: list[MotionDesire],
+    selector: CapturingSelector,
+    **mood_kwargs,
+) -> MicroExpressionEmitter:
+    return MicroExpressionEmitter(
+        enqueue=enqueued.append,
+        now=clock,
+        engaged_fn=lambda: True,
+        suppressed_fn=lambda: False,
+        queue_idle_fn=lambda: True,
+        selector=selector,
+        **mood_kwargs,
+    )
+
+
+def _fire(em: MicroExpressionEmitter, clock: FakeClock, n: int = 1) -> None:
+    """Advance past the interval and step, n times (first step only seeds)."""
+    for _ in range(n):
+        clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
+        em.step()
+
+
+PINNED_EXCITED = MoodAxes(valence=0.8, arousal=0.8, engagement=0.9)
+
+
+# -- the persistent toggle ----------------------------------------------------
+
+def test_mood_toggle_default_off_and_roundtrip(_mood_isolation):
+    # Missing file -> OFF (the M87 rotation stays the out-of-the-box pick).
+    assert mood_aware_enabled() is False
+    # Garbage -> OFF (only an explicit affirmative enables).
+    me_mod.MICRO_EXPR_MOOD_FILE.write_text("banana")
+    assert mood_aware_enabled() is False
+    # Roundtrip persists through the file.
+    set_mood_aware_enabled(True)
+    assert mood_aware_enabled() is True
+    assert me_mod.MICRO_EXPR_MOOD_FILE.read_text() == "on"
+    set_mood_aware_enabled(False)
+    assert mood_aware_enabled() is False
+
+
+# -- toggle OFF: byte-identical to today --------------------------------------
+
+def test_toggle_off_pins_exact_rotation_behaviour(_mood_isolation):
+    """OFF must be byte-identical to M87: same selector args, same desire."""
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    sel = CapturingSelector()
+
+    def mood_must_not_be_read():
+        raise AssertionError("mood snapshot read with the toggle OFF")
+
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=sel,
+        mood_aware_fn=lambda: False,
+        mood_snapshot_fn=mood_must_not_be_read,
+    )
+    em.step()  # seed
+    _fire(em, clock)
+
+    # Selector saw exactly the rotation, in order, with its weights.
+    assert sel.calls == [(
+        [n for n, _w in MICRO_EXPRESSION_ROTATION],
+        [w for _n, w in MICRO_EXPRESSION_ROTATION],
+    )]
+    # The desire is pinned to today's exact shape.
+    assert len(enqueued) == 1
+    d = enqueued[0]
+    assert d.source == "ambient"
+    assert d.intent == "acknowledge"
+    assert d.prosody == "warm"
+    assert d.intensity == pytest.approx(0.2)
+    assert d.duration_hint_s == pytest.approx(0.6)
+    assert d.primitives == ["uh_huh_tilt"]
+
+
+def test_default_gate_is_the_persistent_toggle_off_by_default(_mood_isolation):
+    """No mood_aware_fn injected -> the registry toggle gates; file missing
+    means OFF, so the rotation selector is used."""
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    sel = CapturingSelector()
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=sel,
+        mood_snapshot_fn=lambda: (_ for _ in ()).throw(
+            AssertionError("mood read while toggle off")),
+    )
+    em.step()
+    _fire(em, clock)
+    assert len(sel.calls) == 1
+    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+
+
+# -- toggle ON: distribution shifts toward the mood pool -----------------------
+
+def test_pinned_mood_shifts_pick_distribution(_mood_isolation):
+    """Seeded statistical check: with an excited mood pinned, every pick is
+    from pool_for_mood(mood), the rotation selector is never consulted, and
+    the picks spread beyond the hand-curated rotation."""
+    pool = pool_for_mood(PINNED_EXCITED)
+    assert pool, "pinned mood must map to a non-empty pool"
+    assert set(pool) - ROTATION_NAMES, (
+        "test premise: the excited pool must offer names outside the rotation")
+
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    sel = CapturingSelector()
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=sel,
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=lambda: PINNED_EXCITED,
+        rng=_random_mod.Random(1234),
+    )
+    em.step()  # seed
+    _fire(em, clock, n=200)
+
+    picks = [d.primitives[0] for d in enqueued]
+    assert len(picks) == 200
+    # Every single pick came from the mood pool...
+    assert set(picks) <= set(pool)
+    # ...the rotation path never ran...
+    assert sel.calls == []
+    # ...and the distribution actually shifted: names the rotation could
+    # never produce dominate (the excited pool is mostly non-rotation moves).
+    outside_rotation = [n for n in picks if n not in ROTATION_NAMES]
+    assert len(outside_rotation) > 100
+    # Weighted-RANDOM, not argmax: a healthy spread of distinct picks.
+    assert len(set(picks)) >= 5
+
+
+def test_mood_pick_desire_keeps_the_ambient_contract(_mood_isolation):
+    """A mood-pool pick rides the exact same small ambient desire."""
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=CapturingSelector(),
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=lambda: PINNED_EXCITED,
+        rng=_random_mod.Random(7),
+    )
+    em.step()
+    _fire(em, clock)
+    assert len(enqueued) == 1
+    d = enqueued[0]
+    assert d.source == "ambient"
+    assert d.intent == "acknowledge"
+    assert d.prosody == "warm"
+    assert d.intensity == pytest.approx(0.2)
+    assert d.duration_hint_s == pytest.approx(0.6)
+    assert len(d.primitives) == 1
+
+    # And the throttle re-anchors: an immediate next tick must not fire.
+    clock.advance(0.1)
+    em.step()
+    assert len(enqueued) == 1
+
+
+# -- failure isolation: every mood problem -> exact rotation fallback ----------
+
+def test_mood_read_failure_falls_back_to_rotation(_mood_isolation):
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    sel = CapturingSelector()
+
+    def boom():
+        raise RuntimeError("mood store unreadable")
+
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=sel,
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=boom,
+    )
+    em.step()
+    _fire(em, clock)
+    assert len(sel.calls) == 1            # rotation selector ran
+    assert len(enqueued) == 1             # and still fired exactly once
+    assert enqueued[0].primitives[0] in ROTATION_NAMES
+
+
+def test_mood_gate_failure_reads_as_off(_mood_isolation):
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    sel = CapturingSelector()
+
+    def gate_boom():
+        raise RuntimeError("toggle file exploded")
+
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=sel,
+        mood_aware_fn=gate_boom,
+        mood_snapshot_fn=lambda: (_ for _ in ()).throw(
+            AssertionError("mood read despite broken gate")),
+    )
+    em.step()
+    _fire(em, clock)
+    assert len(sel.calls) == 1
+    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+
+
+def test_empty_mood_pool_falls_back_to_rotation(_mood_isolation):
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    sel = CapturingSelector()
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=sel,
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=lambda: PINNED_EXCITED,
+        mood_pool_fn=lambda _mood: [],
+    )
+    em.step()
+    _fire(em, clock)
+    assert len(sel.calls) == 1
+    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+
+
+def test_mood_pool_fn_failure_falls_back_to_rotation(_mood_isolation):
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    sel = CapturingSelector()
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=sel,
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=lambda: PINNED_EXCITED,
+        mood_pool_fn=lambda _mood: (_ for _ in ()).throw(
+            RuntimeError("pool blew up")),
+    )
+    em.step()
+    _fire(em, clock)
+    assert len(sel.calls) == 1
+    assert enqueued and enqueued[0].primitives[0] in ROTATION_NAMES
+
+
+# -- recency composition -------------------------------------------------------
+
+def test_recency_weights_compose_into_the_mood_pick(_mood_isolation):
+    """A heavily just-played pool member is crushed by the M66 weights:
+    record 8 fresh fires for one of two candidates and the seeded draw lands
+    overwhelmingly on the other (weight ~0.25**8 vs 1.0)."""
+    import time as _time
+
+    store = recency.RecencyStore()  # env-redirected file via fixture
+    now = _time.time()
+    for _ in range(8):
+        store.record("uh_huh_tilt", "dance", now=now)
+
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=CapturingSelector(),
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=lambda: PINNED_EXCITED,
+        mood_pool_fn=lambda _mood: ["uh_huh_tilt", "yeah_nod"],
+        rng=_random_mod.Random(99),
+    )
+    em.step()
+    _fire(em, clock, n=100)
+
+    picks = [d.primitives[0] for d in enqueued]
+    assert len(picks) == 100
+    # The fatigued name is deprioritised, not hard-excluded by contract —
+    # but at load 8 its weight is ~1.5e-5, so the seeded draw avoids it.
+    assert picks.count("yeah_nod") >= 95
+
+
+def test_recency_disabled_means_uniform_mood_pool_draw(_mood_isolation, monkeypatch):
+    """REACHY_RECENCY_ENABLED=0 collapses the composition to a uniform draw
+    over the pool — recorded fires no longer matter."""
+    import time as _time
+
+    store = recency.RecencyStore()
+    now = _time.time()
+    for _ in range(8):
+        store.record("uh_huh_tilt", "dance", now=now)
+    monkeypatch.setenv("REACHY_RECENCY_ENABLED", "0")
+
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = _make_mood_emitter(
+        clock=clock, enqueued=enqueued, selector=CapturingSelector(),
+        mood_aware_fn=lambda: True,
+        mood_snapshot_fn=lambda: PINNED_EXCITED,
+        mood_pool_fn=lambda _mood: ["uh_huh_tilt", "yeah_nod"],
+        rng=_random_mod.Random(99),
+    )
+    em.step()
+    _fire(em, clock, n=100)
+
+    picks = [d.primitives[0] for d in enqueued]
+    # Both names appear in force: ~50/50 with a generous band.
+    assert 25 <= picks.count("uh_huh_tilt") <= 75
