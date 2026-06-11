@@ -295,3 +295,99 @@ def test_cross_session_no_stale_wrapper_leak(fake_prompts_only, monkeypatch):
     conv_prompt.remove_prompt_filter(t2)
     assert handler.get_session_instructions is original
     assert handler.get_session_instructions() == _RAW
+
+
+# ---- M21.5 — pending-silent-notifications pre-prompt splice -----------------
+#
+# At folded conv session start the wrapped get_session_instructions consumes
+# the M20 silent-path pending store and splices the formatted block into the
+# session instructions. Pins: entries appear exactly once (store cleared),
+# empty store is a no-op, any failure is swallowed.
+
+
+def _seed_pending(path, *messages):
+    import json
+    import time
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        for m in messages:
+            f.write(json.dumps({
+                "ts": time.time(), "message": m, "title": "",
+                "urgency": "medium", "intent": "inform", "source": "test",
+            }) + "\n")
+
+
+def test_wrapped_instructions_splice_pending_notifications_once(
+        fake_conv, monkeypatch, tmp_path):
+    prompts, _openai_mod, _gemini_mod, _orig = fake_conv
+    import reachy_subconscious_expression_app.notifications as notif
+    pending = tmp_path / "pending-notifications.jsonl"
+    monkeypatch.setattr(notif, "PRE_PROMPT_FILE", pending)
+    _seed_pending(pending, "the dishwasher finished", "a package arrived")
+
+    token = conv_prompt.install_prompt_filter()
+    try:
+        out = prompts.get_session_instructions()
+        # block spliced, alongside the M80 filter output
+        assert "Pending notifications" in out
+        assert "the dishwasher finished" in out
+        assert "a package arrived" in out
+        assert "## BODY & MOVEMENT" in out
+        assert "the head can move" not in out.lower()
+        # one-shot: the store is cleared …
+        assert (not pending.exists()) or pending.read_text() == ""
+        # … so a second session start has no block (entries appear exactly once)
+        out2 = prompts.get_session_instructions()
+        assert "Pending notifications" not in out2
+        assert "the dishwasher finished" not in out2
+    finally:
+        conv_prompt.remove_prompt_filter(token)
+
+
+def test_wrapped_instructions_empty_store_is_noop(fake_conv, monkeypatch,
+                                                  tmp_path):
+    prompts, _o, _g, _orig = fake_conv
+    import reachy_subconscious_expression_app.notifications as notif
+    monkeypatch.setattr(notif, "PRE_PROMPT_FILE",
+                        tmp_path / "nonexistent-pending.jsonl")
+
+    token = conv_prompt.install_prompt_filter()
+    try:
+        out = prompts.get_session_instructions()
+        assert out == conv_prompt.filter_instructions(_RAW)
+        assert "Pending notifications" not in out
+    finally:
+        conv_prompt.remove_prompt_filter(token)
+
+
+def test_pre_prompt_splice_failure_is_swallowed(fake_conv, monkeypatch):
+    prompts, _o, _g, _orig = fake_conv
+
+    def _boom():
+        raise RuntimeError("pending store exploded")
+
+    monkeypatch.setattr(conv_prompt, "_pending_notifications_block", _boom)
+    token = conv_prompt.install_prompt_filter()
+    try:
+        out = prompts.get_session_instructions()
+        # the session still starts with the plain filtered instructions
+        assert out == conv_prompt.filter_instructions(_RAW)
+    finally:
+        conv_prompt.remove_prompt_filter(token)
+
+
+def test_pre_prompt_consume_failure_is_swallowed(fake_conv, monkeypatch):
+    prompts, _o, _g, _orig = fake_conv
+    from reachy_subconscious_expression_app.notifications import silent
+
+    def _boom(path=None):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(silent, "consume_pre_prompt", _boom)
+    token = conv_prompt.install_prompt_filter()
+    try:
+        out = prompts.get_session_instructions()
+        assert out == conv_prompt.filter_instructions(_RAW)
+    finally:
+        conv_prompt.remove_prompt_filter(token)

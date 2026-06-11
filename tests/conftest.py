@@ -200,3 +200,37 @@ def _isolate_credentials_env_file(monkeypatch, tmp_path):
     """
     from reachy_subconscious_expression_app import credentials
     monkeypatch.setattr(credentials, "DEFAULT_ENV_FILE", tmp_path / "boot.env")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_conv_inject_and_pre_prompt_files(monkeypatch, tmp_path):
+    """Redirect the conv-inject inbox, conv-alive heartbeat and M21.5
+    pre-prompt store into the test's tmp dir (M20 reader close-out).
+
+    Three reasons this must be suite-wide and not per-test:
+
+    * the M20 ``ConvInjectReader`` (started by every ``ConvManager.run()``)
+      resolves ``completion_handler.CONV_INJECT_FILE`` / ``CONV_ALIVE_FILE``
+      lazily at poll time — without this fixture a run() test would tail the
+      REAL persistent inbox and stamp the LIVE robot's conv-alive heartbeat
+      (which reroutes agent completions and suppresses the ambient-noise
+      sampler on the running robot);
+    * the M21.5 splice in ``conv_prompt`` calls ``consume_pre_prompt()``,
+      which atomically CLEARS the store — without this fixture any test that
+      invokes the wrapped ``get_session_instructions`` would consume (and
+      destroy) the live robot's pending silent notifications; and
+    * hermeticity: the live conv app's real heartbeat/inbox content must not
+      leak into assertions (the established live-contracts lesson above).
+
+    Tests needing specific paths still monkeypatch the same attributes in
+    their own body (the established ``test_agents.py`` pattern).
+    """
+    from reachy_subconscious_expression_app.agents import completion_handler as ch
+    import reachy_subconscious_expression_app.notifications as notif
+    from reachy_subconscious_expression_app.notifications import silent as notif_silent
+
+    monkeypatch.setattr(ch, "CONV_INJECT_FILE", tmp_path / "conv-inject.jsonl")
+    monkeypatch.setattr(ch, "CONV_ALIVE_FILE", tmp_path / "conv-alive")
+    pre_prompt = tmp_path / "pending-notifications.jsonl"
+    monkeypatch.setattr(notif, "PRE_PROMPT_FILE", pre_prompt)
+    monkeypatch.setattr(notif_silent, "PRE_PROMPT_FILE", pre_prompt)

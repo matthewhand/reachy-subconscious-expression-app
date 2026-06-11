@@ -28,6 +28,7 @@ reimplementing run()'s body (which would rot against conv-app churn).
 from __future__ import annotations
 
 import argparse
+import importlib
 import logging
 import threading
 
@@ -35,6 +36,11 @@ from ..queue import DesiresQueue
 from ..volume import VolumeController
 from .conv_agent_tool import install_agent_tool, remove_agent_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
+from .conv_inject import (
+    HANDLER_MODULE_CLASSES,
+    install_inject_reader,
+    remove_inject_reader,
+)
 from .conv_introspection_tool import (
     install_introspection_tool,
     remove_introspection_tool,
@@ -152,6 +158,7 @@ class ConvManager:
         # we can report how many gestures it bridged on teardown.
         self.bridge: ConvMovementBridge | None = None
         self._transcript_tap = None
+        self._inject_reader_token = None
         self._tools_token = None
         self._prompt_token = None
         self._sleep_tool_token = None
@@ -181,6 +188,25 @@ class ConvManager:
         from reachy_mini_conversation_app import moves as conv_moves
         from reachy_mini_conversation_app.audio import head_wobbler as conv_hw
         return conv_main.run, conv_moves, conv_hw
+
+    def _load_handler_modules(self):
+        """Import the vendor realtime handler modules for inject capture (M20).
+
+        Returns ``[(module, class_name), …]`` for ``install_inject_reader``.
+        A seam so tests can supply fakes (or ``[]``) without importing the
+        heavy vendor stack. In production conv's ``run()`` would import the
+        selected handler module seconds later anyway; importing both up front
+        just front-loads a cached import so the capture wrap is in place
+        BEFORE conv's lazy ``from … import <HandlerClass>`` resolves.
+        """
+        loaded = []
+        for mod_name, class_name in HANDLER_MODULE_CLASSES:
+            try:
+                loaded.append((importlib.import_module(mod_name), class_name))
+            except Exception:
+                log.debug("handler module %s not importable — inject capture "
+                          "skipped for it", mod_name, exc_info=True)
+        return loaded
 
     def run(self) -> None:
         """Blocking: drive the conv loop until ``stop_event`` is set."""
@@ -212,6 +238,19 @@ class ConvManager:
         # subconscious ExpressionLLM can choose ambient motion from what's being
         # said. Installed for this conv session, removed in the finally.
         self._transcript_tap = install_transcript_tap()
+
+        # M20 — start the conv-inject inbox consumer for this session. The
+        # completion handler (M34 agent inject-back) and the WebUI's
+        # /simulate/text (M71) write JSONL lines into CONV_INJECT_FILE; this
+        # reader tails the file from EOF, injects role:"system" lines as
+        # passive context items and role:"user" lines as user turns that
+        # trigger a model response, and stamps the conv-alive heartbeat the
+        # writers' routing keys off. The handler-class wrap must be installed
+        # BEFORE conv_run's lazy handler import resolves, hence here. Removed
+        # in the finally (LIFO with the other seams); every failure inside the
+        # reader is logged + swallowed so it can never disturb the conv loop.
+        self._inject_reader_token = install_inject_reader(
+            self._load_handler_modules())
 
         # M79 — strip the conv model's body-motion tools (play_emotion / dance /
         # move_head / …). With M62 those calls were already rerouted motor-free
@@ -306,6 +345,7 @@ class ConvManager:
             remove_agent_tool(getattr(self, "_agent_tool_token", None))
             remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
             restore_motion_tools(getattr(self, "_tools_token", None))
+            remove_inject_reader(getattr(self, "_inject_reader_token", None))
             remove_transcript_tap(getattr(self, "_transcript_tap", None))
             conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
             conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]

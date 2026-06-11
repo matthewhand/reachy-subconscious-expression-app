@@ -88,6 +88,7 @@ def test_run_patches_then_restores_and_bridges(monkeypatch):
     q = MagicMock()
     mgr = ConvManager(reachy=_fake_robot(), queue=q)
     mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []  # M20: skip heavy vendor imports
     mgr.run()
 
     # While running, constructors were swapped.
@@ -116,6 +117,7 @@ def test_run_restores_on_conv_exception(monkeypatch):
 
     mgr = ConvManager(reachy=_fake_robot())
     mgr._load_conv = lambda: (boom, moves, hw)
+    mgr._load_handler_modules = lambda: []  # M20: skip heavy vendor imports
     try:
         mgr.run()
     except RuntimeError:
@@ -134,6 +136,7 @@ def test_stop_event_is_passed_through():
 
     mgr = ConvManager(reachy=_fake_robot(), stop_event=ev)
     mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []  # M20: skip heavy vendor imports
     mgr.run()
     assert seen["ev"] is ev
 
@@ -155,6 +158,7 @@ def test_run_gives_worker_thread_an_event_loop():
     def _target():
         mgr = ConvManager(reachy=_fake_robot())
         mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+        mgr._load_handler_modules = lambda: []  # M20: skip heavy vendor imports
         try:
             mgr.run()
         except BaseException as e:  # pragma: no cover - failure path

@@ -126,6 +126,22 @@ def filter_instructions(text: str) -> str:
     return f"{body}\n\n{_OVERRIDE_CLAUSE}\n"
 
 
+def _pending_notifications_block() -> str:
+    """The M21.5 pending-silent-notifications addendum, or ``""``.
+
+    One-shot: reading consumes (and clears) the pending store, so a block is
+    spliced into at most one session's instructions.
+    """
+    from ..notifications.silent import consume_pre_prompt, format_pre_prompt_block
+
+    entries = consume_pre_prompt()
+    if not entries:
+        return ""
+    log.info("splicing %d pending silent notification(s) into session "
+             "instructions", len(entries))
+    return format_pre_prompt_block(entries)
+
+
 def install_prompt_filter():
     """Wrap ``get_session_instructions`` to strip movement guidance this session.
 
@@ -148,10 +164,25 @@ def install_prompt_filter():
         def _wrapped() -> str:
             raw = original()
             try:
-                return filter_instructions(raw)
+                text = filter_instructions(raw)
             except Exception:
                 log.exception("prompt filter failed — using raw instructions")
-                return raw
+                text = raw
+            # M21.5 — splice pending silent notifications into the session
+            # instructions. Low/medium notifications signaled while no one was
+            # talking (M20 silent path) are stored one-shot; the next conv
+            # session leads with them naturally. consume_pre_prompt() clears
+            # the store atomically, so entries appear exactly once; an empty
+            # store is a no-op; ANY failure is swallowed — the session must
+            # start with plain instructions rather than not at all.
+            try:
+                block = _pending_notifications_block()
+                if block:
+                    text = f"{text.rstrip()}\n\n{block.strip()}\n"
+            except Exception:
+                log.warning("pre-prompt splice failed (non-fatal)",
+                            exc_info=True)
+            return text
 
         # Tag the wrapper so install/remove can recognise it by inspection
         # (identity-independent) and recover the genuine vendor function from it

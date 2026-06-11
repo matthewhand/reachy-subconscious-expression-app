@@ -44,13 +44,15 @@ CONV_ALIVE_MAX_AGE_S = 30.0
 # Env REACHY_CONV_INJECT_FILE wins for test isolation.
 CONV_INJECT_FILE = _persistent_path("REACHY_CONV_INJECT_FILE", "conv-inject.jsonl")
 
-# M24 (bug12) — bound the inject inbox. On the folded/vendor app nothing tails
-# this file (the vendor has no inject-file reader — see conv_agent_tool.py), so
-# the append-only inbox would otherwise grow without limit on the SD card,
-# ~KB per agent-completion / /simulate/text submission. After every append we
-# front-trim to the last N lines (oldest dropped, newest always kept) while
-# still holding the same fcntl.flock(LOCK_EX), so the cap is consistent across
-# concurrent writers and the per-line atomicity contract is unchanged.
+# M24 (bug12) — bound the inject inbox. The folded conv session now runs a
+# real consumer (conscious/conv_inject.py — M20 close-out) that drains the
+# file while a conversation is live, but with no conversation running nothing
+# reads it, so the append-only inbox would otherwise grow without limit on
+# the SD card, ~KB per agent-completion / /simulate/text submission. After
+# every append we front-trim to the last N lines (oldest dropped, newest
+# always kept) while still holding the same fcntl.flock(LOCK_EX), so the cap
+# is consistent across concurrent writers and the per-line atomicity contract
+# is unchanged.
 #
 # REACHY_CONV_INJECT_MAX_LINES tunes the cap; <= 0 disables trimming (the
 # legacy unbounded behaviour, for an operator who has wired up a real
@@ -179,8 +181,9 @@ def _inject_into_live_conv(text: str, *, role: str = "system") -> None:
         button writes so an operator can drive a query without speaking.
         The realtime backends support this via
         ``conversation.item.create(role="user", input_text=...)`` followed by
-        a ``create_response`` — see report: the conv-side tail consumer must
-        honour ``role:"user"`` for this to fire a live response end-to-end.
+        a ``response.create`` — the conv-side tail consumer
+        (``conscious/conv_inject.py``, M20) honours ``role:"user"`` so this
+        fires a live response end-to-end.
 
     Concurrent writers (multiple completion_handler coroutines today; the
     M48.2 drainer soon) could interleave bytes within a JSONL line if we
@@ -190,12 +193,12 @@ def _inject_into_live_conv(text: str, *, role: str = "system") -> None:
     this file is only consumed on Linux.
 
     M24 (bug12): after appending we front-trim the file to the last
-    ``_conv_inject_max_lines()`` lines *while still holding the lock*, so the
-    folded/vendor app (which never reads this inbox) can't grow it without
-    bound on the SD card. The newest line is always kept; only the oldest are
-    dropped. The trim is in-place on the same locked descriptor, so other
-    processes still see one consistent file and the per-line atomicity
-    contract is unchanged."""
+    ``_conv_inject_max_lines()`` lines *while still holding the lock*, so a
+    backlog written while no conversation is live (the M20 reader only drains
+    during a session) can't grow it without bound on the SD card. The newest
+    line is always kept; only the oldest are dropped. The trim is in-place on
+    the same locked descriptor, so other processes still see one consistent
+    file and the per-line atomicity contract is unchanged."""
     inj = CONV_INJECT_FILE
     inj.parent.mkdir(parents=True, exist_ok=True)
     import json as _json
