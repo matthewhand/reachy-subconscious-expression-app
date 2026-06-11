@@ -29,6 +29,7 @@ M55.2 / M55.3 fast paths:
 from __future__ import annotations
 
 import concurrent.futures
+import json
 import logging
 import os
 import subprocess
@@ -118,6 +119,205 @@ def _desire_is_notification(desire: MotionDesire) -> bool:
         # synth-first regardless of which subsystem emitted them).
         return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# M47 — bounded wait-for-silence before spoken announcements.
+#
+# Before a TTS-bearing desire fires, the executor peeks at the ambient-noise
+# contract (wakewords/ambient_noise.py → /tmp/reachy-ambient-noise.json,
+# env-relocatable via REACHY_AMBIENT_NOISE_FILE) and, while the room is
+# meaningfully louder than its rolling baseline, waits in small sleep steps
+# for a quiet moment — then plays REGARDLESS once the cap is hit.
+#
+# Loudness predicate (both terms must hold):
+#   rms_now >  REACHY_ANNOUNCE_LOUD_RATIO * rms_5min_avg   (relative spike)
+#   rms_now >= floor                                       (absolute floor)
+# where floor is REACHY_ANNOUNCE_LOUD_FLOOR if set, else the contract's own
+# published thresholds["quiet"] boundary, else 0.025. The relative term means
+# a chronically loud room (high baseline) never starves announcements; the
+# floor means a near-silent room can't trigger a wait off a ~0 baseline.
+#
+# The wait is SKIPPED entirely (pre-M47 behaviour, zero delay) when:
+#   - the desire has no announce_text (nothing will be spoken);
+#   - desire.interruptible is False. Urgency itself does not reach the
+#     executor, but the notification drainer stamps
+#     interruptible=(classified.urgency != "critical") on every content
+#     desire (notifications/drainer.py), so non-interruptible IS the
+#     executor-visible "critical" proxy. Criticals must never be delayed.
+#   - the contract is absent, unreadable, malformed, suppressed (conv app
+#     owns the mic → rms_now is null), or stale (ts older than
+#     ANNOUNCE_AMBIENT_STALE_S). Never delay on missing data.
+#
+# Env knobs:
+#   REACHY_ANNOUNCE_WAIT_S      — hard wait cap, seconds (default 3.0;
+#                                 <= 0 disables the wait entirely).
+#   REACHY_ANNOUNCE_LOUD_RATIO  — rms_now/rms_5min_avg ratio above which the
+#                                 room counts as loud (default 2.0; must be
+#                                 > 0, invalid values fall back).
+#   REACHY_ANNOUNCE_LOUD_FLOOR  — absolute rms_now floor in [0, 1]
+#                                 (default: contract thresholds.quiet,
+#                                 else 0.025).
+# ---------------------------------------------------------------------------
+
+ANNOUNCE_WAIT_DEFAULT_S = 3.0
+ANNOUNCE_LOUD_RATIO_DEFAULT = 2.0
+# Mirrors ambient_noise.DEFAULT_THRESHOLDS["quiet"]; only used when the
+# contract snapshot doesn't carry its own thresholds and no env override.
+ANNOUNCE_LOUD_FLOOR_DEFAULT = 0.025
+ANNOUNCE_WAIT_STEP_S = 0.25       # sleep-step granularity — no busy-spin
+ANNOUNCE_AMBIENT_STALE_S = 15.0   # 3x the publisher's default 5 s cadence
+
+
+def _env_float(name: str, default: float) -> float:
+    """Parse a float env var; warn + fall back to ``default`` on junk."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        log.warning("%s=%r invalid; using %s", name, raw, default)
+        return default
+
+
+def _announce_wait_cap_s() -> float:
+    """Hard cap on the M47 politeness wait. <= 0 disables the wait."""
+    return _env_float("REACHY_ANNOUNCE_WAIT_S", ANNOUNCE_WAIT_DEFAULT_S)
+
+
+def _announce_loud_ratio() -> float:
+    """rms_now / rms_5min_avg ratio above which the room counts as loud."""
+    v = _env_float("REACHY_ANNOUNCE_LOUD_RATIO", ANNOUNCE_LOUD_RATIO_DEFAULT)
+    if v <= 0:
+        log.warning("REACHY_ANNOUNCE_LOUD_RATIO=%r must be > 0; using %s",
+                    v, ANNOUNCE_LOUD_RATIO_DEFAULT)
+        return ANNOUNCE_LOUD_RATIO_DEFAULT
+    return v
+
+
+def _is_num(v: object) -> bool:
+    """True for a real, non-NaN int/float (bool excluded)."""
+    return (
+        isinstance(v, (int, float))
+        and not isinstance(v, bool)
+        and v == v  # NaN != NaN
+    )
+
+
+def _read_ambient_snapshot() -> Optional[dict]:
+    """Best-effort read of the live ambient-noise contract file.
+
+    Returns the parsed dict, or None on ANY failure (missing file, torn
+    read — can't happen with the atomic-write contract, but cheap to
+    guard — bad JSON, non-dict payload). None means "no data" and the
+    M47 wait degrades to play-immediately.
+    """
+    try:
+        from ..wakewords.ambient_noise import ambient_noise_file
+        data = json.loads(ambient_noise_file().read_text())
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _announce_loud_floor(snap: dict) -> float:
+    """Absolute rms_now floor below which the room is never 'loud'.
+
+    Precedence: env REACHY_ANNOUNCE_LOUD_FLOOR > the contract's own
+    published thresholds["quiet"] boundary (operator-tuned live via the
+    Signals editor) > ANNOUNCE_LOUD_FLOOR_DEFAULT.
+    """
+    raw = os.environ.get("REACHY_ANNOUNCE_LOUD_FLOOR")
+    if raw is not None and raw.strip():
+        try:
+            v = float(raw)
+            if 0.0 <= v <= 1.0:
+                return v
+            log.warning("REACHY_ANNOUNCE_LOUD_FLOOR=%r outside [0,1]; "
+                        "deriving from contract", raw)
+        except (TypeError, ValueError):
+            log.warning("REACHY_ANNOUNCE_LOUD_FLOOR=%r invalid; "
+                        "deriving from contract", raw)
+    th = snap.get("thresholds")
+    if isinstance(th, dict) and _is_num(th.get("quiet")) and th["quiet"] > 0:
+        return float(th["quiet"])
+    return ANNOUNCE_LOUD_FLOOR_DEFAULT
+
+
+def _ambient_is_loud(snap: Optional[dict], *, now: float) -> bool:
+    """True iff the contract says the room is meaningfully above baseline.
+
+    Field names per the M50.1 contract: ``ts`` (epoch float at publish),
+    ``rms_now`` (last ~500 ms RMS, 0-1, null when suppressed),
+    ``rms_5min_avg`` (rolling baseline), ``suppressed`` (conv app owns
+    the mic), ``thresholds`` (live classification boundaries).
+
+    Every malformed/missing/stale branch returns False — "not loud" —
+    so the M47 wait NEVER delays an announce on bad data.
+    """
+    if not isinstance(snap, dict):
+        return False
+    if snap.get("suppressed"):
+        return False  # mic owned elsewhere — ambient unknown, don't wait
+    ts = snap.get("ts")
+    if not _is_num(ts) or now - ts > ANNOUNCE_AMBIENT_STALE_S:
+        return False  # stale (publisher dead?) — degrade instantly
+    rms = snap.get("rms_now")
+    if not _is_num(rms):
+        return False
+    if rms < _announce_loud_floor(snap):
+        return False
+    avg = snap.get("rms_5min_avg")
+    baseline = float(avg) if (_is_num(avg) and avg > 0) else 0.0
+    return rms > _announce_loud_ratio() * baseline
+
+
+def _wait_for_quiet_before_announce(
+    desire: MotionDesire,
+    *,
+    read_snapshot_fn: Optional[Callable[[], Optional[dict]]] = None,
+    sleep_fn: Optional[Callable[[float], None]] = None,
+    now_fn: Optional[Callable[[], float]] = None,
+) -> float:
+    """M47 politeness wait. Returns the seconds actually waited.
+
+    Re-reads the contract every ``ANNOUNCE_WAIT_STEP_S`` sleep step so a
+    room that goes quiet mid-wait releases the announce early. All three
+    collaborators are injectable for tests (real ``time.sleep`` /
+    ``time.time`` / contract-file read in production — the contract's
+    ``ts`` is a ``time.time()`` epoch, so staleness must compare against
+    the same clock). Never raises into the motor loop.
+    """
+    try:
+        if not desire.announce_text:
+            return 0.0
+        if not getattr(desire, "interruptible", True):
+            # Critical proxy (see module comment): never delay.
+            return 0.0
+        cap = _announce_wait_cap_s()
+        if cap <= 0:
+            return 0.0
+        read = read_snapshot_fn or _read_ambient_snapshot
+        sleep = sleep_fn or time.sleep
+        now = now_fn or time.time
+        waited = 0.0
+        while waited < cap and _ambient_is_loud(read(), now=now()):
+            step = min(ANNOUNCE_WAIT_STEP_S, cap - waited)
+            if step <= 1e-9:
+                break  # float crumbs at the cap — done waiting
+            sleep(step)
+            waited += step
+        if waited:
+            log.info(
+                "M47 wait-for-silence: held announce %.2fs (cap %.2fs) "
+                "for desire %s", waited, cap, desire.id,
+            )
+        return waited
+    except Exception:
+        log.debug("M47 wait-for-silence failed (non-fatal; playing now)",
+                  exc_info=True)
+        return 0.0
 
 
 def _persona_voice_or_none() -> str | None:
@@ -311,6 +511,9 @@ def execute_desire(
     queue_depth: int = 0,
     motor_state_path: Optional[Path] = None,
     tts_only: bool = False,
+    announce_wait_read_fn: Optional[Callable[[], Optional[dict]]] = None,
+    announce_wait_sleep_fn: Optional[Callable[[float], None]] = None,
+    announce_wait_now_fn: Optional[Callable[[], float]] = None,
 ) -> MotionPlan | None:
     """Resolve + play with TTS parallelism + optional pre-wake headstart.
 
@@ -326,10 +529,30 @@ def execute_desire(
     the SOLE motor driver), so the guard enter/exit announces — and any other
     queued desire — speak without the subconscious fighting a patrol pan for
     the shared handle. Default False => byte-for-byte unchanged.
+
+    M47 — ``announce_wait_read_fn`` / ``announce_wait_sleep_fn`` /
+    ``announce_wait_now_fn``: test seams for the bounded wait-for-silence
+    that precedes any TTS-bearing desire (see
+    :func:`_wait_for_quiet_before_announce`). None (the default) wires the
+    live ambient-noise contract reader and the real clock.
     """
     if desire.intensity == 0.0 and desire.intent == "calm":
         log.info("calm/0.0 sentinel — no motion executed for desire %s", desire.id)
         return None
+
+    # M47 — politeness wait: hold a SPOKEN desire while the room is loud
+    # (bounded ≤ REACHY_ANNOUNCE_WAIT_S, default 3 s; skipped for
+    # non-interruptible/critical desires and on any missing/stale ambient
+    # data). Sits ABOVE the tts_only fork so both the guard-paused speak
+    # path and the full motion pipeline get the same courtesy. The three
+    # *_fn kwargs are test seams; production callers pass none and get
+    # the live contract reader + real clock.
+    _wait_for_quiet_before_announce(
+        desire,
+        read_snapshot_fn=announce_wait_read_fn,
+        sleep_fn=announce_wait_sleep_fn,
+        now_fn=announce_wait_now_fn,
+    )
 
     # M86.2 — motor-paused (guard mode): the patrol thread is the sole motor
     # driver, so this desire must not touch motors. Speak the announce (if any)
