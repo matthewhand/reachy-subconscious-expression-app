@@ -126,6 +126,36 @@ def filter_instructions(text: str) -> str:
     return f"{body}\n\n{_OVERRIDE_CLAUSE}\n"
 
 
+# M43 — one-line hint that the default persona (Nabu) carries the
+# query_user_guide tool. Only the default persona is installed with that tool
+# (see conv_guide_tool.install_guide_tool), so the hint is spliced for that
+# persona only — otherwise we'd tell themed personas about a tool they don't
+# have. Kept to a single instruction line as the milestone specifies.
+_GUIDE_TOOL_HINT = (
+    "## USER GUIDE\n"
+    "You have a query_user_guide tool that searches this robot's own user "
+    "guide; use it to answer questions about what you can do or how to set up, "
+    "enable, or troubleshoot any feature, then relay the result in your own "
+    "words."
+)
+
+
+def _guide_tool_hint_block() -> str:
+    """The M43 guide-tool hint, or ``""`` when it shouldn't be added.
+
+    Mirrors conv_guide_tool's install gate: the line appears only when the
+    guide tool is actually installed for this session — i.e. the active persona
+    is the default (or the all-personas override is set). Best-effort: any
+    failure resolving the gate yields no hint (the tool's own description still
+    tells the model it exists; a missing prompt line is harmless)."""
+    try:
+        from .conv_guide_tool import _gate_to_default_persona
+        return _GUIDE_TOOL_HINT if _gate_to_default_persona() else ""
+    except Exception:
+        log.debug("guide-tool hint gate failed (non-fatal)", exc_info=True)
+        return ""
+
+
 def _pending_notifications_block() -> str:
     """The M21.5 pending-silent-notifications addendum, or ``""``.
 
@@ -168,6 +198,16 @@ def install_prompt_filter():
             except Exception:
                 log.exception("prompt filter failed — using raw instructions")
                 text = raw
+            # M43 — tell the default persona it has the query_user_guide tool.
+            # Gated to match the tool's install (default persona only); any
+            # failure is swallowed so the session still starts.
+            try:
+                hint = _guide_tool_hint_block()
+                if hint:
+                    text = f"{text.rstrip()}\n\n{hint.strip()}\n"
+            except Exception:
+                log.warning("guide-tool hint splice failed (non-fatal)",
+                            exc_info=True)
             # M21.5 — splice pending silent notifications into the session
             # instructions. Low/medium notifications signaled while no one was
             # talking (M20 silent path) are stored one-shot; the next conv

@@ -36,6 +36,7 @@ from ..queue import DesiresQueue
 from ..volume import VolumeController
 from .conv_agent_tool import install_agent_tool, remove_agent_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
+from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_inject import (
     HANDLER_MODULE_CLASSES,
     install_inject_reader,
@@ -166,6 +167,7 @@ class ConvManager:
         self._camera_tool_token = None
         self._silence_tool_token = None
         self._introspection_tool_token = None
+        self._guide_tool_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -318,6 +320,20 @@ class ConvManager:
         # remove_silence) unwinds cleanly.
         self._introspection_tool_token = install_introspection_tool()
 
+        # M43 — give the DEFAULT persona (Nabu, the concierge) a
+        # query_user_guide tool so it can answer "what can you do?" / "how do I
+        # turn on guard mode?" from the robot's real USER_GUIDE.md. The handler
+        # searches the guide on-device with an in-memory BM25 index (the
+        # entity_search Haystack pattern) and returns the best section(s) for
+        # the model to relay in its own voice. The guide is read live from
+        # REACHY_USER_GUIDE_PATH (default ~/reachy-boot/USER_GUIDE.md) and
+        # degrades gracefully when absent (tool answers "unavailable"). Gated to
+        # the default persona — themed personas aren't feature-guides — so
+        # install is a no-op (returns None) under any other persona. Installed
+        # after the introspection tool so the LIFO restore in finally
+        # (remove_guide_tool before remove_introspection_tool) unwinds cleanly.
+        self._guide_tool_token = install_guide_tool()
+
         # M80 — strip the now-stale movement/expression guidance from the conv
         # model's session prompt. M79 removed the body-motion tools, but the
         # vendor prompt still tells the model "the head can move" / "enable head
@@ -338,6 +354,7 @@ class ConvManager:
             )
         finally:
             remove_prompt_filter(getattr(self, "_prompt_token", None))
+            remove_guide_tool(getattr(self, "_guide_tool_token", None))
             remove_introspection_tool(
                 getattr(self, "_introspection_tool_token", None))
             remove_silence_tool(getattr(self, "_silence_tool_token", None))
