@@ -2,7 +2,7 @@
   "version": 1,
   "servers": {
     "home_assistant": {
-      "enabled": false,
+      "enabled": true,
       "prompt_fragment": "",
       "tool_filter": {
         "mode": "none",
