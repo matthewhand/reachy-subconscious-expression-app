@@ -93,7 +93,7 @@
       this.lbBusy = true;
       try {
         // Cover the full retained gallery (MAX_ITEMS default 300, env-tunable);
-        // 1000 stays comfortably above the cap so "Browse all" never truncates.
+        // 1000 stays comfortably above the cap so 'Browse all' never truncates.
         const r = await fetch('/guard/gallery?offset=0&limit=1000');
         const b = await r.json();
         this.all = b.entries || [];
