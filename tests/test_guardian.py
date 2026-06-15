@@ -42,6 +42,56 @@ class RecordingHook(ConsciousHook):
     def stop(self) -> None: self.events.append("stop")
 
 
+# ---- load-tolerant timing helpers ----------------------------------------
+# Overnight-gate hardening: several tests below spawn a REAL background loop
+# thread (inactivity timer / subconscious supervisor) and then assert on state.
+# Under the full ~1700-test single-process suite run CONCURRENTLY with parallel
+# worker subprocesses on the weak Pi, a saturated CPU/GIL can starve a freshly
+# spawned daemon thread so it has not yet run a single iteration when a fixed
+# `time.sleep(0.2); assert` window expires — a pure load artifact (each flaky
+# test passes 4/4 in isolation), not a prod bug. We replace fixed-sleep windows
+# with predicate polling that returns the instant the condition holds (a large
+# timeout is free on success) and that, for NEGATIVE assertions, first waits for
+# proof the loop actually ran (a per-iteration marker) so the assertion still
+# fails for real if the prod behaviour regresses.
+
+_WAIT_S = 10.0
+
+
+def _wait_until(pred, timeout=_WAIT_S):
+    """Poll ``pred`` every 10ms, returning the instant it is true. A generous
+    timeout costs nothing on success — it only absorbs scheduling jitter when
+    the box is saturated. Mirrors tests/test_conv_inject.py::_wait_until."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if pred():
+            return True
+        time.sleep(0.01)
+    return pred()
+
+
+class _IterationCounter:
+    """Counts ticks of a background loop by wrapping a method the loop calls
+    once per iteration (call-through: the original behaviour is preserved, we
+    only observe). Lets a NEGATIVE assertion wait for proof the loop has truly
+    iterated N times before asserting the bad thing did NOT happen — so the
+    assertion keeps its teeth instead of degrading into a no-op race."""
+
+    def __init__(self, obj, method_name):
+        self.count = 0
+        self._orig = getattr(obj, method_name)
+
+        def _wrapped(*a, **k):
+            self.count += 1
+            return self._orig(*a, **k)
+
+        # The bound original already captures self; install the call-through.
+        setattr(obj, method_name, _wrapped)
+
+    def reached(self, n):
+        return lambda: self.count >= n
+
+
 @pytest.fixture
 def queue(tmp_path):
     return DesiresQueue(path=tmp_path / "desires.jsonl")
@@ -1049,16 +1099,21 @@ def test_inactivity_loop_defers_sleep_while_chat_active(queue, monkeypatch):
     t = threading.Thread(target=g._inactivity_loop, daemon=True)
     t.start()
     try:
-        time.sleep(0.2)  # many ~10ms iterations
+        # Load-tolerance (overnight-gate flake class): the old fixed-sleep window
+        # raced a starved daemon thread. Wait for PROOF the loop iterated while
+        # chat was active (touch_activity is called every tick on the chat-active
+        # path), THEN assert it did NOT sleep mid-chat. The negative keeps its
+        # teeth: if the conv-active defer regresses, `slept` becomes non-empty
+        # before `touched`.
+        assert _wait_until(lambda: bool(touched)), \
+            "activity clock not kept fresh during chat"
         assert slept == [], "guardian slept mid-chat"
-        assert touched, "activity clock not kept fresh during chat"
 
-        # Chat ends — within an idle window it should now sleep.
+        # Chat ends — within an idle window it should now sleep. Poll until it
+        # does (instant on success; generous bound only absorbs load jitter).
         chat["active"] = False
-        deadline = time.monotonic() + 2.0
-        while not slept and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert slept, "guardian never slept after chat ended"
+        assert _wait_until(lambda: bool(slept)), \
+            "guardian never slept after chat ended"
         assert slept[0] == "inactivity-timer"
     finally:
         g._stop.set()
@@ -1104,13 +1159,12 @@ def test_supervisor_respawns_dead_subconscious_when_awake(queue, monkeypatch):
     t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
     t.start()
     try:
-        # Generous deadline: under a loaded full-suite run (real piper synth in
-        # background daemon threads) the supervisor loop can be starved for a
-        # while. We only need to confirm it EVENTUALLY respawns.
-        deadline = time.monotonic() + 10.0
-        while not spawned and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert spawned, "supervisor did not respawn a dead subconscious"
+        # Load-tolerance (overnight-gate): under a loaded full-suite run the
+        # supervisor daemon can be GIL-starved for a while; _wait_until returns
+        # the instant it respawns, so the generous bound is free on success and
+        # only absorbs jitter. We confirm a real respawn — not a no-op.
+        assert _wait_until(lambda: bool(spawned)), \
+            "supervisor did not respawn a dead subconscious"
     finally:
         g._stop.set()
         t.join(timeout=1.0)
@@ -1127,10 +1181,17 @@ def test_supervisor_does_not_respawn_when_sleeping(queue, monkeypatch):
     spawned: list[bool] = []
     monkeypatch.setattr(g, "_spawn_subconscious", lambda: spawned.append(True))
 
+    # Load-tolerance (overnight-gate flake class): wait for PROOF the supervisor
+    # genuinely iterated (>=2 ticks, counted via the per-tick reconcile call)
+    # rather than a fixed 0.2s window a starved daemon could miss entirely.
+    # Only then is "did NOT respawn" meaningful — a regression that respawned
+    # while SLEEPING would append to `spawned` before the ticks land.
+    ticks = _IterationCounter(g, "_reconcile_guard_patrol_exit")
+
     t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
     t.start()
     try:
-        time.sleep(0.2)
+        assert _wait_until(ticks.reached(2)), "supervisor never iterated"
         assert spawned == [], "supervisor respawned while SLEEPING"
     finally:
         g._stop.set()
@@ -1153,10 +1214,17 @@ def test_supervisor_leaves_live_subconscious_alone(queue, monkeypatch):
     spawned: list[bool] = []
     monkeypatch.setattr(g, "_spawn_subconscious", lambda: spawned.append(True))
 
+    # Load-tolerance (overnight-gate flake class): wait for >=2 genuine ticks
+    # (counted via the per-tick reconcile call) before asserting the supervisor
+    # left the LIVE subconscious alone — a fixed 0.2s window can elapse before a
+    # starved daemon runs once. The negative keeps its teeth: respawning a live
+    # thread would populate `spawned` once the ticks have demonstrably happened.
+    ticks = _IterationCounter(g, "_reconcile_guard_patrol_exit")
+
     t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
     t.start()
     try:
-        time.sleep(0.2)
+        assert _wait_until(ticks.reached(2)), "supervisor never iterated"
         assert spawned == [], "supervisor respawned a live subconscious"
     finally:
         g._stop.set()
@@ -1187,11 +1255,11 @@ def test_supervisor_survives_spawn_raise(queue, monkeypatch):
     t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
     t.start()
     try:
-        deadline = time.monotonic() + 5.0
-        # >=2 attempts proves the loop survived the FIRST raise and retried.
-        while len(attempts) < 2 and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert len(attempts) >= 2, "supervisor died after a single spawn raise (no retry)"
+        # Load-tolerance (overnight-gate): >=2 attempts proves the loop survived
+        # the FIRST raise and retried. _wait_until returns the instant the 2nd
+        # attempt lands; the bound only absorbs GIL starvation under load.
+        assert _wait_until(lambda: len(attempts) >= 2), \
+            "supervisor died after a single spawn raise (no retry)"
         assert t.is_alive(), "supervisor thread exited on a raise"
     finally:
         g._stop.set()
@@ -1221,10 +1289,12 @@ def test_inactivity_loop_survives_fs_raise(queue, monkeypatch):
     t = threading.Thread(target=g._inactivity_loop, daemon=True)
     t.start()
     try:
-        deadline = time.monotonic() + 5.0
-        while len(attempts) < 2 and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert len(attempts) >= 2, "inactivity timer died after a single raise (no retry)"
+        # Load-tolerance (overnight-gate): >=2 attempts proves the loop survived
+        # the FIRST raise and retried; _wait_until returns the instant the 2nd
+        # lands. The slept==[] negative still has teeth — the age read always
+        # raised, so a real sleep() here would be a genuine regression.
+        assert _wait_until(lambda: len(attempts) >= 2), \
+            "inactivity timer died after a single raise (no retry)"
         assert t.is_alive(), "inactivity thread exited on a raise"
         assert slept == [], "must not sleep when the activity-age read raised"
     finally:
@@ -1256,23 +1326,32 @@ def test_inactivity_loop_does_not_sleep_while_guarding(queue, monkeypatch):
     t = threading.Thread(target=g._inactivity_loop, daemon=True)
     t.start()
     try:
-        time.sleep(0.2)  # many ~10ms iterations past the idle timeout
+        # Load-tolerance (overnight-gate flake; passed 4/4 in isolation): the
+        # old `time.sleep(0.2); assert` window raced a starved daemon thread —
+        # under heavy parallel load the loop could fail to run even one
+        # iteration in 0.2s, so `slept == []` passed for the wrong reason. Wait
+        # for PROOF the loop iterated while guard was engaged (touch_activity is
+        # called every tick on the guard-active path), THEN assert it did NOT
+        # sleep. The negative keeps its teeth: if guard ever stops suppressing
+        # the idle timer, `slept` becomes non-empty before `touched` and the
+        # assert below fires.
+        assert _wait_until(lambda: bool(touched)), \
+            "activity clock not kept fresh while guarding"
         assert slept == [], "inactivity timer auto-slept WHILE GUARD WAS ENGAGED"
-        assert touched, "activity clock not kept fresh while guarding"
 
-        # Guard exits — now the idle timer is allowed to sleep again.
+        # Guard exits — now the idle timer is allowed to sleep again. Poll until
+        # it sleeps (returns the instant it does; generous bound only absorbs
+        # load jitter — not a no-op, it must observe a real sleep()).
         g._guard_mode_active = False
-        deadline = time.monotonic() + 2.0
-        while not slept and time.monotonic() < deadline:
-            time.sleep(0.02)
-        assert slept, "inactivity timer never slept after guard exited"
+        assert _wait_until(lambda: bool(slept)), \
+            "inactivity timer never slept after guard exited"
         assert slept[0] == "inactivity-timer"
     finally:
         g._stop.set()
         t.join(timeout=1.0)
 
 
-def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, monkeypatch):
+def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, lc_paths, monkeypatch):
     """M24/bug3 — a deferred guard EXIT (the patrol was still alive past the
     bounded join, so the subconscious was left motor-PAUSED) must be reconciled
     by the supervisor once the wedged thread truly dies: it clears the pause,
@@ -1301,11 +1380,23 @@ def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, monkeypatch):
     g._guard_thread = wedged
     g._publish_guard_state(True)
 
+    # Load-tolerance (overnight-gate flake; passed 4/4 in isolation): the old
+    # `time.sleep(0.2); assert NOT reconciled` window raced a starved supervisor
+    # daemon — under heavy parallel load it could fail to run a single tick in
+    # 0.2s, so the "did NOT fire" assertion passed for the wrong reason. Count
+    # ticks via the per-iteration reconcile call (call-through, behaviour
+    # unchanged) so we can wait for PROOF the loop genuinely ran while the patrol
+    # was alive, then assert it left everything alone. The negative keeps its
+    # teeth: a premature reconcile would clear the pause before the ticks land.
+    ticks = _IterationCounter(g, "_reconcile_guard_patrol_exit")
+
     t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
     t.start()
     try:
-        # While the wedged patrol is alive, the reconcile must NOT fire.
-        time.sleep(0.2)
+        # Wait until the supervisor has genuinely iterated (>=2 ticks) WITH the
+        # wedged patrol still alive — only then is "did NOT reconcile" meaningful.
+        assert _wait_until(ticks.reached(2)), \
+            "supervisor never iterated while the wedged patrol was alive"
         assert g._guard_motor_paused is True, (
             "reconcile cleared the pause while the patrol was still alive")
         assert g._guard_thread is wedged
@@ -1314,18 +1405,25 @@ def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, monkeypatch):
         patrol_keep.set()
         wedged.join(timeout=1.0)
 
-        # The supervisor reconcile now resumes the subconscious + restores yaw.
-        deadline = time.monotonic() + 5.0
-        while g._guard_motor_paused and time.monotonic() < deadline:
-            time.sleep(0.02)
+        # The supervisor reconcile now resumes the subconscious + restores yaw +
+        # publishes engaged=False — all in one locked block in that order. Poll
+        # on the LAST observable (the published state), not the intermediate
+        # _guard_motor_paused bool: a poll on the bool can return in the gap
+        # before the file write lands, racing the read below (overnight-gate
+        # repro). Waiting on the published value waits for the whole reconcile to
+        # finish; the isolated lc_paths state file makes the read deterministic
+        # (no contention with the live robot's shared /tmp state file).
+        import reachy_subconscious_expression_app.live_contracts as _lc
+        assert _wait_until(
+            lambda: (_lc.read_guardian_state() or {}).get("guard_mode_engaged")
+            is False), (
+            "reconcile did not publish engaged=False after the wedged patrol died")
+        # The reconcile clears the pause + nulls the thread in the same block.
         assert g._guard_motor_paused is False, (
             "reconcile did not clear the pause after the wedged patrol died")
         assert g._guard_thread is None
         # Automatic body yaw was restored (the wedged thread's finally never ran).
         assert reachy.auto_body_yaw_calls and reachy.auto_body_yaw_calls[-1] is True
-        # And engaged=False is now published.
-        import reachy_subconscious_expression_app.live_contracts as _lc
-        assert _lc.read_guardian_state()["guard_mode_engaged"] is False
     finally:
         g._stop.set()
         t.join(timeout=1.0)
@@ -1353,10 +1451,17 @@ def test_supervisor_reconcile_no_op_on_fresh_reenter(queue, monkeypatch):
     g._guard_motor_paused = True
     g._guard_thread = _dead_thread()
 
+    # Load-tolerance (overnight-gate flake class): count genuine reconcile ticks
+    # (call-through, behaviour unchanged) and wait for >=2 of them before
+    # asserting the pause survived — a fixed 0.2s window can elapse before a
+    # starved daemon runs the reconcile even once, which would let a regression
+    # (un-pausing a re-entered guard) slip through as a passing no-op race.
+    ticks = _IterationCounter(g, "_reconcile_guard_patrol_exit")
+
     t = threading.Thread(target=g._subconscious_supervisor_loop, daemon=True)
     t.start()
     try:
-        time.sleep(0.2)
+        assert _wait_until(ticks.reached(2)), "supervisor never ran the reconcile"
         # Guard is active => reconcile is a no-op; the pause stays set.
         assert g._guard_motor_paused is True, (
             "reconcile un-paused a freshly re-entered guard")
