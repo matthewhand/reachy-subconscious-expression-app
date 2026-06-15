@@ -38,7 +38,11 @@ from reachy_subconscious_expression_app.conscious.conv_inject import (
 )
 
 POLL_S = 0.03
-WAIT_S = 3.0
+# Generous patience: _wait_until returns the instant the predicate is true, so
+# a large timeout costs nothing on success — it only keeps the 30ms-poll daemon
+# tests from flaking when the Pi is saturated (full suite + parallel worker
+# subprocesses + a gate all at once), which red-flagged the overnight gate.
+WAIT_S = 10.0
 
 
 # ---- fakes ----------------------------------------------------------------
