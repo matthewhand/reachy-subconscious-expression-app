@@ -16,12 +16,15 @@ from reachy_subconscious_expression_app.subconscious import (
 )
 from reachy_subconscious_expression_app.webui import hud
 from reachy_subconscious_expression_app.webui import settings_registry as reg
+from reachy_subconscious_expression_app.conscious import conv_mcp_settings
 
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
     monkeypatch.setattr(hud, "HUD_2D_FILE", tmp_path / "hud-2d")
+    monkeypatch.setattr(
+        conv_mcp_settings, "MCP_IN_CONV_FILE", tmp_path / "mcp-in-conversation")
     monkeypatch.setattr(
         micro_expr, "MICRO_EXPR_MOOD_FILE", tmp_path / "micro-expr-mood")
     monkeypatch.setattr(autosleep, "AUTOSLEEP_FILE", tmp_path / "autosleep.json")
@@ -283,6 +286,35 @@ def test_hud_2d_put_roundtrip_and_persists():
 
 def test_hud_2d_put_rejects_missing_key():
     setting = reg.by_key("hud_2d")
+    ok, err = setting.put({})
+    assert not ok and "enabled" in err
+
+
+# ---- mcp_in_conversation (M97 master toggle, default ON) -------------------
+
+def test_mcp_in_conversation_in_snapshot_default_on():
+    snap = reg.snapshot()
+    s = next(x for x in snap if x["key"] == "mcp_in_conversation")
+    assert s["value"] == {"enabled": True}      # default ON (ships live)
+    assert s["auto_save"] is True               # single bool -> instant save
+    assert s["tier"] == "family"
+    assert [f["name"] for f in s["fields"]] == ["enabled"]
+    assert s["fields"][0]["type"] == "bool"
+
+
+def test_mcp_in_conversation_put_roundtrip_and_persists():
+    setting = reg.by_key("mcp_in_conversation")
+    ok, err = setting.put({"enabled": False})
+    assert ok and err == ""
+    assert setting.get() == {"enabled": False}
+    # persisted to the file-backed toggle (survives a reboot)
+    assert conv_mcp_settings.MCP_IN_CONV_FILE.read_text().strip() == "off"
+    ok, _ = setting.put({"enabled": True})
+    assert ok and setting.get() == {"enabled": True}
+
+
+def test_mcp_in_conversation_put_rejects_missing_key():
+    setting = reg.by_key("mcp_in_conversation")
     ok, err = setting.put({})
     assert not ok and "enabled" in err
 

@@ -37,6 +37,7 @@ from ..volume import VolumeController
 from .conv_agent_tool import install_agent_tool, remove_agent_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
+from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
 from .conv_inject import (
     HANDLER_MODULE_CLASSES,
     install_inject_reader,
@@ -168,6 +169,7 @@ class ConvManager:
         self._silence_tool_token = None
         self._introspection_tool_token = None
         self._guide_tool_token = None
+        self._mcp_tools_token = None
 
     def _args(self) -> argparse.Namespace:
         """A motor-free, headless conv args namespace (mirrors parse_args)."""
@@ -334,6 +336,21 @@ class ConvManager:
         # (remove_guide_tool before remove_introspection_tool) unwinds cleanly.
         self._guide_tool_token = install_guide_tool()
 
+        # M97 — surface the ENABLED MCP bridges (Home Assistant and friends) to
+        # the live realtime conversation, so the voice model can actuate the
+        # home mid-conversation: read state AND call services (lights / climate /
+        # locks). The user has explicitly authorised real write actuation by the
+        # voice model. For each enabled registry bridge we open it (reusing the
+        # llm_harness MCP plumbing) on a DEDICATED host thread+loop — entirely
+        # off the conv loop so a slow HA call can't stall audio — list+filter its
+        # tools (M29.3 whitelist), and add each as a namespaced conv tool
+        # (home_assistant_get_states, …) to conv's two registry globals. Gated on
+        # the default-ON master toggle (conv_mcp_settings); a bridge that fails to
+        # launch is skipped with a WARN, never killing the conv. Installed LAST so
+        # its teardown (heaviest — sessions + uvx subprocesses) unwinds FIRST in
+        # the finally below (LIFO).
+        self._mcp_tools_token = install_mcp_tools()
+
         # M80 — strip the now-stale movement/expression guidance from the conv
         # model's session prompt. M79 removed the body-motion tools, but the
         # vendor prompt still tells the model "the head can move" / "enable head
@@ -353,6 +370,11 @@ class ConvManager:
                 instance_path=self.instance_path,
             )
         finally:
+            # M97 — tear the MCP host down FIRST: it owns the heaviest, most
+            # leak-prone resources (live stdio sessions + uvx subprocesses + a
+            # background loop/thread), so we close them before anything else
+            # unwinds — no zombie subprocess can outlive the conv session.
+            remove_mcp_tools(getattr(self, "_mcp_tools_token", None))
             remove_prompt_filter(getattr(self, "_prompt_token", None))
             remove_guide_tool(getattr(self, "_guide_tool_token", None))
             remove_introspection_tool(

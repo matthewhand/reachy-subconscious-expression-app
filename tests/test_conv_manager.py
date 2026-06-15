@@ -141,6 +141,67 @@ def test_stop_event_is_passed_through():
     assert seen["ev"] is ev
 
 
+def test_mcp_tools_installed_after_guide_and_removed_first(monkeypatch):
+    """M97 — install_mcp_tools runs AFTER install_guide_tool, and
+    remove_mcp_tools runs FIRST in the finally (its teardown — sessions + uvx
+    subprocesses — is the heaviest, so it must unwind before anything else)."""
+    import reachy_subconscious_expression_app.conscious.conv_manager as cm
+
+    order = []
+
+    def rec(label):
+        def _fn(*a, **k):
+            order.append(label)
+            return f"{label}-token"
+        return _fn
+
+    # Stub every seam install/remove to record order. We only assert the
+    # relative positions of the guide / MCP / prompt seams.
+    monkeypatch.setattr(cm, "install_transcript_tap", rec("install_transcript"))
+    monkeypatch.setattr(cm, "install_inject_reader", rec("install_inject"))
+    monkeypatch.setattr(cm, "strip_motion_tools", rec("install_strip"))
+    monkeypatch.setattr(cm, "install_sleep_tool", rec("install_sleep"))
+    monkeypatch.setattr(cm, "install_agent_tool", rec("install_agent"))
+    monkeypatch.setattr(cm, "install_camera_tool", rec("install_camera"))
+    monkeypatch.setattr(cm, "install_silence_tool", rec("install_silence"))
+    monkeypatch.setattr(cm, "install_introspection_tool", rec("install_introspection"))
+    monkeypatch.setattr(cm, "install_guide_tool", rec("install_guide"))
+    monkeypatch.setattr(cm, "install_mcp_tools", rec("install_mcp"))
+    monkeypatch.setattr(cm, "install_prompt_filter", rec("install_prompt"))
+
+    monkeypatch.setattr(cm, "remove_transcript_tap", lambda t: order.append("remove_transcript"))
+    monkeypatch.setattr(cm, "remove_inject_reader", lambda t: order.append("remove_inject"))
+    monkeypatch.setattr(cm, "restore_motion_tools", lambda t: order.append("remove_strip"))
+    monkeypatch.setattr(cm, "remove_sleep_tool", lambda t: order.append("remove_sleep"))
+    monkeypatch.setattr(cm, "remove_agent_tool", lambda t: order.append("remove_agent"))
+    monkeypatch.setattr(cm, "remove_camera_tool", lambda t: order.append("remove_camera"))
+    monkeypatch.setattr(cm, "remove_silence_tool", lambda t: order.append("remove_silence"))
+    monkeypatch.setattr(cm, "remove_introspection_tool", lambda t: order.append("remove_introspection"))
+    monkeypatch.setattr(cm, "remove_guide_tool", lambda t: order.append("remove_guide"))
+    monkeypatch.setattr(cm, "remove_mcp_tools", lambda t: order.append("remove_mcp"))
+    monkeypatch.setattr(cm, "remove_prompt_filter", lambda t: order.append("remove_prompt"))
+
+    moves, hw = _conv_doubles()
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        order.append("conv_run")
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr.run()
+
+    # Install: guide before mcp before prompt.
+    assert order.index("install_guide") < order.index("install_mcp")
+    assert order.index("install_mcp") < order.index("install_prompt")
+    assert order.index("install_mcp") < order.index("conv_run")
+    # Remove: mcp teardown is FIRST of everything in the finally.
+    finally_removes = [x for x in order if x.startswith("remove_")]
+    assert finally_removes[0] == "remove_mcp"
+    # And it unwinds before the guide tool it was installed after.
+    assert order.index("remove_mcp") < order.index("remove_guide")
+
+
 def test_run_gives_worker_thread_an_event_loop():
     """Regression: the stock conv handler ctor calls
     ``asyncio.get_event_loop()``. On a worker thread Python 3.12 raises

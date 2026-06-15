@@ -235,6 +235,20 @@ def _hud_2d_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _mcp_in_conversation_get() -> dict:
+    from ..conscious import conv_mcp_settings
+    return {"enabled": conv_mcp_settings.enabled()}
+
+
+def _mcp_in_conversation_put(v: dict) -> tuple[bool, str]:
+    from ..conscious import conv_mcp_settings
+    try:
+        conv_mcp_settings.set_enabled(bool(v["enabled"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
 def _micro_expr_mood_get() -> dict:
     from ..subconscious import micro_expression as me
     return {"enabled": me.mood_aware_enabled()}
@@ -424,6 +438,22 @@ REGISTRY: list[Setting] = [
               "off to hide the HUD (the 3D widget stays either way)."),
         fields=[Field("enabled", "bool", "2D HUD")],
         get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
+    ),
+    Setting(
+        key="mcp_in_conversation",
+        label="MCP tools in conversation (M97)",
+        help=("When on (default), the enabled MCP bridges (e.g. Home Assistant) "
+              "are surfaced to the live voice conversation as callable tools, so "
+              "the voice model can actuate your home mid-conversation — read "
+              "state and call services (turn on a light, set the thermostat, "
+              "lock a door). Only bridges you've enabled on the Integrations tab "
+              "are exposed, and each bridge's tool whitelist still applies. Turn "
+              "off to keep the voice conversation read-only / chat-only — the "
+              "bridges stay enabled for the rest of the app, just not reachable "
+              "by the voice model. Takes effect on the next conversation."),
+        fields=[Field("enabled", "bool", "MCP tools in conversation")],
+        get=_mcp_in_conversation_get, put=_mcp_in_conversation_put,
+        tier="family", auto_save=True,
     ),
     Setting(
         key="micro_expr_mood",
