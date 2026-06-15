@@ -69,11 +69,16 @@
   </table>
 </section>
 
-<!-- Recent activity log. -->
+<!-- Recent activity log. Capped to a scannable window by default (the log can
+     hold 100+ entries — see UX pass 3: a full dump made the page an
+     unscannable wall). "Show all" expands in place; the header always shows
+     visible/total so the cap is never silent. -->
 <section x-data="{
     entries: [],
     count: 0,
     limit: 100,
+    pageSize: 25,
+    expanded: false,
     err: '',
     async load() {
       try {
@@ -82,13 +87,22 @@
         this.count = b.count || 0;
       } catch (e) { this.err = 'log load failed'; }
     },
+    get visible() {
+      return this.expanded ? this.entries : this.entries.slice(0, this.pageSize);
+    },
     fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
   }" x-init="load(); setInterval(() => load(), 5000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:18px">
   <h3 style="margin-bottom:4px">Recent activity
-    <span class="muted" style="font-size:11px;font-weight:400" x-text="'(' + count + ' total)'"></span>
+    <span class="muted" style="font-size:11px;font-weight:400"
+          data-testid="diary-log-count"
+          x-text="'(showing ' + visible.length + ' of ' + count + ')'"></span>
   </h3>
   <div x-show="err" style="color:#ea580c;font-size:12px" x-text="err"></div>
+  <div x-show="!entries.length && !err" class="muted" style="font-size:12px"
+       data-testid="diary-log-empty">
+    No activity recorded yet — play an expression or run guard mode.
+  </div>
   <table x-show="entries.length" style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
     <thead>
       <tr style="text-align:left;color:#888;border-bottom:1px solid #2a2a2a">
@@ -102,7 +116,7 @@
       </tr>
     </thead>
     <tbody>
-      <template x-for="(e, i) in entries" :key="i">
+      <template x-for="(e, i) in visible" :key="i">
         <tr style="border-bottom:1px solid #1c1c1c">
           <td style="padding:4px 6px;color:#888;white-space:nowrap" x-text="fmt(e.ts)"></td>
           <td style="padding:4px 6px" x-text="e.mode"></td>
@@ -119,6 +133,12 @@
       </template>
     </tbody>
   </table>
+  <div x-show="entries.length > pageSize" style="margin-top:8px">
+    <button type="button" class="btn btn--ghost btn--small"
+            data-testid="diary-log-toggle"
+            @click="expanded = !expanded"
+            x-text="expanded ? 'Show less' : ('Show all ' + count + ' entries')"></button>
+  </div>
 </section>
 
 {% endblock %}

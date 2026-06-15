@@ -114,6 +114,22 @@ def test_backends_marks_huggingface_as_default(client, monkeypatch):
     assert "selected" in r.text
 
 
+def test_backends_status_is_a_badge_not_bare_text(client, monkeypatch):
+    """UX pass 3 — the Status column was bare text (bold "selected" / plain
+    "available") while the rest of the page used proper badges. It's now a
+    colored .badge in the same severity palette as the chips, with a per-row
+    testid."""
+    monkeypatch.delenv("BACKEND_PROVIDER", raising=False)
+    r = client.get("/backends")
+    assert r.status_code == 200
+    # the selected backend (huggingface by default) gets the active badge
+    assert 'class="badge badge--selected"' in r.text
+    assert 'data-testid="backend-status-huggingface"' in r.text
+    # a non-selected backend gets the dimmed available badge + its own testid
+    assert 'class="badge badge--available"' in r.text
+    assert 'data-testid="backend-status-openai"' in r.text
+
+
 def test_tools_has_all_three_threads(client):
     r = client.get("/tools")
     assert r.status_code == 200
@@ -127,6 +143,27 @@ def test_tools_lists_key_signals(client):
     for sig in ("desire_intent", "list_dances", "sleep", "drain_desires_queue",
                 "watch_inactivity", "enter_sleeping", "set_head_tracking"):
         assert sig in r.text, f"missing tool in /tools: {sig}"
+
+
+def test_tools_each_thread_has_count_badge_and_testid(client):
+    """UX pass 3 — each thread column now carries a count badge + a column
+    testid so the page is scannable at a glance, and an empty-state fallback
+    for any thread with no tools. The rendered count must match the live
+    inventory length for that thread."""
+    import re
+
+    r = client.get("/tools")
+    assert r.status_code == 200
+    inventory = src.tools_by_thread()
+    for thread in ("conscious", "subconscious", "guardian"):
+        assert f'data-testid="tools-col-{thread}"' in r.text
+        # the count badge carries the testid and renders the real length
+        m = re.search(
+            rf'data-testid="tools-count-{thread}"[^>]*>\s*(\d+)\s*</span>',
+            r.text,
+        )
+        assert m, f"missing count badge for {thread}"
+        assert int(m.group(1)) == len(inventory[thread])
 
 
 def test_prompts_shows_both_prompts(client):

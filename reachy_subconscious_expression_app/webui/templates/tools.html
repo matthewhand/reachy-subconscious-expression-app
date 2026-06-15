@@ -8,8 +8,14 @@
 
 <div class="tools-grid">
   {% for thread_name in ["conscious", "subconscious", "guardian"] %}
-    <section class="thread-col">
-      <h3>{{ thread_name|upper }}</h3>
+    <section class="thread-col" data-testid="tools-col-{{ thread_name }}">
+      <h3>{{ thread_name|upper }}
+        <span class="badge" data-testid="tools-count-{{ thread_name }}"
+              style="font-size:11px;vertical-align:middle">{{ tools[thread_name]|length }}</span>
+      </h3>
+      {% if not tools[thread_name] %}
+        <p class="note muted" data-testid="tools-empty-{{ thread_name }}">No tools on this thread.</p>
+      {% endif %}
       <ul>
         {% for t in tools[thread_name] %}
           <li>

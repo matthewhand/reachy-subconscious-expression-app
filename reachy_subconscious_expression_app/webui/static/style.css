@@ -135,6 +135,11 @@ footer {
 .badge.on-device { color: var(--ok); border-color: #2d5a35; }
 .badge.cloud { color: #7eb6ff; border-color: #2d4a6a; }
 .badge.switch { color: var(--accent); border-color: var(--accent-dim); }
+/* status badges (UX pass 3): a row's active/inactive state in the same
+   severity palette the chips use — `selected` is the live one (ok-green),
+   `available` is dimmed. Replaces bare bold/plain status text. */
+.badge.badge--selected { color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08); }
+.badge.badge--available { color: var(--muted); }
 
 .badge-legend { list-style: none; padding: 0; }
 .badge-legend li { margin-bottom: 6px; }

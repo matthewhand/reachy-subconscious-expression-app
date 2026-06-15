@@ -26,7 +26,13 @@
           {{ b.notes }}
           {% if b.needs_key %}<br><em>Requires API key.</em>{% endif %}
         </td>
-        <td>{% if b.selected %}<strong>selected</strong>{% else %}available{% endif %}</td>
+        <td>
+          {% if b.selected %}
+            <span class="badge badge--selected" data-testid="backend-status-{{ b.name }}">● selected</span>
+          {% else %}
+            <span class="badge badge--available" data-testid="backend-status-{{ b.name }}">available</span>
+          {% endif %}
+        </td>
       </tr>
     {% endfor %}
   </tbody>
