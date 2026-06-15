@@ -121,6 +121,165 @@ def _next_wake_greeting() -> str:
     return WAKE_GREETINGS[idx]
 
 
+# ---- M19: person-detect-on-wake "Human!" greeting --------------------------
+#
+# On a GENUINE wake, best-effort grab the most-recent camera frame, run the
+# existing guard person-detector (guard/vision.TieredDetector — reused, NOT
+# re-implemented), and if a person is visible PREPEND a short greeting variant
+# to the wake-greeting that's already enqueued ("Human! <persona line>").
+#
+# Ships DARK: flag-gated OFF by default so it can be verified live by the
+# operator later. The whole path is best-effort + time-bounded — any camera /
+# detector failure, a stale/missing frame, or the detection overrunning its
+# budget degrades SILENTLY to the normal greeting and NEVER delays or blocks
+# the wake path.
+#
+# Frame source + availability constraint: the cheapest read-only frame is the
+# latest-JPEG live contract (``live_contracts.read_camera_frame`` ->
+# /tmp/reachy-camera-frame.jpg). That file is only WRITTEN by the guard patrol
+# (M86 ``_capture_frame``), so a fresh frame exists only when guard mode is or
+# was recently engaged. Outside guard mode no recent frame is available and the
+# greeting degrades to normal — there is no separate camera reader here (this
+# module owns no robot connection; opening one would violate the M1.7 single
+# motor/camera owner). The frame is age-bounded (REACHY_WAKE_PERSON_GREETING_MAX_AGE_S)
+# so a long-stale guard frame can't trigger a spurious "Human!" greeting.
+
+# Spoken variants prepended when a person is detected on wake. Kept SHORT — the
+# point is an instant "I see you" before the persona's own line. Sequenced so
+# adjacent person-wakes don't repeat the same word.
+WAKE_PERSON_GREETINGS: tuple[str, ...] = (
+    "Human!",
+    "Oh, hello!",
+    "There you are!",
+    "Hello there!",
+)
+_PERSON_GREETING_CURSOR: list[int] = [0]
+
+# Labels from the tiered detector that mean "a person is present". The Haar
+# fast pass emits the coarse face/body labels; YOLO emits the precise "person"
+# (see guard/vision.summarise._spoken_label, which maps all three -> person).
+_PERSON_LABELS: frozenset[str] = frozenset({"person", "face", "body"})
+
+# Default time budget (seconds) for the WHOLE best-effort detect — grab frame +
+# decode + run the detector. The detection runs on a short-lived worker thread
+# and the wake path waits at most this long; if it overruns we drop the result
+# and proceed with the plain greeting. Kept small so a wake is never perceptibly
+# delayed. Env-tunable.
+WAKE_PERSON_GREETING_BUDGET_S_DEFAULT = 0.8
+# Max age (seconds) of the published camera frame for it to count as "recent".
+# Outside guard mode the frame file is absent or stale; this guards against an
+# old guard-session frame triggering a spurious greeting. Env-tunable.
+WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT = 5.0
+
+
+def _wake_person_greeting_enabled() -> bool:
+    """Whether the M19 person-detect-on-wake greeting is ON. DEFAULT OFF.
+
+    Read fresh from ``REACHY_WAKE_PERSON_GREETING`` at call time (house pattern,
+    cf. autosleep / the guard cadence reads) so an operator can flip it live
+    without a restart. Ships dark — anything but an explicit truthy value keeps
+    the historical wake greeting byte-for-byte unchanged."""
+    return os.environ.get(
+        "REACHY_WAKE_PERSON_GREETING", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _wake_person_budget_s() -> float:
+    """Best-effort detect budget (seconds), read fresh from env. Falls back to
+    the default on a missing/malformed value; never raises."""
+    try:
+        val = float(os.environ.get(
+            "REACHY_WAKE_PERSON_GREETING_BUDGET_S",
+            WAKE_PERSON_GREETING_BUDGET_S_DEFAULT))
+        return val if val > 0 else WAKE_PERSON_GREETING_BUDGET_S_DEFAULT
+    except (TypeError, ValueError):
+        return WAKE_PERSON_GREETING_BUDGET_S_DEFAULT
+
+
+def _wake_person_max_age_s() -> float:
+    """Max camera-frame age (seconds) to count as recent. Read fresh from env;
+    falls back to the default on a missing/malformed value; never raises."""
+    try:
+        val = float(os.environ.get(
+            "REACHY_WAKE_PERSON_GREETING_MAX_AGE_S",
+            WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT))
+        return val if val > 0 else WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT
+    except (TypeError, ValueError):
+        return WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT
+
+
+def _next_person_greeting() -> str:
+    """Pick the next person-present greeting variant in sequence (wraps)."""
+    idx = _PERSON_GREETING_CURSOR[0] % len(WAKE_PERSON_GREETINGS)
+    _PERSON_GREETING_CURSOR[0] = (idx + 1) % len(WAKE_PERSON_GREETINGS)
+    return WAKE_PERSON_GREETINGS[idx]
+
+
+def _read_recent_camera_frame(
+    *,
+    frame_reader: "Callable[[], bytes | None] | None" = None,
+    clock: "Callable[[], float] | None" = None,
+    mtime_reader: "Callable[[], float | None] | None" = None,
+) -> "object | None":
+    """Read the latest published camera JPEG and decode it to a BGR ndarray,
+    iff it is RECENT (younger than the max-age cap). Returns the decoded frame
+    or ``None`` (missing/stale/unreadable/undecodable). Never raises.
+
+    ``frame_reader`` returns the raw JPEG bytes (defaults to the live-contract
+    reader). ``mtime_reader`` returns the frame's mtime epoch-seconds (defaults
+    to stat of the contract file). ``clock`` is ``time.time`` by default. All
+    three are injected in tests so the path runs offline + deterministically.
+    """
+    reader = frame_reader or live_contracts.read_camera_frame
+    now_fn = clock or time.time
+
+    # Freshness gate first — cheap stat, avoids decoding a stale frame.
+    try:
+        if mtime_reader is not None:
+            mtime = mtime_reader()
+        else:
+            p = live_contracts.camera_frame_file()
+            mtime = p.stat().st_mtime if p.exists() else None
+    except OSError:
+        mtime = None
+    if mtime is None:
+        return None
+    try:
+        if now_fn() - float(mtime) > _wake_person_max_age_s():
+            return None
+    except (TypeError, ValueError):
+        return None
+
+    try:
+        jpeg = reader()
+    except Exception:  # noqa: BLE001 — frame read must never break the wake path
+        log.debug("M19: camera frame read raised (non-fatal)", exc_info=True)
+        return None
+    if not jpeg:
+        return None
+    try:
+        import cv2
+        import numpy as np
+        arr = np.frombuffer(jpeg, dtype=np.uint8)
+        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    except Exception:  # noqa: BLE001 — decode must never break the wake path
+        log.debug("M19: camera frame decode raised (non-fatal)", exc_info=True)
+        return None
+    if frame is None or getattr(frame, "size", 0) == 0:
+        return None
+    return frame
+
+
+def _detections_have_person(detections) -> bool:
+    """True iff any detection carries a person-ish label (person/face/body)."""
+    try:
+        return any(
+            getattr(d, "label", None) in _PERSON_LABELS for d in detections
+        )
+    except TypeError:
+        return False
+
+
 # Default armed wake-word set. Per user direction (2026-05-29) we arm every
 # persona wake-word EXCEPT `alexa` — each phrase summons a distinct persona
 # (see personas.WAKE_TO_PERSONA) with its own voice + self-announcing greeting.
@@ -505,6 +664,23 @@ class Guardian:
         # OWNED here (long-lived) so it survives subconscious respawns: a
         # respawned subconscious re-uses the same Event the patrol is waiting on.
         self._subconscious_motor_busy = threading.Event()
+
+        # M19 — person-detect-on-wake greeting (flag-gated, default OFF; see the
+        # _wake_person_greeting_enabled() / WAKE_PERSON_GREETINGS block above).
+        # Injectable seams so the path runs fully OFFLINE + deterministically in
+        # tests; None => the real shared guard detector + live-contract frame
+        # reader + wall clock are used at call time.
+        #   _wake_person_detector: object with detect(frame, *, deep_scan=bool)
+        #       -> iterable of Detection-likes (defaults to _get_guard_detector()).
+        #   _wake_frame_reader:    () -> JPEG bytes | None (defaults to the
+        #       live_contracts camera-frame reader).
+        #   _wake_frame_mtime:     () -> mtime epoch-seconds | None (defaults to
+        #       stat of the camera-frame contract file).
+        #   _wake_clock:           () -> float seconds (defaults to time.time).
+        self._wake_person_detector: object | None = None
+        self._wake_frame_reader: "Callable[[], bytes | None] | None" = None
+        self._wake_frame_mtime: "Callable[[], float | None] | None" = None
+        self._wake_clock: "Callable[[], float] | None" = None
 
         # Volume dip on sleep / restore on wake. The ALSA PCM mixer (volume.py)
         # is a SYSTEM mixer, not the robot link — moving it opens no connection
@@ -1099,6 +1275,13 @@ class Guardian:
             p = None
         text = (p.greeting if p and getattr(p, "greeting", None) else _next_wake_greeting())
         voice = p.voice if p else None
+        # M19 — if the person-detect-on-wake greeting is enabled (default OFF)
+        # AND a person is visible in the most-recent camera frame, prepend a
+        # short greeting variant ("Human! <persona line>"). Best-effort +
+        # time-bounded inside the helper; flag-off makes this a single cheap
+        # env read and the enqueue below stays byte-identical to pre-M19.
+        if _wake_person_greeting_enabled():
+            text = self._maybe_prepend_person_greeting(text)
         log.debug("enqueue greet desire (reason=%s persona=%s voice=%s)",
                   reason, getattr(p, "name", "?"), voice)
         self.queue.enqueue(MotionDesire(
@@ -1107,6 +1290,73 @@ class Guardian:
             announce_text=text,
             announce_voice=voice,
         ))
+
+    def _maybe_prepend_person_greeting(self, text: str) -> str:
+        """M19 — return ``text`` with a person-present greeting variant prepended
+        iff a person is visible in the most-recent camera frame; else ``text``
+        unchanged. Best-effort + time-bounded; NEVER raises into the wake path.
+
+        Runs the (cheap) frame read + decode + person-detector on a short-lived
+        worker thread and waits at most the configured budget
+        (``REACHY_WAKE_PERSON_GREETING_BUDGET_S``). If the detection overruns
+        the budget, errors, or finds no person / no recent frame, ``text`` is
+        returned unchanged — the wake greeting is never delayed beyond the
+        budget and never blocked.
+        """
+        try:
+            present = self._person_present_on_wake()
+        except Exception:  # noqa: BLE001 — greeting must never break the wake path
+            log.debug("M19: person-present check raised (non-fatal)",
+                      exc_info=True)
+            return text
+        if not present:
+            return text
+        greeting = _next_person_greeting()
+        log.info("M19: person detected on wake — prepending %r", greeting)
+        # Keep the persona's own line intact, just lead with the variant.
+        return f"{greeting} {text}" if text else greeting
+
+    def _person_present_on_wake(self) -> bool:
+        """True iff a person is visible in the latest RECENT camera frame.
+
+        Time-bounded: the frame grab + decode + detector run on a daemon worker
+        thread and we wait at most ``_wake_person_budget_s()``; an overrun (or
+        any error inside) returns False so the wake greeting falls back to the
+        plain line. Detector + frame reader + clock are injectable (the
+        ``_wake_*`` attrs set in ``__init__``) so this runs offline in tests.
+        """
+        detector = self._wake_person_detector or _get_guard_detector()
+        result: dict[str, bool] = {"present": False}
+
+        def _work() -> None:
+            try:
+                frame = _read_recent_camera_frame(
+                    frame_reader=self._wake_frame_reader,
+                    clock=self._wake_clock,
+                    mtime_reader=self._wake_frame_mtime,
+                )
+                if frame is None:
+                    return
+                # deep_scan=True forces the precise YOLO "person" pass even on a
+                # frame the Haar fast pass misses; the guard detector degrades to
+                # Haar-only (face/body -> person) when YOLO is unavailable.
+                detections = detector.detect(frame, deep_scan=True)
+                result["present"] = _detections_have_person(detections)
+            except Exception:  # noqa: BLE001 — worker must never escape
+                log.debug("M19: person-detect worker raised (non-fatal)",
+                          exc_info=True)
+
+        worker = threading.Thread(
+            target=_work, name="guardian-wake-person-detect", daemon=True)
+        worker.start()
+        worker.join(timeout=_wake_person_budget_s())
+        if worker.is_alive():
+            # Overran the budget — abandon it (daemon, so it can't outlive the
+            # process) and proceed with the plain greeting. The wake is never
+            # delayed beyond the budget.
+            log.debug("M19: person-detect exceeded budget — plain greeting")
+            return False
+        return result["present"]
 
     def _activate_persona_for_wake(self, model_name: str) -> None:
         """Switch the live persona to the one mapped to ``model_name``.

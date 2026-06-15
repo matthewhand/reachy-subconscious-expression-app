@@ -1389,3 +1389,317 @@ def test_start_guard_patrol_readopts_wedged_thread(queue):
     finally:
         keep.set()
         wedged.join(timeout=1.0)
+
+
+# ---- M19: person-detect-on-wake "Human!" greeting --------------------------
+#
+# Offline + mocked end-to-end: a FAKE person-detector, a FAKE frame reader
+# (returns real JPEG bytes so the decode path is genuinely exercised), an
+# injected mtime + clock for frame-freshness control. NEVER touches a camera or
+# the real YOLO weights.
+
+import numpy as _np  # noqa: E402 — local to the M19 block
+import cv2 as _cv2  # noqa: E402
+
+from reachy_subconscious_expression_app.guard.vision import Detection  # noqa: E402
+from reachy_subconscious_expression_app.guardian import orchestrator as _orch  # noqa: E402
+
+
+def _valid_jpeg() -> bytes:
+    """Real (tiny) JPEG bytes so _read_recent_camera_frame's cv2.imdecode
+    returns a non-None frame — the decode path is exercised, not mocked out."""
+    ok, buf = _cv2.imencode(".jpg", _np.zeros((16, 16, 3), dtype=_np.uint8))
+    assert ok
+    return buf.tobytes()
+
+
+class _FakeDetector:
+    """Stand-in for guard.vision.TieredDetector. Returns a fixed detection list
+    and records the frames + deep_scan it was asked about. Optionally raises or
+    blocks (to exercise the error / budget-overrun degrade paths)."""
+
+    def __init__(self, detections=None, *, raises=False, block=None):
+        self._detections = list(detections or [])
+        self._raises = raises
+        self._block = block  # a threading.Event to wait on (simulate slow CV)
+        self.calls: list[bool] = []
+
+    def detect(self, frame, *, deep_scan: bool = False):
+        self.calls.append(deep_scan)
+        if self._block is not None:
+            self._block.wait(timeout=5.0)
+        if self._raises:
+            raise RuntimeError("boom")
+        return list(self._detections)
+
+
+def _person_det() -> list[Detection]:
+    return [Detection(label="person", confidence=0.9, bbox=(1, 2, 3, 4), source="yolo")]
+
+
+def _wire_person_wake(g, *, detector, frame_bytes=None, now=1000.0,
+                      frame_age=0.0):
+    """Inject the M19 offline seams onto a Guardian instance. ``frame_bytes``
+    defaults to a real (decodable) JPEG so the read+decode path produces a
+    frame and the detector is actually consulted."""
+    if frame_bytes is None:
+        frame_bytes = _valid_jpeg()
+    g._wake_person_detector = detector
+    g._wake_frame_reader = (lambda: frame_bytes)
+    g._wake_clock = (lambda: now)
+    g._wake_frame_mtime = (lambda: now - frame_age)
+
+
+@pytest.fixture
+def _m19_persona(tmp_path, monkeypatch):
+    """Pin the persona file to tmp so the greeting is the deterministic Nabu
+    self-announce and the operator's real persona file is never touched."""
+    persona_file = tmp_path / "current_persona.txt"
+    monkeypatch.setenv("REACHY_CURRENT_PERSONA_FILE", str(persona_file))
+    from reachy_subconscious_expression_app.personas import persona_for_wake
+    return persona_for_wake("okay_nabu")
+
+
+# -- flag gating -------------------------------------------------------------
+
+def test_person_greeting_flag_default_off(monkeypatch):
+    """Ships DARK — REACHY_WAKE_PERSON_GREETING unset reads False."""
+    monkeypatch.delenv("REACHY_WAKE_PERSON_GREETING", raising=False)
+    assert _orch._wake_person_greeting_enabled() is False
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("1", True), ("true", True), ("YES", True), ("on", True), (" On ", True),
+    ("0", False), ("false", False), ("no", False), ("", False), ("maybe", False),
+])
+def test_person_greeting_flag_parsing(monkeypatch, raw, expected):
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", raw)
+    assert _orch._wake_person_greeting_enabled() is expected
+
+
+def test_person_greeting_flag_off_is_byte_identical(queue, _m19_persona, monkeypatch):
+    """Flag OFF: the greet desire is byte-for-byte the pre-M19 persona line even
+    when a person WOULD be detected — the detector is never even consulted."""
+    monkeypatch.delenv("REACHY_WAKE_PERSON_GREETING", raising=False)
+    det = _FakeDetector(_person_det())
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det)
+    g.wake("mic")
+    greet = queue.drain()[-1]
+    assert greet.announce_text == _m19_persona.greeting  # unchanged
+    assert det.calls == []  # detector never called when flag is off
+
+
+# -- person present / absent -------------------------------------------------
+
+def test_person_present_prepends_greeting(queue, _m19_persona, monkeypatch):
+    """Flag ON + person visible: a short variant is PREPENDED to the persona
+    line; the persona's own greeting + voice survive intact."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])  # deterministic
+    det = _FakeDetector(_person_det())
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det)
+    g.wake("mic")
+    greet = queue.drain()[-1]
+    assert greet.announce_text == f"Human! {_m19_persona.greeting}"
+    assert greet.announce_voice == _m19_persona.voice  # voice untouched
+    assert det.calls == [True]  # deep_scan forced
+
+
+def test_no_person_leaves_greeting_unchanged(queue, _m19_persona, monkeypatch):
+    """Flag ON but the frame shows no person: greeting is the plain persona line."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    det = _FakeDetector([])  # detector runs, finds nobody
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det)
+    g.wake("mic")
+    greet = queue.drain()[-1]
+    assert greet.announce_text == _m19_persona.greeting
+    assert det.calls == [True]
+
+
+@pytest.mark.parametrize("label", ["face", "body", "person"])
+def test_haar_and_yolo_person_labels_all_count(queue, _m19_persona, monkeypatch, label):
+    """The coarse Haar labels (face/body) AND the precise YOLO label (person)
+    all count as 'a person is present'."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])
+    det = _FakeDetector([Detection(label=label, confidence=0.6,
+                                   bbox=(0, 0, 1, 1), source="haar")])
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det)
+    g.wake("mic")
+    assert queue.drain()[-1].announce_text.startswith("Human! ")
+
+
+def test_non_person_detection_does_not_greet(queue, _m19_persona, monkeypatch):
+    """A non-person detection (e.g. a dog) must NOT trigger the person greeting."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    det = _FakeDetector([Detection(label="dog", confidence=0.9,
+                                   bbox=(0, 0, 1, 1), source="yolo")])
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det)
+    g.wake("mic")
+    assert queue.drain()[-1].announce_text == _m19_persona.greeting
+
+
+# -- degrade paths (never raise, never delay, fall back to plain greeting) ---
+
+def test_no_frame_leaves_greeting_unchanged(queue, _m19_persona, monkeypatch):
+    """No published frame (reader returns None): plain greeting, detector never
+    runs."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    det = _FakeDetector(_person_det())
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det)
+    g._wake_frame_reader = (lambda: None)  # no bytes
+    g.wake("mic")
+    assert queue.drain()[-1].announce_text == _m19_persona.greeting
+    assert det.calls == []  # no frame => detector never consulted
+
+
+def test_stale_frame_leaves_greeting_unchanged(queue, _m19_persona, monkeypatch):
+    """A frame older than the max-age cap is treated as 'no recent frame'."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING_MAX_AGE_S", "5")
+    det = _FakeDetector(_person_det())
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    # frame is 60s old, cap is 5s
+    _wire_person_wake(g, detector=det, now=1000.0, frame_age=60.0)
+    g.wake("mic")
+    assert queue.drain()[-1].announce_text == _m19_persona.greeting
+    assert det.calls == []  # stale => detector never consulted
+
+
+def test_detector_error_leaves_greeting_unchanged(queue, _m19_persona, monkeypatch):
+    """A detector that RAISES degrades silently to the plain greeting; the wake
+    path never sees the exception."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    det = _FakeDetector(raises=True)
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det, frame_bytes=_valid_jpeg())
+    g.wake("mic")  # must not raise
+    assert queue.drain()[-1].announce_text == _m19_persona.greeting
+
+
+def test_frame_reader_error_leaves_greeting_unchanged(queue, _m19_persona, monkeypatch):
+    """A frame reader that RAISES degrades silently to the plain greeting."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    det = _FakeDetector(_person_det())
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det)
+    def _boom():
+        raise OSError("read failed")
+    g._wake_frame_reader = _boom
+    g.wake("mic")  # must not raise
+    assert queue.drain()[-1].announce_text == _m19_persona.greeting
+
+
+def test_budget_overrun_leaves_greeting_unchanged(queue, _m19_persona, monkeypatch):
+    """A detector slower than the budget is abandoned — the wake greeting falls
+    back to the plain line and is NOT delayed beyond the budget."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING_BUDGET_S", "0.05")
+    block = threading.Event()  # detector blocks until we release it
+    det = _FakeDetector(_person_det(), block=block)
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    _wire_person_wake(g, detector=det, frame_bytes=_valid_jpeg())
+    t0 = time.monotonic()
+    g.wake("mic")
+    elapsed = time.monotonic() - t0
+    block.set()  # let the abandoned worker finish so it doesn't linger
+    assert queue.drain()[-1].announce_text == _m19_persona.greeting
+    # The wake returned without waiting for the slow detector (budget 0.05s);
+    # generous ceiling to avoid CI flake on the loaded Pi.
+    assert elapsed < 2.0
+
+
+# -- IDLE re-greet path also gets the prepend --------------------------------
+
+def test_person_greeting_on_idle_re_greet(queue, _m19_persona, tmp_path, monkeypatch):
+    """The IDLE re-summon path shares _enqueue_greet_desire, so it ALSO prepends
+    the person greeting when enabled + a person is visible."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
+    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
+        tmp_path / "activity.ts")
+    det = _FakeDetector(_person_det())
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    _wire_person_wake(g, detector=det)
+    g._on_wake_event("okay_nabu", 0.95)
+    # ack-flick then greet; the greet carries the prepended person variant
+    greet = queue.drain()[-1]
+    assert greet.announce_text == f"Human! {_m19_persona.greeting}"
+
+
+# -- helper-level unit coverage ----------------------------------------------
+
+def test_read_recent_camera_frame_decodes_valid_jpeg(monkeypatch):
+    """The read+decode helper returns a non-None ndarray for a fresh valid JPEG."""
+    frame = _orch._read_recent_camera_frame(
+        frame_reader=_valid_jpeg,
+        clock=(lambda: 100.0),
+        mtime_reader=(lambda: 100.0),  # age 0
+    )
+    assert frame is not None
+    assert getattr(frame, "size", 0) > 0
+
+
+def test_read_recent_camera_frame_none_when_no_mtime():
+    """No mtime (frame file absent) => None, without even reading bytes."""
+    called = {"read": False}
+    def _reader():
+        called["read"] = True
+        return _valid_jpeg()
+    out = _orch._read_recent_camera_frame(
+        frame_reader=_reader, clock=(lambda: 1.0), mtime_reader=(lambda: None))
+    assert out is None
+    assert called["read"] is False
+
+
+def test_detections_have_person_true_false():
+    assert _orch._detections_have_person(_person_det()) is True
+    assert _orch._detections_have_person([]) is False
+    assert _orch._detections_have_person(
+        [Detection(label="cat", confidence=0.9, bbox=(0, 0, 1, 1), source="yolo")]
+    ) is False
+
+
+def test_person_greeting_variants_cycle(monkeypatch):
+    """Adjacent person-wakes pick different variants (cursor advances, wraps)."""
+    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])
+    seen = [_orch._next_person_greeting() for _ in range(len(_orch.WAKE_PERSON_GREETINGS) + 1)]
+    assert seen[0] == "Human!"
+    assert seen[1] != seen[0]
+    assert seen[-1] == seen[0]  # wrapped
+
+
+def test_budget_and_max_age_env_fallback_on_garbage(monkeypatch):
+    """Malformed budget / max-age env values fall back to the defaults."""
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING_BUDGET_S", "not-a-number")
+    monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING_MAX_AGE_S", "")
+    assert _orch._wake_person_budget_s() == _orch.WAKE_PERSON_GREETING_BUDGET_S_DEFAULT
+    assert _orch._wake_person_max_age_s() == _orch.WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT
