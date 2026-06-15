@@ -2244,6 +2244,56 @@ class Guardian:
                 log.debug("guard light alarm trigger failed (non-fatal)",
                           exc_info=True)
 
+        def _burst_capture_and_annotate(detections) -> None:
+            # M103 — one burst frame: reuse the EXISTING gallery capture path
+            # (_capture_frame saves the JPEG + sets _glast["id"]) and then
+            # annotate THAT frame with the triggering detection's labels, so the
+            # frame carries a detection and M100's detection-aware retention
+            # KEEPS it (an annotated, non-empty-detections frame HAS a
+            # detection). We annotate with the lock-on detections directly rather
+            # than re-running the detector each tick — the burst documents the
+            # SAME event the patrol locked onto, and re-detecting here would
+            # open a second motor/camera consumer cadence off the patrol thread.
+            # Best-effort: the gallery is the only side effect and is itself
+            # no-raise; anything else is swallowed so a burst tick can never
+            # wedge the daemon thread (and run_burst_capture swallows too).
+            frame = _capture_frame()
+            if frame is None:
+                return
+            if gallery is not None and _glast.get("id"):
+                try:
+                    gallery.annotate(
+                        _glast["id"], [_det_to_dict(d) for d in detections])
+                except Exception:
+                    log.debug("guard burst annotate failed (non-fatal)",
+                              exc_info=True)
+
+        def _start_burst_capture(detections) -> None:
+            # M103 — fire the capture burst on a daemon thread on a person/body
+            # lock-on (alongside the announce + emotion + M98 alarm above). The
+            # flag is DEFAULT ON (a security event should be richly documented);
+            # only an explicit falsey REACHY_GUARD_BURST_CAPTURE restores the
+            # historical single-capture-per-lock-on behaviour. Best-effort +
+            # failure-isolated: trigger_burst_capture spawns its OWN daemon
+            # thread and returns immediately, so this never blocks the patrol;
+            # the burst runs only WHILE guard stays engaged (and the patrol isn't
+            # stopping) — should_continue is polled before each frame so a guard
+            # disengage / sleep / e-stop ends the burst promptly.
+            try:
+                from ..guard import patrol as _patrol
+                _patrol.trigger_burst_capture(
+                    _burst_capture_and_annotate,
+                    detections,
+                    should_continue=lambda: (
+                        self._guard_mode_active
+                        and not self._guard_stop.is_set()
+                        and not self._stop.is_set()
+                    ),
+                )
+            except Exception:
+                log.debug("guard burst capture trigger failed (non-fatal)",
+                          exc_info=True)
+
         def _play_guard_emotion(name: str) -> None:
             # Intruder-alert expression: play a named emotion DIRECTLY on the
             # shared robot handle. Unlike _play_primitive (which enqueues for the
@@ -2387,6 +2437,16 @@ class Guardian:
                     # REACHY_GUARD_LIGHT_ALARM is set, so this is byte-for-byte
                     # inert until the operator flips the flag live.
                     trigger_light_alarm=_trigger_light_alarm,
+                    # M103 — detection burst-capture (rich event record). On a
+                    # lock-on, capture a frame every REACHY_GUARD_BURST_INTERVAL_S
+                    # for up to REACHY_GUARD_BURST_MAX_S, each saved via the same
+                    # gallery path AND annotated with the triggering detection's
+                    # labels so M100 retention keeps them. Runs on its own daemon
+                    # thread (off the patrol/alarm hot path), debounced to one
+                    # burst per lock-on. DEFAULT ON (REACHY_GUARD_BURST_CAPTURE);
+                    # a falsey value restores the single-capture-per-lock-on
+                    # behaviour byte-for-byte.
+                    start_burst_capture=_start_burst_capture,
                     # M99 — guard vision DEEP PASS (user-provided LLM endpoint).
                     # deep_pass writes the detector+LLM consensus to the gallery
                     # sidecar; is_deep_pass_worthy defers 'quiet'-only frames (a

@@ -40,11 +40,170 @@ Behaviour summary:
 from __future__ import annotations
 
 import logging
+import os
 import random
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Protocol, Sequence
 
 log = logging.getLogger("guard.patrol")
+
+
+# ---- M103: burst-capture during a detection/alarm -------------------------
+#
+# A single idle patrol captures only ~1 frame per sweep position (≈1/min once
+# the backoff has relaxed), so a real intruder event leaves only a handful of
+# gallery frames — too thin a record. M103 fires a CAPTURE BURST on the SAME
+# trigger as the M98 light alarm (the sweep->tracking lock-on in
+# ``_on_detection``): a frame every ``REACHY_GUARD_BURST_INTERVAL_S`` for up to
+# ``REACHY_GUARD_BURST_MAX_S``, each saved via the existing gallery capture path
+# AND annotated with the triggering detection's labels so M100's
+# detection-aware retention KEEPS them (an annotated frame HAS a detection).
+#
+# It is off the hot path: the controller hands a closure to a DAEMON thread
+# (the injected ``start_burst_capture`` sink, mirroring M98's
+# ``trigger_light_alarm``), which returns immediately so the alert announce,
+# expression, M98 strobe and head-tracking are never blocked. The burst is
+# debounced to ONCE per lock-on (``_on_detection`` runs only on the
+# sweep->tracking transition, not every tracking frame), and bounded by both
+# the interval and the max duration so it can never fill tmpfs.
+
+# Seconds between burst captures (≈ the M98 strobe flip cadence so the gallery
+# record tracks the alarm). Env-tunable; a bad/non-positive value falls back.
+BURST_INTERVAL_S_DEFAULT: float = 1.5
+# Hard cap on the burst's total duration. Aligned with the M98 light-alarm
+# ``MAX_S_DEFAULT`` (30s): the burst documents the SAME intruder-event window
+# the strobe runs for. The full lock-on/track window
+# (``track_lost_timeout_s``, default 180s) would, at 1.5s/frame, write ~120
+# frames into RAM-backed tmpfs per event — far more than needed to document the
+# event and a tmpfs-pressure risk — so we take the tighter, alarm-aligned 30s
+# bound (≈20 frames). The injected ``should_continue`` gate also ends the burst
+# early if guard disengages mid-event. Env-tunable.
+BURST_MAX_S_DEFAULT: float = 30.0
+
+
+def burst_capture_enabled() -> bool:
+    """Whether the M103 detection burst-capture is ON. DEFAULT ON.
+
+    A security event should be richly documented, so this ships ENABLED (unlike
+    the M98 alarm / M99 deep pass which ship dark). Read fresh from
+    ``REACHY_GUARD_BURST_CAPTURE`` at call time (house pattern) so an operator
+    can flip it live without a restart; only an explicit falsey value
+    (``0``/``false``/``no``/``off``) turns it off, restoring the historical
+    single-capture-per-lock-on behaviour byte-for-byte.
+    """
+    return os.environ.get(
+        "REACHY_GUARD_BURST_CAPTURE", "1").strip().lower() not in (
+        "0", "false", "no", "off")
+
+
+def _burst_interval_s() -> float:
+    """Seconds between burst captures, read fresh from env; default on bad."""
+    try:
+        v = float(os.environ.get("REACHY_GUARD_BURST_INTERVAL_S",
+                                 BURST_INTERVAL_S_DEFAULT))
+        return v if v > 0 else BURST_INTERVAL_S_DEFAULT
+    except (TypeError, ValueError):
+        return BURST_INTERVAL_S_DEFAULT
+
+
+def _burst_max_s() -> float:
+    """Hard cap on the burst's total duration (seconds), read fresh from env."""
+    try:
+        v = float(os.environ.get("REACHY_GUARD_BURST_MAX_S", BURST_MAX_S_DEFAULT))
+        return v if v > 0 else BURST_MAX_S_DEFAULT
+    except (TypeError, ValueError):
+        return BURST_MAX_S_DEFAULT
+
+
+def run_burst_capture(
+    capture_and_annotate: Callable[[Sequence["Detection"]], None],
+    detections: Sequence["Detection"],
+    *,
+    should_continue: Optional[Callable[[], bool]] = None,
+    clock: Optional[Callable[[], float]] = None,
+    sleep: Optional[Callable[[float], None]] = None,
+    interval_s: Optional[float] = None,
+    max_s: Optional[float] = None,
+) -> int:
+    """Capture a BURST of frames during a detection event (blocking body).
+
+    Calls ``capture_and_annotate(detections)`` every ``interval_s`` for up to
+    ``max_s`` (or until ``should_continue`` goes False), each call saving a
+    frame via the existing gallery capture path AND annotating it with the
+    triggering detection's labels so M100 retention keeps it. The first capture
+    fires immediately (so even a sub-interval burst records >=1 frame), then one
+    per interval until the cap.
+
+    Blocking — the caller (the orchestrator's injected sink) runs it on a daemon
+    thread so the patrol/alarm/track are never blocked. Fully injectable
+    (capture closure, clock, sleeper, gate) so tests drive it with an injected
+    clock and NO real sleeps/camera/gallery. Best-effort: a capture error is
+    swallowed + logged so it can NEVER wedge the patrol or the alarm; returns
+    the number of frames captured (for tests/telemetry).
+    """
+    cont = should_continue or (lambda: True)
+    now = clock or time.monotonic
+    nap = sleep or time.sleep
+    interval = interval_s if interval_s is not None else _burst_interval_s()
+    cap_s = max_s if max_s is not None else _burst_max_s()
+
+    captured = 0
+    start = now()
+    while cont() and (now() - start) < cap_s:
+        try:
+            capture_and_annotate(detections)
+            captured += 1
+        except Exception:  # noqa: BLE001 — a capture error must never wedge anything
+            log.debug("guard burst capture frame failed (non-fatal)",
+                      exc_info=True)
+        # Re-check the gate, and only pay the interval if the NEXT frame would
+        # still land within the cap — so we exit promptly when guard disengages
+        # mid-burst and never sleep a dangling final interval that captures
+        # nothing (e.g. a tiny cap with a large interval must not stall the
+        # daemon thread for a whole interval after its one frame).
+        if not cont() or (now() - start) + interval >= cap_s:
+            break
+        nap(interval)
+    log.debug("guard burst capture: %d frame(s) over <=%.1fs", captured, cap_s)
+    return captured
+
+
+def trigger_burst_capture(
+    capture_and_annotate: Callable[[Sequence["Detection"]], None],
+    detections: Sequence["Detection"],
+    *,
+    should_continue: Optional[Callable[[], bool]] = None,
+    thread_name: str = "guard-burst-capture",
+) -> Optional[threading.Thread]:
+    """Fire the detection burst-capture on a DAEMON thread (the lock-on entry).
+
+    Returns immediately so the patrol's alert announce, expression, M98 strobe
+    and head-tracking are never blocked. Returns the spawned thread (tests can
+    join it) or ``None`` when the M103 flag is off / the spawn failed — the
+    patrol must continue regardless.
+
+    The thread runs :func:`run_burst_capture`, which is itself failure-isolated;
+    this wrapper additionally guards the thread spawn so even ``Thread.start()``
+    raising (resource exhaustion) can't wedge the patrol.
+    """
+    if not burst_capture_enabled():
+        return None
+    try:
+        t = threading.Thread(
+            target=run_burst_capture,
+            args=(capture_and_annotate, detections),
+            kwargs={"should_continue": should_continue},
+            name=thread_name,
+            daemon=True,
+        )
+        t.start()
+        return t
+    except Exception:  # noqa: BLE001 — a failed spawn must not wedge the patrol
+        log.warning("guard burst capture: thread spawn failed (non-fatal)",
+                    exc_info=True)
+        return None
 
 
 # Spoken on the FIRST sighting of an intruder (one is chosen at random each
@@ -218,6 +377,17 @@ class PatrolController:
     # the patrol or block the alert/expression. None (default + most unit tests)
     # = no light alarm, so existing behaviour is byte-for-byte unchanged.
     trigger_light_alarm: Optional[Callable[[], None]] = None
+    # M103 — detection burst-capture. Fired ONCE per lock-on (in _on_detection,
+    # alongside the announce + emotion + M98 alarm), so it is naturally debounced
+    # to one burst per detection — _on_detection runs only on the sweep->tracking
+    # transition, NOT every tracking frame while the same person stays in view.
+    # The sink is handed the triggering detections and launches the capture burst
+    # on a daemon thread, returning immediately (the orchestrator wraps
+    # guard.patrol.run_burst_capture); a failure must never wedge the patrol or
+    # block the alert/expression/alarm/track. None (default + most unit tests) =
+    # no burst, so the historical single-capture-per-lock-on behaviour is
+    # byte-for-byte unchanged.
+    start_burst_capture: Optional[Callable[[Sequence[Detection]], None]] = None
     # ---- operator controls (guard.settings) ------------------------------
     # When False, a person/animal lock-on announces + tracks but plays NO
     # expressive alert emotion/"dance". Default True keeps the expressive burst.
@@ -440,6 +610,7 @@ class PatrolController:
         self.announce(self._alert_text(detections))
         self._play_alert_emotion()
         self._fire_light_alarm()
+        self._start_burst_capture(detections)
         self.track(best)
         self.tracking = True
         self._tracked_label = best.label
@@ -489,6 +660,28 @@ class PatrolController:
             self.trigger_light_alarm()
         except Exception:  # noqa: BLE001 — the alarm must never wedge the patrol
             log.debug("guard light alarm trigger failed (non-fatal)", exc_info=True)
+
+    def _start_burst_capture(self, detections: Sequence[Detection]) -> None:
+        """M103 — start a capture burst for this lock-on (best-effort).
+
+        No-op unless a ``start_burst_capture`` sink is injected (None in unit
+        tests + when the M103 flag is off, so existing behaviour is unchanged).
+        Fired ONCE per lock-on (debounced to one burst per detection, like the
+        M98 alarm above — ``_on_detection`` runs only on the sweep->tracking
+        transition). The sink launches the burst on a daemon thread and returns
+        immediately; any failure here is swallowed so the burst can NEVER wedge
+        the patrol or block the alert / expression / alarm / head-track that
+        already fired above and follows. The triggering ``detections`` are passed
+        through so each burst frame is annotated with their labels (→ M100 keeps
+        them) even if no fresh detection result is available per tick.
+        """
+        if self.start_burst_capture is None:
+            return
+        try:
+            self.start_burst_capture(detections)
+        except Exception:  # noqa: BLE001 — the burst must never wedge the patrol
+            log.debug("guard burst capture trigger failed (non-fatal)",
+                      exc_info=True)
 
     def _match_tracked(
         self, detections: Sequence[Detection]
