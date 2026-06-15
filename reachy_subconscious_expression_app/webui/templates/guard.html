@@ -92,8 +92,6 @@
     async openBrowse(startId) {
       this.lbBusy = true;
       try {
-        // Cover the full retained gallery (MAX_ITEMS default 300, env-tunable);
-        // 1000 stays comfortably above the cap so 'Browse all' never truncates.
         const r = await fetch('/guard/gallery?offset=0&limit=1000');
         const b = await r.json();
         this.all = b.entries || [];
@@ -359,8 +357,6 @@
     async toggleEmotion(name) {
       const i = this.express.emotions.indexOf(name);
       if (i >= 0) {
-        // Always keep at least one emotion selected — with none chosen there'd
-        // be nothing to express on a lock-on.
         if (this.express.emotions.length <= 1) { this.exprMsg = 'keep at least one'; return; }
         this.express.emotions.splice(i, 1);
       } else {

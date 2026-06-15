@@ -90,3 +90,29 @@ def test_voice_no_leak_when_network_key_is_set(client):
         r = client.get("/voice")
     assert r.status_code == 200
     _assert_clean(r.text, "voice(key-set)")
+
+
+# ---- source-level guard: no stray static double-quote inside an x-data attr ----
+# Complements the render-level checks above. A literal `"` in the *static*
+# (non-Jinja) part of a double-quoted x-data attribute closes it early — the
+# exact bug a code comment with quotes caused (guard.html). Safe `"` only ever
+# enter via {{ ... }} (HTML-autoescaped to &#34;), so we strip Jinja first,
+# then any x-data value whose braces don't balance was cut short by a stray ".
+import glob as _glob
+import re as _re
+
+_TEMPLATES = sorted(_glob.glob(
+    "reachy_subconscious_expression_app/webui/templates/*.html"))
+_JINJA = _re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", _re.S)
+
+
+@pytest.mark.parametrize("path", _TEMPLATES)
+def test_no_stray_quote_in_xdata_attribute(path):
+    src = _JINJA.sub(" ", open(path).read())  # drop Jinja; keep static JS
+    for m in _re.finditer(r'x-data="', src):
+        value = src[m.end():src.find('"', m.end())]
+        assert value.count("{") == value.count("}"), (
+            f"{path}: an x-data attribute is closed early by a stray static "
+            f'double-quote (e.g. a quote in a code comment). Inline-attribute '
+            f"JS must use single quotes / no comments. Near: {value[:60]!r}"
+        )
