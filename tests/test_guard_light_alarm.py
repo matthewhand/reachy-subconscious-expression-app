@@ -7,7 +7,7 @@ loop runs instantly and deterministically with no real timing. Covers:
   * capability classification (color / dim / onoff from supported_color_modes);
   * enumerate skips unavailable + non-light entities and captures prior state;
   * capture -> strobe -> restore sequence (red/blue on color, brightness pulse
-    on dim, on/off flash on onoff, restore to captured state incl. off-stays-off);
+    on dim, on/off STAYS ON, all-on-first phase, restore incl. off-stays-off);
   * concurrent dispatch (all per-tick calls submitted to the executor);
   * bounded by max-duration AND flip interval (injected clock, no real sleeps);
   * flag-off => no alarm (no HA calls);
@@ -197,12 +197,26 @@ def test_strobe_payload_dim_pulses_brightness():
     assert "rgb_color" not in d0
 
 
-def test_strobe_payload_onoff_flashes():
+def test_strobe_payload_onoff_stays_on_both_phases():
+    # user 2026-06-15: on/off lights stay ON the whole alarm (whole house
+    # lit) — only colour/dim lights animate; never flash dark mid-alarm.
     li = la.LightState("light.x", la.CAP_ONOFF, True, None, None)
-    svc0, _ = la._strobe_payload(li, 0)
-    svc1, _ = la._strobe_payload(li, 1)
-    assert svc0 == "turn_on"
-    assert svc1 == "turn_off"
+    svc0, d0 = la._strobe_payload(li, 0)
+    svc1, d1 = la._strobe_payload(li, 1)
+    assert svc0 == "turn_on" and svc1 == "turn_on"
+    assert d0 == d1 == {"entity_id": "light.x"}
+
+
+def test_all_on_payload_lights_everything_full():
+    color = la.LightState("light.c", la.CAP_COLOR, False, None, None)
+    dim = la.LightState("light.d", la.CAP_DIM, False, None, None)
+    onoff = la.LightState("light.o", la.CAP_ONOFF, False, None, None)
+    sc, dc = la._all_on_payload(color)
+    assert sc == "turn_on" and dc["brightness_pct"] == 100 and dc["rgb_color"] == [255, 255, 255]
+    sd, dd = la._all_on_payload(dim)
+    assert sd == "turn_on" and dd["brightness_pct"] == 100
+    so, do = la._all_on_payload(onoff)
+    assert so == "turn_on" and do == {"entity_id": "light.o"}
 
 
 def test_restore_payload_off_stays_off():
@@ -231,9 +245,15 @@ def test_run_alarm_strobes_then_restores():
     assert summary["flips"] == 2
     assert summary["restored"] == 3
 
-    # The trailing 3 calls are the restore batch.
-    strobe_calls = ha.calls[:-3]
+    # Call order: 3 all-on (whole house lit first), then 6 strobe
+    # (2 flips * 3 lights), then 3 restore.
+    all_on_calls = ha.calls[:3]
+    strobe_calls = ha.calls[3:-3]
     restore_calls = ha.calls[-3:]
+
+    # all-on-first: every light turned on.
+    assert len(all_on_calls) == 3
+    assert all(c[1] == "turn_on" for c in all_on_calls)
 
     # 2 flips * 3 lights = 6 strobe calls.
     assert len(strobe_calls) == 6
@@ -248,10 +268,10 @@ def test_run_alarm_strobes_then_restores():
     assert dim[0][2]["brightness_pct"] == 100
     assert dim[1][2]["brightness_pct"] == 12
 
-    # On/off light: turn_on -> turn_off.
+    # On/off light: stays ON both phases (never flashed dark mid-alarm).
     onoff = [c for c in strobe_calls if c[2].get("entity_id") == "light.porch"]
     assert onoff[0][1] == "turn_on"
-    assert onoff[1][1] == "turn_off"
+    assert onoff[1][1] == "turn_on"
 
     # Restore: colour back on with captured rgb+brightness; dim was OFF so it
     # stays off; porch was on so back on.
@@ -306,8 +326,8 @@ def test_concurrent_dispatch_submits_all_calls_to_executor():
         clock=clk.now, sleep=clk.sleep, executor=ex,
         flip_s=1.0, max_s=2.0,
     )
-    # 2 flips * 3 lights (strobe) + 3 (restore) = 9 submissions.
-    assert ex.submitted == 9
+    # 3 all-on + 2 flips*3 lights (strobe) + 3 (restore) = 12 submissions.
+    assert ex.submitted == 12
     assert summary["flips"] == 2
 
 
@@ -392,8 +412,8 @@ def test_call_service_fault_does_not_crash_and_still_restores():
     assert summary["flips"] == 2
     # restore batch was still issued despite every call raising.
     assert summary["restored"] == 3
-    # 6 strobe + 3 restore calls were all attempted.
-    assert len(ha.calls) == 9
+    # 3 all-on + 6 strobe + 3 restore calls were all attempted.
+    assert len(ha.calls) == 12
 
 
 # ---- flag gate ------------------------------------------------------------

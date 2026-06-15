@@ -192,10 +192,23 @@ def _strobe_payload(light: LightState, phase: int) -> tuple[str, dict]:
     if light.capability == CAP_DIM:
         pct = STROBE_DIM_HI if phase == 0 else STROBE_DIM_LO
         return "turn_on", {"entity_id": eid, "brightness_pct": pct}
-    # ONOFF — flash on (phase 0) / off (phase 1).
-    if phase == 0:
-        return "turn_on", {"entity_id": eid}
-    return "turn_off", {"entity_id": eid}
+    # ONOFF — no colour/brightness to vary, so it STAYS ON for the whole
+    # alarm (user 2026-06-15: the whole house stays lit; on/off lights are
+    # never flashed dark mid-alarm — only colour/dim lights animate).
+    return "turn_on", {"entity_id": eid}
+
+
+def _all_on_payload(light: LightState) -> tuple[str, dict]:
+    """Turn ``light`` fully ON for the pre-strobe phase — the whole house
+    lights up FIRST (user 2026-06-15), then the red/blue dance begins.
+    COLOR -> white at full brightness; DIM -> 100%; ONOFF -> on."""
+    eid = light.entity_id
+    if light.capability == CAP_COLOR:
+        return "turn_on", {"entity_id": eid, "rgb_color": [255, 255, 255],
+                           "brightness_pct": 100}
+    if light.capability == CAP_DIM:
+        return "turn_on", {"entity_id": eid, "brightness_pct": 100}
+    return "turn_on", {"entity_id": eid}
 
 
 def _restore_payload(light: LightState) -> tuple[str, dict]:
@@ -321,6 +334,11 @@ def run_alarm(
             max_workers=min(MAX_WORKERS, max(1, len(lights))),
             thread_name_prefix="guard-light-alarm")
     try:
+        # ALL ON FIRST — light the whole house at full, then strobe (user
+        # 2026-06-15). One concurrent batch before the loop.
+        _dispatch_concurrent([_all_on_payload(li) for li in lights],
+                             call_service, executor)
+        summary["all_on"] = len(lights)
         # STROBE — alternate phase each flip, bounded by the duration cap, the
         # flip interval, and the should_continue gate.
         start = clock()
