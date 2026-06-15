@@ -243,5 +243,6 @@ def test_test_button_full_stack_against_real_ha(live_server, page):
         state="visible", timeout=5000
     )
     panel_text = tb.inner_text()
-    for known_tool in ("get_states", "post_template"):
+    # tools from the matthewhand HA spec (proxy@0.3.3)
+    for known_tool in ("get_states", "post_services_by_domain_by_service"):
         assert known_tool in panel_text, f"expected {known_tool} in rendered tool list"

@@ -434,15 +434,18 @@ def _network_smoke_reachable() -> bool:
     reason="uvx / HA spec / HA creds missing, or HA host / pypi unreachable",
 )
 @pytest.mark.asyncio
-async def test_smoke_real_bridge_lists_tools_and_invokes_template():
-    """End-to-end live: launches uvx mcp-openapi-proxy, lists HA tools,
-    renders a tiny template that doesn't depend on user state.
+async def test_smoke_real_bridge_lists_tools_and_invokes_get_config():
+    """End-to-end live: launches uvx mcp-openapi-proxy@0.3.3, fetches the
+    matthewhand HA spec, lists tools, and calls `get_config` — a read-only
+    HA REST call (no side effects on the user's home; the authoritative
+    spec's VERIFY step #1). Proves the full path: subprocess → MCP stdio →
+    HA REST over LAN with the EXTRA_HEADERS bearer token.
 
     Slow (~10-20s, spawns subprocess + network)."""
     rc = await H.run_one(
         prompt=None,
         mcp_bridge="home_assistant",
-        invoke="post_template",
-        invoke_args={"template": "{{ 1 + 1 }}"},
+        invoke="get_config",
+        invoke_args={},
     )
     assert rc == 0

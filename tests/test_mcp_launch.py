@@ -194,3 +194,60 @@ def test_missing_env_var_is_a_valueerror():
     err = MissingEnvVar("X")
     assert isinstance(err, ValueError)
     assert err.var == "X"
+
+
+# ---- shipped Home Assistant bridge config (authoritative spec) ------------
+#
+# Pins the real data/mcp_servers_seed.json HA bridge to the canonical
+# mcp-openapi-proxy config (user spec 2026-06-15). The proxy is pinned to
+# >=0.3.3 because pre-0.3.3 sends call_service path params in the BODY and
+# HA rejects them with HTTP 400 — a silent functional break the version
+# string is the only guard against. Also pins the matthewhand spec URL, the
+# bare SERVER_URL_OVERRIDE (that spec carries /api in its paths, so the base
+# must NOT append /api), and EXTRA_HEADERS bearer auth.
+
+
+def _shipped_ha_bridge():
+    import json
+    from reachy_subconscious_expression_app.mcp_registry import SEED_FILE
+    return json.loads(SEED_FILE.read_text())["servers"]["home_assistant"]
+
+
+def test_shipped_ha_bridge_pins_proxy_0_3_3_or_newer():
+    ha = _shipped_ha_bridge()
+    assert ha["command"] == "uvx"
+    # exactly one arg, the version-pinned proxy
+    assert len(ha["args"]) == 1
+    arg = ha["args"][0]
+    assert arg.startswith("mcp-openapi-proxy@"), arg
+    ver = arg.split("@", 1)[1]
+    parts = tuple(int(x) for x in ver.split("."))
+    assert parts >= (0, 3, 3), f"proxy must be >=0.3.3 (call_service body bug); got {ver}"
+
+
+def test_shipped_ha_bridge_env_matches_authoritative_spec():
+    env = _shipped_ha_bridge()["env"]
+    assert env["OPENAPI_SPEC_URL"] == (
+        "https://raw.githubusercontent.com/matthewhand/mcp-openapi-proxy/"
+        "refs/heads/main/examples/homeassistant.openapi.json"
+    )
+    # bare base — the matthewhand spec includes /api in its paths
+    assert env["SERVER_URL_OVERRIDE"] == "${HA_URL}"
+    assert env["EXTRA_HEADERS"] == "Authorization: Bearer ${HA_TOKEN}"
+    # legacy API_KEY/API_AUTH_TYPE auth must be gone (superseded by EXTRA_HEADERS)
+    assert "API_KEY" not in env and "API_AUTH_TYPE" not in env
+
+
+def test_shipped_ha_bridge_resolves_against_creds(tmp_path):
+    """End-to-end resolve of the REAL bridge: ${HA_URL}/${HA_TOKEN} expand,
+    no /api appended to the base, bearer header carries the token."""
+    from reachy_subconscious_expression_app import llm_harness as H
+    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    reg = MCPRegistry(state_path=tmp_path / "state.json")  # default SEED_FILE
+    cfg = H.resolve_bridge_launch(
+        "home_assistant", registry=reg, env_file=tmp_path / "no.env",
+        base_env={"HA_URL": "http://10.0.0.111:8123", "HA_TOKEN": "tok-xyz"},
+    )
+    assert cfg.args == ["mcp-openapi-proxy@0.3.3"]
+    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://10.0.0.111:8123"
+    assert cfg.env["EXTRA_HEADERS"] == "Authorization: Bearer tok-xyz"

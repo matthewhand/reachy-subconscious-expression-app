@@ -8,17 +8,15 @@
       "source": "preloaded",
       "command": "uvx",
       "args": [
-        "mcp-openapi-proxy"
+        "mcp-openapi-proxy@0.3.3"
       ],
       "env": {
-        "OPENAPI_SPEC_URL": "file:///home/pollen/refs/openapi-specs/home-assistant.yaml",
-        "OPENAPI_SPEC_FORMAT": "yaml",
-        "SERVER_URL_OVERRIDE": "${HA_URL}/api",
-        "API_KEY": "${HA_TOKEN}",
-        "API_AUTH_TYPE": "Bearer"
+        "OPENAPI_SPEC_URL": "https://raw.githubusercontent.com/matthewhand/mcp-openapi-proxy/refs/heads/main/examples/homeassistant.openapi.json",
+        "SERVER_URL_OVERRIDE": "${HA_URL}",
+        "EXTRA_HEADERS": "Authorization: Bearer ${HA_TOKEN}"
       },
       "default_prompt_fragment": "You can control lights, scenes, scripts, and read sensor states in the user's Home Assistant.",
-      "url_hint": "file:///home/pollen/refs/openapi-specs/home-assistant.yaml"
+      "url_hint": "https://raw.githubusercontent.com/matthewhand/mcp-openapi-proxy/refs/heads/main/examples/homeassistant.openapi.json"
     },
     "apis.guru": {
       "id": "apis.guru",
