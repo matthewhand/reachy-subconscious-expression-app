@@ -390,9 +390,48 @@ def _ha_creds_available() -> bool:
     return False
 
 
+def _network_smoke_reachable() -> bool:
+    """Reachability gate for the live-bridge smoke test.
+
+    Creds being present is necessary but NOT sufficient: this test spawns
+    ``uvx`` (which may resolve pypi to fetch mcp-openapi-proxy) and talks to
+    the HA host over the LAN. When either is unreachable the test cannot
+    assert anything and must SKIP, not fail — an offline gate is not a
+    regression. A ~1.5 s socket connect, no payload.
+    """
+    import os
+    import re
+    import socket
+
+    def _reachable(host: str, port: int) -> bool:
+        try:
+            with socket.create_connection((host, port), timeout=1.5):
+                return True
+        except OSError:
+            return False
+
+    ha_url = os.environ.get("HA_URL", "")
+    if not ha_url:
+        env_file = Path.home() / "reachy-boot" / ".env"
+        if env_file.exists():
+            m = re.search(r"^HA_URL=(.+)$", env_file.read_text(), re.M)
+            if m:
+                ha_url = m.group(1).strip()
+    m = re.match(r"https?://([^:/]+)(?::(\d+))?", ha_url)
+    if m:
+        host = m.group(1)
+        port = int(m.group(2) or (443 if ha_url.startswith("https") else 80))
+        if not _reachable(host, port):
+            return False
+    # uvx may need pypi to fetch the proxy (skipped if cached, but we can't
+    # tell cheaply); require it reachable so a DNS-down gate skips, not fails.
+    return _reachable("pypi.org", 443)
+
+
 @pytest.mark.skipif(
-    shutil.which("uvx") is None or not _HA_SPEC.exists() or not _ha_creds_available(),
-    reason="uvx / HA spec / HA creds missing",
+    shutil.which("uvx") is None or not _HA_SPEC.exists()
+    or not _ha_creds_available() or not _network_smoke_reachable(),
+    reason="uvx / HA spec / HA creds missing, or HA host / pypi unreachable",
 )
 @pytest.mark.asyncio
 async def test_smoke_real_bridge_lists_tools_and_invokes_template():

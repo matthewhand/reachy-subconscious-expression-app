@@ -171,9 +171,41 @@ def _ha_creds_available() -> bool:
     return False
 
 
+def _network_smoke_reachable() -> bool:
+    """Reachability gate: creds-present is necessary but not sufficient —
+    this gold-tier E2E spawns uvx (may hit pypi) and reaches the HA host
+    over the LAN. When either is down it must SKIP, not fail (offline gate
+    != regression). ~1.5 s socket connect, no payload."""
+    import re
+    import socket
+
+    def _reachable(host: str, port: int) -> bool:
+        try:
+            with socket.create_connection((host, port), timeout=1.5):
+                return True
+        except OSError:
+            return False
+
+    ha_url = os.environ.get("HA_URL", "")
+    if not ha_url:
+        envf = Path.home() / "reachy-boot" / ".env"
+        if envf.exists():
+            m = re.search(r"^HA_URL=(.+)$", envf.read_text(), re.M)
+            if m:
+                ha_url = m.group(1).strip()
+    m = re.match(r"https?://([^:/]+)(?::(\d+))?", ha_url)
+    if m:
+        host = m.group(1)
+        port = int(m.group(2) or (443 if ha_url.startswith("https") else 80))
+        if not _reachable(host, port):
+            return False
+    return _reachable("pypi.org", 443)
+
+
 @pytest.mark.skipif(
-    shutil.which("uvx") is None or not _ha_creds_available(),
-    reason="uvx or HA credentials missing",
+    shutil.which("uvx") is None or not _ha_creds_available()
+    or not _network_smoke_reachable(),
+    reason="uvx / HA creds missing, or HA host / pypi unreachable",
 )
 def test_test_button_full_stack_against_real_ha(live_server, page):
     """Gold-tier E2E: click the Test button on the home_assistant row in the
