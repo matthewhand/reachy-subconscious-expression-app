@@ -93,3 +93,49 @@ def test_gallery_image_404_for_malformed_id(client, gallery_dir):
     # Bad shape -> read_image rejects -> 404 (no traversal).
     r = client.get("/guard/gallery/image/not-an-id")
     assert r.status_code == 404
+
+
+def test_gallery_pin_and_unpin_roundtrip(client, gallery_dir):
+    """M100 — POST /guard/gallery/pin sets the sidecar pin; pinned=false clears
+    it. The pin survives in the listed entry metadata."""
+    import json
+
+    eid = GuardGallery().save(FAKE_JPEG, ts=5.0)
+
+    r = client.post("/guard/gallery/pin", json={"eid": eid})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and body["id"] == eid and body["pinned"] is True
+    side = json.loads((gallery_dir / f"{eid}.json").read_text())
+    assert side["pinned"] is True
+
+    r = client.post("/guard/gallery/pin", json={"eid": eid, "pinned": False})
+    assert r.status_code == 200 and r.json()["pinned"] is False
+    side = json.loads((gallery_dir / f"{eid}.json").read_text())
+    assert side["pinned"] is False
+
+
+def test_gallery_pin_default_is_true(client, gallery_dir):
+    """Omitting ``pinned`` pins the frame (the common one-click 'keep' case)."""
+    import json
+
+    eid = GuardGallery().save(FAKE_JPEG, ts=5.0)
+    r = client.post("/guard/gallery/pin", json={"eid": eid})
+    assert r.status_code == 200 and r.json()["pinned"] is True
+    assert json.loads((gallery_dir / f"{eid}.json").read_text())["pinned"] is True
+
+
+def test_gallery_pin_404_for_unknown_id(client, gallery_dir):
+    # Well-formed id but absent -> the sidecar patch fails -> 404.
+    r = client.post("/guard/gallery/pin",
+                    json={"eid": "0000000000000-0001"})
+    assert r.status_code == 404
+    assert r.json()["ok"] is False
+
+
+def test_gallery_pin_404_for_malformed_id(client, gallery_dir):
+    # Bad shape -> pin() rejects the id -> 404 (no traversal).
+    r = client.post("/guard/gallery/pin", json={"eid": "../etc/passwd"})
+    assert r.status_code == 404
+    assert r.json()["ok"] is False
+

@@ -54,6 +54,11 @@ def lc_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "request.txt"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
     monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "frame.jpg"))
+    # Keep the guard gallery hermetic too: the real guard loop opens a
+    # GuardGallery() which defaults to the LIVE /tmp/reachy-guard-gallery.
+    # Redirect it into tmp_path so driving the loop here never writes to (or
+    # prunes) the running robot's gallery.
+    monkeypatch.setenv("REACHY_GUARD_GALLERY_DIR", str(tmp_path / "gallery"))
     return tmp_path
 
 

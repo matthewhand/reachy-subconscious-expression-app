@@ -1,4 +1,4 @@
-"""Guard-mode photo gallery — tmpfs-backed, RAM-aware retention.
+"""Guard-mode photo gallery — tmpfs-backed, detection-aware retention.
 
 Every frame the patrol captures is persisted here as an ``<id>.jpg`` image
 plus an ``<id>.json`` sidecar of metadata (timestamp, look position,
@@ -11,10 +11,50 @@ Pi, so ZERO SD-card wear, matching the operator's "don't wear out the disk"
 constraint). The trade-off is volatility: the gallery is cleared on reboot,
 which is fine for a session you scrub back through live or shortly after.
 
-Because tmpfs spends RAM, retention is **bounded and self-pruning**: a rolling
-cap by image COUNT *and* by total BYTES, deleting the OLDEST images first when
-either ceiling is crossed, so a long quiet patrol can never grow the gallery
-without limit. Both caps are env-overridable.
+Retention (M100) — DETECTION-AWARE
+----------------------------------
+Because tmpfs spends RAM, retention is bounded and self-pruning, but it is
+**biased to keep frames that captured something** and to rotate empty frames
+out as age/space demand. Every sweep runs the same priority (cheapest checks
+first):
+
+  * NEVER delete a **pinned** frame, or a **not-yet-analyzed** frame (one the
+    detector/LLM hasn't ruled on yet — no analysis verdict in the sidecar).
+    These two classes are exempt from EVERY pass below; if a budget can only be
+    met by deleting them, we log a warning and stop rather than delete them.
+  * AGE pass — delete **no-detection** frames older than ``max_age_days``
+    (env ``REACHY_GUARD_GALLERY_MAX_AGE_DAYS``, default 7; ``<= 0`` disables).
+    Detected + pinned + not-yet-analyzed frames are exempt.
+  * DISK pass — when the gallery dir exceeds ``max_dir_gb``
+    (env ``REACHY_GUARD_GALLERY_MAX_GB``, default ~= the legacy 100 MiB byte
+    cap expressed in GiB), evict OLDEST-FIRST but **no-detection frames go
+    first**; detected frames are evicted only if still over budget once every
+    evictable no-detection frame is gone. Pinned + not-yet-analyzed are never
+    evicted.
+  * COUNT cap — the legacy ``MAX_ITEMS`` count cap survives as a backstop, but
+    it too is detection-aware: drop no-detection before detected, oldest-first
+    within each group, never pinned / not-yet-analyzed.
+
+Net effect: confirmed-object frames are retained; empty frames rotate out.
+
+HAS-DETECTION rule
+------------------
+A frame **HAS a detection** iff its sidecar ``detections`` is non-empty AND its
+``consensus`` is NOT ``disputed``. So:
+
+  * ``verified`` / ``preliminary`` with >= 1 detection -> HAS detection (keep).
+  * ``disputed`` (the deep-pass LLM denied the detector) -> NO detection: the
+    detector's box was overruled, so the frame is treated as evictable.
+  * empty ``detections`` -> NO detection.
+
+NOT-YET-ANALYZED
+----------------
+A frame is *analyzed* once the detector (and optionally the LLM) has ruled on
+it: the sidecar carries an explicit ``analyzed`` flag (set by
+:meth:`mark_analyzed`, :meth:`annotate`, :meth:`annotate_consensus`), OR — for
+backward compatibility with pre-M100 sidecars — it carries a ``consensus``
+field or a non-empty ``detections`` list. A freshly :meth:`save`'d frame is
+NOT yet analyzed and is exempt from every prune pass until its verdict lands.
 
 SAFETY
 ------
@@ -28,9 +68,11 @@ SAFETY
 
 Env
 ---
-  REACHY_GUARD_GALLERY_DIR        gallery root (default /tmp/reachy-guard-gallery)
-  REACHY_GUARD_GALLERY_MAX_ITEMS  image-count cap (default 300)
-  REACHY_GUARD_GALLERY_MAX_BYTES  total-bytes cap (default 100 MiB)
+  REACHY_GUARD_GALLERY_DIR           gallery root (default /tmp/reachy-guard-gallery)
+  REACHY_GUARD_GALLERY_MAX_ITEMS     image-count cap backstop (default 300)
+  REACHY_GUARD_GALLERY_MAX_BYTES     total-bytes cap (default 100 MiB)
+  REACHY_GUARD_GALLERY_MAX_AGE_DAYS  age-pass cutoff in days (default 7; <=0 off)
+  REACHY_GUARD_GALLERY_MAX_GB        disk-pass cap in GiB (default ~= MAX_BYTES)
 """
 
 from __future__ import annotations
@@ -40,6 +82,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +91,19 @@ log = logging.getLogger("guard_gallery")
 GALLERY_DIR_DEFAULT = Path("/tmp/reachy-guard-gallery")
 MAX_ITEMS_DEFAULT = 300
 MAX_BYTES_DEFAULT = 100 * 1024 * 1024  # 100 MiB of RAM-backed tmpfs
+
+# M100 — age + disk knobs.
+#   MAX_AGE_DAYS: no-detection frames older than this are deleted on each sweep.
+#                 7 days keeps a week of quiet background by default; <= 0 off.
+#   MAX_GB:       disk-pass ceiling, in GiB. Defaults to the legacy MAX_BYTES
+#                 (100 MiB) expressed in GiB so behaviour is unchanged unless an
+#                 operator opts into a bigger RAM budget — a conservative
+#                 default on a RAM-backed tmpfs where every byte is live memory.
+MAX_AGE_DAYS_DEFAULT = 7
+MAX_GB_DEFAULT = MAX_BYTES_DEFAULT / (1024 ** 3)  # ~0.0977 GiB
+
+_SECONDS_PER_DAY = 86400.0
+_BYTES_PER_GB = 1024 ** 3
 
 # A gallery entry id is ``<ms>-<seq>``: zero-padded epoch-millis of capture and
 # a 4-digit per-process sequence. Lexicographic order == capture order, and the
@@ -87,6 +143,39 @@ def compute_consensus(yolo_labels, llm_labels) -> str:
     return CONSENSUS_VERIFIED if (y & l) else CONSENSUS_DISPUTED
 
 
+def has_detection(meta: dict) -> bool:
+    """M100 — the canonical HAS-DETECTION rule for a sidecar dict.
+
+    A frame HAS a detection iff its ``detections`` list is non-empty AND its
+    ``consensus`` is NOT ``disputed``. ``verified`` / ``preliminary`` (and
+    pre-M99 sidecars with no ``consensus`` field at all) with >= 1 detection
+    count as keep-worthy; ``disputed`` (the deep-pass LLM overruled the
+    detector) is treated as NO detection — i.e. evictable like an empty frame.
+    """
+    if not isinstance(meta, dict):
+        return False
+    if meta.get("consensus") == CONSENSUS_DISPUTED:
+        return False
+    return bool(meta.get("detections"))
+
+
+def is_analyzed(meta: dict) -> bool:
+    """M100 — whether the detector/LLM has ruled on this frame yet.
+
+    True once an analysis verdict exists in the sidecar. The explicit
+    ``analyzed`` flag (set by :meth:`mark_analyzed` / :meth:`annotate` /
+    :meth:`annotate_consensus`) is authoritative; for backward compatibility a
+    sidecar that predates the flag counts as analyzed if it carries a
+    ``consensus`` field or a non-empty ``detections`` list. A freshly saved
+    frame (no flag, no consensus, empty detections) is NOT yet analyzed and is
+    exempt from every prune pass until its verdict lands."""
+    if not isinstance(meta, dict):
+        return False
+    if meta.get("analyzed"):
+        return True
+    return bool(meta.get("consensus")) or bool(meta.get("detections"))
+
+
 def default_gallery_dir() -> Path:
     """Resolve the gallery root from the env, falling back to the tmpfs default.
 
@@ -110,6 +199,37 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_age_days(name: str, default: int) -> int:
+    """Read an int >= 0 from the env (0 / negative DISABLES the age pass).
+
+    Unlike :func:`_env_int` a non-positive value is meaningful here (it turns
+    the age pass off), so it is honoured rather than coerced to the default;
+    only a missing / malformed value falls back."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        log.warning("guard.gallery: %s=%r is not an int — using %d",
+                    name, raw, default)
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    """Read a positive float from the env; fall back on missing/malformed."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        val = float(raw)
+        return val if val > 0 else default
+    except (TypeError, ValueError):
+        log.warning("guard.gallery: %s=%r is not a positive float — using %g",
+                    name, raw, default)
+        return default
+
+
 class GuardGallery:
     """A bounded, tmpfs-backed store of captured patrol frames + metadata.
 
@@ -120,8 +240,20 @@ class GuardGallery:
         lazily on first write.
     max_items / max_bytes:
         Retention ceilings. Default to the ``REACHY_GUARD_GALLERY_MAX_*`` env
-        vars, then the module constants. Pruning deletes oldest-first the
-        instant a write would breach either.
+        vars, then the module constants. Pruning is detection-aware: it evicts
+        no-detection frames before detected ones, oldest-first within each
+        group, and never touches pinned or not-yet-analyzed frames.
+    max_age_days:
+        AGE-pass cutoff (days). No-detection frames older than this are deleted
+        each sweep. ``<= 0`` disables the age pass. Defaults to
+        ``REACHY_GUARD_GALLERY_MAX_AGE_DAYS`` then :data:`MAX_AGE_DAYS_DEFAULT`.
+    max_dir_gb:
+        DISK-pass ceiling (GiB). When the gallery dir exceeds it, evict
+        no-detection-first then detected, never pinned / not-yet-analyzed.
+        Defaults to ``REACHY_GUARD_GALLERY_MAX_GB`` then :data:`MAX_GB_DEFAULT`.
+    now:
+        Injectable clock (returns epoch seconds) so the age pass is testable
+        without sleeping. Defaults to :func:`time.time`.
     """
 
     def __init__(
@@ -130,6 +262,9 @@ class GuardGallery:
         *,
         max_items: int | None = None,
         max_bytes: int | None = None,
+        max_age_days: int | None = None,
+        max_dir_gb: float | None = None,
+        now=None,
     ) -> None:
         self.root = Path(root) if root is not None else default_gallery_dir()
         self.max_items = (
@@ -140,6 +275,16 @@ class GuardGallery:
             max_bytes if max_bytes is not None
             else _env_int("REACHY_GUARD_GALLERY_MAX_BYTES", MAX_BYTES_DEFAULT)
         )
+        self.max_age_days = (
+            max_age_days if max_age_days is not None
+            else _env_age_days("REACHY_GUARD_GALLERY_MAX_AGE_DAYS",
+                               MAX_AGE_DAYS_DEFAULT)
+        )
+        self.max_dir_gb = (
+            max_dir_gb if max_dir_gb is not None
+            else _env_float("REACHY_GUARD_GALLERY_MAX_GB", MAX_GB_DEFAULT)
+        )
+        self._now = now if now is not None else time.time
         self._seq = 0
         self._session = "sess-0"
 
@@ -174,7 +319,8 @@ class GuardGallery:
         Best-effort: returns the entry id on success, ``None`` on any failure
         (logged at debug) so the patrol's capture loop never sees an exception.
         Retention is enforced AFTER the write so the newest frame is always
-        kept.
+        kept. The frame starts ``analyzed=False`` (the detector hasn't ruled on
+        it yet) so it is exempt from pruning until its verdict lands.
         """
         if not jpeg_bytes:
             return None
@@ -189,6 +335,8 @@ class GuardGallery:
                 "body_yaw": body_yaw,
                 "head_hint": head_hint,
                 "detections": [],
+                "pinned": False,
+                "analyzed": False,
             }
             self._atomic_write(self.root / f"{eid}.jpg", jpeg_bytes)
             self._atomic_write(
@@ -202,24 +350,57 @@ class GuardGallery:
             log.debug("guard.gallery: save failed (non-fatal)", exc_info=True)
             return None
 
-    def annotate(self, eid: str, detections: list[dict]) -> bool:
-        """Attach detection metadata to an already-saved entry's sidecar.
+    def _patch_sidecar(self, eid: str, **fields) -> bool:
+        """Merge ``fields`` into an entry's sidecar (read-modify-atomic-write).
 
-        Called right after :meth:`save` once the detector has run on the frame
-        (capture and detect are separate phases). Best-effort; returns whether
-        the sidecar was updated.
-        """
+        Shared by the annotate / pin / mark-analyzed helpers. Validates the id,
+        is best-effort (returns whether it wrote), and never raises."""
         if not _ID_RE.match(eid or ""):
             return False
         side = self.root / f"{eid}.json"
         try:
             meta = json.loads(side.read_text("utf-8"))
-            meta["detections"] = list(detections)
+            meta.update(fields)
             self._atomic_write(side, json.dumps(meta).encode("utf-8"))
             return True
         except Exception:  # noqa: BLE001
-            log.debug("guard.gallery: annotate failed (non-fatal)", exc_info=True)
+            log.debug("guard.gallery: sidecar patch failed (non-fatal)",
+                      exc_info=True)
             return False
+
+    def annotate(self, eid: str, detections: list[dict]) -> bool:
+        """Attach detection metadata to an already-saved entry's sidecar.
+
+        Called right after :meth:`save` once the detector has run on the frame
+        (capture and detect are separate phases). This MARKS the frame analyzed
+        even when ``detections`` is empty — calling ``annotate(eid, [])`` is the
+        detector recording a "nothing here" verdict, which makes the frame
+        evictable as a no-detection frame. Best-effort; returns whether the
+        sidecar was updated.
+        """
+        return self._patch_sidecar(
+            eid, detections=list(detections), analyzed=True)
+
+    def mark_analyzed(self, eid: str) -> bool:
+        """Flag a frame as ruled-on by the detector WITHOUT changing detections.
+
+        For the no-detection path: the detector ran and saw nothing, so we
+        record the analysis verdict (so the age/disk passes may evict the frame)
+        while leaving ``detections`` empty. Best-effort; returns whether the
+        sidecar was updated."""
+        return self._patch_sidecar(eid, analyzed=True)
+
+    def pin(self, eid: str) -> bool:
+        """Pin a frame so it is NEVER auto-deleted by any retention pass.
+
+        Best-effort; returns whether the sidecar was updated. Pin is sticky
+        across sweeps until :meth:`unpin`."""
+        return self._patch_sidecar(eid, pinned=True)
+
+    def unpin(self, eid: str) -> bool:
+        """Clear a frame's pin, returning it to normal detection-aware
+        retention. Best-effort; returns whether the sidecar was updated."""
+        return self._patch_sidecar(eid, pinned=False)
 
     def annotate_consensus(
         self,
@@ -240,9 +421,9 @@ class GuardGallery:
 
         ``llm_labels is None`` means no deep pass ran (endpoint unconfigured /
         disabled / failed): we keep the detector's ``detections`` as-is and just
-        stamp ``consensus = preliminary`` + ``_yolo``. Best-effort; returns
-        whether the sidecar was updated. This ONLY edits metadata — retention /
-        prune logic is untouched (M100 owns that).
+        stamp ``consensus = preliminary`` + ``_yolo``. Either way the frame is
+        marked ``analyzed`` (the detector ruled on it). Best-effort; returns
+        whether the sidecar was updated.
         """
         if not _ID_RE.match(eid or ""):
             return False
@@ -256,6 +437,7 @@ class GuardGallery:
             meta["_yolo"] = yolo_labels
             consensus = compute_consensus(yolo_labels, llm_labels)
             meta["consensus"] = consensus
+            meta["analyzed"] = True
             if llm_labels is not None:
                 # LLM verdict REPLACES the detector's detections (it trumps).
                 meta["detections"] = [
@@ -335,25 +517,42 @@ class GuardGallery:
 
     # -- internals --------------------------------------------------------
 
-    def _is_labelled(self, jpg_path: Path) -> bool:
-        """Whether an entry's sidecar carries any detections. A missing or
-        unreadable sidecar counts as UNLABELLED (so it's evictable first)."""
+    def _read_meta(self, jpg_path: Path) -> dict | None:
+        """An entry's sidecar dict, or ``None`` if missing / unreadable."""
         try:
-            meta = json.loads(jpg_path.with_suffix(".json").read_text("utf-8"))
-            return bool(meta.get("detections"))
+            return json.loads(jpg_path.with_suffix(".json").read_text("utf-8"))
         except Exception:  # noqa: BLE001
-            return False
+            return None
+
+    def _is_labelled(self, jpg_path: Path) -> bool:
+        """Whether an entry HAS a detection (the M100 :func:`has_detection`
+        rule: non-empty detections AND consensus not disputed). A missing or
+        unreadable sidecar counts as NO detection (so it's evictable first)."""
+        meta = self._read_meta(jpg_path)
+        return has_detection(meta) if meta is not None else False
+
+    def _is_exempt(self, jpg_path: Path) -> bool:
+        """The never-delete classes: pinned OR not-yet-analyzed.
+
+        A missing / unreadable sidecar is treated as exempt too — we never
+        delete a frame we can't reason about (it is neither confirmed-empty nor
+        confirmed-analyzed)."""
+        meta = self._read_meta(jpg_path)
+        if meta is None:
+            return True
+        return bool(meta.get("pinned")) or not is_analyzed(meta)
 
     def prune_unidentified(self, *, keep_recent: int = 5) -> int:
-        """Rotate out UNLABELLED frames (no CV detection), keeping the newest
+        """Rotate out NO-DETECTION frames (no CV detection), keeping the newest
         ``keep_recent`` regardless.
 
         The most-recent frames are always retained so the live "recent" strip
         shows raw recency (a frame may also be awaiting its ``annotate``); only
         the OLDER archive is filtered down to frames that actually identified
         something — by the time a frame ages past ``keep_recent`` its detection
-        pass has long completed. Best-effort: returns the number removed and
-        never raises into the patrol loop.
+        pass has long completed. Pinned and not-yet-analyzed frames are NEVER
+        rotated. Best-effort: returns the number removed and never raises into
+        the patrol loop.
         """
         try:
             jpgs = sorted(self.root.glob("*.jpg"))  # oldest first
@@ -365,6 +564,8 @@ class GuardGallery:
         older = jpgs if keep_recent == 0 else jpgs[:-keep_recent]
         removed = 0
         for p in older:
+            if self._is_exempt(p):
+                continue                 # pinned / not-yet-analyzed -> keep
             if not self._is_labelled(p):
                 self._remove_entry(p)
                 removed += 1
@@ -387,22 +588,73 @@ class GuardGallery:
             log.debug("guard.gallery: rotate-unidentified skipped (non-fatal)",
                       exc_info=True)
 
-    def _prune(self) -> None:
-        """Enforce both ceilings (count, bytes), but PRIORITISE keeping frames
-        that captured something: evict UNLABELLED frames (no detections) before
-        any labelled one, oldest-first within each group. The single newest
-        entry is never evicted — it may still be awaiting its ``annotate`` — so
-        a frame that's about to be labelled isn't dropped out from under it.
+    def sweep_retention(self) -> int:
+        """Run the FULL M100 retention priority once: AGE then DISK/COUNT.
+
+        Detection-aware throughout — pinned and not-yet-analyzed frames are
+        never deleted by any pass; no-detection frames are always evicted before
+        detected ones. Safe to call each sweep before analysis. Best-effort:
+        returns the total number of entries removed and never raises."""
+        removed = self._age_pass()
+        removed += self._prune()
+        return removed
+
+    def _age_pass(self) -> int:
+        """Delete NO-DETECTION frames older than ``max_age_days``.
+
+        Detected + pinned + not-yet-analyzed frames are exempt. ``max_age_days
+        <= 0`` disables the pass entirely. Best-effort: returns the count
+        removed and never raises."""
+        if self.max_age_days <= 0:
+            return 0
+        try:
+            jpgs = sorted(self.root.glob("*.jpg"))
+        except OSError:
+            return 0
+        cutoff = self._now() - self.max_age_days * _SECONDS_PER_DAY
+        removed = 0
+        for p in jpgs:
+            meta = self._read_meta(p)
+            if meta is None:
+                continue                          # unreadable -> exempt
+            if meta.get("pinned") or not is_analyzed(meta):
+                continue                          # never-delete classes
+            if has_detection(meta):
+                continue                          # detected -> exempt
+            if meta.get("ts", 0) < cutoff:
+                self._remove_entry(p)
+                removed += 1
+        if removed:
+            log.debug("guard.gallery: age-pass dropped %d old no-detection "
+                      "frame(s) (> %d days)", removed, self.max_age_days)
+        return removed
+
+    def _prune(self) -> int:
+        """Enforce the COUNT (``max_items``) and DISK (``max_dir_gb`` /
+        ``max_bytes``, whichever is tighter) ceilings, detection-aware.
+
+        Eviction order: NO-DETECTION frames first, then detected, OLDEST-FIRST
+        within each group. Pinned and not-yet-analyzed frames are NEVER evicted
+        — if a ceiling can only be met by deleting them, we log a warning and
+        stop (RAM stays over budget rather than dropping a pinned keepsake or a
+        frame the analysis pipeline hasn't processed). The single newest entry
+        is also exempt: it may still be awaiting its ``annotate`` (it is also
+        not-yet-analyzed, but this is explicit belt-and-braces).
 
         Result: a frame with an identified object is never rotated out of the
         RAM-backed gallery while a plain background frame could go instead.
+        Returns the number of entries removed. Best-effort; never raises.
         """
         try:
             jpgs = sorted(self.root.glob("*.jpg"))  # lexicographic == oldest first
         except OSError:
-            return
+            return 0
         if not jpgs:
-            return
+            return 0
+
+        # The disk ceiling is the tighter of the legacy byte cap and the GiB
+        # knob, so neither relaxes the other when both are set.
+        byte_cap = min(self.max_bytes, int(self.max_dir_gb * _BYTES_PER_GB))
 
         sizes: list[tuple[Path, int]] = []
         total = 0
@@ -415,22 +667,38 @@ class GuardGallery:
             total += sz
 
         n = len(sizes)
-        if n <= self.max_items and total <= self.max_bytes:
-            return  # within both ceilings — no sidecar reads, no eviction
+        if n <= self.max_items and total <= byte_cap:
+            return 0  # within both ceilings — no sidecar reads, no eviction
 
         newest = sizes[-1][0]  # exempt the most-recent capture (annotate pending)
-        # Order eviction candidates: unlabelled first, then labelled; oldest
-        # first within each (sizes is already oldest-first, and the sort is
-        # stable, so age order is preserved inside each group).
-        candidates = [(p, sz) for (p, sz) in sizes if p != newest]
+        # Candidates exclude the newest AND any never-delete (pinned /
+        # not-yet-analyzed) frame. Then order: no-detection first, then
+        # detected; oldest-first within each (sizes is already oldest-first and
+        # the sort is stable, so age order is preserved inside each group).
+        candidates = [
+            (p, sz) for (p, sz) in sizes
+            if p != newest and not self._is_exempt(p)
+        ]
         candidates.sort(key=lambda ps: 0 if not self._is_labelled(ps[0]) else 1)
 
+        removed = 0
         for path, sz in candidates:
-            if n <= self.max_items and total <= self.max_bytes:
+            if n <= self.max_items and total <= byte_cap:
                 break
             self._remove_entry(path)
             total -= sz
             n -= 1
+            removed += 1
+
+        if n > self.max_items or total > byte_cap:
+            # Only pinned / not-yet-analyzed (and the exempt newest) remain, yet
+            # still over budget — we DON'T delete them. Warn so the operator can
+            # raise the cap or unpin something.
+            log.warning(
+                "guard.gallery: over budget (n=%d/%d, bytes=%d/%d) but only "
+                "pinned / not-yet-analyzed frames remain — not deleting them",
+                n, self.max_items, total, byte_cap)
+        return removed
 
     def _remove_entry(self, jpg: Path) -> None:
         """Remove an image and its sidecar; never raises."""

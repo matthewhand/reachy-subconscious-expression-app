@@ -26,8 +26,17 @@ from __future__ import annotations
 
 from fastapi import Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from ...guard.gallery import GuardGallery
+
+
+class _PinBody(BaseModel):
+    """Pin/unpin one gallery frame. ``pinned`` defaults to True (the common
+    case — a one-click "keep this"); pass ``pinned=false`` to release it."""
+
+    eid: str
+    pinned: bool = True
 
 
 def register(app) -> None:
@@ -58,6 +67,25 @@ def register(app) -> None:
                                  show_unconfirmed=bool(show_unconfirmed))
         return JSONResponse({"count": g.count(), "offset": offset,
                              "limit": limit, "entries": entries})
+
+    @app.post("/guard/gallery/pin", tags=["control"], dependencies=_FAMILY,
+              responses={404: {"model": ErrorResponse,
+                              "description": "No gallery frame with that id."}})
+    async def guard_gallery_pin(body: _PinBody) -> JSONResponse:
+        """M100 — PIN (or unpin) a gallery frame so retention never auto-deletes
+        it. Pinned frames are exempt from EVERY prune pass (age, disk, count).
+
+        Body: ``{eid, pinned?}`` — ``pinned`` defaults to True. Returns
+        ``{ok, id, pinned}`` on success; 404 if the id is malformed or no frame
+        has it (the pin/unpin is a best-effort sidecar patch). FAMILY tier, same
+        as the rest of the gallery."""
+        g = GuardGallery()
+        ok = g.pin(body.eid) if body.pinned else g.unpin(body.eid)
+        if not ok:
+            return JSONResponse(
+                {"ok": False, "error": "gallery frame not found"},
+                status_code=404)
+        return JSONResponse({"ok": True, "id": body.eid, "pinned": body.pinned})
 
     @app.get("/guard/gallery/image/{eid}", tags=["control"], dependencies=_FAMILY,
              responses={404: {"model": ErrorResponse,

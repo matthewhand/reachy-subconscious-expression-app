@@ -1958,7 +1958,7 @@ class Guardian:
         # M99 — also cache the last captured JPEG so the deep-pass closure can
         # send the SAME bytes to the vision endpoint without re-reading from
         # tmpfs (and without re-encoding the frame).
-        _glast = {"id": None, "jpeg": None}
+        _glast = {"id": None, "jpeg": None, "last_retention": 0.0}
         # Black-frame heal bookkeeping (see GUARD_BLACK_* above): a run counter so
         # a single fluke frame doesn't trigger a re-acquire, and a monotonic
         # timestamp so re-acquires are throttled.
@@ -2042,6 +2042,18 @@ class Guardian:
                             body_yaw=_gpos["body_yaw"],
                             head_hint=_gpos["head_hint"],
                         )
+                        # M100 — run the full detection-aware retention sweep
+                        # (age + disk, never pinned / not-yet-analyzed) at most
+                        # once a minute; save() itself only enforces the cheap
+                        # per-frame count/disk backstop.
+                        now_t = time.time()
+                        if now_t - _glast["last_retention"] >= 60.0:
+                            _glast["last_retention"] = now_t
+                            try:
+                                gallery.sweep_retention()
+                            except Exception:
+                                log.debug("guard gallery retention sweep failed "
+                                          "(non-fatal)", exc_info=True)
             except Exception:
                 log.debug("guard frame publish failed (non-fatal)", exc_info=True)
             return frame
@@ -2080,9 +2092,18 @@ class Guardian:
                         if getattr(d, "label", "").lower() not in _label_blacklist]
             # Attach what we saw to the frame we just saved (best-effort) so the
             # gallery sidecar carries the detections alongside the angle + time.
-            if gallery is not None and _glast["id"] and dets:
+            # M100 — record the detector's verdict on EVERY analyzed frame: a
+            # hit annotates the detections (which also marks it analyzed); a
+            # miss marks the frame analyzed-with-no-detection so detection-aware
+            # retention may rotate it out by age/space (an un-analyzed frame is
+            # exempt from pruning so the pipeline can still process it).
+            if gallery is not None and _glast["id"]:
                 try:
-                    gallery.annotate(_glast["id"], [_det_to_dict(d) for d in dets])
+                    if dets:
+                        gallery.annotate(
+                            _glast["id"], [_det_to_dict(d) for d in dets])
+                    else:
+                        gallery.mark_analyzed(_glast["id"])
                 except Exception:
                     log.debug("guard gallery annotate failed (non-fatal)", exc_info=True)
             return dets

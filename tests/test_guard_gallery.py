@@ -1,8 +1,16 @@
 """Guard-mode photo gallery — offline unit tests.
 
 Pure filesystem behaviour against a ``tmp_path`` root: persistence + sidecar
-metadata, newest-first listing, detection annotation, oldest-first retention by
-count AND bytes, and path-traversal-safe reads. No robot / no real tmpfs.
+metadata, newest-first listing, detection annotation, detection-aware retention
+by count AND bytes, and path-traversal-safe reads. No robot / no real tmpfs.
+
+M100 — retention is detection-aware AND analysis-aware: a frame must have been
+*analyzed* (the detector ruled on it via ``annotate`` / ``mark_analyzed`` /
+``annotate_consensus``) before any prune pass may evict it; a freshly-saved
+not-yet-analyzed frame is exempt so the analysis pipeline can still process it.
+The ``_save_seen`` helper below saves a frame and marks it analyzed-with-no-
+detection (the detector's "nothing here" verdict) — that is the evictable
+no-detection state the count/byte/age passes act on.
 """
 
 from __future__ import annotations
@@ -34,6 +42,16 @@ def _gallery(tmp_path, **kw) -> GuardGallery:
     return GuardGallery(tmp_path / "gallery", **kw)
 
 
+def _save_seen(g: GuardGallery, blob: bytes, *, ts: float, **kw) -> str:
+    """Save a frame and mark it analyzed-with-NO-detection (the detector's
+    'nothing here' verdict). This is the evictable no-detection state the
+    retention passes act on — a bare ``save`` leaves the frame not-yet-analyzed
+    and thus exempt from pruning under M100."""
+    eid = g.save(blob, ts=ts, **kw)
+    g.mark_analyzed(eid)
+    return eid
+
+
 def test_save_writes_image_and_sidecar(tmp_path):
     g = _gallery(tmp_path)
     g.new_session(1000.0)
@@ -48,6 +66,9 @@ def test_save_writes_image_and_sidecar(tmp_path):
     assert meta["head_hint"] == "level"
     assert meta["session"] == "sess-1000"
     assert meta["detections"] == []
+    # M100 — a fresh frame is unpinned and not-yet-analyzed.
+    assert meta["pinned"] is False
+    assert meta["analyzed"] is False
 
 
 def test_empty_bytes_is_noop(tmp_path):
@@ -74,6 +95,19 @@ def test_annotate_attaches_detections(tmp_path):
     assert g.annotate(eid, dets) is True
     meta = json.loads((g.root / f"{eid}.json").read_text())
     assert meta["detections"] == dets
+    # M100 — annotate marks the frame analyzed (the detector ruled on it).
+    assert meta["analyzed"] is True
+
+
+def test_annotate_empty_marks_analyzed_no_detection(tmp_path):
+    """M100 — ``annotate(eid, [])`` is the detector recording 'nothing here':
+    the frame becomes analyzed (so it's prunable) but carries no detection."""
+    g = _gallery(tmp_path)
+    eid = g.save(_jpg(), ts=5.0)
+    assert g.annotate(eid, []) is True
+    meta = json.loads((g.root / f"{eid}.json").read_text())
+    assert meta["detections"] == []
+    assert meta["analyzed"] is True
 
 
 def test_annotate_rejects_bad_id(tmp_path):
@@ -84,7 +118,7 @@ def test_annotate_rejects_bad_id(tmp_path):
 
 def test_retention_by_count_prunes_oldest(tmp_path):
     g = _gallery(tmp_path, max_items=3, max_bytes=10**9)
-    ids = [g.save(_jpg(), ts=float(i)) for i in range(6)]
+    ids = [_save_seen(g, _jpg(), ts=float(i)) for i in range(6)]
 
     assert g.count() == 3
     kept = {m["id"] for m in g.list_entries()}
@@ -99,7 +133,7 @@ def test_retention_by_bytes_prunes_oldest(tmp_path):
     # Each image ~1KB; cap at ~2.5KB so only the two newest survive.
     big = _jpg(1000)
     g = _gallery(tmp_path, max_items=10**6, max_bytes=2500)
-    ids = [g.save(big, ts=float(i)) for i in range(5)]
+    ids = [_save_seen(g, big, ts=float(i)) for i in range(5)]
 
     kept = {m["id"] for m in g.list_entries()}
     assert ids[-1] in kept and ids[-2] in kept
@@ -139,16 +173,16 @@ def test_new_session_tags_subsequent_saves(tmp_path):
 
 
 def test_prune_keeps_labelled_and_newest_over_unlabelled(tmp_path):
-    """Retention evicts an UNLABELLED frame before a labelled one, and never the
+    """Retention evicts a NO-DETECTION frame before a detected one, and never the
     newest (annotate-pending) frame — a frame that captured something is kept in
     preference to plain background frames."""
     g = _gallery(tmp_path, max_items=2, max_bytes=10**9)
     a = g.save(_jpg(), ts=0.0)                       # oldest
-    g.annotate(a, [{"label": "person", "confidence": 0.9}])  # ...but labelled
-    b = g.save(_jpg(), ts=1.0)                       # unlabelled
+    g.annotate(a, [{"label": "person", "confidence": 0.9}])  # ...but detected
+    b = _save_seen(g, _jpg(), ts=1.0)                # analyzed, no detection
     c = g.save(_jpg(), ts=2.0)                       # newest (exempt)
-    # 3 saved, cap 2 -> exactly one eviction: the unlabelled oldest (b), NOT the
-    # labelled a, NOT the newest c.
+    # 3 saved, cap 2 -> exactly one eviction: the no-detection oldest (b), NOT the
+    # detected a, NOT the newest c.
     kept = {m["id"] for m in g.list_entries()}
     assert g.count() == 2
     assert a in kept and c in kept
@@ -156,23 +190,23 @@ def test_prune_keeps_labelled_and_newest_over_unlabelled(tmp_path):
 
 
 def test_prune_all_unlabelled_still_oldest_first(tmp_path):
-    """With nothing labelled, retention is the plain oldest-first it always was."""
+    """With nothing detected (all analyzed), retention is plain oldest-first."""
     g = _gallery(tmp_path, max_items=3, max_bytes=10**9)
-    ids = [g.save(_jpg(), ts=float(i)) for i in range(6)]
+    ids = [_save_seen(g, _jpg(), ts=float(i)) for i in range(6)]
     kept = {m["id"] for m in g.list_entries()}
     assert g.count() == 3
     assert kept == set(ids[-3:])                     # newest three
 
 
 def test_prune_unidentified_keeps_recent_and_labelled(tmp_path):
-    """Rotation drops UNLABELLED frames but keeps the newest ``keep_recent`` and
-    any labelled frame regardless of age."""
+    """Rotation drops NO-DETECTION frames but keeps the newest ``keep_recent`` and
+    any detected frame regardless of age."""
     g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
-    ids = [g.save(_jpg(), ts=float(i)) for i in range(5)]   # 0..4 oldest..newest
-    g.annotate(ids[0], [{"label": "person", "confidence": 0.9}])  # old but labelled
+    ids = [_save_seen(g, _jpg(), ts=float(i)) for i in range(5)]  # 0..4 analyzed
+    g.annotate(ids[0], [{"label": "person", "confidence": 0.9}])  # old but detected
     removed = g.prune_unidentified(keep_recent=2)
-    # newest 2 (ids[3], ids[4]) exempt; ids[0] labelled -> kept;
-    # ids[1], ids[2] unlabelled + older -> removed.
+    # newest 2 (ids[3], ids[4]) exempt; ids[0] detected -> kept;
+    # ids[1], ids[2] no-detection + older -> removed.
     assert removed == 2
     kept = {m["id"] for m in g.list_entries()}
     assert kept == {ids[0], ids[3], ids[4]}
@@ -186,16 +220,31 @@ def test_prune_unidentified_noop_when_within_recent(tmp_path):
 
 
 def test_prune_unidentified_keep_recent_zero_removes_all_unlabelled(tmp_path):
-    """``keep_recent=0`` means NO recency exemption: every unlabelled frame is
-    rotated out (including the newest), while labelled frames stay put."""
+    """``keep_recent=0`` means NO recency exemption: every analyzed no-detection
+    frame is rotated out (including the newest), while detected frames stay put."""
     g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
-    ids = [g.save(_jpg(), ts=float(i)) for i in range(4)]   # 0..3 oldest..newest
-    g.annotate(ids[1], [{"label": "person", "confidence": 0.9}])  # only labelled one
+    ids = [_save_seen(g, _jpg(), ts=float(i)) for i in range(4)]  # 0..3 analyzed
+    g.annotate(ids[1], [{"label": "person", "confidence": 0.9}])  # only detected one
     removed = g.prune_unidentified(keep_recent=0)
-    assert removed == 3                                   # all unlabelled gone
+    assert removed == 3                                   # all no-detection gone
     kept = {m["id"] for m in g.list_entries()}
-    assert kept == {ids[1]}                               # labelled survives alone
+    assert kept == {ids[1]}                               # detected survives alone
     assert ids[-1] not in kept                            # even the newest went
+
+
+def test_prune_unidentified_keeps_not_yet_analyzed(tmp_path):
+    """M100 — a not-yet-analyzed frame is exempt from rotation even when old and
+    past the recent window (the analysis pipeline must still get to process it)."""
+    g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
+    fresh = g.save(_jpg(), ts=0.0)                        # oldest, NOT analyzed
+    [_save_seen(g, _jpg(), ts=float(i)) for i in range(1, 6)]  # analyzed no-det
+    removed = g.prune_unidentified(keep_recent=0)
+    kept = {m["id"] for m in g.list_entries()}
+    assert fresh in kept                                  # never-delete class
+    assert fresh not in [None]
+    # The analyzed no-detection frames (everything but fresh) were rotated.
+    assert removed == 5
+    assert kept == {fresh}
 
 
 def test_save_survives_broken_rotate_setting(tmp_path, monkeypatch):
@@ -213,11 +262,11 @@ def test_save_survives_broken_rotate_setting(tmp_path, monkeypatch):
 
 
 def test_save_auto_rotates_unidentified_when_enabled(tmp_path, monkeypatch):
-    """With the setting ON (the default), each save rotates out unlabelled frames
-    older than the recent-keep window (5)."""
+    """With the setting ON (the default), each save rotates out analyzed
+    no-detection frames older than the recent-keep window (5)."""
     monkeypatch.setenv("REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED", "on")
     g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
-    ids = [g.save(_jpg(), ts=float(i)) for i in range(7)]  # 0..6
+    ids = [_save_seen(g, _jpg(), ts=float(i)) for i in range(7)]  # 0..6 analyzed
     kept = {m["id"] for m in g.list_entries()}
     assert kept == set(ids[-5:])                          # newest 5 only
     assert ids[0] not in kept and ids[1] not in kept
@@ -226,7 +275,7 @@ def test_save_auto_rotates_unidentified_when_enabled(tmp_path, monkeypatch):
 def test_save_does_not_rotate_when_disabled(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED", "off")
     g = _gallery(tmp_path, max_items=10**6, max_bytes=10**9)
-    [g.save(_jpg(), ts=float(i)) for i in range(7)]
+    [_save_seen(g, _jpg(), ts=float(i)) for i in range(7)]
     assert g.count() == 7                                  # nothing rotated
 
 

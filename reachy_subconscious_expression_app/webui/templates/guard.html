@@ -106,6 +106,19 @@
     prev() { if (this.idx > 0) this.idx--; },
     next() { if (this.idx < this.all.length - 1) this.idx++; },
     jump(i) { this.idx = i; },
+    async togglePin(e) {
+      // M100 — pin/unpin this frame so retention never auto-deletes it.
+      if (!e) return;
+      const next = !e.pinned;
+      try {
+        const r = await fetch('/guard/gallery/pin', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ eid: e.id, pinned: next }),
+        });
+        if (r.ok) { e.pinned = next; }   // reflect server state locally
+        else { console.warn('guard pin failed', r.status); }
+      } catch (err) { console.warn('guard pin error', err); }
+    },
     angleLabel(y) {
       if (y === null || y === undefined) return '—';
       if (y > 0.1)  return 'left '  + y.toFixed(2);
@@ -235,8 +248,15 @@
         <div class="modal-head">
           <span class="muted" style="font-size:12px"
                 x-text="'Frame ' + (idx + 1) + ' / ' + all.length"></span>
-          <button type="button" class="modal-close" @click="closeBrowse()"
-                  data-testid="guard-lightbox-close">Close ✕</button>
+          <span style="display:flex;gap:8px;align-items:center">
+            <button type="button" class="btn" x-show="all[idx]"
+                    @click="togglePin(all[idx])"
+                    :title="all[idx] && all[idx].pinned ? 'Unpin (allow auto-delete)' : 'Pin (keep — never auto-deleted)'"
+                    data-testid="guard-lightbox-pin"
+                    x-text="all[idx] && all[idx].pinned ? '📌 Pinned' : '📍 Pin'"></button>
+            <button type="button" class="modal-close" @click="closeBrowse()"
+                    data-testid="guard-lightbox-close">Close ✕</button>
+          </span>
         </div>
 
         <div style="display:flex;align-items:center;gap:8px">
