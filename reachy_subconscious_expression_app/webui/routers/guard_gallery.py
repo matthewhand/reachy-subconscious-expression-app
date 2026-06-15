@@ -37,19 +37,25 @@ def register(app) -> None:
     ErrorResponse = S.ErrorResponse
 
     @app.get("/guard/gallery", tags=["control"], dependencies=_FAMILY)
-    async def guard_gallery(offset: int = 0, limit: int = 60) -> JSONResponse:
+    async def guard_gallery(offset: int = 0, limit: int = 60,
+                            show_unconfirmed: int = 0) -> JSONResponse:
         """List saved guard frames, newest first, PAGINATED.
 
         Returns ``{count, offset, limit, entries:[{id, ts, session, body_yaw,
-        head_hint, detections}]}`` where ``count`` is the TOTAL number of frames
-        and ``entries`` is one page (≤ ``limit``). Paging keeps the WebUI from
-        rendering the whole RAM gallery into the DOM at once. ``limit`` is
-        clamped to 1..200. Best-effort: a missing/empty gallery reads back as an
-        empty list (200), never an error."""
+        head_hint, detections, consensus?, _yolo?}]}`` where ``count`` is the
+        TOTAL number of frames and ``entries`` is one page (≤ ``limit``). Paging
+        keeps the WebUI from rendering the whole RAM gallery into the DOM at
+        once. ``limit`` is clamped to 1..200.
+
+        M99 — frames the deep pass DISPUTED (the LLM denied the detector) are
+        HIDDEN unless ``show_unconfirmed=1``; verified / preliminary / pre-M99
+        frames always show. Best-effort: a missing/empty gallery reads back as
+        an empty list (200), never an error."""
         offset = max(0, offset)
         limit = max(1, min(limit, 200))
         g = GuardGallery()
-        entries = g.list_entries(offset=offset, limit=limit)
+        entries = g.list_entries(offset=offset, limit=limit,
+                                 show_unconfirmed=bool(show_unconfirmed))
         return JSONResponse({"count": g.count(), "offset": offset,
                              "limit": limit, "entries": entries})
 

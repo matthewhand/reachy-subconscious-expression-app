@@ -235,9 +235,31 @@ class PatrolController:
     # existing behaviour (and unit tests) are unchanged unless wired.
     stand_up_straight: bool = False
     center_to_neutral: Optional[Callable[[], None]] = None
+    # ---- M99 guard vision DEEP PASS --------------------------------------
+    # deep_pass — best-effort hook fired on a detector hit that's worth the
+    #   expensive LLM-vision pass: deep_pass(detections) -> None. The injected
+    #   closure (guardian) sends the frame to the configured endpoint and writes
+    #   the detector+LLM consensus to the gallery sidecar. None (default + unit
+    #   tests) = NO deep pass: the patrol is detector-only, unchanged. A failure
+    #   is swallowed so a deep pass can NEVER wedge the patrol or disturb the
+    #   M98 alarm / alert / expression in _on_detection.
+    deep_pass: Optional[Callable[[Sequence[Detection]], None]] = None
+    # is_deep_pass_worthy — predicate deciding whether a frame's detections
+    #   warrant the deep pass (e.g. a 'quiet'-only frame — a parked car — is NOT
+    #   worthy). None defaults to "every hit is worthy". The guardian injects
+    #   guard.vision.is_deep_pass_candidate so operator-quieted labels defer.
+    is_deep_pass_worthy: Optional[Callable[[Sequence[Detection]], bool]] = None
+    # deep_pass_per_sweep — BUDGET: at most this many deep passes per sweep pass
+    #   (env REACHY_VISION_DEEPPASS_PER_SWEEP, default ~3 in the guardian). The
+    #   counter resets when the sweep wraps back to its first position, so a busy
+    #   scene can't fire an unbounded number of (costly, network) deep passes.
+    #   0 disables the deep pass entirely regardless of the deep_pass hook.
+    deep_pass_per_sweep: int = 3
 
     # ---- mutable patrol state (not constructor args) ---------------------
     _pos_index: int = field(default=0, init=False)
+    # M99 — deep passes spent in the CURRENT sweep pass (reset on wrap).
+    _deep_pass_count: int = field(default=0, init=False)
     idle_cycles: int = field(default=0, init=False)
     tracking: bool = field(default=False, init=False)
     _tracked_label: Optional[str] = field(default=None, init=False)
@@ -262,6 +284,9 @@ class PatrolController:
             self.brisk_sweep_len = len(self.sweep_plan)
         elif self.brisk_sweep_len < 0:
             self.brisk_sweep_len = 0
+        # A negative deep-pass budget is meaningless; clamp to 0 (disabled).
+        if self.deep_pass_per_sweep < 0:
+            self.deep_pass_per_sweep = 0
 
     # ---- backoff ---------------------------------------------------------
 
@@ -361,6 +386,11 @@ class PatrolController:
         detections = list(self.detect(frame))
 
         if detections:
+            # M99 — fire the deep pass FIRST (best-effort, budgeted), so the
+            # gallery sidecar gets the detector+LLM consensus, then lock on. The
+            # deep pass is OFF the alert path: a failure here never reaches the
+            # announce/emotion/alarm in _on_detection (which fires unchanged).
+            self._maybe_deep_pass(detections)
             self._on_detection(detections)
             return
 
@@ -481,6 +511,39 @@ class PatrolController:
         self._tracked_label = None
         self._lost_cycles = 0
 
+    def _maybe_deep_pass(self, detections: Sequence[Detection]) -> None:
+        """M99 — run the deep pass on a detector hit, budgeted + best-effort.
+
+        No-op unless a ``deep_pass`` hook is injected AND the per-sweep budget
+        (``deep_pass_per_sweep``) has room AND the hit is deep-pass-worthy (a
+        'quiet'-only frame defers). The count is per sweep pass and resets when
+        the sweep wraps (see :meth:`_advance_position`). Any failure is
+        swallowed — the deep pass must NEVER wedge the patrol or disturb the
+        alert/expression/alarm that follows in ``_on_detection``."""
+        if self.deep_pass is None or self.deep_pass_per_sweep <= 0:
+            return
+        if self._deep_pass_count >= self.deep_pass_per_sweep:
+            return
+        worthy = self.is_deep_pass_worthy
+        if worthy is not None:
+            try:
+                if not worthy(detections):
+                    return  # quiet-only (e.g. a parked car) — defer, no deep pass
+            except Exception:  # noqa: BLE001 — a broken predicate must not wedge the patrol
+                log.debug("guard deep-pass worthiness check failed (non-fatal)",
+                          exc_info=True)
+                return
+        self._deep_pass_count += 1
+        try:
+            self.deep_pass(detections)
+        except Exception:  # noqa: BLE001 — the deep pass must never wedge the patrol
+            log.debug("guard deep pass failed (non-fatal)", exc_info=True)
+
     def _advance_position(self) -> None:
-        """Move to the next sweep position, wrapping at the end."""
+        """Move to the next sweep position, wrapping at the end.
+
+        M99 — the per-sweep deep-pass budget resets when the sweep WRAPS back to
+        its first position, so each fresh pass gets a clean budget."""
         self._pos_index = (self._pos_index + 1) % len(self.sweep_plan)
+        if self._pos_index == 0:
+            self._deep_pass_count = 0

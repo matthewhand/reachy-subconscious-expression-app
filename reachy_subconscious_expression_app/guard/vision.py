@@ -131,6 +131,69 @@ ANIMAL_LABELS = (
 )
 INTERESTING_LABELS = ("person",) + ANIMAL_LABELS
 
+# M99 — "quiet" labels. COCO classes that are worth RECORDING (so the gallery
+# can scrub back to a parked car / passing truck) but that are NOT, on their
+# own, a reason to wake the expensive deep pass or to raise an urgent alert: a
+# parked car is background, not an intruder. A frame whose ONLY interesting
+# hits are quiet labels is recorded + flagged non-urgent (deferred); a frame
+# with ANY non-quiet interesting label (a person, an animal) is a deep-pass
+# CANDIDATE. The set is OPERATOR-TUNABLE via REACHY_GUARD_GATE_IGNORE_LABELS
+# (comma-separated, e.g. "car,truck"). Default empty so behaviour is unchanged
+# until an operator names labels to quiet. Quiet labels are added to the YOLO
+# vocabulary so they're kept (recorded) rather than dropped as "uninteresting".
+_GATE_IGNORE_ENV = "REACHY_GUARD_GATE_IGNORE_LABELS"
+
+# Env override for the YOLO deep-pass confidence threshold (M99: default ~0.45,
+# up from the historical 0.35 so the detector tier is a touch more decisive
+# before we spend a deep pass / alert on it). The constructor arg still wins
+# when passed explicitly; the env only changes the default.
+_YOLO_CONF_ENV = "REACHY_GUARD_YOLO_CONF"
+_YOLO_CONF_DEFAULT = 0.45
+
+
+def gate_ignore_labels() -> set[str]:
+    """The operator-configured set of 'quiet' labels (lowercased).
+
+    Read fresh from ``REACHY_GUARD_GATE_IGNORE_LABELS`` (comma-separated) on
+    every call so a dashboard/env change takes effect on the next sweep without
+    a restart. Empty by default."""
+    raw = os.environ.get(_GATE_IGNORE_ENV, "")
+    return {tok.strip().lower() for tok in raw.split(",") if tok.strip()}
+
+
+def _default_yolo_conf() -> float:
+    """The default YOLO confidence threshold (env-tunable; constructor wins)."""
+    raw = os.environ.get(_YOLO_CONF_ENV)
+    if raw is None:
+        return _YOLO_CONF_DEFAULT
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return _YOLO_CONF_DEFAULT
+    return val if val > 0 else _YOLO_CONF_DEFAULT
+
+
+def is_quiet(label: str, ignore: "set[str] | None" = None) -> bool:
+    """Whether ``label`` is a 'quiet' (deferred, non-urgent) label.
+
+    ``ignore`` defaults to the live :func:`gate_ignore_labels` set."""
+    quiet = gate_ignore_labels() if ignore is None else ignore
+    return label.lower() in quiet
+
+
+def is_deep_pass_candidate(
+    detections: "Sequence[Detection]", ignore: "set[str] | None" = None
+) -> bool:
+    """Whether this frame's detections warrant the expensive deep pass / alert.
+
+    True iff at least one detection is NOT a quiet label — i.e. a real subject
+    (person, animal, …) is present. A frame whose ONLY hits are quiet labels
+    (a parked car) is recorded but deferred: it returns False, so the patrol
+    neither spends a deep pass nor raises an urgent alert on it. An empty
+    detection list is not a candidate."""
+    quiet = gate_ignore_labels() if ignore is None else ignore
+    return any(d.label.lower() not in quiet for d in detections)
+
 # Default Haar cascade basenames (resolved against cv2.data.haarcascades).
 # Each maps to the coarse label the fast pass emits for a hit.
 _DEFAULT_CASCADES: tuple[tuple[str, str], ...] = (
@@ -243,12 +306,17 @@ class TieredDetector:
         yolo_loader: Callable[[], Callable[[np.ndarray], list[Detection]]]
         | None = None,
         haar_scale_width: int = 360,
-        yolo_min_confidence: float = 0.35,
+        yolo_min_confidence: float | None = None,
         cascades: Sequence[tuple[str, str]] | None = None,
     ) -> None:
         self._yolo_loader = yolo_loader or _default_yolo_loader
         self._haar_scale_width = max(1, int(haar_scale_width))
-        self._yolo_min_confidence = float(yolo_min_confidence)
+        # M99 — None => the env-tunable default (REACHY_GUARD_YOLO_CONF, ~0.45);
+        # an explicit value still wins so tests/ops can pin a threshold.
+        self._yolo_min_confidence = (
+            _default_yolo_conf() if yolo_min_confidence is None
+            else float(yolo_min_confidence)
+        )
 
         # Lazy YOLO state.
         self._yolo_infer: Callable[[np.ndarray], list[Detection]] | None = None
@@ -307,10 +375,18 @@ class TieredDetector:
             )
             return haar
 
+        # Keep interesting labels (person + animals) AND any operator-quieted
+        # 'quiet' labels (car/truck/…): the quiet ones are RECORDED so the
+        # gallery can scrub back to them, but is_deep_pass_candidate() flags a
+        # quiet-only frame non-urgent so it never wakes the deep pass / alert.
+        # Everything else YOLO reports (a remote control, a chair) is still
+        # dropped here so the spoken summary stays sane.
+        quiet = gate_ignore_labels()
+        keep = set(INTERESTING_LABELS) | quiet
         yolo = [
             d
             for d in yolo
-            if d.label in INTERESTING_LABELS
+            if d.label.lower() in keep
             and d.confidence >= self._yolo_min_confidence
         ]
         return _merge(haar, yolo)

@@ -55,6 +55,38 @@ MAX_BYTES_DEFAULT = 100 * 1024 * 1024  # 100 MiB of RAM-backed tmpfs
 _ID_RE = re.compile(r"\A\d{13}-\d{4}\Z")
 
 
+# M99 — consensus between the fast DETECTOR tier (YOLO/Haar) and the optional
+# deep-pass LLM-vision verdict. Stored additively in each sidecar's
+# ``consensus`` field; the gallery/UI reads it to decide how to surface a frame.
+#
+#   "preliminary" — a detector hit with NO LLM verdict yet (or the deep-pass
+#                   endpoint is unconfigured/disabled). This is the DEFAULT for
+#                   any annotated frame until/unless a deep pass runs.
+#   "verified"    — detector AND LLM agree on >= 1 label. High confidence.
+#   "disputed"    — the LLM ran and DENIES the detector: no label overlap. The
+#                   UI hides these unless a 'show unconfirmed' flag is set.
+CONSENSUS_PRELIMINARY = "preliminary"
+CONSENSUS_VERIFIED = "verified"
+CONSENSUS_DISPUTED = "disputed"
+
+
+def compute_consensus(yolo_labels, llm_labels) -> str:
+    """Classify the agreement between the detector and the LLM verdict.
+
+    * ``llm_labels is None`` -> ``preliminary`` (no deep pass ran).
+    * any shared label (case-insensitive) -> ``verified``.
+    * the LLM ran but shares no label with the detector -> ``disputed``.
+
+    An empty detector label set with a non-None LLM verdict is ``disputed``
+    (nothing to corroborate); an empty LLM verdict (the LLM saw nothing the
+    detector flagged) is likewise ``disputed``."""
+    if llm_labels is None:
+        return CONSENSUS_PRELIMINARY
+    y = {str(s).lower() for s in (yolo_labels or [])}
+    l = {str(s).lower() for s in (llm_labels or [])}
+    return CONSENSUS_VERIFIED if (y & l) else CONSENSUS_DISPUTED
+
+
 def default_gallery_dir() -> Path:
     """Resolve the gallery root from the env, falling back to the tmpfs default.
 
@@ -189,16 +221,73 @@ class GuardGallery:
             log.debug("guard.gallery: annotate failed (non-fatal)", exc_info=True)
             return False
 
+    def annotate_consensus(
+        self,
+        eid: str,
+        *,
+        yolo_detections: list[dict],
+        llm_labels: "list[str] | None",
+        llm_description: str = "",
+    ) -> bool:
+        """M99 — record the detector+deep-pass consensus on an entry (additive).
+
+        The detector's own labels are preserved under ``_yolo`` (the list of
+        label strings) so nothing the fast tier saw is lost. When the LLM ran,
+        its verdict TRUMPS the detector: ``detections`` is REPLACED by the LLM's
+        labels (as lightweight ``{"label": ..., "source": "llm"}`` dicts) and a
+        one-line ``llm_description`` is stored. The ``consensus`` field records
+        ``verified`` / ``preliminary`` / ``disputed`` per :func:`compute_consensus`.
+
+        ``llm_labels is None`` means no deep pass ran (endpoint unconfigured /
+        disabled / failed): we keep the detector's ``detections`` as-is and just
+        stamp ``consensus = preliminary`` + ``_yolo``. Best-effort; returns
+        whether the sidecar was updated. This ONLY edits metadata — retention /
+        prune logic is untouched (M100 owns that).
+        """
+        if not _ID_RE.match(eid or ""):
+            return False
+        side = self.root / f"{eid}.json"
+        try:
+            meta = json.loads(side.read_text("utf-8"))
+            yolo_labels = [
+                d.get("label") for d in (yolo_detections or [])
+                if isinstance(d, dict) and d.get("label")
+            ]
+            meta["_yolo"] = yolo_labels
+            consensus = compute_consensus(yolo_labels, llm_labels)
+            meta["consensus"] = consensus
+            if llm_labels is not None:
+                # LLM verdict REPLACES the detector's detections (it trumps).
+                meta["detections"] = [
+                    {"label": lab, "source": "llm"} for lab in llm_labels
+                ]
+                meta["llm_description"] = llm_description or ""
+            elif "detections" not in meta:
+                meta.setdefault("detections", list(yolo_detections or []))
+            self._atomic_write(side, json.dumps(meta).encode("utf-8"))
+            return True
+        except Exception:  # noqa: BLE001
+            log.debug("guard.gallery: annotate_consensus failed (non-fatal)",
+                      exc_info=True)
+            return False
+
     # -- read (WebUI side) ------------------------------------------------
 
     def list_entries(
-        self, *, offset: int = 0, limit: int | None = None
+        self, *, offset: int = 0, limit: int | None = None,
+        show_unconfirmed: bool = False,
     ) -> list[dict]:
         """Entries' metadata, NEWEST first. Best-effort, skips bad sidecars.
 
         ``offset``/``limit`` page the (newest-first) list so the WebUI can show
         one page at a time instead of rendering the whole RAM gallery into the
         DOM at once. ``limit=None`` returns everything from ``offset`` on.
+
+        M99 — ``disputed`` frames (the deep-pass LLM denied the detector) are
+        HIDDEN unless ``show_unconfirmed=True``; ``verified`` and ``preliminary``
+        frames (and frames with no ``consensus`` field at all — pre-M99 / quiet
+        background frames) always show. Filtering happens BEFORE paging so the
+        page window is over the visible set.
         """
         out: list[dict] = []
         try:
@@ -210,6 +299,8 @@ class GuardGallery:
                 out.append(json.loads(side.read_text("utf-8")))
             except Exception:  # noqa: BLE001 — one bad sidecar never breaks the list
                 continue
+        if not show_unconfirmed:
+            out = [m for m in out if m.get("consensus") != CONSENSUS_DISPUTED]
         # Newest first by capture timestamp (id sorts the same; ts is friendlier).
         out.sort(key=lambda m: m.get("ts", 0), reverse=True)
         offset = max(0, offset)

@@ -76,6 +76,34 @@ def _get_guard_detector():
     return _guard_detector
 
 
+# M99 — module-level singleton VisionLLMClient for the guard deep pass. The
+# client is cheap to build and stateless (config is resolved LIVE per call), so
+# one shared instance is fine. DEFAULT UNCONFIGURED — is_configured() is False
+# until the operator sets VISION_LLM_* + flips the enable toggle, so this is
+# inert (the patrol stays detector-only) until then.
+_guard_vision_llm = None
+_guard_vision_llm_lock = threading.Lock()
+
+
+def _get_guard_vision_llm():
+    """Return the shared VisionLLMClient, building it once on first call.
+
+    A build failure (should be impossible — pure-python ctor) degrades to None,
+    which the deep-pass closure treats as "no deep pass"."""
+    global _guard_vision_llm
+    if _guard_vision_llm is not None:
+        return _guard_vision_llm
+    with _guard_vision_llm_lock:
+        if _guard_vision_llm is None:
+            try:
+                from ..guard.vision_llm import VisionLLMClient
+                _guard_vision_llm = VisionLLMClient()
+            except Exception:
+                log.exception("guard vision-llm client build failed; deep pass disabled")
+                _guard_vision_llm = None
+    return _guard_vision_llm
+
+
 def _det_to_dict(d) -> dict:
     """Serialize a ``guard.vision.Detection`` to a JSON-safe gallery sidecar dict.
 
@@ -1927,7 +1955,10 @@ class Guardian:
             log.debug("guard gallery init failed (non-fatal)", exc_info=True)
             gallery = None
         _gpos = {"body_yaw": None, "head_hint": None}
-        _glast = {"id": None}
+        # M99 — also cache the last captured JPEG so the deep-pass closure can
+        # send the SAME bytes to the vision endpoint without re-reading from
+        # tmpfs (and without re-encoding the frame).
+        _glast = {"id": None, "jpeg": None}
         # Black-frame heal bookkeeping (see GUARD_BLACK_* above): a run counter so
         # a single fluke frame doesn't trigger a re-acquire, and a monotonic
         # timestamp so re-acquires are throttled.
@@ -2001,6 +2032,7 @@ class Guardian:
                 if ok:
                     jpeg = buf.tobytes()
                     live_contracts.write_camera_frame(jpeg)
+                    _glast["jpeg"] = jpeg  # M99 — deep pass reuses these bytes
                     # Also persist this frame (at the current look position) to
                     # the durable gallery — same bytes, no re-encode.
                     if gallery is not None:
@@ -2054,6 +2086,44 @@ class Guardian:
                 except Exception:
                     log.debug("guard gallery annotate failed (non-fatal)", exc_info=True)
             return dets
+
+        def _deep_pass(detections) -> None:
+            """M99 — run the LLM-vision deep pass on the last captured frame and
+            write the detector+LLM CONSENSUS to that frame's gallery sidecar.
+
+            Best-effort + fully failure-isolated: the patrol's PatrolController
+            already budgets + gates this (it only calls us when the endpoint is
+            configured-worthy and budget remains), and wraps the call so any
+            raise here NEVER disturbs the M98 alarm / alert / expression that
+            fires in _on_detection. We additionally swallow everything here.
+
+            Consensus semantics (see guard.gallery): the detector's labels are
+            stored under `_yolo`; if the LLM returns a verdict it TRUMPS the
+            detector (replaces `detections`) and the frame is `verified` (>=1
+            shared label) or `disputed` (no overlap). If the deep pass yields no
+            verdict (endpoint unconfigured / error / unparseable) the frame is
+            stamped `preliminary` and the detector's detections are kept."""
+            if gallery is None or not _glast.get("id"):
+                return
+            jpeg = _glast.get("jpeg")
+            if not jpeg:
+                return
+            client = _get_guard_vision_llm()
+            if client is None:
+                return
+            try:
+                yolo_dicts = [_det_to_dict(d) for d in detections]
+                verdict = client.verify(jpeg)  # None when unconfigured / failed
+                llm_labels = verdict.labels if verdict is not None else None
+                llm_desc = verdict.description if verdict is not None else ""
+                gallery.annotate_consensus(
+                    _glast["id"],
+                    yolo_detections=yolo_dicts,
+                    llm_labels=llm_labels,
+                    llm_description=llm_desc,
+                )
+            except Exception:
+                log.debug("guard deep pass failed (non-fatal)", exc_info=True)
 
         def _announce(text: str) -> None:
             # TTS-ONLY (no body primitive): the subconscious speaks but does not
@@ -2249,6 +2319,15 @@ class Guardian:
             # configured angle is the sweep's yaw extent each side of centre.
             base_delay = _pan_interval
             _sweep_plan = build_sweep_plan(yaw_extent=math.radians(_pan_angle_deg))
+            # M99 — deep-pass budget per sweep (env, default 3; <=0 disables the
+            # deep pass) and the worthiness predicate that defers 'quiet'-only
+            # frames (a parked car) — both read fresh on each engage.
+            try:
+                _deep_pass_budget = int(
+                    os.environ.get("REACHY_VISION_DEEPPASS_PER_SWEEP", "3"))
+            except (TypeError, ValueError):
+                _deep_pass_budget = 3
+            from ..guard.vision import is_deep_pass_candidate as _guard_is_deep_pass_worthy
             log.info("guard patrol cadence: settle=%.1fs pan_interval=%.1fs "
                      "pan_angle=%.0f° continuous=%s express=%s order=%s stand_straight=%s",
                      settle_s, base_delay, _pan_angle_deg, _continuous, _express,
@@ -2287,6 +2366,17 @@ class Guardian:
                     # REACHY_GUARD_LIGHT_ALARM is set, so this is byte-for-byte
                     # inert until the operator flips the flag live.
                     trigger_light_alarm=_trigger_light_alarm,
+                    # M99 — guard vision DEEP PASS (user-provided LLM endpoint).
+                    # deep_pass writes the detector+LLM consensus to the gallery
+                    # sidecar; is_deep_pass_worthy defers 'quiet'-only frames (a
+                    # parked car) per guard.vision.gate_ignore_labels; the budget
+                    # caps deep passes per sweep (env, default 3). The closure is
+                    # inert until the endpoint is configured + the enable toggle
+                    # is on — DEFAULT UNCONFIGURED, so this is byte-for-byte
+                    # detector-only until the operator opts in.
+                    deep_pass=_deep_pass,
+                    is_deep_pass_worthy=_guard_is_deep_pass_worthy,
+                    deep_pass_per_sweep=_deep_pass_budget,
                 )
             except Exception:
                 log.exception("guard patrol controller build failed; aborting patrol")

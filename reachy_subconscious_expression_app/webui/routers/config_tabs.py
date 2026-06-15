@@ -26,6 +26,27 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
 
+# M99 — a minimal valid 1x1 black JPEG used by the deep-pass endpoint TEST
+# route to probe reachability WITHOUT a camera/real image. Hand-built so the
+# test route never imports cv2 or touches the live camera contract.
+import base64 as _b64
+_TINY_JPEG = _b64.b64decode(
+    "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+    "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEB"
+    "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAAR"
+    "CAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAA"
+    "AgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkK"
+    "FhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWG"
+    "h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl"
+    "5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREA"
+    "AgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYk"
+    "NOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOE"
+    "hYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk"
+    "5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD+/iiiigD/2Q=="
+)
+
+
+
 class _WakeArmedBody(BaseModel):
     """POST /wake_words/armed body (M67). ``default`` optional — omitted
     keeps/derives the head of the armed list as the default."""
@@ -62,6 +83,25 @@ class NetworkTTSConfig(BaseModel):
 class NetworkTTSTestRequest(BaseModel):
     """M93 — JSON body for /voice/network/test."""
     text: str = "Network voice check: one, two, three."
+
+
+class VisionLLMConfig(BaseModel):
+    """M99 — JSON body for /settings/vision_llm/save (guard vision deep-pass).
+
+    JSON (not Form) per the M49.9 middleware policy. ``model`` is the
+    OpenAI-compat field name; silence pydantic's protected-namespace warning."""
+    model_config = ConfigDict(protected_namespaces=())
+
+    url: str = ""
+    model: str = ""
+    key: str = ""            # empty = keep the stored secret
+    clear_key: bool = False
+    enabled: bool = False    # master enable/allow-cloud toggle
+
+
+class VisionLLMTestRequest(BaseModel):
+    """M99 — JSON body for /settings/vision_llm/test (no fields needed)."""
+    model_config = ConfigDict(extra="ignore")
 
 
 def register(app) -> None:
@@ -549,6 +589,87 @@ def register(app) -> None:
                 status_code=502)
         ok = get_sink().play_blocking(wav)
         return JSONResponse({"ok": bool(ok), "engine_id": "network"})
+
+    # M99 — guard vision DEEP-PASS config (user-provided LLM-vision endpoint).
+    #
+    # Tier rationale (mirrors the M93 network-TTS panel): the save route writes
+    # VISION_LLM_KEY into ~/reachy-boot/.env — the established tier for secret
+    # writes is ADMIN (/credentials/set), so this matches it. The test route
+    # only exercises the already-configured endpoint (no secret in, no secret
+    # out) and sits at FAMILY like /voice/network/test.
+    @app.post("/settings/vision_llm/save", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400})
+    async def vision_llm_save(cfg: VisionLLMConfig) -> JSONResponse:
+        """Persist the VISION_LLM_* family to the .env file (guard deep-pass).
+
+        Semantics (mirror /voice/network/save):
+          - url/model are written as submitted (stripped); an emptied field
+            writes `KEY=` (an explicit live clear that shadows the stale
+            unit-start process-env snapshot — see vision_llm.resolve_env).
+          - `key` empty KEEPS the stored secret; non-empty overwrites it;
+            `clear_key=1` clears it. A key is OPTIONAL (LAN Ollama needs none).
+          - `enabled` is the master allow-cloud toggle written as on/off.
+          - Applies WITHOUT restart: the client re-reads the .env on the next
+            deep pass.
+        """
+        from reachy_subconscious_expression_app.credentials import write_env_file
+        from reachy_subconscious_expression_app.guard import vision_llm as vl
+        updates = {
+            vl.VISION_LLM_URL_ENV: cfg.url.strip(),
+            vl.VISION_LLM_MODEL_ENV: cfg.model.strip(),
+            vl.VISION_LLM_ENABLED_ENV: "on" if cfg.enabled else "off",
+        }
+        if cfg.clear_key:
+            updates[vl.VISION_LLM_KEY_ENV] = ""
+        elif cfg.key.strip():
+            updates[vl.VISION_LLM_KEY_ENV] = cfg.key.strip()
+        try:
+            changed = write_env_file(updates)
+        except ValueError as e:
+            return JSONResponse(
+                {"ok": False, "error": str(e),
+                 "hint": "Values must be single-line (no newlines)."},
+                status_code=400)
+        status = vl.VisionLLMClient().status()
+        log.info("vision_llm/save: %d keys changed, configured=%s enabled=%s",
+                 changed, status["configured"], status["enabled"])
+        return JSONResponse({"ok": True, "changed": changed,
+                             "configured": status["configured"],
+                             "enabled": status["enabled"],
+                             "key_set": status["key_set"],
+                             "key_last4": status["key_last4"]})
+
+    @app.post("/settings/vision_llm/test", tags=["webui"], dependencies=_FAMILY,
+              responses={400: _ERR_400,
+                         502: {"model": ErrorResponse,
+                               "description": "Deep-pass endpoint call failed."}})
+    async def vision_llm_test(
+        req: VisionLLMTestRequest | None = None,
+    ) -> JSONResponse:
+        """Probe the configured deep-pass endpoint with a tiny synthetic frame.
+
+        Sends a 1x1 JPEG (NO camera, NO real image) so the operator can confirm
+        URL/model/key reachability without engaging guard mode. 400 if the
+        endpoint isn't configured/enabled; 502 if the call returns no verdict
+        (unreachable / auth / bad model / unparseable). On success reports the
+        labels the endpoint returned (often empty for a 1x1 frame — that's fine;
+        a parseable verdict means the round-trip works)."""
+        from reachy_subconscious_expression_app.guard.vision_llm import VisionLLMClient
+        client = VisionLLMClient()
+        if not client.is_configured():
+            return JSONResponse(
+                {"ok": False, "error": "deep-pass endpoint not configured",
+                 "hint": "Set URL + model and tick Enable, then save."},
+                status_code=400)
+        verdict = client.verify(_TINY_JPEG)
+        if verdict is None:
+            return JSONResponse(
+                {"ok": False, "error": "deep-pass endpoint call failed",
+                 "hint": "Check the URL, model name, and key; see the "
+                         "guard.vision_llm log for the upstream error."},
+                status_code=502)
+        return JSONResponse({"ok": True, "labels": list(verdict.labels),
+                             "description": verdict.description})
 
     @app.get("/personas", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)

@@ -329,4 +329,118 @@
 
 </section>
 
+<!-- M99 — Guard vision DEEP-PASS config panel (user-provided LLM-vision
+     endpoint + consensus). Mirrors the M93 network-TTS panel: file-backed
+     config re-read live, masked secret (set/unset + last-4, never echoed),
+     DEFAULT UNCONFIGURED so the guard stays detector-only until set. The
+     vision_llm context is only present on /settings, so it is if-gated. -->
+{% if vision_llm %}
+<section class="prompt-card"
+         x-data="{ saved: false, savedAt: null, error: null, busy: false,
+                   testing: false, testResult: null,
+                   configured: {{ 'true' if vision_llm.configured else 'false' }},
+                   enabled: {{ 'true' if vision_llm.enabled else 'false' }},
+                   keySet: {{ 'true' if vision_llm.key_set else 'false' }},
+                   keyLast4: {{ vision_llm.key_last4|tojson }} }">
+  <h3>
+    Guard vision deep-pass (M99)
+    <span class="badge on-device" x-show="configured" data-testid="vision-llm-configured">✓ configured</span>
+    <span class="badge" x-show="!configured" data-testid="vision-llm-unconfigured">not configured</span>
+  </h3>
+  <p class="muted" style="font-size:12px">
+    The Pi is too weak to run an LLM-vision model locally, so the guard's deep
+    pass calls an OpenAI-vision-compatible <code>/chat/completions</code> endpoint
+    you provide — a LAN <strong>Ollama</strong> (its <code>/v1</code> surface),
+    <strong>OpenRouter</strong>, or any OpenAI-vision API. On a person/animal
+    detection the frame is sent for a second opinion; the gallery records the
+    detector+LLM <em>consensus</em> (verified / preliminary / disputed). Stored in
+    <code>{{ env_path }}</code> — applies on the <strong>next sweep, no restart</strong>.
+    <strong>Default off</strong>: the guard stays detector-only until you set a
+    URL + model and tick <em>Enable deep pass</em>.
+  </p>
+  <form @submit.prevent="
+    busy = true; saved = false; error = null;
+    const fd = new FormData($el);
+    fetch('/settings/vision_llm/save', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: fd.get('url') || '', model: fd.get('model') || '',
+          key: fd.get('key') || '', clear_key: fd.get('clear_key') === '1',
+          enabled: fd.get('enabled') === '1',
+        }) })
+      .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+      .then(o => {
+        busy = false;
+        if (o.ok && o.body.ok) {
+          saved = true; savedAt = new Date().toLocaleTimeString();
+          configured = o.body.configured; enabled = o.body.enabled;
+          keySet = o.body.key_set; keyLast4 = o.body.key_last4;
+          $el.querySelector('input[name=key]').value = '';
+        } else { error = (o.body && o.body.error) || 'save failed'; }
+      })
+  ">
+    <table>
+      <tbody>
+        <tr>
+          <td style="white-space:nowrap"><code>URL</code></td>
+          <td><input type="text" name="url" value="{{ vision_llm.url }}"
+                     placeholder="http://10.0.0.30:11434/v1"
+                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+        </tr>
+        <tr>
+          <td style="white-space:nowrap"><code>MODEL</code></td>
+          <td><input type="text" name="model" value="{{ vision_llm.model }}"
+                     placeholder="llava (or qwen2-vl, gpt-4o-mini)"
+                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+        </tr>
+        <tr>
+          <td style="white-space:nowrap"><code>KEY</code></td>
+          <td>
+            <input type="password" name="key" value="" autocomplete="new-password"
+                   :placeholder="keySet ? 'unchanged — leave blank to keep' : 'optional — Ollama needs none'"
+                   style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+            <div class="muted" style="font-size:11px;margin-top:2px">
+              <template x-if="keySet">
+                <span data-testid="vision-llm-key-status">
+                  <span class="t-ok">•••••••••</span>
+                  key set<span x-show="keyLast4"> (ends …<span x-text="keyLast4"></span>)</span>
+                  — <label style="cursor:pointer"><input type="checkbox" name="clear_key" value="1"> clear on save</label>
+                </span>
+              </template>
+              <template x-if="!keySet">
+                <span data-testid="vision-llm-key-status">key not set</span>
+              </template>
+            </div>
+          </td>
+        </tr>
+        <tr>
+          <td style="white-space:nowrap"><code>ENABLE</code></td>
+          <td>
+            <label style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+              <input type="checkbox" name="enabled" value="1" :checked="enabled"
+                     data-testid="vision-llm-enabled">
+              <span>Enable deep pass (allow outbound calls to the endpoint)</span>
+            </label>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="actions">
+      <button type="submit" class="btn btn--primary" :disabled="busy">Save</button>
+      <button type="button" class="btn" :disabled="testing || !configured" @click="
+        testing = true; testResult = null;
+        fetch('/settings/vision_llm/test', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' }, body: '{}' })
+          .then(r => r.json())
+          .then(d => { testing = false; testResult = d; })
+      "><span x-text="testing ? 'checking...' : 'Test endpoint'"></span></button>
+      <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span> — live now</span>
+      <span class="t-danger" style="font-size:12px" x-show="error" x-text="error"></span>
+      <span class="muted" style="font-size:12px" x-show="testResult"
+            x-text="testResult ? (testResult.ok ? '✓ deep-pass endpoint OK' + (testResult.labels ? ' — saw: ' + testResult.labels.join(', ') : ' (no labels)') : '✗ ' + (testResult.error || 'failed') + (testResult.hint ? ' — ' + testResult.hint : '')) : ''"></span>
+    </div>
+  </form>
+</section>
+{% endif %}
+
 {% endblock %}
