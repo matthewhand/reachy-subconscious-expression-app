@@ -2130,6 +2130,29 @@ class Guardian:
                 log.debug("guard center-to-neutral failed (non-fatal)",
                           exc_info=True)
 
+        def _trigger_light_alarm() -> None:
+            # M98 — fire the whole-house intruder light alarm on a person/body
+            # lock-on (alongside the announce + emotion above). Flag-gated
+            # DEFAULT OFF (REACHY_GUARD_LIGHT_ALARM); ships dark. Best-effort +
+            # failure-isolated: light_alarm.trigger_alarm launches the strobe on
+            # its OWN daemon thread and returns immediately, so this never blocks
+            # the patrol loop, and any HA error inside is swallowed there. The
+            # strobe runs only WHILE guard stays engaged (and the patrol isn't
+            # stopping) — should_continue is polled before each flip so a guard
+            # disengage / sleep / e-stop ends the strobe promptly, then restores.
+            try:
+                from ..guard import light_alarm
+                light_alarm.trigger_alarm(
+                    should_continue=lambda: (
+                        self._guard_mode_active
+                        and not self._guard_stop.is_set()
+                        and not self._stop.is_set()
+                    ),
+                )
+            except Exception:
+                log.debug("guard light alarm trigger failed (non-fatal)",
+                          exc_info=True)
+
         def _play_guard_emotion(name: str) -> None:
             # Intruder-alert expression: play a named emotion DIRECTLY on the
             # shared robot handle. Unlike _play_primitive (which enqueues for the
@@ -2258,6 +2281,12 @@ class Guardian:
                     express_order=_express_order,
                     stand_up_straight=_stand_straight,
                     center_to_neutral=_center_to_neutral,
+                    # M98 — intruder light alarm (flag-gated, default OFF; ships
+                    # dark). Fired once per lock-on, in parallel with the alert
+                    # announce + emotion. trigger_alarm itself is a no-op unless
+                    # REACHY_GUARD_LIGHT_ALARM is set, so this is byte-for-byte
+                    # inert until the operator flips the flag live.
+                    trigger_light_alarm=_trigger_light_alarm,
                 )
             except Exception:
                 log.exception("guard patrol controller build failed; aborting patrol")

@@ -209,6 +209,15 @@ class PatrolController:
     alert_emotions: Sequence[str] = DEFAULT_ALERT_EMOTIONS
     play_emotion: Optional[Callable[[str], None]] = None
     choose: Callable[[Sequence[Any]], Any] = random.choice
+    # M98 — intruder light alarm. Fired ONCE per lock-on (in _on_detection,
+    # alongside announce + emotion), so it is naturally debounced to one alarm
+    # per detection burst — _on_detection runs only on the sweep->tracking
+    # transition, NOT every tracking frame while the same person stays in view.
+    # The sink launches the whole-house strobe on a daemon thread and returns
+    # immediately (guard.light_alarm.trigger_alarm); a failure must never wedge
+    # the patrol or block the alert/expression. None (default + most unit tests)
+    # = no light alarm, so existing behaviour is byte-for-byte unchanged.
+    trigger_light_alarm: Optional[Callable[[], None]] = None
     # ---- operator controls (guard.settings) ------------------------------
     # When False, a person/animal lock-on announces + tracks but plays NO
     # expressive alert emotion/"dance". Default True keeps the expressive burst.
@@ -400,6 +409,7 @@ class PatrolController:
         best = self._best(detections)
         self.announce(self._alert_text(detections))
         self._play_alert_emotion()
+        self._fire_light_alarm()
         self.track(best)
         self.tracking = True
         self._tracked_label = best.label
@@ -432,6 +442,23 @@ class PatrolController:
             self.play_emotion(name)
         except Exception:  # noqa: BLE001 — expression is a nicety, never load-bearing
             log.debug("guard alert emotion %r failed (non-fatal)", name, exc_info=True)
+
+    def _fire_light_alarm(self) -> None:
+        """M98 — fire the intruder light alarm on lock-on (best-effort).
+
+        No-op unless a ``trigger_light_alarm`` sink is injected (None in unit
+        tests + when the M98 flag is off, so existing behaviour is unchanged).
+        Fired once per lock-on (debounced to one alarm per detection burst).
+        The sink itself launches the strobe on a daemon thread and returns
+        immediately; any failure here is swallowed so the alarm can NEVER wedge
+        the patrol or block the alert/expression that already fired above.
+        """
+        if self.trigger_light_alarm is None:
+            return
+        try:
+            self.trigger_light_alarm()
+        except Exception:  # noqa: BLE001 — the alarm must never wedge the patrol
+            log.debug("guard light alarm trigger failed (non-fatal)", exc_info=True)
 
     def _match_tracked(
         self, detections: Sequence[Detection]

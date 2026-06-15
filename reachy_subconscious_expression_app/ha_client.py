@@ -111,3 +111,36 @@ def ha_post(path: str, body: dict | None = None, *,
         except Exception:
             pass
     return {"ok": True, "data": resp.text}
+
+
+def get_states(*, timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
+    """Convenience: GET /api/states.
+
+    Returns the same ``{ok, data, ...}`` envelope as :func:`ha_get`; ``data``
+    is the full entity-state list when ``ok``. Used by the guard light alarm
+    (M98) to enumerate lights, and by entity_search.
+    """
+    return ha_get("/api/states", timeout_s=timeout_s)
+
+
+def call_service(
+    domain: str,
+    service: str,
+    data: dict | None = None,
+    *,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+) -> dict:
+    """Call a Home Assistant service: POST /api/services/<domain>/<service>.
+
+    Thin wrapper over :func:`ha_post` so all callers share env/auth/error
+    handling. ``data`` is the service payload (e.g. ``{"entity_id": "light.x",
+    "rgb_color": [255, 0, 0]}``). Returns the ``{ok, data, ...}`` envelope.
+
+    Low-latency by design: the guard light-alarm strobe (M98) fires these
+    CONCURRENTLY from a thread pool at ~1.4 Hz, so the per-call timeout matters
+    — pass a short ``timeout_s`` to keep a slow/offline light from stalling a
+    strobe tick. The credentials (HA_URL/HA_TOKEN) are resolved by ``ha_post``
+    via the env populated from the user's .env; the token is never logged.
+    """
+    return ha_post(f"/api/services/{domain}/{service}", data or {},
+                   timeout_s=timeout_s)
