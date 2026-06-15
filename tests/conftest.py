@@ -234,3 +234,42 @@ def _isolate_conv_inject_and_pre_prompt_files(monkeypatch, tmp_path):
     pre_prompt = tmp_path / "pending-notifications.jsonl"
     monkeypatch.setattr(notif, "PRE_PROMPT_FILE", pre_prompt)
     monkeypatch.setattr(notif_silent, "PRE_PROMPT_FILE", pre_prompt)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_slack_integration(monkeypatch, tmp_path):
+    """M95 — keep every test off the operator's live Slack config + secrets.
+
+    Two surfaces to isolate:
+
+      * The plain file-backed config (``channel_id`` / ``public_base_url`` /
+        ``enabled``). ``slack.CONFIG_FILE`` is resolved *at import time* via
+        ``persistent_path("REACHY_SLACK_CONFIG_FILE", "slack-config.json")``,
+        so setting the env var per-test is too late — we monkeypatch the
+        already-resolved module attribute to a per-test tmp path (and set the
+        env var too, for any code that re-resolves). Without this a config
+        roundtrip test would clobber the running robot's slack-config.json.
+
+      * The ``SLACK_*`` env/credentials. The bot/app tokens and the env-tier
+        config overrides (``SLACK_CHANNEL_ID`` / ``SLACK_PUBLIC_BASE_URL`` /
+        ``SLACK_ENABLED``) are cleared from ``os.environ`` so a host that has
+        the operator's real values exported can't flip ``is_configured`` /
+        ``is_enabled`` under a test that only touches the file tier. The
+        secrets ``.env`` itself is already redirected by
+        ``_isolate_credentials_env_file`` above (same ``DEFAULT_ENV_FILE``),
+        so a clean process-env here means tokens read as unset by default.
+
+    Tests that want specific values set them explicitly (env, the config file
+    via ``slack.set_config``, or the credentials path).
+    """
+    from reachy_subconscious_expression_app.integrations import slack
+
+    cfg = tmp_path / "slack-config.json"
+    monkeypatch.setenv("REACHY_SLACK_CONFIG_FILE", str(cfg))
+    monkeypatch.setattr(slack, "CONFIG_FILE", cfg)
+
+    for var in (
+        "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN",
+        "SLACK_CHANNEL_ID", "SLACK_PUBLIC_BASE_URL", "SLACK_ENABLED",
+    ):
+        monkeypatch.delenv(var, raising=False)

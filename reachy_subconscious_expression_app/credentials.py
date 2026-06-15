@@ -157,6 +157,15 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     CredentialSpec("PLEX_TOKEN", "Plex X-Plex-Token",
                    "From any Plex Web Get Info → View XML URL (after X-Plex-Token=).",
                    example="…"),
+    # Slack (M95 — first Integrations-tab integration)
+    CredentialSpec("SLACK_BOT_TOKEN", "Slack bot token (xoxb-)",
+                   "Bot OAuth token used to POST messages + upload images to "
+                   "the channel. Needs chat:write + files:write scopes.",
+                   example="xoxb-…"),
+    CredentialSpec("SLACK_APP_TOKEN", "Slack app token (xapp-)",
+                   "App-level token, STORED for a future socket-mode / inbound "
+                   "path. UNUSED for posting today — safe to leave unset.",
+                   example="xapp-…"),
 )
 
 

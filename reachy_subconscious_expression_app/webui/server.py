@@ -198,6 +198,9 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/notify/narrator",
     "/credentials/set",
     "/credentials/clear",
+    "/integrations/config",      # M95 — form POST from the Integrations tab
+    "/integrations/secret",      # M95 — token set/clear (multipart FormData)
+    "/integrations/test",        # M95 — "Send test message" button
     "/agents/select",
     "/agents/enabled",
     "/agents/submit",
@@ -394,6 +397,7 @@ SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
         ("skills", "Skills"),
         ("agents", "Agents"),
         ("mcp_bridges", "MCP Bridges"),
+        ("integrations", "Integrations"),
     ]),
 ]
 SETTINGS_SLUGS = {slug for _, items in SETTINGS_NAV for slug, _ in items}
@@ -1249,6 +1253,36 @@ def _interpret_mode_payload() -> dict:
 from .routers import register_all as _register_all_routers  # noqa: E402
 
 _register_all_routers(app)
+
+
+# ---------- M95 — integrations dispatcher (network-capable process) -------
+#
+# The WebUI is the network-capable, non-motor process, so it owns the
+# integrations dispatcher: a daemon poller that tails the categorisation ring
+# and fans each NEW event out to every enabled integration (Slack today). We
+# start it on the ASGI `startup` event — NOT at import time — so merely
+# importing `server` (as the whole test suite does) never spawns a background
+# thread or touches the network. `spawn_default_dispatcher` is a no-op when no
+# integration is registered, and the loop is best-effort (it can never crash
+# the WebUI). Disable entirely with REACHY_INTEGRATIONS_DISABLED=1.
+
+_integrations_dispatcher = None  # populated at startup; kept for introspection/stop
+
+
+@app.on_event("startup")
+async def _start_integrations_dispatcher() -> None:
+    global _integrations_dispatcher
+    if os.environ.get("REACHY_INTEGRATIONS_DISABLED", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    ):
+        log.info("integrations dispatcher disabled via REACHY_INTEGRATIONS_DISABLED")
+        return
+    try:
+        from ..integrations import registry as _ireg  # noqa: F401 (self-registers Slack)
+        from ..integrations.dispatcher import spawn_default_dispatcher
+        _integrations_dispatcher = spawn_default_dispatcher()
+    except Exception:
+        log.exception("integrations dispatcher: startup hook raised (non-fatal)")
 
 
 # ---------- M53 — re-export moved public response models -----------------

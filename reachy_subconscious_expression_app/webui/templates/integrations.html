@@ -1,0 +1,279 @@
+{% extends "base.html" %}
+{% block content %}
+
+{# ------------------------------------------------------------------ #}
+{# M95 — Integrations tab.                                            #}
+{#                                                                    #}
+{# Lists every registered integration generically with a routing-     #}
+{# board-style severity badge, then renders a per-integration config  #}
+{# panel (only Slack today). The router passes:                       #}
+{#   integrations  — registry.status_rows() (one dict per integration)#}
+{#   ready_count   — how many are severity == 'ready'                 #}
+{#   total_count   — len(integrations)                                #}
+{# The Slack row additionally carries channel_id / public_base_url /  #}
+{# secrets (masked set/length/last4 — NEVER the token) / anim_frames. #}
+{# No secret VALUE is ever placed in the page.                        #}
+{# ------------------------------------------------------------------ #}
+
+{% macro sev_badge(row) %}
+  {# Reuse the routing-board severity → colour mapping (grey/green/red). #}
+  {% if row.severity == 'ready' %}
+    <span class="badge" style="color:var(--ok);border-color:#2d5a35"
+          data-testid="integration-badge-{{ row.key }}">enabled</span>
+  {% elif row.severity == 'unusable' %}
+    <span class="badge" style="color:#dc2626;border-color:#7f1d1d"
+          data-testid="integration-badge-{{ row.key }}">{{ row.detail|default('unusable') }}</span>
+  {% elif row.severity == 'idle' %}
+    <span class="badge" style="color:#7eb6ff;border-color:#2d4a6a"
+          data-testid="integration-badge-{{ row.key }}">ready (off)</span>
+  {% else %}
+    <span class="badge" style="color:#888"
+          data-testid="integration-badge-{{ row.key }}">not configured</span>
+  {% endif %}
+{% endmacro %}
+
+<section>
+  <h2>Integrations (M95)</h2>
+  <p class="muted">
+    Outbound bridges from the live categorisation pipeline to external
+    services. When an integration is <strong>configured</strong> and
+    <strong>enabled</strong>, each newly categorised utterance is posted to
+    it (debounced) by the integrations dispatcher running in the WebUI
+    process. Adding a new integration adds <em>one</em> registry entry — this
+    tab renders the rest generically.
+  </p>
+</section>
+
+<div data-testid="integrations-summary"
+     style="display:flex;gap:10px;align-items:center;margin:12px 0;flex-wrap:wrap">
+  <span class="badge{{ ' on-device' if ready_count else '' }}"
+        data-testid="integrations-summary-count">{{ ready_count }} of {{ total_count }} enabled</span>
+</div>
+
+<h3>Registered integrations</h3>
+<div class="scroll-x">
+<table data-testid="integrations-table">
+  <thead><tr><th>Integration</th><th>Status</th><th>Detail</th></tr></thead>
+  <tbody>
+    {% for row in integrations %}
+      <tr data-testid="integration-row-{{ row.key }}">
+        <td><code>{{ row.display_name }}</code>
+            <div class="muted" style="font-size:11px">{{ row.key }}</div></td>
+        <td>{{ sev_badge(row) }}</td>
+        <td class="muted" style="font-size:12px">{{ row.detail }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{# ---------------- Slack config panel ----------------------------- #}
+{% for row in integrations %}
+  {% if row.key == 'slack' %}
+  <section class="prompt-card" style="margin-top:20px"
+           data-testid="slack-panel"
+           x-data='{
+             enabled: {{ "true" if row.enabled else "false" }},
+             channelId: {{ row.channel_id|default("")|tojson }},
+             baseUrl: {{ row.public_base_url|default("")|tojson }},
+             botSet: {{ "true" if row.secrets.SLACK_BOT_TOKEN.set else "false" }},
+             botLast4: {{ row.secrets.SLACK_BOT_TOKEN.last4|default("")|tojson }},
+             appSet: {{ "true" if row.secrets.SLACK_APP_TOKEN.set else "false" }},
+             appLast4: {{ row.secrets.SLACK_APP_TOKEN.last4|default("")|tojson }},
+             busy: false, saved: false, error: null,
+             tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
+             testing: false, testResult: null,
+             postConfig() {
+               this.busy = true; this.saved = false; this.error = null;
+               const fd = new FormData();
+               fd.append("key", "slack");
+               fd.append("enabled", this.enabled ? "1" : "0");
+               fd.append("channel_id", this.channelId);
+               fd.append("public_base_url", this.baseUrl);
+               return fetch("/integrations/config", { method: "POST", body: fd })
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   this.busy = false;
+                   if (o.ok && o.body.ok) {
+                     this.saved = true; setTimeout(() => this.saved = false, 2500);
+                   } else { this.error = (o.body && o.body.error) || "save failed"; }
+                 })
+                 .catch(() => { this.busy = false; this.error = "network error"; });
+             },
+             saveToken(key) {
+               this.tokenBusy = true; this.tokenError = null;
+               const fd = new FormData();
+               fd.append("key", key); fd.append("action", "set");
+               fd.append("value", this.tokenValue);
+               fetch("/integrations/secret", { method: "POST", body: fd })
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   this.tokenBusy = false;
+                   if (o.ok && o.body.ok) { location.reload(); }
+                   else { this.tokenError = (o.body && o.body.error) || "save failed"; }
+                 })
+                 .catch(() => { this.tokenBusy = false; this.tokenError = "network error"; });
+             },
+             clearToken(key, label) {
+               if (!confirm("Clear " + label + "?")) return;
+               const fd = new FormData();
+               fd.append("key", key); fd.append("action", "clear");
+               fetch("/integrations/secret", { method: "POST", body: fd })
+                 .then(() => location.reload());
+             },
+             sendTest() {
+               this.testing = true; this.testResult = null;
+               const fd = new FormData(); fd.append("key", "slack");
+               fetch("/integrations/test", { method: "POST", body: fd })
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   this.testing = false;
+                   this.testResult = (o.ok && o.body.ok)
+                     ? { ok: true, msg: "Sent — check the channel." }
+                     : { ok: false, msg: (o.body && o.body.error) || "send failed" };
+                 })
+                 .catch(() => { this.testing = false;
+                   this.testResult = { ok: false, msg: "network error" }; });
+             }
+           }'>
+    <h3 style="margin-top:0">
+      Slack
+      {{ sev_badge(row) }}
+    </h3>
+    <p class="muted" style="font-size:12px">
+      Posts a one-line analysis summary (intent / primitives / intensity /
+      heard text) + a deep link to <code>/diary</code> for each categorised
+      utterance, with an animated GIF of the last {{ row.anim_frames }} guard
+      frames attached when available. The bot token is read at post time —
+      <strong>no restart needed</strong> after setting it.
+    </p>
+
+    {# --- enable toggle + plain config --------------------------- #}
+    <div style="display:flex;align-items:center;gap:8px;margin:10px 0">
+      <input type="checkbox" id="slack-enabled" x-model="enabled"
+             data-testid="slack-enabled-toggle">
+      <label for="slack-enabled">Enabled — fan categorised events to the channel</label>
+    </div>
+
+    <div style="margin:8px 0">
+      <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
+             for="slack-channel">Channel ID <code>SLACK_CHANNEL_ID</code> (required)</label>
+      <input type="text" id="slack-channel" x-model="channelId"
+             placeholder="C0123456789" data-testid="slack-channel-id"
+             style="width:100%;max-width:420px;background:var(--bg-3);color:var(--fg);
+                    border:1px solid var(--border);padding:6px;font-family:var(--mono);
+                    font-size:12px;box-sizing:border-box">
+    </div>
+
+    <div style="margin:8px 0">
+      <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
+             for="slack-baseurl">Public base URL <code>SLACK_PUBLIC_BASE_URL</code> (for the diary deep link)</label>
+      <input type="text" id="slack-baseurl" x-model="baseUrl"
+             placeholder="https://reachy.example.net" data-testid="slack-public-base-url"
+             style="width:100%;max-width:420px;background:var(--bg-3);color:var(--fg);
+                    border:1px solid var(--border);padding:6px;font-family:var(--mono);
+                    font-size:12px;box-sizing:border-box">
+    </div>
+
+    <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn btn--primary btn--small" data-testid="slack-save-config"
+              :disabled="busy" @click="postConfig()">Save config</button>
+      <span class="saved-flash" x-show="saved" x-cloak data-testid="slack-saved-flash">✓ saved</span>
+      <span class="t-danger" style="font-size:12px" x-show="error" x-cloak
+            x-text="error" data-testid="slack-config-error"></span>
+    </div>
+
+    {# --- masked tokens (set/clear via the credentials path) ------ #}
+    <h4 style="margin:16px 0 6px">Tokens</h4>
+    <p class="muted" style="font-size:11px;margin:0 0 8px">
+      Stored masked in the .env via the credentials path (ADMIN). The value is
+      never shown back — only set/last-4. Rotate by setting again.
+    </p>
+
+    {# bot token #}
+    <div data-testid="slack-bot-token-row"
+         style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0">
+      <code style="min-width:160px">SLACK_BOT_TOKEN</code>
+      <template x-if="botSet">
+        <span class="badge on-device" data-testid="slack-bot-token-status">set ••••<span x-text="botLast4"></span></span>
+      </template>
+      <template x-if="!botSet">
+        <span class="badge" style="color:#888" data-testid="slack-bot-token-status">unset</span>
+      </template>
+      <button class="btn btn--small" data-testid="slack-bot-token-set"
+              @click="tokenModal = 'SLACK_BOT_TOKEN'; tokenValue = ''; tokenError = null">
+        <span x-text="botSet ? 'Rotate' : 'Set'"></span>
+      </button>
+      <button class="btn btn--danger btn--small" data-testid="slack-bot-token-clear"
+              x-show="botSet" @click="clearToken('SLACK_BOT_TOKEN', 'SLACK_BOT_TOKEN')">Clear</button>
+    </div>
+
+    {# app token (stored, unused for posting today) #}
+    <div data-testid="slack-app-token-row"
+         style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0">
+      <code style="min-width:160px">SLACK_APP_TOKEN</code>
+      <template x-if="appSet">
+        <span class="badge on-device" data-testid="slack-app-token-status">set ••••<span x-text="appLast4"></span></span>
+      </template>
+      <template x-if="!appSet">
+        <span class="badge" style="color:#888" data-testid="slack-app-token-status">unset</span>
+      </template>
+      <button class="btn btn--small" data-testid="slack-app-token-set"
+              @click="tokenModal = 'SLACK_APP_TOKEN'; tokenValue = ''; tokenError = null">
+        <span x-text="appSet ? 'Rotate' : 'Set'"></span>
+      </button>
+      <button class="btn btn--danger btn--small" data-testid="slack-app-token-clear"
+              x-show="appSet" @click="clearToken('SLACK_APP_TOKEN', 'SLACK_APP_TOKEN')">Clear</button>
+      <span class="muted" style="font-size:11px">(stored for a future inbound path; unused for posting)</span>
+    </div>
+
+    {# token set/rotate modal — shared, keyed by tokenModal #}
+    <div x-show="tokenModal" x-cloak data-testid="slack-token-modal"
+         @keydown.escape.window="tokenModal = null"
+         style="position:fixed;inset:0;background:rgba(0,0,0,0.6);
+                display:flex;align-items:center;justify-content:center;z-index:1000">
+      <div @click.outside="tokenModal = null"
+           style="background:var(--bg-2);border:1px solid var(--border);
+                  padding:20px;min-width:420px;max-width:90vw">
+        <h4 style="margin-top:0">Set <code x-text="tokenModal"></code></h4>
+        <p class="muted" style="font-size:12px;margin:4px 0 12px">
+          Stored masked in the .env. Overwrites any current value — the old
+          token is not recoverable.
+        </p>
+        <input type="password" x-model="tokenValue" placeholder="paste token…"
+               data-testid="slack-token-input"
+               @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
+               x-init="$nextTick(() => $el.focus())"
+               style="width:100%;background:var(--bg-3);color:var(--fg);
+                      border:1px solid var(--border);padding:6px;
+                      font-family:var(--mono);font-size:12px;box-sizing:border-box">
+        <div x-show="tokenError" class="t-danger" style="font-size:11px;margin-top:6px"
+             x-text="tokenError" data-testid="slack-token-error"></div>
+        <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn btn--small" @click="tokenModal = null">Cancel</button>
+          <button class="btn btn--primary btn--small" data-testid="slack-token-save"
+                  :disabled="tokenBusy || !tokenValue" @click="saveToken(tokenModal)">Save</button>
+        </div>
+      </div>
+    </div>
+
+    {# --- send test message ------------------------------------- #}
+    <h4 style="margin:16px 0 6px">Test</h4>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <button class="btn btn--small" data-testid="slack-send-test"
+              :disabled="testing" @click="sendTest()">
+        <span x-text="testing ? 'Sending…' : 'Send test message'"></span>
+      </button>
+      <span x-show="testResult" x-cloak data-testid="slack-test-result"
+            :class="testResult && testResult.ok ? 't-ok' : 't-danger'"
+            style="font-size:12px" x-text="testResult ? testResult.msg : ''"></span>
+    </div>
+    <p class="muted" style="font-size:11px;margin-top:6px">
+      Posts a one-line test message using the already-stored bot token +
+      channel. Requires the token and channel ID to be set.
+    </p>
+  </section>
+  {% endif %}
+{% endfor %}
+
+{% endblock %}

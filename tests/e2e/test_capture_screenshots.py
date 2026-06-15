@@ -63,7 +63,7 @@ TABS = [
     "settings",
     "backends", "voice", "prompts",
     "personas", "wake_words", "credentials",
-    "tools", "skills", "agents", "mcp_bridges",
+    "tools", "skills", "agents", "mcp_bridges", "integrations",
 ]
 
 
