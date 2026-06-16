@@ -465,7 +465,7 @@ class SubconsciousService:
                 # File-backed config so the WebUI edits apply live. Failures
                 # swallowed — never blocks the motor loop.
                 try:
-                    from ..night_volume import spawn_default_scheduler
+                    from ..audio.night_volume import spawn_default_scheduler
                     night_volume_sched = spawn_default_scheduler()
                 except Exception:
                     log.exception(

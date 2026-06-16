@@ -32,7 +32,7 @@ from ..schema import MotionDesire
 from ..subconscious.service import SubconsciousService
 from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
-from ..volume import VolumeController
+from ..audio.volume import VolumeController
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import mode_map as wake_mode_map
 from ..wakewords import registry as wakeword_registry

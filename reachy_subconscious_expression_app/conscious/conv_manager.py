@@ -33,7 +33,7 @@ import logging
 import threading
 
 from ..queue import DesiresQueue
-from ..volume import VolumeController
+from ..audio.volume import VolumeController
 from .conv_agent_tool import install_agent_tool, remove_agent_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool

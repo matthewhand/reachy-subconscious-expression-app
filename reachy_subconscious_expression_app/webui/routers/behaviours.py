@@ -88,7 +88,7 @@ def register(app) -> None:
     async def get_night_volume() -> dict:
         """M58 — night-volume status: effective config + current phase
         (day / night / disabled) + the stored pre-night day level."""
-        from reachy_subconscious_expression_app import night_volume
+        from reachy_subconscious_expression_app.audio import night_volume
 
         return night_volume.status()
 
@@ -99,7 +99,7 @@ def register(app) -> None:
         only the supplied fields change. The scheduler re-reads the file
         every minute, so edits apply without a restart. 400 on a malformed
         HH:MM."""
-        from reachy_subconscious_expression_app import night_volume
+        from reachy_subconscious_expression_app.audio import night_volume
 
         try:
             cfg = night_volume.set_config(
