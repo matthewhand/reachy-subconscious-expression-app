@@ -986,7 +986,7 @@ def execute_desire(
     # operator can curate which expressions leave the head level vs facing down.
     # Best-effort; never raises into the motor path.
     try:
-        from ..activity_diary import log_activity
+        from ..behaviours.activity_diary import log_activity
         log_activity(
             primitive=primitive_name,
             kind=kind,

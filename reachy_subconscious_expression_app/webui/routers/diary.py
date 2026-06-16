@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 def register(app) -> None:
     from .. import server as S
-    from ...activity_diary import read_activities, summarize
+    from ...behaviours.activity_diary import read_activities, summarize
 
     _render = S._render
     _FAMILY = S._FAMILY

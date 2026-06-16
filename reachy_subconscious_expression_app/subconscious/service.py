@@ -21,10 +21,10 @@ import signal
 import threading
 import time
 
-from .. import antenna as antenna_mod
-from .. import autosleep as autosleep_mod
-from .. import power as power_mod
-from ..auto_quiet import spawn_default_controller
+from ..behaviours import antenna as antenna_mod
+from ..behaviours import autosleep as autosleep_mod
+from ..behaviours import power as power_mod
+from ..behaviours.auto_quiet import spawn_default_controller
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..notifications import drain_notifications_to_desires
 from ..notifications.mqtt_sub import spawn_default_subscriber

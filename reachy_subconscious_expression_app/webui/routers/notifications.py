@@ -327,7 +327,7 @@ def register(app) -> None:
         lands in `components/schemas`. `seconds` is constrained to `>= 1` via
         the model; invalid values surface as 422 from the schema layer.
         """
-        from reachy_subconscious_expression_app.auto_quiet import record_quiet_source
+        from reachy_subconscious_expression_app.behaviours.auto_quiet import record_quiet_source
         from reachy_subconscious_expression_app.notifications import (
             DEFAULT_QUIET_WINDOW_S, set_quiet_window,
         )
@@ -345,7 +345,7 @@ def register(app) -> None:
         """M20.8 — clear quiet mode immediately. Any non-critical notifications
         that accumulated during the window will be delivered (or batched on the
         next tick, depending on count) per the drainer's normal logic."""
-        from reachy_subconscious_expression_app.auto_quiet import record_quiet_source
+        from reachy_subconscious_expression_app.behaviours.auto_quiet import record_quiet_source
         from reachy_subconscious_expression_app.notifications import clear_quiet_mode
         cleared = clear_quiet_mode()
         # M50.2 — a DELETE is also a manual action; mark the cooldown so the

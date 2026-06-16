@@ -163,7 +163,7 @@ def _ambient_bands_view() -> list[dict]:
     """The 5 classes with their ``[lo, hi)`` RMS range + the antenna height
     each maps to — everything the UI needs to render the editor + ranges."""
     from reachy_subconscious_expression_app.wakewords.ambient_noise import thresholds
-    from reachy_subconscious_expression_app import antenna
+    from reachy_subconscious_expression_app.behaviours import antenna
 
     th = thresholds()
     fr = antenna.band_fractions()

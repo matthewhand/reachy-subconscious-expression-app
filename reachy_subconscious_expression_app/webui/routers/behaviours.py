@@ -66,7 +66,7 @@ def register(app) -> None:
     @app.get("/autosleep", tags=["control"])
     async def get_autosleep() -> dict:
         """Current auto-sleep config (``enabled`` + ``idle_s``)."""
-        from reachy_subconscious_expression_app import autosleep
+        from reachy_subconscious_expression_app.behaviours import autosleep
 
         enabled, idle_s = autosleep.config()
         return {"enabled": enabled, "idle_s": idle_s}
@@ -76,7 +76,7 @@ def register(app) -> None:
     async def set_autosleep(body: _AutoSleepBody) -> JSONResponse:
         """Persist auto-sleep config (FAMILY). 400 if ``idle_s`` <= 0. The
         subconscious + guardian re-read it live (within ~a tick)."""
-        from reachy_subconscious_expression_app import autosleep
+        from reachy_subconscious_expression_app.behaviours import autosleep
 
         if not autosleep.set_config(enabled=body.enabled, idle_s=body.idle_s):
             return JSONResponse(
@@ -120,7 +120,7 @@ def register(app) -> None:
         contract is missing), and the persisted ``override`` value."""
         from dataclasses import asdict
 
-        from reachy_subconscious_expression_app import power
+        from reachy_subconscious_expression_app.behaviours import power
 
         state = power.read_power_state() or {}
         forced = power.read_manual_override()
@@ -140,7 +140,7 @@ def register(app) -> None:
         the detector chain decides. 400 on anything else. The power
         controller's ManualOverrideDetector re-reads the file every poll
         (~10 s), so the change ripples without a restart."""
-        from reachy_subconscious_expression_app import power
+        from reachy_subconscious_expression_app.behaviours import power
 
         try:
             power.set_manual_override(body.override)
@@ -153,7 +153,7 @@ def register(app) -> None:
     @app.get("/antenna", tags=["control"])
     async def get_antenna() -> dict:
         """Whether the antennas-follow-noise animation is enabled (default off)."""
-        from reachy_subconscious_expression_app import antenna
+        from reachy_subconscious_expression_app.behaviours import antenna
 
         return {"enabled": antenna.enabled()}
 
@@ -161,7 +161,7 @@ def register(app) -> None:
     async def set_antenna(body: _AntennaBody) -> JSONResponse:
         """Enable/disable the antennas-follow-noise animation (FAMILY). The
         subconscious picks it up live."""
-        from reachy_subconscious_expression_app import antenna
+        from reachy_subconscious_expression_app.behaviours import antenna
 
         antenna.set_enabled(body.enabled)
         return JSONResponse({"ok": True, "enabled": body.enabled})

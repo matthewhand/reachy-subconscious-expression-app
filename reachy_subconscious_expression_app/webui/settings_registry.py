@@ -137,12 +137,12 @@ class Setting:
 
 
 def _antenna_get() -> dict:
-    from .. import antenna
+    from ..behaviours import antenna
     return {"enabled": antenna.enabled()}
 
 
 def _antenna_put(v: dict) -> tuple[bool, str]:
-    from .. import antenna
+    from ..behaviours import antenna
     try:
         antenna.set_enabled(bool(v["enabled"]))
         return True, ""
@@ -151,13 +151,13 @@ def _antenna_put(v: dict) -> tuple[bool, str]:
 
 
 def _autosleep_get() -> dict:
-    from .. import autosleep
+    from ..behaviours import autosleep
     enabled, idle_s = autosleep.config()
     return {"enabled": enabled, "idle_s": idle_s}
 
 
 def _autosleep_put(v: dict) -> tuple[bool, str]:
-    from .. import autosleep
+    from ..behaviours import autosleep
     try:
         ok = autosleep.set_config(enabled=bool(v["enabled"]), idle_s=float(v["idle_s"]))
         return (ok, "" if ok else "idle_s must be a positive number")

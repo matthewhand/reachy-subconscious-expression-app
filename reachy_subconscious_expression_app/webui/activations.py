@@ -204,7 +204,7 @@ def _auto_quiet_history_file() -> Path:
     """The M50.2 auto-quiet activation JSONL. Resolved the same way the
     producer (``auto_quiet.AUTO_QUIET_HISTORY_FILE``) does — env override
     wins so tests redirect it to tmp."""
-    from .. import auto_quiet
+    from ..behaviours import auto_quiet
     return Path(os.environ.get(
         "REACHY_AUTO_QUIET_HISTORY_FILE", str(auto_quiet.AUTO_QUIET_HISTORY_FILE)
     ))

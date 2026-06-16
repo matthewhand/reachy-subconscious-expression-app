@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .. import autosleep
+from ..behaviours import autosleep
 from .. import live_contracts
 from ..capabilities import (
     GUARD_WAKE_MODEL,
@@ -2395,7 +2395,7 @@ class Guardian:
                 # BEFORE we reset to neutral, so the operator can see which guard
                 # expressions leave the head facing down. Best-effort.
                 try:
-                    from ..activity_diary import log_activity
+                    from ..behaviours.activity_diary import log_activity
                     log_activity(primitive=name, kind=kind, mode="guard",
                                  source="guard", intent="alert")
                 except Exception:
