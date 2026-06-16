@@ -24,7 +24,7 @@ from reachy_subconscious_expression_app import ha_client  # noqa: E402 (after py
 
 # external_tools is a flat directory; add it to the path so we can import
 # each tool by its file stem (the same way the conv app's loader does).
-EXT_TOOLS = Path(__file__).resolve().parent.parent / "external_tools"
+EXT_TOOLS = Path(__file__).resolve().parents[3] / "external_tools"
 sys.path.insert(0, str(EXT_TOOLS))
 
 
