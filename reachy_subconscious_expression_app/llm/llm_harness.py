@@ -122,8 +122,8 @@ def resolve_bridge_launch(
     bridge is now a registry entry whose env values use `${VAR}` notation
     and get expanded against {.env, os.environ}.
     """
-    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
-    from reachy_subconscious_expression_app.mcp_launch import resolve_server
+    from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
+    from reachy_subconscious_expression_app.integrations.mcp_launch import resolve_server
 
     registry = registry or MCPRegistry()
     server = registry.get(bridge_name)
@@ -159,7 +159,7 @@ async def _open_mcp_bridge(stack: AsyncExitStack, bridge_name: str) -> list[_MCP
     """Launch a stdio MCP bridge inside `stack`; return its tools as _MCPProxyTool list."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
 
     cfg = resolve_bridge_launch(bridge_name)
     registry = MCPRegistry()
@@ -318,7 +318,7 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
             sys_prompt = f"{p.attitude}\n\n{sys_prompt}"
             log.info("persona=%s voice=%s wake_emotion=%s", p.name, p.voice, p.wake_emotion)
 
-    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
     mcp_addendum = MCPRegistry().aggregated_prompt_addendum()
     if mcp_addendum:
         sys_prompt = f"{sys_prompt}\n\n{mcp_addendum}"

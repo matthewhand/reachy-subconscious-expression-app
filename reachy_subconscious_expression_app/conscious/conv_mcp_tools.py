@@ -403,7 +403,7 @@ def _enabled_bridge_ids(registry: Any = None) -> List[str]:
     """Ids of the registry's ENABLED bridges (best-effort, never raises)."""
     try:
         if registry is None:
-            from ..mcp_registry import MCPRegistry
+            from ..integrations.mcp_registry import MCPRegistry
             registry = MCPRegistry()
         return [s.id for s in registry.list_enabled()]
     except Exception:

@@ -296,7 +296,7 @@ def run_alarm(
         flip_s / max_s: override the env-resolved flip interval + duration cap.
     """
     if get_states is None or call_service is None:
-        from .. import ha_client
+        from ..integrations import ha_client
         get_states = get_states or ha_client.get_states
         call_service = call_service or ha_client.call_service
     clock = clock or time.monotonic

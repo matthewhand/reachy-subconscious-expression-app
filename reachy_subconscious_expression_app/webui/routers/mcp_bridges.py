@@ -40,7 +40,7 @@ def register(app) -> None:
              dependencies=_ADMIN)
     async def mcp_bridges(request: Request) -> HTMLResponse:
         import json as _json
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         reg = MCPRegistry()
         base = reg.read_base_config()
         aggregate = reg.aggregate_with_base()
@@ -56,7 +56,7 @@ def register(app) -> None:
     @app.post("/mcp_bridges/toggle", tags=["admin"], dependencies=_ADMIN)
     async def mcp_bridges_toggle(server_id: str = Form(...),
                                  enabled: str = Form(...)) -> JSONResponse:
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         reg = MCPRegistry()
         want = enabled.lower() in ("1", "true", "on", "yes")
         ok = reg.enable(server_id) if want else reg.disable(server_id)
@@ -65,7 +65,7 @@ def register(app) -> None:
     @app.post("/mcp_bridges/prompt_fragment", tags=["admin"], dependencies=_ADMIN)
     async def mcp_bridges_prompt_fragment(server_id: str = Form(...),
                                            text: str = Form("")) -> JSONResponse:
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         reg = MCPRegistry()
         ok = reg.set_prompt_fragment(server_id, text)
         return JSONResponse({"ok": ok, "server_id": server_id, "bytes": len(text)})
@@ -77,7 +77,7 @@ def register(app) -> None:
         tools: str = Form(""),
     ) -> JSONResponse:
         """M29.3 — set per-tool whitelist/blacklist. `tools` is comma-separated."""
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         names = [t.strip() for t in tools.split(",") if t.strip()]
         reg = MCPRegistry()
         ok = reg.set_tool_filter(server_id, mode, names)
@@ -97,7 +97,7 @@ def register(app) -> None:
         """M29.4 — register a user-supplied MCP server. `args` is comma-separated;
         `env_json` is a JSON object of `{"KEY": "value" or "${VAR}"}` pairs."""
         import json as _json
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry, MCPServerConfig
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry, MCPServerConfig
         try:
             env_dict = _json.loads(env_json) if env_json.strip() else {}
             if not isinstance(env_dict, dict):
@@ -130,7 +130,7 @@ def register(app) -> None:
     @app.post("/mcp_bridges/remove", tags=["admin"], dependencies=_ADMIN)
     async def mcp_bridges_remove(server_id: str = Form(...)) -> JSONResponse:
         """M29.4 — remove a custom server (preloaded servers cannot be removed)."""
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         reg = MCPRegistry()
         ok = reg.remove(server_id)
         return JSONResponse({"ok": ok, "server_id": server_id})
@@ -138,7 +138,7 @@ def register(app) -> None:
     @app.get("/mcp_bridges/base", tags=["admin"], dependencies=_ADMIN)
     async def mcp_bridges_get_base() -> JSONResponse:
         """M29.6 — return the user's base mcpServers JSON + the live aggregate."""
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         reg = MCPRegistry()
         return JSONResponse({
             "base": reg.read_base_config(),
@@ -151,7 +151,7 @@ def register(app) -> None:
         """M29.6 — accept a Claude-Desktop-shaped mcpServers JSON (or a bare
         `{id: {...}}` dict) as the launch base."""
         import json as _json
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         try:
             data = _json.loads(payload)
         except Exception as e:
@@ -179,7 +179,7 @@ def register(app) -> None:
     @app.post("/mcp_bridges/base/clear", tags=["admin"], dependencies=_ADMIN)
     async def mcp_bridges_clear_base() -> JSONResponse:
         """M29.6 — remove the user-supplied base config."""
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         cleared = MCPRegistry().clear_base_config()
         return JSONResponse({"ok": True, "cleared": cleared})
 
@@ -198,7 +198,7 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.llm.llm_harness import (
             resolve_bridge_launch, _apply_tool_filter,
         )
-        from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+        from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
 
         reg = MCPRegistry()
         server = reg.get(server_id)

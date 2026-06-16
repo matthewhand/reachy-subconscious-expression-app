@@ -204,7 +204,7 @@ def _probe_wakeword_stt() -> dict:
 def _probe_mcp_bridges() -> dict:
     """MCP bridge registry: enabled/registered counts + base-config aggregate.
     Bridges launch as local subprocesses, so an active set is kind=local."""
-    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
 
     reg = MCPRegistry()
     servers = reg.list_all()

@@ -144,7 +144,7 @@ def search_entities(query: str, *, top_k: int = 5, domain: str | None = None,
     """Convenience: search the default index, refreshing from HA if stale."""
     idx = default_index()
     if fetch_if_stale and idx.stale():
-        from ..ha_client import ha_get
+        from ..integrations.ha_client import ha_get
         rsp = ha_get("/api/states")
         if rsp.get("ok") and isinstance(rsp.get("data"), list):
             idx.rebuild(rsp["data"])
