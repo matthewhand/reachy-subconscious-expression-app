@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import state_badge %}
 {% block content %}
 
 {# ------------------------------------------------------------------ #}
@@ -16,19 +17,21 @@
 {# ------------------------------------------------------------------ #}
 
 {% macro sev_badge(row) %}
-  {# Reuse the routing-board severity → colour mapping (grey/green/red). #}
+  {# M108: the M95 status registry still decides row.severity; this maps it
+     onto the unified badge vocabulary (was a bespoke grey/green/red/blue set).
+       ready    → active        (configured AND enabled)
+       unusable → error         (configured but failing)
+       idle     → idle          (configured, toggled off)
+       (else)   → unconfigured  (not set up)
+     Keeps the per-row integration-badge testid. #}
   {% if row.severity == 'ready' %}
-    <span class="badge" style="color:var(--ok);border-color:#2d5a35"
-          data-testid="integration-badge-{{ row.key }}">enabled</span>
+    {{ state_badge('active', 'enabled', testid='integration-badge-' ~ row.key) }}
   {% elif row.severity == 'unusable' %}
-    <span class="badge" style="color:#dc2626;border-color:#7f1d1d"
-          data-testid="integration-badge-{{ row.key }}">{{ row.detail|default('unusable') }}</span>
+    {{ state_badge('error', row.detail|default('unusable'), testid='integration-badge-' ~ row.key) }}
   {% elif row.severity == 'idle' %}
-    <span class="badge" style="color:#7eb6ff;border-color:#2d4a6a"
-          data-testid="integration-badge-{{ row.key }}">ready (off)</span>
+    {{ state_badge('idle', 'ready (off)', testid='integration-badge-' ~ row.key) }}
   {% else %}
-    <span class="badge" style="color:#888"
-          data-testid="integration-badge-{{ row.key }}">not configured</span>
+    {{ state_badge('unconfigured', 'not configured', testid='integration-badge-' ~ row.key) }}
   {% endif %}
 {% endmacro %}
 

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import state_badge %}
 {% block content %}
 
 <section>
@@ -302,8 +303,14 @@
                  keyLast4: {{ vision_llm.key_last4|tojson }} }">
     <h3>
       Guard vision deep-pass (M99)
-      <span class="badge on-device" x-show="configured" data-testid="vision-llm-configured">✓ configured</span>
-      <span class="badge" x-show="!configured" data-testid="vision-llm-unconfigured">not configured</span>
+      {# M108: M99 vision status decides configured/enabled; this only re-skins
+         it. configured+enabled → active (deep pass live), configured+!enabled
+         → idle (set up, switched off), !configured → unconfigured. Both
+         configured states keep the vision-llm-configured testid; unconfigured
+         keeps vision-llm-unconfigured. #}
+      {{ state_badge('active', '✓ deep pass on', testid='vision-llm-configured', attrs='x-show="configured && enabled"') }}
+      {{ state_badge('idle', 'configured (off)', testid='vision-llm-configured', attrs='x-show="configured && !enabled"') }}
+      {{ state_badge('unconfigured', 'not configured', testid='vision-llm-unconfigured', attrs='x-show="!configured"') }}
     </h3>
     <p class="muted" style="font-size:12px">
       The Pi is too weak to run an LLM-vision model locally, so the guard's deep

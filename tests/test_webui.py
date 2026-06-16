@@ -116,17 +116,18 @@ def test_backends_marks_huggingface_as_default(client, monkeypatch):
 
 def test_backends_status_is_a_badge_not_bare_text(client, monkeypatch):
     """UX pass 3 — the Status column was bare text (bold "selected" / plain
-    "available") while the rest of the page used proper badges. It's now a
-    colored .badge in the same severity palette as the chips, with a per-row
-    testid."""
+    "available") while the rest of the page used proper badges. M108 re-skins
+    it onto the unified feature-state vocabulary: the selected backend is the
+    live route → active, the rest are set-up-but-not-the-pick → idle. Still a
+    real .badge with a per-row testid, now carrying the shared data-state."""
     monkeypatch.delenv("BACKEND_PROVIDER", raising=False)
     r = client.get("/backends")
     assert r.status_code == 200
     # the selected backend (huggingface by default) gets the active badge
-    assert 'class="badge badge--selected"' in r.text
+    assert 'class="badge badge--state badge--active"' in r.text
     assert 'data-testid="backend-status-huggingface"' in r.text
-    # a non-selected backend gets the dimmed available badge + its own testid
-    assert 'class="badge badge--available"' in r.text
+    # a non-selected backend gets the idle badge + its own testid
+    assert 'class="badge badge--state badge--idle"' in r.text
     assert 'data-testid="backend-status-openai"' in r.text
 
 

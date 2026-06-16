@@ -1,0 +1,40 @@
+{#
+  M108 — unified feature-state badge vocabulary.
+
+  ONE badge set every status surface renders through, so "on / off / working"
+  reads the same on the routing board (M61), Backends, Voice network-TTS (M93),
+  Settings vision-LLM (M99), Integrations (M95) and Agents (M83). Before M108
+  each surface invented its own grey/green/red + bold-text / "available" /
+  "ready (off)" vocabulary. The five states map to the house semantic colours:
+
+    active        green   — running / enabled / healthy
+    idle          amber   — set up but toggled off / not the live pick
+    error         red     — configured but unusable (bad URL, missing dep, probe failed)
+    off           grey    — disabled by choice
+    unconfigured  muted   — not set up
+
+  Each surface keeps deciding its OWN state (M61 severity, M93 network_status,
+  M99 vision status, backends selected/available, agents probe, integrations
+  severity) and merely maps that onto one of the five — this macro only owns
+  HOW the state is shown, never WHAT the state is.
+
+  Usage (server-rendered):
+    {% from "_macros.html" import state_badge %}
+    {{ state_badge('active', 'selected', testid='backend-status-' ~ b.name) }}
+
+  The rendered element carries:
+    * class  "badge badge--state badge--<state>"   (CSS in style.css)
+    * data-state="<state>"                          (tests assert the mapping)
+    * data-testid="<testid>"                        (preserved per surface)
+    * any extra attributes passed verbatim (e.g. Alpine x-show for the
+      reactive Voice/Vision panels) via `attrs`.
+#}
+
+{%- set _BADGE_STATES = ['active', 'idle', 'error', 'off', 'unconfigured'] -%}
+
+{%- macro state_badge(state, label, testid=None, attrs='') -%}
+  {%- set st = state if state in _BADGE_STATES else 'unconfigured' -%}
+  <span class="badge badge--state badge--{{ st }}" data-state="{{ st }}"
+        {%- if testid %} data-testid="{{ testid }}"{% endif %}
+        {%- if attrs %} {{ attrs|safe }}{% endif %}>{{ label }}</span>
+{%- endmacro -%}

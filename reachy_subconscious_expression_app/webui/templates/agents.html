@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import state_badge %}
 {% block content %}
 
 <section>
@@ -26,15 +27,17 @@
     <span style="font-size:13px">Selected agent:</span>
     <strong data-testid="agents-status-selected"><code>{{ probe.active_backend }}</code></strong>
     {# Verdict badge — same semantics as the Overview routing board
-       (severity/kind come from the SAME probe, routing.probe_row). #}
+       (severity/kind come from the SAME probe, routing.probe_row).
+       M108: mapped onto the unified badge vocabulary (probe logic unchanged).
+         warn               → error         (configured but unusable)
+         noop / unavailable → unconfigured  (no agent configured)
+         (else)             → active        (ready) #}
     {% if probe.severity == 'warn' %}
-      <span class="badge" data-testid="agents-status-badge"
-            style="color:#dc2626;border-color:#7f1d1d">configured but unusable</span>
+      {{ state_badge('error', 'configured but unusable', testid='agents-status-badge') }}
     {% elif probe.kind in ('noop', 'unavailable') %}
-      <span class="badge" data-testid="agents-status-badge"
-            style="color:#888">not configured</span>
+      {{ state_badge('unconfigured', 'not configured', testid='agents-status-badge') }}
     {% else %}
-      <span class="badge on-device" data-testid="agents-status-badge">ready</span>
+      {{ state_badge('active', 'ready', testid='agents-status-badge') }}
     {% endif %}
   </div>
   <div style="display:flex;gap:16px;margin-top:8px;font-size:12px;flex-wrap:wrap">

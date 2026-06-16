@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import state_badge %}
 {% block content %}
 
 <section class="hero">
@@ -96,12 +97,18 @@
           <td><code>{{ r.engine }}</code></td>
           <td><strong>{{ r.active_backend }}</strong></td>
           <td>
-            {% if r.kind == 'local' %}<span class="badge on-device">local</span>
-            {% elif r.kind == 'network' %}<span class="badge cloud">network</span>
-            {% elif r.kind == 'noop' %}<span class="badge switch">noop</span>
-            {% elif r.kind == 'unavailable' and r.severity == 'warn' %}<span class="badge" style="color:#dc2626;border-color:#7f1d1d">unavailable</span>
-            {% elif r.kind == 'unavailable' %}<span class="badge" style="color:#888">not configured</span>
-            {% else %}<span class="badge" style="color:#888">unknown</span>
+            {# M108: map the M61 kind+severity onto the unified badge vocabulary.
+               The M61 row contract (kind/severity) is unchanged — only the
+               rendering is re-skinned. Labels keep their existing wording so
+               the route stays scannable; data-state carries the mapped state. #}
+            {% set _tid = 'routing-badge-' ~ r.engine %}
+            {% if r.kind == 'local' %}{{ state_badge('active', 'local', testid=_tid) }}
+            {% elif r.kind == 'network' %}{{ state_badge('active', 'network', testid=_tid) }}
+            {% elif r.kind == 'noop' and r.severity == 'warn' %}{{ state_badge('error', 'noop', testid=_tid) }}
+            {% elif r.kind == 'noop' %}{{ state_badge('off', 'noop', testid=_tid) }}
+            {% elif r.kind == 'unavailable' and r.severity == 'warn' %}{{ state_badge('error', 'unavailable', testid=_tid) }}
+            {% elif r.kind == 'unavailable' %}{{ state_badge('unconfigured', 'not configured', testid=_tid) }}
+            {% else %}{{ state_badge('error', 'unknown', testid=_tid) }}
             {% endif %}
           </td>
           <td><code>{{ r.source }}</code></td>

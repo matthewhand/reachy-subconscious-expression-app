@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import state_badge %}
 {% block content %}
 
 <section>
@@ -20,8 +21,12 @@
                    keyLast4: {{ network.key_last4|tojson }} }">
   <h3>
     Off-device TTS (M28)
-    <span class="badge on-device" x-show="available" data-testid="network-tts-available">✓ available</span>
-    <span class="badge" x-show="!available" data-testid="network-tts-unavailable">not configured</span>
+    {# M108: M93 network_status decides availability (URL + key both set);
+       this only re-skins it. available → active, !available → unconfigured.
+       Two Alpine-toggled badges keep the reactive save flow + the existing
+       testids. #}
+    {{ state_badge('active', '✓ available', testid='network-tts-available', attrs='x-show="available"') }}
+    {{ state_badge('unconfigured', 'not configured', testid='network-tts-unavailable', attrs='x-show="!available"') }}
   </h3>
   <p class="muted" style="font-size:12px">
     OpenAI-compatible <code>/v1/audio/speech</code> endpoint. Detected as available when

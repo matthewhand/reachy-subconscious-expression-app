@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import state_badge %}
 {% block content %}
 
 <section>
@@ -27,10 +28,13 @@
           {% if b.needs_key %}<br><em>Requires API key.</em>{% endif %}
         </td>
         <td>
+          {# M108: selected backend is the live route → active; the rest are
+             set-up-but-not-the-pick → idle. Selection logic (b.selected) is
+             unchanged; only the badge skin is unified. #}
           {% if b.selected %}
-            <span class="badge badge--selected" data-testid="backend-status-{{ b.name }}">● selected</span>
+            {{ state_badge('active', 'selected', testid='backend-status-' ~ b.name) }}
           {% else %}
-            <span class="badge badge--available" data-testid="backend-status-{{ b.name }}">available</span>
+            {{ state_badge('idle', 'available', testid='backend-status-' ~ b.name) }}
           {% endif %}
         </td>
       </tr>

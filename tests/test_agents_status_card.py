@@ -54,7 +54,7 @@ def test_card_green_ready_when_hermes_configured(client, isolated_agent_state,
     r = client.get("/agents")
     badge = _badge(r.text)
     assert ">ready<" in badge
-    assert "on-device" in badge  # house green badge style
+    assert "badge--active" in badge  # M108 unified green "active" state
     start = r.text.index('data-testid="agents-status-selected"')
     assert ">hermes<" in r.text[start:r.text.index("</strong>", start)]
     assert ">yes</span>" in r.text[r.text.index('data-testid="agents-status-configured"'):]

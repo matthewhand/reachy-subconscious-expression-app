@@ -633,22 +633,27 @@ def _kind_cell(html: str, engine: str) -> str:
 
 def test_overview_renders_grey_not_configured_for_benign_unavailable():
     """Default isolated state: mcp_bridges has zero active bridges → the row
-    must say 'not configured' in the neutral grey style, with NO red."""
+    must read 'not configured' as the neutral unconfigured badge (M108), NOT
+    the alarming error one. The severity→state mapping is the load-bearing
+    invariant; the badge skin is now the shared .badge--unconfigured."""
     r = client.get("/overview")
     assert r.status_code == 200
     cell = _kind_cell(r.text, "mcp_bridges")
     assert ">not configured</span>" in cell
+    assert 'data-state="unconfigured"' in cell
     assert ">unavailable</span>" not in cell
-    assert "#dc2626" not in cell
+    assert 'data-state="error"' not in cell
 
 
 def test_overview_renders_red_unavailable_for_broken_config():
-    """Selected-but-unconfigured agent stays the alarming red badge."""
+    """Selected-but-unconfigured agent stays the alarming error badge (M108
+    red) — configured-but-unusable, not unconfigured-by-choice."""
     assert agents_registry.set_selected("hermes")
     assert agents_registry.set_enabled("hermes", True)
     r = client.get("/overview")
     assert r.status_code == 200
     cell = _kind_cell(r.text, "agents")
     assert ">unavailable</span>" in cell
-    assert "#dc2626" in cell
+    assert 'data-state="error"' in cell
     assert ">not configured</span>" not in cell
+    assert 'data-state="unconfigured"' not in cell
