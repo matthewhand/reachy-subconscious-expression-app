@@ -468,9 +468,17 @@ def stitch_panorama(
         any_detection = any(pf.has_det for pf, _ in loaded)
 
         pano = None
-        if not any_detection:
-            # All-empty: a true feature-based panorama is ideal and precedence
-            # is moot. Try cv2 first; geometric fallback on any failure.
+        # M110: cv2.Stitcher reprojects + blends frames into ONE canvas, which
+        # destroys per-frame identity, so it cannot express the recency fade
+        # (newest bright + on top, older dimmed by age). When the fade is enabled
+        # (REACHY_GUARD_PANO_FADE_S > 0, the DEFAULT) we use the GEOMETRIC path so
+        # the live/dynamic panorama actually fades; cv2 is reserved for the
+        # fade-OFF mode (fade_s <= 0), where a seamless feature-based stitch is
+        # preferred. (Detection-bearing reps already force geometric for M104
+        # on-top precedence, independent of the fade setting.)
+        if not any_detection and _fade_s() <= 0:
+            # Fade off: a true feature-based panorama is ideal and precedence is
+            # moot. Try cv2 first; geometric fallback on any failure.
             pano = _try_cv2_stitch([img for _, img in loaded])
 
         if pano is None:

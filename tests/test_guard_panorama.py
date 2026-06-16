@@ -193,7 +193,10 @@ def _img_loader(mapping):
     return lambda eid: mapping.get(eid)
 
 
-def test_cv2_path_returns_image_when_stitcher_ok():
+def test_cv2_path_returns_image_when_stitcher_ok(monkeypatch):
+    # M110: cv2 is the FADE-OFF path now (it cannot express per-frame recency),
+    # so disable the fade to exercise the feature-based stitch.
+    monkeypatch.setenv("REACHY_GUARD_PANO_FADE_S", "0")
     fake_pano = np.full((120, 400, 3), 7, dtype=np.uint8)
     reps = [P.PanoramaFrame("a", 0.3, False, {}),
             P.PanoramaFrame("b", 0.0, False, {})]
@@ -204,6 +207,22 @@ def test_cv2_path_returns_image_when_stitcher_ok():
         out = P.stitch_panorama(reps, loader)
     assert out is not None and out[:2] == b"\xff\xd8"          # JPEG magic
     assert st.stitch.called
+
+
+def test_cv2_skipped_when_fade_enabled_all_empty(monkeypatch):
+    """M110: with the recency fade ON (default), even an all-empty multi-frame
+    panorama uses the GEOMETRIC path (cv2 reprojects/blends away per-frame
+    identity and so cannot fade by age). cv2 is reserved for fade_s<=0."""
+    monkeypatch.setenv("REACHY_GUARD_PANO_FADE_S", "20")
+    reps = [P.PanoramaFrame("a", 0.3, False, {"ts": 100.0}),
+            P.PanoramaFrame("b", 0.0, False, {"ts": 130.0})]
+    loader = _img_loader({"a": jpeg(GREY), "b": jpeg(GREY)})
+    with mock.patch.object(cv2, "Stitcher_create") as mk:
+        st = mk.return_value
+        st.stitch.return_value = (cv2.Stitcher_OK, np.zeros((10, 10, 3), np.uint8))
+        out = P.stitch_panorama(reps, loader)
+    assert out is not None and out[:2] == b"\xff\xd8"
+    assert not st.stitch.called                                # geometric used (faded)
 
 
 def test_cv2_skipped_when_a_bucket_is_detection_bearing():
