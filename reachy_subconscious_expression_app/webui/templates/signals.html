@@ -15,6 +15,7 @@
   <a class="chip" href="#sec-ambient">Ambient</a>
   <a class="chip" href="#sec-noise-classes">Noise classes</a>
   <a class="chip" href="#sec-auto-quiet">Auto-quiet</a>
+  <a class="chip" href="#sec-activations">Activations</a>
   {% if hud_2d %}<a class="chip" href="#sec-hud">HUD</a>{% endif %}
   <a class="chip" href="#sec-state">State</a>
   <a class="chip" href="#sec-motor">Motor</a>
@@ -426,6 +427,86 @@
   </div>
 
   </div> <!-- /.grid-2col-md (noise classes + auto-quiet) -->
+</section>
+
+
+<!-- M50.3.1 — unified activations timeline: one chronological strip that
+     merges recent activation EVENTS across subsystems (wake/heard,
+     notifications announced, auto-quiet, guard engage, guardian state) into
+     a single newest-first feed. Read-only: polls GET /activations (FAMILY).
+     Each row is colour-coded by `kind`; timestamps render relative. The
+     guardian contributes only the CURRENT transition (no history is
+     published) — see webui/activations.py. -->
+<section id="sec-activations" x-data="{
+    events: [],
+    poll: null,
+    kindColor(k) {
+      return ({
+        wake:   '#16a34a',
+        notify: '#2563eb',
+        guard:  '#dc2626',
+        quiet:  '#ea580c',
+        state:  '#7c3aed',
+      })[k] || '#6b7280';
+    },
+    fmtAgo(ts) {
+      if (!ts) return '';
+      const s = Math.max(0, Math.floor(Date.now()/1000 - ts));
+      if (s < 60) return s + 's ago';
+      const m = Math.floor(s / 60);
+      if (m < 60) return m + 'm ago';
+      const h = Math.floor(m / 60);
+      if (h < 24) return h + 'h ago';
+      return Math.floor(h / 24) + 'd ago';
+    },
+    async fetchEvents() {
+      try {
+        const r = await fetch('/activations?limit=50');
+        const body = await r.json();
+        this.events = body.events || [];
+      } catch (e) { console.warn('M50.3.1 activations fetch failed', e); }
+    },
+  }" x-init="
+    fetchEvents();
+    poll = setInterval(() => fetchEvents(), 5000);
+  ">
+  <h3>Activations timeline (M50.3.1)</h3>
+  <p class="muted" style="font-size:11px;margin-top:0">
+    What just happened, merged newest-first across subsystems: wake/heard
+    utterances, announced notifications, auto-quiet activations, and the
+    current guardian / guard-mode state. Read-only from
+    <code>GET /activations</code>.
+  </p>
+
+  <template x-if="events.length === 0">
+    <p class="muted" style="font-size:11px" data-testid="activations-empty">
+      No recent activations recorded.
+    </p>
+  </template>
+
+  <template x-if="events.length > 0">
+    <ul style="list-style:none;padding:0;margin:0;font-size:12px"
+        data-testid="activations-list">
+      <template x-for="(ev, i) in events" :key="i">
+        <li style="display:flex;gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid #1a1a1a"
+            data-testid="activation-row">
+          <span :style="'background:' + kindColor(ev.kind) +
+                        ';color:#fff;padding:1px 7px;border-radius:8px;' +
+                        'font-size:10px;font-weight:600;min-width:46px;text-align:center'"
+                data-testid="activation-kind"
+                x-text="ev.kind"></span>
+          <span style="flex:1;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+                data-testid="activation-label"
+                x-text="ev.label"></span>
+          <span style="color:#888;font-size:11px;white-space:nowrap"
+                data-testid="activation-ago"
+                x-text="fmtAgo(ev.ts)"></span>
+          <span style="color:#555;font-size:10px;white-space:nowrap"
+                x-text="ev.source"></span>
+        </li>
+      </template>
+    </ul>
+  </template>
 </section>
 
 

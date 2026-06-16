@@ -35,6 +35,7 @@ from pydantic import BaseModel
 # routers/control.py), so tests that patch ``server.live_contracts.<fn>``
 # are observed here too.
 from ... import live_contracts
+from .. import activations as _activations
 
 
 # ---------- M50.5 — ambient-noise history (time series) ------------------
@@ -179,6 +180,33 @@ def _ambient_bands_view() -> list[dict]:
     ]
 
 
+
+# ---------- M50.3.1 — unified activations timeline ------------------------
+#
+# One chronological strip that merges recent activation EVENTS across
+# subsystems (wake/heard, notifications announced, guard engage, auto-quiet)
+# into a single newest-first feed. The merge + per-source isolation live in
+# ``webui.activations``; this module only exposes the read-only endpoint +
+# its response schema. NO new write surface.
+
+
+class _ActivationEvent(BaseModel):
+    """One normalised row in the merged timeline."""
+
+    ts: float
+    kind: str
+    label: str
+    source: str
+
+
+class _ActivationsResponse(BaseModel):
+    """M50.3.1 — the merged activations feed, newest-first + bounded."""
+
+    ts_now: float
+    count: int
+    events: list[_ActivationEvent]
+
+
 def register(app) -> None:
     from .. import server as S
 
@@ -258,6 +286,54 @@ def register(app) -> None:
             model_id=S._safe(S._state_model_id),
             count=len(rows),
             events=rows,
+        )
+
+    # ---------- M50.3.1 — unified activations timeline -------------------
+    #
+    # FAMILY-tier read-only GET: merges recent activation events across
+    # subsystems into one newest-first feed for the Signals tab. The feed
+    # carries heard-text + announced notifications, so it sits behind the
+    # family tier (one notch above the public /state snapshot). Every source
+    # is read in isolation in ``activations.merge_activations`` — a missing or
+    # corrupt contract contributes nothing rather than 500-ing the call.
+
+    _ACTIVATIONS_MAX_LIMIT = 200
+
+    @app.get(
+        "/activations",
+        response_model=_ActivationsResponse,
+        tags=["state"],
+        dependencies=_FAMILY,
+    )
+    async def activations_timeline(
+        limit: int = Query(
+            _activations.DEFAULT_LIMIT,
+            ge=1, le=_ACTIVATIONS_MAX_LIMIT,
+            description=(
+                "How many of the most-recent merged events to return."
+                f" Default {_activations.DEFAULT_LIMIT}, capped at"
+                f" {_ACTIVATIONS_MAX_LIMIT}."
+            ),
+        ),
+    ) -> _ActivationsResponse:
+        """M50.3.1 — unified activations timeline (newest-first).
+
+        Merges recent activation events across subsystems into one strip:
+        wake/heard utterances (transcript), announced notifications
+        (notification queue), auto-quiet activations (M50.2 log), and the
+        current guardian state-transition + guard-mode posture. Each source
+        is read read-only and in isolation, so a missing/unreadable contract
+        contributes nothing and never raises. The guardian contributes only
+        the CURRENT transition (no transition history is published)."""
+        events_raw = S._safe(
+            lambda: _activations.merge_activations(limit=limit),
+            default=[],
+        ) or []
+        events = [_ActivationEvent(**e) for e in events_raw]
+        return _ActivationsResponse(
+            ts_now=time.time(),
+            count=len(events),
+            events=events,
         )
 
     def _ambient_history_thresholds() -> dict[str, float]:

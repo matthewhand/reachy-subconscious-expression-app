@@ -37,6 +37,7 @@ UNGATED_TARGETS = [
     ("sec-ambient", "Ambient"),
     ("sec-noise-classes", "Noise classes"),
     ("sec-auto-quiet", "Auto-quiet"),
+    ("sec-activations", "Activations"),
     ("sec-state", "State"),
     ("sec-motor", "Motor"),
     ("sec-desires", "Desires"),
