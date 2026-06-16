@@ -2,35 +2,7 @@
 {% block content %}
 
 <section>
-  <div class="section-head">
-    <h2 style="margin-bottom:0">Guard</h2>
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-      <!-- Stand-up-straight-now: an ACTION (not a setting), so it lives on the
-           tab. Self-contained component so it doesn't depend on the settings
-           modal's scope. POSTs the same control verb. -->
-      <span x-data="{ msg: '', async run() {
-              this.msg = '';
-              try {
-                const r = await fetch('/control/stand_up_straight', { method: 'POST' });
-                const b = await r.json();
-                this.msg = (r.ok && b.ok) ? 'done ✓' : (b.error || 'failed');
-              } catch (e) { this.msg = 'failed'; }
-            } }" style="display:inline-flex;align-items:center;gap:6px">
-        <button type="button" class="btn" @click="run()" data-testid="guard-stand-now"
-                title="Square the robot to its neutral upright posture now">
-          Stand up straight now
-        </button>
-        <span class="muted" style="font-size:11px" x-text="msg"></span>
-      </span>
-      <!-- Opens the Guard settings modal (the dialog lives in its own component
-           below; reached via an Alpine window event so the gear can sit up here
-           while all the settings markup stays self-contained). -->
-      <button class="icon-btn" x-data @click="$dispatch('guard-settings-open')"
-              data-testid="guard-settings-open" title="Guard settings">
-        <span class="gear">⚙</span> Settings
-      </button>
-    </div>
-  </div>
+  <h2 style="margin-bottom:0">Guard</h2>
   <p class="muted">
     Reachy's sentry mode. When guarding, the robot slowly pans the room looking
     for people and animals, narrates what it sees, and saves a frame at every
@@ -39,15 +11,25 @@
     resumes the patrol. All of its other automatic movement is paused so the
     camera is the only thing that moves.
   </p>
+  <p class="muted" style="font-size:11px;margin-top:-4px">
+    This tab is laid out in three zones: <strong>Live</strong> (what the robot
+    sees right now), <strong>Event gallery</strong> (review what it captured),
+    and <strong>Controls</strong> (operate the robot).
+  </p>
 </section>
 
-<!-- Guard control + live view + recent strip + browse-all lightbox.
+<!-- M107 — three-zone Guard tab. ONE Alpine component owns all the live view,
+     gallery and control state/methods; the three <div class="guard-zone">
+     blocks below are pure layout grouping over that one x-data:
+       ZONE 1 LIVE     — engaged/idle banner + the live camera stream.
+       ZONE 2 GALLERY  — recent strip + Panorama + paginated Browse-all + pin.
+       ZONE 3 CONTROLS — guard-on-boot + M102 pan + stand-up-straight + gear.
      Loads the persistent "guard on boot" arm state (GET /config), polls the
      LIVE engaged state (/guard/status), shows the live <img> stream (only while
      engaged — the server enforces the same privacy gate on /guard/stream) with
-     the N most-recent saved frames in a vertical strip alongside (N is the
-     configurable guard_recent_count, default 5; M105), and a "Browse all"
-     button that opens a PAGINATED lightbox over the full gallery (M105). -->
+     the N most-recent saved frames in a strip (N is the configurable
+     guard_recent_count, default 5; M105), and a "Browse all" button that opens
+     a PAGINATED lightbox over the full gallery (M105). -->
 <section x-data="{
     armed: false,           /* guard-on-boot toggle (default off) */
     armBusy: false, armMsg: '',
@@ -217,74 +199,40 @@
             recentPoll = setInterval(() => fetchRecent(), 5000)"
    @keydown.window.escape="closeBrowse(); closePanorama()">
 
-  <h3 style="margin-bottom:4px">Guard on boot</h3>
-  <p class="muted" style="font-size:11px;margin-top:0">
-    When on, the robot enters guard mode automatically a few seconds after it
-    powers on, and keeps guarding across reboots — a sentry for while you're
-    away. Off by default. Takes effect on the next boot.
-  </p>
-  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px">
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
-      <input type="checkbox" x-model="armed" @change="toggleArm()"
-             :disabled="armBusy" data-testid="guard-arm-toggle">
-      <span>Guard mode on boot</span>
-    </label>
-    <span style="font-size:11px;color:#888" x-text="armMsg"></span>
-  </div>
+  <!-- =================== ZONE 1 — LIVE =================== -->
+  <!-- What's happening right now: the engaged/idle banner + the live camera. -->
+  <div class="guard-zone" data-testid="guard-zone-live">
+    <div class="guard-zone__head">
+      <h3>Live</h3>
+      <span class="guard-zone__hint">What the robot sees right now.</span>
+    </div>
 
-  <!-- LIVE state banner -->
-  <div style="margin-top:10px">
-    <template x-if="engaged === true">
-      <div style="background:#7f1d1d;color:#fff;padding:6px 12px;border-radius:6px;
-                  font-size:13px;font-weight:700;letter-spacing:0.5px;
-                  display:inline-flex;align-items:center;gap:8px"
-           data-testid="guard-banner">
-        <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#fca5a5"></span>
-        GUARD MODE ACTIVE — camera live
-      </div>
-    </template>
-    <template x-if="engaged === false">
-      <div style="background:#1f2937;color:#9ca3af;padding:6px 12px;border-radius:6px;
-                  font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:8px"
-           data-testid="guard-idle">
-        <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#4b5563"></span>
-        Guard mode idle — say the guard wake word to engage now
-      </div>
-    </template>
-    <template x-if="engaged === null">
-      <p class="muted" style="font-size:12px">Checking guard mode…</p>
-    </template>
-  </div>
+    <!-- LIVE state banner -->
+    <div>
+      <template x-if="engaged === true">
+        <div style="background:#7f1d1d;color:#fff;padding:6px 12px;border-radius:6px;
+                    font-size:13px;font-weight:700;letter-spacing:0.5px;
+                    display:inline-flex;align-items:center;gap:8px"
+             data-testid="guard-banner">
+          <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#fca5a5"></span>
+          GUARD MODE ACTIVE — camera live
+        </div>
+      </template>
+      <template x-if="engaged === false">
+        <div style="background:#1f2937;color:#9ca3af;padding:6px 12px;border-radius:6px;
+                    font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:8px"
+             data-testid="guard-idle">
+          <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#4b5563"></span>
+          Guard mode idle — say the guard wake word to engage now
+        </div>
+      </template>
+      <template x-if="engaged === null">
+        <p class="muted" style="font-size:12px">Checking guard mode…</p>
+      </template>
+    </div>
 
-  <!-- M102 — manual pan controls. QUEUED + cooperative (POST /guard/pan
-       writes a request the patrol consumes on its next sweep step); NOT a
-       direct motor command. Disabled while guard is idle (engaged !== true)
-       since the patrol must be running to honour the request. -->
-  <div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"
-       data-testid="guard-pan-controls">
-    <span class="muted" style="font-size:11px">Pan:</span>
-    <button type="button" class="btn" @click="pan('left')"
-            :disabled="panBusy || engaged !== true" data-testid="guard-pan-left"
-            title="Pan all the way left (queued; honoured on the next sweep step)">
-      ◀ All left
-    </button>
-    <button type="button" class="btn" @click="pan('center')"
-            :disabled="panBusy || engaged !== true" data-testid="guard-pan-center"
-            title="Recenter (queued; honoured on the next sweep step)">
-      Recenter
-    </button>
-    <button type="button" class="btn" @click="pan('right')"
-            :disabled="panBusy || engaged !== true" data-testid="guard-pan-right"
-            title="Pan all the way right (queued; honoured on the next sweep step)">
-      All right ▶
-    </button>
-    <span class="muted" style="font-size:11px" x-text="panMsg" data-testid="guard-pan-msg"></span>
-  </div>
-
-  <!-- Live view + recent strip (configurable count, M105), side by side -->
-  <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-top:12px">
     <!-- live camera (only while engaged) -->
-    <div style="flex:1 1 320px;min-width:260px">
+    <div style="margin-top:12px;max-width:560px">
       <template x-if="engaged === true">
         <div data-testid="guard-active">
           <img src="/guard/stream" alt="Guard mode live camera feed"
@@ -305,10 +253,21 @@
         </div>
       </template>
     </div>
+  </div>
 
-    <!-- recent thumbnails, vertical + scrollable. The newest frames are never
-         rotated out, so they always show what we just saw (object ID may still
-         be completing). Use "Browse all" for the full retained history. -->
+  <!-- =================== ZONE 2 — EVENT GALLERY =================== -->
+  <!-- The detection-review surface: recent strip + Panorama + paginated
+       Browse-all + pin. The two lightboxes (Browse-all, Panorama) are fixed
+       overlays toggled from here. -->
+  <div class="guard-zone" data-testid="guard-zone-gallery">
+    <div class="guard-zone__head">
+      <h3>Event gallery</h3>
+      <span class="guard-zone__hint">Review the frames the patrol captured.</span>
+    </div>
+
+    <!-- recent thumbnails, scrollable. The newest frames are never rotated
+         out, so they always show what we just saw (object ID may still be
+         completing). Use "Browse all" for the full retained history. -->
     <div style="width:148px;flex:0 0 auto" data-testid="guard-recent-strip">
       <div class="muted" style="font-size:11px;margin-bottom:4px">
         Recent<span x-show="count > 0" x-text="' (' + count + ' total)'"></span>
@@ -336,141 +295,219 @@
         </template>
       </div>
     </div>
-  </div>
 
-  <!-- Browse-all: opens a lightbox over the full RAM gallery.
-       Panorama: angle-stitches the recent frames into one wide view (M104). -->
-  <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-    <button type="button" class="btn" @click="openBrowse()"
-            :disabled="lbBusy || count === 0" data-testid="guard-browse-all">
-      <span x-text="lbBusy ? 'Loading…' : ('Browse all (' + count + ')')"></span>
-    </button>
-    <button type="button" class="btn" @click="openPanorama()"
-            :disabled="panoBusy || count === 0" data-testid="guard-panorama-open"
-            title="Stitch the recent frames into one wide-angle panorama">
-      <span x-text="panoBusy ? 'Stitching…' : '🖼 Panorama'"></span>
-    </button>
-    <span class="muted" style="font-size:11px">
-      Older un-identified frames are rotated out (see Guard settings); the recent
-      strip above is always kept.
-    </span>
-  </div>
+    <!-- Browse-all: opens a lightbox over the full RAM gallery.
+         Panorama: angle-stitches the recent frames into one wide view (M104). -->
+    <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <button type="button" class="btn" @click="openBrowse()"
+              :disabled="lbBusy || count === 0" data-testid="guard-browse-all">
+        <span x-text="lbBusy ? 'Loading…' : ('Browse all (' + count + ')')"></span>
+      </button>
+      <button type="button" class="btn" @click="openPanorama()"
+              :disabled="panoBusy || count === 0" data-testid="guard-panorama-open"
+              title="Stitch the recent frames into one wide-angle panorama">
+        <span x-text="panoBusy ? 'Stitching…' : '🖼 Panorama'"></span>
+      </button>
+      <span class="muted" style="font-size:11px">
+        Older un-identified frames are rotated out (see Guard settings); the recent
+        strip above is always kept.
+      </span>
+    </div>
 
-  <!-- Lightbox: full image + prev/next + a thumbnail grid to jump around. The
-       grid carries the gallery-grid testid the Guard-tab test pins. -->
-  <template x-if="lb">
-    <div class="modal-overlay" data-testid="guard-lightbox" @click.self="closeBrowse()">
-      <div class="modal-card modal-card--wide">
-        <div class="modal-head">
-          <span class="muted" style="font-size:12px"
-                x-text="'Frame ' + globalIdx + ' / ' + total"></span>
-          <span style="display:flex;gap:8px;align-items:center">
-            <button type="button" class="btn" x-show="all[idx]"
-                    @click="togglePin(all[idx])"
-                    :title="all[idx] && all[idx].pinned ? 'Unpin (allow auto-delete)' : 'Pin (keep — never auto-deleted)'"
-                    data-testid="guard-lightbox-pin"
-                    x-text="all[idx] && all[idx].pinned ? '📌 Pinned' : '📍 Pin'"></button>
-            <button type="button" class="modal-close" @click="closeBrowse()"
-                    data-testid="guard-lightbox-close">Close ✕</button>
-          </span>
+    <!-- Lightbox: full image + prev/next + a thumbnail grid to jump around. The
+         grid carries the gallery-grid testid the Guard-tab test pins. -->
+    <template x-if="lb">
+      <div class="modal-overlay" data-testid="guard-lightbox" @click.self="closeBrowse()">
+        <div class="modal-card modal-card--wide">
+          <div class="modal-head">
+            <span class="muted" style="font-size:12px"
+                  x-text="'Frame ' + globalIdx + ' / ' + total"></span>
+            <span style="display:flex;gap:8px;align-items:center">
+              <button type="button" class="btn" x-show="all[idx]"
+                      @click="togglePin(all[idx])"
+                      :title="all[idx] && all[idx].pinned ? 'Unpin (allow auto-delete)' : 'Pin (keep — never auto-deleted)'"
+                      data-testid="guard-lightbox-pin"
+                      x-text="all[idx] && all[idx].pinned ? '📌 Pinned' : '📍 Pin'"></button>
+              <button type="button" class="modal-close" @click="closeBrowse()"
+                      data-testid="guard-lightbox-close">Close ✕</button>
+            </span>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:8px">
+            <button type="button" class="btn" @click="prev()" :disabled="atFirst"
+                    data-testid="guard-lightbox-prev">‹</button>
+            <div style="flex:1 1 auto;text-align:center">
+              <template x-if="all[idx]">
+                <img :src="'/guard/gallery/image/' + all[idx].id" :alt="'Guard frame ' + all[idx].id"
+                     data-testid="guard-lightbox-img"
+                     style="max-width:100%;max-height:64vh;border-radius:6px;background:#111">
+              </template>
+              <p class="muted" style="font-size:11px;margin:6px 0 0">
+                <template x-if="all[idx]">
+                  <span>
+                    <span x-text="angleLabel(all[idx].body_yaw)"></span>
+                    <span x-text="' · ' + when(all[idx].ts)"></span>
+                    <template x-if="detLabel(all[idx].detections)">
+                      <span style="color:#fca5a5" x-text="' · ⚑ ' + detLabel(all[idx].detections)"></span>
+                    </template>
+                  </span>
+                </template>
+              </p>
+            </div>
+            <button type="button" class="btn" @click="next()" :disabled="atLast"
+                    data-testid="guard-lightbox-next">›</button>
+          </div>
+
+          <!-- M105 — the grid holds only the CURRENT page (PAGE_SIZE thumbs); the
+               pager below pages through the whole retained gallery. -->
+          <div data-testid="guard-gallery-grid"
+               style="display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));
+                      gap:6px;margin-top:12px">
+            <template x-for="(e, i) in all" :key="e.id">
+              <img :src="'/guard/gallery/image/' + e.id" loading="lazy" :alt="'Guard frame ' + e.id"
+                   @click="jump(i)"
+                   :style="'width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:4px;cursor:pointer;'
+                           + (i === idx ? 'outline:2px solid #fca5a5' : 'border:1px solid #333')">
+            </template>
+          </div>
+
+          <!-- M105 — pager: first / prev / page-N-of-M / next / last over ALL
+               retained frames. Only the current page is in the DOM at a time. -->
+          <div style="display:flex;align-items:center;justify-content:center;gap:6px;
+                      margin-top:10px;flex-wrap:wrap" data-testid="guard-pager">
+            <button type="button" class="btn" @click="gotoPage(0)" :disabled="page === 0"
+                    data-testid="guard-page-first" title="First page">« First</button>
+            <button type="button" class="btn" @click="gotoPage(page - 1)" :disabled="page === 0"
+                    data-testid="guard-page-prev" title="Previous page">‹ Prev</button>
+            <span class="muted" style="font-size:12px;min-width:120px;text-align:center"
+                  data-testid="guard-page-info"
+                  x-text="'Page ' + (page + 1) + ' of ' + pageCount + ' · ' + total + ' total'"></span>
+            <button type="button" class="btn" @click="gotoPage(page + 1)"
+                    :disabled="page >= pageCount - 1"
+                    data-testid="guard-page-next" title="Next page">Next ›</button>
+            <button type="button" class="btn" @click="gotoPage(pageCount - 1)"
+                    :disabled="page >= pageCount - 1"
+                    data-testid="guard-page-last" title="Last page">Last »</button>
+          </div>
         </div>
+      </div>
+    </template>
 
-        <div style="display:flex;align-items:center;gap:8px">
-          <button type="button" class="btn" @click="prev()" :disabled="atFirst"
-                  data-testid="guard-lightbox-prev">‹</button>
-          <div style="flex:1 1 auto;text-align:center">
-            <template x-if="all[idx]">
-              <img :src="'/guard/gallery/image/' + all[idx].id" :alt="'Guard frame ' + all[idx].id"
-                   data-testid="guard-lightbox-img"
+    <!-- Panorama lightbox (M104): the angle-stitched wide view of the recent
+         frames. Same modal style as Browse-all. Detection frames are layered on
+         top server-side. Shows a friendly empty-state when nothing is stitchable
+         yet. -->
+    <template x-if="pano">
+      <div class="modal-overlay" data-testid="guard-panorama-lightbox"
+           @click.self="closePanorama()">
+        <div class="modal-card modal-card--wide">
+          <div class="modal-head">
+            <span class="muted" style="font-size:12px">Panorama — recent sweep, left → right</span>
+            <button type="button" class="modal-close" @click="closePanorama()"
+                    data-testid="guard-panorama-close">Close ✕</button>
+          </div>
+          <div style="text-align:center">
+            <template x-if="panoSrc">
+              <img :src="panoSrc" alt="Stitched guard panorama"
+                   data-testid="guard-panorama-img"
                    style="max-width:100%;max-height:64vh;border-radius:6px;background:#111">
             </template>
-            <p class="muted" style="font-size:11px;margin:6px 0 0">
-              <template x-if="all[idx]">
-                <span>
-                  <span x-text="angleLabel(all[idx].body_yaw)"></span>
-                  <span x-text="' · ' + when(all[idx].ts)"></span>
-                  <template x-if="detLabel(all[idx].detections)">
-                    <span style="color:#fca5a5" x-text="' · ⚑ ' + detLabel(all[idx].detections)"></span>
-                  </template>
-                </span>
-              </template>
+            <template x-if="panoErr">
+              <p class="muted" style="font-size:12px;padding:24px"
+                 data-testid="guard-panorama-empty" x-text="panoErr"></p>
+            </template>
+            <p class="muted" style="font-size:11px;margin:8px 0 0">
+              Frames are stitched by pan angle (left → right). Frames where the
+              robot detected a person or object are layered on top so a detected
+              subject is never hidden behind an empty overlap.
             </p>
           </div>
-          <button type="button" class="btn" @click="next()" :disabled="atLast"
-                  data-testid="guard-lightbox-next">›</button>
-        </div>
-
-        <!-- M105 — the grid holds only the CURRENT page (PAGE_SIZE thumbs); the
-             pager below pages through the whole retained gallery. -->
-        <div data-testid="guard-gallery-grid"
-             style="display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));
-                    gap:6px;margin-top:12px">
-          <template x-for="(e, i) in all" :key="e.id">
-            <img :src="'/guard/gallery/image/' + e.id" loading="lazy" :alt="'Guard frame ' + e.id"
-                 @click="jump(i)"
-                 :style="'width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:4px;cursor:pointer;'
-                         + (i === idx ? 'outline:2px solid #fca5a5' : 'border:1px solid #333')">
-          </template>
-        </div>
-
-        <!-- M105 — pager: first / prev / page-N-of-M / next / last over ALL
-             retained frames. Only the current page is in the DOM at a time. -->
-        <div style="display:flex;align-items:center;justify-content:center;gap:6px;
-                    margin-top:10px;flex-wrap:wrap" data-testid="guard-pager">
-          <button type="button" class="btn" @click="gotoPage(0)" :disabled="page === 0"
-                  data-testid="guard-page-first" title="First page">« First</button>
-          <button type="button" class="btn" @click="gotoPage(page - 1)" :disabled="page === 0"
-                  data-testid="guard-page-prev" title="Previous page">‹ Prev</button>
-          <span class="muted" style="font-size:12px;min-width:120px;text-align:center"
-                data-testid="guard-page-info"
-                x-text="'Page ' + (page + 1) + ' of ' + pageCount + ' · ' + total + ' total'"></span>
-          <button type="button" class="btn" @click="gotoPage(page + 1)"
-                  :disabled="page >= pageCount - 1"
-                  data-testid="guard-page-next" title="Next page">Next ›</button>
-          <button type="button" class="btn" @click="gotoPage(pageCount - 1)"
-                  :disabled="page >= pageCount - 1"
-                  data-testid="guard-page-last" title="Last page">Last »</button>
         </div>
       </div>
-    </div>
-  </template>
+    </template>
+  </div>
 
-  <!-- Panorama lightbox (M104): the angle-stitched wide view of the recent
-       frames. Same modal style as Browse-all. Detection frames are layered on
-       top server-side. Shows a friendly empty-state when nothing is stitchable
-       yet. -->
-  <template x-if="pano">
-    <div class="modal-overlay" data-testid="guard-panorama-lightbox"
-         @click.self="closePanorama()">
-      <div class="modal-card modal-card--wide">
-        <div class="modal-head">
-          <span class="muted" style="font-size:12px">Panorama — recent sweep, left → right</span>
-          <button type="button" class="modal-close" @click="closePanorama()"
-                  data-testid="guard-panorama-close">Close ✕</button>
-        </div>
-        <div style="text-align:center">
-          <template x-if="panoSrc">
-            <img :src="panoSrc" alt="Stitched guard panorama"
-                 data-testid="guard-panorama-img"
-                 style="max-width:100%;max-height:64vh;border-radius:6px;background:#111">
-          </template>
-          <template x-if="panoErr">
-            <p class="muted" style="font-size:12px;padding:24px"
-               data-testid="guard-panorama-empty" x-text="panoErr"></p>
-          </template>
-          <p class="muted" style="font-size:11px;margin:8px 0 0">
-            Frames are stitched by pan angle (left → right). Frames where the
-            robot detected a person or object are layered on top so a detected
-            subject is never hidden behind an empty overlap.
-          </p>
-        </div>
-      </div>
+  <!-- =================== ZONE 3 — CONTROLS =================== -->
+  <!-- Operate the robot: guard-on-boot + M102 pan + stand-up-straight + the
+       Guard settings gear. -->
+  <div class="guard-zone" data-testid="guard-zone-controls">
+    <div class="guard-zone__head">
+      <h3>Controls</h3>
+      <span class="guard-zone__hint">Operate the robot and tune the patrol.</span>
+      <!-- pushed to the right of the zone header -->
+      <span style="margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <!-- Stand-up-straight-now: an ACTION (not a setting). Self-contained
+             component so it doesn't depend on the settings modal's scope.
+             POSTs the same control verb. -->
+        <span x-data="{ msg: '', async run() {
+                this.msg = '';
+                try {
+                  const r = await fetch('/control/stand_up_straight', { method: 'POST' });
+                  const b = await r.json();
+                  this.msg = (r.ok && b.ok) ? 'done ✓' : (b.error || 'failed');
+                } catch (e) { this.msg = 'failed'; }
+              } }" style="display:inline-flex;align-items:center;gap:6px">
+          <button type="button" class="btn" @click="run()" data-testid="guard-stand-now"
+                  title="Square the robot to its neutral upright posture now">
+            Stand up straight now
+          </button>
+          <span class="muted" style="font-size:11px" x-text="msg"></span>
+        </span>
+        <!-- Opens the Guard settings modal (the dialog lives in its own
+             component below; reached via an Alpine window event so the gear can
+             sit here while all the settings markup stays self-contained). -->
+        <button class="icon-btn" x-data @click="$dispatch('guard-settings-open')"
+                data-testid="guard-settings-open" title="Guard settings">
+          <span class="gear">⚙</span> Settings
+        </button>
+      </span>
     </div>
-  </template>
+
+    <h3 style="margin-bottom:4px;font-size:14px">Guard on boot</h3>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      When on, the robot enters guard mode automatically a few seconds after it
+      powers on, and keeps guarding across reboots — a sentry for while you're
+      away. Off by default. Takes effect on the next boot.
+    </p>
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+        <input type="checkbox" x-model="armed" @change="toggleArm()"
+               :disabled="armBusy" data-testid="guard-arm-toggle">
+        <span>Guard mode on boot</span>
+      </label>
+      <span style="font-size:11px;color:#888" x-text="armMsg"></span>
+    </div>
+
+    <!-- M102 — manual pan controls. QUEUED + cooperative (POST /guard/pan
+         writes a request the patrol consumes on its next sweep step); NOT a
+         direct motor command. Disabled while guard is idle (engaged !== true)
+         since the patrol must be running to honour the request. -->
+    <h3 style="margin-bottom:4px;font-size:14px">Manual pan</h3>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"
+         data-testid="guard-pan-controls">
+      <span class="muted" style="font-size:11px">Pan:</span>
+      <button type="button" class="btn" @click="pan('left')"
+              :disabled="panBusy || engaged !== true" data-testid="guard-pan-left"
+              title="Pan all the way left (queued; honoured on the next sweep step)">
+        ◀ All left
+      </button>
+      <button type="button" class="btn" @click="pan('center')"
+              :disabled="panBusy || engaged !== true" data-testid="guard-pan-center"
+              title="Recenter (queued; honoured on the next sweep step)">
+        Recenter
+      </button>
+      <button type="button" class="btn" @click="pan('right')"
+              :disabled="panBusy || engaged !== true" data-testid="guard-pan-right"
+              title="Pan all the way right (queued; honoured on the next sweep step)">
+        All right ▶
+      </button>
+      <span class="muted" style="font-size:11px" x-text="panMsg" data-testid="guard-pan-msg"></span>
+    </div>
+  </div>
 </section>
 
 <!-- Guard settings: how the patrol moves + expresses, and gallery retention.
-     Lives behind the gear icon in the page header (opened via the
+     Lives behind the gear icon in the Controls zone (opened via the
      'guard-settings-open' window event) so the tab stays uncluttered. One
      component, one /config fetch; each control PUTs /config/{key}. -->
 <section x-data="{
@@ -589,9 +626,9 @@
    @guard-settings-open.window="open = true"
    @keydown.window.escape="open = false">
 
-  <!-- Modal: opened by the gear in the page header. Click-outside / Close / Esc
-       all dismiss. The settings markup stays in the DOM (x-show), so deep-links
-       and content tests still see it. -->
+  <!-- Modal: opened by the gear in the Controls zone. Click-outside / Close /
+       Esc all dismiss. The settings markup stays in the DOM (x-show), so
+       deep-links and content tests still see it. -->
   <div class="modal-overlay" x-show="open" x-cloak @click.self="open = false"
        data-testid="guard-settings-modal">
    <div class="modal-card">

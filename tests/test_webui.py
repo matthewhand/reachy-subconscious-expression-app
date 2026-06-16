@@ -341,6 +341,91 @@ def test_guard_m104_panorama_and_m100_pin_preserved(client):
     assert "togglePin" in html
 
 
+# --------------------------------------------------------------------------
+# M107 — three-zone Guard tab (Live / Event gallery / Controls)
+# --------------------------------------------------------------------------
+
+# Every testid the Guard tab shipped BEFORE M107 (M50/M100/M102/M104/M105).
+# M107 is a pure layout reflow: it must keep every one of these present and in
+# working markup. New zone testids are checked separately below.
+_GUARD_PRE_M107_TESTIDS = (
+    "guard-active", "guard-angle-input", "guard-angle-save", "guard-arm-toggle",
+    "guard-banner", "guard-browse-all", "guard-express-emotion",
+    "guard-express-order-random", "guard-express-order-sequential",
+    "guard-express-picker", "guard-express-toggle", "guard-gallery-grid",
+    "guard-idle", "guard-inactive", "guard-lightbox", "guard-lightbox-close",
+    "guard-lightbox-img", "guard-lightbox-next", "guard-lightbox-pin",
+    "guard-lightbox-prev", "guard-page-first", "guard-page-info",
+    "guard-page-last", "guard-page-next", "guard-page-prev", "guard-pager",
+    "guard-pan-center", "guard-pan-controls", "guard-pan-input",
+    "guard-pan-left", "guard-pan-msg", "guard-panorama-close",
+    "guard-panorama-empty", "guard-panorama-img", "guard-panorama-lightbox",
+    "guard-panorama-open", "guard-pan-right", "guard-pan-save", "guard-pan-warn",
+    "guard-recent-empty", "guard-recent-strip", "guard-recent-thumb",
+    "guard-rotate-toggle", "guard-settings-close", "guard-settings-modal",
+    "guard-settings-open", "guard-stand-antenna", "guard-stand-headup",
+    "guard-stand-now", "guard-stand-pose", "guard-stand-pose-save",
+    "guard-stand-toggle", "guard-stream-img",
+)
+
+
+def test_guard_three_zone_layout_headers(client):
+    """M107: the Guard tab groups its controls into three clearly-labelled,
+    visually-grouped zones — Live, Event gallery, Controls — each a bordered
+    .guard-zone card carrying a stable testid + an <h3> header."""
+    html = _guard_html_text(client)
+    for tid in ("guard-zone-live", "guard-zone-gallery", "guard-zone-controls"):
+        assert f'data-testid="{tid}"' in html, tid
+    # the zones are the house bordered-card style, with a header per zone
+    assert 'class="guard-zone"' in html
+    assert "guard-zone__head" in html
+    # the three human-readable zone titles render as headers
+    for label in (">Live<", ">Event gallery<", ">Controls<"):
+        assert label in html, label
+
+
+def test_guard_zone_membership(client):
+    """M107: each zone holds the right controls. The reflow puts the live
+    banner+stream under LIVE, the photo-review surface under EVENT GALLERY, and
+    the operate-the-robot controls under CONTROLS — assert by slicing the markup
+    between zone anchors and checking the testids land in the right slice."""
+    html = _guard_html_text(client)
+    i_live = html.index('data-testid="guard-zone-live"')
+    i_gal = html.index('data-testid="guard-zone-gallery"')
+    i_ctl = html.index('data-testid="guard-zone-controls"')
+    # zones appear in document order Live -> Gallery -> Controls
+    assert i_live < i_gal < i_ctl, (i_live, i_gal, i_ctl)
+
+    def zone_of(tid: str) -> str:
+        pos = html.index(f'data-testid="{tid}"')
+        if pos < i_gal:
+            return "live"
+        if pos < i_ctl:
+            return "gallery"
+        return "controls"
+
+    # ZONE 1 LIVE — banner + camera stream
+    for tid in ("guard-banner", "guard-idle", "guard-active", "guard-stream-img"):
+        assert zone_of(tid) == "live", (tid, zone_of(tid))
+    # ZONE 2 EVENT GALLERY — recent strip + panorama + browse-all + pin
+    for tid in ("guard-recent-strip", "guard-browse-all", "guard-panorama-open",
+                "guard-pager", "guard-gallery-grid", "guard-lightbox-pin"):
+        assert zone_of(tid) == "gallery", (tid, zone_of(tid))
+    # ZONE 3 CONTROLS — on-boot + pan + stand-up-straight + settings gear
+    for tid in ("guard-arm-toggle", "guard-pan-controls", "guard-pan-left",
+                "guard-stand-now", "guard-settings-open"):
+        assert zone_of(tid) == "controls", (tid, zone_of(tid))
+
+
+def test_guard_m107_preserves_every_prior_testid(client):
+    """M107 is a layout-only reflow: every pre-M107 Guard testid must still be
+    present (comprehensive presence check). The settings modal markup stays in
+    the DOM (x-show), so its testids render too."""
+    html = _guard_html_text(client)
+    for tid in _GUARD_PRE_M107_TESTIDS:
+        assert f'data-testid="{tid}"' in html, tid
+
+
 def test_guard_content_moved_off_signals(client):
     """The guard camera stream + gallery now live ONLY on the Guard tab — the
     Signals tab must not still embed them (regression guard against a stale

@@ -384,6 +384,26 @@ details.settings-section[open] > summary.settings-section__summary {
 .settings-section__body > .settings-card { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
 .settings-section__body > .settings-card:first-child { border-top: 0; margin-top: 12px; }
 
+/* ---------- Guard tab three-zone layout (M107) ---------- */
+/* The Guard tab groups its controls into three bordered zones —
+   LIVE (banner + stream), EVENT GALLERY (recent strip + panorama +
+   browse-all + pin), and CONTROLS (on-boot + pan + stand + settings).
+   Reuses the house card style (matches .signals-grid section). The zone
+   header is an h3 with a muted hint beside it. */
+.guard-zone {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+.guard-zone__head {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 8px 0;
+}
+.guard-zone__head h3 { margin: 0; }
+.guard-zone__hint { color: var(--muted); font-size: 11px; }
+
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
    Goals: tables don't blow out the page width, two-column grids
