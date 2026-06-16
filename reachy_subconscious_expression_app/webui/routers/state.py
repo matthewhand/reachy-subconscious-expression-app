@@ -93,7 +93,7 @@ def _ambient_noise_history_file() -> Path:
     producer and this reader cannot drift apart. Env-overridable via
     REACHY_AMBIENT_NOISE_HISTORY_FILE; default
     ``/tmp/reachy-ambient-noise-history.json`` (tmpfs/RAM)."""
-    from reachy_subconscious_expression_app.wakewords.ambient_noise import (
+    from reachy_subconscious_expression_app.audio.ambient_noise import (
         ambient_noise_history_file,
     )
     return ambient_noise_history_file()
@@ -162,7 +162,7 @@ class _ThresholdsBody(BaseModel):
 def _ambient_bands_view() -> list[dict]:
     """The 5 classes with their ``[lo, hi)`` RMS range + the antenna height
     each maps to — everything the UI needs to render the editor + ranges."""
-    from reachy_subconscious_expression_app.wakewords.ambient_noise import thresholds
+    from reachy_subconscious_expression_app.audio.ambient_noise import thresholds
     from reachy_subconscious_expression_app.behaviours import antenna
 
     th = thresholds()
@@ -365,7 +365,7 @@ def register(app) -> None:
         """Read the live thresholds from the snapshot file so the chart
         bands match what the publisher is currently using. Falls back to the
         publisher defaults if the snapshot is unreadable."""
-        from reachy_subconscious_expression_app.wakewords.ambient_noise import (
+        from reachy_subconscious_expression_app.audio.ambient_noise import (
             DEFAULT_THRESHOLDS,
         )
         snap = S._safe(S._state_ambient_noise)
@@ -431,7 +431,7 @@ def register(app) -> None:
 
         Read by the Signals tab's classification editor so it can show each class's
         numeric range and the antenna % it maps to."""
-        from reachy_subconscious_expression_app.wakewords.ambient_noise import thresholds
+        from reachy_subconscious_expression_app.audio.ambient_noise import thresholds
 
         return {"thresholds": thresholds(), "bands": _ambient_bands_view()}
 
@@ -445,7 +445,7 @@ def register(app) -> None:
         """Persist operator-edited cutpoints (FAMILY tier). 400 unless four
         strictly-ascending values in [0, 1]. The guardian's publisher re-reads them
         on its next tick, so a change takes effect live."""
-        from reachy_subconscious_expression_app.wakewords.ambient_noise import (
+        from reachy_subconscious_expression_app.audio.ambient_noise import (
             set_thresholds,
         )
 

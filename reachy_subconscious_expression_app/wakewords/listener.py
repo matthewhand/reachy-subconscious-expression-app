@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import ambient_noise
+from ..audio import ambient_noise
 from . import registry as wakeword_registry
 from .sensitivity import WakeSensitivitySchedule
 

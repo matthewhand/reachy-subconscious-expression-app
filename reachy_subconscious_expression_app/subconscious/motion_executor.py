@@ -214,7 +214,7 @@ def _read_ambient_snapshot() -> Optional[dict]:
     M47 wait degrades to play-immediately.
     """
     try:
-        from ..wakewords.ambient_noise import ambient_noise_file
+        from ..audio.ambient_noise import ambient_noise_file
         data = json.loads(ambient_noise_file().read_text())
         return data if isinstance(data, dict) else None
     except Exception:
