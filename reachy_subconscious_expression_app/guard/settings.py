@@ -43,7 +43,7 @@ import logging
 import os
 from pathlib import Path
 
-from ..state_paths import persistent_path
+from ..core.state_paths import persistent_path
 from .patrol import DEFAULT_ALERT_EMOTIONS
 
 log = logging.getLogger("guard.settings")

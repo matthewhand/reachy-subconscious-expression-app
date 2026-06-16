@@ -86,7 +86,7 @@ _PARAMETERS_SCHEMA: Dict[str, Any] = {
 def _default_guardian_reader() -> Optional[Dict[str, Any]]:
     """Guardian lifecycle contract (live_contracts.read_guardian_state)."""
     try:
-        from .. import live_contracts
+        from ..core import live_contracts
         return live_contracts.read_guardian_state()
     except Exception:
         log.debug("introspection: guardian-state read failed", exc_info=True)
@@ -156,7 +156,7 @@ def _default_mood_reader() -> Optional[Dict[str, Any]]:
 def _default_categorisation_reader() -> Optional[Dict[str, Any]]:
     """Newest transcript event that carries an LLM categorisation."""
     try:
-        from .. import live_contracts
+        from ..core import live_contracts
         events = live_contracts.read_transcript_events(limit=50)
         for ev in reversed(events):
             if ev.get("intent") or ev.get("primitives"):

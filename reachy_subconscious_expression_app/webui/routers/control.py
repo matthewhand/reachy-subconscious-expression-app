@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 
 # NOTE: three dots — live_contracts is a top-level module of the app package
 # (reachy_subconscious_expression_app.live_contracts), the SAME module object
-# server.py imports as ``from .. import live_contracts``. Routers live one
+# server.py imports as ``from ..core import live_contracts``. Routers live one
 # package deeper (webui.routers), hence ``...``.
 from ... import live_contracts
 

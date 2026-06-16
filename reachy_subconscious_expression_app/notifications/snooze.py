@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from .models import log
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 
 NOTIFY_SNOOZE_FILE = _persistent_path(

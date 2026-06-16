@@ -26,7 +26,7 @@ from .models import (
     _mood_for_intent,
     log,
 )
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 
 def _pkg():

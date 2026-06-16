@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from ..state_paths import persistent_path
+from ..core.state_paths import persistent_path
 
 log = logging.getLogger("antenna")
 

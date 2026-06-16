@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..behaviours import autosleep
-from .. import live_contracts
+from ..core import live_contracts
 from ..core.capabilities import (
     GUARD_WAKE_MODEL,
     HELP_WAKE_MODEL,

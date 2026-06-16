@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Optional, Protocol
 
-from ..state_paths import persistent_path
+from ..core.state_paths import persistent_path
 
 log = logging.getLogger("power")
 

@@ -20,7 +20,7 @@ from .models import (
     Urgency,
     _mood_for_intent,
 )
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 
 SILENT_URGENCIES = {"low", "medium"}

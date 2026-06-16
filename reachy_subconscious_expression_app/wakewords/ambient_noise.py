@@ -76,7 +76,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
-from ..state_paths import persistent_path
+from ..core.state_paths import persistent_path
 
 log = logging.getLogger("ambient-noise")
 

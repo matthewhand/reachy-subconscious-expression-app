@@ -56,7 +56,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import live_contracts
+from ..core import live_contracts
 
 log = logging.getLogger("webui")
 

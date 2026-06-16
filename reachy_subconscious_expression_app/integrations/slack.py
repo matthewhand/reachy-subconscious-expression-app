@@ -50,9 +50,9 @@ import urllib.request
 from io import BytesIO
 from typing import Any
 
-from .. import live_contracts
+from ..core import live_contracts
 from ..core.credentials import read_env_file
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 from .base import Integration
 
 log = logging.getLogger("integrations.slack")

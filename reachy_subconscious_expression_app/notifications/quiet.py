@@ -28,7 +28,7 @@ from pathlib import Path
 
 from .models import (NotificationClassification, NotificationRequest,
                      effective_urgency)
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 
 QUIET_FILE = _persistent_path("REACHY_QUIET_FILE", "quiet-until")

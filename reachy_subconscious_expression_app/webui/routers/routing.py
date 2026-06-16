@@ -155,7 +155,7 @@ def _probe_expression_llm() -> dict:
 def _probe_conversation() -> dict:
     """Realtime conversation API: the M59 published contract wins; otherwise
     report the configured BACKEND_PROVIDER (conversation app not running)."""
-    from reachy_subconscious_expression_app import live_contracts
+    from reachy_subconscious_expression_app.core import live_contracts
 
     data = live_contracts.read_conv_backend()
     if data and data.get("backend"):

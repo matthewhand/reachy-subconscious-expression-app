@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from ..state_paths import persistent_path
+from ..core.state_paths import persistent_path
 
 log = logging.getLogger(__name__)
 

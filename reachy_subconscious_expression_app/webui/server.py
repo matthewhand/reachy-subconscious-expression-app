@@ -30,7 +30,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .. import live_contracts
+from ..core import live_contracts
 from . import rate_limit as _rl
 from . import state_source as src
 from .auth import require_tier
@@ -116,7 +116,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 # first heals the install; idempotent if both run. Logged at INFO inside
 # the helper; failures swallowed (we never block startup).
 try:
-    from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate
+    from ..core.state_paths import auto_migrate_from_tmp as _m51_auto_migrate
     _m51_migrated = _m51_auto_migrate()
     if _m51_migrated:
         log.info("M51: auto-migrated %d state file(s) from /tmp", _m51_migrated)

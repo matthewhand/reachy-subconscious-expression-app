@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import Agent, AgentEvent, AgentRunHandle, TERMINAL_EVENT_TYPES
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 
 log = logging.getLogger("agents.completion")

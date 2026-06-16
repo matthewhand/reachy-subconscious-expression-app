@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .. import live_contracts
+from ..core import live_contracts
 from . import registry
 
 log = logging.getLogger("integrations.dispatcher")

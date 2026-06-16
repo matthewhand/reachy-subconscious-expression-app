@@ -482,7 +482,7 @@ class ExpressionLLM:
         publishing telemetry must never block or crash the express loop.
         """
         try:
-            from .. import live_contracts
+            from ..core import live_contracts
 
             text = ""
             for rec in reversed(history):

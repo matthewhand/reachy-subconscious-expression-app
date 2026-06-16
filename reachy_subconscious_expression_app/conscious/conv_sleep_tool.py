@@ -67,7 +67,7 @@ def _default_sleep_signal(reason: str) -> bool:
     path (goodbye animation, de-energize, re-arm wake word). The ``reason`` is
     logged here; the guardian's sleep handler ignores per-verb args.
     """
-    from .. import live_contracts
+    from ..core import live_contracts
 
     log.info("go_to_sleep: writing guardian sleep verb (reason=%s)", reason)
     return live_contracts.write_guardian_request(live_contracts.VERB_SLEEP)

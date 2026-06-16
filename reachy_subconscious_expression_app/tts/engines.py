@@ -159,7 +159,7 @@ def _enforce_cache_budget(keep: Path | None = None) -> None:
 # M51 — operator's TTS engine choice persists across Pi reboots now.
 # Env override REACHY_TTS_ENGINE_FILE still wins (for tests and the rare
 # advanced operator who wants to redirect this file).
-from ..state_paths import persistent_path as _persistent_path  # noqa: E402
+from ..core.state_paths import persistent_path as _persistent_path  # noqa: E402
 
 ENGINE_CONFIG_FILE = _persistent_path("REACHY_TTS_ENGINE_FILE", "tts-engine.txt")
 

@@ -68,7 +68,7 @@ from uuid import uuid4  # noqa: F401
 
 from pydantic import BaseModel, ConfigDict, Field  # noqa: F401
 
-from ..state_paths import persistent_path as _persistent_path  # noqa: F401
+from ..core.state_paths import persistent_path as _persistent_path  # noqa: F401
 
 # ---- models + shared constants -------------------------------------------
 from .models import (

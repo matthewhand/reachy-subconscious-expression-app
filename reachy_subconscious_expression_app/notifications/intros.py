@@ -20,7 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .models import NotificationClassification, NotificationRequest, log
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 
 def _pkg():

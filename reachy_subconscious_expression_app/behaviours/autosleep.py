@@ -29,7 +29,7 @@ import logging
 import os
 from pathlib import Path
 
-from ..state_paths import persistent_path
+from ..core.state_paths import persistent_path
 
 log = logging.getLogger("autosleep")
 

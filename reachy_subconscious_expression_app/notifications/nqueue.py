@@ -31,7 +31,7 @@ from .models import (
     effective_urgency,
     log,
 )
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 # Emit the "no fcntl" warning at most once per process, not once per call.
 _warned_no_fcntl = False

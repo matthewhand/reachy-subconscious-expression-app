@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 log = logging.getLogger("auto_quiet")
 

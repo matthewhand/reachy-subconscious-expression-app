@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from ..core.schema import MotionDesire
-from ..state_paths import persistent_path
+from ..core.state_paths import persistent_path
 
 log = logging.getLogger("subconscious.micro_expression")
 

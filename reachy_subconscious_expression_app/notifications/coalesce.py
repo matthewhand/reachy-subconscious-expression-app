@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 from .models import NotificationRequest, _REANNOUNCE_BACKOFF_S, log
-from ..state_paths import persistent_path as _persistent_path
+from ..core.state_paths import persistent_path as _persistent_path
 
 
 # File-backed coalesce state. Env-overridable for tests.
