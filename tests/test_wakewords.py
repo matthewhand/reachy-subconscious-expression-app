@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import threading
 import time
 
@@ -480,3 +482,78 @@ def test_resolve_wake_models_all_unknown_falls_back_to_default(caplog):
     with caplog.at_level("WARNING", logger="guardian"):
         out = resolve_wake_models("ghost_a,ghost_b")
     assert out == ["okay_nabu"]
+
+
+# ---- registry edge paths (hardening 2026-06-16) ---------------------------
+# The bundled-model tests above cover the happy path (all bundled models are
+# type "micro"); these synthetic-file tests cover the discovery/classify/
+# load EDGE branches that real models never exercise.
+
+def _write_model(d, name, type_=None, with_weights=True, description=None):
+    cfg = {}
+    if type_ is not None:
+        cfg["type"] = type_
+    if description is not None:
+        cfg["description"] = description
+    (d / f"{name}.json").write_text(json.dumps(cfg))
+    if with_weights:
+        (d / f"{name}.tflite").write_bytes(b"\x00")
+
+
+def test_classify_open_and_openwakeword_variants(tmp_path):
+    _write_model(tmp_path, "a", "open")
+    _write_model(tmp_path, "b", "openWakeWord")
+    assert registry._classify_library(tmp_path / "a.json") == "openWakeWord"
+    assert registry._classify_library(tmp_path / "b.json") == "openWakeWord"
+
+
+def test_classify_unknown_type_defaults_micro(tmp_path):
+    _write_model(tmp_path, "weird", "totally-bogus")
+    assert registry._classify_library(tmp_path / "weird.json") == "microWakeWord"
+
+
+def test_classify_malformed_json_defaults_micro(tmp_path):
+    (tmp_path / "bad.json").write_text("{not valid json")
+    assert registry._classify_library(tmp_path / "bad.json") == "microWakeWord"
+
+
+def test_wakemodel_description_reads_config(tmp_path):
+    _write_model(tmp_path, "okay_nabu", "micro", description="Okay Nabu")
+    models = registry.list_models(tmp_path)
+    assert models["okay_nabu"].description == "Okay Nabu"
+
+
+def test_wakemodel_description_falls_back_to_name_on_bad_path(tmp_path):
+    m = registry.WakeModel(
+        name="ghost", library="microWakeWord",
+        config_path=tmp_path / "does-not-exist.json",
+        weights_path=tmp_path / "ghost.tflite", is_stop_word=False)
+    assert m.description == "ghost"
+
+
+def test_list_models_missing_dir_returns_empty():
+    assert registry.list_models(Path("/no/such/models/dir")) == {}
+
+
+def test_list_models_skips_model_without_weights(tmp_path):
+    _write_model(tmp_path, "complete", "micro")
+    _write_model(tmp_path, "orphan", "micro", with_weights=False)
+    models = registry.list_models(tmp_path)
+    assert "complete" in models and "orphan" not in models
+
+
+def test_load_openwakeword_branch(tmp_path, monkeypatch):
+    import sys
+    import types
+    _write_model(tmp_path, "ow", "openWakeWord")
+    sentinel = object()
+
+    class _OW:
+        @staticmethod
+        def from_model(path):
+            return sentinel
+
+    fake = types.ModuleType("pyopen_wakeword")
+    fake.OpenWakeWord = _OW
+    monkeypatch.setitem(sys.modules, "pyopen_wakeword", fake)
+    assert registry.load("ow", models_dir=tmp_path) is sentinel

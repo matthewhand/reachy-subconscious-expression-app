@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from reachy_subconscious_expression_app import ha_client  # noqa: E402 (after pytest)
+
 # external_tools is a flat directory; add it to the path so we can import
 # each tool by its file stem (the same way the conv app's loader does).
 EXT_TOOLS = Path(__file__).resolve().parent.parent / "external_tools"
@@ -236,3 +238,120 @@ class TestHaToolShared:
         importlib.reload(ha_client)
         # url() returns base without trailing slash, and ensures /api suffix logic is at call sites
         assert ha_client.ha_url() == "http://10.0.0.111:8123"
+
+
+# ---- ha_client direct error/edge envelope (hardening 2026-06-16) -----------
+# The conv tools + guard light-alarm (M98) all depend on ha_client's
+# {ok, error, hint} envelope when HA is misconfigured / offline / errors /
+# returns non-JSON. These pin that contract directly (the tool-level tests
+# above only exercise the happy path + a couple of error cases).
+
+def _resp(status=200, json_data=None, text="", content_type="application/json",
+          json_raises=False):
+    m = MagicMock()
+    m.status_code = status
+    m.text = text
+    m.headers = {"content-type": content_type}
+    if json_raises:
+        m.json.side_effect = ValueError("not json")
+    else:
+        m.json.return_value = json_data if json_data is not None else {}
+    m.raise_for_status = MagicMock()
+    if status >= 400:
+        from httpx import HTTPStatusError, Request, Response
+        m.raise_for_status.side_effect = HTTPStatusError(
+            "err", request=Request("GET", "http://x"),
+            response=Response(status))
+    return m
+
+
+class TestHaClientErrorEnvelope:
+    def test_ha_url_strips_trailing_slash(self, monkeypatch):
+        monkeypatch.setenv("HA_URL", "http://h:8123/")
+        assert ha_client.ha_url() == "http://h:8123"
+
+    def test_ha_url_none_when_unset(self, monkeypatch):
+        monkeypatch.delenv("HA_URL", raising=False)
+        assert ha_client.ha_url() is None
+
+    def test_ensure_env_missing_url(self, monkeypatch):
+        monkeypatch.delenv("HA_URL", raising=False)
+        monkeypatch.setenv("HA_TOKEN", "t")
+        url, err = ha_client._ensure_env()
+        assert url is None and err["ok"] is False and "HA_URL" in err["error"]
+
+    def test_ensure_env_missing_token(self, monkeypatch):
+        monkeypatch.setenv("HA_URL", "http://h:8123")
+        monkeypatch.delenv("HA_TOKEN", raising=False)
+        url, err = ha_client._ensure_env()
+        assert url is None and err["ok"] is False and "HA_TOKEN" in err["error"]
+
+    @pytest.mark.parametrize("code,needle", [
+        (401, "bad bearer token"), (403, "permission"),
+        (404, "doesn't exist"), (400, "rejected the body"),
+        (503, "HA itself failed"), (418, "HTTP 418"),
+    ])
+    def test_hint_for_status(self, code, needle):
+        assert needle in ha_client._hint_for_status(code)
+
+    def test_ha_get_not_configured(self, monkeypatch):
+        monkeypatch.delenv("HA_URL", raising=False)
+        out = ha_client.ha_get("/api/states")
+        assert out["ok"] is False and "HA_URL" in out["error"]
+
+    def test_ha_get_network_error(self, env):
+        with patch("httpx.get", side_effect=ConnectionError("down")):
+            out = ha_client.ha_get("/api/x")
+        assert out["ok"] is False and "network error" in out["error"]
+
+    def test_ha_get_http_error_includes_hint(self, env):
+        with patch("httpx.get", return_value=_resp(404)):
+            out = ha_client.ha_get("/api/x")
+        assert out["ok"] is False and out.get("hint")
+
+    def test_ha_get_non_json_falls_back_to_text(self, env):
+        with patch("httpx.get", return_value=_resp(200, json_raises=True, text="plain")):
+            out = ha_client.ha_get("/api/x")
+        assert out == {"ok": True, "data": "plain"}
+
+    def test_ha_post_not_configured(self, monkeypatch):
+        monkeypatch.delenv("HA_URL", raising=False)
+        out = ha_client.ha_post("/api/services/light/turn_on", {"entity_id": "all"})
+        assert out["ok"] is False
+
+    def test_ha_post_network_error(self, env):
+        with patch("httpx.post", side_effect=TimeoutError("slow")):
+            out = ha_client.ha_post("/api/x", {})
+        assert out["ok"] is False and "network error" in out["error"]
+
+    def test_ha_post_http_error_includes_hint(self, env):
+        with patch("httpx.post", return_value=_resp(500)):
+            out = ha_client.ha_post("/api/x", {})
+        assert out["ok"] is False and "HA itself failed" in out["hint"]
+
+    def test_ha_post_json_content_type(self, env):
+        with patch("httpx.post", return_value=_resp(200, json_data={"r": 1})):
+            out = ha_client.ha_post("/api/x", {})
+        assert out == {"ok": True, "data": {"r": 1}}
+
+    def test_ha_post_json_parse_fail_falls_back_to_text(self, env):
+        with patch("httpx.post",
+                   return_value=_resp(200, json_raises=True, text="tmpl")):
+            out = ha_client.ha_post("/api/x", {})
+        assert out == {"ok": True, "data": "tmpl"}
+
+    def test_ha_post_text_content_type(self, env):
+        with patch("httpx.post",
+                   return_value=_resp(200, text="rendered", content_type="text/plain")):
+            out = ha_client.ha_post("/api/x", {})
+        assert out == {"ok": True, "data": "rendered"}
+
+    def test_get_states_delegates_to_api_states(self, env):
+        with patch("httpx.get", return_value=_resp(200, json_data=[{"e": 1}])) as g:
+            out = ha_client.get_states()
+        assert out["ok"] is True and "/api/states" in str(g.call_args)
+
+    def test_call_service_builds_path_and_posts(self, env):
+        with patch("httpx.post", return_value=_resp(200, json_data=[])) as pp:
+            out = ha_client.call_service("light", "turn_on", {"entity_id": "all"})
+        assert out["ok"] is True and "/api/services/light/turn_on" in str(pp.call_args)

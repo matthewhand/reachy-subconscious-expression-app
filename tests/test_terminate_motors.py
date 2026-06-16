@@ -196,7 +196,12 @@ def test_sleep_verb_still_animates_contrast(
     # clean-shutdown path runs goto_sleep + disable_motors when not at rest.
     _run_service_until(svc, lambda: "wake_up" in fake.calls)
     svc.stop()
-    # Give the loop a moment to reach the shutdown block.
+    # Poll for the shutdown animation instead of a fixed sleep: under full-suite
+    # CPU load the shutdown thread can take >0.2s to reach goto_sleep, so a fixed
+    # 0.2s wait here was a latent gate flake. (_run_service_until already joined,
+    # so this normally passes on the first check.)
     import time
-    time.sleep(0.2)
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and "goto_sleep" not in fake.calls:
+        time.sleep(0.02)
     assert "goto_sleep" in fake.calls, "normal shutdown should animate to rest"
