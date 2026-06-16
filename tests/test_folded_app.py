@@ -122,6 +122,31 @@ def test_run_wires_guardian_with_shared_handle_and_media_sink(monkeypatch):
     assert resets == [1]
 
 
+def test_serve_stops_guardian_when_run_raises(monkeypatch):
+    """If Guardian.run() raises mid-startup (after the subconscious spawned),
+    _serve's finally must STILL stop the guardian — otherwise _stop_subconscious
+    is skipped and the motors are left energised. (rc 2 = crash path.)"""
+    _patch_common(monkeypatch)
+
+    class _RaisingGuardian(_FakeGuardian):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.stop_calls = 0
+
+        def run(self):
+            self.ran = True
+            raise RuntimeError("startup blew up")
+
+        def stop(self):
+            self.stop_calls += 1
+
+    monkeypatch.setattr(folded_app, "Guardian", _RaisingGuardian)
+    app = folded_app.FoldedApp()
+    assert app.run() == 2                       # crash -> rc 2
+    g = _FakeGuardian.last
+    assert g is not None and g.stop_calls >= 1  # teardown ran despite the raise
+
+
 def test_run_returns_0_if_stopped_before_connect(monkeypatch):
     _patch_common(monkeypatch)
     monkeypatch.setattr(folded_app, "Guardian", _FakeGuardian)
@@ -325,4 +350,6 @@ def test_serve_recheck_wins_a_stop_construction_race(monkeypatch):
     app._stop.set()  # simulate the race: flag set, guardian not yet built
     assert app._serve(_FakeReachy()) == 0
     g = _FakeGuardian.last
-    assert g is not None and g.stop_calls == 1 and g.ran is True
+    # >= 1: the race-recheck stops it in the body; the _serve finally also calls
+    # stop() unconditionally now (idempotent teardown-safety), so it may be 2.
+    assert g is not None and g.stop_calls >= 1 and g.ran is True

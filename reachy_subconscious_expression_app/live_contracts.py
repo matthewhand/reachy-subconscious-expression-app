@@ -600,7 +600,10 @@ def consume_guardian_request_full(
     try:
         if not p.exists():
             return None, None
-        first = p.read_text().splitlines()[0].strip() if p.read_text().strip() else ""
+        raw = p.read_text()  # read ONCE: a double read raced a concurrent
+        #                          rewrite/unlink and could drop a safety verb
+        #                          (kill_motors / terminate_conv).
+        first = raw.splitlines()[0].strip() if raw.strip() else ""
         p.unlink(missing_ok=True)
         if not first:
             return None, None

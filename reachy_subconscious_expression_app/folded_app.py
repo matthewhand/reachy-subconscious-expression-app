@@ -160,6 +160,18 @@ class FoldedApp:
                 self._guardian.stop()
             return self._guardian.run()
         finally:
+            # Ensure the guardian (and via it the subconscious) is torn down even
+            # if run() raised mid-startup — otherwise a startup exception AFTER
+            # the subconscious spawned would skip _stop_subconscious() and leave
+            # the motors ENERGISED (neither this finally nor ReachyMini.__exit__
+            # de-energizes them). stop() is idempotent.
+            g = getattr(self, "_guardian", None)
+            if g is not None:
+                try:
+                    g.stop()
+                except Exception:
+                    log.warning("folded app: guardian.stop() during teardown "
+                                "failed (non-fatal)", exc_info=True)
             # Revert to the default aplay sink so a subsequent
             # standalone run (or tests) isn't left pushing to a closed
             # media handle.

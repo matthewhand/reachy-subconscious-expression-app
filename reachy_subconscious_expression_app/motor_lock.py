@@ -30,6 +30,7 @@ import fcntl
 import json
 import logging
 import os
+import tempfile
 import socket
 import threading
 import time
@@ -139,12 +140,30 @@ def _read_peer_heartbeat() -> dict | None:
 
 def _write_heartbeat(name: str) -> None:
     HEARTBEAT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    HEARTBEAT_FILE.write_text(json.dumps({
+    payload = json.dumps({
         "pid": os.getpid(),
         "name": name,
         "started_at": time.time(),
         "ts": time.time(),
-    }))
+    })
+    # Atomic write: a concurrent _read_peer_heartbeat() must never observe a
+    # truncated JSON (write_text truncates-then-writes), which json.loads would
+    # reject -> a LIVE peer silently treated as absent in the advisory L5 gate.
+    # UNIQUE tmp per write (mkstemp): the heartbeat THREAD and an explicit
+    # _write_heartbeat() call can race, and a shared tmp name would let one
+    # writer's os.replace find the tmp already consumed by the other.
+    fd, tmp = tempfile.mkstemp(dir=str(HEARTBEAT_FILE.parent),
+                               prefix=".hb-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(payload)
+        os.replace(tmp, HEARTBEAT_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _clear_heartbeat() -> None:
