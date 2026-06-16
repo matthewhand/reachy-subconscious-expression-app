@@ -3215,3 +3215,52 @@ def test_quiet_critical_refires_on_backoff_until_acked(
         notif_queue=notif_q, desires_queue=desires_q, coalesce_state=state)
     assert out5["drained"] == 0
     assert notif_q.peek_due_for_announce() == []
+
+
+# ---- hardening 2026-06-16: backpressure must not block criticals -----------
+
+def test_backpressure_still_drains_critical(notif_q, desires_q, coalesce):
+    """A CRITICAL must reach the human even when the desires pipeline is deep —
+    backpressure used to return before the critical bypass, silently delaying a
+    fire/CO/leak alarm behind a motor backlog. The critical drains; the
+    non-critical is held."""
+    desires_q.path.write_text("\n".join(["{}"] * 5) + "\n")
+    assert desires_q.depth() == 5
+    notif_q.enqueue(NotificationRequest(message="Mail arrived", source="a"))
+    notif_q.enqueue(NotificationRequest(
+        message="FIRE", source="ha:smoke", urgency="critical"))
+
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce, backpressure_threshold=5,
+    )
+    assert out["drained"] >= 1          # the critical got through (was 0)
+    assert desires_q.depth() > 5        # a desire was enqueued for it
+    # the non-critical is held under backpressure (still pending, not delivered)
+    pending = [NotificationRequest.model_validate(q.request).message
+               for q in notif_q.peek_due_for_announce()]
+    assert "Mail arrived" in pending
+
+
+def test_classified_critical_not_swept_into_quiet_expiry_batch(
+    notif_q, desires_q, _quiet_file_isolation, _snooze_file_isolation,
+):
+    """At quiet-expiry the batch-summary filter must be classification-aware: a
+    urgency-less row classified critical must NOT be folded into the digest and
+    force-acked (which would silence an unacknowledged emergency). It keeps its
+    nag lifecycle; only genuine non-criticals are batched."""
+    _quiet_file_isolation.write_text(str(time.time() - 1))   # quiet JUST expired
+    crit_id = notif_q.enqueue(NotificationRequest(
+        message="Smoke detected", source="ha:smoke")).id     # NO urgency
+    notif_q.set_classified(crit_id,
+                           _critical_classification("Smoke!").model_dump())
+    notif_q.enqueue(NotificationRequest(message="Mail arrived", source="a"))
+    notif_q.enqueue(NotificationRequest(message="Package at door", source="b"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state={})
+
+    rows = {r["id"]: r for r in (json.loads(l) for l in
+            notif_q.path.read_text().splitlines() if l.strip())}
+    # the classified-critical must NOT have been force-acked by the batch path
+    assert rows[crit_id]["acknowledged"] is False

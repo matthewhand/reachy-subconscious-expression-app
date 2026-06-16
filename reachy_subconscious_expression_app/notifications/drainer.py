@@ -162,11 +162,17 @@ def drain_notifications_to_desires(
     except Exception:
         log.exception("drainer: desires_queue.depth() failed; assuming 0")
         depth = 0
-    if depth >= backpressure_threshold:
+    # Backpressure must NOT block CRITICAL items — a critical is an emergency
+    # that must reach the human immediately (the same invariant the quiet gate
+    # honours). When the pipeline is deep we therefore drain ONLY criticals (via
+    # the criticals-only branch below) and HOLD non-criticals — rather than
+    # returning outright, which silently delayed a fire/CO/leak alarm behind a
+    # motor backlog.
+    backpressured = depth >= backpressure_threshold
+    if backpressured:
         out["skipped_backpressure"] = 1
-        log.info("drainer: skipping tick — desires depth=%d >= %d",
-                 depth, backpressure_threshold)
-        return out
+        log.info("drainer: desires depth=%d >= %d — draining criticals only "
+                 "this tick", depth, backpressure_threshold)
 
     try:
         pending = notif_q.peek_due_for_announce()
@@ -185,7 +191,7 @@ def drain_notifications_to_desires(
     # safety). Non-critical items remain queued for the eventual batch
     # summary. If no critical items, return zeros — do NOT mark anything
     # delivered.
-    if quiet_mode_active(now):
+    if quiet_mode_active(now) or backpressured:
         # M24 QA 2026-06-10 (finding 5): the bypass predicate must see the
         # announce-time classification, not just the raw request urgency —
         # a request sent WITHOUT explicit urgency used to sit invisible to
@@ -229,8 +235,9 @@ def drain_notifications_to_desires(
             if _is_critical(r, cls):
                 critical_items.append((q_row, r, cls))
         if not critical_items:
-            log.info("drainer: quiet mode active, no critical items — "
-                     "skipping tick (%d non-critical queued)", len(pending))
+            log.info("drainer: no critical items to drain (quiet=%s backpressure=%s) "
+                     "— holding %d non-critical queued",
+                     quiet_mode_active(now), backpressured, len(pending))
             return out
         # Drain ONLY the critical items, bypassing max_per_tick.
         for queued, req, classified in critical_items:
@@ -343,7 +350,17 @@ def drain_notifications_to_desires(
                 r = NotificationRequest.model_validate(q.request)
             except Exception:
                 continue
-            if not _is_critical(r):
+            # Classification-aware (like the quiet gate): a row with no explicit
+            # urgency but a persisted classified.urgency == critical must NOT be
+            # swept into the batch summary + force-acked — that would silence an
+            # unacknowledged emergency by demoting it into a digest.
+            cls = None
+            if getattr(q, "classified", None):
+                try:
+                    cls = NotificationClassification.model_validate(q.classified)
+                except Exception:
+                    cls = None
+            if not _is_critical(r, cls):
                 non_critical_pending.append((q, r))
         if len(non_critical_pending) >= 2:
             try:
