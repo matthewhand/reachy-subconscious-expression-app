@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional, Protocol
 
-from ..personas import current_persona
+from ..identity.personas import current_persona
 from ..primitives import PrimitiveKind, PrimitiveRegistry
 from ..schema import MotionDesire, MotionPlan, desire_to_plan
 from ..tts import wake_cache as _wake_cache

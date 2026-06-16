@@ -132,7 +132,7 @@ class LandingResponse(BaseModel):
 
 
 def _build_persona() -> dict | None:
-    from reachy_subconscious_expression_app.personas import current_persona
+    from reachy_subconscious_expression_app.identity.personas import current_persona
     p = current_persona()
     # `Persona.name` is the human-facing label ("Nabu"); `id` is the
     # wake-word handle ("okay_nabu"). Landing payload calls the label

@@ -20,7 +20,7 @@ simulate-wake control).
 
 from __future__ import annotations
 
-from . import personas
+from .identity import personas
 
 # Temporary help-word binding — see module docstring. Change this one constant
 # (and re-arm the model) once a dedicated 'reachy help' ONNX is trained.

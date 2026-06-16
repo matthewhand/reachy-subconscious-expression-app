@@ -20,7 +20,7 @@ from ..capabilities import (
     build_capability_announcement,
 )
 from ..conscious.conv_activity import conversation_activity_age_s
-from ..personas import (
+from ..identity.personas import (
     current_persona,
     default_persona,
     on_persona_changed,

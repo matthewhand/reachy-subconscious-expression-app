@@ -405,7 +405,7 @@ def _gate_to_default_persona() -> bool:
     if flag in {"1", "true", "yes", "on"}:
         return True
     try:
-        from ..personas import current_persona, default_persona
+        from ..identity.personas import current_persona, default_persona
         return current_persona().id == default_persona().id
     except Exception:
         log.debug("guide-tool persona gate: persona lookup failed; "

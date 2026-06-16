@@ -119,7 +119,7 @@ def register(app) -> None:
     @app.get("/overview", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def overview(request: Request) -> HTMLResponse:
-        from reachy_subconscious_expression_app.personas import (
+        from reachy_subconscious_expression_app.identity.personas import (
             list_personas, default_persona, current_persona,
         )
         from reachy_subconscious_expression_app.guardian.orchestrator import (
@@ -674,7 +674,7 @@ def register(app) -> None:
     @app.get("/personas", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def personas(request: Request) -> HTMLResponse:
-        from reachy_subconscious_expression_app.personas import list_personas, default_persona
+        from reachy_subconscious_expression_app.identity.personas import list_personas, default_persona
         return _render(
             request, "personas",
             personas=list_personas(),
@@ -687,7 +687,7 @@ def register(app) -> None:
         """Read the currently-selected persona (file-backed, persists across restarts).
 
         Returns the full persona record so callers don't need a second lookup."""
-        from reachy_subconscious_expression_app.personas import current_persona, current_persona_file
+        from reachy_subconscious_expression_app.identity.personas import current_persona, current_persona_file
         p = current_persona()
         pf = current_persona_file()
         return JSONResponse({
@@ -704,7 +704,7 @@ def register(app) -> None:
         """Set the live persona by display name or wake-id. Persists to disk so
         the next conv session + the subconscious thread pick it up on restart.
         Returns 400 on unknown name."""
-        from reachy_subconscious_expression_app.personas import set_current_persona
+        from reachy_subconscious_expression_app.identity.personas import set_current_persona
         try:
             p = set_current_persona(name)
         except ValueError as e:
@@ -714,7 +714,7 @@ def register(app) -> None:
     @app.delete("/personas/current", tags=["expression"], dependencies=_FAMILY)
     async def personas_clear() -> JSONResponse:
         """Forget the persisted pick. Next /personas/current returns the default."""
-        from reachy_subconscious_expression_app.personas import clear_current_persona
+        from reachy_subconscious_expression_app.identity.personas import clear_current_persona
         return JSONResponse({"ok": True, "cleared": clear_current_persona()})
 
     @app.get("/signals", response_class=HTMLResponse, tags=["webui"],
@@ -734,7 +734,7 @@ def register(app) -> None:
              dependencies=_FAMILY)
     async def skills_tab(request: Request) -> HTMLResponse:
         """List discovered markdown skills + any load errors."""
-        from reachy_subconscious_expression_app.skills_registry import SkillRegistry
+        from reachy_subconscious_expression_app.identity.skills_registry import SkillRegistry
         reg = SkillRegistry()
         return _render(
             request, "skills",
@@ -750,7 +750,7 @@ def register(app) -> None:
     async def skills_get_body(name: str) -> JSONResponse:
         """Return the full markdown body of a skill — what the LLM gets when
         it calls `invoke_skill(name)`. The WebUI uses this to preview."""
-        from reachy_subconscious_expression_app.skills_registry import SkillRegistry
+        from reachy_subconscious_expression_app.identity.skills_registry import SkillRegistry
         body = SkillRegistry().body_for_llm(name)
         if body is None:
             return JSONResponse({"ok": False, "error": f"unknown skill {name!r}"},

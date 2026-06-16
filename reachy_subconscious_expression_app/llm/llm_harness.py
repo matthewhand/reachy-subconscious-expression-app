@@ -310,7 +310,7 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
 
     sys_prompt = instructions_txt.read_text()
     if persona:
-        from reachy_subconscious_expression_app.personas import persona_by_name
+        from reachy_subconscious_expression_app.identity.personas import persona_by_name
         p = persona_by_name(persona)
         if p is None:
             log.warning("unknown persona %r; using profile default", persona)

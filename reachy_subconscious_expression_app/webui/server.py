@@ -962,7 +962,7 @@ def _state_intro_pool_mode() -> str:
 
 
 def _state_persona() -> dict:
-    from reachy_subconscious_expression_app.personas import current_persona
+    from reachy_subconscious_expression_app.identity.personas import current_persona
     p = current_persona()
     return {"id": p.id, "name": p.name}
 

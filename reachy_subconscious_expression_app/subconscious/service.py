@@ -827,7 +827,7 @@ class SubconsciousService:
                                         # an unreadable persona just falls back
                                         # to piper's default voice.
                                         try:
-                                            from ..personas import current_persona
+                                            from ..identity.personas import current_persona
                                             nap_voice = current_persona().voice
                                         except Exception:
                                             nap_voice = None
