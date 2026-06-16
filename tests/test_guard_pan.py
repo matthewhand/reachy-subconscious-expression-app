@@ -265,6 +265,141 @@ def test_patrol_consume_uses_real_contract_end_to_end(pan_path):
 
 
 # --------------------------------------------------------------------------
+# Patrol layer — manual pan INTERRUPTS an active lock-on
+# --------------------------------------------------------------------------
+
+
+def _scripted(*values):
+    """A consume hook yielding each value in turn, then None forever.
+
+    Lets a test feed None on the lock-on sweep step (so the sweep consumer sees
+    nothing) and a direction on the following tracking step (so the interrupt
+    consumer is the one that fires)."""
+    box = list(values)
+
+    def hook():
+        return box.pop(0) if box else None
+
+    return hook
+
+
+def _lock_on(consume, label="person"):
+    """Build a controller and drive ONE sweep step that sees ``label`` so it
+    locks on. Returns (ctrl, rec) already in tracking mode."""
+    ctrl, rec = make_controller(
+        consume=consume, frames=[[FakeDetection(label, 0.9)]])
+    ctrl.step()
+    assert ctrl.tracking is True
+    return ctrl, rec
+
+
+def test_tracked_label_property_reflects_lockon_state():
+    ctrl, rec = make_controller(consume=lambda: None)
+    assert ctrl.tracked_label is None  # sweeping
+    ctrl, rec = _lock_on(_scripted(None))
+    assert ctrl.tracked_label == "person"
+
+
+def test_pan_during_lockon_breaks_tracking_and_steers_next_sweep():
+    plan = build_sweep_plan(yaw_extent=0.6)
+    left_yaw = max(p[0] for p in plan)
+    left_idx = max(range(len(plan)), key=lambda i: plan[i][0])
+    # None on the lock-on sweep step, then "left" arrives DURING tracking.
+    ctrl, rec = _lock_on(_scripted(None, "left"))
+    ctrl.step()  # tracking step: the manual pan breaks the lock-on
+    assert ctrl.tracking is False
+    assert ctrl.tracked_label is None
+    assert ctrl._pos_index == left_idx
+    # the actual pan happens cooperatively on the resumed sweep step
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(left_yaw)
+
+
+@pytest.mark.parametrize("direction,pick", [
+    ("left", max), ("right", min), ("center", None)])
+def test_pan_during_lockon_honours_each_direction(direction, pick):
+    plan = build_sweep_plan(yaw_extent=0.6)
+    if pick is None:
+        want = min(range(len(plan)), key=lambda i: abs(plan[i][0]))
+    else:
+        want = pick(range(len(plan)), key=lambda i: plan[i][0])
+    ctrl, rec = _lock_on(_scripted(None, direction))
+    ctrl.step()
+    assert ctrl.tracking is False
+    assert ctrl._pos_index == want
+
+
+def test_pan_during_lockon_does_not_announce_all_clear():
+    # The break is a deliberate hand-back, so the canned "all clear" return line
+    # must NOT play (it would only play on a target that wandered off).
+    announces: list[str] = []
+    ctrl, rec = make_controller(consume=_scripted(None, "left"),
+                                frames=[[FakeDetection("person", 0.9)]])
+    ctrl.announce = announces.append
+    ctrl.track_return_announce = "All clear. Returning to patrol."
+    ctrl.step()  # lock on (the lock-on alert announce uses rec.noop above…
+    announces.clear()  # …ignore it; we only care about the break step)
+    ctrl.step()  # manual pan breaks the lock-on
+    assert ctrl.tracking is False
+    assert announces == []
+
+
+def test_natural_lost_timeout_still_announces_all_clear():
+    # The companion to the test above: a target that genuinely wanders off DOES
+    # get the all-clear (announce=True is the default exit path), so the silent
+    # break is specific to the manual interrupt, not a regression of the return.
+    announces: list[str] = []
+    ctrl, rec = make_controller(consume=lambda: None,
+                                frames=[[FakeDetection("person", 0.9)], []])
+    ctrl.announce = announces.append
+    ctrl.track_return_announce = "All clear. Returning to patrol."
+    ctrl.track_lost_k = 1
+    ctrl.step()  # lock on
+    announces.clear()
+    ctrl.step()  # no match -> lost -> exit tracking WITH the all-clear
+    assert ctrl.tracking is False
+    assert announces == ["All clear. Returning to patrol."]
+
+
+def test_no_pan_during_lockon_keeps_tracking():
+    # With no pending request the lock-on is left untouched and tracking goes on.
+    ctrl, rec = make_controller(
+        consume=lambda: None,
+        frames=[[FakeDetection("person", 0.9)], [FakeDetection("person", 0.9)]])
+    ctrl.step()  # lock on
+    ctrl.step()  # still sees the person -> keeps tracking
+    assert ctrl.tracking is True
+    assert ctrl.tracked_label == "person"
+
+
+def test_unknown_direction_during_lockon_does_not_break():
+    # An unrecognised direction is ignored (idx None) and tracking continues.
+    ctrl, rec = make_controller(
+        consume=_scripted(None, "sideways"),
+        frames=[[FakeDetection("person", 0.9)], [FakeDetection("person", 0.9)]])
+    ctrl.step()  # lock on
+    ctrl.step()  # bad direction -> no break -> still tracking the person
+    assert ctrl.tracking is True
+
+
+def test_raising_hook_during_lockon_does_not_wedge_track():
+    seen = {"n": 0}
+
+    def hook():
+        seen["n"] += 1
+        if seen["n"] >= 2:  # raise only on the tracking-step read
+            raise RuntimeError("bad contract")
+        return None
+
+    ctrl, rec = make_controller(
+        consume=hook,
+        frames=[[FakeDetection("person", 0.9)], [FakeDetection("person", 0.9)]])
+    ctrl.step()  # lock on
+    ctrl.step()  # hook raises -> swallowed -> tracking continues
+    assert ctrl.tracking is True
+
+
+# --------------------------------------------------------------------------
 # Route layer — POST /guard/pan
 # --------------------------------------------------------------------------
 

@@ -520,6 +520,16 @@ class PatrolController:
         """The sweep position step() will pan to next (sweep mode)."""
         return self.sweep_plan[self._pos_index]
 
+    @property
+    def tracked_label(self) -> Optional[str]:
+        """The label of the currently locked-on target, or None when sweeping.
+
+        Public, read-only view of the lock-on state for OUT-OF-PROCESS surfaces
+        (the orchestrator publishes this into the guardian-state contract so the
+        WebUI can show a "locked on: X" badge). Returns None whenever ``tracking``
+        is False so a stale ``_tracked_label`` can never read as a live lock-on."""
+        return self._tracked_label if self.tracking else None
+
     # ---- internals -------------------------------------------------------
 
     def _best(self, detections: Sequence[Detection]) -> Detection:
@@ -593,7 +603,15 @@ class PatrolController:
         self._advance_position()
 
     def _step_tracking(self) -> None:
-        """One tracking cycle: re-capture, keep tracking the item if present."""
+        """One tracking cycle: re-capture, keep tracking the item if present.
+
+        A pending MANUAL pan request takes precedence over the live target: the
+        operator clicking a guard pan control during an active lock-on BREAKS the
+        lock-on (``_maybe_interrupt_track_with_pan``) and hands the base back to
+        the sweep, steered to the requested extreme/centre. Checked FIRST so the
+        override is honoured before we spend a capture/detect on the old target."""
+        if self._maybe_interrupt_track_with_pan():
+            return
         frame = self.capture_frame()
         detections = list(self.detect(frame))
         match = self._match_tracked(detections)
@@ -728,10 +746,15 @@ class PatrolController:
             return None
         return self._best(candidates)
 
-    def _exit_tracking(self) -> None:
+    def _exit_tracking(self, *, announce: bool = True) -> None:
         """Leave tracking mode and resume sweeping (announcing the return if a
-        ``track_return_announce`` line is configured)."""
-        if self.track_return_announce:
+        ``track_return_announce`` line is configured).
+
+        ``announce=False`` suppresses the "all clear, returning to patrol" line —
+        used when the operator MANUALLY breaks the lock-on with a pan request
+        (``_maybe_interrupt_track_with_pan``), where the return is deliberate, not
+        a target that wandered off, so the canned all-clear would be misleading."""
+        if announce and self.track_return_announce:
             try:
                 self.announce(self.track_return_announce)
             except Exception:  # noqa: BLE001 — an announce hiccup must not wedge the patrol
@@ -791,12 +814,11 @@ class PatrolController:
         Best-effort: with no ``consume_pan_request`` hook (the default) this
         is a no-op. Otherwise it reads + clears the contract; a recognised
         direction repositions the sweep cursor to the matching extreme/centre.
-        Consulted ONLY on a sweep step (``_step_sweep``), never while tracking a
-        target, and it does not touch the tracking state — so a request that
-        arrives mid-lock-on is QUEUED in the contract file and honoured on the
-        first sweep step after tracking ends (it is deferred, not dropped, and
-        not interrupting an active lock-on by design). The whole thing is
-        wrapped — a hook/contract failure must never wedge the sweep step, so it
+        This is the SWEEP-mode consumer; the tracking-mode mirror that breaks an
+        active lock-on on a pan is :meth:`_maybe_interrupt_track_with_pan`. A pan
+        that arrives mid-lock-on is consumed by THAT path (it interrupts the
+        track); one that arrives while sweeping is consumed here. The whole thing
+        is wrapped — a hook/contract failure must never wedge the sweep step, so it
         falls through to a normal sweep on error."""
         if self.consume_pan_request is None:
             return
@@ -813,6 +835,40 @@ class PatrolController:
         self._pos_index = idx
         log.info("guard manual pan: %s -> sweep index %d (yaw=%.3f)",
                  direction, idx, self.sweep_plan[idx][0])
+
+    def _maybe_interrupt_track_with_pan(self) -> bool:
+        """Consume a pending manual pan request DURING a lock-on and break it.
+
+        The mirror of :meth:`_maybe_apply_pan_request` for tracking mode: a
+        recognised pan direction makes the operator's intent win over the live
+        target — we exit tracking (silently; this is a deliberate hand-back, not
+        an all-clear) and point the sweep cursor at the requested extreme/centre,
+        returning True so ``_step_tracking`` resumes sweeping from there on the
+        next step. A no-op (returns False) without a ``consume_pan_request`` hook,
+        with no pending request, or for an unrecognised direction — so the lock-on
+        is left untouched and tracking continues. Best-effort: a hook/contract
+        failure is swallowed and treated as "no request" so it can never wedge the
+        track step. The single contract read here also means a pan request is
+        consumed by EXACTLY one of the sweep/track paths per step, never both."""
+        if self.consume_pan_request is None:
+            return False
+        try:
+            direction = self.consume_pan_request()
+        except Exception:  # noqa: BLE001 — a bad contract must not wedge the track step
+            log.debug("consume_pan_request raised during track; ignoring",
+                      exc_info=True)
+            return False
+        if not direction:
+            return False
+        idx = self._pan_target_index(direction)
+        if idx is None:
+            return False
+        log.info("guard manual pan during lock-on: breaking track on %r -> %s "
+                 "(sweep index %d, yaw=%.3f)", self._tracked_label, direction,
+                 idx, self.sweep_plan[idx][0])
+        self._exit_tracking(announce=False)
+        self._pos_index = idx
+        return True
 
     def _advance_position(self) -> None:
         """Move to the next sweep position, wrapping at the end.
