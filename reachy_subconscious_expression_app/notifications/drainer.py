@@ -488,6 +488,14 @@ def drain_notifications_to_desires(
                         queued.id[:8] if isinstance(queued.id, str) else queued.id,
                         now - prev_ts,
                     )
+            # Bounded growth: this observability-only map otherwise never
+            # evicts. Sweep entries older than the window once it grows past a
+            # cap (common path stays O(1); never gates delivery).
+            if len(_CONTENT_HASH_STATE) > 256:
+                for _ch in [_ch for _ch, (_cts, _cid)
+                            in list(_CONTENT_HASH_STATE.items())
+                            if (now - _cts) > CONTENT_HASH_OBSERVE_WINDOW_S]:
+                    _CONTENT_HASH_STATE.pop(_ch, None)
             _CONTENT_HASH_STATE[chash] = (now, queued.id)
         except Exception:
             log.debug("drainer: content-hash observe failed", exc_info=True)

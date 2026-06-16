@@ -3264,3 +3264,20 @@ def test_classified_critical_not_swept_into_quiet_expiry_batch(
             notif_q.path.read_text().splitlines() if l.strip())}
     # the classified-critical must NOT have been force-acked by the batch path
     assert rows[crit_id]["acknowledged"] is False
+
+
+def test_save_coalesce_prunes_stale_keys_from_live_dict(_coalesce_state_isolation):
+    """Regression: _save_persisted_coalesce pruned only the on-disk copy, so the
+    long-lived in-process _COALESCE_STATE dict leaked one entry per distinct
+    (source, message) forever. It must now prune the LIVE dict in place too."""
+    from reachy_subconscious_expression_app.notifications import coalesce as cz
+    now = time.time()
+    state = {
+        ("a", "fresh"): now,
+        ("b", "stale"): now - cz._COALESCE_PRUNE_MAX_AGE_S - 100,
+        ("c", "garbage"): "not-a-float",
+    }
+    cz._save_persisted_coalesce(state)
+    assert ("a", "fresh") in state          # fresh retained
+    assert ("b", "stale") not in state      # stale evicted from the LIVE dict
+    assert ("c", "garbage") not in state    # garbage value evicted

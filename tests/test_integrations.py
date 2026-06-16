@@ -707,3 +707,21 @@ def test_test_route_is_family_tier(enforce_auth, lan_client):
                         headers={"Authorization": "Bearer fam-token-test"})
     # authed family; just not configured → 400 (NOT 401)
     assert r.status_code == 400
+
+
+def test_on_event_falls_back_to_text_when_upload_fails(monkeypatch):
+    """Regression: a failed GIF/still upload used to be logged + dropped,
+    losing the analysis summary. It must degrade to a text post (the documented
+    GIF -> still -> TEXT ladder)."""
+    _configure_slack(monkeypatch, enabled=True)
+    monkeypatch.setattr(slack, "_latest_frames",
+                        lambda n: [_jpeg((255, 0, 0)), _jpeg((0, 255, 0))])
+    posted = {}
+    monkeypatch.setattr(slack.SlackClient, "upload_file",
+                        lambda *a, **k: {"ok": False, "error": "upload_failed"})
+    monkeypatch.setattr(
+        slack.SlackClient, "post_message",
+        lambda self, ch, text: posted.update(ch=ch, text=text) or {"ok": True})
+    slack.INSTANCE.on_event({"ts": 1.0, "text": "hi", "intent": "greet"})
+    assert posted.get("ch") == "C123"       # fell back to text (was dropped)
+    assert "greet" in posted["text"]

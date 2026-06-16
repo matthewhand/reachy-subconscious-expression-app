@@ -87,6 +87,15 @@ def _load_persisted_coalesce() -> dict[str, float]:
         return {}
 
 
+def _within_prune_age(v: object, now: float) -> bool:
+    """True if coalesce value ``v`` (a last-fired ts) is within the prune age.
+    A non-numeric/garbage value returns False so it is evicted."""
+    try:
+        return (now - float(v)) <= _COALESCE_PRUNE_MAX_AGE_S
+    except (TypeError, ValueError):
+        return False
+
+
 def _save_persisted_coalesce(state: dict) -> None:
     """Atomic write of the coalesce dict via tmp+rename. Best-effort:
     swallows all errors so a write failure can never crash the drainer.
@@ -94,8 +103,17 @@ def _save_persisted_coalesce(state: dict) -> None:
     `_COALESCE_PRUNE_MAX_AGE_S` so the file doesn't grow unbounded."""
     p = _coalesce_state_file()
     try:
-        to_dump: dict[str, float] = {}
         now = time.time()
+        # Prune stale keys from the LIVE dict IN PLACE (not just the on-disk
+        # copy below) — the resident _COALESCE_STATE lives for the whole
+        # subconscious process, so without this it leaked one entry per distinct
+        # (source, message) forever. A bad/garbage value is also dropped.
+        for _sk in [
+            _sk for _sk, _sv in list(state.items())
+            if not _within_prune_age(_sv, now)
+        ]:
+            state.pop(_sk, None)
+        to_dump: dict[str, float] = {}
         for k, v in state.items():
             try:
                 ts = float(v)
@@ -192,6 +210,13 @@ def _should_log_coalesce_skip(key: tuple[str, str], *,
     window resets after `_LOG_THROTTLE_WINDOW_S` of inactivity for the key.
     """
     n = now if now is not None else time.time()
+    # Bounded growth: the log-throttle map gains a key per distinct (source,
+    # message) and otherwise never evicts. Sweep stale keys only once it grows
+    # past a cap, so the common path stays O(1).
+    if len(_COALESCE_LOG_STATE) > 256:
+        for _lk in [_lk for _lk, (_lts, _c) in list(_COALESCE_LOG_STATE.items())
+                    if (n - _lts) > _LOG_THROTTLE_WINDOW_S]:
+            _COALESCE_LOG_STATE.pop(_lk, None)
     prev = _COALESCE_LOG_STATE.get(key)
     if prev is None or (n - prev[0]) > _LOG_THROTTLE_WINDOW_S:
         _COALESCE_LOG_STATE[key] = (n, 1)

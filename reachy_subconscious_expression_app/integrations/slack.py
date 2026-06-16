@@ -524,6 +524,14 @@ class SlackIntegration(Integration):
                     channel, data=payload, filename=filename, title=title,
                     initial_comment=summary,
                 )
+                if not res.get("ok"):
+                    # The files API is flakier than chat.postMessage; degrade to
+                    # text (the documented GIF -> still -> TEXT ladder) rather
+                    # than dropping the analysis summary entirely on a transient
+                    # upload failure.
+                    log.warning("slack: upload failed (%s) — falling back to "
+                                "text", res.get("error"))
+                    res = client.post_message(channel, summary)
             if not res.get("ok"):
                 log.warning("slack: post failed (swallowed): %s",
                             res.get("error"))
