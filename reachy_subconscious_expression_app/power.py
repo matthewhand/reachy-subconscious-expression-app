@@ -344,6 +344,9 @@ class PowerController:
                 log.exception("power tick failed (non-fatal)")
 
     def start(self) -> threading.Thread:
+        if self._thread is not None and self._thread.is_alive():
+            return self._thread          # already running — idempotent
+        self._stop.clear()               # allow a stop -> start cycle
         t = threading.Thread(target=self.run_loop, name="power-controller", daemon=True)
         self._thread = t
         t.start()
@@ -351,6 +354,9 @@ class PowerController:
 
     def stop(self) -> None:
         self._stop.set()
+        t = self._thread
+        if t is not None:
+            t.join(timeout=self.poll_s + 1.0)
 
 
 def read_power_state(path: Optional[Path] = None) -> Optional[dict]:

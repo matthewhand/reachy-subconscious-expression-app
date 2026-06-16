@@ -293,3 +293,25 @@ def test_read_power_state_roundtrip(state_file):
 
 def test_read_power_state_missing_is_none(tmp_path):
     assert read_power_state(tmp_path / "nope.json") is None
+
+
+def test_start_is_idempotent_and_stop_joins(state_file):
+    """Threaded lifecycle (previously untested): a 2nd start() returns the SAME
+    thread (no duplicate poller double-writing the contract), stop() joins so
+    the thread is actually dead, and the controller is restartable after stop
+    (the _stop event is re-cleared)."""
+    det = _FakeDetector(PowerSource.AC)
+    c = PowerController(detector=det, state_file=state_file)
+    t1 = c.start()
+    try:
+        assert c.start() is t1          # idempotent — no second thread spawned
+        assert t1.is_alive()
+    finally:
+        c.stop()
+    assert not t1.is_alive()            # stop() joined it
+    t3 = c.start()                      # restartable (_stop was cleared)
+    try:
+        assert t3 is not t1 and t3.is_alive()
+    finally:
+        c.stop()
+    assert not t3.is_alive()

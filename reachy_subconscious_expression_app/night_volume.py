@@ -249,6 +249,12 @@ class NightVolumeScheduler:
 
     def stop(self) -> None:
         self._stop.set()
+        # Join so an in-flight tick finishes before teardown moves on
+        # (no last-tick file/mixer write racing shutdown). Bounded;
+        # the loop wakes from _stop.wait() immediately on set.
+        t = getattr(self, "_thread", None)
+        if t is not None:
+            t.join(timeout=2.0)
 
 
 def spawn_default_scheduler() -> NightVolumeScheduler:

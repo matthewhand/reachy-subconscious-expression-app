@@ -170,22 +170,32 @@ class MotorWatchdog:
             return
 
         # Silent-fail check: did we recently command motion but see no movement?
+        # Do read -> decide -> reset under a SINGLE lock acquisition: across a
+        # released-and-reacquired lock, a concurrent note_play_move_commanded()
+        # (executor thread) could set a fresh last_play_move_ts that we'd then
+        # clobber back to 0, dropping silent-fail detection for that new command.
+        # Reset only if the ts is unchanged (identity compare); capture the count
+        # under the lock and log OUTSIDE it.
+        warn = None
         with self._lock:
             last_cmd = self.state.last_play_move_ts
             last_mov = self.state.movement_detected_ts
-        if last_cmd > 0 and now - last_cmd < SILENT_FAIL_WINDOW_S:
-            # within the recent window
-            if last_mov < last_cmd and now - last_cmd > SILENT_FAIL_THRESHOLD_S:
-                # commanded ≥ threshold seconds ago, still no movement
-                with self._lock:
-                    self.state.silent_fail_count += 1
-                    # advance last_play_move_ts to avoid re-counting the same incident
+            if (last_cmd > 0 and now - last_cmd < SILENT_FAIL_WINDOW_S
+                    and last_mov < last_cmd
+                    and now - last_cmd > SILENT_FAIL_THRESHOLD_S):
+                self.state.silent_fail_count += 1
+                count = self.state.silent_fail_count
+                # Clear only if no NEWER command landed since we read last_cmd,
+                # so we don't drop detection for a freshly-commanded motion.
+                if self.state.last_play_move_ts == last_cmd:
                     self.state.last_play_move_ts = 0
-                log.warning(
-                    "MOTOR SILENT FAIL: commanded motion %.1fs ago, "
-                    "no position change detected. count=%d",
-                    now - last_cmd, self.state.silent_fail_count,
-                )
+                warn = (now - last_cmd, count)
+        if warn is not None:
+            log.warning(
+                "MOTOR SILENT FAIL: commanded motion %.1fs ago, "
+                "no position change detected. count=%d",
+                warn[0], warn[1],
+            )
 
     def _read_head_pose(self) -> dict[str, list[float]] | None:
         """Read the head pose and decompose to ``{pos, quat}``.
