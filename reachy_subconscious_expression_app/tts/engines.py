@@ -359,7 +359,7 @@ def _boot_env() -> dict[str, str]:
     Resolves ``credentials.DEFAULT_ENV_FILE`` per call (not at import) so
     test fixtures that monkeypatch the constant are honoured."""
     global _boot_env_cache
-    from .. import credentials
+    from ..core import credentials
     path = credentials.DEFAULT_ENV_FILE
     try:
         st = path.stat()

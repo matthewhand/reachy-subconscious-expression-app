@@ -137,7 +137,7 @@ def wake_words(selected_name: str = "okay_nabu",
     mirrors ``armed`` so legacy template classes keep highlighting the live
     set. Legacy callers passing only ``selected_name`` are unchanged.
     """
-    from reachy_subconscious_expression_app.capabilities import wake_mode_for
+    from reachy_subconscious_expression_app.core.capabilities import wake_mode_for
     from reachy_subconscious_expression_app.wakewords.armed_set import (
         BROKEN_MODELS,
     )

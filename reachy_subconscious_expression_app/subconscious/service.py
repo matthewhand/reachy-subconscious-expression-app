@@ -30,7 +30,7 @@ from ..notifications import drain_notifications_to_desires
 from ..notifications.mqtt_sub import spawn_default_subscriber
 from ..expression.primitives import default_registry
 from ..conscious.conv_activity import conversation_activity_age_s
-from ..queue import DesiresQueue
+from ..core.queue import DesiresQueue
 from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate
 from . import motor_state
 from .expression_llm import ExpressionLLM, make_default_llm, noop_llm

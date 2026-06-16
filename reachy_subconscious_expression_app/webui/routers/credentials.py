@@ -39,7 +39,7 @@ def register(app) -> None:
         only. Operators rotate by writing a new value (overwrite) or by
         clearing the row.
         """
-        from reachy_subconscious_expression_app.credentials import (
+        from reachy_subconscious_expression_app.core.credentials import (
             list_credentials, list_custom_credentials, DEFAULT_ENV_FILE,
         )
         # UX pass 2 — scanability: counts feed the page-top summary chip
@@ -65,7 +65,7 @@ def register(app) -> None:
         blocklist of process-execution hijack vectors like PATH/LD_PRELOAD).
         Known keys get rich UI; custom keys land in the 'custom' section.
         """
-        from reachy_subconscious_expression_app.credentials import is_safe_key, write_env_file
+        from reachy_subconscious_expression_app.core.credentials import is_safe_key, write_env_file
         if not is_safe_key(key):
             return JSONResponse(
                 {"ok": False, "error": f"unsafe credential key {key!r}",
@@ -90,7 +90,7 @@ def register(app) -> None:
               responses={400: _ERR_400})
     async def credentials_clear(key: str = Form(...)) -> JSONResponse:
         """M16 — remove a key from the .env file. Same safe-key gate as set."""
-        from reachy_subconscious_expression_app.credentials import is_safe_key, write_env_file
+        from reachy_subconscious_expression_app.core.credentials import is_safe_key, write_env_file
         if not is_safe_key(key):
             return JSONResponse(
                 {"ok": False, "error": f"unsafe credential key {key!r}"},

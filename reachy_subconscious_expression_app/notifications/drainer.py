@@ -141,8 +141,8 @@ def drain_notifications_to_desires(
     the cap exists to throttle inbound HA-volume events, not to throttle the
     motor pipeline itself (which serializes desires naturally).
     """
-    from ..queue import DesiresQueue
-    from ..schema import MotionDesire, MotionDesireContext
+    from ..core.queue import DesiresQueue
+    from ..core.schema import MotionDesire, MotionDesireContext
 
     n = _pkg()
     notif_q = notif_queue if notif_queue is not None else n.default_queue()
@@ -300,7 +300,7 @@ def drain_notifications_to_desires(
                 log.exception("drainer: build critical desire failed")
                 out["errors"] += 1
                 continue
-            from ..schema import MotionDesire as _MD
+            from ..core.schema import MotionDesire as _MD
             desires_to_push = [built] if isinstance(built, _MD) else list(built)
             enqueue_failed = False
             for d in desires_to_push:
@@ -545,7 +545,7 @@ def drain_notifications_to_desires(
             out["errors"] += 1
             continue
         # Backwards compat: support single-desire returns from tests/legacy.
-        from ..schema import MotionDesire as _MD
+        from ..core.schema import MotionDesire as _MD
         if isinstance(built, _MD):
             desires_to_push = [built]
         else:
@@ -662,7 +662,7 @@ def _build_batch_summary_desire(items: list):
     """
     from ..expression.primitives import default_registry
     from ..expression.primitive_tags import primitives_for
-    from ..schema import MotionDesire, MotionDesireContext
+    from ..core.schema import MotionDesire, MotionDesireContext
 
     n = len(items)
     head = items[:BATCH_SUMMARY_MAX_ITEMS]
@@ -753,7 +753,7 @@ def _build_desire_from_notification(req: NotificationRequest,
     """
     from ..expression.primitives import default_registry
     from ..expression.primitive_tags import primitives_for
-    from ..schema import MotionDesire, MotionDesireContext
+    from ..core.schema import MotionDesire, MotionDesireContext
 
     n = _pkg()
     silent = should_signal_silently(req, classified)

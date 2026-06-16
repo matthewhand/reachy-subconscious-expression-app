@@ -117,7 +117,7 @@ def _boot_env() -> dict[str, str]:
     fixtures that monkeypatch the constant are honoured — mirrors
     ``tts.engines._boot_env`` exactly."""
     global _boot_env_cache
-    from .. import credentials
+    from ..core import credentials
     path = credentials.DEFAULT_ENV_FILE
     try:
         st = path.stat()

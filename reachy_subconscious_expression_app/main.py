@@ -75,7 +75,7 @@ def _overlay_unit_env() -> None:
     the same reason).
     """
     try:
-        from .credentials import is_safe_key, read_env_file
+        from .core.credentials import is_safe_key, read_env_file
 
         for key, value in read_env_file().items():
             if is_safe_key(key):

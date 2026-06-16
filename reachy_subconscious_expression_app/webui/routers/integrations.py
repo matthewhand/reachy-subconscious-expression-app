@@ -98,7 +98,7 @@ def register(app) -> None:
                  "hint": "Use the Credentials tab for arbitrary env vars."},
                 status_code=400,
             )
-        from reachy_subconscious_expression_app.credentials import (
+        from reachy_subconscious_expression_app.core.credentials import (
             is_safe_key, write_env_file,
         )
         if not is_safe_key(key):  # belt-and-braces; the allow-list already passed

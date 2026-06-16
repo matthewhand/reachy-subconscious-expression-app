@@ -478,7 +478,7 @@ def register(app) -> None:
         # the panel pre-populates. network_status() NEVER includes the key
         # value — only set/length/last-4 — so this FAMILY-tier GET cannot
         # leak the secret (writes stay ADMIN below, matching /credentials/set).
-        from reachy_subconscious_expression_app.credentials import DEFAULT_ENV_FILE
+        from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
         from reachy_subconscious_expression_app.tts import engines as tts
         return _render(request, "voice", sel=tts.current_selection(),
                        network=tts.network_status(),
@@ -532,7 +532,7 @@ def register(app) -> None:
           - Applies WITHOUT restart: the engine re-reads the .env at
             speak-time, so the very next utterance uses the new values.
         """
-        from reachy_subconscious_expression_app.credentials import write_env_file
+        from reachy_subconscious_expression_app.core.credentials import write_env_file
         from reachy_subconscious_expression_app.tts import engines as tts
         updates = {
             tts.NETWORK_URL_ENV: cfg.url.strip(),
@@ -612,7 +612,7 @@ def register(app) -> None:
           - Applies WITHOUT restart: the client re-reads the .env on the next
             deep pass.
         """
-        from reachy_subconscious_expression_app.credentials import write_env_file
+        from reachy_subconscious_expression_app.core.credentials import write_env_file
         from reachy_subconscious_expression_app.guard import vision_llm as vl
         updates = {
             vl.VISION_LLM_URL_ENV: cfg.url.strip(),

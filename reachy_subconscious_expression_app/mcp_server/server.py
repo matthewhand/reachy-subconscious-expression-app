@@ -23,8 +23,8 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from ..queue import DesiresQueue
-from ..schema import MotionDesire
+from ..core.queue import DesiresQueue
+from ..core.schema import MotionDesire
 
 log = logging.getLogger("mcp-server")
 

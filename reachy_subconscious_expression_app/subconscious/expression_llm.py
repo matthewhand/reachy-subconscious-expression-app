@@ -23,8 +23,8 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from ..queue import DesiresQueue
-from ..schema import MotionDesire
+from ..core.queue import DesiresQueue
+from ..core.schema import MotionDesire
 from .state_machine import State, StateMachine
 
 log = logging.getLogger("expression-llm")

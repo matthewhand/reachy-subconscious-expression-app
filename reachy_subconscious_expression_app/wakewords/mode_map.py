@@ -89,7 +89,7 @@ def _action_words() -> set[str]:
     would be circular.
     """
     try:
-        from .. import capabilities
+        from ..core import capabilities
         return {capabilities.HELP_WAKE_MODEL, capabilities.GUARD_WAKE_MODEL}
     except Exception:  # pragma: no cover - defensive, capabilities is local
         log.exception("could not resolve action wake-words")

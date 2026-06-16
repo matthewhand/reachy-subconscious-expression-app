@@ -21,7 +21,7 @@ from __future__ import annotations
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from ...schema import Intent, Prosody
+from ...core.schema import Intent, Prosody
 
 # Markers the motion executor treats specially (see motion_executor: these
 # are postures, not registry primitives, but they're valid `primitives`
@@ -115,7 +115,7 @@ def _unknown_primitives(names: list[str]) -> list[str]:
 
 
 def _enqueue(desire) -> JSONResponse:
-    from ...queue import DesiresQueue
+    from ...core.queue import DesiresQueue
     # The enqueue ack's queue_depth is computed while the cross-process
     # flock is still held — report THAT, not a second racy depth() read
     # (the subconscious can drain between two lock acquisitions).
@@ -161,7 +161,7 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": conflict},
                                 status_code=400)
         try:
-            from ...schema import MotionDesire
+            from ...core.schema import MotionDesire
             desire = MotionDesire(
                 source="tool_call",
                 intent=req.intent,
@@ -198,7 +198,7 @@ def register(app) -> None:
                 status_code=404)
         ov = ov or ExpressOverrides()
         try:
-            from ...schema import MotionDesire
+            from ...core.schema import MotionDesire
             desire = MotionDesire(
                 source="tool_call",
                 # Inert when primitives are explicit (the registry picker is

@@ -16,7 +16,7 @@ import logging
 import threading
 
 from ..guardian.orchestrator import ConsciousHook
-from ..queue import DesiresQueue
+from ..core.queue import DesiresQueue
 from .conv_manager import ConvManager
 
 log = logging.getLogger("conscious.hook")

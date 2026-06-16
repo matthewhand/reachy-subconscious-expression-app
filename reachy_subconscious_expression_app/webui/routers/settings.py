@@ -33,7 +33,7 @@ def register(app) -> None:
         pre-populates. ``status()`` NEVER includes the key value (only set/length
         /last-4), so this FAMILY-tier GET cannot leak the secret (the save route
         below stays ADMIN, matching /credentials/set)."""
-        from reachy_subconscious_expression_app.credentials import DEFAULT_ENV_FILE
+        from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
         from reachy_subconscious_expression_app.guard.vision_llm import VisionLLMClient
         return _render(request, "settings",
                        vision_llm=VisionLLMClient().status(),

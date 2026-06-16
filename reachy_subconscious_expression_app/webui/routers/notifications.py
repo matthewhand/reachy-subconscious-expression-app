@@ -461,8 +461,8 @@ def register(app) -> None:
         import random
         import json as _json
         from pathlib import Path
-        from reachy_subconscious_expression_app.queue import DesiresQueue
-        from reachy_subconscious_expression_app.schema import MotionDesire
+        from reachy_subconscious_expression_app.core.queue import DesiresQueue
+        from reachy_subconscious_expression_app.core.schema import MotionDesire
         from reachy_subconscious_expression_app.tts.engines import PIPER_VOICES
 
         primary_voice = (voice or "en_US-lessac-low").strip()

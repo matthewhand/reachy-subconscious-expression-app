@@ -121,8 +121,8 @@ def register(app) -> None:
         expressions/dances that leave the head tilted or facing down. Queues
         a motion desire if not in guard mode; disabled when guard owns motors."""
         try:
-            from ...queue import DesiresQueue
-            from ...schema import MotionDesire
+            from ...core.queue import DesiresQueue
+            from ...core.schema import MotionDesire
             queue = DesiresQueue()
             queue.enqueue(MotionDesire(
                 source="reaction",  # operator-triggered; "webui" is not a valid Source literal
@@ -153,8 +153,8 @@ def register(app) -> None:
         while guard mode holds them (the patrol already stands straight at
         centre)."""
         try:
-            from ...queue import DesiresQueue
-            from ...schema import MotionDesire
+            from ...core.queue import DesiresQueue
+            from ...core.schema import MotionDesire
             queue = DesiresQueue()
             queue.enqueue(MotionDesire(
                 source="reaction",

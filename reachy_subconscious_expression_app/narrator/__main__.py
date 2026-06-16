@@ -18,8 +18,8 @@ import sys
 import time
 from pathlib import Path
 
-from ..queue import DesiresQueue
-from ..schema import MotionDesire
+from ..core.queue import DesiresQueue
+from ..core.schema import MotionDesire
 from .broadcast import (
     build_dev_beat,
     build_news_beat,

@@ -14,7 +14,7 @@ from typing import Callable
 
 from ..behaviours import autosleep
 from .. import live_contracts
-from ..capabilities import (
+from ..core.capabilities import (
     GUARD_WAKE_MODEL,
     HELP_WAKE_MODEL,
     build_capability_announcement,
@@ -27,8 +27,8 @@ from ..identity.personas import (
     persona_for_wake,
     set_current_persona,
 )
-from ..queue import DesiresQueue
-from ..schema import MotionDesire
+from ..core.queue import DesiresQueue
+from ..core.schema import MotionDesire
 from ..subconscious.service import SubconsciousService
 from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache

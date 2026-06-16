@@ -31,7 +31,7 @@ import threading
 from .conscious.hook import InProcessConsciousHook
 from .guardian.orchestrator import Guardian
 from .motor_lock import MotorLockHeld, motor_lock
-from .queue import DesiresQueue
+from .core.queue import DesiresQueue
 from .subconscious.service import ensure_media_acquired, wait_for_daemon
 from .tts.audio_sink import MediaAudioSink, reset_sink, set_sink
 

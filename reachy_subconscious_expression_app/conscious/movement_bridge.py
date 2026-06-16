@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import logging
 
-from ..queue import DesiresQueue
-from ..schema import Intent, MotionDesire, Prosody
-from ..tool_helpers import build_desire
+from ..core.queue import DesiresQueue
+from ..core.schema import Intent, MotionDesire, Prosody
+from ..core.tool_helpers import build_desire
 from .conv_activity import mark_conversation_activity
 
 log = logging.getLogger("conscious.bridge")
