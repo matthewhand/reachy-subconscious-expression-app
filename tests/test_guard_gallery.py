@@ -373,3 +373,18 @@ def test_sidecar_lock_serialises_writers(tmp_path):
     s.join(5)
     import json
     assert json.loads((g.root / f"{eid}.json").read_text("utf-8")).get("pinned") is True
+
+
+def test_tmp_leftover_files_are_not_treated_as_entries(tmp_path):
+    """A leftover .tmp-* atomic-write temp file (from a crash mid-write) must
+    NOT be counted as a gallery entry. pathlib's glob('*.jpg') matches dotfiles,
+    so the entry globs are filtered to _ID_RE stems."""
+    g = _gallery(tmp_path)
+    real = g.save(_jpg(), ts=1.0)
+    # simulate crashed atomic-write leftovers (old-style suffix) + the lock file
+    (g.root / ".tmp-abc123.jpg").write_bytes(b"x")
+    (g.root / ".tmp-def456.json").write_text("{}")
+    (g.root / ".sidecar.lock").write_text("")
+    assert g.count() == 1                       # only the real entry counts
+    ids = [e["id"] for e in g.list_entries(limit=50)]
+    assert ids == [real]                        # no phantom entries

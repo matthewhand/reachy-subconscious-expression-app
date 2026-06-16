@@ -494,7 +494,7 @@ class GuardGallery:
         """
         out: list[dict] = []
         try:
-            sidecars = sorted(self.root.glob("*.json"))
+            sidecars = sorted(self._entry_paths("json"))
         except OSError:
             return out
         for side in sidecars:
@@ -532,7 +532,7 @@ class GuardGallery:
     def count(self) -> int:
         """Number of images currently retained (cheap; for tests/telemetry)."""
         try:
-            return sum(1 for _ in self.root.glob("*.jpg"))
+            return len(self._entry_paths("jpg"))
         except OSError:
             return 0
 
@@ -576,7 +576,7 @@ class GuardGallery:
         the patrol loop.
         """
         try:
-            jpgs = sorted(self.root.glob("*.jpg"))  # oldest first
+            jpgs = sorted(self._entry_paths("jpg"))  # oldest first
         except OSError:
             return 0
         keep_recent = max(0, keep_recent)
@@ -629,7 +629,7 @@ class GuardGallery:
         if self.max_age_days <= 0:
             return 0
         try:
-            jpgs = sorted(self.root.glob("*.jpg"))
+            jpgs = sorted(self._entry_paths("jpg"))
         except OSError:
             return 0
         cutoff = self._now() - self.max_age_days * _SECONDS_PER_DAY
@@ -667,7 +667,7 @@ class GuardGallery:
         Returns the number of entries removed. Best-effort; never raises.
         """
         try:
-            jpgs = sorted(self.root.glob("*.jpg"))  # lexicographic == oldest first
+            jpgs = sorted(self._entry_paths("jpg"))  # lexicographic == oldest first
         except OSError:
             return 0
         if not jpgs:
@@ -728,6 +728,17 @@ class GuardGallery:
                 p.unlink(missing_ok=True)
             except OSError:
                 log.debug("guard.gallery: unlink %s failed", p, exc_info=True)
+
+    def _entry_paths(self, suffix: str) -> "list[Path]":
+        """Entry files of a suffix ('jpg'/'json'), EXCLUDING non-entry files.
+
+        pathlib's ``glob('*.jpg')`` matches dotfiles, so a leftover ``.tmp-*``
+        atomic-write temp (from a crash mid-write) would appear as a PHANTOM
+        entry that sorts first (oldest) and inflates count()/retention budgets.
+        Only ``<id>`` stems matching :data:`_ID_RE` are real entries; this also
+        skips the ``.sidecar.lock`` file."""
+        return [q for q in self.root.glob(f"*.{suffix}")
+                if _ID_RE.match(q.stem or "")]
 
     @contextmanager
     def _sidecar_lock(self):

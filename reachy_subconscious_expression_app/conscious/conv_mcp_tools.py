@@ -74,6 +74,7 @@ and is unit-testable against a fake ``core_tools`` and a fake bridge-open.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -129,7 +130,15 @@ def namespaced_name(bridge_id: str, remote_name: str) -> str:
         keep = 64 - len(bridge) - len(_NS_SEP)
         if keep < 1:  # pathological bridge id; just clip the whole thing
             return name[:64]
-        name = f"{bridge}{_NS_SEP}{remote[:keep]}"
+        # Reserve a short stable hash so two distinct remote names sharing the
+        # first `keep` chars don't clip to the SAME namespaced name (which would
+        # shadow one tool + trip the realtime API name-collision check, 400-ing
+        # the whole tools array).
+        if keep > 5:
+            h = hashlib.sha1(remote.encode("utf-8")).hexdigest()[:4]
+            name = f"{bridge}{_NS_SEP}{remote[:keep - 5]}_{h}"
+        else:
+            name = f"{bridge}{_NS_SEP}{remote[:keep]}"
     return name
 
 

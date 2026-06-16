@@ -168,6 +168,18 @@ def test_namespaced_name_sanitises_and_caps_length():
     assert long.startswith("home_assistant_")
 
 
+def test_namespaced_name_long_names_stay_distinct():
+    """Two distinct remote names that share a long common prefix must NOT clip
+    to the same namespaced name (a hash suffix keeps them distinct), else one
+    tool silently shadows the other + the realtime API rejects the dup name."""
+    common = "a" * 60
+    n1 = namespaced_name("home_assistant", common + "_first")
+    n2 = namespaced_name("home_assistant", common + "_second")
+    assert len(n1) <= 64 and len(n2) <= 64
+    assert n1 != n2
+    assert n1.startswith("home_assistant_") and n2.startswith("home_assistant_")
+
+
 # ---- toggle --------------------------------------------------------------
 
 
