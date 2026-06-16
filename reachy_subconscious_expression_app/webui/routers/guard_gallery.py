@@ -32,6 +32,7 @@ from pydantic import BaseModel
 
 from ...guard.gallery import GuardGallery
 from ...guard import panorama as _panorama
+from ... import live_contracts
 
 
 # M104 — brief in-memory panorama cache. Stitching is heavy (decode N frames +
@@ -50,6 +51,14 @@ class _PinBody(BaseModel):
 
     eid: str
     pinned: bool = True
+
+
+class _PanBody(BaseModel):
+    """M102 — a manual guard pan request. ``direction`` is one of
+    ``left``/``right``/``center``; an unknown value is rejected with 400 by
+    the route (not a schema 422) so the operator gets a friendly hint."""
+
+    direction: str
 
 
 def register(app) -> None:
@@ -202,3 +211,49 @@ def register(app) -> None:
             return JSONResponse(
                 {"ok": False, "error": "no panorama yet"}, status_code=404)
         return Response(content=data, media_type="image/jpeg")
+
+    @app.post("/guard/pan", tags=["control"], dependencies=_FAMILY,
+              responses={400: {"model": ErrorResponse,
+                              "description": "Unknown pan direction."}})
+    async def guard_pan(body: _PanBody) -> JSONResponse:
+        """M102 — QUEUE a manual guard pan: all-the-way LEFT/RIGHT or RECENTER.
+
+        NOT a direct motor command. The guard PatrolController is the sole
+        motor owner (M1.7/M62); a direct goto would fight the patrol. Instead
+        this WRITES a file-backed pan-request contract
+        (``live_contracts.write_pan_request``) that the patrol READS + consumes
+        at the top of its NEXT sweep step and honours cooperatively: a
+        ``left``/``right`` request steers the sweep to its yaw extreme,
+        ``center`` to 0, via the patrol's existing pan path, then it resumes
+        normal sweeping.
+
+        Body: ``{direction: left|right|center}``. 400 (with a hint) on any
+        other direction. FAMILY tier, like the rest of the guard dashboard.
+
+        Only EFFECTIVE while guard is engaged (the patrol must be running to
+        consume the request). When guard is idle the request is STILL written
+        (best-effort, last-writer-wins) but won't be honoured until the patrol
+        next engages; the response carries ``engaged`` so the UI can note that.
+        Best-effort: a write failure returns 500-free ``{ok: false}`` (the
+        UI surfaces the message) rather than raising."""
+        direction = (body.direction or "").strip().lower()
+        if direction not in live_contracts.PAN_DIRECTIONS:
+            return JSONResponse(
+                {"ok": False,
+                 "error": f"unknown pan direction: {body.direction!r}",
+                 "hint": "Expected one of: left, right, center"},
+                status_code=400)
+        wrote = live_contracts.write_pan_request(direction)
+        engaged = S._guard_mode_engaged()
+        if not wrote:
+            return JSONResponse(
+                {"ok": False, "error": "could not queue pan request"},
+                status_code=200)
+        return JSONResponse({
+            "ok": True,
+            "direction": direction,
+            "engaged": engaged,
+            "note": None if engaged else (
+                "Queued, but guard mode is idle — it will apply when the "
+                "patrol next engages."),
+        })

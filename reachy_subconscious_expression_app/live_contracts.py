@@ -56,6 +56,16 @@ CONV_PIDFILE_DEFAULT = Path("/tmp/reachy-conv.pid")
 GUARDIAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guardian-request.txt")
 # M86 (Guard mode) — latest camera JPEG the guardian publishes for the WebUI.
 CAMERA_FRAME_FILE_DEFAULT = Path("/tmp/reachy-camera-frame.jpg")
+# M102 (Guard mode) — manual pan request. The WebUI WRITES one direction
+# token (left/right/center); the guard PatrolController READS + CONSUMES it
+# on its next sweep step and nudges its sweep target to the matching sweep
+# extreme (left/right) or centre (0.0) — COOPERATIVELY, via its existing
+# goto/sweep path; it never bypasses the sweep or opens a second motor owner
+# (the PatrolController is the sole motor owner — M1.7/M62). One token per
+# write; the patrol clears the file when it applies the request. tmpfs
+# (RAM-backed on the Pi -> zero SD-card wear, wiped on reboot which is
+# correct for a live, transient control request).
+PAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guard-pan-request")
 
 # Bound the transcript ring so a long session can't grow /tmp unbounded.
 MAX_TRANSCRIPT_LINES = 500
@@ -97,6 +107,15 @@ KNOWN_VERBS = frozenset(
      VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD}
 )
 
+# M102 — the three manual-pan directions the WebUI may request and the guard
+# PatrolController honours cooperatively on its next sweep step. 'left'/'right'
+# steer the sweep to its yaw extreme; 'center' to 0.0. Anything else is
+# rejected at the write boundary (the POST route 400s) and ignored on read.
+PAN_LEFT = "left"
+PAN_RIGHT = "right"
+PAN_CENTER = "center"
+PAN_DIRECTIONS = frozenset({PAN_LEFT, PAN_RIGHT, PAN_CENTER})
+
 
 def _resolve(env: str, default: Path) -> Path:
     override = os.environ.get(env)
@@ -125,6 +144,10 @@ def guardian_request_file() -> Path:
 
 def camera_frame_file() -> Path:
     return _resolve("REACHY_CAMERA_FRAME_FILE", CAMERA_FRAME_FILE_DEFAULT)
+
+
+def pan_request_file() -> Path:
+    return _resolve("REACHY_GUARD_PAN_REQUEST_FILE", PAN_REQUEST_FILE_DEFAULT)
 
 
 def guardian_state_history_file() -> Path:
@@ -615,3 +638,66 @@ def read_camera_frame(path: Path | None = None) -> bytes | None:
         return p.read_bytes()
     except OSError:
         return None
+
+
+# --- manual pan request (Guard mode WebUI controls, M102) ---------------
+#
+# The WebUI POST /guard/pan handler WRITES one direction token here; the guard
+# PatrolController CONSUMES it at the top of its next sweep step and steers its
+# sweep to the matching extreme/centre via its existing goto/sweep path. The
+# write is atomic (tmp+rename) so the patrol never reads a torn token; the
+# read+consume deletes the file so a single click moves the patrol exactly once.
+# A new write before the patrol consumes simply replaces the pending token
+# (last-writer-wins) — the operator's most recent intent is what the patrol
+# honours. Every helper is best-effort and MUST NOT raise into a caller's hot
+# path (the route's request handler or the patrol's sweep step).
+
+
+def write_pan_request(direction: str, *, path: Path | None = None) -> bool:
+    """Queue a manual pan request for the guard patrol to honour.
+
+    ``direction`` must be one of ``PAN_DIRECTIONS`` (left/right/center);
+    anything else is rejected (returns False, writes nothing) so a bad token
+    can never reach the patrol. Atomic tmp+rename of the bare token. Returns
+    True on a successful write, False on a bad direction or any I/O failure;
+    never raises into the route handler."""
+    token = (direction or "").strip().lower()
+    if token not in PAN_DIRECTIONS:
+        return False
+    return _atomic_write_text(path or pan_request_file(), token + "\n")
+
+
+def read_pan_request(path: Path | None = None) -> str | None:
+    """Non-destructive peek at the pending pan request.
+
+    Returns the queued direction token (one of ``PAN_DIRECTIONS``) or None when
+    there is no request, the file is empty, or the token is unrecognised
+    (malformed -> ignored, never raised). Use ``consume_pan_request`` to read +
+    clear in one step (what the patrol calls)."""
+    p = path or pan_request_file()
+    try:
+        if not p.exists():
+            return None
+        token = p.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return None
+    return token if token in PAN_DIRECTIONS else None
+
+
+def consume_pan_request(path: Path | None = None) -> str | None:
+    """Read + delete the pending pan request. Returns the token or None.
+
+    Called by the guard PatrolController at the top of each sweep step: a
+    recognised token (one of ``PAN_DIRECTIONS``) is returned and the file is
+    cleared so the request fires exactly ONCE; a missing/empty/malformed file
+    returns None and is cleared if present (so a junk write can't wedge the
+    patrol by sticking around). Best-effort: never raises into the sweep step."""
+    p = path or pan_request_file()
+    try:
+        if not p.exists():
+            return None
+        token = p.read_text(encoding="utf-8").strip().lower()
+        p.unlink(missing_ok=True)
+    except OSError:
+        return None
+    return token if token in PAN_DIRECTIONS else None

@@ -53,6 +53,10 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_CONV_BACKEND_FILE", str(tmp_path / "conv-backend.json"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "guardian-request.txt"))
+    # M102 — the WebUI guard pan-request contract. Without this, a route or
+    # patrol test that writes a pan request would clobber the LIVE robot's
+    # /tmp/reachy-guard-pan-request and could nudge a real patrol.
+    monkeypatch.setenv("REACHY_GUARD_PAN_REQUEST_FILE", str(tmp_path / "guard-pan-request"))
 
 
 @pytest.fixture(autouse=True)

@@ -425,6 +425,20 @@ class PatrolController:
     #   scene can't fire an unbounded number of (costly, network) deep passes.
     #   0 disables the deep pass entirely regardless of the deep_pass hook.
     deep_pass_per_sweep: int = 3
+    # ---- M102 manual pan request (WebUI guard controls) ------------------
+    # consume_pan_request — best-effort hook the patrol calls at the TOP of
+    #   each sweep step: consume_pan_request() -> 'left'|'right'|'center'|None.
+    #   A returned direction NUDGES the sweep target to its matching yaw
+    #   extreme ('left'=max yaw, 'right'=min yaw) or centre ('center'=closest
+    #   to 0.0); the patrol then pans there via its EXISTING pan/sweep path
+    #   below and resumes normal sweeping from that position — it never
+    #   bypasses the sweep or opens a second motor owner (the patrol is the
+    #   sole motor owner, M1.7/M62). The hook reads + clears a file-backed
+    #   contract (live_contracts.consume_pan_request) so a click fires once.
+    #   None (default + most unit tests) = no manual-pan honouring, so the
+    #   sweep is byte-for-byte unchanged. A failure here must NEVER wedge the
+    #   sweep, so the call is wrapped + swallowed.
+    consume_pan_request: Optional[Callable[[], Optional[str]]] = None
 
     # ---- mutable patrol state (not constructor args) ---------------------
     _pos_index: int = field(default=0, init=False)
@@ -541,7 +555,15 @@ class PatrolController:
         ``center_to_neutral`` instead of a bare pan — so the patrol re-squares
         itself each time it crosses centre, BEFORE any capture/detect or the
         moves that follow. Every non-centre position pans as normal.
+
+        M102 — before reading the sweep target, CONSUME any pending manual
+        pan request (WebUI guard controls) and, if present, steer the sweep
+        to the requested extreme/centre by repositioning the sweep cursor.
+        The pan then happens via the SAME existing pan path below, so the
+        request is honoured cooperatively (no direct goto, no second motor
+        owner) and the patrol resumes normal sweeping from there.
         """
+        self._maybe_apply_pan_request()
         body_yaw, head_hint = self.sweep_plan[self._pos_index]
         if (
             self.stand_up_straight
@@ -731,6 +753,48 @@ class PatrolController:
             self.deep_pass(detections)
         except Exception:  # noqa: BLE001 — the deep pass must never wedge the patrol
             log.debug("guard deep pass failed (non-fatal)", exc_info=True)
+
+    def _pan_target_index(self, direction: str) -> Optional[int]:
+        """Sweep-plan index for a manual pan ``direction``, or None.
+
+        ``left`` -> the position with the MAX body_yaw (the sweep's left
+        extreme), ``right`` -> the MIN body_yaw (right extreme), ``center``
+        -> the position whose body_yaw is closest to 0.0. Works for any
+        sweep_plan (including custom ones without an exact 0.0 entry); an
+        unknown direction returns None so the request is ignored."""
+        yaws = [p[0] for p in self.sweep_plan]
+        if direction == "left":
+            return max(range(len(yaws)), key=lambda i: yaws[i])
+        if direction == "right":
+            return min(range(len(yaws)), key=lambda i: yaws[i])
+        if direction == "center":
+            return min(range(len(yaws)), key=lambda i: abs(yaws[i]))
+        return None
+
+    def _maybe_apply_pan_request(self) -> None:
+        """M102 — consume + apply one pending manual pan request, if any.
+
+        Best-effort: with no ``consume_pan_request`` hook (the default) this
+        is a no-op. Otherwise it reads + clears the contract; a recognised
+        direction repositions the sweep cursor to the matching extreme/centre
+        AND drops any active tracking so the next pan goes to the requested
+        spot. The whole thing is wrapped — a hook/contract failure must never
+        wedge the sweep step, so it falls through to a normal sweep on error."""
+        if self.consume_pan_request is None:
+            return
+        try:
+            direction = self.consume_pan_request()
+        except Exception:  # noqa: BLE001 — a bad contract must not wedge the sweep
+            log.debug("consume_pan_request raised; ignoring", exc_info=True)
+            return
+        if not direction:
+            return
+        idx = self._pan_target_index(direction)
+        if idx is None:
+            return
+        self._pos_index = idx
+        log.info("guard manual pan: %s -> sweep index %d (yaw=%.3f)",
+                 direction, idx, self.sweep_plan[idx][0])
 
     def _advance_position(self) -> None:
         """Move to the next sweep position, wrapping at the end.

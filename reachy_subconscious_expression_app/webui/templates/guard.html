@@ -61,6 +61,7 @@
        neighbouring page. total = grand total count; page = 0-based index. */
     PAGE_SIZE: 24, page: 0, total: 0,
     pano: false, panoBusy: false, panoSrc: '', panoErr: '',
+    panBusy: false, panMsg: '',   /* M102 — manual pan controls */
     async loadArm() {
       try {
         const b = await (await fetch('/config')).json();
@@ -83,6 +84,23 @@
         else { this.armMsg = b.error || 'rejected'; }
       } catch (e) { this.armMsg = 'save failed'; }
       this.armBusy = false;
+    },
+    async pan(direction) {
+      // M102 — QUEUE a manual pan (left/right/center). NOT a direct motor
+      // command: POST /guard/pan writes a file-backed request the guard
+      // PatrolController consumes on its next sweep step and honours
+      // cooperatively. Only effective while guard is engaged.
+      this.panBusy = true; this.panMsg = '';
+      try {
+        const r = await fetch('/guard/pan', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ direction }),
+        });
+        const b = await r.json();
+        if (r.ok && b.ok) { this.panMsg = b.note ? b.note : 'queued ✓'; }
+        else { this.panMsg = b.error || 'failed'; }
+      } catch (e) { this.panMsg = 'failed'; }
+      this.panBusy = false;
     },
     async fetchEngaged() {
       try {
@@ -236,6 +254,31 @@
     <template x-if="engaged === null">
       <p class="muted" style="font-size:12px">Checking guard mode…</p>
     </template>
+  </div>
+
+  <!-- M102 — manual pan controls. QUEUED + cooperative (POST /guard/pan
+       writes a request the patrol consumes on its next sweep step); NOT a
+       direct motor command. Disabled while guard is idle (engaged !== true)
+       since the patrol must be running to honour the request. -->
+  <div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"
+       data-testid="guard-pan-controls">
+    <span class="muted" style="font-size:11px">Pan:</span>
+    <button type="button" class="btn" @click="pan('left')"
+            :disabled="panBusy || engaged !== true" data-testid="guard-pan-left"
+            title="Pan all the way left (queued; honoured on the next sweep step)">
+      ◀ All left
+    </button>
+    <button type="button" class="btn" @click="pan('center')"
+            :disabled="panBusy || engaged !== true" data-testid="guard-pan-center"
+            title="Recenter (queued; honoured on the next sweep step)">
+      Recenter
+    </button>
+    <button type="button" class="btn" @click="pan('right')"
+            :disabled="panBusy || engaged !== true" data-testid="guard-pan-right"
+            title="Pan all the way right (queued; honoured on the next sweep step)">
+      All right ▶
+    </button>
+    <span class="muted" style="font-size:11px" x-text="panMsg" data-testid="guard-pan-msg"></span>
   </div>
 
   <!-- Live view + recent strip (configurable count, M105), side by side -->

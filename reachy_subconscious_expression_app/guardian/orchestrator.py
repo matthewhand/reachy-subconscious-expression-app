@@ -2482,6 +2482,12 @@ class Guardian:
                     deep_pass=_deep_pass,
                     is_deep_pass_worthy=_guard_is_deep_pass_worthy,
                     deep_pass_per_sweep=_deep_pass_budget,
+                    # M102 — consume WebUI manual pan requests (left/right/center)
+                    # at the top of each sweep step and steer the sweep to the
+                    # matching extreme/centre cooperatively. The contract is
+                    # written by POST /guard/pan; reading it here is the patrol's
+                    # only manual-pan surface (no second motor owner).
+                    consume_pan_request=live_contracts.consume_pan_request,
                 )
             except Exception:
                 log.exception("guard patrol controller build failed; aborting patrol")

@@ -1,0 +1,351 @@
+"""Tests for M102 — cooperative WebUI guard pan controls (left/right/center).
+
+Three layers, all offline + mocked (no motors, no threads, no real patrol):
+
+  * the file-backed pan-request CONTRACT (live_contracts) — write/read/consume
+    roundtrip, atomicity, and malformed-input safety;
+  * the PatrolController honouring a request COOPERATIVELY on its next sweep
+    step (steer to the sweep extreme/centre, then resume normal sweeping) via a
+    FAKE consume hook + a recorder — never driving a real motor;
+  * the POST /guard/pan ROUTE — writes the contract, 400s on a bad direction,
+    sits behind the FAMILY auth tier, and reports the live engaged state.
+
+The pan-request file is redirected into ``tmp_path`` (the project conftest also
+isolates it for every test), so nothing here touches the live robot's
+``/tmp/reachy-guard-pan-request``.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+from dataclasses import dataclass
+
+import pytest
+from fastapi.testclient import TestClient
+
+from reachy_subconscious_expression_app import live_contracts as lc
+from reachy_subconscious_expression_app.guard.patrol import (
+    PatrolController,
+    build_sweep_plan,
+)
+from reachy_subconscious_expression_app.webui import server
+
+
+# --------------------------------------------------------------------------
+# Contract layer
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def pan_path(tmp_path, monkeypatch):
+    """Redirect the pan-request contract into tmp_path and return the Path."""
+    p = tmp_path / "pan-req"
+    monkeypatch.setenv("REACHY_GUARD_PAN_REQUEST_FILE", str(p))
+    return p
+
+
+def test_contract_empty_reads_back_none(pan_path):
+    assert lc.read_pan_request() is None
+    assert lc.consume_pan_request() is None
+
+
+@pytest.mark.parametrize("direction", ["left", "right", "center"])
+def test_contract_write_read_consume_roundtrip(pan_path, direction):
+    assert lc.write_pan_request(direction) is True
+    # peek is non-destructive — twice still reads the same token
+    assert lc.read_pan_request() == direction
+    assert lc.read_pan_request() == direction
+    assert pan_path.exists()
+    # consume returns it AND clears the file (fires exactly once)
+    assert lc.consume_pan_request() == direction
+    assert not pan_path.exists()
+    assert lc.read_pan_request() is None
+
+
+def test_contract_write_is_case_insensitive_and_trimmed(pan_path):
+    assert lc.write_pan_request("  LEFT  ") is True
+    assert lc.consume_pan_request() == "left"
+
+
+def test_contract_write_rejects_bad_direction_and_writes_nothing(pan_path):
+    assert lc.write_pan_request("up") is False
+    assert lc.write_pan_request("") is False
+    assert lc.write_pan_request("diagonal") is False
+    assert lc.read_pan_request() is None
+    assert not pan_path.exists()
+
+
+def test_contract_atomic_no_partial_token_left_behind(pan_path):
+    # An atomic tmp+rename write must never leave a sidecar .tmp in the dir.
+    lc.write_pan_request("right")
+    leftovers = [p.name for p in pan_path.parent.iterdir()
+                 if p.name != pan_path.name]
+    assert leftovers == []
+
+
+def test_contract_last_writer_wins(pan_path):
+    lc.write_pan_request("left")
+    lc.write_pan_request("right")
+    # the second write replaces the pending token (operator's latest intent)
+    assert lc.consume_pan_request() == "right"
+
+
+def test_contract_malformed_file_is_ignored_never_raises(pan_path):
+    pan_path.write_text("garbage tokens here\n")
+    # peek ignores it, consume ignores it AND clears it so junk can't stick
+    assert lc.read_pan_request() is None
+    assert lc.consume_pan_request() is None
+    assert not pan_path.exists()
+
+
+def test_contract_empty_file_reads_back_none(pan_path):
+    pan_path.write_text("")
+    assert lc.read_pan_request() is None
+    assert lc.consume_pan_request() is None
+
+
+def test_pan_directions_vocabulary():
+    assert lc.PAN_DIRECTIONS == frozenset({"left", "right", "center"})
+    assert lc.PAN_LEFT == "left"
+    assert lc.PAN_RIGHT == "right"
+    assert lc.PAN_CENTER == "center"
+
+
+# --------------------------------------------------------------------------
+# Patrol layer — cooperative honouring via a fake consume hook
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class FakeDetection:
+    label: str
+    confidence: float
+
+
+class Recorder:
+    """Records injected calls + scripts what each detect() cycle sees."""
+
+    def __init__(self, frames=None):
+        self.frames = list(frames or [])
+        self._n = 0
+        self.pans: list[float] = []
+
+    def pan_to(self, yaw, head, dur):
+        self.pans.append(yaw)
+
+    def capture_frame(self):
+        return object()
+
+    def detect(self, frame):
+        i = self._n
+        self._n += 1
+        return self.frames[i] if i < len(self.frames) else []
+
+    def noop(self, *a, **k):
+        return None
+
+
+def make_controller(consume=None, frames=None, yaw_extent=0.6):
+    rec = Recorder(frames)
+    ctrl = PatrolController(
+        pan_to=rec.pan_to,
+        capture_frame=rec.capture_frame,
+        detect=rec.detect,
+        announce=rec.noop,
+        track=rec.noop,
+        play_primitive=rec.noop,
+        sleep=rec.noop,
+        now=lambda: 0.0,
+        sweep_plan=build_sweep_plan(yaw_extent=yaw_extent),
+        consume_pan_request=consume,
+    )
+    return ctrl, rec
+
+
+def _one_shot(direction):
+    """A consume hook that yields ``direction`` once, then None forever."""
+    box = [direction]
+
+    def hook():
+        return box.pop(0) if box else None
+
+    return hook
+
+
+def test_patrol_left_request_steers_to_max_yaw_on_next_step():
+    plan = build_sweep_plan(yaw_extent=0.6)
+    left_yaw = max(p[0] for p in plan)
+    ctrl, rec = make_controller(consume=_one_shot("left"))
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(left_yaw)
+
+
+def test_patrol_right_request_steers_to_min_yaw_on_next_step():
+    plan = build_sweep_plan(yaw_extent=0.6)
+    right_yaw = min(p[0] for p in plan)
+    ctrl, rec = make_controller(consume=_one_shot("right"))
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(right_yaw)
+
+
+def test_patrol_center_request_steers_to_zero_on_next_step():
+    ctrl, rec = make_controller(consume=_one_shot("center"))
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(0.0)
+
+
+def test_patrol_resumes_normal_sweep_after_honouring_request():
+    plan = build_sweep_plan(yaw_extent=0.6)
+    left_idx = max(range(len(plan)), key=lambda i: plan[i][0])
+    ctrl, rec = make_controller(consume=_one_shot("left"))
+    ctrl.step()  # panned to the left extreme, then advanced one position
+    assert ctrl._pos_index == (left_idx + 1) % len(plan)
+    ctrl.step()  # no pending request now -> ordinary sweep continues
+    assert rec.pans[-1] == pytest.approx(plan[(left_idx + 1) % len(plan)][0])
+
+
+def test_patrol_no_request_sweeps_unchanged():
+    # A hook that always returns None must leave the sweep byte-for-byte normal.
+    plan = build_sweep_plan(yaw_extent=0.6)
+    ctrl, rec = make_controller(consume=lambda: None)
+    for _ in range(len(plan)):
+        ctrl.step()
+    assert rec.pans == [p[0] for p in plan]
+
+
+def test_patrol_default_no_hook_sweeps_unchanged():
+    # No consume hook injected at all (the production default for older callers).
+    plan = build_sweep_plan(yaw_extent=0.6)
+    ctrl, rec = make_controller(consume=None)
+    for _ in range(len(plan)):
+        ctrl.step()
+    assert rec.pans == [p[0] for p in plan]
+
+
+def test_patrol_malformed_or_raising_hook_is_ignored():
+    plan = build_sweep_plan(yaw_extent=0.6)
+
+    def boom():
+        raise RuntimeError("bad contract")
+
+    ctrl, rec = make_controller(consume=boom)
+    ctrl.step()  # must not raise; falls through to a normal sweep
+    assert rec.pans[-1] == pytest.approx(plan[0][0])
+
+
+def test_patrol_unknown_direction_from_hook_is_ignored():
+    plan = build_sweep_plan(yaw_extent=0.6)
+    ctrl, rec = make_controller(consume=_one_shot("sideways"))
+    ctrl.step()
+    # unrecognised direction -> no reposition -> normal first-position sweep
+    assert rec.pans[-1] == pytest.approx(plan[0][0])
+
+
+def test_patrol_request_does_not_disturb_detection_lockon():
+    # A pan request fires BEFORE capture/detect, so a detection on the requested
+    # position still locks on + tracks normally (M98/M103 hooks unaffected).
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(consume=_one_shot("right"), frames=[[det]])
+    ctrl.step()
+    assert ctrl.tracking is True
+
+
+def test_patrol_consume_uses_real_contract_end_to_end(pan_path):
+    # Wire the REAL live_contracts.consume_pan_request (as the orchestrator does)
+    # against the tmp contract: a written request is honoured on the next step.
+    plan = build_sweep_plan(yaw_extent=0.6)
+    right_yaw = min(p[0] for p in plan)
+    lc.write_pan_request("right")
+    ctrl, rec = make_controller(consume=lc.consume_pan_request)
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(right_yaw)
+    # the contract was consumed — a second step finds nothing pending
+    assert lc.read_pan_request() is None
+
+
+# --------------------------------------------------------------------------
+# Route layer — POST /guard/pan
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def client():
+    return TestClient(server.app)
+
+
+def test_route_writes_contract_for_each_direction(client, pan_path):
+    for direction in ("left", "right", "center"):
+        r = client.post("/guard/pan", json={"direction": direction})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True
+        assert body["direction"] == direction
+        # the patrol-side contract now carries exactly that token
+        assert lc.consume_pan_request() == direction
+
+
+def test_route_case_insensitive_direction(client, pan_path):
+    r = client.post("/guard/pan", json={"direction": "LEFT"})
+    assert r.status_code == 200
+    assert r.json()["direction"] == "left"
+    assert lc.consume_pan_request() == "left"
+
+
+def test_route_bad_direction_is_400_with_hint_and_writes_nothing(client, pan_path):
+    r = client.post("/guard/pan", json={"direction": "up"})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["ok"] is False
+    assert "hint" in body
+    # nothing queued for the patrol
+    assert lc.read_pan_request() is None
+
+
+def test_route_reports_engaged_state(client, pan_path):
+    # idle -> engaged False + a note explaining the request waits for engage
+    lc.write_guardian_state("IDLE", guard_mode_engaged=False)
+    r = client.post("/guard/pan", json={"direction": "left"})
+    body = r.json()
+    assert body["engaged"] is False
+    assert body["note"]
+    lc.consume_pan_request()
+
+    # engaged -> engaged True + no note
+    lc.write_guardian_state("IDLE", guard_mode_engaged=True)
+    r = client.post("/guard/pan", json={"direction": "right"})
+    body = r.json()
+    assert body["engaged"] is True
+    assert body["note"] is None
+
+
+def test_route_is_behind_family_tier(client):
+    # The route shares the module-level _FAMILY dependency object with the rest
+    # of the guard dashboard (loopback TestClient bypasses auth, so we assert on
+    # the registered dependency rather than a 401).
+    family_dep = server._FAMILY[0].dependency
+    route = next(r for r in server.app.routes
+                 if getattr(r, "path", "") == "/guard/pan")
+    deps = [d.call for d in route.dependant.dependencies]
+    assert family_dep in deps
+    assert "POST" in route.methods
+
+
+# --------------------------------------------------------------------------
+# Template layer — guard.html renders the three buttons
+# --------------------------------------------------------------------------
+
+
+def test_guard_html_renders_pan_buttons_with_testids_and_disabled_when_idle(client):
+    r = client.get("/guard")
+    assert r.status_code == 200
+    t = r.text
+    for tid in ("guard-pan-controls", "guard-pan-left",
+                "guard-pan-center", "guard-pan-right", "guard-pan-msg"):
+        assert f'data-testid="{tid}"' in t, tid
+    # buttons are disabled while guard is idle (reuse the engaged state)
+    assert "engaged !== true" in t
+    # they POST the three directions to /guard/pan
+    assert "/guard/pan" in t
+    for d in ("'left'", "'center'", "'right'"):
+        assert f"pan({d})" in t, d
