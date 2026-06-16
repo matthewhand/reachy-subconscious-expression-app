@@ -140,6 +140,16 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
                    "Bearer for the deep-pass endpoint. Optional — a LAN Ollama "
                    "needs none; OpenRouter/OpenAI require one.",
                    example="sk-..."),
+    CredentialSpec("REACHY_VISION_DEEPPASS_TIMEOUT_S",
+                   "Guard vision deep-pass timeout (s)",
+                   "Per-request ceiling for the deep-pass endpoint (default 20). "
+                   "Lower it if a slow endpoint stalls the guard patrol.",
+                   sensitive=False, example="20"),
+    CredentialSpec("REACHY_MCP_TOOL_TIMEOUT_S",
+                   "Voice→MCP tool timeout (s)",
+                   "Per-call ceiling for an MCP tool (e.g. a Home Assistant "
+                   "service) invoked by the live voice (default 30).",
+                   sensitive=False, example="30"),
     # Off-device TTS
     CredentialSpec("REACHY_TTS_NETWORK_URL", "Off-device TTS URL",
                    "OpenAI-compatible /v1/audio/speech endpoint.",
