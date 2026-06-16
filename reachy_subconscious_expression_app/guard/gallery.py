@@ -453,6 +453,23 @@ class GuardGallery:
                       exc_info=True)
             return False
 
+    def annotate_sequence_summary(
+        self, eid: str, *, summary: str, member_ids: "list[str] | None" = None,
+    ) -> bool:
+        """M101 — store a one-line BURST-SEQUENCE summary on a frame's sidecar.
+
+        The summary is written to the *representative* frame of a burst sequence
+        (additive ``burst_summary`` field) along with the ids of the frames the
+        sequence spans (``burst_members``) so the gallery/WebUI can surface "N
+        frames over Ns: <summary>" for an intruder event. Purely additive — it
+        never touches ``detections`` / ``consensus`` / ``analyzed`` — so a frame
+        that already carries an LLM verdict keeps it. Best-effort; returns
+        whether the sidecar was updated."""
+        fields: dict = {"burst_summary": summary or ""}
+        if member_ids is not None:
+            fields["burst_members"] = list(member_ids)
+        return self._patch_sidecar(eid, **fields)
+
     # -- read (WebUI side) ------------------------------------------------
 
     def list_entries(

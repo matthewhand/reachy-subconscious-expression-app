@@ -467,6 +467,20 @@ GUARD_HEAL_COOLDOWN_S = 30.0   # min seconds between camera re-acquires
 GUARD_STREAM_PERIOD_S = 0.35   # ~3 fps live-stream refresh between pans
 
 
+# M101 — fire the idle vision pass (deep-pass backfill + burst summaries)
+# once every this-many CAUGHT-UP patrol cycles. >1 so we don't run the LLM
+# idle pass on every single sweep step; env-tunable for a faster converge.
+def _guard_idle_vision_every() -> int:
+    try:
+        v = int(os.environ.get("REACHY_VISION_BACKFILL_EVERY_TICKS", "4"))
+    except (TypeError, ValueError):
+        v = 4
+    return v if v >= 1 else 1
+
+
+_GUARD_IDLE_VISION_EVERY = _guard_idle_vision_every()
+
+
 def _guard_black_heal_decision(mean, run, last_t, now):
     """Pure black-frame-heal state machine (unit-tested in test_guard_heal.py).
 
@@ -2463,12 +2477,27 @@ class Guardian:
                 log.exception("guard patrol controller build failed; aborting patrol")
                 return
 
+            # M101 — idle vision-backfill throttle. We fire the LLM idle pass
+            # (deep-pass backfill + burst summaries) only once per N idle waits
+            # so it nibbles the archive instead of hammering the endpoint; the
+            # counter lives with the patrol loop and resets on each (re)engage.
+            _idle_tick = 0
             while self._guard_mode_active and not self._guard_stop.is_set() \
                     and not self._stop.is_set():
                 try:
                     controller.step()
                 except Exception:
                     log.exception("guard patrol step raised; continuing")
+                # M101 — when CAUGHT UP (the step did not enter/stay in tracking,
+                # i.e. no fresh detection is pending) re-run the deep-pass endpoint
+                # over preliminary/negative frames + summarise burst sequences.
+                # Throttled, endpoint-gated and fully failure-isolated inside the
+                # hook, so it is byte-for-byte inert until the M99 endpoint is
+                # configured and never disturbs the patrol cadence.
+                _idle_tick += 1
+                if not controller.tracking \
+                        and _idle_tick % _GUARD_IDLE_VISION_EVERY == 0:
+                    self._guard_idle_vision_pass(gallery)
                 # Sleep the controller's current backoff delay between steps, but
                 # wake promptly on stop so exit/sleep doesn't wait out a long
                 # idled-down delay (which can be up to a day). We wait in short
@@ -2509,6 +2538,35 @@ class Guardian:
             # normal conversation/expression behaviour resumes after guard exits.
             self._set_automatic_body_yaw(reachy, True)
             log.info("guard patrol loop exiting")
+
+    def _guard_idle_vision_pass(self, gallery) -> None:
+        """M101 — one IDLE vision pass: deep-pass backfill + burst summaries.
+
+        Called from the patrol loop ONLY when guard is engaged and CAUGHT UP
+        (the controller is not tracking a live detection) and only every Nth
+        idle cycle (``_GUARD_IDLE_VISION_EVERY``). It hands the session gallery
+        and the shared M99 client to ``guard.vision_backfill.run_idle_pass``,
+        which:
+          * re-runs the deep-pass endpoint over preliminary/negative frames,
+            prioritising those nearest existing detections, so the archive
+            converges on LLM verdicts (budget REACHY_VISION_BACKFILL_PER_IDLE);
+          * summarises M103 burst sequences that contain a detection.
+
+        ENDPOINT-GATED + best-effort: the whole pass is a no-op unless the M99
+        endpoint is configured (master enable + URL + model), and EVERY failure
+        is swallowed here so an idle pass can NEVER disturb the patrol cadence,
+        the alarm, or the deep pass that runs on the hot path. Surgical hook:
+        ONE method + one call site (a sibling worker also edits this file)."""
+        if gallery is None:
+            return
+        try:
+            client = _get_guard_vision_llm()
+            if client is None:
+                return
+            from ..guard import vision_backfill as _vbf
+            _vbf.run_idle_pass(gallery, client)
+        except Exception:
+            log.debug("guard idle vision pass failed (non-fatal)", exc_info=True)
 
     # ---- internals -------------------------------------------------------
 
