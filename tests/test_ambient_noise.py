@@ -40,6 +40,19 @@ def _isolate_thresholds_file(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_conv_alive_file(tmp_path, monkeypatch):
+    """Point CONV_ALIVE_FILE at a per-test tmp path (absent by default) so no
+    test reads the LIVE robot's /tmp/reachy-conv-alive heartbeat. When the
+    deployed guardian is running that file is fresh, which suppresses
+    publishing and regressed test_publish_once_appends_one_history_entry after
+    the 2026-06-16 deploy. The suppression tests override this explicitly via
+    _set_conv_alive_age()."""
+    monkeypatch.setattr(
+        ambient_noise, "CONV_ALIVE_FILE", tmp_path / "conv-alive-absent",
+    )
+
+
 # ---- compute_rms ----------------------------------------------------------
 
 def test_compute_rms_silence_is_zero():
