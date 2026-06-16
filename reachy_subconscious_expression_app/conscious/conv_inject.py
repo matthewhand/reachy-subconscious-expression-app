@@ -237,6 +237,7 @@ class ConvInjectReader(threading.Thread):
         self.poll_interval_s = max(0.02, float(poll_interval_s))
         self._stop_evt = threading.Event()
         self._offset = 0
+        self._offset_captured = False
         # Diagnostics (also asserted by tests).
         self.delivered = 0
         self.malformed = 0
@@ -257,6 +258,23 @@ class ConvInjectReader(threading.Thread):
         from ..agents import completion_handler as ch
         return ch.CONV_ALIVE_FILE
 
+    def _capture_initial_offset(self) -> None:
+        """Seek to the inbox's current end so we never replay lines that predate
+        this reader. Captured EAGERLY in start() (on the caller's thread) so a
+        caller that writes to the inbox immediately after start() is never raced
+        by the worker thread's startup — under load the freshly-spawned thread
+        can be scheduled after those writes and would otherwise seek past them.
+        Behavior-preserving: same offset, just captured a hair earlier."""
+        try:
+            self._offset = self._path().stat().st_size
+        except Exception:
+            self._offset = 0  # missing/unreadable file == empty inbox
+        self._offset_captured = True
+
+    def start(self) -> None:  # noqa: D102
+        self._capture_initial_offset()
+        super().start()
+
     def stop(self, join_timeout_s: float = 5.0) -> None:
         """Signal the loop to exit and wait for it (clean session teardown)."""
         self._stop_evt.set()
@@ -267,10 +285,8 @@ class ConvInjectReader(threading.Thread):
 
     def run(self) -> None:  # noqa: D102 - documented on the class
         try:
-            try:
-                self._offset = self._path().stat().st_size
-            except Exception:
-                self._offset = 0  # missing/unreadable file == empty inbox
+            if not self._offset_captured:
+                self._capture_initial_offset()
             log.info("conv-inject reader started (inbox=%s, from byte %d)",
                      self._path(), self._offset)
             while not self._stop_evt.wait(self.poll_interval_s):

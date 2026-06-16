@@ -498,10 +498,19 @@ def test_history_records_suppression(tmp_path, monkeypatch):
     assert rows[0]["classification"] == "silent"
 
 
-def test_history_deque_is_bounded(tmp_path):
+def test_history_deque_is_bounded(tmp_path, monkeypatch):
     """The in-memory deque caps at HISTORY_MAXLEN — feeding more entries
     silently evicts the oldest. No SD wear; no prune trigger; no temp
-    files; nothing to garbage-collect."""
+    files; nothing to garbage-collect.
+
+    The bound logic is maxlen-agnostic, so we patch HISTORY_MAXLEN small to
+    exercise eviction WITHOUT 3650 O(deque) disk rewrites: _record_history
+    rewrites the whole deque to disk per call (fine in prod at ~1 call /
+    sample interval, but ~60-90s of SD-card I/O when a test hammers it at the
+    real 3600 maxlen — that slow run was the 'ambient timing' gate flake that
+    timed out under load). n stays = MAXLEN + 50 so the eviction assertions
+    are identical."""
+    monkeypatch.setattr(ambient_noise, "HISTORY_MAXLEN", 50)
     snap_p = tmp_path / "ambient.json"
     hist_p = tmp_path / "history.json"
     pub = ambient_noise.AmbientNoisePublisher(

@@ -12,6 +12,7 @@ fake `ClientSession` so they run offline + deterministic.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -429,9 +430,12 @@ def _network_smoke_reachable() -> bool:
 
 
 @pytest.mark.skipif(
-    shutil.which("uvx") is None or not _HA_SPEC.exists()
+    not os.environ.get("REACHY_RUN_LIVE_HA_TESTS")
+    or shutil.which("uvx") is None or not _HA_SPEC.exists()
     or not _ha_creds_available() or not _network_smoke_reachable(),
-    reason="uvx / HA spec / HA creds missing, or HA host / pypi unreachable",
+    reason="live HA test: set REACHY_RUN_LIVE_HA_TESTS=1 (+ uvx / HA spec / "
+           "HA creds / reachable HA+pypi) to run; skipped by default so the "
+           "deterministic gate never depends on live network/subprocess timing",
 )
 @pytest.mark.asyncio
 async def test_smoke_real_bridge_lists_tools_and_invokes_get_config():

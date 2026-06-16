@@ -203,9 +203,12 @@ def _network_smoke_reachable() -> bool:
 
 
 @pytest.mark.skipif(
-    shutil.which("uvx") is None or not _ha_creds_available()
+    not os.environ.get("REACHY_RUN_LIVE_HA_TESTS")
+    or shutil.which("uvx") is None or not _ha_creds_available()
     or not _network_smoke_reachable(),
-    reason="uvx / HA creds missing, or HA host / pypi unreachable",
+    reason="live HA full-stack test: set REACHY_RUN_LIVE_HA_TESTS=1 (+ uvx / HA "
+           "creds / reachable HA+pypi) to run; skipped by default so the "
+           "deterministic gate never depends on live network/subprocess timing",
 )
 def test_test_button_full_stack_against_real_ha(live_server, page):
     """Gold-tier E2E: click the Test button on the home_assistant row in the

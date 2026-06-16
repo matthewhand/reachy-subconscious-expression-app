@@ -289,6 +289,39 @@ def test_reader_skips_malformed_lines_and_continues(tmp_path):
         lt.close()
 
 
+def test_reader_captures_offset_synchronously_at_start(tmp_path):
+    """Regression (overnight-gate flake under load): start() must capture the
+    inbox offset BEFORE it returns, so a caller that writes immediately after
+    start() is never raced by the worker thread's startup. The worker seeks to
+    EOF at launch; under CPU saturation the freshly-spawned thread could be
+    scheduled AFTER the test's writes and seek past them (delivered stayed 0)."""
+    inbox = tmp_path / "inbox.jsonl"
+    _write_line(inbox, {"role": "system", "content": "pre-start — must NOT replay"})
+    size_before = inbox.stat().st_size
+    lt = _LoopThread()
+    try:
+        conn = _FakeConnection()
+        h = _FakeOpenAIHandler(connection=conn)
+        cap = _capture_for(h, lt)
+        reader = ConvInjectReader(cap, path=inbox,
+                                  alive_path=tmp_path / "alive",
+                                  poll_interval_s=POLL_S)
+        reader.start()
+        # Synchronous: offset is fixed the instant start() returns, with no
+        # dependence on when the worker thread is first scheduled.
+        assert reader._offset_captured is True
+        assert reader._offset == size_before
+        try:
+            _write_line(inbox, {"role": "system", "content": "post-start — delivered"})
+            assert _wait_until(lambda: reader.delivered == 1)
+            assert conn.items[0]["content"][0]["text"] == "post-start — delivered"
+            assert reader.malformed == 0          # pre-start line was not replayed
+        finally:
+            reader.stop()
+    finally:
+        lt.close()
+
+
 def test_reader_handles_absent_file_then_delivers(tmp_path):
     inbox = tmp_path / "inbox.jsonl"  # never created until mid-session
     lt = _LoopThread()
