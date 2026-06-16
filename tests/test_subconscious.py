@@ -699,6 +699,38 @@ def test_run_not_paused_energizes_normally(monkeypatch):
     injected.wake_up.assert_called()
 
 
+def test_run_survives_watchdog_start_failure(monkeypatch):
+    """Regression: watchdog.start() can raise RuntimeError under thread
+    exhaustion; it ran BEFORE the loop's try/finally + disengage, so an
+    unguarded raise crashed run() (rc=2) and left the energised motors WITHOUT a
+    goto_sleep/disable. The service must instead degrade to no watchdog and shut
+    down cleanly, disengaging the motors it energised."""
+    from reachy_subconscious_expression_app.subconscious import service as _svc
+    from reachy_subconscious_expression_app.subconscious.service import (
+        SubconsciousService,
+    )
+
+    _neutralise_run_deps(monkeypatch)
+    bad_wd = MagicMock()
+    bad_wd.start.side_effect = RuntimeError("can't start new thread")
+    monkeypatch.setattr(_svc, "MotorWatchdog", MagicMock(return_value=bad_wd))
+
+    injected = MagicMock(name="injected_reachy")
+    svc = SubconsciousService(
+        queue=MagicMock(),
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=injected,
+        motor_paused_fn=lambda: False,
+    )
+    svc._stop.set()
+    rc = svc.run()
+
+    assert rc == 0                          # degraded, not crashed (was 2)
+    injected.enable_motors.assert_called()  # it energized
+    injected.goto_sleep.assert_called()     # ...and disengaged on shutdown
+    injected.disable_motors.assert_called()
+
+
 def test_run_shutdown_does_not_disengage_while_paused(monkeypatch):
     """M86.2 belt-and-braces: if the subconscious is stopped while STILL
     motor-paused (guard somehow still engaged at teardown), the final-shutdown

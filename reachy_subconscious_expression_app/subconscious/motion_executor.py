@@ -918,7 +918,12 @@ def execute_desire(
                 log.exception("synth future raised")
                 wav = None
             synth_elapsed = time.monotonic() - synth_started_at
-            if voice_key:
+            if voice_key and wav is not None:
+                # Only fold a REAL synth latency into the EMA. On timeout/error
+                # synth_elapsed is the ~12s deadline, not an actual latency, and
+                # would inflate the headstart estimate for subsequent desires
+                # (spurious pre-wake delays). The multi-stage path guards this
+                # the same way.
                 _latency_tracker().record(voice_key, synth_elapsed)
             log.info(
                 "synth done voice=%s actual=%.2fs (estimate was %.2fs, headstart=%.2fs)",

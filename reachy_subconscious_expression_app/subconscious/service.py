@@ -429,10 +429,22 @@ class SubconsciousService:
                     log.info("subconscious connected + motors energized")
                     motors_at_rest_init = False
 
-                # M1.8: read-only watchdog observing motor positions.
-                watchdog = MotorWatchdog(reachy)
-                reachy._subconscious_watchdog = watchdog  # type: ignore[attr-defined]
-                watchdog.start()
+                # M1.8: read-only watchdog observing motor positions. Wrapped
+                # because Thread.start() can raise RuntimeError("can't start new
+                # thread") under thread exhaustion (observed on this Pi) — and
+                # this runs BEFORE the loop's try/finally + disengage, so an
+                # unguarded raise here would skip cleanup and leave the motors
+                # ENERGISED (esp. on the folded/injected path where the reachy
+                # context-exit is a no-op). Degrade to no watchdog instead.
+                watchdog = None
+                try:
+                    watchdog = MotorWatchdog(reachy)
+                    reachy._subconscious_watchdog = watchdog  # type: ignore[attr-defined]
+                    watchdog.start()
+                except Exception:
+                    log.exception("motor watchdog failed to start (non-fatal; "
+                                  "continuing without it)")
+                    watchdog = None
 
                 # M50.2 — noise-aware auto-quiet controller. Daemon
                 # thread, 30 s poll, reads M50.1's ambient-noise file
@@ -842,11 +854,13 @@ class SubconsciousService:
                                     )
                         self._stop.wait(self.POLL_INTERVAL_S)
                 finally:
-                    log.info(
-                        "watchdog snapshot at shutdown: %s; motors_at_rest=%s",
-                        watchdog.snapshot(), motors_at_rest,
-                    )
-                    watchdog.stop()
+                    if watchdog is not None:
+                        log.info(
+                            "watchdog snapshot at shutdown: %s; "
+                            "motors_at_rest=%s",
+                            watchdog.snapshot(), motors_at_rest,
+                        )
+                        watchdog.stop()
                     if expression_llm is not None:
                         try:
                             expression_llm.stop()
@@ -867,6 +881,12 @@ class SubconsciousService:
                             mqtt_sub.stop()
                         except Exception:
                             log.exception("mqtt subscriber stop failed (non-fatal)")
+                    if night_volume_sched is not None:
+                        try:
+                            night_volume_sched.stop()
+                        except Exception:
+                            log.exception(
+                                "night-volume scheduler stop failed (non-fatal)")
 
                 # Final shutdown: if already at rest, no-op; else disengage.
                 # M86.2 — but NEVER disengage while still motor-paused: the
