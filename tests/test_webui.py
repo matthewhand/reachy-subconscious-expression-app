@@ -254,14 +254,91 @@ def test_guard_tab_renders_settings_recent_and_lightbox(client):
     assert 'data-testid="guard-settings-open"' in r.text
     assert 'data-testid="guard-settings-modal"' in r.text
     assert 'class="modal-overlay"' in r.text
-    # registry keys the component reads
+    # registry keys the component reads (incl. M105 recent-count)
     for key in ("guard_pan_interval", "guard_pan_angle", "guard_express",
-                "guard_stand_up_straight", "guard_gallery_rotate_unidentified"):
+                "guard_stand_up_straight", "guard_gallery_rotate_unidentified",
+                "guard_recent_count"):
         assert key in r.text, key
     # recent strip + browse-all lightbox
     assert 'data-testid="guard-recent-strip"' in r.text
     assert 'data-testid="guard-browse-all"' in r.text
     assert 'data-testid="guard-lightbox"' in r.text
+
+
+# --------------------------------------------------------------------------
+# M105 — configurable recent-count + paginated Browse-all
+# --------------------------------------------------------------------------
+
+
+def _guard_html_text(client) -> str:
+    r = client.get("/guard")
+    assert r.status_code == 200
+    return r.text
+
+
+def test_guard_recent_strip_uses_configured_count(client):
+    """The Recent strip's fetch limit is driven by the configured
+    guard_recent_count (read from /config in loadArm), NOT a hardcoded number —
+    so changing the setting changes how many thumbnails the strip shows."""
+    html = _guard_html_text(client)
+    # loadArm reads the registry key and seeds recentCount.
+    assert "guard_recent_count" in html
+    assert "recentCount" in html
+    # fetchRecent pages the gallery using that count (fallback 5), not limit=12.
+    assert "limit=' + n" in html
+    assert "limit=12" not in html          # the old hardcoded strip size is gone
+
+
+def test_guard_browse_all_is_paginated_not_load_everything(client):
+    """Browse-all pages the gallery one PAGE_SIZE window at a time via
+    offset/limit — the old limit=1000 load-everything grid is gone, so the DOM
+    never holds hundreds of thumbnails at once."""
+    html = _guard_html_text(client)
+    assert "limit=1000" not in html        # no more single giant fetch
+    assert "PAGE_SIZE" in html
+    assert "fetchPage" in html
+    # the page request uses offset = page * PAGE_SIZE
+    assert "offset=' + (want * this.PAGE_SIZE)" in html
+    # clicking a recent thumb passes its newest-first index so Browse-all opens
+    # on the exact page holding that frame (not always page 0)
+    assert 'openBrowse(e.id, i)' in html
+
+
+def test_guard_pager_controls_and_testids(client):
+    """The paginated Browse-all renders first/prev/next/last + a page-N-of-M
+    info readout, all with stable testids the e2e suite can pin."""
+    html = _guard_html_text(client)
+    for tid in ("guard-pager", "guard-page-first", "guard-page-prev",
+                "guard-page-info", "guard-page-next", "guard-page-last"):
+        assert f'data-testid="{tid}"' in html, tid
+    # page info shows position + grand total
+    assert "Page ' + (page + 1) + ' of ' + pageCount" in html
+    assert "total" in html
+
+
+def test_guard_lightbox_walks_across_pages(client):
+    """The single-image lightbox viewer is fed from the CURRENT page, and its
+    prev/next cross page boundaries (prev at the first thumb fetches the prior
+    page; next at the last fetches the next) — disabled only at the very first /
+    very last frame across ALL pages."""
+    html = _guard_html_text(client)
+    # prev/next are page-boundary aware (global atFirst/atLast, not idx===0)
+    assert ':disabled="atFirst"' in html
+    assert ':disabled="atLast"' in html
+    # the header counter is a GLOBAL index over the total, not page-local
+    assert "'Frame ' + globalIdx + ' / ' + total" in html
+
+
+def test_guard_m104_panorama_and_m100_pin_preserved(client):
+    """Regression: M105's pagination must not disturb M104's panorama button +
+    lightbox or M100's pin button — all still present in the markup."""
+    html = _guard_html_text(client)
+    for tid in ("guard-panorama-open", "guard-panorama-lightbox",
+                "guard-panorama-img", "guard-panorama-close",
+                "guard-panorama-empty", "guard-lightbox-pin"):
+        assert f'data-testid="{tid}"' in html, tid
+    assert "openPanorama" in html
+    assert "togglePin" in html
 
 
 def test_guard_content_moved_off_signals(client):

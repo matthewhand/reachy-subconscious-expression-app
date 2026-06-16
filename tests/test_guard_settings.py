@@ -18,6 +18,7 @@ def _isolate(tmp_path, monkeypatch):
         "REACHY_GUARD_EXPRESS_ORDER",
         "REACHY_GUARD_STAND_UP_STRAIGHT",
         "REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED",
+        "REACHY_GUARD_RECENT_COUNT",
     ):
         monkeypatch.delenv(k, raising=False)
 
@@ -158,6 +159,45 @@ def test_non_dict_json_falls_back_to_defaults(body):
     assert gs.neutral_head_up() == gs.NEUTRAL_HEAD_UP_DEFAULT
     assert gs.neutral_antenna_angle() == gs.NEUTRAL_ANTENNA_ANGLE_DEFAULT
     assert gs.gallery_rotate_unidentified() is True
+
+
+# ---- recent_count (M105 — Recent-strip display size) ----------------------
+
+
+def test_recent_count_default_is_5():
+    assert gs.recent_count() == 5
+    assert gs.settings()["recent_count"] == 5
+
+
+def test_recent_count_roundtrip_and_bounds():
+    assert gs.set_settings(recent_count=12)[0] is True
+    assert gs.recent_count() == 12
+    # inclusive bounds
+    assert gs.set_settings(recent_count=gs.RECENT_COUNT_MIN)[0] is True
+    assert gs.set_settings(recent_count=gs.RECENT_COUNT_MAX)[0] is True
+    # out of range rejected (persists nothing new — the last good value sticks)
+    assert gs.set_settings(recent_count=0)[0] is False
+    assert gs.set_settings(recent_count=gs.RECENT_COUNT_MAX + 1)[0] is False
+    assert gs.set_settings(recent_count="nope")[0] is False  # type: ignore[arg-type]
+    assert gs.recent_count() == gs.RECENT_COUNT_MAX
+
+
+def test_recent_count_env_override_wins(monkeypatch):
+    gs.set_settings(recent_count=7)
+    monkeypatch.setenv("REACHY_GUARD_RECENT_COUNT", "20")
+    assert gs.recent_count() == 20
+    # env out of range is clamped, not rejected (getters clamp)
+    monkeypatch.setenv("REACHY_GUARD_RECENT_COUNT", "999")
+    assert gs.recent_count() == gs.RECENT_COUNT_MAX
+    monkeypatch.setenv("REACHY_GUARD_RECENT_COUNT", "garbage")
+    assert gs.recent_count() == gs.RECENT_COUNT_DEFAULT   # malformed -> default
+
+
+def test_recent_count_malformed_file_falls_back_to_default():
+    gs.GUARD_SETTINGS_FILE.write_text('{"recent_count": "bad"}')
+    assert gs.recent_count() == gs.RECENT_COUNT_DEFAULT
+    gs.GUARD_SETTINGS_FILE.write_text("{ not json")
+    assert gs.recent_count() == gs.RECENT_COUNT_DEFAULT
 
 
 def test_set_settings_write_failure_reports_not_raises(monkeypatch):

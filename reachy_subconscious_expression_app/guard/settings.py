@@ -23,6 +23,9 @@ from the boot-arm flag in :mod:`guard.boot`):
     computer-vision detection, EXCEPT the most-recent few (so the live strip
     always shows what we just saw and only the older archive is filtered down to
     identified objects). Default ON.
+  * ``recent_count`` — how many most-recent frames the Guard-tab "Recent" strip
+    shows (M105). Default 5; clamped to ``[RECENT_COUNT_MIN, RECENT_COUNT_MAX]``.
+    Purely a WebUI display knob — it does NOT affect retention.
 
 All settings persist in one tiny JSON file in the state dir (survives reboot)
 and are read fresh when the guardian builds the patrol / the gallery prunes. A
@@ -65,6 +68,9 @@ GALLERY_ROTATE_UNIDENTIFIED_DEFAULT: bool = True
 # How many most-recent frames the gallery always keeps regardless of the
 # rotate-unidentified filter (so the live strip shows raw recency).
 GALLERY_RECENT_KEEP: int = 5
+# M105 — how many most-recent frames the Guard-tab "Recent" strip displays.
+# A pure display knob (does NOT touch retention). Default 5.
+RECENT_COUNT_DEFAULT: int = 5
 
 # Sanity bounds so a fat-fingered value can't wedge the patrol or the servos.
 PAN_INTERVAL_MAX_S: float = 3600.0
@@ -73,6 +79,9 @@ PAN_ANGLE_DEG_MAX: float = 90.0   # body yaw can't sensibly exceed 90° each sid
 NEUTRAL_HEAD_UP_MIN: float = -30.0   # head pitch degrees (down)
 NEUTRAL_HEAD_UP_MAX: float = 30.0    # head pitch degrees (up)
 NEUTRAL_ANTENNA_ANGLE_MAX: float = 2.0
+# M105 — recent-strip display count bounds (sane: at least one, no more than 50).
+RECENT_COUNT_MIN: int = 1
+RECENT_COUNT_MAX: int = 50
 # Informational threshold; the UI shows a head-dip warning at/below this.
 PAN_DIP_WARN_AT_S: float = 1.0
 
@@ -95,6 +104,14 @@ def _load() -> dict:
 def _clamped_float(raw, default: float, lo: float, hi: float) -> float:
     try:
         val = default if raw is None else float(raw)
+    except (TypeError, ValueError):
+        val = default
+    return max(lo, min(val, hi))
+
+
+def _clamped_int(raw, default: int, lo: int, hi: int) -> int:
+    try:
+        val = default if raw is None else int(raw)
     except (TypeError, ValueError):
         val = default
     return max(lo, min(val, hi))
@@ -182,6 +199,17 @@ def gallery_rotate_unidentified() -> bool:
     return GALLERY_ROTATE_UNIDENTIFIED_DEFAULT if val is None else bool(val)
 
 
+def recent_count() -> int:
+    """M105 — how many most-recent frames the Guard-tab "Recent" strip shows.
+    Env ``REACHY_GUARD_RECENT_COUNT`` wins; else persisted; else the default.
+    Clamped to ``[RECENT_COUNT_MIN, RECENT_COUNT_MAX]``."""
+    raw = os.environ.get("REACHY_GUARD_RECENT_COUNT")
+    if raw is None:
+        raw = _load().get("recent_count")
+    return _clamped_int(raw, RECENT_COUNT_DEFAULT,
+                        RECENT_COUNT_MIN, RECENT_COUNT_MAX)
+
+
 def settings() -> dict:
     """All current effective settings as a JSON-friendly dict (for the API)."""
     return {
@@ -194,6 +222,7 @@ def settings() -> dict:
         "neutral_head_up": neutral_head_up(),
         "neutral_antenna_angle": neutral_antenna_angle(),
         "gallery_rotate_unidentified": gallery_rotate_unidentified(),
+        "recent_count": recent_count(),
     }
 
 
@@ -219,6 +248,7 @@ def set_settings(
     neutral_head_up: float | None = None,
     neutral_antenna_angle: float | None = None,
     gallery_rotate_unidentified: bool | None = None,
+    recent_count: int | None = None,
 ) -> tuple[bool, str]:
     """Persist any subset of the guard settings (atomic merge write).
 
@@ -275,6 +305,14 @@ def set_settings(
         data["neutral_antenna_angle"] = v
     if gallery_rotate_unidentified is not None:
         data["gallery_rotate_unidentified"] = bool(gallery_rotate_unidentified)
+    if recent_count is not None:
+        try:
+            v = int(recent_count)
+        except (TypeError, ValueError):
+            return False, "recent_count must be an integer"
+        if not (RECENT_COUNT_MIN <= v <= RECENT_COUNT_MAX):
+            return False, f"recent_count must be {RECENT_COUNT_MIN}..{RECENT_COUNT_MAX}"
+        data["recent_count"] = v
     try:
         _write(data)
         log.info("guard settings updated: %s", data)

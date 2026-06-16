@@ -221,6 +221,19 @@ def _guard_gallery_rotate_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _guard_recent_count_get() -> dict:
+    from ..guard import settings as gs
+    return {"count": gs.recent_count()}
+
+
+def _guard_recent_count_put(v: dict) -> tuple[bool, str]:
+    from ..guard import settings as gs
+    try:
+        return gs.set_settings(recent_count=int(v["count"]))
+    except (KeyError, TypeError, ValueError):
+        return False, "expected {count: integer}"
+
+
 def _hud_2d_get() -> dict:
     from . import hud
     return {"enabled": hud.enabled()}
@@ -418,6 +431,18 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "Rotate out unidentified frames")],
         get=_guard_gallery_rotate_get, put=_guard_gallery_rotate_put,
         tier="family", auto_save=True,
+    ),
+    Setting(
+        key="guard_recent_count",
+        label="Recent strip count",
+        help=("How many most-recent frames the Guard tab's \"Recent\" thumbnail "
+              "strip shows. A pure display knob — it does not change how many "
+              "frames are retained, only how many of the newest are shown at a "
+              "glance (use \"Browse all\" for the full paginated history). "
+              "Default 5; 1..50."),
+        fields=[Field("count", "number", "recent thumbnails", min=1, step=1)],
+        get=_guard_recent_count_get, put=_guard_recent_count_put,
+        tier="family", auto_save=False,
     ),
     Setting(
         key="antenna",

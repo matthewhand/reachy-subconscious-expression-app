@@ -45,21 +45,30 @@
      Loads the persistent "guard on boot" arm state (GET /config), polls the
      LIVE engaged state (/guard/status), shows the live <img> stream (only while
      engaged — the server enforces the same privacy gate on /guard/stream) with
-     the 5 most-recent saved frames in a vertical strip alongside, and a
-     "Browse all" button that opens a lightbox over the full gallery. -->
+     the N most-recent saved frames in a vertical strip alongside (N is the
+     configurable guard_recent_count, default 5; M105), and a "Browse all"
+     button that opens a PAGINATED lightbox over the full gallery (M105). -->
 <section x-data="{
     armed: false,           /* guard-on-boot toggle (default off) */
     armBusy: false, armMsg: '',
     engaged: null,          /* live: is guard active right now (null = unpolled) */
     poll: null,
     recent: [], count: 0, recentPoll: null,
+    recentCount: 5,         /* M105 — Recent-strip size, read from /config (default 5) */
     lb: false, all: [], idx: 0, lbBusy: false,
+    /* M105 — paginated Browse-all: PAGE_SIZE thumbnails per DOM page; the
+       lightbox prev/next walks across page boundaries by fetching the
+       neighbouring page. total = grand total count; page = 0-based index. */
+    PAGE_SIZE: 24, page: 0, total: 0,
     pano: false, panoBusy: false, panoSrc: '', panoErr: '',
     async loadArm() {
       try {
         const b = await (await fetch('/config')).json();
-        const s = (b.settings || []).find(x => x.key === 'guard_on_boot');
-        this.armed = s ? !!s.value.enabled : false;
+        const list = b.settings || [];
+        const arm = list.find(x => x.key === 'guard_on_boot');
+        this.armed = arm ? !!arm.value.enabled : false;
+        const rc = list.find(x => x.key === 'guard_recent_count');
+        if (rc && rc.value && Number(rc.value.count) > 0) this.recentCount = Number(rc.value.count);
       } catch (e) { console.warn('guard arm load failed', e); }
     },
     async toggleArm() {
@@ -83,25 +92,52 @@
       } catch (e) { console.warn('guard status fetch failed', e); this.engaged = false; }
     },
     async fetchRecent() {
+      // M105 — show the N most-recent frames, N = the configured recent count
+      // (read from /config in loadArm; falls back to 5 if unreadable).
+      const n = Number(this.recentCount) > 0 ? Number(this.recentCount) : 5;
       try {
-        const r = await fetch('/guard/gallery?offset=0&limit=12');
+        const r = await fetch('/guard/gallery?offset=0&limit=' + n);
         const b = await r.json();
         this.count = b.count || 0;
         this.recent = b.entries || [];
       } catch (e) { console.warn('guard recent fetch failed', e); }
     },
-    async openBrowse(startId) {
+    async openBrowse(startId, globalHint) {
+      // M105 — open the paginated Browse-all. Loads ONE page (PAGE_SIZE) into
+      // the DOM at a time so hundreds of retained frames never all render at
+      // once. Clicking a recent thumb passes its id + its 0-based position in
+      // the (newest-first) recent strip; since the gallery is also newest-first
+      // that position IS the frame's global index, so we open the exact page
+      // that holds it and select it. Plain Browse-all (no args) starts at
+      // page 0. We confirm by id within the fetched page and fall back to the
+      // page's first thumb if it isn't there (e.g. it just rotated out).
       this.lbBusy = true;
       try {
-        const r = await fetch('/guard/gallery?offset=0&limit=1000');
-        const b = await r.json();
-        this.all = b.entries || [];
-        let i = 0;
-        if (startId) { const j = this.all.findIndex(e => e.id === startId); if (j >= 0) i = j; }
-        this.idx = i;
-        this.lb = this.all.length > 0;
+        const g = Number.isInteger(globalHint) && globalHint >= 0 ? globalHint : 0;
+        await this.fetchPage(Math.floor(g / this.PAGE_SIZE));
+        let i = startId ? this.all.findIndex(e => e.id === startId) : -1;
+        if (i < 0) i = startId ? Math.min(g % this.PAGE_SIZE, this.all.length - 1) : 0;
+        this.idx = Math.max(0, i);
+        this.lb = this.total > 0;
       } catch (e) { console.warn('guard browse fetch failed', e); }
       this.lbBusy = false;
+    },
+    async fetchPage(p) {
+      // Load page p (0-based) of PAGE_SIZE entries; updates total + page. idx
+      // is left to the caller (openBrowse sets it; the pager resets to 0).
+      const want = Math.max(0, p);
+      const r = await fetch('/guard/gallery?offset=' + (want * this.PAGE_SIZE) + '&limit=' + this.PAGE_SIZE);
+      const b = await r.json();
+      this.total = b.count || 0;
+      this.all = b.entries || [];
+      this.page = want;
+    },
+    get pageCount() { return Math.max(1, Math.ceil((this.total || 0) / this.PAGE_SIZE)); },
+    async gotoPage(p) {
+      const target = Math.min(Math.max(0, p), this.pageCount - 1);
+      if (target === this.page && this.all.length) return;
+      await this.fetchPage(target);
+      this.idx = 0;            // land on the first thumb of the new page
     },
     closeBrowse() { this.lb = false; },
     async openPanorama() {
@@ -119,8 +155,23 @@
       this.panoBusy = false;
     },
     closePanorama() { this.pano = false; this.panoSrc = ''; },
-    prev() { if (this.idx > 0) this.idx--; },
-    next() { if (this.idx < this.all.length - 1) this.idx++; },
+    async prev() {
+      // Within the page, step back; at the page's first thumb, fetch the
+      // previous page and land on its LAST thumb (lightbox walks across pages).
+      if (this.idx > 0) { this.idx--; return; }
+      if (this.page > 0) { await this.fetchPage(this.page - 1); this.idx = this.all.length - 1; }
+    },
+    async next() {
+      // Within the page, step forward; at the page's last thumb, fetch the
+      // next page and land on its first thumb.
+      if (this.idx < this.all.length - 1) { this.idx++; return; }
+      if (this.page < this.pageCount - 1) { await this.fetchPage(this.page + 1); this.idx = 0; }
+    },
+    /* The global index of the frame in view (1-based), across all pages. */
+    get globalIdx() { return this.page * this.PAGE_SIZE + this.idx + 1; },
+    /* True at the very first / very last frame across ALL pages. */
+    get atFirst() { return this.page === 0 && this.idx === 0; },
+    get atLast() { return this.page >= this.pageCount - 1 && this.idx >= this.all.length - 1; },
     jump(i) { this.idx = i; },
     async togglePin(e) {
       // M100 — pin/unpin this frame so retention never auto-deletes it.
@@ -187,7 +238,7 @@
     </template>
   </div>
 
-  <!-- Live view + recent-5 strip, side by side -->
+  <!-- Live view + recent strip (configurable count, M105), side by side -->
   <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-top:12px">
     <!-- live camera (only while engaged) -->
     <div style="flex:1 1 320px;min-width:260px">
@@ -225,9 +276,9 @@
         </p>
       </template>
       <div style="display:flex;flex-direction:column;gap:6px;max-height:540px;overflow-y:auto">
-        <template x-for="e in recent" :key="e.id">
+        <template x-for="(e, i) in recent" :key="e.id">
           <figure style="margin:0;border:1px solid #333;border-radius:6px;overflow:hidden;
-                         background:#111;cursor:pointer" @click="openBrowse(e.id)"
+                         background:#111;cursor:pointer" @click="openBrowse(e.id, i)"
                   data-testid="guard-recent-thumb">
             <img :src="'/guard/gallery/image/' + e.id" loading="lazy" :alt="'Guard frame ' + e.id"
                  style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover">
@@ -269,7 +320,7 @@
       <div class="modal-card modal-card--wide">
         <div class="modal-head">
           <span class="muted" style="font-size:12px"
-                x-text="'Frame ' + (idx + 1) + ' / ' + all.length"></span>
+                x-text="'Frame ' + globalIdx + ' / ' + total"></span>
           <span style="display:flex;gap:8px;align-items:center">
             <button type="button" class="btn" x-show="all[idx]"
                     @click="togglePin(all[idx])"
@@ -282,7 +333,7 @@
         </div>
 
         <div style="display:flex;align-items:center;gap:8px">
-          <button type="button" class="btn" @click="prev()" :disabled="idx === 0"
+          <button type="button" class="btn" @click="prev()" :disabled="atFirst"
                   data-testid="guard-lightbox-prev">‹</button>
           <div style="flex:1 1 auto;text-align:center">
             <template x-if="all[idx]">
@@ -302,10 +353,12 @@
               </template>
             </p>
           </div>
-          <button type="button" class="btn" @click="next()" :disabled="idx >= all.length - 1"
+          <button type="button" class="btn" @click="next()" :disabled="atLast"
                   data-testid="guard-lightbox-next">›</button>
         </div>
 
+        <!-- M105 — the grid holds only the CURRENT page (PAGE_SIZE thumbs); the
+             pager below pages through the whole retained gallery. -->
         <div data-testid="guard-gallery-grid"
              style="display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));
                     gap:6px;margin-top:12px">
@@ -315,6 +368,25 @@
                  :style="'width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:4px;cursor:pointer;'
                          + (i === idx ? 'outline:2px solid #fca5a5' : 'border:1px solid #333')">
           </template>
+        </div>
+
+        <!-- M105 — pager: first / prev / page-N-of-M / next / last over ALL
+             retained frames. Only the current page is in the DOM at a time. -->
+        <div style="display:flex;align-items:center;justify-content:center;gap:6px;
+                    margin-top:10px;flex-wrap:wrap" data-testid="guard-pager">
+          <button type="button" class="btn" @click="gotoPage(0)" :disabled="page === 0"
+                  data-testid="guard-page-first" title="First page">« First</button>
+          <button type="button" class="btn" @click="gotoPage(page - 1)" :disabled="page === 0"
+                  data-testid="guard-page-prev" title="Previous page">‹ Prev</button>
+          <span class="muted" style="font-size:12px;min-width:120px;text-align:center"
+                data-testid="guard-page-info"
+                x-text="'Page ' + (page + 1) + ' of ' + pageCount + ' · ' + total + ' total'"></span>
+          <button type="button" class="btn" @click="gotoPage(page + 1)"
+                  :disabled="page >= pageCount - 1"
+                  data-testid="guard-page-next" title="Next page">Next ›</button>
+          <button type="button" class="btn" @click="gotoPage(pageCount - 1)"
+                  :disabled="page >= pageCount - 1"
+                  data-testid="guard-page-last" title="Last page">Last »</button>
         </div>
       </div>
     </div>

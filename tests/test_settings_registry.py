@@ -36,7 +36,8 @@ def _isolate(tmp_path, monkeypatch):
               "REACHY_GUARD_EXPRESS_ON_DETECTION",
               "REACHY_GUARD_EXPRESS_ORDER",
               "REACHY_GUARD_STAND_UP_STRAIGHT",
-              "REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED"):
+              "REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED",
+              "REACHY_GUARD_RECENT_COUNT"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -149,6 +150,34 @@ def test_guard_gallery_rotate_put_roundtrip():
     gr = reg.by_key("guard_gallery_rotate_unidentified")
     assert gr.put({"enabled": False})[0] is True
     assert gr.get() == {"enabled": False}
+
+
+# ---- guard_recent_count (M105 — recent-strip display size) ----------------
+
+
+def test_guard_recent_count_in_snapshot_default_5():
+    snap = reg.snapshot()
+    rc = next(s for s in snap if s["key"] == "guard_recent_count")
+    assert rc["value"] == {"count": 5}            # default 5
+    assert rc["auto_save"] is False               # numeric -> explicit save
+    assert rc["tier"] == "family"
+    assert [f["name"] for f in rc["fields"]] == ["count"]
+    assert rc["fields"][0]["type"] == "number"
+    assert rc["fields"][0]["min"] == 1
+
+
+def test_guard_recent_count_put_roundtrip_and_bounds():
+    rc = reg.by_key("guard_recent_count")
+    ok, err = rc.put({"count": 12})
+    assert ok is True and err == ""
+    assert rc.get() == {"count": 12}
+    # bounds: 1..50 inclusive
+    assert rc.put({"count": 1})[0] is True
+    assert rc.put({"count": 50})[0] is True
+    assert rc.put({"count": 0})[0] is False       # below min
+    assert rc.put({"count": 51})[0] is False      # above max
+    assert rc.put({"count": "abc"})[0] is False   # non-integer
+    assert rc.put({})[0] is False                 # missing field
 
 
 def test_by_key():
