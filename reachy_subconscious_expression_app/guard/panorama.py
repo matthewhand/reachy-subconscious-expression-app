@@ -70,6 +70,7 @@ conservative defaults the operator can veto:
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from .gallery import has_detection
@@ -88,6 +89,54 @@ JPEG_QUALITY = 80
 # only keeps one frame per bucket, but it must see enough history to find a
 # detection-bearing frame within a bucket's recency window.
 DEFAULT_RECENT_LIMIT = 120
+
+
+# -- M110 live/dynamic recency fade ----------------------------------------
+# Older frames fade toward a brightness floor; the newest frame is full
+# brightness. Fade is measured against the NEWEST placed frame's ts (NOT
+# wall-clock), so a fixed gallery renders deterministically (the route's
+# newest-frame-id cache stays valid) and the fade ADVANCES naturally as the
+# sweep saves new frames (new newest -> older frames are relatively older ->
+# dimmer). Detection-bearing frames hold a higher floor over a longer window.
+FADE_S_DEFAULT = 20.0     # full->floor window (s); <=0 disables fade
+FADE_FLOOR = 0.25         # dimmest an empty frame fades to
+DET_FADE_FLOOR = 0.6      # detection frames hold brighter
+DET_FADE_MULT = 2.0       # detections fade over a longer window
+
+
+def _fade_s() -> float:
+    """Recency-fade window in seconds (env REACHY_GUARD_PANO_FADE_S). <=0 off."""
+    try:
+        return float(os.environ.get("REACHY_GUARD_PANO_FADE_S", FADE_S_DEFAULT))
+    except (TypeError, ValueError):
+        return FADE_S_DEFAULT
+
+
+def _alpha_for(age_s: float, has_det: bool, fade_s: float) -> float:
+    """Brightness multiplier for a frame `age_s` older than the newest frame:
+    newest (age 0) -> 1.0; linearly to a floor at age>=window. Detection frames
+    hold a higher floor over a longer window. fade_s<=0 -> 1.0 (no fade)."""
+    if fade_s <= 0:
+        return 1.0
+    floor = DET_FADE_FLOOR if has_det else FADE_FLOOR
+    window = fade_s * (DET_FADE_MULT if has_det else 1.0)
+    frac = max(0.0, 1.0 - max(0.0, age_s) / window)
+    return floor + (1.0 - floor) * frac
+
+
+def _ts_of(pf) -> float:
+    """A PanoramaFrame's capture ts (from its sidecar meta), 0.0 if absent."""
+    try:
+        return float(pf.meta.get("ts") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _dim(arr, alpha, np):
+    """Scale a BGR array's brightness by alpha (clamped 0..255). ~1 = unchanged."""
+    if alpha >= 0.999:
+        return arr
+    return (arr.astype(np.float32) * float(alpha)).clip(0, 255).astype(np.uint8)
 
 
 class PanoramaFrame:
@@ -299,6 +348,10 @@ def _geometric_layout(
     # Coverage accumulator for feather-blending empty-over-empty overlaps.
     covered = np.zeros((canvas_h, canvas_w), dtype=bool)
 
+    # M110 recency fade: dim each frame by age vs the newest placed frame.
+    fade_s = _fade_s()
+    newest_ts = max((_ts_of(pf) for pf, _, _ in placements), default=0.0)
+
     # Two passes so detection precedence is structural: EMPTY frames first
     # (feather-blended where they overlap each other), DETECTION frames last
     # (hard last-wins on top so a detected subject is never overwritten).
@@ -312,7 +365,8 @@ def _geometric_layout(
         if x1 <= x0:
             continue
         region = canvas[0:h, x0:x1]
-        sub = img[0:h, 0:(x1 - x0)]
+        sub = _dim(img[0:h, 0:(x1 - x0)],
+                   _alpha_for(newest_ts - _ts_of(pf), False, fade_s), np)
         cov = covered[0:h, x0:x1]
         # Feather: where this frame overlaps already-covered pixels, average;
         # elsewhere paint directly. Average is a cheap symmetric blend that
@@ -333,8 +387,10 @@ def _geometric_layout(
         x1 = min(x + w, canvas_w)
         if x1 <= x0:
             continue
-        # Detection frame: hard last-wins over its whole footprint (on top).
-        canvas[0:h, x0:x1] = img[0:h, 0:(x1 - x0)]
+        # Detection frame: hard last-wins over its whole footprint (on top),
+        # dimmed by its recency alpha (detections hold brightness longer).
+        canvas[0:h, x0:x1] = _dim(img[0:h, 0:(x1 - x0)],
+                                  _alpha_for(newest_ts - _ts_of(pf), True, fade_s), np)
         covered[0:h, x0:x1] = True
 
     return canvas

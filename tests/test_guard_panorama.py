@@ -831,3 +831,101 @@ def test_guard_html_preserves_all_prior_gallery_testids():
         "guard-pan-right",
     ):
         assert f'data-testid="{tid}"' in html, tid
+
+
+# ============================================================================
+# M110 — live/dynamic panorama recency fade (server-side age->alpha)
+# ============================================================================
+
+def test_alpha_for_newest_full_older_dims_det_holds_higher():
+    """Newest frame (age 0) is full brightness; older empties fall to a low
+    floor; detection frames hold a higher floor over a longer window; a
+    non-positive window disables the fade entirely."""
+    # newest -> 1.0 for both empty and detection
+    assert P._alpha_for(0.0, False, 20.0) == 1.0
+    assert P._alpha_for(0.0, True, 20.0) == 1.0
+    # monotonic decrease for empties as age grows
+    a_mid = P._alpha_for(10.0, False, 20.0)
+    a_old = P._alpha_for(30.0, False, 20.0)
+    assert 1.0 > a_mid > a_old
+    # empty bottoms out at FADE_FLOOR past the window
+    assert a_old == P.FADE_FLOOR
+    # at equal (old) age a detection stays brighter than an empty
+    assert P._alpha_for(30.0, True, 20.0) > P._alpha_for(30.0, False, 20.0)
+    assert P._alpha_for(30.0, True, 20.0) >= P.DET_FADE_FLOOR
+    # window <= 0 disables the fade (always full brightness)
+    assert P._alpha_for(999.0, False, 0.0) == 1.0
+    assert P._alpha_for(999.0, True, -5.0) == 1.0
+
+
+def _green(canvas, x0, x1):
+    """Max green-channel value over a column band (frames here are pure green)."""
+    return int(canvas[:, x0:x1, 1].max())
+
+
+def test_recency_fade_dims_older_empty_keeps_newest_bright(monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_PANO_FADE_S", "20")
+    old = np.full((120, 200, 3), GREEN, dtype=np.uint8)   # older -> should dim
+    new = np.full((120, 200, 3), GREEN, dtype=np.uint8)   # newest -> full bright
+    reps = [
+        P.PanoramaFrame("old", 1.0, False, {"ts": 100.0}),   # larger yaw -> left, x=0
+        P.PanoramaFrame("new", 0.0, False, {"ts": 130.0}),   # newest, x=200
+    ]
+    canvas = P._geometric_layout([(reps[0], old), (reps[1], new)], px_per_rad=200.0)
+    assert canvas is not None
+    # newest frame (cols 200..400) at full brightness
+    assert _green(canvas, 200, 400) == 255
+    # old empty (cols 0..200), age 30 >= window 20 -> floor 0.25 -> ~63
+    assert _green(canvas, 0, 200) == int(255 * P.FADE_FLOOR)
+
+
+def test_recency_fade_disabled_when_window_non_positive(monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_PANO_FADE_S", "0")
+    old = np.full((120, 200, 3), GREEN, dtype=np.uint8)
+    new = np.full((120, 200, 3), GREEN, dtype=np.uint8)
+    reps = [
+        P.PanoramaFrame("old", 1.0, False, {"ts": 100.0}),
+        P.PanoramaFrame("new", 0.0, False, {"ts": 130.0}),
+    ]
+    canvas = P._geometric_layout([(reps[0], old), (reps[1], new)], px_per_rad=200.0)
+    assert canvas is not None
+    # fade off: both frames keep full brightness despite the ts delta
+    assert _green(canvas, 0, 200) == 255
+    assert _green(canvas, 200, 400) == 255
+
+
+def test_detection_holds_brightness_vs_equally_aged_empty(monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_PANO_FADE_S", "20")
+    newest = P.PanoramaFrame("new", 0.0, False, {"ts": 130.0})   # x=200, full bright
+    new_img = np.full((120, 200, 3), GREEN, dtype=np.uint8)
+    old_img = np.full((120, 200, 3), GREEN, dtype=np.uint8)
+    # Same age (30s) for the old frame in each layout; only has_det differs.
+    old_empty = P.PanoramaFrame("oe", 1.0, False, {"ts": 100.0})  # x=0
+    old_det = P.PanoramaFrame("od", 1.0, True, {"ts": 100.0})     # x=0
+    cv_e = P._geometric_layout([(old_empty, old_img), (newest, new_img)], px_per_rad=200.0)
+    cv_d = P._geometric_layout([(old_det, old_img), (newest, new_img)], px_per_rad=200.0)
+    assert cv_e is not None and cv_d is not None
+    # the detection frame holds brighter than an equally-aged empty
+    assert _green(cv_d, 0, 200) > _green(cv_e, 0, 200)
+    assert _green(cv_d, 0, 200) == int(255 * P._alpha_for(30.0, True, 20.0))
+
+
+def test_fade_is_relative_to_newest_frame_not_walltime(monkeypatch):
+    """Shifting every frame's ts by a constant leaves the composite identical:
+    the fade is measured against the newest frame in the set, so a fixed gallery
+    renders deterministically (the route's newest-id cache stays valid)."""
+    monkeypatch.setenv("REACHY_GUARD_PANO_FADE_S", "20")
+    img = np.full((120, 200, 3), GREEN, dtype=np.uint8)
+
+    def render(base):
+        reps = [
+            P.PanoramaFrame("old", 1.0, False, {"ts": base + 0.0}),
+            P.PanoramaFrame("new", 0.0, False, {"ts": base + 30.0}),
+        ]
+        return P._geometric_layout([(reps[0], img.copy()), (reps[1], img.copy())],
+                                   px_per_rad=200.0)
+
+    a = render(100.0)
+    b = render(1_000_000.0)   # same deltas, far-future wall-clock
+    assert a is not None and b is not None
+    assert np.array_equal(a, b)
