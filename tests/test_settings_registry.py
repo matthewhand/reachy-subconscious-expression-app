@@ -379,3 +379,65 @@ def test_micro_expr_mood_put_rejects_missing_key():
     s = reg.by_key("micro_expr_mood")
     ok, err = s.put({})
     assert not ok and err
+
+
+# ---- M106 — collapsible domain sections -----------------------------------
+
+
+def test_view_exposes_section():
+    """Every snapshot entry carries a `section` id the Settings page groups by,
+    and it is one of the declared SECTIONS ids."""
+    valid = {s.id for s in reg.SECTIONS}
+    for v in reg.snapshot():
+        assert "section" in v, v["key"]
+        assert v["section"] in valid, (v["key"], v["section"])
+
+
+def test_setting_section_defaults_to_behaviour():
+    """An unassigned Setting falls back to DEFAULT_SECTION (the catch-all
+    Behaviour bucket) so a newly-added entry still renders somewhere."""
+    assert reg.DEFAULT_SECTION == "behaviour"
+    s = reg.Setting(key="x", label="X", help="", fields=[],
+                    get=lambda: {}, put=lambda v: (True, ""))
+    assert s.section == "behaviour"
+    assert s.view()["section"] == "behaviour"
+
+
+def test_unknown_section_degrades_to_default_in_view():
+    """A typo'd section id degrades to the default bucket in view() so the
+    card never silently vanishes off the page."""
+    s = reg.Setting(key="x", label="X", help="", fields=[],
+                    get=lambda: {}, put=lambda v: (True, ""),
+                    section="nonsense")
+    assert s.view()["section"] == reg.DEFAULT_SECTION
+
+
+def test_sections_list_is_ordered_and_unique():
+    ids = [s.id for s in reg.SECTIONS]
+    assert ids == ["audio", "vision", "behaviour", "integrations", "display"]
+    assert len(set(ids)) == len(ids)
+    # order field is a strict ascending sort key
+    assert [s.order for s in reg.SECTIONS] == sorted(s.order for s in reg.SECTIONS)
+    # section_label resolves a known id and falls back to the id otherwise
+    assert reg.section_label("audio") == "Audio & voice"
+    assert reg.section_label("missing") == "missing"
+
+
+def test_section_assignment_is_the_documented_mapping():
+    """The M106 section -> setting-keys mapping (the design's bucketing)."""
+    by_section: dict[str, set[str]] = {}
+    for v in reg.snapshot():
+        by_section.setdefault(v["section"], set()).add(v["key"])
+
+    assert by_section["audio"] == {"antenna", "micro_expr_mood"}
+    assert by_section["vision"] == {
+        "guard_on_boot", "guard_pan_interval", "guard_pan_angle",
+        "guard_express", "guard_stand_up_straight",
+        "guard_gallery_rotate_unidentified", "guard_recent_count",
+    }
+    assert by_section["behaviour"] == {
+        "autosleep", "notify_batch_summary_llm", "notify_interpret_mode",
+        "notify_intro_pool",
+    }
+    assert by_section["integrations"] == {"mcp_in_conversation"}
+    assert by_section["display"] == {"hud_2d", "topbar_thumb"}

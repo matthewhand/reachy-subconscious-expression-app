@@ -38,6 +38,89 @@ def test_settings_page_renders_behaviour_section(client):
     assert "/notify/intro_pool_mode" not in r.text
 
 
+# --------------------------------------------------------------------------
+# M106 — collapsible domain sections. The Settings page groups the registry
+# cards + bespoke panels into five <details> accordions, each remembering its
+# open/closed state across reloads (localStorage). These cover the section
+# markup, the per-section testids + counts, the localStorage wiring, and that
+# every pre-existing setting/panel still renders inside the new structure.
+# --------------------------------------------------------------------------
+
+from reachy_subconscious_expression_app.webui import settings_registry as reg
+
+
+def test_settings_page_renders_five_collapsible_sections(client):
+    """Each declared registry section renders as a native <details> accordion
+    with a stable testid; collapse markup (details/summary) is present."""
+    t = client.get("/settings").text
+    # native disclosure accordions (no JS needed to expand/collapse)
+    assert t.count('class="settings-section"') == len(reg.SECTIONS) == 5
+    assert "<details" in t and "<summary" in t
+    for sec in reg.SECTIONS:
+        assert f'data-testid="settings-section-{sec.id}"' in t, sec.id
+        # each carries a data-section hook (the localStorage key stem)
+        assert f'data-section="{sec.id}"' in t, sec.id
+        # human header label is shown
+        assert sec.label in t, sec.label
+        # a per-section item count badge
+        assert f'data-testid="settings-section-{sec.id}-count"' in t, sec.id
+
+
+def test_section_open_closed_persists_via_localstorage(client):
+    """Open/closed state survives a reload: the page reads + writes
+    localStorage keyed per section, and wires the <details> toggle event."""
+    t = client.get("/settings").text
+    assert "settings-section-open:" in t          # the localStorage key stem
+    assert "localStorage.getItem" in t            # restore on load
+    assert "localStorage.setItem" in t            # persist on toggle
+    assert "addEventListener('toggle'" in t       # wired to the disclosure event
+
+
+def test_registry_cards_grouped_under_their_section(client):
+    """The page groups registry cards client-side by `s.section` (an x-for
+    filtered per accordion), and the section ordering matches SECTIONS."""
+    t = client.get("/settings").text
+    # the filtered x-for helper drives each section body
+    assert "inSection(" in t
+    for sec in reg.SECTIONS:
+        assert f"inSection('{sec.id}')" in t, sec.id
+    # accordions appear in the declared order on the page
+    positions = [t.index(f'data-testid="settings-section-{s.id}"')
+                 for s in reg.SECTIONS]
+    assert positions == sorted(positions)
+
+
+def test_every_setting_still_renders_and_keeps_its_testid(client):
+    """No registry setting is lost in the regroup: the generic card template
+    + its field testids are still emitted exactly as before."""
+    t = client.get("/settings").text
+    # the generic card pulls from /config and stamps the per-key testid
+    assert "/config" in t
+    assert "'setting-' + s.key" in t
+    assert "s.key + '-' + f.name" in t            # field testids
+    assert "s.key + '-save'" in t                 # multi-field Save button
+    assert "s.key + '-reset'" in t                # resettable Reset button
+    assert "f.type === 'choice'" in t             # choice field renderer
+
+
+def test_bespoke_panels_live_inside_the_right_section(client):
+    """Quiet + night-volume sit in the Audio accordion; power in Behaviour;
+    the M99 vision panel in Vision & guard — verified by source ordering
+    (each panel falls between its section header and the next section)."""
+    t = client.get("/settings").text
+
+    def between(testid, sec_id, next_sec_id):
+        start = t.index(f'data-testid="settings-section-{sec_id}"')
+        end = t.index(f'data-testid="settings-section-{next_sec_id}"')
+        pos = t.index(f'data-testid="{testid}"')
+        assert start < pos < end, (testid, sec_id)
+
+    between("quiet-enable", "audio", "vision")
+    between("night-volume-panel", "audio", "vision")
+    between("vision-llm-enabled", "vision", "behaviour")
+    between("power-panel", "behaviour", "integrations")
+
+
 def test_settings_subnav_lists_every_section(client):
     """The settings sub-nav (base.html, gated on in_settings) links every
     configuration section."""

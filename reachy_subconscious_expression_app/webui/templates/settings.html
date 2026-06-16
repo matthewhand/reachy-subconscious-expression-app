@@ -4,17 +4,29 @@
 <section>
   <h2>Settings — Behaviour</h2>
   <p class="muted">
-    Every automatic behaviour and notification control in one place. Settings
-    persist across a reboot and apply live — no restart needed. The other
-    configuration areas (models, voice, identity, extensions) are in the
-    sub-navigation above. Operational controls stay on the Live tabs.
+    Every automatic behaviour and notification control in one place, grouped
+    into collapsible domain sections. Settings persist across a reboot and
+    apply live — no restart needed. The other configuration areas (models,
+    voice, identity, extensions) are in the sub-navigation above. Operational
+    controls stay on the Live tabs.
   </p>
 </section>
 
-<!-- Generic, registry-driven settings. Each setting in webui.settings_registry
-     becomes a card here automatically: bool fields are checkboxes, number
-     fields are inputs (greyed when their `enabled_by` toggle is off). Pure
-     toggles save on change; multi-field settings use a Save button. -->
+<!-- M106 — collapsible domain sections.
+     The whole page is ONE Alpine component that loads /config once; each
+     domain <details> below renders the registry cards for its own section
+     (an x-for filtered by s.section) plus any bespoke panels that belong
+     there. Native <details>/<summary> gives us the accordion with zero extra
+     JS; open/closed state persists across reloads via localStorage, wired by
+     the small <script> at the foot of this page (keyed settings-section-open:
+     <id>). The FIRST section (Audio & voice) defaults open, the rest
+     collapsed — a calm first view that still remembers your choices after the
+     first interaction.
+
+     Each registry setting in webui.settings_registry carries a `section`
+     field; bool fields are checkboxes, number fields are inputs (greyed when
+     their `enabled_by` toggle is off), choice fields are selects. Pure toggles
+     save on change; multi-field settings use a Save button. -->
 <section x-data="{
     settings: [],
     async load() {
@@ -23,6 +35,7 @@
         this.settings = (b.settings || []).map(s => ({ ...s, _msg: '', _busy: false }));
       } catch (e) { console.warn('config load failed', e); }
     },
+    inSection(id) { return this.settings.filter(s => s.section === id); },
     async save(s) {
       s._busy = true; s._msg = '';
       const body = {};
@@ -49,398 +62,467 @@
       s._busy = false;
     },
   }" x-init="load()">
-  <template x-for="s in settings" :key="s.key">
-    <div style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
-         :data-testid="'setting-' + s.key">
-      <h3 style="margin-bottom:4px" x-text="s.label"></h3>
-      <p class="muted" style="font-size:11px;margin-top:0" x-text="s.help"></p>
-      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-        <template x-for="f in s.fields" :key="f.name">
-          <div>
-            <label x-show="f.type === 'bool'"
-                   style="display:inline-flex;align-items:center;gap:6px;font-size:13px"
-                   :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
-              <input type="checkbox" x-model="s.value[f.name]"
-                     @change="s.auto_save && save(s)"
-                     :disabled="f.enabled_by && !s.value[f.enabled_by]"
-                     :data-testid="s.key + '-' + f.name">
-              <span x-text="f.label"></span>
-            </label>
-            <label x-show="f.type === 'number'"
-                   style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
-                   :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
-              <span x-text="f.label"></span>
-              <input type="number" :min="f.min" :step="f.step || 1"
-                     x-model.number="s.value[f.name]"
-                     :disabled="f.enabled_by && !s.value[f.enabled_by]"
-                     :data-testid="s.key + '-' + f.name"
-                     style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
-            </label>
-            <label x-show="f.type === 'choice'"
-                   style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
-              <span x-text="f.label"></span>
-              <select x-model="s.value[f.name]"
-                      @change="s.auto_save && save(s)"
-                      :data-testid="s.key + '-' + f.name"
-                      style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
-                <template x-for="o in (f.options || [])" :key="o">
-                  <option :value="o" x-text="o" :selected="s.value[f.name] === o"></option>
-                </template>
-              </select>
-            </label>
+
+  <!-- One reusable card template per registry setting, instantiated inside
+       each section's accordion below. (Defined inline per section because
+       Alpine x-for must live where it renders.) -->
+
+  {#- The section order + labels come from the registry's SECTIONS list so the
+      page and the API agree. `panels` is the count of bespoke (non-registry)
+      panels rendered into this section via the caller block, added to the
+      live registry-card count for the header badge. -#}
+  {% macro section(sec_id, label, panels=0) %}
+  <details class="settings-section" data-section="{{ sec_id }}"
+           data-testid="settings-section-{{ sec_id }}">
+    <summary class="settings-section__summary">
+      <span class="settings-section__title">{{ label }}</span>
+      <span class="muted settings-section__count"
+            data-testid="settings-section-{{ sec_id }}-count"
+            x-text="(inSection('{{ sec_id }}').length + {{ panels }}) + ' setting' + ((inSection('{{ sec_id }}').length + {{ panels }}) === 1 ? '' : 's')"></span>
+    </summary>
+    <div class="settings-section__body">
+      <template x-for="s in inSection('{{ sec_id }}')" :key="s.key">
+        <div class="settings-card" :data-testid="'setting-' + s.key">
+          <h3 style="margin-bottom:4px" x-text="s.label"></h3>
+          <p class="muted" style="font-size:11px;margin-top:0" x-text="s.help"></p>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+            <template x-for="f in s.fields" :key="f.name">
+              <div>
+                <label x-show="f.type === 'bool'"
+                       style="display:inline-flex;align-items:center;gap:6px;font-size:13px"
+                       :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
+                  <input type="checkbox" x-model="s.value[f.name]"
+                         @change="s.auto_save && save(s)"
+                         :disabled="f.enabled_by && !s.value[f.enabled_by]"
+                         :data-testid="s.key + '-' + f.name">
+                  <span x-text="f.label"></span>
+                </label>
+                <label x-show="f.type === 'number'"
+                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+                       :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
+                  <span x-text="f.label"></span>
+                  <input type="number" :min="f.min" :step="f.step || 1"
+                         x-model.number="s.value[f.name]"
+                         :disabled="f.enabled_by && !s.value[f.enabled_by]"
+                         :data-testid="s.key + '-' + f.name"
+                         style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+                </label>
+                <label x-show="f.type === 'choice'"
+                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
+                  <span x-text="f.label"></span>
+                  <select x-model="s.value[f.name]"
+                          @change="s.auto_save && save(s)"
+                          :data-testid="s.key + '-' + f.name"
+                          style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+                    <template x-for="o in (f.options || [])" :key="o">
+                      <option :value="o" x-text="o" :selected="s.value[f.name] === o"></option>
+                    </template>
+                  </select>
+                </label>
+              </div>
+            </template>
+            <button type="button" class="btn" x-show="!s.auto_save" :disabled="s._busy"
+                    @click="save(s)" :data-testid="s.key + '-save'">Save</button>
+            <button type="button" class="btn btn--ghost" x-show="s.resettable" :disabled="s._busy"
+                    @click="reset(s)" :data-testid="s.key + '-reset'">Reset to default</button>
+            <span style="font-size:11px;color:#888" x-text="s._msg"></span>
           </div>
-        </template>
-        <button type="button" class="btn" x-show="!s.auto_save" :disabled="s._busy"
-                @click="save(s)" :data-testid="s.key + '-save'">Save</button>
-        <button type="button" class="btn btn--ghost" x-show="s.resettable" :disabled="s._busy"
-                @click="reset(s)" :data-testid="s.key + '-reset'">Reset to default</button>
-        <span style="font-size:11px;color:#888" x-text="s._msg"></span>
+        </div>
+      </template>
+      {{ caller() }}
+    </div>
+  </details>
+  {% endmacro %}
+
+  <!-- ===== Audio & voice ===== (antenna + mood micro-expressions registry
+       cards, plus the bespoke quiet-mode and night-volume panels). -->
+  {% call section("audio", "Audio & voice", panels=2) %}
+
+  <!-- Quiet mode (moved here from the Signals and Behaviours tabs so it has
+       exactly one home). A timed, auto-expiring window — a different model
+       from the persistent registry settings above — so it keeps its own
+       panel. The notification-LLM toggles that used to sit alongside it are
+       plain registry settings now (notify_* cards in Behaviour). -->
+  <div class="settings-card" x-data="{
+      active: false,
+      minutes: 30,
+      remaining: null,
+      msg: '',
+      poll: null,
+      async load() {
+        try {
+          const b = await (await fetch('/notify/quiet')).json();
+          this.active = !!b.active;
+          this.remaining = b.seconds_remaining;
+        } catch (e) { console.warn('quiet load failed', e); }
+      },
+      async enable() {
+        try {
+          await fetch('/notify/quiet', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ seconds: Math.max(1, Math.round(parseFloat(this.minutes) * 60)) }) });
+          this.msg = 'quiet on'; await this.load();
+        } catch (e) { this.msg = 'failed'; }
+      },
+      async disable() {
+        try { await fetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; await this.load(); }
+        catch (e) { this.msg = 'failed'; }
+      },
+    }" x-init="load(); poll = setInterval(() => load(), 5000)">
+    <h3 style="margin-bottom:4px">Quiet mode</h3>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Suppresses spoken notification announcements for a set time and batches
+      them into one summary announcement after the window expires. Critical
+      urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode. Auto-expires.
+      Off by default.
+    </p>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <span data-testid="quiet-state"
+            :style="'font-weight:600;color:' + (active ? '#ea580c' : '#888')"
+            x-text="active ? 'Quiet mode ON' : 'Quiet mode OFF'"></span>
+      <span class="muted" style="font-size:11px" x-show="active && remaining != null"
+            x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
+        minutes
+        <input type="number" min="1" step="1" x-model="minutes" data-testid="quiet-minutes"
+               style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+      </label>
+      <button type="button" class="btn" @click="enable()" data-testid="quiet-enable">
+        <span x-text="active ? 'Extend' : 'Quiet for N min'"></span>
+      </button>
+      <button type="button" class="btn" @click="disable()" data-testid="quiet-disable" x-show="active">Turn off</button>
+      <span style="font-size:11px;color:#888" x-text="msg"></span>
+    </div>
+  </div>
+
+  <!-- Night-time volume (M58). Like quiet mode above, this keeps its own
+       panel rather than a registry card: it has a live clock-driven phase
+       badge (day / night / disabled) and HH:MM time-of-day fields, which the
+       generic bool/number/choice renderer doesn't model. The /night_volume
+       routes use merge semantics; Save posts the full set of fields. The
+       scheduler re-reads the file every minute, so edits apply live. -->
+  <div class="settings-card" x-data="{
+      phase: null,
+      pre_night: null,
+      enabled: true,
+      start: '22:00',
+      end: '07:00',
+      volume_pct: 20,
+      msg: '',
+      poll: null,
+      async load(full) {
+        try {
+          const b = await (await fetch('/night_volume')).json();
+          this.phase = b.phase;
+          this.pre_night = b.pre_night_volume;
+          if (full) {
+            this.enabled = !!b.enabled;
+            this.start = b.start;
+            this.end = b.end;
+            this.volume_pct = b.volume_pct;
+          }
+        } catch (e) { console.warn('night-volume load failed', e); }
+      },
+      async save() {
+        this.msg = '';
+        try {
+          const r = await fetch('/night_volume', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !!this.enabled, start: this.start, end: this.end,
+              volume_pct: Math.max(0, Math.min(100, Math.round(parseFloat(this.volume_pct) || 0))) }) });
+          const b = await r.json();
+          if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
+          else { this.msg = b.error || 'rejected'; }
+        } catch (e) { this.msg = 'save failed'; }
+      },
+    }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
+     data-testid="night-volume-panel">
+    <h3 style="margin-bottom:4px">Night-time volume</h3>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      Dims the speaker to a low level during the night window (default
+      22:00 → 07:00 at 20 %) so late announcements don't wake the house,
+      then restores the pre-night day level in the morning. The window may
+      wrap midnight. Edits apply within a minute — no restart. On by
+      default.
+    </p>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <span data-testid="night-volume-phase"
+            :style="'font-weight:600;color:' + (phase === 'night' ? '#ea580c' : '#888')"
+            x-text="phase === 'night' ? 'NIGHT — dimmed' : phase === 'day' ? 'Day' : phase === 'disabled' ? 'Disabled' : '…'"></span>
+      <span class="muted" style="font-size:11px"
+            x-show="phase === 'night' && pre_night != null"
+            x-text="'day level ' + pre_night + '% restores at end of window'"></span>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+        <input type="checkbox" x-model="enabled" data-testid="night-volume-enabled">
+        <span>Night-time volume</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+             :style="!enabled ? 'opacity:0.5' : ''">
+        from
+        <input type="time" x-model="start" :disabled="!enabled"
+               data-testid="night-volume-start"
+               style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+             :style="!enabled ? 'opacity:0.5' : ''">
+        to
+        <input type="time" x-model="end" :disabled="!enabled"
+               data-testid="night-volume-end"
+               style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+             :style="!enabled ? 'opacity:0.5' : ''">
+        night volume %
+        <input type="number" min="0" max="100" step="5" x-model.number="volume_pct"
+               :disabled="!enabled" data-testid="night-volume-pct"
+               style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+      </label>
+      <button type="button" class="btn" @click="save()" data-testid="night-volume-save">Save</button>
+      <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg"></span>
+    </div>
+  </div>
+  {% endcall %}
+
+  <!-- ===== Vision & guard ===== (all guard_* registry cards + the M99
+       deep-pass vision-LLM panel). -->
+  {% call section("vision", "Vision & guard", panels=(1 if vision_llm else 0)) %}
+
+  <!-- M99 — Guard vision DEEP-PASS config panel (user-provided LLM-vision
+       endpoint + consensus). Mirrors the M93 network-TTS panel: file-backed
+       config re-read live, masked secret (set/unset + last-4, never echoed),
+       DEFAULT UNCONFIGURED so the guard stays detector-only until set. The
+       vision_llm context is only present on /settings, so it is if-gated. -->
+  {% if vision_llm %}
+  <div class="settings-card prompt-card"
+       x-data="{ saved: false, savedAt: null, error: null, busy: false,
+                 testing: false, testResult: null,
+                 configured: {{ 'true' if vision_llm.configured else 'false' }},
+                 enabled: {{ 'true' if vision_llm.enabled else 'false' }},
+                 keySet: {{ 'true' if vision_llm.key_set else 'false' }},
+                 keyLast4: {{ vision_llm.key_last4|tojson }} }">
+    <h3>
+      Guard vision deep-pass (M99)
+      <span class="badge on-device" x-show="configured" data-testid="vision-llm-configured">✓ configured</span>
+      <span class="badge" x-show="!configured" data-testid="vision-llm-unconfigured">not configured</span>
+    </h3>
+    <p class="muted" style="font-size:12px">
+      The Pi is too weak to run an LLM-vision model locally, so the guard's deep
+      pass calls an OpenAI-vision-compatible <code>/chat/completions</code> endpoint
+      you provide — a LAN <strong>Ollama</strong> (its <code>/v1</code> surface),
+      <strong>OpenRouter</strong>, or any OpenAI-vision API. On a person/animal
+      detection the frame is sent for a second opinion; the gallery records the
+      detector+LLM <em>consensus</em> (verified / preliminary / disputed). Stored in
+      <code>{{ env_path }}</code> — applies on the <strong>next sweep, no restart</strong>.
+      <strong>Default off</strong>: the guard stays detector-only until you set a
+      URL + model and tick <em>Enable deep pass</em>.
+    </p>
+    <form @submit.prevent="
+      busy = true; saved = false; error = null;
+      const fd = new FormData($el);
+      fetch('/settings/vision_llm/save', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: fd.get('url') || '', model: fd.get('model') || '',
+            key: fd.get('key') || '', clear_key: fd.get('clear_key') === '1',
+            enabled: fd.get('enabled') === '1',
+          }) })
+        .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+        .then(o => {
+          busy = false;
+          if (o.ok && o.body.ok) {
+            saved = true; savedAt = new Date().toLocaleTimeString();
+            configured = o.body.configured; enabled = o.body.enabled;
+            keySet = o.body.key_set; keyLast4 = o.body.key_last4;
+            $el.querySelector('input[name=key]').value = '';
+          } else { error = (o.body && o.body.error) || 'save failed'; }
+        })
+    ">
+      <table>
+        <tbody>
+          <tr>
+            <td style="white-space:nowrap"><code>URL</code></td>
+            <td><input type="text" name="url" value="{{ vision_llm.url }}"
+                       placeholder="http://10.0.0.30:11434/v1"
+                       style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+          </tr>
+          <tr>
+            <td style="white-space:nowrap"><code>MODEL</code></td>
+            <td><input type="text" name="model" value="{{ vision_llm.model }}"
+                       placeholder="llava (or qwen2-vl, gpt-4o-mini)"
+                       style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
+          </tr>
+          <tr>
+            <td style="white-space:nowrap"><code>KEY</code></td>
+            <td>
+              <input type="password" name="key" value="" autocomplete="new-password"
+                     :placeholder="keySet ? 'unchanged — leave blank to keep' : 'optional — Ollama needs none'"
+                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+              <div class="muted" style="font-size:11px;margin-top:2px">
+                <template x-if="keySet">
+                  <span data-testid="vision-llm-key-status">
+                    <span class="t-ok">•••••••••</span>
+                    key set<span x-show="keyLast4"> (ends …<span x-text="keyLast4"></span>)</span>
+                    — <label style="cursor:pointer"><input type="checkbox" name="clear_key" value="1"> clear on save</label>
+                  </span>
+                </template>
+                <template x-if="!keySet">
+                  <span data-testid="vision-llm-key-status">key not set</span>
+                </template>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td style="white-space:nowrap"><code>ENABLE</code></td>
+            <td>
+              <label style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
+                <input type="checkbox" name="enabled" value="1" :checked="enabled"
+                       data-testid="vision-llm-enabled">
+                <span>Enable deep pass (allow outbound calls to the endpoint)</span>
+              </label>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="actions">
+        <button type="submit" class="btn btn--primary" :disabled="busy">Save</button>
+        <button type="button" class="btn" :disabled="testing || !configured" @click="
+          testing = true; testResult = null;
+          fetch('/settings/vision_llm/test', { method: 'POST',
+              headers: { 'Content-Type': 'application/json' }, body: '{}' })
+            .then(r => r.json())
+            .then(d => { testing = false; testResult = d; })
+        "><span x-text="testing ? 'checking...' : 'Test endpoint'"></span></button>
+        <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span> — live now</span>
+        <span class="t-danger" style="font-size:12px" x-show="error" x-text="error"></span>
+        <span class="muted" style="font-size:12px" x-show="testResult"
+              x-text="testResult ? (testResult.ok ? '✓ deep-pass endpoint OK' + (testResult.labels ? ' — saw: ' + testResult.labels.join(', ') : ' (no labels)') : '✗ ' + (testResult.error || 'failed') + (testResult.hint ? ' — ' + testResult.hint : '')) : ''"></span>
       </div>
+    </form>
+  </div>
+  {% endif %}
+  {% endcall %}
+
+  <!-- ===== Behaviour ===== (auto-sleep + notification-LLM registry cards +
+       the bespoke power panel). -->
+  {% call section("behaviour", "Behaviour", panels=1) %}
+
+  <!-- Power panel (M70 follow-up). Bespoke like night volume above: a live
+       source badge + feature-profile readout the generic registry renderer
+       doesn't model. POST /power persists the manual override; the power
+       controller's detector chain re-reads it every poll (~10 s), so the
+       change ripples without a restart. 'auto' clears the override and lets
+       the detector chain (sysfs, AC fallback) decide. -->
+  <div class="settings-card" x-data="{
+      source: null,
+      detector: null,
+      profile: null,
+      override: 'auto',
+      msg: '',
+      poll: null,
+      async load(full) {
+        try {
+          const b = await (await fetch('/power')).json();
+          this.source = b.source;
+          this.detector = b.detector;
+          this.profile = b.profile;
+          if (full) this.override = b.override || 'auto';
+        } catch (e) { console.warn('power load failed', e); }
+      },
+      profileText() {
+        if (!this.profile) return '…';
+        const onoff = v => v ? 'on' : 'off';
+        return 'antennas ' + onoff(this.profile.antenna_listening)
+          + ' · full wakewords ' + onoff(this.profile.superior_wakeword)
+          + ' · hi-fi TTS ' + onoff(this.profile.superior_tts)
+          + ' · motors ' + onoff(this.profile.motor_control);
+      },
+      async save() {
+        this.msg = '';
+        try {
+          const r = await fetch('/power', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ override: this.override }) });
+          const b = await r.json();
+          if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
+          else { this.msg = b.error || 'rejected'; }
+        } catch (e) { this.msg = 'save failed'; }
+      },
+    }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
+     data-testid="power-panel">
+    <h3 style="margin-bottom:4px">Power</h3>
+    <p class="muted" style="font-size:11px;margin-top:0">
+      On wall power the robot allows the "superior" features (antenna
+      animation, full wake-word set, hi-fi TTS); on battery it trims to save
+      energy. Hardware sensing is blocked on this Pi, so the override below is
+      the de-facto switch: force AC or battery, or leave Auto to let the
+      detector chain decide (safe AC fallback). Applies within ~10 s.
+    </p>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <span data-testid="power-source"
+            :style="'font-weight:600;color:' + (source === 'battery' ? '#ea580c' : source === 'ac' ? '#16a34a' : '#888')"
+            x-text="source === 'ac' ? 'AC power' : source === 'battery' ? 'BATTERY' : 'unknown'"></span>
+      <span class="muted" style="font-size:11px"
+            x-text="detector === 'manual_override' ? '(forced by override)' : '(auto-detected)'"></span>
+      <span class="muted" style="font-size:11px" data-testid="power-profile"
+            x-text="profileText()"></span>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+        <input type="radio" name="power-override" value="auto" x-model="override"
+               data-testid="power-override-auto">
+        <span>Auto</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+        <input type="radio" name="power-override" value="ac" x-model="override"
+               data-testid="power-override-ac">
+        <span>Force AC</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
+        <input type="radio" name="power-override" value="battery" x-model="override"
+               data-testid="power-override-battery">
+        <span>Force battery</span>
+      </label>
+      <button type="button" class="btn" @click="save()" data-testid="power-save">Save</button>
+      <span style="font-size:11px;color:#888" x-text="msg" data-testid="power-msg"></span>
     </div>
-  </template>
-</section>
-
-<!-- Quiet mode (moved here from the Signals and Behaviours tabs so it has
-     exactly one home). A timed, auto-expiring window — a different model
-     from the persistent registry settings above — so it keeps its own
-     panel. The notification-LLM toggles that used to sit alongside it are
-     plain registry settings now (notify_* cards above). -->
-<section x-data="{
-    active: false,
-    minutes: 30,
-    remaining: null,
-    msg: '',
-    poll: null,
-    async load() {
-      try {
-        const b = await (await fetch('/notify/quiet')).json();
-        this.active = !!b.active;
-        this.remaining = b.seconds_remaining;
-      } catch (e) { console.warn('quiet load failed', e); }
-    },
-    async enable() {
-      try {
-        await fetch('/notify/quiet', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ seconds: Math.max(1, Math.round(parseFloat(this.minutes) * 60)) }) });
-        this.msg = 'quiet on'; await this.load();
-      } catch (e) { this.msg = 'failed'; }
-    },
-    async disable() {
-      try { await fetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; await this.load(); }
-      catch (e) { this.msg = 'failed'; }
-    },
-  }" x-init="load(); poll = setInterval(() => load(), 5000)"
-   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
-  <h3 style="margin-bottom:4px">Quiet mode</h3>
-  <p class="muted" style="font-size:11px;margin-top:0">
-    Suppresses spoken notification announcements for a set time and batches
-    them into one summary announcement after the window expires. Critical
-    urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode. Auto-expires.
-    Off by default.
-  </p>
-  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-    <span data-testid="quiet-state"
-          :style="'font-weight:600;color:' + (active ? '#ea580c' : '#888')"
-          x-text="active ? 'Quiet mode ON' : 'Quiet mode OFF'"></span>
-    <span class="muted" style="font-size:11px" x-show="active && remaining != null"
-          x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
-      minutes
-      <input type="number" min="1" step="1" x-model="minutes" data-testid="quiet-minutes"
-             style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
-    </label>
-    <button type="button" class="btn" @click="enable()" data-testid="quiet-enable">
-      <span x-text="active ? 'Extend' : 'Quiet for N min'"></span>
-    </button>
-    <button type="button" class="btn" @click="disable()" data-testid="quiet-disable" x-show="active">Turn off</button>
-    <span style="font-size:11px;color:#888" x-text="msg"></span>
   </div>
+  {% endcall %}
+
+  <!-- ===== Integrations ===== (MCP-in-conversation registry card; thin for
+       now — the live MCP bridge management lives on its own tab). -->
+  {% call section("integrations", "Integrations") %}
+  {% endcall %}
+
+  <!-- ===== Display ===== (the WebUI display knobs: 2D HUD + top-bar
+       capture thumbnail registry cards). -->
+  {% call section("display", "Display") %}
+  {% endcall %}
 
 </section>
 
-<!-- Night-time volume (M58). Like quiet mode above, this keeps its own
-     panel rather than a registry card: it has a live clock-driven phase
-     badge (day / night / disabled) and HH:MM time-of-day fields, which the
-     generic bool/number/choice renderer doesn't model. The /night_volume
-     routes use merge semantics; Save posts the full set of fields. The
-     scheduler re-reads the file every minute, so edits apply live. -->
-<section x-data="{
-    phase: null,
-    pre_night: null,
-    enabled: true,
-    start: '22:00',
-    end: '07:00',
-    volume_pct: 20,
-    msg: '',
-    poll: null,
-    async load(full) {
-      try {
-        const b = await (await fetch('/night_volume')).json();
-        this.phase = b.phase;
-        this.pre_night = b.pre_night_volume;
-        if (full) {
-          this.enabled = !!b.enabled;
-          this.start = b.start;
-          this.end = b.end;
-          this.volume_pct = b.volume_pct;
-        }
-      } catch (e) { console.warn('night-volume load failed', e); }
-    },
-    async save() {
-      this.msg = '';
-      try {
-        const r = await fetch('/night_volume', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: !!this.enabled, start: this.start, end: this.end,
-            volume_pct: Math.max(0, Math.min(100, Math.round(parseFloat(this.volume_pct) || 0))) }) });
-        const b = await r.json();
-        if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
-        else { this.msg = b.error || 'rejected'; }
-      } catch (e) { this.msg = 'save failed'; }
-    },
-  }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
-   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
-   data-testid="night-volume-panel">
-  <h3 style="margin-bottom:4px">Night-time volume</h3>
-  <p class="muted" style="font-size:11px;margin-top:0">
-    Dims the speaker to a low level during the night window (default
-    22:00 → 07:00 at 20 %) so late announcements don't wake the house,
-    then restores the pre-night day level in the morning. The window may
-    wrap midnight. Edits apply within a minute — no restart. On by
-    default.
-  </p>
-  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-    <span data-testid="night-volume-phase"
-          :style="'font-weight:600;color:' + (phase === 'night' ? '#ea580c' : '#888')"
-          x-text="phase === 'night' ? 'NIGHT — dimmed' : phase === 'day' ? 'Day' : phase === 'disabled' ? 'Disabled' : '…'"></span>
-    <span class="muted" style="font-size:11px"
-          x-show="phase === 'night' && pre_night != null"
-          x-text="'day level ' + pre_night + '% restores at end of window'"></span>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
-      <input type="checkbox" x-model="enabled" data-testid="night-volume-enabled">
-      <span>Night-time volume</span>
-    </label>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
-           :style="!enabled ? 'opacity:0.5' : ''">
-      from
-      <input type="time" x-model="start" :disabled="!enabled"
-             data-testid="night-volume-start"
-             style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
-    </label>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
-           :style="!enabled ? 'opacity:0.5' : ''">
-      to
-      <input type="time" x-model="end" :disabled="!enabled"
-             data-testid="night-volume-end"
-             style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
-    </label>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
-           :style="!enabled ? 'opacity:0.5' : ''">
-      night volume %
-      <input type="number" min="0" max="100" step="5" x-model.number="volume_pct"
-             :disabled="!enabled" data-testid="night-volume-pct"
-             style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
-    </label>
-    <button type="button" class="btn" @click="save()" data-testid="night-volume-save">Save</button>
-    <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg"></span>
-  </div>
-
-</section>
-
-<!-- Power panel (M70 follow-up). Bespoke like night volume above: a live
-     source badge + feature-profile readout the generic registry renderer
-     doesn't model. POST /power persists the manual override; the power
-     controller's detector chain re-reads it every poll (~10 s), so the
-     change ripples without a restart. 'auto' clears the override and lets
-     the detector chain (sysfs, AC fallback) decide. -->
-<section x-data="{
-    source: null,
-    detector: null,
-    profile: null,
-    override: 'auto',
-    msg: '',
-    poll: null,
-    async load(full) {
-      try {
-        const b = await (await fetch('/power')).json();
-        this.source = b.source;
-        this.detector = b.detector;
-        this.profile = b.profile;
-        if (full) this.override = b.override || 'auto';
-      } catch (e) { console.warn('power load failed', e); }
-    },
-    profileText() {
-      if (!this.profile) return '…';
-      const onoff = v => v ? 'on' : 'off';
-      return 'antennas ' + onoff(this.profile.antenna_listening)
-        + ' · full wakewords ' + onoff(this.profile.superior_wakeword)
-        + ' · hi-fi TTS ' + onoff(this.profile.superior_tts)
-        + ' · motors ' + onoff(this.profile.motor_control);
-    },
-    async save() {
-      this.msg = '';
-      try {
-        const r = await fetch('/power', { method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ override: this.override }) });
-        const b = await r.json();
-        if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
-        else { this.msg = b.error || 'rejected'; }
-      } catch (e) { this.msg = 'save failed'; }
-    },
-  }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
-   style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px"
-   data-testid="power-panel">
-  <h3 style="margin-bottom:4px">Power</h3>
-  <p class="muted" style="font-size:11px;margin-top:0">
-    On wall power the robot allows the "superior" features (antenna
-    animation, full wake-word set, hi-fi TTS); on battery it trims to save
-    energy. Hardware sensing is blocked on this Pi, so the override below is
-    the de-facto switch: force AC or battery, or leave Auto to let the
-    detector chain decide (safe AC fallback). Applies within ~10 s.
-  </p>
-  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-    <span data-testid="power-source"
-          :style="'font-weight:600;color:' + (source === 'battery' ? '#ea580c' : source === 'ac' ? '#16a34a' : '#888')"
-          x-text="source === 'ac' ? 'AC power' : source === 'battery' ? 'BATTERY' : 'unknown'"></span>
-    <span class="muted" style="font-size:11px"
-          x-text="detector === 'manual_override' ? '(forced by override)' : '(auto-detected)'"></span>
-    <span class="muted" style="font-size:11px" data-testid="power-profile"
-          x-text="profileText()"></span>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
-      <input type="radio" name="power-override" value="auto" x-model="override"
-             data-testid="power-override-auto">
-      <span>Auto</span>
-    </label>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
-      <input type="radio" name="power-override" value="ac" x-model="override"
-             data-testid="power-override-ac">
-      <span>Force AC</span>
-    </label>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
-      <input type="radio" name="power-override" value="battery" x-model="override"
-             data-testid="power-override-battery">
-      <span>Force battery</span>
-    </label>
-    <button type="button" class="btn" @click="save()" data-testid="power-save">Save</button>
-    <span style="font-size:11px;color:#888" x-text="msg" data-testid="power-msg"></span>
-  </div>
-
-</section>
-
-<!-- M99 — Guard vision DEEP-PASS config panel (user-provided LLM-vision
-     endpoint + consensus). Mirrors the M93 network-TTS panel: file-backed
-     config re-read live, masked secret (set/unset + last-4, never echoed),
-     DEFAULT UNCONFIGURED so the guard stays detector-only until set. The
-     vision_llm context is only present on /settings, so it is if-gated. -->
-{% if vision_llm %}
-<section class="prompt-card"
-         x-data="{ saved: false, savedAt: null, error: null, busy: false,
-                   testing: false, testResult: null,
-                   configured: {{ 'true' if vision_llm.configured else 'false' }},
-                   enabled: {{ 'true' if vision_llm.enabled else 'false' }},
-                   keySet: {{ 'true' if vision_llm.key_set else 'false' }},
-                   keyLast4: {{ vision_llm.key_last4|tojson }} }">
-  <h3>
-    Guard vision deep-pass (M99)
-    <span class="badge on-device" x-show="configured" data-testid="vision-llm-configured">✓ configured</span>
-    <span class="badge" x-show="!configured" data-testid="vision-llm-unconfigured">not configured</span>
-  </h3>
-  <p class="muted" style="font-size:12px">
-    The Pi is too weak to run an LLM-vision model locally, so the guard's deep
-    pass calls an OpenAI-vision-compatible <code>/chat/completions</code> endpoint
-    you provide — a LAN <strong>Ollama</strong> (its <code>/v1</code> surface),
-    <strong>OpenRouter</strong>, or any OpenAI-vision API. On a person/animal
-    detection the frame is sent for a second opinion; the gallery records the
-    detector+LLM <em>consensus</em> (verified / preliminary / disputed). Stored in
-    <code>{{ env_path }}</code> — applies on the <strong>next sweep, no restart</strong>.
-    <strong>Default off</strong>: the guard stays detector-only until you set a
-    URL + model and tick <em>Enable deep pass</em>.
-  </p>
-  <form @submit.prevent="
-    busy = true; saved = false; error = null;
-    const fd = new FormData($el);
-    fetch('/settings/vision_llm/save', { method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: fd.get('url') || '', model: fd.get('model') || '',
-          key: fd.get('key') || '', clear_key: fd.get('clear_key') === '1',
-          enabled: fd.get('enabled') === '1',
-        }) })
-      .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-      .then(o => {
-        busy = false;
-        if (o.ok && o.body.ok) {
-          saved = true; savedAt = new Date().toLocaleTimeString();
-          configured = o.body.configured; enabled = o.body.enabled;
-          keySet = o.body.key_set; keyLast4 = o.body.key_last4;
-          $el.querySelector('input[name=key]').value = '';
-        } else { error = (o.body && o.body.error) || 'save failed'; }
-      })
-  ">
-    <table>
-      <tbody>
-        <tr>
-          <td style="white-space:nowrap"><code>URL</code></td>
-          <td><input type="text" name="url" value="{{ vision_llm.url }}"
-                     placeholder="http://10.0.0.30:11434/v1"
-                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
-        </tr>
-        <tr>
-          <td style="white-space:nowrap"><code>MODEL</code></td>
-          <td><input type="text" name="model" value="{{ vision_llm.model }}"
-                     placeholder="llava (or qwen2-vl, gpt-4o-mini)"
-                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
-        </tr>
-        <tr>
-          <td style="white-space:nowrap"><code>KEY</code></td>
-          <td>
-            <input type="password" name="key" value="" autocomplete="new-password"
-                   :placeholder="keySet ? 'unchanged — leave blank to keep' : 'optional — Ollama needs none'"
-                   style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
-            <div class="muted" style="font-size:11px;margin-top:2px">
-              <template x-if="keySet">
-                <span data-testid="vision-llm-key-status">
-                  <span class="t-ok">•••••••••</span>
-                  key set<span x-show="keyLast4"> (ends …<span x-text="keyLast4"></span>)</span>
-                  — <label style="cursor:pointer"><input type="checkbox" name="clear_key" value="1"> clear on save</label>
-                </span>
-              </template>
-              <template x-if="!keySet">
-                <span data-testid="vision-llm-key-status">key not set</span>
-              </template>
-            </div>
-          </td>
-        </tr>
-        <tr>
-          <td style="white-space:nowrap"><code>ENABLE</code></td>
-          <td>
-            <label style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">
-              <input type="checkbox" name="enabled" value="1" :checked="enabled"
-                     data-testid="vision-llm-enabled">
-              <span>Enable deep pass (allow outbound calls to the endpoint)</span>
-            </label>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <div class="actions">
-      <button type="submit" class="btn btn--primary" :disabled="busy">Save</button>
-      <button type="button" class="btn" :disabled="testing || !configured" @click="
-        testing = true; testResult = null;
-        fetch('/settings/vision_llm/test', { method: 'POST',
-            headers: { 'Content-Type': 'application/json' }, body: '{}' })
-          .then(r => r.json())
-          .then(d => { testing = false; testResult = d; })
-      "><span x-text="testing ? 'checking...' : 'Test endpoint'"></span></button>
-      <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span> — live now</span>
-      <span class="t-danger" style="font-size:12px" x-show="error" x-text="error"></span>
-      <span class="muted" style="font-size:12px" x-show="testResult"
-            x-text="testResult ? (testResult.ok ? '✓ deep-pass endpoint OK' + (testResult.labels ? ' — saw: ' + testResult.labels.join(', ') : ' (no labels)') : '✗ ' + (testResult.error || 'failed') + (testResult.hint ? ' — ' + testResult.hint : '')) : ''"></span>
-    </div>
-  </form>
-</section>
-{% endif %}
+<!-- M106 — accordion open/closed persistence. Native <details> doesn't
+     remember its state across reloads, so we restore it from localStorage on
+     load and re-save on every toggle. Key: settings-section-open:<id>.
+     Default (no stored value): the first section (Audio & voice) is open, the
+     rest collapsed. Runs after Alpine wires the page (it only flips the
+     `open` attribute; the registry x-for inside is unaffected). -->
+<script>
+(function () {
+  var STORE = 'settings-section-open:';
+  var first = true;
+  document.querySelectorAll('details.settings-section').forEach(function (d) {
+    var id = d.getAttribute('data-section');
+    var stored = null;
+    try { stored = localStorage.getItem(STORE + id); } catch (e) { /* private mode */ }
+    if (stored === null) {
+      d.open = first;            // default: first open, rest collapsed
+    } else {
+      d.open = (stored === '1');
+    }
+    first = false;
+    d.addEventListener('toggle', function () {
+      try { localStorage.setItem(STORE + id, d.open ? '1' : '0'); } catch (e) { /* ignore */ }
+    });
+  });
+})();
+</script>
 
 {% endblock %}

@@ -48,6 +48,46 @@ class Field:
     options: Optional[list[str]] = None
 
 
+# ---- domain sections (M106) -----------------------------------------------
+# Each setting belongs to one collapsible domain section on the Settings page.
+# The id is the localStorage key + the ``settings-section-<id>`` testid stem;
+# ``order`` fixes the on-page order (lower first); ``label`` is the header.
+# Bespoke panels (quiet/night-volume/power/vision-llm) carry the SAME ids in
+# the template so they group alongside the registry cards.
+
+
+@dataclass(frozen=True)
+class Section:
+    """A collapsible domain grouping on the Settings page."""
+
+    id: str
+    label: str
+    order: int
+
+
+SECTIONS: list[Section] = [
+    Section("audio", "Audio & voice", 0),
+    Section("vision", "Vision & guard", 1),
+    Section("behaviour", "Behaviour", 2),
+    Section("integrations", "Integrations", 3),
+    Section("display", "Display", 4),
+]
+
+# Default section for any setting that doesn't name one — the catch-all
+# "Behaviour" bucket so a newly-added registry entry still renders.
+DEFAULT_SECTION = "behaviour"
+
+_SECTION_IDS = {s.id for s in SECTIONS}
+
+
+def section_label(section_id: str) -> str:
+    """Human header for a section id (falls back to the id itself)."""
+    for s in SECTIONS:
+        if s.id == section_id:
+            return s.label
+    return section_id
+
+
 @dataclass(frozen=True)
 class Setting:
     """One operator-tunable setting."""
@@ -66,6 +106,10 @@ class Setting:
     # deletes the override file; returns True iff something was cleared).
     # Drives ``DELETE /config/{key}`` and the generic UI's Reset button.
     clear: Optional[Callable[[], bool]] = None
+    # M106 — the collapsible domain section this setting renders under on the
+    # Settings page. Defaults to DEFAULT_SECTION so an unassigned entry still
+    # lands somewhere sensible.
+    section: str = DEFAULT_SECTION
 
     def view(self) -> dict:
         """JSON the UI consumes: spec + current value (best-effort)."""
@@ -73,6 +117,9 @@ class Setting:
             value = self.get()
         except Exception:  # noqa: BLE001 — a broken getter must not 500 the page
             value = {}
+        # An unknown section id (typo) degrades to the default bucket so the
+        # card never silently vanishes off the page.
+        sec = self.section if self.section in _SECTION_IDS else DEFAULT_SECTION
         return {
             "key": self.key,
             "label": self.label,
@@ -80,6 +127,7 @@ class Setting:
             "tier": self.tier,
             "auto_save": self.auto_save,
             "resettable": self.clear is not None,
+            "section": sec,
             "fields": [asdict(f) for f in self.fields],
             "value": value,
         }
@@ -370,6 +418,7 @@ REGISTRY: list[Setting] = [
               "Off by default."),
         fields=[Field("enabled", "bool", "Guard mode on boot")],
         get=_guard_boot_get, put=_guard_boot_put, tier="family", auto_save=True,
+        section="vision",
     ),
     Setting(
         key="guard_pan_interval",
@@ -380,7 +429,7 @@ REGISTRY: list[Setting] = [
               "over time. Default 60s."),
         fields=[Field("seconds", "number", "seconds between pans", min=0, step=5)],
         get=_guard_pan_interval_get, put=_guard_pan_interval_put,
-        tier="family", auto_save=False,
+        tier="family", auto_save=False, section="vision",
     ),
     Setting(
         key="guard_pan_angle",
@@ -389,7 +438,7 @@ REGISTRY: list[Setting] = [
               "Larger = a wider sweep of the room. Default 34°."),
         fields=[Field("degrees", "number", "degrees each side", min=1, step=5)],
         get=_guard_pan_angle_get, put=_guard_pan_angle_put,
-        tier="family", auto_save=False,
+        tier="family", auto_save=False, section="vision",
     ),
     Setting(
         key="guard_express",
@@ -401,7 +450,7 @@ REGISTRY: list[Setting] = [
               "default."),
         fields=[Field("enabled", "bool", "Express on person detection")],
         get=_guard_express_get, put=_guard_express_put,
-        tier="family", auto_save=True,
+        tier="family", auto_save=True, section="vision",
     ),
     Setting(
         key="guard_stand_up_straight",
@@ -419,7 +468,7 @@ REGISTRY: list[Setting] = [
                   min=0, step=0.05, enabled_by="enabled"),
         ],
         get=_guard_stand_get, put=_guard_stand_put,
-        tier="family", auto_save=False,
+        tier="family", auto_save=False, section="vision",
     ),
     Setting(
         key="guard_gallery_rotate_unidentified",
@@ -430,7 +479,7 @@ REGISTRY: list[Setting] = [
               "saw something. On by default."),
         fields=[Field("enabled", "bool", "Rotate out unidentified frames")],
         get=_guard_gallery_rotate_get, put=_guard_gallery_rotate_put,
-        tier="family", auto_save=True,
+        tier="family", auto_save=True, section="vision",
     ),
     Setting(
         key="guard_recent_count",
@@ -442,7 +491,7 @@ REGISTRY: list[Setting] = [
               "Default 5; 1..50."),
         fields=[Field("count", "number", "recent thumbnails", min=1, step=1)],
         get=_guard_recent_count_get, put=_guard_recent_count_put,
-        tier="family", auto_save=False,
+        tier="family", auto_save=False, section="vision",
     ),
     Setting(
         key="antenna",
@@ -452,6 +501,7 @@ REGISTRY: list[Setting] = [
               "Off by default. Tune the class thresholds on the Signals tab."),
         fields=[Field("enabled", "bool", "Antennas follow noise")],
         get=_antenna_get, put=_antenna_put, tier="family", auto_save=True,
+        section="audio",
     ),
     Setting(
         key="hud_2d",
@@ -463,6 +513,7 @@ REGISTRY: list[Setting] = [
               "off to hide the HUD (the 3D widget stays either way)."),
         fields=[Field("enabled", "bool", "2D HUD")],
         get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
+        section="display",
     ),
     Setting(
         key="mcp_in_conversation",
@@ -478,7 +529,7 @@ REGISTRY: list[Setting] = [
               "by the voice model. Takes effect on the next conversation."),
         fields=[Field("enabled", "bool", "MCP tools in conversation")],
         get=_mcp_in_conversation_get, put=_mcp_in_conversation_put,
-        tier="family", auto_save=True,
+        tier="family", auto_save=True, section="integrations",
     ),
     Setting(
         key="micro_expr_mood",
@@ -492,7 +543,7 @@ REGISTRY: list[Setting] = [
               "back to the rotation."),
         fields=[Field("enabled", "bool", "Mood-aware micro-expressions")],
         get=_micro_expr_mood_get, put=_micro_expr_mood_put,
-        tier="family", auto_save=True,
+        tier="family", auto_save=True, section="audio",
     ),
     Setting(
         key="topbar_thumb",
@@ -508,7 +559,7 @@ REGISTRY: list[Setting] = [
                 Field("prefer_cv", "bool", "Prefer CV detections",
                       enabled_by="enabled")],
         get=_topbar_thumb_get, put=_topbar_thumb_put,
-        tier="family", auto_save=True,
+        tier="family", auto_save=True, section="display",
     ),
     Setting(
         key="notify_batch_summary_llm",
@@ -521,6 +572,7 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "LLM batch summary")],
         get=_notify_batch_llm_get, put=_notify_batch_llm_put,
         clear=_notify_batch_llm_clear, tier="family", auto_save=True,
+        section="behaviour",
     ),
     Setting(
         key="notify_interpret_mode",
@@ -533,6 +585,7 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "LLM brief mode")],
         get=_notify_interpret_get, put=_notify_interpret_put,
         clear=_notify_interpret_clear, tier="family", auto_save=True,
+        section="behaviour",
     ),
     Setting(
         key="notify_intro_pool",
@@ -546,6 +599,7 @@ REGISTRY: list[Setting] = [
                       options=_intro_pool_options())],
         get=_notify_intro_pool_get, put=_notify_intro_pool_put,
         clear=_notify_intro_pool_clear, tier="family", auto_save=True,
+        section="behaviour",
     ),
     Setting(
         key="autosleep",
@@ -559,6 +613,7 @@ REGISTRY: list[Setting] = [
             Field("idle_s", "number", "idle seconds", min=1, step=1, enabled_by="enabled"),
         ],
         get=_autosleep_get, put=_autosleep_put, tier="family", auto_save=False,
+        section="behaviour",
     ),
 ]
 

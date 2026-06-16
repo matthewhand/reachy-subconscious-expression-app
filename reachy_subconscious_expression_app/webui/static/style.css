@@ -354,6 +354,36 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .quicknav .chip:hover { color: var(--fg); border-color: var(--muted); }
 [id^="sec-"] { scroll-margin-top: 52px; }
 
+/* ---------- Settings collapsible domain sections (M106) ---------- */
+/* Native <details>/<summary> accordions. The disclosure triangle is the
+   browser default; the summary is a bordered header strip, and each card
+   inside the body is separated by a top rule (the old per-card divider). */
+details.settings-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  margin-top: 12px;
+}
+details.settings-section > summary.settings-section__summary {
+  cursor: pointer;
+  list-style-position: inside;
+  padding: 12px 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  user-select: none;
+}
+details.settings-section[open] > summary.settings-section__summary {
+  border-bottom: 1px solid var(--border);
+}
+.settings-section__title { font-weight: 600; font-size: 15px; }
+.settings-section__count { font-size: 12px; }
+.settings-section__body { padding: 0 14px 12px; }
+/* First card in a section has no top rule (the summary is its separator);
+   every subsequent card gets the divider that previously sat between cards. */
+.settings-section__body > .settings-card { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.settings-section__body > .settings-card:first-child { border-top: 0; margin-top: 12px; }
+
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
    Goals: tables don't blow out the page width, two-column grids
