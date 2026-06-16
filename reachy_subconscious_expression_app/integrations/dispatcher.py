@@ -152,8 +152,11 @@ class IntegrationDispatcher:
                     "hwm_ts": self._hwm_ts}
 
         # Deliver the NEWEST new event only (a single summary of the latest
-        # utterance — not a backlog flush).
-        newest = max(new_events, key=_event_ts)
+        # utterance — not a backlog flush). new_events is in append (chronology)
+        # order, so the last element is the truly-latest utterance; max(key=ts)
+        # was both first-wins on equal-ts ties (delivering the OLDER of a
+        # same-tick pair) and wrong under a backward clock step.
+        newest = new_events[-1]
         targets = self._safe_enabled()
         if not targets:
             # Nothing enabled — advance the debounce so we don't thrash, but

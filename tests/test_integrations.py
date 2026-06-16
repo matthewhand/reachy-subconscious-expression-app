@@ -725,3 +725,18 @@ def test_on_event_falls_back_to_text_when_upload_fails(monkeypatch):
     slack.INSTANCE.on_event({"ts": 1.0, "text": "hi", "intent": "greet"})
     assert posted.get("ch") == "C123"       # fell back to text (was dropped)
     assert "greet" in posted["text"]
+
+
+def test_dispatcher_same_ts_delivers_last_appended():
+    """On equal-ts events (one coarse clock tick) the LATEST-appended utterance
+    is delivered, not the first — max(key=ts) was first-wins on ties (delivering
+    the older of the pair)."""
+    fake = _FakeIntegration("fake")
+    ring = [{"ts": 1.0, "role": "user", "text": "old"}]
+    d = _disp(lambda: ring, targets=[fake], min_interval=0.0)
+    assert d.tick()["verdict"] == "primed"
+    ring.append({"ts": 5.0, "role": "user", "text": "first-same-ts"})
+    ring.append({"ts": 5.0, "role": "user", "text": "second-same-ts"})
+    v = d.tick()
+    assert v["verdict"] == "delivered"
+    assert [c["text"] for c in fake.calls] == ["second-same-ts"]

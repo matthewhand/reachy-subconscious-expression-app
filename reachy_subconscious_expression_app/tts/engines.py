@@ -190,7 +190,7 @@ class EspeakEngine:
             return out
         try:
             rc = subprocess.run(
-                ["espeak", "-s", "160", "-w", str(out), text],
+                ["espeak", "-s", "160", "-w", str(out), "--", text],  # -- : text may start with "-"
                 capture_output=True, text=True, timeout=15,
             )
         except Exception:
@@ -483,6 +483,24 @@ class NetworkTTSEngine:
             out.write_bytes(r.content)
         except Exception:
             log.exception("network TTS: failed to write wav to %s", out)
+            return None
+        # Validate it's real audio: an OpenAI-compatible / proxy server can
+        # return 200 with an EMPTY body or a JSON/HTML error page (which
+        # raise_for_status won't catch). Without this we'd cache the garbage,
+        # serve it forever, and never fall through to the espeak floor. Mirror
+        # the on-device engines' empty-output guard.
+        try:
+            ctype = ((getattr(r, "headers", None) or {}).get(
+                "content-type") or "").lower()
+            if (out.stat().st_size == 0
+                    or "json" in ctype or "html" in ctype or "text" in ctype):
+                log.warning("network TTS: non-audio/empty response "
+                            "(%d bytes, content-type=%r) — discarding",
+                            out.stat().st_size, ctype)
+                out.unlink(missing_ok=True)
+                return None
+        except Exception:
+            out.unlink(missing_ok=True)
             return None
         _enforce_cache_budget(out)
         return out

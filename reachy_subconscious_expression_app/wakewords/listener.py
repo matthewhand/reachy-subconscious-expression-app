@@ -387,7 +387,17 @@ class WakeWordListener:
                 device=audio_device,
             ) as stream:
                 while not self._stop.is_set():
-                    audio, _ = stream.read(self.block_size)
+                    try:
+                        audio, _ = stream.read(self.block_size)
+                    except Exception:
+                        # A transient mic/driver fault (PortAudioError) must not
+                        # kill always-on detection. Back off briefly (no hot spin
+                        # on a persistent fault; wakes immediately on stop) and
+                        # retry rather than letting the loop die with no recovery.
+                        log.warning("wake mic read failed; retrying", exc_info=True)
+                        if self._stop.wait(0.5):
+                            break
+                        continue
                     # M50.1 — compute + record RMS BEFORE feature extraction
                     # so even cheap-RMS failures cannot break wake detection.
                     if publisher is not None:

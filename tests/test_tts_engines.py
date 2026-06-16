@@ -470,3 +470,70 @@ def test_network_synth_enforces_cache_and_keeps_new_file(monkeypatch, tmp_path):
     assert out2 == out
     assert out2.exists()
     assert calls["n"] == 1  # no second HTTP call → served from cache
+
+
+def _net_env(monkeypatch, tmp_path):
+    import reachy_subconscious_expression_app.tts.engines as eng_mod
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "fake-key")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_MODEL", "tts-1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_VOICE", "echo")
+    monkeypatch.setattr(eng_mod, "_out_dir", lambda: tmp_path)
+
+
+def test_network_engine_rejects_empty_body(monkeypatch, tmp_path):
+    """A 200 with an EMPTY body must NOT be cached + returned (it would block the
+    espeak fallback and be served forever)."""
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    import httpx
+    _net_env(monkeypatch, tmp_path)
+
+    class _Empty:
+        content = b""
+        headers = {"content-type": "audio/wav"}
+        def raise_for_status(self): pass
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _Empty())
+    assert NetworkTTSEngine().synthesize_to_wav("hi") is None
+    assert list(tmp_path.glob("network-*.wav")) == []   # nothing cached
+
+
+def test_network_engine_rejects_json_error_body(monkeypatch, tmp_path):
+    """A 200 with a JSON/HTML error body (common from proxies on quota/format
+    errors) must be rejected, not cached as a .wav."""
+    from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
+    import httpx
+    _net_env(monkeypatch, tmp_path)
+
+    class _Err:
+        content = b'{"error": "quota exceeded"}'
+        headers = {"content-type": "application/json"}
+        def raise_for_status(self): pass
+
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _Err())
+    assert NetworkTTSEngine().synthesize_to_wav("hi") is None
+
+
+def test_espeak_uses_dashdash_separator(tmp_path, monkeypatch):
+    """espeak must receive a -- before the text so a desire/preview that starts
+    with '-' is spoken, not parsed as espeak flags (the guaranteed fallback must
+    never fail on benign input)."""
+    import subprocess
+    monkeypatch.setattr(tts, "_out_dir", lambda: tmp_path)
+    captured = {}
+
+    def fake_run(args, **kw):
+        captured["args"] = list(args)
+        # write a fake wav at the -w output path so synth returns it
+        out = args[args.index("-w") + 1]
+        open(out, "wb").write(b"RIFFxxxx")
+
+        class _R:
+            returncode = 0
+        return _R()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    tts.EspeakEngine().synthesize_to_wav("-weird leading dash")
+    a = captured["args"]
+    assert "--" in a
+    assert a.index("--") < a.index("-weird leading dash")   # text after the --
