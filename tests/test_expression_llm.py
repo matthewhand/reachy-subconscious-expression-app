@@ -34,6 +34,14 @@ def test_parse_invalid_json_returns_none():
     assert parse_llm_json_to_desire("not json {") is None
 
 
+def test_parse_non_object_json_returns_none():
+    """Valid JSON that isn't an object (array / null / scalar) returns None, not
+    an AttributeError — the .setdefault('source', ...) path used to crash on
+    these (reachable when a cheap model returns a bare array/string)."""
+    for payload in ("[]", "null", '"calm"', "5"):
+        assert parse_llm_json_to_desire(payload) is None
+
+
 def test_parse_schema_violation_returns_none():
     payload = '{"intent": "not_a_real_intent"}'
     assert parse_llm_json_to_desire(payload) is None

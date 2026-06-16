@@ -240,6 +240,14 @@ def parse_llm_json_to_desire(payload: str) -> Optional[MotionDesire]:
     except json.JSONDecodeError as e:
         log.warning("express LLM returned non-JSON: %s", e)
         return None
+    if not isinstance(data, dict):
+        # Valid JSON but not an object (e.g. "[]", "null", a bare string) — the
+        # setdefault below would raise AttributeError, escaping the documented
+        # "returns None on any parse/validation failure" contract (and a caller
+        # outside step()'s guard, e.g. hf_llm mode, would propagate it).
+        log.warning("express LLM returned non-object JSON (%s)",
+                    type(data).__name__)
+        return None
     # The schema needs source="ambient" — patch it in if the LLM omitted.
     data.setdefault("source", "ambient")
     try:
@@ -358,6 +366,12 @@ class ExpressionLLM:
             return
         self._stop.set()
         self._thread.join(timeout=timeout)
+        if self._thread.is_alive():
+            # Likely blocked in an in-flight LLM call (its timeout can exceed
+            # this join). Daemon thread, so it won't block exit — but log it so
+            # a leaked worker is observable (e.g. across a guardian respawn).
+            log.warning("expression-llm thread did not stop within %.1fs "
+                        "(LLM call in flight?)", timeout)
         self._thread = None
 
     # ---- gating + invocation ---------------------------------------------

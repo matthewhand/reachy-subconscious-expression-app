@@ -156,3 +156,20 @@ def test_trim_keeps_file_bounded(hist, monkeypatch):
     assert len(rows) <= int(10 * 1.5) + 64
     # And the most recent turn is retained.
     assert rows[-1]["content"] == "turn 199"
+
+
+def test_trim_is_atomic_no_tmp_leftover(hist, monkeypatch):
+    """The trim replaces the file atomically (tmp + os.replace) so a concurrent
+    cross-process reader (subconscious ExpressionLLM) never sees a truncated /
+    empty file mid-rewrite. Verify no .tmp leftover and the file stays complete
+    after many amortised trims."""
+    monkeypatch.setattr(tt, "_MAX_LINES", 10)
+    tap = tt.install_transcript_tap(hist)
+    try:
+        for i in range(200):
+            _log_transcript("user", f"turn {i}")
+    finally:
+        tt.remove_transcript_tap(tap)
+    assert not (hist.parent / (hist.name + ".tmp")).exists()   # cleaned up
+    rows = _read_lines(hist)
+    assert rows and rows[-1]["content"] == "turn 199"          # complete + valid

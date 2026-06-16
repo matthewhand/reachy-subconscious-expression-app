@@ -131,8 +131,15 @@ class TranscriptTap(logging.Handler):
             lines = self.path.read_text(encoding="utf-8").splitlines()
             if len(lines) <= int(_MAX_LINES * 1.5):
                 return
-            self.path.write_text("\n".join(lines[-_MAX_LINES:]) + "\n",
-                                 encoding="utf-8")
+            # Atomic replace so the cross-process reader (subconscious
+            # ExpressionLLM, which read_text()s this file) never observes a
+            # truncated/empty file mid-rewrite — that transient short read used
+            # to look like a session-clear and spuriously rebaseline its word
+            # cursor.
+            trimmed = "\n".join(lines[-_MAX_LINES:]) + "\n"
+            tmp = self.path.parent / (self.path.name + ".tmp")
+            tmp.write_text(trimmed, encoding="utf-8")
+            os.replace(tmp, self.path)
         except Exception:
             log.debug("transcript trim failed (non-fatal)", exc_info=True)
 
