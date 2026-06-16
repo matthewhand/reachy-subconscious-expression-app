@@ -120,7 +120,7 @@ def _probe_tts() -> dict:
 def _probe_expression_llm() -> dict:
     """EXPRESS_LLM_MODE resolution — mirrors expression_llm.make_default_llm
     without constructing the callable (pure env read, no SDK imports)."""
-    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.llm import llm_models
 
     raw = os.environ.get("EXPRESS_LLM_MODE")
     mode = (raw or "noop").strip().lower()

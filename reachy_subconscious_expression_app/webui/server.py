@@ -977,7 +977,7 @@ def _state_voice_engine() -> str | None:
 
 
 def _state_model_id() -> str | None:
-    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.llm import llm_models
     return llm_models.read_current_model()
 
 

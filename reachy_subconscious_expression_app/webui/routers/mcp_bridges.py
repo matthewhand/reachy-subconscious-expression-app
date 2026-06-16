@@ -195,7 +195,7 @@ def register(app) -> None:
         """
         import asyncio as _aio
         from contextlib import AsyncExitStack
-        from reachy_subconscious_expression_app.llm_harness import (
+        from reachy_subconscious_expression_app.llm.llm_harness import (
             resolve_bridge_launch, _apply_tool_filter,
         )
         from reachy_subconscious_expression_app.mcp_registry import MCPRegistry

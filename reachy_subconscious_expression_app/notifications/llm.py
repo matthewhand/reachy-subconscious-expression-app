@@ -50,7 +50,7 @@ def classify_notification(req: NotificationRequest, *,
     `data.classified`; that path bypasses the LLM entirely.
     """
     try:
-        from ..llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
+        from ..llm.llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
         import instructor
         from openai import OpenAI
     except Exception as e:
@@ -178,7 +178,7 @@ def summarise_batch_with_llm(notifications: list,
     expected to fall back to the rule-based concatenation in that case.
     """
     try:
-        from ..llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
+        from ..llm.llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
         import instructor
         from openai import OpenAI
     except Exception as e:
@@ -316,7 +316,7 @@ def interpret_notification_with_llm(
     `req.message`) in that case.
     """
     try:
-        from ..llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
+        from ..llm.llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
         import instructor
         from openai import OpenAI
     except Exception as e:

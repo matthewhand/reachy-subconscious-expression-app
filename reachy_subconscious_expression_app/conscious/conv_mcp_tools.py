@@ -1,7 +1,7 @@
 """Surface enabled MCP bridges to the LIVE realtime conversation (M97).
 
 Until now the MCP machinery (M29.x registry + :mod:`..mcp_launch` + the
-:mod:`..llm_harness` ``_open_mcp_bridge`` / ``_MCPProxyTool`` plumbing) only ran
+:mod:`..llm.llm_harness` ``_open_mcp_bridge`` / ``_MCPProxyTool`` plumbing) only ran
 from the offline test harness. The folded conversation model could *talk* but
 could not actuate anything in the home: enabling the Home Assistant bridge in
 the WebUI changed the system prompt addendum (M29.1) but added no callable
@@ -32,7 +32,7 @@ THAT loop, entirely off the conv loop:
 
   * ``MCPHost.start()`` spins the daemon thread, then runs one coroutine on the
     host loop that opens every enabled bridge inside a single
-    :class:`~contextlib.AsyncExitStack` (reusing :func:`..llm_harness._open_mcp_bridge`),
+    :class:`~contextlib.AsyncExitStack` (reusing :func:`..llm.llm_harness._open_mcp_bridge`),
     collecting the resulting ``_MCPProxyTool``s. A bridge that fails to launch /
     list is logged with a WARN and SKIPPED — the others still install.
   * Each remote tool is wrapped in a :class:`_ConvMCPTool` whose async
@@ -219,8 +219,8 @@ BridgeOpener = Callable[[AsyncExitStack, str], Any]
 
 
 def _default_bridge_opener(stack: AsyncExitStack, bridge_id: str):
-    """Reuse :func:`..llm_harness._open_mcp_bridge` (no MCP reimplementation)."""
-    from ..llm_harness import _open_mcp_bridge
+    """Reuse :func:`..llm.llm_harness._open_mcp_bridge` (no MCP reimplementation)."""
+    from ..llm.llm_harness import _open_mcp_bridge
     return _open_mcp_bridge(stack, bridge_id)
 
 

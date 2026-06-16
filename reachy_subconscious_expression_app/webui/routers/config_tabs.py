@@ -261,7 +261,7 @@ def register(app) -> None:
     @app.get("/backends", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def backends(request: Request) -> HTMLResponse:
-        from reachy_subconscious_expression_app import llm_models
+        from reachy_subconscious_expression_app.llm import llm_models
         return _render(
             request, "backends",
             backends=src.backends(),
@@ -273,7 +273,7 @@ def register(app) -> None:
               responses={400: _ERR_400})
     async def backends_set_model(model_id: str = Form(...)) -> JSONResponse:
         """M31 — persist the active LLM model id (curated or freeform)."""
-        from reachy_subconscious_expression_app import llm_models
+        from reachy_subconscious_expression_app.llm import llm_models
         model_id = model_id.strip()
         if not model_id:
             return JSONResponse({"ok": False, "error": "model_id is required"}, status_code=400)
@@ -296,7 +296,7 @@ def register(app) -> None:
         import asyncio as _aio
         import time as _time
         from openai import AsyncOpenAI
-        from reachy_subconscious_expression_app import llm_models
+        from reachy_subconscious_expression_app.llm import llm_models
 
         token = llm_models.hf_token()
         if not token:
@@ -358,7 +358,7 @@ def register(app) -> None:
         except Exception as e:
             return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
         # Record the measured latency so the UI tier display can self-update.
-        from reachy_subconscious_expression_app import llm_models as _lm
+        from reachy_subconscious_expression_app.llm import llm_models as _lm
         if _lm.is_curated(model_id):
             result["measured_tier"] = _lm.write_measured_latency(model_id, result["latency_ms"])
         return JSONResponse(result)
@@ -374,7 +374,7 @@ def register(app) -> None:
         import asyncio as _aio
         import time as _time
         from openai import AsyncOpenAI
-        from reachy_subconscious_expression_app import llm_models as _lm
+        from reachy_subconscious_expression_app.llm import llm_models as _lm
 
         token = _lm.hf_token()
         if not token:

@@ -71,7 +71,7 @@ def hf_llm(
     # instructor backend uses the same source-of-truth; keeping hf_llm on
     # its own hardcoded model meant `EXPRESS_LLM_MODE=hf` silently picked
     # a different (smaller, older) model than `EXPRESS_LLM_MODE=instructor`.
-    from .. import llm_models
+    from ..llm import llm_models
     model = (
         model
         or os.environ.get("EXPRESS_HF_MODEL")
@@ -130,7 +130,7 @@ def instructor_llm(
         log.warning("instructor or openai SDK not importable: %s", e)
         return None
 
-    from .. import llm_models
+    from ..llm import llm_models
     token = llm_models.hf_token()
     if not token:
         log.warning("no HF_TOKEN in env or ~/.cache/huggingface/token")
@@ -292,7 +292,7 @@ def _current_express_model() -> str:
     """The model id the express backends resolve to — the same precedence
     ``hf_llm``/``instructor_llm`` use (env ``EXPRESS_HF_MODEL`` then the
     curated expression default). Used only to label transcript events."""
-    from .. import llm_models
+    from ..llm import llm_models
     return os.environ.get("EXPRESS_HF_MODEL") or llm_models.EXPRESSION_DEFAULT_MODEL_ID
 
 
