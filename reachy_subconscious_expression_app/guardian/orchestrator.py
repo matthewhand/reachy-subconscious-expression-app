@@ -673,6 +673,12 @@ class Guardian:
         # _guard_patrol_loop for the full safety note). Guarded by the same
         # _lifecycle_lock as the sleep/wake bookkeeping.
         self._guard_mode_active = False
+        # Live lock-on state, published into the guardian-state contract so the
+        # WebUI can show a "locked on: <label>" badge. Set by the patrol loop on
+        # each lock-on/lose transition and cleared whenever guard disengages, so
+        # like ``_guard_mode_active`` every publish path reads the truth.
+        self._guard_locked_on = False
+        self._guard_tracked_label: str | None = None
         self._guard_thread: threading.Thread | None = None
         self._guard_stop = threading.Event()
         # Read by the subconscious/expression path to skip autonomous PRIMITIVE
@@ -1036,6 +1042,8 @@ class Guardian:
             live_contracts.write_guardian_state(
                 cur, wake_word_armed=self._wake_word_armed(),
                 guard_mode_engaged=self._guard_mode_active,
+                guard_locked_on=self._guard_locked_on,
+                guard_tracked_label=self._guard_tracked_label,
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
@@ -1728,15 +1736,44 @@ class Guardian:
 
         Best-effort (write_guardian_state is itself no-raise): a publish
         failure must never break the toggle. Reuses the live state + armed flag
-        so the WebUI's existing reader sees a consistent payload."""
+        so the WebUI's existing reader sees a consistent payload. Disengaging
+        also CLEARS the lock-on (no lock-on is possible with guard off) so a
+        stale "locked on" badge can't outlive guard mode."""
+        if not engaged:
+            self._guard_locked_on = False
+            self._guard_tracked_label = None
         try:
             live_contracts.write_guardian_state(
                 self.state.current.value,
                 wake_word_armed=self._wake_word_armed(),
                 guard_mode_engaged=engaged,
+                guard_locked_on=self._guard_locked_on,
+                guard_tracked_label=self._guard_tracked_label,
             )
         except Exception:
             log.debug("publish guard state failed (non-fatal)", exc_info=True)
+
+    def _publish_guard_lockon(self, controller) -> None:
+        """Publish a lock-on TRANSITION observed on the patrol controller.
+
+        Called after every ``controller.step()``: when the controller's live
+        tracking state (``tracking`` / ``tracked_label``) differs from what we
+        last published, refresh ``_guard_locked_on`` / ``_guard_tracked_label``
+        and re-publish so the WebUI badge follows the patrol in near real time.
+        A no-op when nothing changed, so the common steady-state step costs only
+        two attribute reads. Best-effort + fully guarded — a publish hiccup must
+        never disturb the patrol loop (the SOLE motor driver while engaged)."""
+        try:
+            locked = bool(getattr(controller, "tracking", False))
+            label = controller.tracked_label if locked else None
+            if locked == self._guard_locked_on \
+                    and label == self._guard_tracked_label:
+                return
+            self._guard_locked_on = locked
+            self._guard_tracked_label = label
+            self._publish_state()
+        except Exception:
+            log.debug("publish guard lock-on failed (non-fatal)", exc_info=True)
 
     def _start_guard_patrol(self) -> None:
         """Spawn the daemon patrol thread (caller holds ``_lifecycle_lock``).
@@ -2504,6 +2541,9 @@ class Guardian:
                     controller.step()
                 except Exception:
                     log.exception("guard patrol step raised; continuing")
+                # Publish any lock-on transition this step produced so the WebUI
+                # "locked on" badge follows the patrol (no-op when unchanged).
+                self._publish_guard_lockon(controller)
                 # M101 — when CAUGHT UP (the step did not enter/stay in tracking,
                 # i.e. no fresh detection is pending) re-run the deep-pass endpoint
                 # over preliminary/negative frames + summarise burst sequences.

@@ -484,3 +484,16 @@ def test_guard_html_renders_pan_buttons_with_testids_and_disabled_when_idle(clie
     assert "/guard/pan" in t
     for d in ("'left'", "'center'", "'right'"):
         assert f"pan({d})" in t, d
+
+
+def test_guard_html_renders_lockon_badge(client):
+    r = client.get("/guard")
+    assert r.status_code == 200
+    t = r.text
+    # the lock-on badge element + its show condition + the polled state fields
+    assert 'data-testid="guard-lockon"' in t
+    assert 'x-if="lockedOn"' in t
+    assert "LOCKED ON" in t
+    # fetchEngaged wires the badge from /guard/status (locked_on / tracked_label)
+    assert "b.locked_on" in t
+    assert "b.tracked_label" in t

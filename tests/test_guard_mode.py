@@ -966,3 +966,89 @@ def test_enter_guard_rolls_back_on_patrol_spawn_failure(queue, lc_paths, monkeyp
     # And the published state says disengaged (no half-set engaged=True leak).
     pub = live_contracts.read_guardian_state()
     assert pub["guard_mode_engaged"] is False
+
+
+# ---- lock-on state publishing (WebUI "locked on" badge) -------------------
+
+
+class _FakeCtrl:
+    """Minimal patrol-controller stand-in exposing the public lock-on view."""
+
+    def __init__(self, tracking: bool = False, label: str | None = None) -> None:
+        self.tracking = tracking
+        self._label = label
+
+    @property
+    def tracked_label(self) -> str | None:
+        return self._label if self.tracking else None
+
+
+def test_publish_guard_lockon_publishes_transition(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._guard_mode_active = True
+    g._publish_guard_lockon(_FakeCtrl(tracking=True, label="person"))
+    assert g._guard_locked_on is True
+    assert g._guard_tracked_label == "person"
+    snap = live_contracts.read_guardian_state()
+    assert snap["guard_locked_on"] is True
+    assert snap["guard_tracked_label"] == "person"
+
+
+def test_publish_guard_lockon_idempotent_then_clears(queue, lc_paths, monkeypatch):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._guard_mode_active = True
+    g._publish_guard_lockon(_FakeCtrl(tracking=True, label="person"))
+
+    # Count further publishes: an unchanged step must NOT rewrite the contract.
+    writes = {"n": 0}
+    real = live_contracts.write_guardian_state
+
+    def _counting(*a, **k):
+        writes["n"] += 1
+        return real(*a, **k)
+
+    monkeypatch.setattr(live_contracts, "write_guardian_state", _counting)
+    g._publish_guard_lockon(_FakeCtrl(tracking=True, label="person"))
+    assert writes["n"] == 0  # unchanged -> no publish
+
+    # The target is lost -> exactly one publish, lock-on cleared.
+    g._publish_guard_lockon(_FakeCtrl(tracking=False, label=None))
+    assert writes["n"] == 1
+    assert g._guard_locked_on is False
+    assert g._guard_tracked_label is None
+
+
+def test_publish_guard_state_disengage_clears_lockon(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._guard_mode_active = True
+    g._guard_locked_on = True
+    g._guard_tracked_label = "person"
+    # Disengaging guard must clear the lock-on so no stale badge outlives it.
+    g._publish_guard_state(False)
+    assert g._guard_locked_on is False
+    assert g._guard_tracked_label is None
+    snap = live_contracts.read_guardian_state()
+    assert snap["guard_mode_engaged"] is False
+    assert snap["guard_locked_on"] is False
+    assert snap["guard_tracked_label"] is None
+
+
+def test_publish_guard_lockon_swallows_controller_error(queue, lc_paths):
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._guard_mode_active = True
+
+    class _Boom:
+        tracking = True
+
+        @property
+        def tracked_label(self):
+            raise RuntimeError("controller exploded")
+
+    # A controller read that raises must never propagate out of the patrol loop.
+    g._publish_guard_lockon(_Boom())
+    # Lock-on state left untouched (still the not-tracking default).
+    assert g._guard_locked_on is False

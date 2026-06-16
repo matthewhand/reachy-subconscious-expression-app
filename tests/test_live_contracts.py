@@ -49,6 +49,40 @@ def test_guardian_state_corrupt_returns_none():
     assert lc.read_guardian_state() is None
 
 
+def test_guardian_state_lockon_defaults_off():
+    # A publish that omits the lock-on fields reads back as not-tracking.
+    lc.write_guardian_state("IDLE", guard_mode_engaged=True)
+    got = lc.read_guardian_state()
+    assert got["guard_locked_on"] is False
+    assert got["guard_tracked_label"] is None
+
+
+def test_guardian_state_lockon_roundtrip():
+    lc.write_guardian_state(
+        "IDLE", guard_mode_engaged=True,
+        guard_locked_on=True, guard_tracked_label="person")
+    got = lc.read_guardian_state()
+    assert got["guard_locked_on"] is True
+    assert got["guard_tracked_label"] == "person"
+
+
+def test_guardian_state_lockon_label_empty_normalises_to_none():
+    lc.write_guardian_state(
+        "IDLE", guard_locked_on=True, guard_tracked_label="")
+    got = lc.read_guardian_state()
+    assert got["guard_tracked_label"] is None
+
+
+def test_guardian_state_pre_lockon_file_reads_back_defaults():
+    # A state file written before the lock-on fields existed setdefaults cleanly.
+    lc.guardian_state_file().write_text(
+        '{"state": "IDLE", "wake_word_armed": true}')
+    got = lc.read_guardian_state()
+    assert got["guard_locked_on"] is False
+    assert got["guard_tracked_label"] is None
+    assert got["guard_mode_engaged"] is False
+
+
 # --- transcript feed ----------------------------------------------------
 
 

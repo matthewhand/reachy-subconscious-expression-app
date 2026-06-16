@@ -49,5 +49,13 @@ def register(app) -> None:
         """M86 — whether the guard-mode camera stream is available right now.
 
         Read by the Signals "Guard" view so it can show the live feed only when
-        guard mode is engaged. FAMILY tier, matching ``/guard/stream``."""
-        return JSONResponse({"guard_mode_engaged": S._guard_mode_engaged()})
+        guard mode is engaged. FAMILY tier, matching ``/guard/stream``. Also
+        carries the live lock-on state (``locked_on`` / ``tracked_label``) so the
+        Guard tab can show a "locked on: <label>" badge while the patrol is
+        head-tracking a target."""
+        locked_on, tracked_label = S._guard_lockon()
+        return JSONResponse({
+            "guard_mode_engaged": S._guard_mode_engaged(),
+            "locked_on": locked_on,
+            "tracked_label": tracked_label,
+        })

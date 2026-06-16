@@ -1143,6 +1143,20 @@ def _guard_mode_engaged() -> bool:
     return bool(isinstance(snap, dict) and snap.get("guard_mode_engaged") is True)
 
 
+def _guard_lockon() -> tuple[bool, str | None]:
+    """Live (locked_on, tracked_label) from the guardian-state file.
+
+    Best-effort cross-process read like :func:`_guard_mode_engaged`; a
+    missing/corrupt or pre-lock-on file reads back as (False, None). The label
+    is only surfaced when actually locked on so a stale label can never show as a
+    live lock-on."""
+    snap = live_contracts.read_guardian_state()
+    if not isinstance(snap, dict) or snap.get("guard_locked_on") is not True:
+        return False, None
+    label = snap.get("guard_tracked_label")
+    return True, (str(label) if label else None)
+
+
 def _guard_frame_generator():
     """Yield MJPEG multipart parts from the latest published camera frame.
 

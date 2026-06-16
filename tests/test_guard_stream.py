@@ -34,12 +34,15 @@ def client():
 FAKE_JPEG = b"\xff\xd8\xff\xe0FAKEJPEGBYTES\xff\xd9"
 
 
-def _state(engaged: bool) -> dict:
+def _state(engaged: bool, *, locked_on: bool = False,
+           tracked_label: str | None = None) -> dict:
     """A minimal guardian-state dict as ``read_guardian_state`` would return."""
     return {
         "state": "IDLE",
         "wake_word_armed": True,
         "guard_mode_engaged": engaged,
+        "guard_locked_on": locked_on,
+        "guard_tracked_label": tracked_label,
         "since_ts": 0.0,
         "updated_at": 0.0,
     }
@@ -152,7 +155,8 @@ def test_status_reflects_engaged_true(client, monkeypatch):
         server.live_contracts, "read_guardian_state", lambda *a, **k: _state(True))
     r = client.get("/guard/status")
     assert r.status_code == 200
-    assert r.json() == {"guard_mode_engaged": True}
+    assert r.json() == {
+        "guard_mode_engaged": True, "locked_on": False, "tracked_label": None}
 
 
 def test_status_reflects_engaged_false(client, monkeypatch):
@@ -160,7 +164,8 @@ def test_status_reflects_engaged_false(client, monkeypatch):
         server.live_contracts, "read_guardian_state", lambda *a, **k: _state(False))
     r = client.get("/guard/status")
     assert r.status_code == 200
-    assert r.json() == {"guard_mode_engaged": False}
+    assert r.json() == {
+        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None}
 
 
 def test_status_false_when_state_missing(client, monkeypatch):
@@ -169,7 +174,8 @@ def test_status_false_when_state_missing(client, monkeypatch):
         server.live_contracts, "read_guardian_state", lambda *a, **k: None)
     r = client.get("/guard/status")
     assert r.status_code == 200
-    assert r.json() == {"guard_mode_engaged": False}
+    assert r.json() == {
+        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None}
 
 
 def test_status_false_when_flag_absent(client, monkeypatch):
@@ -183,4 +189,44 @@ def test_status_false_when_flag_absent(client, monkeypatch):
     )
     r = client.get("/guard/status")
     assert r.status_code == 200
-    assert r.json() == {"guard_mode_engaged": False}
+    assert r.json() == {
+        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None}
+
+
+# ---- /guard/status lock-on badge ---------------------------------------
+
+def test_status_reports_lockon_with_label(client, monkeypatch):
+    monkeypatch.setattr(
+        server.live_contracts, "read_guardian_state",
+        lambda *a, **k: _state(True, locked_on=True, tracked_label="person"))
+    r = client.get("/guard/status")
+    assert r.status_code == 200
+    assert r.json() == {
+        "guard_mode_engaged": True, "locked_on": True, "tracked_label": "person"}
+
+
+def test_status_lockon_without_label(client, monkeypatch):
+    monkeypatch.setattr(
+        server.live_contracts, "read_guardian_state",
+        lambda *a, **k: _state(True, locked_on=True, tracked_label=None))
+    r = client.get("/guard/status")
+    assert r.json()["locked_on"] is True
+    assert r.json()["tracked_label"] is None
+
+
+def test_status_lockon_false_when_not_tracking(client, monkeypatch):
+    # Engaged but not tracking -> no lock-on, label suppressed even if stale.
+    monkeypatch.setattr(
+        server.live_contracts, "read_guardian_state",
+        lambda *a, **k: _state(True, locked_on=False, tracked_label="ghost"))
+    r = client.get("/guard/status")
+    assert r.json()["locked_on"] is False
+    assert r.json()["tracked_label"] is None
+
+
+def test_status_lockon_false_when_state_missing(client, monkeypatch):
+    monkeypatch.setattr(
+        server.live_contracts, "read_guardian_state", lambda *a, **k: None)
+    r = client.get("/guard/status")
+    assert r.json()["locked_on"] is False
+    assert r.json()["tracked_label"] is None

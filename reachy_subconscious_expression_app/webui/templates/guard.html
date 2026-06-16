@@ -34,6 +34,8 @@
     armed: false,           /* guard-on-boot toggle (default off) */
     armBusy: false, armMsg: '',
     engaged: null,          /* live: is guard active right now (null = unpolled) */
+    lockedOn: false,        /* live: is the patrol head-tracking a target now */
+    trackedLabel: null,     /* label of the locked-on target (when lockedOn) */
     poll: null,
     recent: [], count: 0, recentPoll: null,
     recentCount: 5,         /* M105 — Recent-strip size, read from /config (default 5) */
@@ -99,7 +101,14 @@
         const r = await fetch('/guard/status');
         const b = await r.json();
         this.engaged = !!b.guard_mode_engaged;
-      } catch (e) { console.warn('guard status fetch failed', e); this.engaged = false; }
+        // Lock-on badge state — only meaningful while engaged; the server clears
+        // it on disengage but guard here too so a stale badge can't linger.
+        this.lockedOn = this.engaged && !!b.locked_on;
+        this.trackedLabel = this.lockedOn ? (b.tracked_label || null) : null;
+      } catch (e) {
+        console.warn('guard status fetch failed', e);
+        this.engaged = false; this.lockedOn = false; this.trackedLabel = null;
+      }
     },
     async fetchRecent() {
       // M105 — show the N most-recent frames, N = the configured recent count
@@ -295,6 +304,18 @@
              data-testid="guard-banner">
           <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#fca5a5"></span>
           GUARD MODE ACTIVE — camera live
+        </div>
+      </template>
+      <!-- Lock-on badge — shown only while the patrol is head-tracking a target.
+           Polls with the engaged banner (every 3s via fetchEngaged). -->
+      <template x-if="lockedOn">
+        <div style="margin-top:8px;background:#b45309;color:#fff;padding:6px 12px;
+                    border-radius:6px;font-size:13px;font-weight:700;
+                    letter-spacing:0.5px;display:inline-flex;align-items:center;gap:8px"
+             data-testid="guard-lockon">
+          <span style="display:inline-block;width:9px;height:9px;border-radius:50%;
+                       background:#fcd34d"></span>
+          <span>🔒 LOCKED ON<template x-if="trackedLabel"><span x-text="': ' + trackedLabel"></span></template></span>
         </div>
       </template>
       <template x-if="engaged === false">

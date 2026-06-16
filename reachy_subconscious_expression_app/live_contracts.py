@@ -248,6 +248,8 @@ def write_guardian_state(
     wake_word_armed: bool = True,
     since_ts: float | None = None,
     guard_mode_engaged: bool = False,
+    guard_locked_on: bool = False,
+    guard_tracked_label: str | None = None,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -257,6 +259,11 @@ def write_guardian_state(
     reflects whether the wake-word listener is actively able to fire.
     ``guard_mode_engaged`` (M86) reflects whether the subconscious "guard"
     posture is active; it defaults False so existing callers are unaffected.
+    ``guard_locked_on`` (+ optional ``guard_tracked_label``) reflects whether the
+    guard patrol is currently HEAD-TRACKING a target so the WebUI can show a
+    "locked on" badge; both default to the not-tracking values so callers that
+    omit them (every non-patrol publish) leave the lock-on cleared — a fresh
+    full-overwrite payload, like ``guard_mode_engaged``, so it stays truthful.
     """
     now = time.time()
     payload = {
@@ -264,6 +271,9 @@ def write_guardian_state(
         "wake_word_armed": bool(wake_word_armed),
         "since_ts": float(since_ts) if since_ts is not None else now,
         "guard_mode_engaged": bool(guard_mode_engaged),
+        "guard_locked_on": bool(guard_locked_on),
+        "guard_tracked_label": (
+            str(guard_tracked_label) if guard_tracked_label else None),
         "updated_at": now,
     }
     return _atomic_write_json(path or guardian_state_file(), payload)
@@ -272,8 +282,10 @@ def write_guardian_state(
 def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
     """Best-effort read. None on missing/corrupt.
 
-    The returned dict always carries ``guard_mode_engaged`` (M86); it defaults
-    to False when absent so state files written before M86 read back cleanly.
+    The returned dict always carries ``guard_mode_engaged`` (M86) and the lock-on
+    fields (``guard_locked_on`` / ``guard_tracked_label``); they default to the
+    not-engaged / not-tracking values when absent so state files written before
+    those fields existed read back cleanly.
     """
     p = path or guardian_state_file()
     try:
@@ -283,6 +295,8 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         if not isinstance(data, dict):
             return None
         data.setdefault("guard_mode_engaged", False)
+        data.setdefault("guard_locked_on", False)
+        data.setdefault("guard_tracked_label", None)
         return data
     except Exception:
         return None
