@@ -191,18 +191,28 @@ def _ambient_bands_view() -> list[dict]:
 
 
 class _ActivationEvent(BaseModel):
-    """One normalised row in the merged timeline."""
+    """One normalised row in the merged timeline.
+
+    ``detail`` is a free-form per-kind dict (notifications: message + source +
+    urgency; wake: model + score; auto-quiet: rms_avg_at_trigger; state
+    transitions: from + to + reason) that the list view renders in full."""
 
     ts: float
     kind: str
     label: str
+    detail: dict = {}
     source: str
 
 
 class _ActivationsResponse(BaseModel):
-    """M50.3.1 — the merged activations feed, newest-first + bounded."""
+    """M50.3.1 — the merged activations feed, newest-first + bounded.
+
+    ``window_s`` echoes the requested look-back window (``None`` = all
+    available history) so the client can label the selected 1 h / 6 h / 24 h
+    view without re-deriving it."""
 
     ts_now: float
+    window_s: int | None
     count: int
     events: list[_ActivationEvent]
 
@@ -292,18 +302,23 @@ def register(app) -> None:
     #
     # FAMILY-tier read-only GET: merges recent activation events across
     # subsystems into one newest-first feed for the Signals tab. The feed
-    # carries heard-text + announced notifications, so it sits behind the
+    # carries announced-notification text + wake fires, so it sits behind the
     # family tier (one notch above the public /state snapshot). Every source
     # is read in isolation in ``activations.merge_activations`` — a missing or
     # corrupt contract contributes nothing rather than 500-ing the call.
 
     _ACTIVATIONS_MAX_LIMIT = 200
+    # The Signals-tab window selector offers 1 h / 6 h / 24 h; cap the
+    # accepted look-back at 24 h so a hand-rolled query can't ask for an
+    # unbounded scan of the ledgers.
+    _ACTIVATIONS_MAX_WINDOW_S = 86400
 
     @app.get(
         "/activations",
         response_model=_ActivationsResponse,
         tags=["state"],
         dependencies=_FAMILY,
+        responses={400: _ERR_400},
     )
     async def activations_timeline(
         limit: int = Query(
@@ -315,23 +330,33 @@ def register(app) -> None:
                 f" {_ACTIVATIONS_MAX_LIMIT}."
             ),
         ),
+        window_s: int | None = Query(
+            None,
+            ge=1, le=_ACTIVATIONS_MAX_WINDOW_S,
+            description=(
+                "Look-back window in seconds — keep only events newer than"
+                " this. Omitted = all available history. The Signals tab"
+                " sends 3600 (1 h) / 21600 (6 h) / 86400 (24 h)."
+            ),
+        ),
     ) -> _ActivationsResponse:
         """M50.3.1 — unified activations timeline (newest-first).
 
-        Merges recent activation events across subsystems into one strip:
-        wake/heard utterances (transcript), announced notifications
-        (notification queue), auto-quiet activations (M50.2 log), and the
-        current guardian state-transition + guard-mode posture. Each source
-        is read read-only and in isolation, so a missing/unreadable contract
-        contributes nothing and never raises. The guardian contributes only
-        the CURRENT transition (no transition history is published)."""
+        Merges recent activation events across subsystems into one feed:
+        wake-word fires (model + score), announced notifications (message +
+        source + urgency), auto-quiet activations (RMS at trigger), and
+        guardian lifecycle transitions (from -> to). Each source is read
+        read-only and in isolation, so a missing/unreadable contract
+        contributes nothing and never raises. ``window_s`` filters to a
+        1 h / 6 h / 24 h look-back; every row carries a ``detail`` dict."""
         events_raw = S._safe(
-            lambda: _activations.merge_activations(limit=limit),
+            lambda: _activations.merge_activations(limit=limit, since_s=window_s),
             default=[],
         ) or []
         events = [_ActivationEvent(**e) for e in events_raw]
         return _ActivationsResponse(
             ts_now=time.time(),
+            window_s=window_s,
             count=len(events),
             events=events,
         )

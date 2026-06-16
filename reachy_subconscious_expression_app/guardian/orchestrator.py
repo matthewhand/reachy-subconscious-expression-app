@@ -1046,6 +1046,16 @@ class Guardian:
             self._publish_state(to_state.value)
         except Exception:
             log.debug("on_state_change publish failed (non-fatal)", exc_info=True)
+        # M50.3.1 — append one row to the persistent guardian state-history
+        # ledger so the WebUI activations timeline shows real transitions
+        # (from->to), not just the current snapshot. Best-effort; the writer
+        # never raises, the guard here is belt-and-braces.
+        try:
+            live_contracts.append_guardian_state_event(
+                from_state=from_state.value, to_state=to_state.value,
+            )
+        except Exception:
+            log.debug("on_state_change history append failed (non-fatal)", exc_info=True)
 
     def run(self) -> int:
         """Blocking; runs until stopped."""
@@ -2693,6 +2703,15 @@ class Guardian:
         """Called by the wake-word listener thread on detection."""
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
+        # M50.3.1 — append one row to the persistent wake-event ledger so the
+        # WebUI activations timeline shows real wake fires (model + score).
+        # Best-effort; the writer never raises, the guard is belt-and-braces.
+        try:
+            live_contracts.append_wake_event(
+                model=model_name, score=score, state=self.state.current.value,
+            )
+        except Exception:
+            log.debug("wake-event history append failed (non-fatal)", exc_info=True)
         # M89 — a wake was ACCEPTED (it already cleared the lockout + raised
         # threshold inside the listener), so disengage the sleep→wake curve
         # immediately. This is the genuine-wake clear: it stops the curve from

@@ -27,6 +27,12 @@ conv backend     /tmp/reachy-conv-backend.json      {backend, display, model, co
 conv pidfile     /tmp/reachy-conv.pid               bare PID int (for terminate-conversation)
 control channel  /tmp/reachy-guardian-request.txt   one verb per write (shared with the M8 sleep/wake routes)
 camera frame     /tmp/reachy-camera-frame.jpg        latest JPEG (Guard mode live view, atomic binary)
+
+M50.3.1 adds two PERSISTENT append-only JSONL ledgers (XDG state dir, NOT
+/tmp — they survive a reboot) that the WebUI activations timeline reads:
+
+guardian state hist  ~/.local/state/reachy/guardian-state-history.jsonl  {ts, from, to, reason} per transition
+wake event hist      ~/.local/state/reachy/wake-event-history.jsonl      {ts, model, score, state} per wake fire
 """
 
 from __future__ import annotations
@@ -53,6 +59,21 @@ CAMERA_FRAME_FILE_DEFAULT = Path("/tmp/reachy-camera-frame.jpg")
 
 # Bound the transcript ring so a long session can't grow /tmp unbounded.
 MAX_TRANSCRIPT_LINES = 500
+
+# --- M50.3.1 — activation-history feeds (state transitions + wake fires) ---
+#
+# Two append-only JSONL ledgers the WebUI Signals-tab "activations timeline"
+# aggregates alongside the existing notifications.jsonl + auto-quiet-history.
+# Unlike the live /tmp contracts above these PERSIST across a Pi reboot (XDG
+# state dir, env-overridable) so the operator can scroll back through a log,
+# not just read a point-in-time snapshot. Location matches auto-quiet-history
+# (``state_paths.persistent_path`` -> ``~/.local/state/reachy/``) so every
+# source ledger the timeline reads lives together. Each writer is bounded
+# (whole-file rewrite, newest kept), atomic (tmp+rename via the shared
+# ``_atomic_write_text``) and best-effort: it MUST NOT raise into the
+# guardian's state-transition / wake-detect hot path.
+MAX_GUARDIAN_STATE_HISTORY_LINES = 500
+MAX_WAKE_EVENT_HISTORY_LINES = 500
 
 # Control verbs the WebUI may write and the guardian poll-loop consumes.
 # "sleep"/"wake" predate M59 (M8). M59 adds the two e-stop verbs.
@@ -104,6 +125,32 @@ def guardian_request_file() -> Path:
 
 def camera_frame_file() -> Path:
     return _resolve("REACHY_CAMERA_FRAME_FILE", CAMERA_FRAME_FILE_DEFAULT)
+
+
+def guardian_state_history_file() -> Path:
+    """M50.3.1 — persistent guardian state-transition ledger.
+
+    Resolved via ``state_paths.persistent_path`` so it lives next to the
+    auto-quiet history (``~/.local/state/reachy/guardian-state-history.jsonl``)
+    and survives a Pi reboot. Env-overridable via
+    ``REACHY_GUARDIAN_STATE_HISTORY_FILE`` (full path wins) so tests and the
+    timeline reader stay in lockstep with the writer."""
+    from .state_paths import persistent_path
+    return persistent_path(
+        "REACHY_GUARDIAN_STATE_HISTORY_FILE", "guardian-state-history.jsonl"
+    )
+
+
+def wake_event_history_file() -> Path:
+    """M50.3.1 — persistent wake-word fire ledger.
+
+    Companion to :func:`guardian_state_history_file`; default
+    ``~/.local/state/reachy/wake-event-history.jsonl``. Env-overridable via
+    ``REACHY_WAKE_EVENT_HISTORY_FILE``."""
+    from .state_paths import persistent_path
+    return persistent_path(
+        "REACHY_WAKE_EVENT_HISTORY_FILE", "wake-event-history.jsonl"
+    )
 
 
 # Module-level constant resolved at import for callers that prefer the bare
@@ -300,6 +347,132 @@ def read_transcript_events(
     if limit is not None and limit >= 0:
         out = out[-limit:]
     return out
+
+
+# --- M50.3.1 — activation-history ledgers (state transitions + wake) ------
+
+
+def _append_bounded_jsonl(path: Path, event: dict[str, Any], max_lines: int) -> bool:
+    """Append one event to a bounded JSONL ledger.
+
+    Whole-file rewrite (read -> append -> trim to ``max_lines`` -> atomic
+    replace) so a reader never sees a torn line, mirroring
+    :func:`append_transcript_event`. Best-effort: any failure logs at debug
+    and returns False rather than raising into the caller's hot path."""
+    try:
+        lines: list[str] = []
+        if path.exists():
+            lines = path.read_text(encoding="utf-8").splitlines()
+        lines.append(json.dumps(event))
+        if len(lines) > max_lines:
+            lines = lines[-max_lines:]
+        return _atomic_write_text(path, "\n".join(lines) + "\n")
+    except Exception:
+        log.debug("append bounded jsonl failed for %s", path, exc_info=True)
+        return False
+
+
+def _read_jsonl_events(
+    path: Path, *, since_s: float | None = None, limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Parse a JSONL ledger oldest->newest, skipping malformed lines.
+
+    Missing file -> ``[]`` (never raises). ``since_s`` keeps only events whose
+    ``ts`` is within the last N seconds; ``limit`` keeps the most-recent N."""
+    out: list[dict[str, Any]] = []
+    try:
+        if not path.exists():
+            return []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                out.append(obj)
+    except Exception:
+        return []
+    if since_s is not None:
+        cutoff = time.time() - float(since_s)
+        out = [e for e in out if float(e.get("ts") or 0) >= cutoff]
+    if limit is not None and limit >= 0:
+        out = out[-limit:]
+    return out
+
+
+def append_guardian_state_event(
+    *,
+    from_state: str,
+    to_state: str,
+    reason: str | None = None,
+    ts: float | None = None,
+    path: Path | None = None,
+) -> bool:
+    """M50.3.1 — log one guardian lifecycle transition (``from -> to``).
+
+    Called from the guardian's single ``on_change`` listener so EVERY
+    state transition (SLEEPING/IDLE/LISTENING/THINKING/SPEAKING/MUTED — and
+    the guard engage/disengage that ride the same state machine) appends one
+    line. Bounded + atomic + best-effort; never raises into the transition
+    path."""
+    event = {
+        "ts": float(ts) if ts is not None else time.time(),
+        "from": str(from_state),
+        "to": str(to_state),
+        "reason": (str(reason) if reason is not None else None),
+    }
+    return _append_bounded_jsonl(
+        path or guardian_state_history_file(),
+        event, MAX_GUARDIAN_STATE_HISTORY_LINES,
+    )
+
+
+def read_guardian_state_history(
+    *, since_s: float | None = None, limit: int | None = None,
+    path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Parsed guardian transition ledger, oldest->newest. Missing file -> []."""
+    return _read_jsonl_events(
+        path or guardian_state_history_file(), since_s=since_s, limit=limit,
+    )
+
+
+def append_wake_event(
+    *,
+    model: str,
+    score: float | None = None,
+    state: str | None = None,
+    ts: float | None = None,
+    path: Path | None = None,
+) -> bool:
+    """M50.3.1 — log one wake-word fire (``model`` + detection ``score``).
+
+    Called from the guardian's wake-detect callback so the activations
+    timeline can show real wake events (model-name + score) instead of
+    inferring them from heard text. Bounded + atomic + best-effort."""
+    event = {
+        "ts": float(ts) if ts is not None else time.time(),
+        "model": str(model),
+        "score": (float(score) if score is not None else None),
+        "state": (str(state) if state is not None else None),
+    }
+    return _append_bounded_jsonl(
+        path or wake_event_history_file(),
+        event, MAX_WAKE_EVENT_HISTORY_LINES,
+    )
+
+
+def read_wake_events(
+    *, since_s: float | None = None, limit: int | None = None,
+    path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Parsed wake-event ledger, oldest->newest. Missing file -> []."""
+    return _read_jsonl_events(
+        path or wake_event_history_file(), since_s=since_s, limit=limit,
+    )
 
 
 # --- conversation backend identity --------------------------------------

@@ -2,21 +2,32 @@
 
 The aggregator (``webui.activations.merge_activations``) merges recent
 activation EVENTS across subsystems into one newest-first, bounded feed of
-``{ts, kind, label, source}`` rows; the FAMILY-tier ``GET /activations``
-endpoint exposes it; and the Signals tab renders a compact colour-coded
-strip from it.
+``{ts, kind, label, detail, source}`` rows; the FAMILY-tier
+``GET /activations`` endpoint exposes it (with a ``window_s`` look-back
+filter); and the Signals tab renders a sparkline + a detailed last-~20 list
+from it.
 
 What these pin:
-  * the merge unions every source, sorts newest-first, and bounds to `limit`;
+  * the merge unions every source (wake fires, announced notifications,
+    auto-quiet activations, guardian state transitions), sorts newest-first,
+    and bounds to `limit`;
+  * each event carries a per-kind ``detail`` dict the list view renders in
+    full (notify: message + source + urgency; wake: model + score; quiet:
+    rms; state: from -> to);
   * each source is read in isolation — a missing/unreadable/malformed
     contract contributes nothing and never raises;
+  * the ``window_s`` filter keeps only events within the look-back window;
   * the endpoint shape + FAMILY auth tier (401 without a token from a LAN
-    client in enforce mode, 200 with the token / from loopback);
+    client in enforce mode, 200 with the token / from loopback) + the
+    window range validation (422 out of range);
   * the Signals section renders with the new section id, the quick-nav chip,
-    and the row testids.
+    the window selector, the sparkline, and the row/detail testids.
 
 Every contract file is redirected into the test's tmp dir (the established
 ``test_state_endpoint.py`` pattern) so nothing touches the live robot.
+
+Companion: ``test_activation_history_writers.py`` pins the two new
+persistent ledger writers (guardian state transitions + wake fires).
 """
 
 from __future__ import annotations
@@ -26,7 +37,6 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import live_contracts
 from reachy_subconscious_expression_app.webui import activations, server
 
 
@@ -44,11 +54,11 @@ FAMILY_TOKEN = "fam-token-deadbeef"
 # ---- helpers: seed each contract into a tmp file -------------------------
 
 
-def _seed_transcript(monkeypatch, tmp_path, events):
-    """Write a transcript JSONL + point live_contracts at it."""
-    p = tmp_path / "transcript.jsonl"
-    p.write_text("".join(json.dumps(e) + "\n" for e in events))
-    monkeypatch.setenv("REACHY_TRANSCRIPT_FILE", str(p))
+def _seed_wake_events(monkeypatch, tmp_path, rows):
+    """Write the M50.3.1 wake-event ledger + redirect the reader at it."""
+    p = tmp_path / "wake-event-history.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setenv("REACHY_WAKE_EVENT_HISTORY_FILE", str(p))
     return p
 
 
@@ -68,162 +78,161 @@ def _seed_auto_quiet(monkeypatch, tmp_path, rows):
     return p
 
 
-def _seed_guardian(monkeypatch, tmp_path, **fields):
-    """Write a guardian-state snapshot to an explicit tmp path + redirect the
-    reader at it (never the live /tmp default). Writes through live_contracts
-    so the producer/reader path stays in lockstep."""
-    p = tmp_path / "guardian-state.json"
-    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(p))
-    live_contracts.write_guardian_state(
-        fields.get("state", "IDLE"),
-        wake_word_armed=fields.get("wake_word_armed", True),
-        since_ts=fields.get("since_ts"),
-        guard_mode_engaged=fields.get("guard_mode_engaged", False),
-        path=p,
-    )
+def _seed_state_history(monkeypatch, tmp_path, rows):
+    """Write the M50.3.1 guardian state-transition ledger + redirect reader."""
+    p = tmp_path / "guardian-state-history.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setenv("REACHY_GUARDIAN_STATE_HISTORY_FILE", str(p))
     return p
 
 
 def _empty_all(monkeypatch, tmp_path):
-    """Point every source at a guaranteed-missing tmp path (guardian +
-    transcript are already isolated by conftest, but to a possibly-present
-    tmp file; override notifications + auto-quiet, which conftest does not
-    isolate, so a test never reads the live robot's files)."""
+    """Point every source at a guaranteed-missing tmp path so a test never
+    reads the live robot's files."""
     monkeypatch.setenv("REACHY_NOTIFICATIONS_PATH", str(tmp_path / "no-notif.jsonl"))
     monkeypatch.setenv(
         "REACHY_AUTO_QUIET_HISTORY_FILE", str(tmp_path / "no-quiet.jsonl"))
     monkeypatch.setenv(
-        "REACHY_TRANSCRIPT_FILE", str(tmp_path / "no-transcript.jsonl"))
+        "REACHY_WAKE_EVENT_HISTORY_FILE", str(tmp_path / "no-wake.jsonl"))
     monkeypatch.setenv(
-        "REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "no-guardian.json"))
+        "REACHY_GUARDIAN_STATE_HISTORY_FILE", str(tmp_path / "no-state.jsonl"))
 
 
 # ---- aggregator: merge + sort + bound ------------------------------------
 
 
 def test_merge_unions_all_sources_newest_first(monkeypatch, tmp_path):
-    """Every source contributes, and the merged feed is sorted newest-first
-    by ts across sources."""
-    _seed_transcript(monkeypatch, tmp_path, [
-        {"ts": 100.0, "role": "user", "text": "turn on the lights"},
+    """Every source contributes; the merge is sorted newest-first."""
+    _empty_all(monkeypatch, tmp_path)
+    _seed_wake_events(monkeypatch, tmp_path, [
+        {"ts": 100.0, "model": "okay_nabu", "score": 0.91, "state": "SLEEPING"},
     ])
     _seed_notifications(monkeypatch, tmp_path, [
-        {"id": "n1", "received_at": 200.0, "delivered": True,
-         "delivered_at": 300.0, "request": {"message": "dinner is ready"}},
+        {"id": "n1", "received_at": 90.0, "delivered": True, "delivered_at": 200.0,
+         "request": {"message": "dinner ready", "source": "ha:kitchen",
+                     "urgency": "normal"}},
     ])
     _seed_auto_quiet(monkeypatch, tmp_path, [
-        {"ts": 200.0, "classification": "loud",
-         "rms_avg_at_trigger": 0.4, "duration_s": 30.0},
+        {"ts": 150.0, "rms_avg_at_trigger": 0.42, "duration_s": 1800.0,
+         "classification": "loud"},
     ])
-    _seed_guardian(monkeypatch, tmp_path, state="LISTENING", since_ts=400.0)
+    _seed_state_history(monkeypatch, tmp_path, [
+        {"ts": 300.0, "from": "IDLE", "to": "LISTENING", "reason": "wake"},
+    ])
+    out = activations.merge_activations()
+    kinds = [e["kind"] for e in out]
+    assert set(kinds) == {"wake", "notify", "quiet", "state"}
+    ts = [e["ts"] for e in out]
+    assert ts == sorted(ts, reverse=True)
+    # newest is the state transition at 300.
+    assert out[0]["kind"] == "state" and out[0]["ts"] == 300.0
 
-    events = activations.merge_activations(limit=50)
-    tss = [e["ts"] for e in events]
-    assert tss == sorted(tss, reverse=True), f"not newest-first: {tss}"
 
-    sources = {e["source"] for e in events}
-    assert {"transcript", "notifications", "ambient-noise-auto", "guardian"} <= sources
-    # The newest event (guardian @400) leads.
-    assert events[0]["ts"] == 400.0 and events[0]["source"] == "guardian"
-    # Each row has the normalised shape.
-    for e in events:
-        assert set(e.keys()) == {"ts", "kind", "label", "source"}
-        assert isinstance(e["ts"], float)
-        assert isinstance(e["label"], str) and e["label"]
+def test_every_event_carries_a_detail_dict(monkeypatch, tmp_path):
+    _empty_all(monkeypatch, tmp_path)
+    _seed_wake_events(monkeypatch, tmp_path, [
+        {"ts": 10.0, "model": "okay_nabu", "score": 0.5, "state": "IDLE"}])
+    for e in activations.merge_activations():
+        assert isinstance(e.get("detail"), dict)
 
 
 def test_merge_respects_limit_bound(monkeypatch, tmp_path):
-    """The feed is bounded to `limit`, keeping the newest events."""
     _empty_all(monkeypatch, tmp_path)
-    _seed_transcript(monkeypatch, tmp_path, [
-        {"ts": float(i), "role": "user", "text": f"u{i}"} for i in range(60)
+    _seed_state_history(monkeypatch, tmp_path, [
+        {"ts": float(i), "from": "IDLE", "to": "LISTENING"} for i in range(40)
     ])
-    events = activations.merge_activations(limit=10)
-    assert len(events) == 10
-    # Newest ten (ts 59..50), in descending order.
-    assert [e["ts"] for e in events] == [float(i) for i in range(59, 49, -1)]
+    out = activations.merge_activations(limit=5)
+    assert len(out) == 5
+    # newest-first → the five highest ts.
+    assert [e["ts"] for e in out] == [39.0, 38.0, 37.0, 36.0, 35.0]
 
 
-def test_transcript_user_rows_become_wake_events(monkeypatch, tmp_path):
+# ---- per-source shape + detail -------------------------------------------
+
+
+def test_wake_events_carry_model_and_score(monkeypatch, tmp_path):
     _empty_all(monkeypatch, tmp_path)
-    _seed_transcript(monkeypatch, tmp_path, [
-        {"ts": 10.0, "role": "user", "text": "hey reachy"},
-        {"ts": 11.0, "role": "assistant", "text": "hello",
-         "announce_text": "Hello there"},
-    ])
-    events = activations.merge_activations()
-    heard = next(e for e in events if e["kind"] == "wake")
-    assert "heard: hey reachy" == heard["label"]
-    assert heard["source"] == "transcript"
-    spoke = next(e for e in events if e["label"].startswith("spoke:"))
-    assert "Hello there" in spoke["label"]
+    _seed_wake_events(monkeypatch, tmp_path, [
+        {"ts": 10.0, "model": "okay_computer", "score": 0.77, "state": "SLEEPING"}])
+    out = activations.merge_activations()
+    assert len(out) == 1
+    ev = out[0]
+    assert ev["kind"] == "wake" and ev["source"] == "wakewords"
+    assert "okay_computer" in ev["label"]
+    assert ev["detail"]["model"] == "okay_computer"
+    assert ev["detail"]["score"] == 0.77
+    assert ev["detail"]["state"] == "SLEEPING"
 
 
-def test_notifications_only_delivered_rows_with_delivered_at(
-    monkeypatch, tmp_path,
-):
-    """Undelivered rows, narrator-history rows, and delivered rows missing a
-    delivered_at are all excluded; delivered rows surface as notify events."""
+def test_notifications_only_delivered_rows_with_detail(monkeypatch, tmp_path):
+    """Only delivered rows surface; detail carries message + source + urgency."""
     _empty_all(monkeypatch, tmp_path)
     _seed_notifications(monkeypatch, tmp_path, [
-        {"id": "a", "received_at": 1.0, "delivered": False,
-         "request": {"message": "pending"}},                       # excluded
-        {"id": "b", "received_at": 2.0, "delivered": True,
-         "delivered_at": 50.0, "request": {"message": "announced one"}},
-        {"id": "c", "received_at": 3.0, "delivered": True,
-         "request": {"message": "no timestamp"}},                  # excluded
-        {"ts": 4.0, "desire_ids": [1], "aphorism": "narrator"},    # excluded
+        {"id": "n1", "received_at": 1.0, "delivered": False,
+         "request": {"message": "pending"}},
+        {"id": "n2", "received_at": 2.0, "delivered": True, "delivered_at": 50.0,
+         "request": {"message": "the bus is late", "source": "agent:cc",
+                     "urgency": "high"}},
+        # narrator-history row (no id; has aphorism) — skipped.
+        {"aphorism": "x", "desire_ids": ["d1"]},
     ])
-    events = activations.merge_activations()
-    assert len(events) == 1
-    assert events[0]["kind"] == "notify"
-    assert events[0]["source"] == "notifications"
-    assert "announced one" in events[0]["label"]
-    assert events[0]["ts"] == 50.0
+    out = activations.merge_activations()
+    assert len(out) == 1
+    ev = out[0]
+    assert ev["kind"] == "notify"
+    assert ev["detail"]["message"] == "the bus is late"
+    assert ev["detail"]["source"] == "agent:cc"
+    assert ev["detail"]["urgency"] == "high"
 
 
-def test_auto_quiet_rows_become_quiet_events(monkeypatch, tmp_path):
+def test_auto_quiet_rows_carry_rms_detail(monkeypatch, tmp_path):
     _empty_all(monkeypatch, tmp_path)
     _seed_auto_quiet(monkeypatch, tmp_path, [
-        {"ts": 70.0, "classification": "very_loud",
-         "rms_avg_at_trigger": 0.6, "duration_s": 45.0},
+        {"ts": 10.0, "rms_avg_at_trigger": 0.55, "duration_s": 1800.0,
+         "classification": "very_loud"}])
+    out = activations.merge_activations()
+    assert len(out) == 1
+    ev = out[0]
+    assert ev["kind"] == "quiet" and ev["source"] == "ambient-noise-auto"
+    assert ev["detail"]["rms_avg_at_trigger"] == 0.55
+    assert ev["detail"]["classification"] == "very_loud"
+
+
+def test_state_transitions_carry_from_to_detail(monkeypatch, tmp_path):
+    _empty_all(monkeypatch, tmp_path)
+    _seed_state_history(monkeypatch, tmp_path, [
+        {"ts": 10.0, "from": "LISTENING", "to": "SPEAKING", "reason": "reply"}])
+    out = activations.merge_activations()
+    assert len(out) == 1
+    ev = out[0]
+    assert ev["kind"] == "state" and ev["source"] == "guardian"
+    assert ev["detail"]["from"] == "LISTENING"
+    assert ev["detail"]["to"] == "SPEAKING"
+    assert ev["detail"]["reason"] == "reply"
+    assert "LISTENING" in ev["label"] and "SPEAKING" in ev["label"]
+
+
+# ---- window filter -------------------------------------------------------
+
+
+def test_window_filters_out_older_events(monkeypatch, tmp_path):
+    """since_s keeps only events within the look-back window."""
+    import time
+    _empty_all(monkeypatch, tmp_path)
+    now = time.time()
+    _seed_state_history(monkeypatch, tmp_path, [
+        {"ts": now - 30, "from": "IDLE", "to": "LISTENING"},      # in 1h window
+        {"ts": now - 7200, "from": "IDLE", "to": "LISTENING"},    # 2h ago, out
     ])
-    events = activations.merge_activations()
-    assert len(events) == 1
-    assert events[0]["kind"] == "quiet"
-    assert events[0]["source"] == "ambient-noise-auto"
-    assert "very_loud" in events[0]["label"]
+    inside_1h = activations.merge_activations(since_s=3600)
+    assert len(inside_1h) == 1
+    inside_6h = activations.merge_activations(since_s=21600)
+    assert len(inside_6h) == 2
+    # No window → all.
+    assert len(activations.merge_activations()) == 2
 
 
-def test_guardian_contributes_state_and_guard_when_engaged(
-    monkeypatch, tmp_path,
-):
-    """The guardian snapshot yields the current state transition AND a guard
-    event when guard mode is engaged — both timestamped by since_ts."""
-    _empty_all(monkeypatch, tmp_path)
-    _seed_guardian(
-        monkeypatch, tmp_path, state="SPEAKING",
-        since_ts=500.0, guard_mode_engaged=True)
-    events = activations.merge_activations()
-    kinds = {e["kind"]: e for e in events}
-    assert "state" in kinds and "guard" in kinds
-    assert kinds["state"]["ts"] == 500.0
-    assert "SPEAKING" in kinds["state"]["label"]
-    assert kinds["guard"]["label"] == "guard engaged"
-    assert all(e["source"] == "guardian" for e in events)
-
-
-def test_guardian_no_guard_event_when_disengaged(monkeypatch, tmp_path):
-    _empty_all(monkeypatch, tmp_path)
-    _seed_guardian(
-        monkeypatch, tmp_path, state="IDLE",
-        since_ts=600.0, guard_mode_engaged=False)
-    events = activations.merge_activations()
-    assert all(e["kind"] != "guard" for e in events)
-    assert any(e["kind"] == "state" for e in events)
-
-
-# ---- failure isolation: missing / malformed sources degrade --------------
+# ---- failure isolation ---------------------------------------------------
 
 
 def test_all_sources_missing_yields_empty_feed(monkeypatch, tmp_path):
@@ -232,32 +241,30 @@ def test_all_sources_missing_yields_empty_feed(monkeypatch, tmp_path):
 
 
 def test_malformed_source_contributes_nothing_not_raises(monkeypatch, tmp_path):
-    """A corrupt contract file degrades to no rows from that source — the
-    other sources still merge, and nothing raises."""
+    """A corrupt JSONL line is skipped; the rest of the feed survives."""
     _empty_all(monkeypatch, tmp_path)
-    # Corrupt notifications file (garbage lines), valid auto-quiet.
-    np = tmp_path / "notifications.jsonl"
-    np.write_text("not json\n{also not\n")
-    monkeypatch.setenv("REACHY_NOTIFICATIONS_PATH", str(np))
-    _seed_auto_quiet(monkeypatch, tmp_path, [
-        {"ts": 5.0, "classification": "loud"},
-    ])
-    events = activations.merge_activations()
-    assert [e["source"] for e in events] == ["ambient-noise-auto"]
+    p = tmp_path / "wake-event-history.jsonl"
+    p.write_text('{"ts": 10.0, "model": "okay_nabu", "score": 0.5}\n'
+                 "{ this is not json }\n"
+                 '{"ts": 20.0, "model": "alexa", "score": 0.6}\n')
+    monkeypatch.setenv("REACHY_WAKE_EVENT_HISTORY_FILE", str(p))
+    out = activations.merge_activations()
+    assert len(out) == 2  # the malformed middle line is skipped
 
 
 def test_one_source_raising_is_isolated(monkeypatch, tmp_path):
-    """If a single source-reader raises, the merge swallows it and still
-    returns the other sources' events (the _safe_source contract)."""
+    """If a single source-reader raises, the others still contribute."""
     _empty_all(monkeypatch, tmp_path)
-    _seed_auto_quiet(monkeypatch, tmp_path, [{"ts": 9.0, "classification": "loud"}])
+    _seed_state_history(monkeypatch, tmp_path, [
+        {"ts": 10.0, "from": "IDLE", "to": "LISTENING"}])
 
-    def _boom():
-        raise RuntimeError("transcript reader blew up")
+    def _boom(*a, **k):
+        raise RuntimeError("notifications reader exploded")
 
-    monkeypatch.setattr(activations, "_from_transcript", _boom)
-    events = activations.merge_activations()
-    assert [e["source"] for e in events] == ["ambient-noise-auto"]
+    monkeypatch.setattr(activations, "_from_notifications", _boom)
+    out = activations.merge_activations()
+    # state-history still present despite notifications raising.
+    assert any(e["kind"] == "state" for e in out)
 
 
 # ---- endpoint contract ---------------------------------------------------
@@ -265,30 +272,42 @@ def test_one_source_raising_is_isolated(monkeypatch, tmp_path):
 
 def test_endpoint_shape_and_keys(client, monkeypatch, tmp_path):
     _empty_all(monkeypatch, tmp_path)
-    _seed_auto_quiet(monkeypatch, tmp_path, [
-        {"ts": 12.0, "classification": "loud"},
-    ])
+    _seed_wake_events(monkeypatch, tmp_path, [
+        {"ts": 10.0, "model": "okay_nabu", "score": 0.5, "state": "IDLE"}])
     r = client.get("/activations")
     assert r.status_code == 200
     body = r.json()
-    assert set(body.keys()) == {"ts_now", "count", "events"}
-    assert isinstance(body["ts_now"], (int, float))
-    assert body["count"] == len(body["events"]) == 1
+    assert set(body.keys()) == {"ts_now", "window_s", "count", "events"}
+    assert body["window_s"] is None  # default: all history
+    assert body["count"] == 1
     ev = body["events"][0]
-    assert set(ev.keys()) == {"ts", "kind", "label", "source"}
-    assert ev["source"] == "ambient-noise-auto"
+    assert set(ev.keys()) == {"ts", "kind", "label", "detail", "source"}
+    assert isinstance(ev["detail"], dict)
 
 
 def test_endpoint_respects_limit_query(client, monkeypatch, tmp_path):
     _empty_all(monkeypatch, tmp_path)
-    _seed_transcript(monkeypatch, tmp_path, [
-        {"ts": float(i), "role": "user", "text": f"u{i}"} for i in range(20)
+    _seed_state_history(monkeypatch, tmp_path, [
+        {"ts": float(i), "from": "IDLE", "to": "LISTENING"} for i in range(10)
     ])
     r = client.get("/activations?limit=3")
     assert r.status_code == 200
+    assert r.json()["count"] == 3
+
+
+def test_endpoint_window_s_echoed_and_filters(client, monkeypatch, tmp_path):
+    import time
+    _empty_all(monkeypatch, tmp_path)
+    now = time.time()
+    _seed_state_history(monkeypatch, tmp_path, [
+        {"ts": now - 30, "from": "IDLE", "to": "LISTENING"},
+        {"ts": now - 50000, "from": "IDLE", "to": "LISTENING"},
+    ])
+    r = client.get("/activations?window_s=3600")
+    assert r.status_code == 200
     body = r.json()
-    assert body["count"] == 3
-    assert [e["ts"] for e in body["events"]] == [19.0, 18.0, 17.0]
+    assert body["window_s"] == 3600
+    assert body["count"] == 1
 
 
 def test_endpoint_limit_out_of_range_is_422(client):
@@ -296,23 +315,26 @@ def test_endpoint_limit_out_of_range_is_422(client):
     assert client.get("/activations?limit=99999").status_code == 422
 
 
+def test_endpoint_window_out_of_range_is_422(client):
+    assert client.get("/activations?window_s=0").status_code == 422
+    assert client.get("/activations?window_s=999999").status_code == 422
+
+
 def test_endpoint_subblock_failure_isolation(client, monkeypatch, tmp_path):
-    """If the aggregator itself blows up, the route returns an empty feed
-    (200) rather than a 500 — the S._safe wrap."""
+    """If the whole merge raises, the endpoint degrades to an empty feed
+    (S._safe default), never 500."""
     _empty_all(monkeypatch, tmp_path)
 
     def _boom(*a, **k):
-        raise RuntimeError("merge blew up")
+        raise RuntimeError("merge exploded")
 
     monkeypatch.setattr(activations, "merge_activations", _boom)
     r = client.get("/activations")
     assert r.status_code == 200
-    body = r.json()
-    assert body["count"] == 0 and body["events"] == []
-    assert isinstance(body["ts_now"], (int, float))
+    assert r.json()["count"] == 0
 
 
-# ---- auth tier (FAMILY) --------------------------------------------------
+# ---- auth tier -----------------------------------------------------------
 
 
 @pytest.fixture
@@ -329,8 +351,8 @@ def lan_client():
 
 def test_activations_is_family_tier_401_without_token(enforce, lan_client):
     """A LAN client with no token must be rejected — /activations is FAMILY
-    (the feed carries heard text + announced notifications, a notch above the
-    public /state snapshot)."""
+    (the feed carries announced-notification text + wake fires, a notch above
+    the public /state snapshot)."""
     r = lan_client.get("/activations")
     assert r.status_code == 401
     assert "family" in r.json()["detail"]["error"]
@@ -371,17 +393,30 @@ def test_signals_section_and_chip_render(client):
     assert ">Activations</a>" in nav
 
 
+def test_signals_window_selector_and_sparkline_render(client):
+    """The 1h/6h/24h window selector + the time-axis sparkline are present."""
+    html = _signals_html(client)
+    sec = html.split('id="sec-activations"', 1)[1]
+    assert 'data-testid="activations-windows"' in sec
+    assert 'data-testid="activations-sparkline"' in sec
+    # The three window options.
+    assert "'1h'" in sec and "'6h'" in sec and "'24h'" in sec
+    assert "3600" in sec and "21600" in sec and "86400" in sec
+
+
 def test_signals_activation_row_testids_present(client):
     html = _signals_html(client)
     for tid in (
         "activations-list", "activation-row", "activation-kind",
-        "activation-label", "activation-ago", "activations-empty",
+        "activation-label", "activation-ago", "activation-detail",
+        "activations-empty",
     ):
         assert f'data-testid="{tid}"' in html, tid
 
 
-def test_signals_activations_reads_endpoint(client):
-    """The section polls the read-only /activations endpoint."""
+def test_signals_activations_reads_endpoint_with_window(client):
+    """The section polls the read-only /activations endpoint with window_s."""
     html = _signals_html(client)
     sec = html.split('id="sec-activations"', 1)[1]
     assert "/activations" in sec
+    assert "window_s=" in sec

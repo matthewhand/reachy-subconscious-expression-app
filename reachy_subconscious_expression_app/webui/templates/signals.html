@@ -430,23 +430,29 @@
 </section>
 
 
-<!-- M50.3.1 — unified activations timeline: one chronological strip that
-     merges recent activation EVENTS across subsystems (wake/heard,
-     notifications announced, auto-quiet, guard engage, guardian state) into
-     a single newest-first feed. Read-only: polls GET /activations (FAMILY).
-     Each row is colour-coded by `kind`; timestamps render relative. The
-     guardian contributes only the CURRENT transition (no history is
-     published) — see webui/activations.py. -->
+<!-- M50.3.1 — unified activations timeline: a sparkline along a horizontal
+     time axis (1h / 6h / 24h selectable) + a detailed list of the last ~20
+     line-items. Merges recent activation EVENTS across subsystems — wake-word
+     fires (model + score), announced notifications (message + source +
+     urgency), auto-quiet activations (RMS at trigger), and guardian lifecycle
+     transitions (from -> to). Read-only: polls GET /activations (FAMILY).
+     Each row is colour-coded by `kind`; timestamps render relative. -->
 <section id="sec-activations" x-data="{
     events: [],
+    windowS: 21600,            /* default 6h */
+    windows: [
+      { s: 3600,  label: '1h' },
+      { s: 21600, label: '6h' },
+      { s: 86400, label: '24h' },
+    ],
     poll: null,
+    now: Math.floor(Date.now()/1000),
     kindColor(k) {
       return ({
-        wake:   '#16a34a',
-        notify: '#2563eb',
-        guard:  '#dc2626',
-        quiet:  '#ea580c',
-        state:  '#7c3aed',
+        wake:   '#16a34a',   /* green  */
+        notify: '#2563eb',   /* blue   */
+        quiet:  '#ea580c',   /* orange */
+        state:  '#7c3aed',   /* purple */
       })[k] || '#6b7280';
     },
     fmtAgo(ts) {
@@ -459,50 +465,132 @@
       if (h < 24) return h + 'h ago';
       return Math.floor(h / 24) + 'd ago';
     },
+    /* x position (0..1000) along the time axis: 0 = windowS ago, 1000 = now. */
+    sparkX(ts) {
+      const span = this.windowS || 1;
+      const f = Math.min(1, Math.max(0, 1 - (this.now - ts) / span));
+      return (f * 1000).toFixed(1);
+    },
+    get listEvents() { return this.events.slice(0, 20); },
     async fetchEvents() {
       try {
-        const r = await fetch('/activations?limit=50');
+        const r = await fetch('/activations?limit=50&window_s=' + this.windowS);
         const body = await r.json();
+        this.now = Math.floor((body.ts_now || (Date.now()/1000)));
         this.events = body.events || [];
       } catch (e) { console.warn('M50.3.1 activations fetch failed', e); }
     },
+    setWindow(s) { this.windowS = s; this.fetchEvents(); },
   }" x-init="
     fetchEvents();
     poll = setInterval(() => fetchEvents(), 5000);
   ">
   <h3>Activations timeline (M50.3.1)</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
-    What just happened, merged newest-first across subsystems: wake/heard
-    utterances, announced notifications, auto-quiet activations, and the
-    current guardian / guard-mode state. Read-only from
-    <code>GET /activations</code>.
+    What just happened, merged newest-first across subsystems: wake-word fires,
+    announced notifications, auto-quiet activations, and guardian state
+    transitions. Read-only from <code>GET /activations</code>.
   </p>
+
+  <!-- window selector: 1h / 6h / 24h -->
+  <div style="display:flex;gap:6px;margin:6px 0 8px 0" data-testid="activations-windows">
+    <template x-for="w in windows" :key="w.s">
+      <button type="button" class="chip"
+              :data-testid="'activations-window-' + w.label"
+              :style="windowS === w.s
+                ? 'background:#2563eb;color:#fff;border-color:#2563eb'
+                : ''"
+              @click="setWindow(w.s)"
+              x-text="w.label"></button>
+    </template>
+  </div>
+
+  <!-- sparkline along a horizontal time axis: one tick per event, coloured by
+       kind, positioned by ts within the selected window. Older <- | -> newer. -->
+  <svg viewBox="0 0 1000 48" preserveAspectRatio="none"
+       data-testid="activations-sparkline"
+       style="width:100%;height:48px;display:block;background:#0e0e0e;border:1px solid #1f1f1f;border-radius:6px">
+    <!-- baseline axis -->
+    <line x1="0" y1="40" x2="1000" y2="40" stroke="#333" stroke-width="1"/>
+    <template x-for="(ev, i) in events" :key="i">
+      <line :x1="sparkX(ev.ts)" :x2="sparkX(ev.ts)" y1="8" y2="40"
+            :stroke="kindColor(ev.kind)" stroke-width="3" stroke-linecap="round"
+            data-testid="spark-tick">
+        <title x-text="ev.label + ' — ' + fmtAgo(ev.ts)"></title>
+      </line>
+    </template>
+  </svg>
+  <div style="display:flex;justify-content:space-between;font-size:10px;color:#666;margin-top:2px">
+    <span x-text="windows.find(w => w.s === windowS) ? windows.find(w => w.s === windowS).label + ' ago' : ''"></span>
+    <span>now</span>
+  </div>
 
   <template x-if="events.length === 0">
     <p class="muted" style="font-size:11px" data-testid="activations-empty">
-      No recent activations recorded.
+      No recent activations recorded in this window.
     </p>
   </template>
 
+  <!-- detailed list: last ~20 line-items, FULL per-kind detail -->
   <template x-if="events.length > 0">
-    <ul style="list-style:none;padding:0;margin:0;font-size:12px"
+    <ul style="list-style:none;padding:0;margin:8px 0 0 0;font-size:12px"
         data-testid="activations-list">
-      <template x-for="(ev, i) in events" :key="i">
-        <li style="display:flex;gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid #1a1a1a"
+      <template x-for="(ev, i) in listEvents" :key="i">
+        <li style="display:flex;flex-direction:column;gap:2px;padding:5px 0;border-bottom:1px solid #1a1a1a"
             data-testid="activation-row">
-          <span :style="'background:' + kindColor(ev.kind) +
-                        ';color:#fff;padding:1px 7px;border-radius:8px;' +
-                        'font-size:10px;font-weight:600;min-width:46px;text-align:center'"
-                data-testid="activation-kind"
-                x-text="ev.kind"></span>
-          <span style="flex:1;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-                data-testid="activation-label"
-                x-text="ev.label"></span>
-          <span style="color:#888;font-size:11px;white-space:nowrap"
-                data-testid="activation-ago"
-                x-text="fmtAgo(ev.ts)"></span>
-          <span style="color:#555;font-size:10px;white-space:nowrap"
-                x-text="ev.source"></span>
+          <div style="display:flex;gap:10px;align-items:center">
+            <span :style="'background:' + kindColor(ev.kind) +
+                          ';color:#fff;padding:1px 7px;border-radius:8px;' +
+                          'font-size:10px;font-weight:600;min-width:46px;text-align:center'"
+                  data-testid="activation-kind"
+                  x-text="ev.kind"></span>
+            <span style="flex:1;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+                  data-testid="activation-label"
+                  x-text="ev.label"></span>
+            <span style="color:#888;font-size:11px;white-space:nowrap"
+                  data-testid="activation-ago"
+                  x-text="fmtAgo(ev.ts)"></span>
+            <span style="color:#555;font-size:10px;white-space:nowrap"
+                  x-text="ev.source"></span>
+          </div>
+          <!-- full detail, rendered per-kind -->
+          <div style="color:#9ab;font-size:11px;padding-left:56px"
+               data-testid="activation-detail">
+            <template x-if="ev.kind === 'notify'">
+              <span>
+                <span x-text="'“' + (ev.detail.message || '') + '”'"></span>
+                <span x-show="ev.detail.source" style="color:#789"
+                      x-text="' · from ' + ev.detail.source"></span>
+                <span x-show="ev.detail.urgency"
+                      :style="'margin-left:6px;padding:0 6px;border-radius:6px;font-size:10px;background:#222;color:#cdc'"
+                      x-text="ev.detail.urgency"></span>
+              </span>
+            </template>
+            <template x-if="ev.kind === 'wake'">
+              <span>
+                <span x-text="'model ' + (ev.detail.model || '?')"></span>
+                <span x-show="ev.detail.score != null"
+                      x-text="' · score ' + (ev.detail.score != null ? ev.detail.score.toFixed(2) : '')"></span>
+                <span x-show="ev.detail.state" style="color:#789"
+                      x-text="' · while ' + ev.detail.state"></span>
+              </span>
+            </template>
+            <template x-if="ev.kind === 'quiet'">
+              <span>
+                <span x-show="ev.detail.rms_avg_at_trigger != null"
+                      x-text="'rms ' + (ev.detail.rms_avg_at_trigger != null ? ev.detail.rms_avg_at_trigger.toFixed(3) : '')"></span>
+                <span x-show="ev.detail.duration_s != null"
+                      x-text="' · for ' + Math.round((ev.detail.duration_s||0)/60) + 'm'"></span>
+              </span>
+            </template>
+            <template x-if="ev.kind === 'state'">
+              <span>
+                <span x-text="ev.detail.from + ' → ' + ev.detail.to"></span>
+                <span x-show="ev.detail.reason" style="color:#789"
+                      x-text="' · ' + ev.detail.reason"></span>
+              </span>
+            </template>
+          </div>
         </li>
       </template>
     </ul>
