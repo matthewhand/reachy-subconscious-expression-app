@@ -41,7 +41,7 @@ from ..personas import current_persona
 from ..primitives import PrimitiveKind, PrimitiveRegistry
 from ..schema import MotionDesire, MotionPlan, desire_to_plan
 from ..tts import wake_cache as _wake_cache
-from ..tts_latency import tracker as _latency_tracker
+from ..tts.latency import tracker as _latency_tracker
 from . import motor_state
 
 log = logging.getLogger("motion_exec")

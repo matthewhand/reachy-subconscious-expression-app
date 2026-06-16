@@ -183,7 +183,7 @@ def register(app) -> None:
         follow-up; this JSON endpoint is the read-only surface for M20.14.3.
         """
         import os as _os
-        from reachy_subconscious_expression_app.notifications_mqtt_sub import (
+        from reachy_subconscious_expression_app.notifications.mqtt_sub import (
             active_subscriber,
             parse_topic_map,
             ADAPTERS,

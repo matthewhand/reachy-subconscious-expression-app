@@ -566,7 +566,7 @@ def default_queue() -> "NotificationQueue":
         try:
             # Local import: keeps the JSONL-only happy path free of any
             # paho dependency at module import time.
-            from ..notifications_mqtt import MQTTNotificationQueue
+            from .mqtt import MQTTNotificationQueue
             mq = MQTTNotificationQueue(connect=False)
             if mq.connect():
                 log.info("default_queue: using MQTT (host=%s)",
