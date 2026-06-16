@@ -112,7 +112,7 @@ def _default_last_played_reader() -> Optional[Dict[str, Any]]:
     motor_state goes back to idle.
     """
     try:
-        from ..recency import default_store
+        from ..expression.recency import default_store
         entries = default_store().snapshot().get("entries") or []
         candidates = [
             e for e in entries
@@ -135,7 +135,7 @@ def _default_last_played_reader() -> Optional[Dict[str, Any]]:
 def _default_mood_reader() -> Optional[Dict[str, Any]]:
     """Live M27 mood axes + top mood-category words (best-effort)."""
     try:
-        from ..mood_state import default_state
+        from ..expression.mood_state import default_state
         mood = default_state().snapshot()
         block: Dict[str, Any] = {
             "valence": round(mood.valence, 3),
@@ -143,7 +143,7 @@ def _default_mood_reader() -> Optional[Dict[str, Any]]:
             "engagement": round(mood.engagement, 3),
         }
         try:
-            from ..primitive_tags import categories_for_mood
+            from ..expression.primitive_tags import categories_for_mood
             block["top_categories"] = list(categories_for_mood(mood, top_n=3))
         except Exception:
             block["top_categories"] = []

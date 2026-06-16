@@ -96,7 +96,7 @@ def _record_mood_for_status(status: Any) -> None:
     if kind is None:
         return
     try:
-        from ..mood_state import record_event
+        from ..expression.mood_state import record_event
         record_event(kind)
     except Exception:
         log.debug("mood record_event(%s) failed (non-fatal)", kind,

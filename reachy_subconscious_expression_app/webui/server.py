@@ -865,7 +865,7 @@ def _mood_derived(axes) -> dict:
     Best-effort: a failure in the tag tables degrades to empty lists, never
     a 500 on /state."""
     try:
-        from reachy_subconscious_expression_app.primitive_tags import (
+        from reachy_subconscious_expression_app.expression.primitive_tags import (
             categories_for_mood, pool_for_mood,
         )
         from .state_source import _recency_weights
@@ -892,7 +892,7 @@ def _state_mood() -> dict:
     M27.1 — also carries `top_categories` + `candidate_primitives` (same
     derivation the WS push uses) so the Signals mood card can paint the
     full card from this block on first load."""
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     if ms._DEFAULT is None:
         baseline = ms.BASELINE
         return {

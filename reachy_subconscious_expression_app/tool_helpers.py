@@ -20,7 +20,7 @@ def get_queue():
 
 def get_registry():
     """Returns the singleton PrimitiveRegistry."""
-    from .primitives import default_registry
+    from .expression.primitives import default_registry
     return default_registry()
 
 

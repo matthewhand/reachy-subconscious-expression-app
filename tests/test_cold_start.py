@@ -47,7 +47,10 @@ def test_preamble_contains_section_headers_when_registry_loads():
 def test_preamble_returns_empty_string_on_registry_error(monkeypatch):
     """If the registry import fails, preamble is empty (graceful degrade)."""
     import sys
-    monkeypatch.setitem(sys.modules, "reachy_subconscious_expression_app.primitives", None)
+    # primitives moved to the expression/ package (2026-06-16 restructure); cold_start
+    # imports default_registry from there, so that's the path to break.
+    monkeypatch.setitem(
+        sys.modules, "reachy_subconscious_expression_app.expression.primitives", None)
     assert cold_start.cold_start_preamble() == ""
 
 

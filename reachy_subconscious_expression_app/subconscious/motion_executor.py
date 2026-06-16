@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Callable, Optional, Protocol
 
 from ..identity.personas import current_persona
-from ..primitives import PrimitiveKind, PrimitiveRegistry
+from ..expression.primitives import PrimitiveKind, PrimitiveRegistry
 from ..schema import MotionDesire, MotionPlan, desire_to_plan
 from ..tts import wake_cache as _wake_cache
 from ..tts.latency import tracker as _latency_tracker
@@ -848,7 +848,7 @@ def execute_desire(
         # tool calls) feed the same anti-repetition signal the rule-table
         # picks consume. Best-effort; never touches the motor path.
         try:
-            from ..recency import record_fire
+            from ..expression.recency import record_fire
             record_fire(stage_name, stage_kind)
         except Exception:
             log.debug("recency record failed (non-fatal)", exc_info=True)

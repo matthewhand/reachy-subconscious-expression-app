@@ -48,7 +48,7 @@ INTERVAL_S = float(os.environ.get("NARRATOR_INTERVAL_S", "120"))
 # uses primitive_tags.pool_for_mood to get the categorised primitive pool.
 import random
 
-from ..primitive_tags import MoodAxes, pool_for_mood
+from ..expression.primitive_tags import MoodAxes, pool_for_mood
 
 # Discrete-mood → mood-axes vectors (placeholder until M27 ships a live model).
 MOOD_TO_AXES: dict[str, MoodAxes] = {

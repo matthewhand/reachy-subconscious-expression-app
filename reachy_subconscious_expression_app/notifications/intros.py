@@ -189,7 +189,7 @@ def _pick_intro_primitive(req: NotificationRequest, registry) -> str | None:
             # M66 — recency-weighted draw over the union (was uniform).
             # "fixed" and "by_source" stay deterministic on purpose: the
             # operator chose those modes FOR predictability.
-            from ..recency import weighted_pick
+            from ..expression.recency import weighted_pick
             return weighted_pick(union) or random.choice(union)
         return _alive(INTRO_FALLBACK_PRIMITIVE)
 
@@ -320,7 +320,7 @@ def _build_content_primitive_sequence(
     legacy users can pin the old single-primitive behaviour. Returns
     `[body_prim]` (or `[]`) when animation is disabled, matching pre-M20.13.
     """
-    from ..primitives import default_registry
+    from ..expression.primitives import default_registry
 
     # Legacy mode: just return the body primitive (or empty), no opener/closer.
     if _notify_anim_off():

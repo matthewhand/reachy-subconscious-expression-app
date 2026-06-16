@@ -28,7 +28,7 @@ from ..behaviours.auto_quiet import spawn_default_controller
 from ..motor_lock import MotorLockHeld, motor_lock
 from ..notifications import drain_notifications_to_desires
 from ..notifications.mqtt_sub import spawn_default_subscriber
-from ..primitives import default_registry
+from ..expression.primitives import default_registry
 from ..conscious.conv_activity import conversation_activity_age_s
 from ..queue import DesiresQueue
 from ..state_paths import auto_migrate_from_tmp as _m51_auto_migrate

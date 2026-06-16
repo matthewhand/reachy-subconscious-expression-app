@@ -117,13 +117,13 @@ def _default_mood_snapshot():
     Imported lazily so this module stays import-light and a mood_state
     problem surfaces (and is swallowed) at pick time, not import time.
     """
-    from ..mood_state import default_state
+    from ..expression.mood_state import default_state
     return default_state().snapshot()
 
 
 def _default_mood_pool(mood) -> list[str]:
     """Production pool: the M27 static foundation's mood->primitives ranking."""
-    from ..primitive_tags import pool_for_mood
+    from ..expression.primitive_tags import pool_for_mood
     return list(pool_for_mood(mood))
 
 
@@ -254,7 +254,7 @@ class MicroExpressionEmitter:
                 return None
             # Reuse the M66 helper: one recency-decayed weighted draw.
             # kind=None sums dance + emotion loads — the mood pool mixes both.
-            from .. import recency
+            from ..expression import recency
             return recency.weighted_pick(pool, kind=None, rng=self._rng)
         except Exception:
             log.debug("mood-aware pick failed; rotation fallback",

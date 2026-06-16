@@ -84,7 +84,7 @@ class TranscriptTap(logging.Handler):
         if role != "user":
             return
         try:
-            from ..mood_state import record_user_turn
+            from ..expression.mood_state import record_user_turn
             record_user_turn(content)
         except Exception:
             log.debug("mood record_user_turn failed (non-fatal)",

@@ -108,7 +108,7 @@ def _posture_conflict(names: list[str], announce_text: str | None) -> str | None
 
 def _unknown_primitives(names: list[str]) -> list[str]:
     """Names not in the live registry and not posture markers."""
-    from ...primitives import default_registry
+    from ...expression.primitives import default_registry
     reg = default_registry()
     known = set(reg.dances()) | set(reg.emotions()) | _POSTURE_MARKERS
     return [n for n in names if n not in known]
@@ -186,7 +186,7 @@ def register(app) -> None:
     async def _express_by_name(name: str, kind: str,
                                ov: ExpressOverrides | None) -> JSONResponse:
         """Shared body of the two by-name routes. ``kind`` ∈ dance|emotion."""
-        from ...primitives import default_registry
+        from ...expression.primitives import default_registry
         reg = default_registry()
         catalog = reg.dances() if kind == "dance" else reg.emotions()
         if name not in catalog:
@@ -264,7 +264,7 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": conflict},
                                 status_code=400)
 
-        from ...primitives import default_registry
+        from ...expression.primitives import default_registry
         reg = default_registry()
         if req.primitives:
             # Mirror the executor: the whole list plays in order (M20.13).
@@ -282,7 +282,7 @@ def register(app) -> None:
         elif chosen in _POSTURE_MARKERS:
             kind, description = "posture", f"special posture marker {chosen!r}"
         if chosen and kind in ("dance", "emotion"):
-            from ...primitive_tags import categories_for
+            from ...expression.primitive_tags import categories_for
             cats = categories_for(chosen)
             mood = cats[0] if cats else None
 

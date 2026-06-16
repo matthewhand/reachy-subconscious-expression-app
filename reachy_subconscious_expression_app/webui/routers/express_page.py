@@ -37,8 +37,8 @@ def catalog_snapshot() -> dict:
     still gets the busy indicator and a visible "(0)" count.
     """
     try:
-        from ...primitives import default_registry
-        from ...primitive_tags import categories_for
+        from ...expression.primitives import default_registry
+        from ...expression.primitive_tags import categories_for
 
         reg = default_registry()
 

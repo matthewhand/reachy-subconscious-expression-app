@@ -36,7 +36,7 @@ def cold_start_preamble() -> str:
     if not is_enabled():
         return ""
     try:
-        from ..primitives import default_registry
+        from ..expression.primitives import default_registry
         reg = default_registry()
         dances = sorted(reg.list_dances_payload(), key=lambda d: d["name"])
         emotions = sorted(reg.list_emotions_payload(), key=lambda e: e["name"])

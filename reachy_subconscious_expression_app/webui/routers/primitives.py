@@ -83,7 +83,7 @@ class RecencyResponse(BaseModel):
 
 def _primary_mood_category(name: str) -> str | None:
     """Return the first (primary) mood category tagged for `name`, or None."""
-    from reachy_subconscious_expression_app.primitive_tags import categories_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import categories_for
     cats = categories_for(name)
     return cats[0] if cats else None
 
@@ -104,8 +104,8 @@ def register(app) -> None:
         `mood_category` is the primary (first) category from the M27 tags table,
         or null if the primitive is untagged.
         """
-        from reachy_subconscious_expression_app.primitives import default_registry
-        from reachy_subconscious_expression_app.primitive_tags import CATEGORIES
+        from reachy_subconscious_expression_app.expression.primitives import default_registry
+        from reachy_subconscious_expression_app.expression.primitive_tags import CATEGORIES
 
         reg = default_registry()
         dances_sorted = sorted(reg.dances().values(), key=lambda p: p.name)
@@ -147,8 +147,8 @@ def register(app) -> None:
         Unknown category → 404 with the list of valid categories so the client
         can self-correct.
         """
-        from reachy_subconscious_expression_app.primitives import default_registry
-        from reachy_subconscious_expression_app.primitive_tags import (
+        from reachy_subconscious_expression_app.expression.primitives import default_registry
+        from reachy_subconscious_expression_app.expression.primitive_tags import (
             CATEGORIES, primitives_for,
         )
 
@@ -186,6 +186,6 @@ def register(app) -> None:
         WHY the robot is rotating away from a primitive — sorted
         most-penalised first. Pure read: it never mutates the store.
         """
-        from reachy_subconscious_expression_app.recency import default_store
+        from reachy_subconscious_expression_app.expression.recency import default_store
 
         return JSONResponse(default_store().snapshot())

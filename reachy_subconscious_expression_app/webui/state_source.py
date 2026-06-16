@@ -337,7 +337,7 @@ def _recency_weights(names: list[str]) -> list[float]:
     Best-effort: any recency-layer failure degrades to uniform 1.0s so the
     signals tab never breaks over the anti-repetition store."""
     try:
-        from reachy_subconscious_expression_app.recency import default_store
+        from reachy_subconscious_expression_app.expression.recency import default_store
         return [round(w, 4) for w in default_store().weights(names)]
     except Exception:
         return [1.0] * len(names)
@@ -354,8 +354,8 @@ def signals_snapshot() -> dict:
     # M27 v2 — live mood (valence/arousal/engagement) + top categories
     mood_block: dict | None = None
     try:
-        from reachy_subconscious_expression_app.mood_state import default_state
-        from reachy_subconscious_expression_app.primitive_tags import (
+        from reachy_subconscious_expression_app.expression.mood_state import default_state
+        from reachy_subconscious_expression_app.expression.primitive_tags import (
             categories_for_mood, pool_for_mood,
         )
         mood = default_state().snapshot()

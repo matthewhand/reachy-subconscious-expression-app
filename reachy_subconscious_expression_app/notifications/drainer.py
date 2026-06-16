@@ -105,7 +105,7 @@ def _record_mood_announce() -> None:
     notification delivered). Best-effort bookkeeping, same contract as the
     activity diary: a mood failure must never break the drain loop."""
     try:
-        from ..mood_state import record_event
+        from ..expression.mood_state import record_event
         record_event("milestone_done")
     except Exception:
         log.debug("drainer: mood record_event failed (non-fatal)", exc_info=True)
@@ -660,8 +660,8 @@ def _build_batch_summary_desire(items: list):
     medium→curious, low→calm) via `primitives_for(category)`. Falls back
     to `thoughtful1` if the category has no live primitives.
     """
-    from ..primitives import default_registry
-    from ..primitive_tags import primitives_for
+    from ..expression.primitives import default_registry
+    from ..expression.primitive_tags import primitives_for
     from ..schema import MotionDesire, MotionDesireContext
 
     n = len(items)
@@ -708,7 +708,7 @@ def _build_batch_summary_desire(items: list):
     if pool:
         # M66 — recency-weighted draw (was the deterministic pool[0],
         # which looped the same gesture for every batch of one urgency).
-        from ..recency import weighted_pick
+        from ..expression.recency import weighted_pick
         prim = weighted_pick(pool) or pool[0]
     else:
         prim = "thoughtful1" if "thoughtful1" in reg.all() else None
@@ -751,8 +751,8 @@ def _build_desire_from_notification(req: NotificationRequest,
     layer — one notification still equals one rate-cap unit regardless
     of whether it yields 1 or 2 desires.
     """
-    from ..primitives import default_registry
-    from ..primitive_tags import primitives_for
+    from ..expression.primitives import default_registry
+    from ..expression.primitive_tags import primitives_for
     from ..schema import MotionDesire, MotionDesireContext
 
     n = _pkg()
@@ -813,7 +813,7 @@ def _build_desire_from_notification(req: NotificationRequest,
             # M66 — recency-weighted draw (was the deterministic pool[0],
             # which played the identical body gesture for every notification
             # of one mood category).
-            from ..recency import weighted_pick
+            from ..expression.recency import weighted_pick
             body_prim = weighted_pick(pool) or pool[0]
         else:
             body_prim = "thoughtful1" if "thoughtful1" in reg.all() else None

@@ -1257,7 +1257,7 @@ class Guardian:
             # bookkeeping (same contract as the activity diary): mood must
             # never break a sleep transition.
             try:
-                from ..mood_state import record_event
+                from ..expression.mood_state import record_event
                 record_event("going_to_sleep")
             except Exception:
                 log.debug("mood record_event(going_to_sleep) failed (non-fatal)",
@@ -1312,7 +1312,7 @@ class Guardian:
             # mood. Best-effort bookkeeping (same contract as the activity
             # diary): mood must never break the wake path.
             try:
-                from ..mood_state import record_event
+                from ..expression.mood_state import record_event
                 record_event("wake")
             except Exception:
                 log.debug("mood record_event(wake) failed (non-fatal)",
@@ -2383,7 +2383,7 @@ class Guardian:
             if reachy is None:
                 return
             try:
-                from ..primitives import PrimitiveRegistry
+                from ..expression.primitives import PrimitiveRegistry
                 from ..subconscious.motion_executor import build_move
                 prim = PrimitiveRegistry().get(name)
                 kind = prim.kind if prim is not None else "emotion"

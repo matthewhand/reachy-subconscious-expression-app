@@ -146,7 +146,7 @@ def instructor_llm(
     # names in the system prompt so the model doesn't invent (celebrate1,
     # warm1, gentle1 etc. that don't exist).
     try:
-        from ..primitives import default_registry
+        from ..expression.primitives import default_registry
         valid_prims = sorted(default_registry().all().keys())
         vocab_addendum = (
             "\n\nWhen filling `primitives`, choose ONLY from this list of "
@@ -180,7 +180,7 @@ def instructor_llm(
 
     # Drop any primitive names the model invented despite the prompt.
     try:
-        from ..primitives import default_registry
+        from ..expression.primitives import default_registry
         valid = set(default_registry().all().keys())
         bad = [p for p in (desire.primitives or []) if p not in valid]
         if bad:
