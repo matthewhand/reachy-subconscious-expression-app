@@ -567,6 +567,34 @@ def test_emotion_failure_does_not_wedge_the_patrol():
     assert rec.announces              # alert still spoken
 
 
+def test_announce_failure_does_not_break_lockon():
+    """A throwing announce must not skip the tracking-state transition — else
+    the once-per-lock-on debounce is defeated and the next step re-fires."""
+    def boom(_text):
+        raise RuntimeError("tts backend down")
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]])
+    ctrl.announce = boom           # make_controller hardcodes announce; override
+    ctrl.step()
+    assert ctrl.tracking is True          # locked on despite announce error
+    assert ctrl._tracked_label == "person"
+    assert rec.tracks == [det]            # track still happened
+
+
+def test_track_failure_does_not_break_lockon():
+    """A throwing track must still leave the controller in the tracking state
+    (track re-runs every step, so the initial failure self-heals)."""
+    def boom(_det):
+        raise RuntimeError("motor track failed")
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]])
+    ctrl.track = boom              # make_controller hardcodes track; override
+    ctrl.step()
+    assert ctrl.tracking is True          # state set despite track error
+    assert ctrl._tracked_label == "person"
+    assert rec.announces                  # alert still spoken first
+
+
 def test_no_emotion_when_none_injected():
     """play_emotion=None (e.g. a minimal harness) -> no emotion, no error."""
     det = FakeDetection("person", 0.9)

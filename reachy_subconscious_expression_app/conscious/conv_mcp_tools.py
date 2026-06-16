@@ -298,11 +298,21 @@ class MCPHost:
         await self._stack.__aenter__()
         for bridge_id in self._bridge_ids:
             try:
-                tools = await self._opener(self._stack, bridge_id)
-            except Exception:
+                # Per-bridge timeout so ONE wedged bridge (HA unreachable / slow
+                # stdio handshake) is cancelled IN THIS task — anyio then runs
+                # stdio_client's cancel handling that terminates the uvx
+                # subprocess — instead of hanging the whole setup. A
+                # fut.result() timeout in start() cannot cancel a task, so
+                # without this a wedged bridge leaked the uvx process + a
+                # pending task (contradicting the module's no-zombie guarantee).
+                tools = await asyncio.wait_for(
+                    self._opener(self._stack, bridge_id),
+                    timeout=self._setup_timeout_s)
+            except Exception:  # incl. asyncio.TimeoutError (a wedged bridge)
                 self.failed.append(bridge_id)
-                log.warning("MCP bridge %r failed to open/list — skipped "
-                            "(conv unaffected)", bridge_id, exc_info=True)
+                log.warning("MCP bridge %r failed to open/list within %.0fs — "
+                            "skipped (conv unaffected)", bridge_id,
+                            self._setup_timeout_s, exc_info=True)
                 continue
             self.opened[bridge_id] = list(tools or [])
             log.info("MCP bridge %r opened: %d tools", bridge_id,
@@ -315,7 +325,17 @@ class MCPHost:
         if self._loop is None:
             raise RuntimeError("MCP host loop failed to start")
         fut = asyncio.run_coroutine_threadsafe(self._setup(), self._loop)
-        fut.result(timeout=self._setup_timeout_s)
+        # _setup bounds EACH bridge by setup_timeout_s and never re-raises per
+        # bridge, so it completes in ~N*setup_timeout_s worst case. This outer
+        # wait is a hard backstop; if it ever fires, cancel the setup task so a
+        # half-open stack can't leak.
+        backstop = self._setup_timeout_s * max(1, len(self._bridge_ids)) + 5.0
+        try:
+            fut.result(timeout=backstop)
+        except Exception:
+            fut.cancel()
+            log.warning("MCP host setup exceeded %.0fs backstop — cancelled "
+                        "(conv unaffected)", backstop, exc_info=True)
 
     def conv_tools(self, *, timeout_s: Optional[float] = None) -> List[_ConvMCPTool]:
         """Wrap every opened remote tool as a namespaced conv tool."""

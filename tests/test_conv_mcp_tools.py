@@ -479,3 +479,33 @@ def test_host_start_open_and_close_lifecycle():
         host.close()
     assert probe.closed is True
     assert host._loop is None
+
+
+def test_wedged_bridge_is_cancelled_skipped_not_hung():
+    """A bridge that HANGS during open is bounded by the per-bridge setup
+    timeout, cancelled in-task (so anyio can terminate its uvx subprocess),
+    marked failed, and does NOT hang setup — the healthy bridge still opens.
+
+    Regression: start() previously used fut.result(timeout) which cannot cancel
+    a wedged _setup task, leaking the uvx subprocess + a pending task and
+    contradicting the module's no-zombie guarantee.
+    """
+    cancelled = {"hit": False}
+
+    async def opener(stack, bridge_id):
+        if bridge_id == "wedged":
+            try:
+                await asyncio.sleep(30)          # simulate a hung stdio handshake
+            except asyncio.CancelledError:
+                cancelled["hit"] = True          # cancellation reached the opener
+                raise
+        return [FakeProxyTool(f"{bridge_id}_tool")]
+
+    host = MCPHost(["wedged", "good"], opener=opener, setup_timeout_s=0.3)
+    host.start()
+    try:
+        assert "wedged" in host.failed           # bounded + skipped, not hung
+        assert "good" in host.opened             # the healthy bridge still opened
+        assert cancelled["hit"] is True          # the wedged opener was cancelled
+    finally:
+        host.close()

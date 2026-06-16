@@ -77,12 +77,14 @@ Env
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
 import re
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -359,9 +361,10 @@ class GuardGallery:
             return False
         side = self.root / f"{eid}.json"
         try:
-            meta = json.loads(side.read_text("utf-8"))
-            meta.update(fields)
-            self._atomic_write(side, json.dumps(meta).encode("utf-8"))
+            with self._sidecar_lock():
+                meta = json.loads(side.read_text("utf-8"))
+                meta.update(fields)
+                self._atomic_write(side, json.dumps(meta).encode("utf-8"))
             return True
         except Exception:  # noqa: BLE001
             log.debug("guard.gallery: sidecar patch failed (non-fatal)",
@@ -429,24 +432,25 @@ class GuardGallery:
             return False
         side = self.root / f"{eid}.json"
         try:
-            meta = json.loads(side.read_text("utf-8"))
-            yolo_labels = [
-                d.get("label") for d in (yolo_detections or [])
-                if isinstance(d, dict) and d.get("label")
-            ]
-            meta["_yolo"] = yolo_labels
-            consensus = compute_consensus(yolo_labels, llm_labels)
-            meta["consensus"] = consensus
-            meta["analyzed"] = True
-            if llm_labels is not None:
-                # LLM verdict REPLACES the detector's detections (it trumps).
-                meta["detections"] = [
-                    {"label": lab, "source": "llm"} for lab in llm_labels
+            with self._sidecar_lock():
+                meta = json.loads(side.read_text("utf-8"))
+                yolo_labels = [
+                    d.get("label") for d in (yolo_detections or [])
+                    if isinstance(d, dict) and d.get("label")
                 ]
-                meta["llm_description"] = llm_description or ""
-            elif "detections" not in meta:
-                meta.setdefault("detections", list(yolo_detections or []))
-            self._atomic_write(side, json.dumps(meta).encode("utf-8"))
+                meta["_yolo"] = yolo_labels
+                consensus = compute_consensus(yolo_labels, llm_labels)
+                meta["consensus"] = consensus
+                meta["analyzed"] = True
+                if llm_labels is not None:
+                    # LLM verdict REPLACES the detector's detections (it trumps).
+                    meta["detections"] = [
+                        {"label": lab, "source": "llm"} for lab in llm_labels
+                    ]
+                    meta["llm_description"] = llm_description or ""
+                elif "detections" not in meta:
+                    meta.setdefault("detections", list(yolo_detections or []))
+                self._atomic_write(side, json.dumps(meta).encode("utf-8"))
             return True
         except Exception:  # noqa: BLE001
             log.debug("guard.gallery: annotate_consensus failed (non-fatal)",
@@ -724,6 +728,43 @@ class GuardGallery:
                 p.unlink(missing_ok=True)
             except OSError:
                 log.debug("guard.gallery: unlink %s failed", p, exc_info=True)
+
+    @contextmanager
+    def _sidecar_lock(self):
+        """Cross-PROCESS advisory lock serialising sidecar read-modify-writes.
+
+        The WebUI pin/unpin path and the patrol/backfill annotate path run in
+        SEPARATE processes (uvicorn sidecar vs guardian). Both do
+        read-JSON -> mutate -> atomic-write; os.replace makes each write atomic
+        but not the read-modify-write as a whole, so without this they race and
+        last-writer-wins on the WHOLE dict — a pin could silently drop a freshly
+        written ``consensus``/``detections`` (demoting a real detection frame to
+        evictable), or an annotate could drop a pin. One process-shared lock
+        file serialises them; the critical section is a tiny JSON rewrite so
+        contention is negligible, and flock releases automatically if a holder
+        dies. Best-effort: if locking is unavailable we proceed unlocked rather
+        than fail the write (matches the module's never-raise contract)."""
+        lock_path = self.root / ".sidecar.lock"
+        fh = None
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            fh = open(lock_path, "w")
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        except Exception:  # noqa: BLE001 — locking unavailable -> best-effort
+            if fh is not None:
+                try:
+                    fh.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                fh = None
+        try:
+            yield
+        finally:
+            if fh is not None:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                finally:
+                    fh.close()
 
     def _atomic_write(self, path: Path, data: bytes) -> None:
         """Write bytes via tmp-file + os.replace so a reader never sees a

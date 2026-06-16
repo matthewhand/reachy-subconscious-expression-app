@@ -629,11 +629,25 @@ class PatrolController:
         no more panning) until the lost-timeout brings us back to patrol.
         """
         best = self._best(detections)
-        self.announce(self._alert_text(detections))
+        # announce + track are best-effort like the sibling side-effects below:
+        # a raise here MUST NOT skip the tracking-state transition, else the
+        # once-per-lock-on debounce (which keys off ``tracking``) is defeated
+        # and the next sweep step re-fires the whole alert/alarm/burst on the
+        # same target. (track() also re-runs every _step_tracking, so a failed
+        # initial track self-heals on the next step.)
+        try:
+            self.announce(self._alert_text(detections))
+        except Exception:  # noqa: BLE001
+            log.warning("guard patrol: announce failed on lock-on (non-fatal)",
+                        exc_info=True)
         self._play_alert_emotion()
         self._fire_light_alarm()
         self._start_burst_capture(detections)
-        self.track(best)
+        try:
+            self.track(best)
+        except Exception:  # noqa: BLE001
+            log.warning("guard patrol: initial track failed on lock-on "
+                        "(non-fatal; re-tracked next step)", exc_info=True)
         self.tracking = True
         self._tracked_label = best.label
         self._lost_cycles = 0
@@ -776,10 +790,14 @@ class PatrolController:
 
         Best-effort: with no ``consume_pan_request`` hook (the default) this
         is a no-op. Otherwise it reads + clears the contract; a recognised
-        direction repositions the sweep cursor to the matching extreme/centre
-        AND drops any active tracking so the next pan goes to the requested
-        spot. The whole thing is wrapped — a hook/contract failure must never
-        wedge the sweep step, so it falls through to a normal sweep on error."""
+        direction repositions the sweep cursor to the matching extreme/centre.
+        Consulted ONLY on a sweep step (``_step_sweep``), never while tracking a
+        target, and it does not touch the tracking state — so a request that
+        arrives mid-lock-on is QUEUED in the contract file and honoured on the
+        first sweep step after tracking ends (it is deferred, not dropped, and
+        not interrupting an active lock-on by design). The whole thing is
+        wrapped — a hook/contract failure must never wedge the sweep step, so it
+        falls through to a normal sweep on error."""
         if self.consume_pan_request is None:
             return
         try:

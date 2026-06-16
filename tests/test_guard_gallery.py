@@ -289,3 +289,87 @@ def test_list_entries_pagination(tmp_path):
     assert [m["ts"] for m in g.list_entries(offset=2, limit=2)] == [2, 1]
     assert [m["ts"] for m in g.list_entries(offset=4, limit=2)] == [0]
     assert g.list_entries(offset=10, limit=2) == []
+
+
+def test_concurrent_pin_and_annotate_do_not_lose_updates(tmp_path):
+    """Concurrency smoke for the _sidecar_lock: heavy concurrent pin +
+    annotate_consensus churn on the SAME sidecar must not deadlock, error, or
+    corrupt the file, and both writers' fields end up applied. (The lost-update
+    race the lock actually fixes is cross-PROCESS — the GIL hides it in-thread —
+    so the deterministic serialisation guarantee is pinned by
+    test_sidecar_lock_serialises_writers below; this test guards against a
+    deadlock/corruption regression in the lock itself.)"""
+    import json
+    import threading
+
+    g = _gallery(tmp_path)
+    eid = g.save(_jpg(), ts=1.0, body_yaw=0.0)
+    N = 200
+    errors = []
+
+    def annotator():
+        try:
+            for _ in range(N):
+                g.annotate_consensus(eid, yolo_detections=[{"label": "person"}],
+                                     llm_labels=["person"])
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    def pinner():
+        try:
+            for _ in range(N):
+                g.pin(eid)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    ta = threading.Thread(target=annotator)
+    tb = threading.Thread(target=pinner)
+    ta.start(); tb.start()
+    ta.join(15); tb.join(15)
+    assert not errors, errors
+    meta = json.loads((g.root / f"{eid}.json").read_text("utf-8"))
+    assert meta.get("pinned") is True       # the pin was not clobbered
+    assert meta.get("consensus")            # the consensus was not clobbered
+    assert meta.get("analyzed") is True
+
+
+def test_sidecar_lock_serialises_writers(tmp_path):
+    """Deterministic guard for the fix: while one holder is inside the
+    _sidecar_lock critical section, a second writer BLOCKS until release. This
+    mutual exclusion is what stops the cross-process pin/annotate lost-update
+    race (flock serialises across separate open-file-descriptions)."""
+    import threading
+    import time
+
+    g = _gallery(tmp_path)
+    eid = g.save(_jpg(), ts=1.0)
+    started = threading.Event()
+    release = threading.Event()
+    second_done = threading.Event()
+
+    def holder():
+        with g._sidecar_lock():
+            started.set()
+            release.wait(5)          # hold the lock until told to release
+
+    h = threading.Thread(target=holder)
+    h.start()
+    assert started.wait(5)
+
+    def second():
+        g.pin(eid)                   # must block on the held lock
+        second_done.set()
+
+    s = threading.Thread(target=second)
+    s.start()
+    # While the lock is held, the second writer cannot complete. (Negative
+    # assertion over a window — load only makes it more robust.)
+    time.sleep(0.3)
+    assert not second_done.is_set(), "second writer ran while the lock was held"
+
+    release.set()                    # let the holder exit -> lock frees
+    assert second_done.wait(5), "second writer never acquired the freed lock"
+    h.join(5)
+    s.join(5)
+    import json
+    assert json.loads((g.root / f"{eid}.json").read_text("utf-8")).get("pinned") is True
