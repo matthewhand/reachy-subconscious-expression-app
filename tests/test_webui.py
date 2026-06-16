@@ -427,6 +427,55 @@ def test_guard_m107_preserves_every_prior_testid(client):
         assert f'data-testid="{tid}"' in html, tid
 
 
+# --------------------------------------------------------------------------
+# M109 — panorama as a first-class gallery mode (per-session stitch)
+# --------------------------------------------------------------------------
+
+
+def test_guard_m109_panorama_mode_testids_in_gallery_zone(client):
+    """M109 adds the per-session panorama MODE view + the quick mode toggle +
+    the session pager to the EVENT GALLERY zone, without disturbing M104/M105/
+    M100. Assert the new testids exist and land inside the gallery zone."""
+    html = _guard_html_text(client)
+    i_gal = html.index('data-testid="guard-zone-gallery"')
+    i_ctl = html.index('data-testid="guard-zone-controls"')
+    for tid in ("guard-panorama-mode-toggle", "guard-panorama-mode-view",
+                "guard-panorama-main", "guard-session-list",
+                "guard-session-pager"):
+        pos = html.index(f'data-testid="{tid}"')
+        assert i_gal < pos < i_ctl, (tid, pos)
+
+
+def test_guard_m109_quick_toggle_puts_registry_key(client):
+    """The quick toggle flips guard_panorama_mode via PUT /config without
+    leaving the tab, and the mode is read from /config in loadArm."""
+    html = _guard_html_text(client)
+    assert "/config/guard_panorama_mode" in html
+    assert "togglePanoMode" in html
+    assert "guard_panorama_mode" in html          # read in loadArm
+    assert "panoMode" in html
+
+
+def test_guard_m109_session_view_uses_session_routes(client):
+    """The mode-on view is driven by /guard/panorama/sessions (list) and
+    /guard/panorama?session= (per-session stitch)."""
+    html = _guard_html_text(client)
+    assert "/guard/panorama/sessions" in html
+    assert "/guard/panorama?session=" in html
+    assert "fetchSessions" in html
+    assert "selectSession" in html
+
+
+def test_guard_m109_off_state_recent_strip_preserved(client):
+    """When the mode is OFF the recent strip + one-off Panorama button render
+    (gated x-show); M109 must keep the M104/M105 surface intact."""
+    html = _guard_html_text(client)
+    assert 'data-testid="guard-gallery-strip-mode"' in html
+    assert 'x-show="!panoMode"' in html
+    for tid in ("guard-recent-strip", "guard-panorama-open", "guard-browse-all"):
+        assert f'data-testid="{tid}"' in html, tid
+
+
 def test_guard_content_moved_off_signals(client):
     """The guard camera stream + gallery now live ONLY on the Guard tab — the
     Signals tab must not still embed them (regression guard against a stale

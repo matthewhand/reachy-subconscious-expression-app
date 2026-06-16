@@ -458,6 +458,141 @@ def build_panorama(
         reps, gallery.read_image, px_per_rad=px_per_rad)
 
 
+# -- M109 — per-session grouping + per-session stitch -----------------------
+# The patrol stamps every gallery sidecar with a ``session`` id (the
+# ``GuardGallery.new_session`` ``sess-<int>`` tag); M109 groups frames by it and
+# stitches one panorama per session, so the Event Gallery can show a panorama per
+# patrol instead of one rolling recent strip. Read-only over the gallery; the
+# stitch reuses the exact M104 bucketing + detection-on-top compositing.
+
+# How many recent entries to scan when building the sessions list / a single
+# session's panorama. Bounded so a huge gallery can't allocate unboundedly; one
+# session is a handful of sweep frames, so a few hundred covers many sessions.
+DEFAULT_SESSION_SCAN_LIMIT = 600
+# Default cap on how many distinct sessions the sessions-list returns (newest
+# first). The UI pages through this; a bound keeps the JSON + DOM small.
+DEFAULT_SESSIONS_LIMIT = 60
+
+
+def _session_of(meta: dict) -> str | None:
+    """Return a frame's ``session`` id as a non-empty string, or ``None``.
+
+    A frame with no usable session can't be grouped into a per-session
+    panorama, so it is dropped from session grouping (it still appears in the
+    flat recent strip / Browse-all)."""
+    sid = meta.get("session")
+    if sid is None:
+        return None
+    sid = str(sid).strip()
+    return sid or None
+
+
+def group_entries_by_session(entries: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Group ``entries`` by their sidecar ``session`` id, NEWEST SESSION FIRST.
+
+    ``entries`` is the gallery's newest-first list (as from
+    :meth:`GuardGallery.list_entries`). Returns ``[(session_id, [members...]),
+    ...]`` where the sessions are ordered by their NEWEST member's ``ts``
+    (descending) and each session's members preserve the input (newest-first)
+    order. Frames with no usable ``session`` id are dropped.
+    """
+    order: list[str] = []
+    groups: dict[str, list[dict]] = {}
+    for m in entries:
+        if not isinstance(m, dict):
+            continue
+        sid = _session_of(m)
+        if sid is None:
+            continue
+        if sid not in groups:
+            groups[sid] = []
+            order.append(sid)
+        groups[sid].append(m)
+    # Sort sessions by their newest member's ts (entries are newest-first, but a
+    # session's frames may be interleaved across the scan window, so compute the
+    # max ts per group rather than trusting first-seen order).
+    def _newest_ts(sid: str) -> float:
+        return max((m.get("ts", 0) or 0) for m in groups[sid])
+
+    order.sort(key=_newest_ts, reverse=True)
+    return [(sid, groups[sid]) for sid in order]
+
+
+def list_sessions(
+    gallery,
+    *,
+    scan_limit: int = DEFAULT_SESSION_SCAN_LIMIT,
+    sessions_limit: int = DEFAULT_SESSIONS_LIMIT,
+) -> list[dict]:
+    """Distinct guard sessions NEWEST-FIRST with per-session frame stats.
+
+    Reads up to ``scan_limit`` recent gallery entries, groups them by
+    ``session`` and returns ``[{session, count, latest_ts}, ...]`` newest-first
+    (by ``latest_ts``), bounded to ``sessions_limit`` entries. ``count`` is the
+    number of scanned frames in that session (within the scan window) and
+    ``latest_ts`` is the session's newest frame timestamp. Best-effort: a
+    missing / unreadable gallery reads back as an empty list, never raises.
+    """
+    try:
+        entries = gallery.list_entries(limit=scan_limit)
+    except Exception:  # noqa: BLE001
+        log.debug("guard.panorama: list_entries failed (non-fatal)",
+                  exc_info=True)
+        return []
+    grouped = group_entries_by_session(entries)
+    out: list[dict] = []
+    for sid, members in grouped[:max(0, sessions_limit)]:
+        latest = max((m.get("ts", 0) or 0) for m in members)
+        out.append({"session": sid, "count": len(members),
+                    "latest_ts": latest})
+    return out
+
+
+def latest_session_id(gallery, *, scan_limit: int = DEFAULT_SESSION_SCAN_LIMIT
+                      ) -> str | None:
+    """The newest session's id (for the UI's prominent latest panorama), or
+    ``None`` when the gallery has no session-tagged frames yet."""
+    sessions = list_sessions(gallery, scan_limit=scan_limit, sessions_limit=1)
+    return sessions[0]["session"] if sessions else None
+
+
+def build_panorama_for_session(
+    gallery,
+    session_id: str,
+    *,
+    scan_limit: int = DEFAULT_SESSION_SCAN_LIMIT,
+    bucket_width: float = BUCKET_WIDTH_RAD,
+    recency_window_s: float = RECENCY_WINDOW_S,
+    px_per_rad: float = PX_PER_RAD,
+) -> bytes | None:
+    """Stitch ONE session's frames into a panorama -> JPEG bytes.
+
+    Filters the recent gallery entries to those whose sidecar ``session`` equals
+    ``session_id``, then reuses the M104 pipeline verbatim
+    (:func:`select_panorama_frames` bucketing + detection-on-top compositing,
+    :func:`stitch_panorama`). Returns the panorama JPEG bytes, or ``None`` when
+    the session has no usable frames (caller serves a graceful empty-state).
+    Best-effort; never raises.
+    """
+    if not session_id:
+        return None
+    try:
+        entries = gallery.list_entries(limit=scan_limit)
+    except Exception:  # noqa: BLE001
+        log.debug("guard.panorama: list_entries failed (non-fatal)",
+                  exc_info=True)
+        return None
+    members = [m for m in entries
+               if isinstance(m, dict) and _session_of(m) == str(session_id)]
+    if not members:
+        return None
+    reps = select_panorama_frames(
+        members, bucket_width=bucket_width, recency_window_s=recency_window_s)
+    if not reps:
+        return None
+    return stitch_panorama(reps, gallery.read_image, px_per_rad=px_per_rad)
+
+
 def newest_entry_id(entries: list[dict]) -> str | None:
     """Id of the newest entry (entries are newest-first), for cache keying.
 

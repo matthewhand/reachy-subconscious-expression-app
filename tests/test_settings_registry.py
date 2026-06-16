@@ -37,7 +37,8 @@ def _isolate(tmp_path, monkeypatch):
               "REACHY_GUARD_EXPRESS_ORDER",
               "REACHY_GUARD_STAND_UP_STRAIGHT",
               "REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED",
-              "REACHY_GUARD_RECENT_COUNT"):
+              "REACHY_GUARD_RECENT_COUNT",
+              "REACHY_GUARD_PANORAMA_MODE"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -178,6 +179,38 @@ def test_guard_recent_count_put_roundtrip_and_bounds():
     assert rc.put({"count": 51})[0] is False      # above max
     assert rc.put({"count": "abc"})[0] is False   # non-integer
     assert rc.put({})[0] is False                 # missing field
+
+
+# ---- guard_panorama_mode (M109 — first-class panorama gallery mode) --------
+
+
+def test_guard_panorama_mode_in_snapshot_default_off():
+    snap = reg.snapshot()
+    s = next(x for x in snap if x["key"] == "guard_panorama_mode")
+    assert s["value"] == {"enabled": False}       # default OFF (recent strip)
+    assert s["auto_save"] is True                 # single bool -> instant save
+    assert s["tier"] == "family"
+    assert s["section"] == "vision"               # M106 "Vision & guard"
+    assert [f["name"] for f in s["fields"]] == ["enabled"]
+    assert s["fields"][0]["type"] == "bool"
+
+
+def test_guard_panorama_mode_put_roundtrip_and_persists():
+    s = reg.by_key("guard_panorama_mode")
+    ok, err = s.put({"enabled": True})
+    assert ok is True and err == ""
+    assert s.get() == {"enabled": True}
+    # persisted to the guard settings file (survives a reboot)
+    assert guard_settings.panorama_mode() is True
+    ok, _ = s.put({"enabled": False})
+    assert ok and s.get() == {"enabled": False}
+    assert guard_settings.panorama_mode() is False
+
+
+def test_guard_panorama_mode_put_rejects_missing_key():
+    s = reg.by_key("guard_panorama_mode")
+    ok, err = s.put({})
+    assert not ok and "enabled" in err
 
 
 def test_by_key():
@@ -434,6 +467,7 @@ def test_section_assignment_is_the_documented_mapping():
         "guard_on_boot", "guard_pan_interval", "guard_pan_angle",
         "guard_express", "guard_stand_up_straight",
         "guard_gallery_rotate_unidentified", "guard_recent_count",
+        "guard_panorama_mode",
     }
     assert by_section["behaviour"] == {
         "autosleep", "notify_batch_summary_llm", "notify_interpret_mode",

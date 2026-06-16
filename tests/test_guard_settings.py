@@ -19,6 +19,7 @@ def _isolate(tmp_path, monkeypatch):
         "REACHY_GUARD_STAND_UP_STRAIGHT",
         "REACHY_GUARD_GALLERY_ROTATE_UNIDENTIFIED",
         "REACHY_GUARD_RECENT_COUNT",
+        "REACHY_GUARD_PANORAMA_MODE",
     ):
         monkeypatch.delenv(k, raising=False)
 
@@ -198,6 +199,29 @@ def test_recent_count_malformed_file_falls_back_to_default():
     assert gs.recent_count() == gs.RECENT_COUNT_DEFAULT
     gs.GUARD_SETTINGS_FILE.write_text("{ not json")
     assert gs.recent_count() == gs.RECENT_COUNT_DEFAULT
+
+
+# ---- panorama_mode (M109 — first-class panorama gallery mode) -------------
+
+
+def test_panorama_mode_default_is_off():
+    assert gs.panorama_mode() is False
+    assert gs.settings()["panorama_mode"] is False
+
+
+def test_panorama_mode_roundtrip():
+    assert gs.set_settings(panorama_mode=True)[0] is True
+    assert gs.panorama_mode() is True
+    assert gs.set_settings(panorama_mode=False)[0] is True
+    assert gs.panorama_mode() is False
+
+
+def test_panorama_mode_env_override_wins(monkeypatch):
+    gs.set_settings(panorama_mode=False)
+    monkeypatch.setenv("REACHY_GUARD_PANORAMA_MODE", "on")
+    assert gs.panorama_mode() is True
+    monkeypatch.setenv("REACHY_GUARD_PANORAMA_MODE", "off")
+    assert gs.panorama_mode() is False
 
 
 def test_set_settings_write_failure_reports_not_raises(monkeypatch):

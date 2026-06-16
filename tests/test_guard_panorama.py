@@ -397,12 +397,14 @@ def gallery_dir(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_pano_cache():
-    """Each test starts with a cold panorama cache so a previous test's render
-    never leaks across the env-redirected gallery dir."""
+    """Each test starts with a cold panorama + sessions cache so a previous
+    test's render never leaks across the env-redirected gallery dir."""
     from reachy_subconscious_expression_app.webui.routers import guard_gallery as gg
     gg._pano_cache.update({"key": None, "bytes": None, "at": 0.0})
+    gg._sessions_cache.update({"key": None, "list": None, "at": 0.0})
     yield
     gg._pano_cache.update({"key": None, "bytes": None, "at": 0.0})
+    gg._sessions_cache.update({"key": None, "list": None, "at": 0.0})
 
 
 def test_route_404_when_no_frames(client, gallery_dir):
@@ -497,3 +499,335 @@ def test_guard_html_has_panorama_lightbox_and_testids():
     assert "layered on top" in html
     # Button is disabled when there are no frames.
     assert "count === 0" in html
+
+
+# ============================================================================
+# 11. M109 — per-session grouping + per-session stitch
+# ============================================================================
+
+
+def sentry(eid, ts, yaw, session, *, detections=None, consensus=None):
+    """A gallery sidecar dict WITH a ``session`` id (M109 grouping)."""
+    m = entry(eid, ts, yaw, detections=detections, consensus=consensus)
+    m["session"] = session
+    return m
+
+
+def test_group_by_session_newest_session_first():
+    entries = [
+        sentry("b2", 205, 0.0, "sess-200"),    # newest session, newest frame
+        sentry("b1", 201, 0.3, "sess-200"),
+        sentry("a2", 120, 0.0, "sess-100"),    # older session
+        sentry("a1", 100, 0.3, "sess-100"),
+    ]
+    grouped = P.group_entries_by_session(entries)
+    assert [sid for sid, _ in grouped] == ["sess-200", "sess-100"]
+    # members keep newest-first order within the session
+    assert [m["id"] for m in grouped[0][1]] == ["b2", "b1"]
+    assert [m["id"] for m in grouped[1][1]] == ["a2", "a1"]
+
+
+def test_group_by_session_drops_frames_without_session():
+    entries = [
+        sentry("ok", 100, 0.3, "sess-1"),
+        {"id": "nosess", "ts": 101, "body_yaw": 0.0, "detections": []},
+        {"id": "blank", "ts": 102, "body_yaw": 0.0, "session": "  ",
+         "detections": []},
+    ]
+    grouped = P.group_entries_by_session(entries)
+    assert [sid for sid, _ in grouped] == ["sess-1"]
+    assert [m["id"] for m in grouped[0][1]] == ["ok"]
+
+
+def test_group_by_session_empty():
+    assert P.group_entries_by_session([]) == []
+
+
+def test_group_by_session_orders_by_newest_member_even_when_interleaved():
+    """A session's frames may be interleaved in the scan window; ordering uses
+    each session's NEWEST member ts, not first-seen."""
+    entries = [
+        sentry("x", 300, 0.0, "sess-A"),   # newest overall -> sess-A first
+        sentry("y", 250, 0.0, "sess-B"),
+        sentry("z", 290, 0.0, "sess-B"),   # sess-B's real newest (290) < 300
+    ]
+    grouped = P.group_entries_by_session(entries)
+    assert [sid for sid, _ in grouped] == ["sess-A", "sess-B"]
+
+
+class _SessionGallery:
+    """A FakeGallery whose entries carry session ids (newest-first)."""
+
+    def __init__(self, entries, images):
+        self._entries = entries
+        self._images = images
+
+    def list_entries(self, *, limit=None, **_):
+        return list(self._entries)[:limit] if limit else list(self._entries)
+
+    def read_image(self, eid):
+        return self._images.get(eid)
+
+
+def test_list_sessions_newest_first_with_counts():
+    entries = [
+        sentry("b2", 205, 0.0, "sess-200"),
+        sentry("b1", 201, 0.3, "sess-200"),
+        sentry("a1", 100, 0.3, "sess-100"),
+    ]
+    g = _SessionGallery(entries, {})
+    sessions = P.list_sessions(g)
+    assert [s["session"] for s in sessions] == ["sess-200", "sess-100"]
+    assert sessions[0]["count"] == 2 and sessions[1]["count"] == 1
+    assert sessions[0]["latest_ts"] == 205 and sessions[1]["latest_ts"] == 100
+
+
+def test_list_sessions_bounded():
+    entries = [sentry(f"e{i}", 100 + i, 0.0, f"sess-{i}") for i in range(5)]
+    g = _SessionGallery(entries, {})
+    sessions = P.list_sessions(g, sessions_limit=2)
+    assert len(sessions) == 2
+    # newest first: highest ts == sess-4, then sess-3
+    assert [s["session"] for s in sessions] == ["sess-4", "sess-3"]
+
+
+def test_list_sessions_empty_gallery():
+    assert P.list_sessions(_SessionGallery([], {})) == []
+
+
+def test_list_sessions_swallows_list_entries_raise():
+    class Boom:
+        def list_entries(self, **_):
+            raise RuntimeError("gone")
+
+    assert P.list_sessions(Boom()) == []
+
+
+def test_latest_session_id():
+    entries = [
+        sentry("b1", 205, 0.0, "sess-200"),
+        sentry("a1", 100, 0.0, "sess-100"),
+    ]
+    g = _SessionGallery(entries, {})
+    assert P.latest_session_id(g) == "sess-200"
+    assert P.latest_session_id(_SessionGallery([], {})) is None
+
+
+def test_build_panorama_for_session_filters_to_that_session():
+    """Only the named session's frames are stitched; other sessions ignored."""
+    entries = [
+        sentry("L", 205, 0.6, "sess-200"),
+        sentry("R", 204, -0.6, "sess-200"),
+        sentry("other", 100, 0.0, "sess-100"),   # different session
+    ]
+    images = {"L": jpeg(RED), "R": jpeg(BLUE), "other": jpeg(GREEN)}
+    g = _SessionGallery(entries, images)
+    with mock.patch.object(P, "select_panorama_frames",
+                           wraps=P.select_panorama_frames) as spy:
+        with mock.patch.object(cv2, "Stitcher_create") as mk:
+            mk.return_value.stitch.return_value = (1, None)   # geometric
+            out = P.build_panorama_for_session(g, "sess-200")
+    assert out is not None and out[:2] == b"\xff\xd8"
+    # select got ONLY the two sess-200 frames
+    passed = spy.call_args[0][0]
+    assert {m["id"] for m in passed} == {"L", "R"}
+
+
+def test_build_panorama_for_session_preserves_detection_on_top():
+    """A detection-bearing frame in the session forces the geometric path (cv2
+    skipped) so it composites on top — the M104 precedence, per session."""
+    entries = [
+        sentry("empty", 205, 0.10, "sess-1"),
+        sentry("det", 204, 0.05, "sess-1",
+               detections=[{"label": "person"}], consensus="verified"),
+    ]
+    images = {"empty": jpeg(GREEN), "det": jpeg(RED)}
+    g = _SessionGallery(entries, images)
+    with mock.patch.object(cv2, "Stitcher_create") as mk:
+        st = mk.return_value
+        st.stitch.return_value = (cv2.Stitcher_OK, np.zeros((10, 10, 3), np.uint8))
+        out = P.build_panorama_for_session(g, "sess-1")
+    assert out is not None and out[:2] == b"\xff\xd8"
+    assert not st.stitch.called          # geometric used (detection on top)
+
+
+def test_build_panorama_for_session_unknown_session_returns_none():
+    entries = [sentry("a", 100, 0.0, "sess-1")]
+    g = _SessionGallery(entries, {"a": jpeg(GREEN)})
+    assert P.build_panorama_for_session(g, "sess-NOPE") is None
+    assert P.build_panorama_for_session(g, "") is None
+
+
+def test_build_panorama_for_session_swallows_list_entries_raise():
+    class Boom:
+        def list_entries(self, **_):
+            raise RuntimeError("gone")
+
+        def read_image(self, eid):
+            return None
+
+    assert P.build_panorama_for_session(Boom(), "sess-1") is None
+
+
+# ============================================================================
+# 12. M109 — routes: /guard/panorama?session= + /guard/panorama/sessions
+# ============================================================================
+
+
+def test_route_panorama_no_session_unchanged_recent_behaviour(client, gallery_dir):
+    """Back-compat: with NO ?session=, the route stitches the recent frames
+    across whatever sessions exist — the M104 behaviour, byte-for-byte path."""
+    g = GuardGallery()
+    g.new_session(100.0)
+    g.save(jpeg(RED), ts=100.0, body_yaw=0.6)
+    g.new_session(200.0)
+    g.save(jpeg(BLUE), ts=200.0, body_yaw=-0.6)
+    with mock.patch.object(P, "build_panorama_for_session") as per_sess:
+        with mock.patch.object(cv2, "Stitcher_create") as mk:
+            mk.return_value.stitch.return_value = (1, None)
+            r = client.get("/guard/panorama")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    # the no-session path must NOT route through the per-session builder
+    assert not per_sess.called
+
+
+def test_route_panorama_session_filters_to_that_session(client, gallery_dir):
+    g = GuardGallery()
+    g.new_session(100.0)
+    g.save(jpeg(GREEN), ts=100.0, body_yaw=0.0)
+    sid = g.new_session(200.0)
+    g.save(jpeg(RED), ts=200.0, body_yaw=0.6)
+    g.save(jpeg(BLUE), ts=201.0, body_yaw=-0.6)
+    with mock.patch.object(cv2, "Stitcher_create") as mk:
+        mk.return_value.stitch.return_value = (1, None)        # geometric
+        r = client.get("/guard/panorama", params={"session": sid})
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/jpeg"
+    assert r.content[:2] == b"\xff\xd8"
+
+
+def test_route_panorama_unknown_session_404(client, gallery_dir):
+    g = GuardGallery()
+    g.new_session(100.0)
+    g.save(jpeg(GREEN), ts=100.0, body_yaw=0.0)
+    r = client.get("/guard/panorama", params={"session": "sess-NOPE"})
+    assert r.status_code == 404
+    assert r.json()["ok"] is False
+
+
+def test_route_panorama_session_cache_separate_from_recent(client, gallery_dir):
+    """The session and recent panoramas use distinct cache keys, so requesting
+    one doesn't serve the other's bytes."""
+    g = GuardGallery()
+    sid = g.new_session(100.0)
+    g.save(jpeg(RED), ts=100.0, body_yaw=0.3)
+    g.save(jpeg(GREEN), ts=101.0, body_yaw=0.0)
+    with mock.patch.object(cv2, "Stitcher_create") as mk:
+        mk.return_value.stitch.return_value = (1, None)
+        r_recent = client.get("/guard/panorama")
+        r_session = client.get("/guard/panorama", params={"session": sid})
+    assert r_recent.status_code == 200 and r_session.status_code == 200
+    from reachy_subconscious_expression_app.webui.routers import guard_gallery as gg
+    # the last write to the one-entry cache is the session request's key
+    assert gg._pano_cache["key"].endswith("|" + sid)
+
+
+def test_route_sessions_list_newest_first(client, gallery_dir):
+    g = GuardGallery()
+    g.new_session(100.0)
+    g.save(FAKE_JPEG := jpeg(GREEN), ts=100.0, body_yaw=0.0)
+    g.save(jpeg(GREEN), ts=101.0, body_yaw=0.3)
+    s2 = g.new_session(200.0)
+    g.save(jpeg(RED), ts=200.0, body_yaw=0.0)
+    r = client.get("/guard/panorama/sessions")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 2
+    sessions = body["sessions"]
+    # newest session first
+    assert sessions[0]["session"] == s2
+    assert sessions[0]["count"] == 1 and sessions[0]["latest_ts"] == 200.0
+    assert sessions[1]["count"] == 2
+
+
+def test_route_sessions_list_empty_gallery_is_200(client, gallery_dir):
+    r = client.get("/guard/panorama/sessions")
+    assert r.status_code == 200
+    assert r.json() == {"count": 0, "sessions": []}
+
+
+def test_route_sessions_in_openapi_with_family_tier(client):
+    schema = client.get("/openapi.json").json()
+    assert "/guard/panorama/sessions" in schema["paths"]
+    assert "get" in schema["paths"]["/guard/panorama/sessions"]
+
+
+# ============================================================================
+# 13. M109 — guard.html renders the panorama MODE view + toggle + session pager
+# ============================================================================
+
+
+def test_guard_html_has_panorama_mode_toggle():
+    html = _guard_html()
+    assert 'data-testid="guard-panorama-mode-toggle"' in html
+    assert "togglePanoMode" in html
+    # the quick toggle PUTs the registry key without leaving the tab
+    assert "/config/guard_panorama_mode" in html
+    assert "guard_panorama_mode" in html        # read in loadArm
+
+
+def test_guard_html_renders_mode_on_panorama_view_and_testids():
+    html = _guard_html()
+    for tid in ("guard-panorama-mode-view", "guard-panorama-main",
+                "guard-panorama-main-img", "guard-panorama-mode-empty"):
+        assert f'data-testid="{tid}"' in html, tid
+    # ON-state gated on panoMode; the main view loads a per-session panorama
+    assert 'x-show="panoMode"' in html
+    assert "/guard/panorama?session=" in html
+    assert "loadSessionPanorama" in html
+    assert "selectSession" in html
+
+
+def test_guard_html_renders_mode_off_recent_strip_state():
+    html = _guard_html()
+    # OFF state wrapper gates the byte-identical recent strip + Panorama button
+    assert 'data-testid="guard-gallery-strip-mode"' in html
+    assert 'x-show="!panoMode"' in html
+    # the M104 recent strip + one-off Panorama button survive unchanged
+    assert 'data-testid="guard-recent-strip"' in html
+    assert 'data-testid="guard-panorama-open"' in html
+
+
+def test_guard_html_renders_session_list_and_pager_testids():
+    html = _guard_html()
+    for tid in ("guard-session-list", "guard-session-thumb", "guard-session-empty",
+                "guard-session-pager", "guard-session-page-first",
+                "guard-session-page-prev", "guard-session-page-info",
+                "guard-session-page-next", "guard-session-page-last"):
+        assert f'data-testid="{tid}"' in html, tid
+    # the session pager is driven by /guard/panorama/sessions
+    assert "/guard/panorama/sessions" in html
+    assert "fetchSessions" in html
+    assert "sessPageItems" in html
+
+
+def test_guard_html_preserves_all_prior_gallery_testids():
+    """M109 must not disturb M100 pin / M104 panorama lightbox / M105 pager /
+    M107 three-zone testids."""
+    html = _guard_html()
+    for tid in (
+        # M107 three zones
+        "guard-zone-live", "guard-zone-gallery", "guard-zone-controls",
+        # M104 one-off panorama
+        "guard-panorama-open", "guard-panorama-lightbox", "guard-panorama-img",
+        "guard-panorama-close", "guard-panorama-empty",
+        # M105 paginated browse-all + lightbox
+        "guard-browse-all", "guard-lightbox", "guard-gallery-grid",
+        "guard-pager", "guard-page-first", "guard-page-last", "guard-page-info",
+        # M100 pin
+        "guard-lightbox-pin",
+        # M102 pan
+        "guard-pan-controls", "guard-pan-left", "guard-pan-center",
+        "guard-pan-right",
+    ):
+        assert f'data-testid="{tid}"' in html, tid

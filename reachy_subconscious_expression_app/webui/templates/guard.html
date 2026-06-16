@@ -43,6 +43,14 @@
        neighbouring page. total = grand total count; page = 0-based index. */
     PAGE_SIZE: 24, page: 0, total: 0,
     pano: false, panoBusy: false, panoSrc: '', panoErr: '',
+    /* M109 — panorama MODE (per-session stitch). When on, the Event Gallery
+       shows per-session panoramas instead of the recent strip. panoMode is read
+       from /config in loadArm. The latest session is shown prominently; older
+       sessions page through (M105 pager pattern) over /guard/panorama/sessions.
+       sessSel is the session id whose panorama is shown in the main view. */
+    panoMode: false, panoModeBusy: false, panoModeMsg: '',
+    sessions: [], sessTotal: 0, sessPage: 0, SESS_PAGE_SIZE: 6,
+    sessSel: '', sessLatest: '', sessMainSrc: '', sessMainErr: '', sessBusy: false,
     panBusy: false, panMsg: '',   /* M102 — manual pan controls */
     async loadArm() {
       try {
@@ -52,6 +60,8 @@
         this.armed = arm ? !!arm.value.enabled : false;
         const rc = list.find(x => x.key === 'guard_recent_count');
         if (rc && rc.value && Number(rc.value.count) > 0) this.recentCount = Number(rc.value.count);
+        const pm = list.find(x => x.key === 'guard_panorama_mode');
+        this.panoMode = pm ? !!pm.value.enabled : false;
       } catch (e) { console.warn('guard arm load failed', e); }
     },
     async toggleArm() {
@@ -155,6 +165,75 @@
       this.panoBusy = false;
     },
     closePanorama() { this.pano = false; this.panoSrc = ''; },
+    async togglePanoMode() {
+      // M109 — flip the persistent panorama mode without leaving the tab
+      // (PUT /config/guard_panorama_mode). On enable, load the sessions + the
+      // latest session's panorama; on disable, fall back to the recent strip.
+      this.panoModeBusy = true; this.panoModeMsg = '';
+      const next = !this.panoMode;
+      try {
+        const r = await fetch('/config/guard_panorama_mode', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const b = await r.json();
+        if (r.ok && b.ok) {
+          this.panoMode = !!b.value.enabled;
+          this.panoModeMsg = 'saved \u2713';
+          if (this.panoMode) await this.fetchSessions();
+        } else { this.panoModeMsg = b.error || 'rejected'; }
+      } catch (e) { this.panoModeMsg = 'save failed'; }
+      this.panoModeBusy = false;
+    },
+    async fetchSessions() {
+      // M109 — list the guard sessions (newest-first) for the session pager,
+      // and auto-load the latest session's panorama into the main view. Called
+      // on enter (x-init when mode is on) and on the existing recentPoll so the
+      // latest panorama refreshes as new frames land.
+      try {
+        const r = await fetch('/guard/panorama/sessions');
+        const b = await r.json();
+        this.sessions = b.sessions || [];
+        this.sessTotal = b.count || 0;
+        const latest = this.sessions.length ? this.sessions[0].session : '';
+        // Auto-(re)load the latest session prominently; if the operator hasn't
+        // pinned a different session, keep the main view tracking the latest.
+        if (latest && (this.sessLatest !== latest || !this.sessSel)) {
+          this.sessLatest = latest;
+          if (!this.sessSel || this.sessSel === '' ) { await this.selectSession(latest); }
+          else if (this.sessSel === this.sessLatest) { await this.loadSessionPanorama(latest); }
+        } else if (latest && this.sessSel === latest) {
+          await this.loadSessionPanorama(latest);
+        }
+        if (!latest) { this.sessSel = ''; this.sessMainSrc = ''; this.sessMainErr = 'No panoramas yet \u2014 the patrol needs to pan and save a few frames first.'; }
+      } catch (e) { console.warn('guard sessions fetch failed', e); }
+    },
+    async selectSession(sid) {
+      // M109 — make sid the session shown in the main panorama view.
+      this.sessSel = sid;
+      await this.loadSessionPanorama(sid);
+    },
+    async loadSessionPanorama(sid) {
+      // M109 — fetch one session's stitched panorama into the main view. A
+      // fresh cache-buster forces the server to serve the current stitch; a
+      // 404 shows a friendly empty-state instead of a broken image.
+      if (!sid) return;
+      this.sessBusy = true; this.sessMainErr = '';
+      try {
+        const url = '/guard/panorama?session=' + encodeURIComponent(sid) + '&t=' + Date.now();
+        const r = await fetch(url);
+        if (r.ok) { this.sessMainSrc = url; this.sessMainErr = ''; }
+        else { this.sessMainSrc = ''; this.sessMainErr = 'No panorama for this session yet.'; }
+      } catch (e) { this.sessMainSrc = ''; this.sessMainErr = 'Panorama unavailable.'; }
+      this.sessBusy = false;
+    },
+    get sessPageCount() { return Math.max(1, Math.ceil((this.sessions.length || 0) / this.SESS_PAGE_SIZE)); },
+    get sessPageItems() {
+      const a = this.sessPage * this.SESS_PAGE_SIZE;
+      return this.sessions.slice(a, a + this.SESS_PAGE_SIZE);
+    },
+    sessGotoPage(p) { this.sessPage = Math.min(Math.max(0, p), this.sessPageCount - 1); },
+    sessWhen(ts) { try { return ts ? new Date(ts*1000).toLocaleString() : ''; } catch (e) { return ''; } },
     async prev() {
       // Within the page, step back; at the page's first thumb, fetch the
       // previous page and land on its LAST thumb (lightbox walks across pages).
@@ -194,9 +273,9 @@
     },
     detLabel(dets) { return (dets && dets.length) ? dets.map(d => d.label).join(', ') : ''; },
     when(ts) { try { return ts ? new Date(ts*1000).toLocaleTimeString() : ''; } catch (e) { return ''; } },
-  }" x-init="loadArm(); fetchEngaged(); fetchRecent();
+  }" x-init="loadArm().then(() => { if (panoMode) fetchSessions(); }); fetchEngaged(); fetchRecent();
             poll = setInterval(() => fetchEngaged(), 3000);
-            recentPoll = setInterval(() => fetchRecent(), 5000)"
+            recentPoll = setInterval(() => { fetchRecent(); if (panoMode) fetchSessions(); }, 5000)"
    @keydown.window.escape="closeBrowse(); closePanorama()">
 
   <!-- =================== ZONE 1 — LIVE =================== -->
@@ -263,8 +342,23 @@
     <div class="guard-zone__head">
       <h3>Event gallery</h3>
       <span class="guard-zone__hint">Review the frames the patrol captured.</span>
+      <!-- M109 — quick panorama-mode toggle: flip the persistent
+           guard_panorama_mode (PUT /config/guard_panorama_mode) without leaving
+           the tab. On -> per-session panoramas; off -> the recent strip. -->
+      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px">
+          <input type="checkbox" x-model="panoMode" @change="togglePanoMode()"
+                 :disabled="panoModeBusy" data-testid="guard-panorama-mode-toggle">
+          <span>Panorama mode</span>
+        </label>
+        <span class="muted" style="font-size:11px" x-text="panoModeMsg"></span>
+      </span>
     </div>
 
+    <!-- M109 — OFF state (default): today's individual-frame recent strip +
+         the one-off Panorama button. Wrapped in x-show so the markup inside is
+         byte-identical to the pre-M109 layout; only the outer toggle is new. -->
+    <div x-show="!panoMode" data-testid="guard-gallery-strip-mode">
     <!-- recent thumbnails, scrollable. The newest frames are never rotated
          out, so they always show what we just saw (object ID may still be
          completing). Use "Browse all" for the full retained history. -->
@@ -312,6 +406,84 @@
         Older un-identified frames are rotated out (see Guard settings); the recent
         strip above is always kept.
       </span>
+    </div>
+    </div><!-- /x-show !panoMode (OFF state) -->
+
+    <!-- M109 — ON state: per-session PANORAMAS. The latest session's panorama is
+         shown prominently (auto-loaded + refreshed on recentPoll); older
+         sessions page through (M105 pager pattern) over /guard/panorama/sessions
+         — click a session to show its panorama in the main view. -->
+    <div x-show="panoMode" data-testid="guard-panorama-mode-view">
+      <!-- main view: the selected (default latest) session's panorama -->
+      <div data-testid="guard-panorama-main" style="max-width:720px">
+        <div class="muted" style="font-size:11px;margin-bottom:4px">
+          <span x-show="sessSel === sessLatest && sessLatest">Latest session</span>
+          <span x-show="sessSel && sessSel !== sessLatest" x-text="'Session ' + sessSel"></span>
+          <span x-show="sessSel" class="muted" x-text="' \u00b7 ' + sessSel"></span>
+        </div>
+        <template x-if="sessMainSrc">
+          <img :src="sessMainSrc" alt="Stitched guard session panorama"
+               data-testid="guard-panorama-main-img"
+               style="max-width:100%;border:1px solid #333;border-radius:6px;background:#111">
+        </template>
+        <template x-if="!sessMainSrc">
+          <p class="muted" style="font-size:12px;padding:18px;border:1px dashed #333;
+                    border-radius:6px;background:#111" data-testid="guard-panorama-mode-empty"
+             x-text="sessMainErr || 'No panorama for this session yet.'"></p>
+        </template>
+        <p class="muted" style="font-size:11px;margin:6px 0 0">
+          Each session's frames are stitched by pan angle (left \u2192 right);
+          frames where the robot detected a person or object are layered on top.
+        </p>
+      </div>
+
+      <!-- session pager: one panorama per patrol session, newest first -->
+      <div style="margin-top:14px" data-testid="guard-session-list">
+        <div class="muted" style="font-size:11px;margin-bottom:4px">
+          Sessions<span x-show="sessTotal > 0" x-text="' (' + sessTotal + ' total)'"></span>
+        </div>
+        <template x-if="sessions.length === 0">
+          <p class="muted" style="font-size:11px" data-testid="guard-session-empty">
+            No sessions yet.
+          </p>
+        </template>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <template x-for="ss in sessPageItems" :key="ss.session">
+            <figure style="margin:0;border:1px solid #333;border-radius:6px;overflow:hidden;
+                           background:#111;cursor:pointer;width:148px" @click="selectSession(ss.session)"
+                    data-testid="guard-session-thumb"
+                    :style="ss.session === sessSel ? 'outline:2px solid #fca5a5' : ''">
+              <img :src="'/guard/panorama?session=' + encodeURIComponent(ss.session)"
+                   loading="lazy" :alt="'Session panorama ' + ss.session"
+                   style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover">
+              <figcaption style="padding:3px 5px;font-size:9px;line-height:1.35">
+                <span x-show="ss.session === sessLatest" style="color:#fca5a5">latest \u00b7 </span>
+                <span x-text="ss.count + ' frame' + (ss.count === 1 ? '' : 's')"></span>
+                <span class="muted" style="display:block" x-text="sessWhen(ss.latest_ts)"></span>
+              </figcaption>
+            </figure>
+          </template>
+        </div>
+
+        <!-- M105-style pager over the sessions list -->
+        <div x-show="sessPageCount > 1"
+             style="display:flex;align-items:center;justify-content:center;gap:6px;
+                    margin-top:10px;flex-wrap:wrap" data-testid="guard-session-pager">
+          <button type="button" class="btn" @click="sessGotoPage(0)" :disabled="sessPage === 0"
+                  data-testid="guard-session-page-first" title="First page">\u00ab First</button>
+          <button type="button" class="btn" @click="sessGotoPage(sessPage - 1)" :disabled="sessPage === 0"
+                  data-testid="guard-session-page-prev" title="Previous page">\u2039 Prev</button>
+          <span class="muted" style="font-size:12px;min-width:120px;text-align:center"
+                data-testid="guard-session-page-info"
+                x-text="'Page ' + (sessPage + 1) + ' of ' + sessPageCount + ' \u00b7 ' + sessTotal + ' total'"></span>
+          <button type="button" class="btn" @click="sessGotoPage(sessPage + 1)"
+                  :disabled="sessPage >= sessPageCount - 1"
+                  data-testid="guard-session-page-next" title="Next page">Next \u203a</button>
+          <button type="button" class="btn" @click="sessGotoPage(sessPageCount - 1)"
+                  :disabled="sessPage >= sessPageCount - 1"
+                  data-testid="guard-session-page-last" title="Last page">Last \u00bb</button>
+        </div>
+      </div>
     </div>
 
     <!-- Lightbox: full image + prev/next + a thumbnail grid to jump around. The

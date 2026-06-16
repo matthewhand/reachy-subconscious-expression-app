@@ -1,5 +1,6 @@
 """Guard-mode gallery routes (``/guard/gallery``, ``/guard/gallery/image/{id}``,
-``/guard/latest_capture``, ``/guard/panorama``).
+``/guard/latest_capture``, ``/guard/panorama`` [+ ``?session=`` and
+``/guard/panorama/sessions``, M109]).
 
 The durable companion to the live ``/guard/stream``: where the stream only ever
 holds the single latest frame, the gallery lets the operator **scrub back
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 import time
 
-from fastapi import Response
+from fastapi import Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -42,7 +43,15 @@ from ... import live_contracts
 # invalidated the instant a new frame arrives (or the TTL lapses). Process-local
 # and tiny (one entry); the WebUI is single-process.
 _PANO_CACHE_TTL_S = 8.0
+# M109 — the cache key now also carries the optional ``session`` filter so the
+# per-session panorama (``?session=<id>``) and the M104 recent-frames panorama
+# (no session) never collide in the one-entry cache.
 _pano_cache: dict[str, object] = {"key": None, "bytes": None, "at": 0.0}
+
+# M109 — brief sessions-list cache, same shape/TTL as the panorama cache: keyed
+# on the newest frame id (the list only changes when a new frame lands).
+_SESSIONS_CACHE_TTL_S = 8.0
+_sessions_cache: dict[str, object] = {"key": None, "list": None, "at": 0.0}
 
 
 class _PinBody(BaseModel):
@@ -170,30 +179,39 @@ def register(app) -> None:
     @app.get("/guard/panorama", tags=["control"], dependencies=_FAMILY,
              responses={404: {"model": ErrorResponse,
                               "description": "No usable frames to stitch yet."}})
-    async def guard_panorama():
-        """M104 — angle-stitched PANORAMA of the recent guard frames as JPEG.
+    async def guard_panorama(session: str | None = Query(default=None)):
+        """M104/M109 — angle-stitched PANORAMA of guard frames as JPEG.
 
-        Reads the recent gallery entries, picks one representative frame per
-        pan-angle bucket (left/center/right and more if the sweep has more
-        positions), and stitches them left->right into a single wide view.
-        Detection-bearing frames take PRECEDENCE — they are composited on top in
-        overlap regions so a detected subject is never hidden behind an empty
-        neighbour. cv2.Stitcher does the feature-based stitch when no bucket has
-        a detection; otherwise a geometric yaw-based layout keeps the detection
-        frame on top. See ``guard.panorama``.
+        Picks one representative frame per pan-angle bucket (left/center/right
+        and more if the sweep has more positions) and stitches them left->right
+        into a single wide view. Detection-bearing frames take PRECEDENCE — they
+        are composited on top in overlap regions so a detected subject is never
+        hidden behind an empty neighbour. cv2.Stitcher does the feature-based
+        stitch when no bucket has a detection; otherwise a geometric yaw-based
+        layout keeps the detection frame on top. See ``guard.panorama``.
 
-        Returns ``image/jpeg`` bytes, or 404 when there isn't at least one usable
-        frame yet (the UI shows a graceful empty state). Briefly CACHED
-        (``_PANO_CACHE_TTL_S``) keyed on the newest frame id so it refreshes as
-        new frames arrive without re-stitching on every poll. FAMILY tier and
-        NOT gated on guard mode being engaged — same as the rest of the gallery
-        (a historical record). Best-effort: any failure -> 404, never a 500."""
+        SCOPE — M109 ``?session=<id>`` stitches just that patrol session's
+        frames; OMITTED keeps the M104 behaviour UNCHANGED (the recent frames,
+        across sessions). Either way returns ``image/jpeg`` bytes, or 404 when
+        there isn't at least one usable frame yet (the UI shows a graceful empty
+        state).
+
+        Briefly CACHED (``_PANO_CACHE_TTL_S``) keyed on the newest frame id +
+        the session filter so it refreshes as new frames arrive without
+        re-stitching on every poll, and the per-session and recent panoramas
+        never collide. FAMILY tier and NOT gated on guard mode being engaged —
+        same as the rest of the gallery (a historical record). Best-effort: any
+        failure -> 404, never a 500."""
+        sid = (session or "").strip() or None
         g = GuardGallery()
+        # The newest frame id keys the cache (a new frame invalidates it); we
+        # always read the recent window to find it even in the session case.
         entries = g.list_entries(limit=_panorama.DEFAULT_RECENT_LIMIT)
-        key = _panorama.newest_entry_id(entries)
-        if key is None:
+        newest = _panorama.newest_entry_id(entries)
+        if newest is None:
             return JSONResponse(
                 {"ok": False, "error": "no panorama yet"}, status_code=404)
+        key = f"{newest}|{sid or ''}"
 
         now = time.time()
         if (_pano_cache["key"] == key
@@ -201,8 +219,12 @@ def register(app) -> None:
                 and now - float(_pano_cache["at"]) < _PANO_CACHE_TTL_S):
             data = _pano_cache["bytes"]
         else:
-            reps = _panorama.select_panorama_frames(entries)
-            data = _panorama.stitch_panorama(reps, g.read_image) if reps else None
+            if sid is not None:
+                data = _panorama.build_panorama_for_session(g, sid)
+            else:
+                reps = _panorama.select_panorama_frames(entries)
+                data = (_panorama.stitch_panorama(reps, g.read_image)
+                        if reps else None)
             _pano_cache["key"] = key
             _pano_cache["bytes"] = data
             _pano_cache["at"] = now
@@ -211,6 +233,39 @@ def register(app) -> None:
             return JSONResponse(
                 {"ok": False, "error": "no panorama yet"}, status_code=404)
         return Response(content=data, media_type="image/jpeg")
+
+    @app.get("/guard/panorama/sessions", tags=["control"], dependencies=_FAMILY)
+    async def guard_panorama_sessions() -> JSONResponse:
+        """M109 — distinct guard SESSIONS newest-first, for the panorama-mode
+        session pager.
+
+        Returns ``{count, sessions:[{session, count, latest_ts}, ...]}`` where
+        ``sessions`` is bounded (``_panorama.DEFAULT_SESSIONS_LIMIT``), newest
+        first by ``latest_ts``; ``count`` is the number returned. The Guard tab's
+        panorama mode loads the latest session prominently and pages the rest;
+        click a session -> ``GET /guard/panorama?session=<id>``.
+
+        Briefly CACHED (``_SESSIONS_CACHE_TTL_S``) keyed on the newest frame id
+        (the list only changes when a new frame lands). FAMILY tier, NOT gated on
+        guard mode being engaged (a historical record). Best-effort: an
+        empty/missing gallery reads back as an empty list (200), never an
+        error."""
+        g = GuardGallery()
+        entries = g.list_entries(limit=1)
+        newest = _panorama.newest_entry_id(entries)
+
+        now = time.time()
+        if (_sessions_cache["key"] == newest
+                and _sessions_cache["list"] is not None
+                and now - float(_sessions_cache["at"]) < _SESSIONS_CACHE_TTL_S):
+            sessions = _sessions_cache["list"]
+        else:
+            sessions = _panorama.list_sessions(g)
+            _sessions_cache["key"] = newest
+            _sessions_cache["list"] = sessions
+            _sessions_cache["at"] = now
+
+        return JSONResponse({"count": len(sessions), "sessions": sessions})
 
     @app.post("/guard/pan", tags=["control"], dependencies=_FAMILY,
               responses={400: {"model": ErrorResponse,

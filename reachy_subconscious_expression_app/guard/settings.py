@@ -26,6 +26,10 @@ from the boot-arm flag in :mod:`guard.boot`):
   * ``recent_count`` — how many most-recent frames the Guard-tab "Recent" strip
     shows (M105). Default 5; clamped to ``[RECENT_COUNT_MIN, RECENT_COUNT_MAX]``.
     Purely a WebUI display knob — it does NOT affect retention.
+  * ``panorama_mode`` — M109 first-class PANORAMA MODE. When ON the Guard-tab
+    Event Gallery shows per-session stitched panoramas instead of the individual
+    recent strip; when OFF (default) the recent strip + one-off Panorama button
+    show, unchanged. Purely a WebUI display knob — it does NOT affect retention.
 
 All settings persist in one tiny JSON file in the state dir (survives reboot)
 and are read fresh when the guardian builds the patrol / the gallery prunes. A
@@ -71,6 +75,9 @@ GALLERY_RECENT_KEEP: int = 5
 # M105 — how many most-recent frames the Guard-tab "Recent" strip displays.
 # A pure display knob (does NOT touch retention). Default 5.
 RECENT_COUNT_DEFAULT: int = 5
+# M109 — panorama mode (per-session stitched panoramas vs. the recent strip).
+# A pure WebUI display knob (does NOT touch retention). Default OFF.
+PANORAMA_MODE_DEFAULT: bool = False
 
 # Sanity bounds so a fat-fingered value can't wedge the patrol or the servos.
 PAN_INTERVAL_MAX_S: float = 3600.0
@@ -210,6 +217,18 @@ def recent_count() -> int:
                         RECENT_COUNT_MIN, RECENT_COUNT_MAX)
 
 
+def panorama_mode() -> bool:
+    """M109 — whether the Guard-tab Event Gallery shows per-session panoramas
+    (ON) or the individual recent strip + one-off Panorama button (OFF, default).
+    Env ``REACHY_GUARD_PANORAMA_MODE`` wins; else the persisted value; else the
+    default. Purely a WebUI display knob — it does NOT affect retention."""
+    raw = os.environ.get("REACHY_GUARD_PANORAMA_MODE")
+    if raw is not None:
+        return _truthy(raw)
+    val = _load().get("panorama_mode")
+    return PANORAMA_MODE_DEFAULT if val is None else bool(val)
+
+
 def settings() -> dict:
     """All current effective settings as a JSON-friendly dict (for the API)."""
     return {
@@ -223,6 +242,7 @@ def settings() -> dict:
         "neutral_antenna_angle": neutral_antenna_angle(),
         "gallery_rotate_unidentified": gallery_rotate_unidentified(),
         "recent_count": recent_count(),
+        "panorama_mode": panorama_mode(),
     }
 
 
@@ -249,6 +269,7 @@ def set_settings(
     neutral_antenna_angle: float | None = None,
     gallery_rotate_unidentified: bool | None = None,
     recent_count: int | None = None,
+    panorama_mode: bool | None = None,
 ) -> tuple[bool, str]:
     """Persist any subset of the guard settings (atomic merge write).
 
@@ -313,6 +334,8 @@ def set_settings(
         if not (RECENT_COUNT_MIN <= v <= RECENT_COUNT_MAX):
             return False, f"recent_count must be {RECENT_COUNT_MIN}..{RECENT_COUNT_MAX}"
         data["recent_count"] = v
+    if panorama_mode is not None:
+        data["panorama_mode"] = bool(panorama_mode)
     try:
         _write(data)
         log.info("guard settings updated: %s", data)

@@ -282,6 +282,19 @@ def _guard_recent_count_put(v: dict) -> tuple[bool, str]:
         return False, "expected {count: integer}"
 
 
+def _guard_panorama_mode_get() -> dict:
+    from ..guard import settings as gs
+    return {"enabled": gs.panorama_mode()}
+
+
+def _guard_panorama_mode_put(v: dict) -> tuple[bool, str]:
+    from ..guard import settings as gs
+    try:
+        return gs.set_settings(panorama_mode=bool(v["enabled"]))
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
 def _hud_2d_get() -> dict:
     from . import hud
     return {"enabled": hud.enabled()}
@@ -492,6 +505,21 @@ REGISTRY: list[Setting] = [
         fields=[Field("count", "number", "recent thumbnails", min=1, step=1)],
         get=_guard_recent_count_get, put=_guard_recent_count_put,
         tier="family", auto_save=False, section="vision",
+    ),
+    Setting(
+        key="guard_panorama_mode",
+        label="Panorama gallery mode (M109)",
+        help=("When on, the Guard tab's Event Gallery shows per-session stitched "
+              "PANORAMAS instead of the individual recent-frame strip: each guard "
+              "patrol's frames are angle-stitched (left -> right, detections "
+              "layered on top) into one wide view, the latest session shown "
+              "prominently and older sessions paged through. Off by default — the "
+              "recent strip + one-off Panorama button. A pure display knob; it "
+              "does not change retention. Flip it from the Guard tab too. "
+              "Takes effect on the next Guard-tab load."),
+        fields=[Field("enabled", "bool", "Panorama gallery mode")],
+        get=_guard_panorama_mode_get, put=_guard_panorama_mode_put,
+        tier="family", auto_save=True, section="vision",
     ),
     Setting(
         key="antenna",
