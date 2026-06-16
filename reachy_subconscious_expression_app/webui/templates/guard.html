@@ -54,6 +54,7 @@
     poll: null,
     recent: [], count: 0, recentPoll: null,
     lb: false, all: [], idx: 0, lbBusy: false,
+    pano: false, panoBusy: false, panoSrc: '', panoErr: '',
     async loadArm() {
       try {
         const b = await (await fetch('/config')).json();
@@ -103,6 +104,21 @@
       this.lbBusy = false;
     },
     closeBrowse() { this.lb = false; },
+    async openPanorama() {
+      // M104 — fetch the angle-stitched panorama and show it in the lightbox.
+      // Detection-bearing frames are layered on top server-side. We HEAD-check
+      // via a GET so an empty-state (404) shows a friendly message instead of a
+      // broken <img>; a fresh cache-buster forces a re-stitch poll each open.
+      this.panoBusy = true; this.panoErr = ''; this.panoSrc = '';
+      try {
+        const url = '/guard/panorama?t=' + Date.now();
+        const r = await fetch(url);
+        if (r.ok) { this.panoSrc = url; this.pano = true; }
+        else { this.panoErr = 'No panorama yet — the patrol needs to pan and save a few frames first.'; this.pano = true; }
+      } catch (e) { this.panoErr = 'Panorama unavailable.'; this.pano = true; }
+      this.panoBusy = false;
+    },
+    closePanorama() { this.pano = false; this.panoSrc = ''; },
     prev() { if (this.idx > 0) this.idx--; },
     next() { if (this.idx < this.all.length - 1) this.idx++; },
     jump(i) { this.idx = i; },
@@ -130,7 +146,7 @@
   }" x-init="loadArm(); fetchEngaged(); fetchRecent();
             poll = setInterval(() => fetchEngaged(), 3000);
             recentPoll = setInterval(() => fetchRecent(), 5000)"
-   @keydown.window.escape="closeBrowse()">
+   @keydown.window.escape="closeBrowse(); closePanorama()">
 
   <h3 style="margin-bottom:4px">Guard on boot</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
@@ -228,11 +244,17 @@
     </div>
   </div>
 
-  <!-- Browse-all: opens a lightbox over the full RAM gallery. -->
-  <div style="margin-top:12px;display:flex;align-items:center;gap:10px">
+  <!-- Browse-all: opens a lightbox over the full RAM gallery.
+       Panorama: angle-stitches the recent frames into one wide view (M104). -->
+  <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
     <button type="button" class="btn" @click="openBrowse()"
             :disabled="lbBusy || count === 0" data-testid="guard-browse-all">
       <span x-text="lbBusy ? 'Loading…' : ('Browse all (' + count + ')')"></span>
+    </button>
+    <button type="button" class="btn" @click="openPanorama()"
+            :disabled="panoBusy || count === 0" data-testid="guard-panorama-open"
+            title="Stitch the recent frames into one wide-angle panorama">
+      <span x-text="panoBusy ? 'Stitching…' : '🖼 Panorama'"></span>
     </button>
     <span class="muted" style="font-size:11px">
       Older un-identified frames are rotated out (see Guard settings); the recent
@@ -293,6 +315,39 @@
                  :style="'width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:4px;cursor:pointer;'
                          + (i === idx ? 'outline:2px solid #fca5a5' : 'border:1px solid #333')">
           </template>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Panorama lightbox (M104): the angle-stitched wide view of the recent
+       frames. Same modal style as Browse-all. Detection frames are layered on
+       top server-side. Shows a friendly empty-state when nothing is stitchable
+       yet. -->
+  <template x-if="pano">
+    <div class="modal-overlay" data-testid="guard-panorama-lightbox"
+         @click.self="closePanorama()">
+      <div class="modal-card modal-card--wide">
+        <div class="modal-head">
+          <span class="muted" style="font-size:12px">Panorama — recent sweep, left → right</span>
+          <button type="button" class="modal-close" @click="closePanorama()"
+                  data-testid="guard-panorama-close">Close ✕</button>
+        </div>
+        <div style="text-align:center">
+          <template x-if="panoSrc">
+            <img :src="panoSrc" alt="Stitched guard panorama"
+                 data-testid="guard-panorama-img"
+                 style="max-width:100%;max-height:64vh;border-radius:6px;background:#111">
+          </template>
+          <template x-if="panoErr">
+            <p class="muted" style="font-size:12px;padding:24px"
+               data-testid="guard-panorama-empty" x-text="panoErr"></p>
+          </template>
+          <p class="muted" style="font-size:11px;margin:8px 0 0">
+            Frames are stitched by pan angle (left → right). Frames where the
+            robot detected a person or object are layered on top so a detected
+            subject is never hidden behind an empty overlap.
+          </p>
         </div>
       </div>
     </div>

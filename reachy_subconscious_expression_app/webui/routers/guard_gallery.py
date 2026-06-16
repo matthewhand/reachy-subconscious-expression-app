@@ -1,5 +1,5 @@
 """Guard-mode gallery routes (``/guard/gallery``, ``/guard/gallery/image/{id}``,
-``/guard/latest_capture``).
+``/guard/latest_capture``, ``/guard/panorama``).
 
 The durable companion to the live ``/guard/stream``: where the stream only ever
 holds the single latest frame, the gallery lets the operator **scrub back
@@ -24,11 +24,24 @@ error model.
 
 from __future__ import annotations
 
+import time
+
 from fastapi import Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ...guard.gallery import GuardGallery
+from ...guard import panorama as _panorama
+
+
+# M104 — brief in-memory panorama cache. Stitching is heavy (decode N frames +
+# cv2.Stitcher / geometric layout + JPEG encode), and the gallery only gains a
+# frame every sweep step, so we cache the rendered JPEG for a few seconds keyed
+# on the NEWEST frame id: the cache hits while the gallery is unchanged and is
+# invalidated the instant a new frame arrives (or the TTL lapses). Process-local
+# and tiny (one entry); the WebUI is single-process.
+_PANO_CACHE_TTL_S = 8.0
+_pano_cache: dict[str, object] = {"key": None, "bytes": None, "at": 0.0}
 
 
 class _PinBody(BaseModel):
@@ -144,3 +157,48 @@ def register(app) -> None:
             "detections": labels,
             "via_detection": via_detection,
         })
+
+    @app.get("/guard/panorama", tags=["control"], dependencies=_FAMILY,
+             responses={404: {"model": ErrorResponse,
+                              "description": "No usable frames to stitch yet."}})
+    async def guard_panorama():
+        """M104 — angle-stitched PANORAMA of the recent guard frames as JPEG.
+
+        Reads the recent gallery entries, picks one representative frame per
+        pan-angle bucket (left/center/right and more if the sweep has more
+        positions), and stitches them left->right into a single wide view.
+        Detection-bearing frames take PRECEDENCE — they are composited on top in
+        overlap regions so a detected subject is never hidden behind an empty
+        neighbour. cv2.Stitcher does the feature-based stitch when no bucket has
+        a detection; otherwise a geometric yaw-based layout keeps the detection
+        frame on top. See ``guard.panorama``.
+
+        Returns ``image/jpeg`` bytes, or 404 when there isn't at least one usable
+        frame yet (the UI shows a graceful empty state). Briefly CACHED
+        (``_PANO_CACHE_TTL_S``) keyed on the newest frame id so it refreshes as
+        new frames arrive without re-stitching on every poll. FAMILY tier and
+        NOT gated on guard mode being engaged — same as the rest of the gallery
+        (a historical record). Best-effort: any failure -> 404, never a 500."""
+        g = GuardGallery()
+        entries = g.list_entries(limit=_panorama.DEFAULT_RECENT_LIMIT)
+        key = _panorama.newest_entry_id(entries)
+        if key is None:
+            return JSONResponse(
+                {"ok": False, "error": "no panorama yet"}, status_code=404)
+
+        now = time.time()
+        if (_pano_cache["key"] == key
+                and _pano_cache["bytes"] is not None
+                and now - float(_pano_cache["at"]) < _PANO_CACHE_TTL_S):
+            data = _pano_cache["bytes"]
+        else:
+            reps = _panorama.select_panorama_frames(entries)
+            data = _panorama.stitch_panorama(reps, g.read_image) if reps else None
+            _pano_cache["key"] = key
+            _pano_cache["bytes"] = data
+            _pano_cache["at"] = now
+
+        if not data:
+            return JSONResponse(
+                {"ok": False, "error": "no panorama yet"}, status_code=404)
+        return Response(content=data, media_type="image/jpeg")
