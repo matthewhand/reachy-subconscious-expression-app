@@ -63,11 +63,14 @@ class _PinBody(BaseModel):
 
 
 class _PanBody(BaseModel):
-    """M102 — a manual guard pan request. ``direction`` is one of
-    ``left``/``right``/``center``; an unknown value is rejected with 400 by
-    the route (not a schema 422) so the operator gets a friendly hint."""
+    """A manual guard pan request — either a ``direction`` (one of
+    ``left``/``right``/``center``) OR an absolute ``angle`` (base yaw in radians,
+    for the WebUI slider). Both are optional at the schema level so the route can
+    return a friendly 400 (not a schema 422) when neither/both is given or the
+    direction is unknown; the slider sends ``angle``, the buttons ``direction``."""
 
-    direction: str
+    direction: str | None = None
+    angle: float | None = None
 
 
 def register(app) -> None:
@@ -282,8 +285,11 @@ def register(app) -> None:
         ``center`` to 0, via the patrol's existing pan path, then it resumes
         normal sweeping.
 
-        Body: ``{direction: left|right|center}``. 400 (with a hint) on any
-        other direction. FAMILY tier, like the rest of the guard dashboard.
+        Body: ``{direction: left|right|center}`` OR ``{angle: <radians>}`` (the
+        slider — an absolute base yaw, clamped to the sweep extent by the patrol).
+        400 (with a hint) on an unknown direction, an out-of-range/non-finite
+        angle, or neither/both fields. FAMILY tier, like the rest of the guard
+        dashboard.
 
         Only EFFECTIVE while guard is engaged (the patrol must be running to
         consume the request). When guard is idle the request is STILL written
@@ -291,22 +297,42 @@ def register(app) -> None:
         next engages; the response carries ``engaged`` so the UI can note that.
         Best-effort: a write failure returns 500-free ``{ok: false}`` (the
         UI surfaces the message) rather than raising."""
-        direction = (body.direction or "").strip().lower()
-        if direction not in live_contracts.PAN_DIRECTIONS:
+        has_angle = body.angle is not None
+        has_direction = bool((body.direction or "").strip())
+        if has_angle == has_direction:  # neither, or both -> ambiguous
             return JSONResponse(
                 {"ok": False,
-                 "error": f"unknown pan direction: {body.direction!r}",
-                 "hint": "Expected one of: left, right, center"},
+                 "error": "provide exactly one of 'direction' or 'angle'",
+                 "hint": "direction: left|right|center, or angle: radians"},
                 status_code=400)
-        wrote = live_contracts.write_pan_request(direction)
-        engaged = S._guard_mode_engaged()
+
+        if has_angle:
+            value: "str | float" = float(body.angle)
+            resp_key, resp_val = "angle", value
+            bad_hint = (f"angle out of range (|yaw| must be <= "
+                        f"{live_contracts.PAN_ANGLE_MAX_RAD:.3f} rad and finite)")
+        else:
+            value = (body.direction or "").strip().lower()
+            if value not in live_contracts.PAN_DIRECTIONS:
+                return JSONResponse(
+                    {"ok": False,
+                     "error": f"unknown pan direction: {body.direction!r}",
+                     "hint": "Expected one of: left, right, center"},
+                    status_code=400)
+            resp_key, resp_val = "direction", value
+            bad_hint = "could not queue pan request"
+
+        wrote = live_contracts.write_pan_request(value)
         if not wrote:
+            # A rejected angle (out of range / non-finite) is a client error.
             return JSONResponse(
-                {"ok": False, "error": "could not queue pan request"},
-                status_code=200)
+                {"ok": False, "error": "could not queue pan request",
+                 "hint": bad_hint},
+                status_code=400 if has_angle else 200)
+        engaged = S._guard_mode_engaged()
         return JSONResponse({
             "ok": True,
-            "direction": direction,
+            resp_key: resp_val,
             "engaged": engaged,
             "note": None if engaged else (
                 "Queued, but guard mode is idle — it will apply when the "

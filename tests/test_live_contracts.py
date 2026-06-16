@@ -81,6 +81,24 @@ def test_guardian_state_pre_lockon_file_reads_back_defaults():
     assert got["guard_locked_on"] is False
     assert got["guard_tracked_label"] is None
     assert got["guard_mode_engaged"] is False
+    assert got["guard_body_yaw"] is None
+    assert got["guard_yaw_extent"] is None
+
+
+def test_guardian_state_position_roundtrip():
+    lc.write_guardian_state(
+        "IDLE", guard_mode_engaged=True,
+        guard_body_yaw=0.123, guard_yaw_extent=0.59)
+    got = lc.read_guardian_state()
+    assert got["guard_body_yaw"] == 0.123
+    assert got["guard_yaw_extent"] == 0.59
+
+
+def test_guardian_state_position_defaults_none():
+    lc.write_guardian_state("IDLE", guard_mode_engaged=True)
+    got = lc.read_guardian_state()
+    assert got["guard_body_yaw"] is None
+    assert got["guard_yaw_extent"] is None
 
 
 # --- transcript feed ----------------------------------------------------

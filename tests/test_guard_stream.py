@@ -35,7 +35,9 @@ FAKE_JPEG = b"\xff\xd8\xff\xe0FAKEJPEGBYTES\xff\xd9"
 
 
 def _state(engaged: bool, *, locked_on: bool = False,
-           tracked_label: str | None = None) -> dict:
+           tracked_label: str | None = None,
+           body_yaw: float | None = None,
+           yaw_extent: float | None = None) -> dict:
     """A minimal guardian-state dict as ``read_guardian_state`` would return."""
     return {
         "state": "IDLE",
@@ -43,6 +45,8 @@ def _state(engaged: bool, *, locked_on: bool = False,
         "guard_mode_engaged": engaged,
         "guard_locked_on": locked_on,
         "guard_tracked_label": tracked_label,
+        "guard_body_yaw": body_yaw,
+        "guard_yaw_extent": yaw_extent,
         "since_ts": 0.0,
         "updated_at": 0.0,
     }
@@ -156,7 +160,8 @@ def test_status_reflects_engaged_true(client, monkeypatch):
     r = client.get("/guard/status")
     assert r.status_code == 200
     assert r.json() == {
-        "guard_mode_engaged": True, "locked_on": False, "tracked_label": None}
+        "guard_mode_engaged": True, "locked_on": False, "tracked_label": None,
+        "body_yaw": None, "yaw_extent": None}
 
 
 def test_status_reflects_engaged_false(client, monkeypatch):
@@ -165,7 +170,8 @@ def test_status_reflects_engaged_false(client, monkeypatch):
     r = client.get("/guard/status")
     assert r.status_code == 200
     assert r.json() == {
-        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None}
+        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
+        "body_yaw": None, "yaw_extent": None}
 
 
 def test_status_false_when_state_missing(client, monkeypatch):
@@ -175,7 +181,8 @@ def test_status_false_when_state_missing(client, monkeypatch):
     r = client.get("/guard/status")
     assert r.status_code == 200
     assert r.json() == {
-        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None}
+        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
+        "body_yaw": None, "yaw_extent": None}
 
 
 def test_status_false_when_flag_absent(client, monkeypatch):
@@ -190,7 +197,8 @@ def test_status_false_when_flag_absent(client, monkeypatch):
     r = client.get("/guard/status")
     assert r.status_code == 200
     assert r.json() == {
-        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None}
+        "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
+        "body_yaw": None, "yaw_extent": None}
 
 
 # ---- /guard/status lock-on badge ---------------------------------------
@@ -202,7 +210,8 @@ def test_status_reports_lockon_with_label(client, monkeypatch):
     r = client.get("/guard/status")
     assert r.status_code == 200
     assert r.json() == {
-        "guard_mode_engaged": True, "locked_on": True, "tracked_label": "person"}
+        "guard_mode_engaged": True, "locked_on": True, "tracked_label": "person",
+        "body_yaw": None, "yaw_extent": None}
 
 
 def test_status_lockon_without_label(client, monkeypatch):
@@ -230,3 +239,34 @@ def test_status_lockon_false_when_state_missing(client, monkeypatch):
     r = client.get("/guard/status")
     assert r.json()["locked_on"] is False
     assert r.json()["tracked_label"] is None
+
+
+# ---- /guard/status angle-slider position -------------------------------
+
+def test_status_reports_body_yaw_and_extent(client, monkeypatch):
+    monkeypatch.setattr(
+        server.live_contracts, "read_guardian_state",
+        lambda *a, **k: _state(True, body_yaw=0.12, yaw_extent=0.59))
+    r = client.get("/guard/status")
+    body = r.json()
+    assert body["body_yaw"] == pytest.approx(0.12)
+    assert body["yaw_extent"] == pytest.approx(0.59)
+
+
+def test_status_position_none_when_unknown(client, monkeypatch):
+    monkeypatch.setattr(
+        server.live_contracts, "read_guardian_state",
+        lambda *a, **k: _state(True))
+    r = client.get("/guard/status")
+    assert r.json()["body_yaw"] is None
+    assert r.json()["yaw_extent"] is None
+
+
+def test_status_position_ignores_non_numeric(client, monkeypatch):
+    # A junk (non-numeric) yaw must read back as unknown, not crash the route.
+    monkeypatch.setattr(
+        server.live_contracts, "read_guardian_state",
+        lambda *a, **k: _state(True, body_yaw="oops", yaw_extent=0.5))
+    r = client.get("/guard/status")
+    assert r.json()["body_yaw"] is None
+    assert r.json()["yaw_extent"] == pytest.approx(0.5)

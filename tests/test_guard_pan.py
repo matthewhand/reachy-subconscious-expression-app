@@ -112,6 +112,55 @@ def test_pan_directions_vocabulary():
     assert lc.PAN_CENTER == "center"
 
 
+# ---- numeric ANGLE pan requests (WebUI slider) -------------------------
+
+def test_contract_angle_roundtrip(pan_path):
+    assert lc.write_pan_request(0.3) is True
+    assert lc.read_pan_request() == pytest.approx(0.3)
+    # consume returns the float AND clears the file
+    assert lc.consume_pan_request() == pytest.approx(0.3)
+    assert not pan_path.exists()
+
+
+def test_contract_angle_zero_is_valid_not_none(pan_path):
+    # 0.0 (centre) must NOT be confused with "no request".
+    assert lc.write_pan_request(0.0) is True
+    val = lc.consume_pan_request()
+    assert val == 0.0
+    assert isinstance(val, float)
+
+
+def test_contract_angle_negative(pan_path):
+    assert lc.write_pan_request(-0.42) is True
+    assert lc.consume_pan_request() == pytest.approx(-0.42)
+
+
+@pytest.mark.parametrize("bad", [10.0, -10.0, float("inf"), float("nan")])
+def test_contract_angle_out_of_range_or_nonfinite_rejected(pan_path, bad):
+    assert lc.write_pan_request(bad) is False
+    assert lc.read_pan_request() is None
+    assert not pan_path.exists()
+
+
+def test_contract_bool_is_not_an_angle(pan_path):
+    # bool is an int subclass — must be rejected, never written as angle:1.
+    assert lc.write_pan_request(True) is False
+    assert lc.write_pan_request(False) is False
+    assert not pan_path.exists()
+
+
+def test_contract_angle_malformed_token_reads_none(pan_path):
+    pan_path.write_text("angle:not-a-number\n")
+    assert lc.read_pan_request() is None
+    assert lc.consume_pan_request() is None
+
+
+def test_contract_angle_then_direction_last_writer_wins(pan_path):
+    assert lc.write_pan_request(0.2) is True
+    assert lc.write_pan_request("left") is True
+    assert lc.consume_pan_request() == "left"
+
+
 # --------------------------------------------------------------------------
 # Patrol layer — cooperative honouring via a fake consume hook
 # --------------------------------------------------------------------------
@@ -400,6 +449,67 @@ def test_raising_hook_during_lockon_does_not_wedge_track():
 
 
 # --------------------------------------------------------------------------
+# Patrol layer — absolute ANGLE pan requests (WebUI slider)
+# --------------------------------------------------------------------------
+
+
+def test_yaw_extent_is_plan_half_range():
+    ctrl, rec = make_controller(consume=None, yaw_extent=0.6)
+    assert ctrl.yaw_extent == pytest.approx(0.6)
+
+
+def test_current_yaw_none_until_first_pan():
+    ctrl, rec = make_controller(consume=lambda: None)
+    assert ctrl.current_yaw is None
+    ctrl.step()
+    assert ctrl.current_yaw == pytest.approx(rec.pans[-1])
+
+
+def test_angle_request_pans_to_that_yaw():
+    ctrl, rec = make_controller(consume=_one_shot(0.25), yaw_extent=0.6)
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(0.25)
+    assert ctrl.current_yaw == pytest.approx(0.25)
+
+
+def test_angle_request_zero_is_honoured_not_skipped():
+    # 0.0 must drive a real pan to centre, not be read as "no request".
+    ctrl, rec = make_controller(consume=_one_shot(0.0), yaw_extent=0.6)
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(0.0)
+
+
+def test_angle_request_clamped_to_extent():
+    # A yaw beyond the sweep extent is clamped, never commanded past the edge.
+    ctrl, rec = make_controller(consume=_one_shot(1.0), yaw_extent=0.6)
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(0.6)
+    ctrl2, rec2 = make_controller(consume=_one_shot(-1.0), yaw_extent=0.6)
+    ctrl2.step()
+    assert rec2.pans[-1] == pytest.approx(-0.6)
+
+
+def test_angle_request_one_shot_then_resumes_sweep():
+    ctrl, rec = make_controller(consume=_scripted(0.25), yaw_extent=0.6)
+    ctrl.step()  # pans to the angle
+    assert rec.pans[-1] == pytest.approx(0.25)
+    ctrl.step()  # no pending request -> ordinary sweep position (not the angle)
+    assert rec.pans[-1] != pytest.approx(0.25)
+
+
+def test_angle_request_during_lockon_breaks_tracking():
+    ctrl, rec = make_controller(
+        consume=_scripted(None, 0.3), yaw_extent=0.6,
+        frames=[[FakeDetection("person", 0.9)]])
+    ctrl.step()  # lock on
+    assert ctrl.tracking is True
+    ctrl.step()  # angle arrives during tracking -> breaks the lock-on
+    assert ctrl.tracking is False
+    ctrl.step()  # resumed sweep pans to the requested angle
+    assert rec.pans[-1] == pytest.approx(0.3)
+
+
+# --------------------------------------------------------------------------
 # Route layer — POST /guard/pan
 # --------------------------------------------------------------------------
 
@@ -434,6 +544,46 @@ def test_route_bad_direction_is_400_with_hint_and_writes_nothing(client, pan_pat
     assert body["ok"] is False
     assert "hint" in body
     # nothing queued for the patrol
+    assert lc.read_pan_request() is None
+
+
+def test_route_accepts_angle(client, pan_path):
+    r = client.post("/guard/pan", json={"angle": 0.25})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["angle"] == pytest.approx(0.25)
+    # the patrol-side contract carries the angle (as a float)
+    assert lc.consume_pan_request() == pytest.approx(0.25)
+
+
+def test_route_angle_zero_is_accepted(client, pan_path):
+    r = client.post("/guard/pan", json={"angle": 0.0})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert lc.consume_pan_request() == 0.0
+
+
+def test_route_angle_out_of_range_is_400(client, pan_path):
+    r = client.post("/guard/pan", json={"angle": 99.0})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["ok"] is False
+    assert "hint" in body
+    assert lc.read_pan_request() is None
+
+
+def test_route_neither_direction_nor_angle_is_400(client, pan_path):
+    r = client.post("/guard/pan", json={})
+    assert r.status_code == 400
+    assert r.json()["ok"] is False
+    assert lc.read_pan_request() is None
+
+
+def test_route_both_direction_and_angle_is_400(client, pan_path):
+    r = client.post("/guard/pan", json={"direction": "left", "angle": 0.1})
+    assert r.status_code == 400
+    assert r.json()["ok"] is False
     assert lc.read_pan_request() is None
 
 
@@ -497,3 +647,17 @@ def test_guard_html_renders_lockon_badge(client):
     # fetchEngaged wires the badge from /guard/status (locked_on / tracked_label)
     assert "b.locked_on" in t
     assert "b.tracked_label" in t
+
+
+def test_guard_html_renders_angle_slider(client):
+    r = client.get("/guard")
+    assert r.status_code == 200
+    t = r.text
+    # the slider element + its input + the live/target readout
+    for tid in ("guard-pan-slider", "guard-pan-slider-input",
+                "guard-pan-slider-readout"):
+        assert f'data-testid="{tid}"' in t, tid
+    # it POSTs an absolute angle via panAngle() and reads live position from status
+    assert "panAngle()" in t
+    assert "b.body_yaw" in t
+    assert "b.yaw_extent" in t

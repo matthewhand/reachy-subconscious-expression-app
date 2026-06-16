@@ -1157,6 +1157,24 @@ def _guard_lockon() -> tuple[bool, str | None]:
     return True, (str(label) if label else None)
 
 
+def _guard_position() -> tuple[float | None, float | None]:
+    """Live (body_yaw, yaw_extent) in radians from the guardian-state file.
+
+    Best-effort cross-process read; both are None when unknown (guardian offline,
+    patrol not yet panned, or a pre-position state file) so the WebUI slider can
+    fall back to a default range and hide the live marker until a real value
+    arrives. Non-numeric values are treated as unknown."""
+    snap = live_contracts.read_guardian_state()
+    if not isinstance(snap, dict):
+        return None, None
+
+    def _num(key):
+        v = snap.get(key)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    return _num("guard_body_yaw"), _num("guard_yaw_extent")
+
+
 def _guard_frame_generator():
     """Yield MJPEG multipart parts from the latest published camera frame.
 

@@ -679,6 +679,10 @@ class Guardian:
         # like ``_guard_mode_active`` every publish path reads the truth.
         self._guard_locked_on = False
         self._guard_tracked_label: str | None = None
+        # Last commanded base yaw + sweep extent (radians), published so the
+        # WebUI angle slider can show the live position vs. the slider dial.
+        self._guard_body_yaw: float | None = None
+        self._guard_yaw_extent: float | None = None
         self._guard_thread: threading.Thread | None = None
         self._guard_stop = threading.Event()
         # Read by the subconscious/expression path to skip autonomous PRIMITIVE
@@ -1044,6 +1048,8 @@ class Guardian:
                 guard_mode_engaged=self._guard_mode_active,
                 guard_locked_on=self._guard_locked_on,
                 guard_tracked_label=self._guard_tracked_label,
+                guard_body_yaw=self._guard_body_yaw,
+                guard_yaw_extent=self._guard_yaw_extent,
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
@@ -1742,6 +1748,8 @@ class Guardian:
         if not engaged:
             self._guard_locked_on = False
             self._guard_tracked_label = None
+            self._guard_body_yaw = None
+            self._guard_yaw_extent = None
         try:
             live_contracts.write_guardian_state(
                 self.state.current.value,
@@ -1749,28 +1757,37 @@ class Guardian:
                 guard_mode_engaged=engaged,
                 guard_locked_on=self._guard_locked_on,
                 guard_tracked_label=self._guard_tracked_label,
+                guard_body_yaw=self._guard_body_yaw,
+                guard_yaw_extent=self._guard_yaw_extent,
             )
         except Exception:
             log.debug("publish guard state failed (non-fatal)", exc_info=True)
 
     def _publish_guard_lockon(self, controller) -> None:
-        """Publish a lock-on TRANSITION observed on the patrol controller.
+        """Publish the patrol's live lock-on + position after a ``step()``.
 
-        Called after every ``controller.step()``: when the controller's live
-        tracking state (``tracking`` / ``tracked_label``) differs from what we
-        last published, refresh ``_guard_locked_on`` / ``_guard_tracked_label``
-        and re-publish so the WebUI badge follows the patrol in near real time.
-        A no-op when nothing changed, so the common steady-state step costs only
-        two attribute reads. Best-effort + fully guarded — a publish hiccup must
-        never disturb the patrol loop (the SOLE motor driver while engaged)."""
+        Called after every ``controller.step()``: when the controller's tracking
+        state (``tracking`` / ``tracked_label``) OR its commanded position
+        (``current_yaw`` / ``yaw_extent``) differs from what we last published,
+        refresh the cached fields and re-publish so the WebUI lock-on badge and
+        angle slider follow the patrol in near real time. A no-op when nothing
+        changed, so a steady-state step costs only a few attribute reads.
+        Best-effort + fully guarded — a publish hiccup must never disturb the
+        patrol loop (the SOLE motor driver while engaged)."""
         try:
             locked = bool(getattr(controller, "tracking", False))
             label = controller.tracked_label if locked else None
+            yaw = getattr(controller, "current_yaw", None)
+            extent = getattr(controller, "yaw_extent", None)
             if locked == self._guard_locked_on \
-                    and label == self._guard_tracked_label:
+                    and label == self._guard_tracked_label \
+                    and yaw == self._guard_body_yaw \
+                    and extent == self._guard_yaw_extent:
                 return
             self._guard_locked_on = locked
             self._guard_tracked_label = label
+            self._guard_body_yaw = yaw
+            self._guard_yaw_extent = extent
             self._publish_state()
         except Exception:
             log.debug("publish guard lock-on failed (non-fatal)", exc_info=True)

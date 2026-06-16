@@ -453,6 +453,15 @@ class PatrolController:
     _last_match_t: float = field(default=0.0, init=False)
     # Rotation cursor for ``express_order == "sequential"``.
     _emotion_seq: int = field(default=0, init=False)
+    # One-shot ABSOLUTE body-yaw override for a manual ANGLE pan request (WebUI
+    # slider): set by _apply_pan_value on a numeric request and consumed by the
+    # next _step_sweep, which pans there once (clamped to the sweep extent) then
+    # resumes normal sweeping from the nearest position. None = no override.
+    _manual_yaw: Optional[float] = field(default=None, init=False)
+    # Last body yaw this controller commanded (sweep position or manual angle),
+    # published so the WebUI slider can show the live position. None until the
+    # first pan.
+    _current_yaw: Optional[float] = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         if not self.sweep_plan:
@@ -530,6 +539,23 @@ class PatrolController:
         is False so a stale ``_tracked_label`` can never read as a live lock-on."""
         return self._tracked_label if self.tracking else None
 
+    @property
+    def current_yaw(self) -> Optional[float]:
+        """The last body yaw this controller commanded (radians), or None.
+
+        Published out-of-process so the WebUI angle slider can show the live
+        position. None until the first pan."""
+        return self._current_yaw
+
+    @property
+    def yaw_extent(self) -> float:
+        """Half-range of the sweep (max |body_yaw| across the plan, radians).
+
+        The WebUI slider uses ``[-yaw_extent, +yaw_extent]`` as its range and the
+        patrol clamps any manual angle request to it, so the slider can never ask
+        the base past where the sweep itself goes."""
+        return max(abs(p[0]) for p in self.sweep_plan)
+
     # ---- internals -------------------------------------------------------
 
     def _best(self, detections: Sequence[Detection]) -> Detection:
@@ -571,18 +597,33 @@ class PatrolController:
         to the requested extreme/centre by repositioning the sweep cursor.
         The pan then happens via the SAME existing pan path below, so the
         request is honoured cooperatively (no direct goto, no second motor
-        owner) and the patrol resumes normal sweeping from there.
+        owner) and the patrol resumes normal sweeping from there. A manual ANGLE
+        request (slider) instead sets a one-shot ``_manual_yaw`` override that we
+        pan to here directly (clamped to the extent) before resuming the sweep.
+        ``_current_yaw`` records what we commanded so the WebUI slider can show
+        the live position.
         """
         self._maybe_apply_pan_request()
-        body_yaw, head_hint = self.sweep_plan[self._pos_index]
-        if (
-            self.stand_up_straight
-            and self.center_to_neutral is not None
-            and abs(body_yaw) < 1e-9
-        ):
-            self.center_to_neutral()
-        else:
+        if self._manual_yaw is not None:
+            # One-shot absolute-angle pan (slider). Use the nearest position's
+            # head hint; skip the centre-neutral re-square (an explicit angle is
+            # a deliberate look-there, not a sweep crossing centre).
+            body_yaw = self._manual_yaw
+            self._manual_yaw = None
+            head_hint = self.sweep_plan[self._pos_index][1]
             self.pan_to(body_yaw, head_hint, self.settle_s)
+            self._current_yaw = body_yaw
+        else:
+            body_yaw, head_hint = self.sweep_plan[self._pos_index]
+            if (
+                self.stand_up_straight
+                and self.center_to_neutral is not None
+                and abs(body_yaw) < 1e-9
+            ):
+                self.center_to_neutral()
+            else:
+                self.pan_to(body_yaw, head_hint, self.settle_s)
+            self._current_yaw = body_yaw
         self.sleep(self.settle_s)
         frame = self.capture_frame()
         detections = list(self.detect(frame))
@@ -819,55 +860,84 @@ class PatrolController:
         that arrives mid-lock-on is consumed by THAT path (it interrupts the
         track); one that arrives while sweeping is consumed here. The whole thing
         is wrapped — a hook/contract failure must never wedge the sweep step, so it
-        falls through to a normal sweep on error."""
+        falls through to a normal sweep on error. A request may be a direction
+        (left/right/center) or an absolute yaw ANGLE (WebUI slider); both are
+        applied via :meth:`_apply_pan_value`."""
         if self.consume_pan_request is None:
             return
         try:
-            direction = self.consume_pan_request()
+            req = self.consume_pan_request()
         except Exception:  # noqa: BLE001 — a bad contract must not wedge the sweep
             log.debug("consume_pan_request raised; ignoring", exc_info=True)
             return
-        if not direction:
+        if req is None:  # NB: not ``not req`` — a 0.0 yaw (centre) is valid
             return
-        idx = self._pan_target_index(direction)
-        if idx is None:
-            return
-        self._pos_index = idx
-        log.info("guard manual pan: %s -> sweep index %d (yaw=%.3f)",
-                 direction, idx, self.sweep_plan[idx][0])
+        self._apply_pan_value(req)
 
     def _maybe_interrupt_track_with_pan(self) -> bool:
         """Consume a pending manual pan request DURING a lock-on and break it.
 
         The mirror of :meth:`_maybe_apply_pan_request` for tracking mode: a
-        recognised pan direction makes the operator's intent win over the live
-        target — we exit tracking (silently; this is a deliberate hand-back, not
-        an all-clear) and point the sweep cursor at the requested extreme/centre,
-        returning True so ``_step_tracking`` resumes sweeping from there on the
-        next step. A no-op (returns False) without a ``consume_pan_request`` hook,
-        with no pending request, or for an unrecognised direction — so the lock-on
-        is left untouched and tracking continues. Best-effort: a hook/contract
-        failure is swallowed and treated as "no request" so it can never wedge the
-        track step. The single contract read here also means a pan request is
-        consumed by EXACTLY one of the sweep/track paths per step, never both."""
+        recognised pan request (direction OR angle) makes the operator's intent
+        win over the live target — we exit tracking (silently; this is a
+        deliberate hand-back, not an all-clear) and point the sweep at the
+        requested position, returning True so ``_step_tracking`` resumes sweeping
+        from there on the next step. A no-op (returns False) without a
+        ``consume_pan_request`` hook, with no pending request, or for an
+        unrecognised direction — so the lock-on is left untouched and tracking
+        continues. Best-effort: a hook/contract failure is swallowed and treated
+        as "no request" so it can never wedge the track step. The single contract
+        read here also means a pan request is consumed by EXACTLY one of the
+        sweep/track paths per step, never both."""
         if self.consume_pan_request is None:
             return False
         try:
-            direction = self.consume_pan_request()
+            req = self.consume_pan_request()
         except Exception:  # noqa: BLE001 — a bad contract must not wedge the track step
             log.debug("consume_pan_request raised during track; ignoring",
                       exc_info=True)
             return False
-        if not direction:
+        if req is None:  # NB: not ``not req`` — a 0.0 yaw (centre) is valid
             return False
-        idx = self._pan_target_index(direction)
+        if not self._apply_pan_value(req):
+            return False  # unrecognised -> leave the lock-on untouched
+        log.info("guard manual pan during lock-on: breaking track on %r",
+                 self._tracked_label)
+        self._exit_tracking(announce=False)
+        return True
+
+    def _nearest_index(self, yaw: float) -> int:
+        """Sweep-plan index whose body_yaw is closest to ``yaw``."""
+        return min(range(len(self.sweep_plan)),
+                   key=lambda i: abs(self.sweep_plan[i][0] - yaw))
+
+    def _apply_pan_value(self, value: "str | float") -> bool:
+        """Apply a consumed manual pan request; return True iff recognised.
+
+        A direction string (left/right/center) repositions the sweep cursor to
+        the matching extreme/centre exactly as before. A numeric value is an
+        ABSOLUTE body-yaw angle (radians, WebUI slider): it is CLAMPED to the
+        sweep extent and stored as a one-shot ``_manual_yaw`` override that the
+        next sweep step pans to (and the cursor snapped to the nearest position
+        so the sweep resumes sensibly). An unknown direction returns False and
+        changes nothing. A numeric request always applies (it is clamped, never
+        rejected), so the slider can never ask the base past the sweep extent."""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            extent = self.yaw_extent
+            yaw = max(-extent, min(extent, float(value)))
+            self._manual_yaw = yaw
+            self._pos_index = self._nearest_index(yaw)
+            log.info("guard manual pan: angle=%.3f rad (req %.3f) -> nearest "
+                     "sweep index %d", yaw, float(value), self._pos_index)
+            return True
+        idx = self._pan_target_index(value)
         if idx is None:
             return False
-        log.info("guard manual pan during lock-on: breaking track on %r -> %s "
-                 "(sweep index %d, yaw=%.3f)", self._tracked_label, direction,
-                 idx, self.sweep_plan[idx][0])
-        self._exit_tracking(announce=False)
+        # A discrete direction supersedes any pending one-shot angle override.
+        self._manual_yaw = None
         self._pos_index = idx
+        log.info("guard manual pan: %s -> sweep index %d (yaw=%.3f)",
+                 value, idx, self.sweep_plan[idx][0])
         return True
 
     def _advance_position(self) -> None:

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import tempfile
 import time
@@ -115,6 +116,13 @@ PAN_LEFT = "left"
 PAN_RIGHT = "right"
 PAN_CENTER = "center"
 PAN_DIRECTIONS = frozenset({PAN_LEFT, PAN_RIGHT, PAN_CENTER})
+# A manual pan request may also carry an ABSOLUTE body-yaw angle (radians) for
+# the WebUI angle slider, written as ``angle:<float>``. The patrol clamps it to
+# its own sweep extent; this bound is just a sanity guard so a junk/huge value
+# never reaches the patrol. The token format keeps the contract human-readable
+# and lets one file carry either a direction token or an angle.
+PAN_ANGLE_PREFIX = "angle:"
+PAN_ANGLE_MAX_RAD = math.pi  # |yaw| beyond this is rejected outright
 
 
 def _resolve(env: str, default: Path) -> Path:
@@ -250,6 +258,8 @@ def write_guardian_state(
     guard_mode_engaged: bool = False,
     guard_locked_on: bool = False,
     guard_tracked_label: str | None = None,
+    guard_body_yaw: float | None = None,
+    guard_yaw_extent: float | None = None,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -264,6 +274,9 @@ def write_guardian_state(
     "locked on" badge; both default to the not-tracking values so callers that
     omit them (every non-patrol publish) leave the lock-on cleared — a fresh
     full-overwrite payload, like ``guard_mode_engaged``, so it stays truthful.
+    ``guard_body_yaw`` (+ ``guard_yaw_extent``) is the patrol's last commanded
+    base yaw and its sweep extent (radians), so the WebUI angle slider can show
+    the live position vs. the requested one; both default to None when unknown.
     """
     now = time.time()
     payload = {
@@ -274,6 +287,10 @@ def write_guardian_state(
         "guard_locked_on": bool(guard_locked_on),
         "guard_tracked_label": (
             str(guard_tracked_label) if guard_tracked_label else None),
+        "guard_body_yaw": (
+            float(guard_body_yaw) if guard_body_yaw is not None else None),
+        "guard_yaw_extent": (
+            float(guard_yaw_extent) if guard_yaw_extent is not None else None),
         "updated_at": now,
     }
     return _atomic_write_json(path or guardian_state_file(), payload)
@@ -297,6 +314,8 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("guard_mode_engaged", False)
         data.setdefault("guard_locked_on", False)
         data.setdefault("guard_tracked_label", None)
+        data.setdefault("guard_body_yaw", None)
+        data.setdefault("guard_yaw_extent", None)
         return data
     except Exception:
         return None
@@ -670,42 +689,72 @@ def read_camera_frame(path: Path | None = None) -> bytes | None:
 # path (the route's request handler or the patrol's sweep step).
 
 
-def write_pan_request(direction: str, *, path: Path | None = None) -> bool:
+def _parse_pan_token(raw: str | None) -> str | float | None:
+    """Parse a stored pan token into a direction string, a yaw float, or None.
+
+    ``left``/``right``/``center`` -> the direction string; ``angle:<float>`` ->
+    the float yaw in radians (finite + within ``PAN_ANGLE_MAX_RAD``); anything
+    else (empty, junk, out-of-range, non-finite) -> None. Never raises."""
+    token = (raw or "").strip().lower()
+    if token in PAN_DIRECTIONS:
+        return token
+    if token.startswith(PAN_ANGLE_PREFIX):
+        try:
+            val = float(token[len(PAN_ANGLE_PREFIX):])
+        except ValueError:
+            return None
+        if not math.isfinite(val) or abs(val) > PAN_ANGLE_MAX_RAD:
+            return None
+        return val
+    return None
+
+
+def write_pan_request(
+    value: str | float, *, path: Path | None = None
+) -> bool:
     """Queue a manual pan request for the guard patrol to honour.
 
-    ``direction`` must be one of ``PAN_DIRECTIONS`` (left/right/center);
-    anything else is rejected (returns False, writes nothing) so a bad token
-    can never reach the patrol. Atomic tmp+rename of the bare token. Returns
-    True on a successful write, False on a bad direction or any I/O failure;
-    never raises into the route handler."""
-    token = (direction or "").strip().lower()
-    if token not in PAN_DIRECTIONS:
+    ``value`` is either a direction (one of ``PAN_DIRECTIONS`` —
+    left/right/center) OR an absolute body-yaw ANGLE in radians (int/float, for
+    the WebUI slider), stored as ``angle:<float>``. A bad direction, a
+    non-finite/out-of-range angle, or any I/O failure returns False and writes
+    nothing so junk can never reach the patrol. Atomic tmp+rename; never raises
+    into the route handler."""
+    if isinstance(value, bool):  # guard: bool is an int subclass, not an angle
         return False
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value) or abs(value) > PAN_ANGLE_MAX_RAD:
+            return False
+        token = f"{PAN_ANGLE_PREFIX}{float(value):.5f}"
+    else:
+        token = (value or "").strip().lower()
+        if token not in PAN_DIRECTIONS:
+            return False
     return _atomic_write_text(path or pan_request_file(), token + "\n")
 
 
-def read_pan_request(path: Path | None = None) -> str | None:
+def read_pan_request(path: Path | None = None) -> str | float | None:
     """Non-destructive peek at the pending pan request.
 
-    Returns the queued direction token (one of ``PAN_DIRECTIONS``) or None when
-    there is no request, the file is empty, or the token is unrecognised
-    (malformed -> ignored, never raised). Use ``consume_pan_request`` to read +
-    clear in one step (what the patrol calls)."""
+    Returns the queued direction token (one of ``PAN_DIRECTIONS``), an absolute
+    yaw float (radians), or None when there is no request, the file is empty, or
+    the token is unrecognised (malformed -> ignored, never raised). Use
+    ``consume_pan_request`` to read + clear in one step (what the patrol calls)."""
     p = path or pan_request_file()
     try:
         if not p.exists():
             return None
-        token = p.read_text(encoding="utf-8").strip().lower()
+        raw = p.read_text(encoding="utf-8")
     except OSError:
         return None
-    return token if token in PAN_DIRECTIONS else None
+    return _parse_pan_token(raw)
 
 
-def consume_pan_request(path: Path | None = None) -> str | None:
-    """Read + delete the pending pan request. Returns the token or None.
+def consume_pan_request(path: Path | None = None) -> str | float | None:
+    """Read + delete the pending pan request. Returns the token, a yaw, or None.
 
     Called by the guard PatrolController at the top of each sweep step: a
-    recognised token (one of ``PAN_DIRECTIONS``) is returned and the file is
+    recognised direction token or absolute yaw float is returned and the file is
     cleared so the request fires exactly ONCE; a missing/empty/malformed file
     returns None and is cleared if present (so a junk write can't wedge the
     patrol by sticking around). Best-effort: never raises into the sweep step."""
@@ -713,8 +762,8 @@ def consume_pan_request(path: Path | None = None) -> str | None:
     try:
         if not p.exists():
             return None
-        token = p.read_text(encoding="utf-8").strip().lower()
+        raw = p.read_text(encoding="utf-8")
         p.unlink(missing_ok=True)
     except OSError:
         return None
-    return token if token in PAN_DIRECTIONS else None
+    return _parse_pan_token(raw)

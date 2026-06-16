@@ -52,10 +52,15 @@ def register(app) -> None:
         guard mode is engaged. FAMILY tier, matching ``/guard/stream``. Also
         carries the live lock-on state (``locked_on`` / ``tracked_label``) so the
         Guard tab can show a "locked on: <label>" badge while the patrol is
-        head-tracking a target."""
+        head-tracking a target. Also carries the live base position
+        (``body_yaw`` / ``yaw_extent``, radians) so the Guard tab's angle slider
+        can show where the robot is now vs. the requested angle."""
         locked_on, tracked_label = S._guard_lockon()
+        body_yaw, yaw_extent = S._guard_position()
         return JSONResponse({
             "guard_mode_engaged": S._guard_mode_engaged(),
             "locked_on": locked_on,
             "tracked_label": tracked_label,
+            "body_yaw": body_yaw,
+            "yaw_extent": yaw_extent,
         })

@@ -36,6 +36,10 @@
     engaged: null,          /* live: is guard active right now (null = unpolled) */
     lockedOn: false,        /* live: is the patrol head-tracking a target now */
     trackedLabel: null,     /* label of the locked-on target (when lockedOn) */
+    bodyYaw: null,          /* live commanded base yaw (radians) or null */
+    yawExtent: null,        /* sweep half-range (radians) for the slider scale */
+    panSlider: 0,           /* slider value: percent of extent (-100..100) */
+    panSliderTouched: false,/* once the user drags, stop auto-syncing the dial */
     poll: null,
     recent: [], count: 0, recentPoll: null,
     recentCount: 5,         /* M105 — Recent-strip size, read from /config (default 5) */
@@ -96,6 +100,28 @@
       } catch (e) { this.panMsg = 'failed'; }
       this.panBusy = false;
     },
+    // ---- angle slider (absolute base yaw) ----
+    extentRad() { return this.yawExtent || (30 * Math.PI / 180); },
+    curDeg() { return this.bodyYaw == null ? '—' : (this.bodyYaw * 180 / Math.PI).toFixed(0); },
+    tgtDeg() { return (this.panSlider / 100 * this.extentRad() * 180 / Math.PI).toFixed(0); },
+    async panAngle() {
+      // Drag-to-aim: POST an ABSOLUTE yaw (radians) = slider% × sweep extent.
+      // Same cooperative contract as the buttons (the patrol clamps + applies it
+      // on its next sweep step); never a direct motor command.
+      this.panSliderTouched = true;
+      const rad = (this.panSlider / 100) * this.extentRad();
+      this.panBusy = true; this.panMsg = '';
+      try {
+        const r = await fetch('/guard/pan', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ angle: rad }),
+        });
+        const b = await r.json();
+        if (r.ok && b.ok) { this.panMsg = b.note ? b.note : 'queued ✓'; }
+        else { this.panMsg = b.error || 'failed'; }
+      } catch (e) { this.panMsg = 'failed'; }
+      this.panBusy = false;
+    },
     async fetchEngaged() {
       try {
         const r = await fetch('/guard/status');
@@ -105,9 +131,17 @@
         // it on disengage but guard here too so a stale badge can't linger.
         this.lockedOn = this.engaged && !!b.locked_on;
         this.trackedLabel = this.lockedOn ? (b.tracked_label || null) : null;
+        // Live base position for the angle slider.
+        this.bodyYaw = (typeof b.body_yaw === 'number') ? b.body_yaw : null;
+        this.yawExtent = (typeof b.yaw_extent === 'number') ? b.yaw_extent : null;
+        // Keep the dial reflecting the real position until the operator grabs it.
+        if (!this.panSliderTouched && this.bodyYaw != null && this.yawExtent) {
+          this.panSlider = Math.round(this.bodyYaw / this.yawExtent * 100);
+        }
       } catch (e) {
         console.warn('guard status fetch failed', e);
         this.engaged = false; this.lockedOn = false; this.trackedLabel = null;
+        this.bodyYaw = null; this.yawExtent = null;
       }
     },
     async fetchRecent() {
@@ -684,15 +718,37 @@
               title="Pan all the way left (queued; honoured on the next sweep step)">
         ◀ All left
       </button>
-      <button type="button" class="btn" @click="pan('center')"
-              :disabled="panBusy || engaged !== true" data-testid="guard-pan-center"
-              title="Recenter (queued; honoured on the next sweep step)">
-        Recenter
-      </button>
+      <!-- Angle slider: drag to set an ABSOLUTE base yaw. Like the buttons it
+           POSTs /guard/pan (writes the cooperative contract the patrol consumes
+           on its next sweep step) — NEVER a direct motor command, so it can't
+           overlap the patrol's own motor ownership. The dial is the TARGET; the
+           readout shows the robot's live position vs. the set angle. The slider
+           is a percent of the sweep extent so it needs no fixed degree range. -->
+      <div style="display:flex;flex-direction:column;gap:2px;min-width:170px;flex:1 1 170px"
+           data-testid="guard-pan-slider">
+        <input type="range" min="-100" max="100" step="1" style="width:100%"
+               x-model.number="panSlider"
+               @input="panSliderTouched = true"
+               @change="panAngle()"
+               :disabled="panBusy || engaged !== true"
+               data-testid="guard-pan-slider-input"
+               title="Drag to aim the base (queued; honoured on the next sweep step)">
+        <div style="display:flex;justify-content:space-between;font-size:10px" class="muted">
+          <span>◀</span>
+          <span data-testid="guard-pan-slider-readout"
+                x-text="engaged === true ? ('now ' + curDeg() + '°  →  set ' + tgtDeg() + '°') : '—'"></span>
+          <span>▶</span>
+        </div>
+      </div>
       <button type="button" class="btn" @click="pan('right')"
               :disabled="panBusy || engaged !== true" data-testid="guard-pan-right"
               title="Pan all the way right (queued; honoured on the next sweep step)">
         All right ▶
+      </button>
+      <button type="button" class="btn" @click="pan('center')"
+              :disabled="panBusy || engaged !== true" data-testid="guard-pan-center"
+              title="Recenter (queued; honoured on the next sweep step)">
+        Recenter
       </button>
       <span class="muted" style="font-size:11px" x-text="panMsg" data-testid="guard-pan-msg"></span>
     </div>
