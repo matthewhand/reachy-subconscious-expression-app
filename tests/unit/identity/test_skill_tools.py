@@ -17,7 +17,7 @@ import pytest
 
 # external_tools is a flat directory; add it to the path so we can import
 # each tool by its file stem (the same way the conv app's loader does).
-EXT_TOOLS = Path(__file__).resolve().parent.parent / "external_tools"
+EXT_TOOLS = Path(__file__).resolve().parents[3] / "external_tools"
 sys.path.insert(0, str(EXT_TOOLS))
 
 
@@ -126,7 +126,7 @@ def test_invoke_skill_handoff_to_persona_body():
 def test_tools_txt_lists_both_tools():
     """tools.txt drives the conv-app loader — both new tools must be listed
     or they won't be visible to the LLM."""
-    tools_txt = (Path(__file__).resolve().parent.parent
+    tools_txt = (Path(__file__).resolve().parents[3]
                  / "external_profiles" / "subconscious_expression" / "tools.txt")
     listed = {line.strip() for line in tools_txt.read_text().splitlines()
               if line.strip() and not line.strip().startswith("#")}

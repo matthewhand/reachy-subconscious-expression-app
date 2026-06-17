@@ -28,7 +28,7 @@ import pytest
 from reachy_subconscious_expression_app import live_contracts
 from reachy_subconscious_expression_app.llm_models import read_current_model
 
-BIN_DIR = Path(__file__).resolve().parent.parent / "bin"
+BIN_DIR = Path(__file__).resolve().parents[3] / "bin"
 
 # Pin the active model id deterministically (read_current_model honours
 # MODEL_NAME env first) so the appended events have a stable, known model.

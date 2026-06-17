@@ -32,7 +32,7 @@ from reachy_subconscious_expression_app import credentials
 
 # ---- entry-point registration ---------------------------------------------
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 _EP_VALUE = ("reachy_subconscious_expression_app.main:"
              "ReachySubconsciousExpressionApp")
 

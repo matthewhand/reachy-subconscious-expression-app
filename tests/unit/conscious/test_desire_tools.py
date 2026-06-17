@@ -13,7 +13,7 @@ import pytest
 
 # external_tools is a flat directory of tool modules, not a package — we
 # load them by adding it to sys.path.
-EXT_TOOLS = Path(__file__).resolve().parent.parent / "external_tools"
+EXT_TOOLS = Path(__file__).resolve().parents[3] / "external_tools"
 sys.path.insert(0, str(EXT_TOOLS))
 
 from reachy_subconscious_expression_app.queue import DesiresQueue
