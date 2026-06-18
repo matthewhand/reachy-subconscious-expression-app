@@ -1917,38 +1917,27 @@ class Guardian:
                       exc_info=True)
             return True
 
+    # Coarse up/down pitch (degrees) for the sweep's string head hints. Small —
+    # the body yaw does the real looking; this is just a watchful nod cue.
+    _HEAD_HINT_PITCH_DEG = {"up": 6.0, "down": -6.0, "level": 0.0}
+
     def _guard_head_pose_for_hint(self, head_hint):
         """Translate a sweep head-hint into a 4x4 head pose.
 
         A NUMERIC hint is an EXPLICIT absolute pitch in degrees (the WebUI
-        head-pitch slider): build a real pose via ``create_head_pose`` so the
-        operator's held nod is honoured precisely. A STRING hint keeps the coarse
-        sweep up/down cue below.
-
-        Best-effort: derives a small pitch offset from ``INIT_HEAD_POSE`` in the
-        reachy_mini module. If the module / constant isn't importable (this
-        runtime, a vendored build without it) we return None so the caller pans
-        on ``body_yaw`` alone — the sweep still works, the head just stays put.
-        Never raises into the patrol loop."""
+        head-pitch slider). A STRING hint ("up"/"down"/"level") maps to a small
+        coarse pitch. BOTH are built with ``create_head_pose`` (a real, importable
+        SDK helper). The previous path derived from ``reachy_mini.INIT_HEAD_POSE``,
+        but that constant is NOT in the installed SDK build — the import raised on
+        EVERY pan, so this always returned None and guard pans logged ``head=none``
+        (the head never moved). Routing through ``create_head_pose`` fixes that.
+        Best-effort: returns None only if ``create_head_pose`` itself is
+        unavailable, in which case the caller pans on body yaw alone. Never raises
+        into the patrol loop."""
         if isinstance(head_hint, (int, float)) and not isinstance(head_hint, bool):
-            # Explicit pitch (degrees) from the head-pitch slider.
             return self._guard_head_pose_up(float(head_hint))
-        try:
-            import numpy as np
-            from reachy_mini import INIT_HEAD_POSE  # type: ignore
-
-            pose = np.array(INIT_HEAD_POSE, dtype=float).copy()
-            # Tiny pitch tweak per hint; rotation matrix stays as the neutral
-            # head's, we only nudge translation/lean as a coarse cue. A precise
-            # pose library is out of scope — the body yaw does the real looking.
-            pitch = {"up": 0.05, "down": -0.05}.get(head_hint or "level", 0.0)
-            if pose.shape == (4, 4) and pitch:
-                pose[2, 3] += pitch  # nudge head Z as a cheap up/down cue
-            return pose
-        except Exception:
-            log.debug("guard head-pose derive failed; panning on body only",
-                      exc_info=True)
-            return None
+        deg = self._HEAD_HINT_PITCH_DEG.get(head_hint or "level", 0.0)
+        return self._guard_head_pose_up(deg)
 
     def _guard_head_pose_up(self, pitch_deg: float):
         """A neutral head pose pitched UP by ``pitch_deg`` degrees (0 = level) —
@@ -2065,26 +2054,29 @@ class Guardian:
                 _gpos["head_hint"] = head_hint
                 reachy.goto_target(head=pose, body_yaw=body_yaw, duration=dur)
                 # DIAGNOSTIC (panorama bug): after the move settles, read the
-                # base back and log commanded-vs-actual. If the base motor never
-                # rotates (auto_body_yaw still on, or a hardware fault) the
-                # actual yaw stays ~0 while we keep commanding a sweep — which is
-                # exactly why panoramas look wrong (all frames shot from ~center,
-                # yet tagged with distinct commanded yaws). Best-effort; the read
-                # is a cheap client RPC and never issues a motor command.
+                # robot back to see whether the base actually rotated. The SDK has
+                # NO get_current_body_yaw and get_current_joint_positions returns
+                # only the HEAD/antenna joints (the base yaw is NOT among them), so
+                # we derive the head pose's world yaw from get_current_head_pose
+                # (4x4) as the best available proxy and log the raw head joints
+                # alongside. Best-effort; cheap client RPCs, never a motor command.
                 try:
+                    import numpy as _np
+                    head_yaw = None
+                    try:
+                        pose_now = _np.asarray(reachy.get_current_head_pose())
+                        if pose_now.shape == (4, 4):
+                            head_yaw = float(_np.arctan2(pose_now[1, 0],
+                                                         pose_now[0, 0]))
+                    except Exception:
+                        head_yaw = None
                     heads, _ant = reachy.get_current_joint_positions()
-                    # On Reachy Mini the 7th head joint is the body rotation.
-                    actual_yaw = heads[-1] if heads else None
-                    if actual_yaw is not None:
-                        delta = abs(actual_yaw - body_yaw)
-                        # Full vector too — so we can confirm WHICH joint is the
-                        # base if heads[-1] turns out not to be it.
-                        log.info(
-                            "guard pan readback: commanded=%.3f actual[-1]=%.3f "
-                            "delta=%.3f joints=%s%s",
-                            body_yaw, actual_yaw, delta,
-                            [round(h, 3) for h in heads],
-                            "  <-- BASE NOT TRACKING" if delta > 0.15 else "")
+                    log.info(
+                        "guard pan readback: commanded_body_yaw=%.3f "
+                        "head_pose_yaw=%s head_joints=%s",
+                        body_yaw,
+                        ("%.3f" % head_yaw) if head_yaw is not None else "n/a",
+                        [round(h, 3) for h in heads] if heads else "n/a")
                 except Exception:
                     log.debug("guard pan readback failed (non-fatal)",
                               exc_info=True)
