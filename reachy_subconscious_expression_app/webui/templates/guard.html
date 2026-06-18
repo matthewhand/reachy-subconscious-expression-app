@@ -822,6 +822,11 @@
       </span>
     </div>
 
+    <!-- Sub-group A: AUTOMATION — set-and-forget behaviour (boot + patrol). -->
+    <div style="margin-top:6px;border-top:1px solid #222;padding-top:8px;font-size:11px;
+                color:#888;text-transform:uppercase;letter-spacing:.5px"
+         data-testid="guard-group-automation">Automation</div>
+
     <h3 style="margin-bottom:4px;font-size:14px">Guard on boot</h3>
     <p class="muted" style="font-size:11px;margin-top:0">
       When on, the robot enters guard mode automatically a few seconds after it
@@ -854,6 +859,18 @@
       <span class="muted" style="font-size:11px" x-text="patrolMsg"
             data-testid="guard-patrol-msg"></span>
     </div>
+
+    <!-- Sub-group B: LIVE AIM — point the robot now (pan + head tilt). These need
+         the patrol running, so they're disabled while guard is idle; the notice
+         below explains the greyed-out state instead of leaving it a mystery. -->
+    <div style="margin-top:14px;border-top:1px solid #222;padding-top:8px;font-size:11px;
+                color:#888;text-transform:uppercase;letter-spacing:.5px"
+         data-testid="guard-group-liveaim">Live aim</div>
+    <p x-show="engaged !== true" class="muted"
+       style="font-size:11px;margin:4px 0 8px;color:#c98"
+       data-testid="guard-liveaim-idle-hint">
+      Guard is idle — manual pan &amp; head tilt activate once guard mode is engaged.
+    </p>
 
     <!-- M102 — manual pan controls. QUEUED + cooperative (POST /guard/pan
          writes a request the patrol consumes on its next sweep step); NOT a
@@ -904,6 +921,13 @@
           <span style="font-size:10px;line-height:1.2" :style="'color:' + motorUserColor()"
                 x-text="motorUser()" data-testid="guard-motor-user"></span>
         </div>
+        <!-- unified live-aim readout: the dial shows yaw; this also surfaces the
+             held head pitch so both axes read out under the one diagram. -->
+        <div style="font-size:10px;margin-top:3px;max-width:160px" class="muted"
+             data-testid="guard-aim-readout"
+             x-text="engaged === true
+               ? ('aim: ' + curDeg() + '° yaw · ' + (headPitchOn ? headPitch + '° pitch' : 'pitch auto'))
+               : 'aim: —'"></div>
       </div>
 
       <!-- the existing manual-pan controls, now in the right column -->

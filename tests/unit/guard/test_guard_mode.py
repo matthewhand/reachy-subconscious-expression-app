@@ -1073,3 +1073,30 @@ def test_body_yaw_invert_can_be_disabled(monkeypatch, val):
 def test_body_yaw_invert_on_for_truthy(monkeypatch, val):
     monkeypatch.setenv("REACHY_GUARD_BODY_YAW_INVERT", val)
     assert _orch._guard_body_yaw_inverted() is True
+
+
+# --- Controls-zone UX grouping (review 2026-06-18) -------------------------
+
+def _guard_html(client):
+    r = client.get("/guard")
+    assert r.status_code == 200
+    return r.text
+
+
+def test_controls_grouped_into_automation_and_live_aim():
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app.webui import server
+    t = _guard_html(TestClient(server.app))
+    assert 'data-testid="guard-group-automation"' in t
+    assert 'data-testid="guard-group-liveaim"' in t
+
+
+def test_idle_hint_and_aim_readout_present():
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app.webui import server
+    t = _guard_html(TestClient(server.app))
+    # explains why live controls are greyed out when guard is idle
+    assert 'data-testid="guard-liveaim-idle-hint"' in t
+    assert "engaged !== true" in t
+    # the dial caption now reports both yaw and pitch
+    assert 'data-testid="guard-aim-readout"' in t
