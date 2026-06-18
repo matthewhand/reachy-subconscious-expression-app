@@ -2079,6 +2079,20 @@ class Guardian:
                 # sidecar records the angle this frame was shot from (app-side).
                 _gpos["body_yaw"] = body_yaw
                 _gpos["head_hint"] = head_hint
+                # Drive the BASE explicitly via the dedicated SetBodyYawCmd
+                # (set_target_body_yaw) — the live robot showed the base NOT
+                # moving when body_yaw rode inside the interpolated goto_target
+                # task (the daemon appears to ignore the task's body_yaw with
+                # automatic_body_yaw off), so command the turntable directly.
+                # Best-effort: a missing method / SDK hiccup must never wedge the
+                # sweep, and we still call goto_target for the head pose below.
+                set_yaw = getattr(reachy, "set_target_body_yaw", None)
+                if callable(set_yaw):
+                    try:
+                        set_yaw(sent_yaw)
+                    except Exception:
+                        log.debug("set_target_body_yaw failed (non-fatal)",
+                                  exc_info=True)
                 reachy.goto_target(head=pose, body_yaw=sent_yaw, duration=dur)
                 # DIAGNOSTIC (panorama bug): after the move settles, read the
                 # robot back to see whether the base actually rotated. The SDK has
