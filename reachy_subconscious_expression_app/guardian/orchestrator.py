@@ -522,6 +522,24 @@ def _guard_cadence() -> tuple[float, float]:
     return settle, base
 
 
+def _guard_body_yaw_inverted() -> bool:
+    """Whether to NEGATE body_yaw before sending it to the SDK (default True).
+
+    The live pan diagnostic showed the head settling at the OPPOSITE sign of the
+    commanded body_yaw (commanded +0.30 -> head_pose_yaw -0.25), matching the
+    operator's report that the pan controls felt uncontrollable and panoramas
+    looked wrong — i.e. the base rotates opposite to the app's convention
+    ('left' = positive yaw). We correct it at the single SDK command boundary so
+    ALL pan paths (sweep, manual buttons, slider) agree, and the gallery still
+    records the app-side yaw so the panorama layout stays consistent with the now
+    physically-correct direction. Env-gated + default ON because logs alone
+    cannot fully distinguish a real inversion from a benign head-pose frame
+    convention: if the base now turns the WRONG way, set
+    REACHY_GUARD_BODY_YAW_INVERT=0 and restart — no code change needed."""
+    return os.environ.get("REACHY_GUARD_BODY_YAW_INVERT", "1").strip().lower() \
+        not in ("0", "false", "no", "off")
+
+
 class ConsciousHook:
     """Pluggable interface to the conscious thread (the conv app).
 
@@ -2044,15 +2062,24 @@ class Guardian:
                 return
             try:
                 pose = self._guard_head_pose_for_hint(head_hint)
+                # The base rotates opposite to the app's 'left = positive yaw'
+                # convention (live diagnostic: commanded +0.30 settled at head
+                # yaw -0.25), so NEGATE the value we send to the SDK. Env-gated
+                # (REACHY_GUARD_BODY_YAW_INVERT, default ON) — flip to 0 + restart
+                # if the base turns the wrong way. The gallery still records the
+                # APP-side yaw (below) so the panorama layout matches the now
+                # physically-correct direction.
+                sent_yaw = -body_yaw if _guard_body_yaw_inverted() else body_yaw
                 # INFO (not debug) so a live run is observable: this is the line
                 # that confirms the base is being commanded to pan each sweep.
-                log.info("guard pan -> body_yaw=%.2f head=%s",
-                         body_yaw, "pose" if pose is not None else "none")
+                log.info("guard pan -> body_yaw=%.2f (sent=%.2f) head=%s",
+                         body_yaw, sent_yaw,
+                         "pose" if pose is not None else "none")
                 # Remember where we're looking so the next capture's gallery
-                # sidecar records the angle this frame was shot from.
+                # sidecar records the angle this frame was shot from (app-side).
                 _gpos["body_yaw"] = body_yaw
                 _gpos["head_hint"] = head_hint
-                reachy.goto_target(head=pose, body_yaw=body_yaw, duration=dur)
+                reachy.goto_target(head=pose, body_yaw=sent_yaw, duration=dur)
                 # DIAGNOSTIC (panorama bug): after the move settles, read the
                 # robot back to see whether the base actually rotated. The SDK has
                 # NO get_current_body_yaw and get_current_joint_positions returns

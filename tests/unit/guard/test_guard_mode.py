@@ -1052,3 +1052,24 @@ def test_publish_guard_lockon_swallows_controller_error(queue, lc_paths):
     g._publish_guard_lockon(_Boom())
     # Lock-on state left untouched (still the not-tracking default).
     assert g._guard_locked_on is False
+
+
+# --- body-yaw inversion (panorama/can't-control fix) ----------------------
+
+def test_body_yaw_inverted_defaults_on(monkeypatch):
+    # Default ON: the base rotates opposite the app's 'left = +yaw' convention,
+    # so we negate at the SDK boundary unless explicitly disabled.
+    monkeypatch.delenv("REACHY_GUARD_BODY_YAW_INVERT", raising=False)
+    assert _orch._guard_body_yaw_inverted() is True
+
+
+@pytest.mark.parametrize("val", ["0", "false", "no", "off", "OFF", "False"])
+def test_body_yaw_invert_can_be_disabled(monkeypatch, val):
+    monkeypatch.setenv("REACHY_GUARD_BODY_YAW_INVERT", val)
+    assert _orch._guard_body_yaw_inverted() is False
+
+
+@pytest.mark.parametrize("val", ["1", "true", "yes", "on", "anything"])
+def test_body_yaw_invert_on_for_truthy(monkeypatch, val):
+    monkeypatch.setenv("REACHY_GUARD_BODY_YAW_INVERT", val)
+    assert _orch._guard_body_yaw_inverted() is True
