@@ -68,6 +68,17 @@ CAMERA_FRAME_FILE_DEFAULT = Path("/tmp/reachy-camera-frame.jpg")
 # correct for a live, transient control request).
 PAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guard-pan-request")
 
+# Patrol toggle — the WebUI WRITES a sticky on/off flag; the guard
+# PatrolController READS it (non-destructively) at the top of each sweep step.
+# When OFF the patrol holds its current position instead of advancing the
+# automatic sweep — it still honours manual pan requests and still
+# captures/detects (so lock-on works), it just stops panning around on its own.
+# Unlike the one-shot pan request this is STICKY (read, never cleared) — it is a
+# live mode, not a queued command. Absent file => ON (patrol active), so the
+# default behaviour is byte-for-byte unchanged. tmpfs: a reboot restores the ON
+# default, matching guard mode's own transient nature.
+PATROL_ENABLED_FILE_DEFAULT = Path("/tmp/reachy-guard-patrol-enabled")
+
 # Bound the transcript ring so a long session can't grow /tmp unbounded.
 MAX_TRANSCRIPT_LINES = 500
 
@@ -156,6 +167,10 @@ def camera_frame_file() -> Path:
 
 def pan_request_file() -> Path:
     return _resolve("REACHY_GUARD_PAN_REQUEST_FILE", PAN_REQUEST_FILE_DEFAULT)
+
+
+def patrol_enabled_file() -> Path:
+    return _resolve("REACHY_GUARD_PATROL_ENABLED_FILE", PATROL_ENABLED_FILE_DEFAULT)
 
 
 def guardian_state_history_file() -> Path:
@@ -767,3 +782,30 @@ def consume_pan_request(path: Path | None = None) -> str | float | None:
     except OSError:
         return None
     return _parse_pan_token(raw)
+
+
+def write_patrol_enabled(enabled: bool, *, path: Path | None = None) -> bool:
+    """Set the sticky patrol on/off flag the guard patrol reads each step.
+
+    Writes ``1`` (patrol panning enabled) or ``0`` (paused — hold position).
+    Atomic tmp+rename; returns True on success and never raises into the route
+    handler. Read back with :func:`read_patrol_enabled`."""
+    return _atomic_write_text(
+        path or patrol_enabled_file(), ("1" if enabled else "0") + "\n")
+
+
+def read_patrol_enabled(path: Path | None = None) -> bool:
+    """Read the sticky patrol on/off flag (non-destructive).
+
+    Returns True when automatic panning is enabled — the DEFAULT when the file
+    is absent, empty, malformed, or unreadable, so a missing/junk flag can never
+    silently freeze the patrol. Only an explicit ``0`` disables it. Best-effort:
+    never raises into the sweep step."""
+    p = path or patrol_enabled_file()
+    try:
+        if not p.exists():
+            return True
+        raw = p.read_text(encoding="utf-8").strip()
+    except OSError:
+        return True
+    return raw != "0"

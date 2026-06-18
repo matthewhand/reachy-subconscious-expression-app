@@ -73,6 +73,14 @@ class _PanBody(BaseModel):
     angle: float | None = None
 
 
+class _PatrolBody(BaseModel):
+    """Set the patrol on/off toggle. ``enabled=true`` resumes automatic panning;
+    ``false`` pauses it (the patrol holds position but keeps watching + honours
+    manual pan). Sticky until changed."""
+
+    enabled: bool
+
+
 def register(app) -> None:
     from .. import server as S
 
@@ -336,5 +344,35 @@ def register(app) -> None:
             "engaged": engaged,
             "note": None if engaged else (
                 "Queued, but guard mode is idle — it will apply when the "
+                "patrol next engages."),
+        })
+
+    @app.post("/guard/patrol", tags=["control"], dependencies=_FAMILY)
+    async def guard_patrol(body: _PatrolBody) -> JSONResponse:
+        """Toggle the guard patrol's AUTOMATIC panning on/off.
+
+        Writes the sticky file-backed patrol-enabled flag
+        (``live_contracts.write_patrol_enabled``) that the PatrolController reads
+        at the top of each sweep step. When OFF the patrol HOLDS its current
+        position — it stops panning around on its own but STILL watches
+        (captures/detects, so lock-on works) and STILL honours manual pan
+        requests. When ON it resumes its normal sweep. Cooperative (no second
+        motor owner), like the pan controls.
+
+        Only EFFECTIVE while guard is engaged; written best-effort either way so
+        the toggle persists until the patrol next engages. ``engaged`` rides on
+        the response so the UI can note an idle guard. FAMILY tier."""
+        wrote = live_contracts.write_patrol_enabled(body.enabled)
+        if not wrote:
+            return JSONResponse(
+                {"ok": False, "error": "could not write patrol toggle"},
+                status_code=200)
+        engaged = S._guard_mode_engaged()
+        return JSONResponse({
+            "ok": True,
+            "enabled": body.enabled,
+            "engaged": engaged,
+            "note": None if engaged else (
+                "Saved, but guard mode is idle — it takes effect when the "
                 "patrol next engages."),
         })

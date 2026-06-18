@@ -57,10 +57,14 @@ def register(app) -> None:
         can show where the robot is now vs. the requested angle."""
         locked_on, tracked_label = S._guard_lockon()
         body_yaw, yaw_extent = S._guard_position()
+        # The sticky patrol on/off flag so the Guard tab's patrol toggle reflects
+        # the live state (defaults True — automatic panning on — when unset).
+        from ...core import live_contracts
         return JSONResponse({
             "guard_mode_engaged": S._guard_mode_engaged(),
             "locked_on": locked_on,
             "tracked_label": tracked_label,
             "body_yaw": body_yaw,
             "yaw_extent": yaw_extent,
+            "patrol_enabled": live_contracts.read_patrol_enabled(),
         })

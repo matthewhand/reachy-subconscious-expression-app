@@ -2566,6 +2566,12 @@ class Guardian:
                     # written by POST /guard/pan; reading it here is the patrol's
                     # only manual-pan surface (no second motor owner).
                     consume_pan_request=live_contracts.consume_pan_request,
+                    # Patrol on/off toggle (WebUI guard controls). Read the
+                    # sticky flag each sweep step: when OFF the patrol holds
+                    # position (still watches + honours manual pan) instead of
+                    # auto-panning. Absent flag => ON, so default behaviour is
+                    # unchanged. Reading it here is cooperative (no motor owner).
+                    patrol_enabled_get=live_contracts.read_patrol_enabled,
                 )
             except Exception:
                 log.exception("guard patrol controller build failed; aborting patrol")

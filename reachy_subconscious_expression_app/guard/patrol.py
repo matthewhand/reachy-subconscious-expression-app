@@ -440,6 +440,17 @@ class PatrolController:
     #   sweep, so the call is wrapped + swallowed.
     consume_pan_request: Optional[Callable[[], Optional[str]]] = None
 
+    # ---- patrol on/off toggle (WebUI guard controls) ---------------------
+    # patrol_enabled_get — best-effort hook the patrol calls each sweep step to
+    #   learn whether AUTOMATIC panning is on. When it returns False the patrol
+    #   HOLDS its current position: it skips the sweep pan + cursor advance, but
+    #   STILL consumes manual pan requests and STILL captures/detects (so the
+    #   operator can aim it by hand and lock-on still fires) — a stationary
+    #   sentry. None (default + most unit tests) = always enabled, so the sweep
+    #   is byte-for-byte unchanged. A failure here must NEVER wedge the sweep, so
+    #   the call is wrapped + swallowed (treated as enabled = fail-safe-watching).
+    patrol_enabled_get: Optional[Callable[[], bool]] = None
+
     # ---- mutable patrol state (not constructor args) ---------------------
     _pos_index: int = field(default=0, init=False)
     # M99 — deep passes spent in the CURRENT sweep pass (reset on wrap).
@@ -604,16 +615,19 @@ class PatrolController:
         the live position.
         """
         self._maybe_apply_pan_request()
+        patrol_on = self._patrol_enabled()
         if self._manual_yaw is not None:
             # One-shot absolute-angle pan (slider). Use the nearest position's
             # head hint; skip the centre-neutral re-square (an explicit angle is
-            # a deliberate look-there, not a sweep crossing centre).
+            # a deliberate look-there, not a sweep crossing centre). A manual pan
+            # is honoured EVEN WHEN the patrol is paused — the operator can still
+            # aim a held sentry by hand.
             body_yaw = self._manual_yaw
             self._manual_yaw = None
             head_hint = self.sweep_plan[self._pos_index][1]
             self.pan_to(body_yaw, head_hint, self.settle_s)
             self._current_yaw = body_yaw
-        else:
+        elif patrol_on:
             body_yaw, head_hint = self.sweep_plan[self._pos_index]
             if (
                 self.stand_up_straight
@@ -624,6 +638,7 @@ class PatrolController:
             else:
                 self.pan_to(body_yaw, head_hint, self.settle_s)
             self._current_yaw = body_yaw
+        # else: patrol paused with no manual request — HOLD position (no pan).
         self.sleep(self.settle_s)
         frame = self.capture_frame()
         detections = list(self.detect(frame))
@@ -637,11 +652,13 @@ class PatrolController:
             self._on_detection(detections)
             return
 
-        # Nothing seen — idle bookkeeping, then advance the sweep.
+        # Nothing seen — idle bookkeeping, then advance the sweep (only when the
+        # patrol is panning; a paused sentry holds its cursor where it is).
         self.idle_cycles += 1
         if self.idle_cycles % self.sigh_every == 0:
             self.play_primitive(self.idle_primitive)
-        self._advance_position()
+        if patrol_on:
+            self._advance_position()
 
     def _step_tracking(self) -> None:
         """One tracking cycle: re-capture, keep tracking the item if present.
@@ -848,6 +865,23 @@ class PatrolController:
         if direction == "center":
             return min(range(len(yaws)), key=lambda i: abs(yaws[i]))
         return None
+
+    def _patrol_enabled(self) -> bool:
+        """Whether AUTOMATIC panning is on this step (default True).
+
+        Reads the injected ``patrol_enabled_get`` hook (the WebUI patrol toggle).
+        With no hook (default + most unit tests) the patrol always pans, so the
+        sweep is byte-for-byte unchanged. A hook failure is swallowed and treated
+        as enabled — a broken toggle must fail SAFE (keep watching), never
+        silently freeze the patrol."""
+        if self.patrol_enabled_get is None:
+            return True
+        try:
+            return bool(self.patrol_enabled_get())
+        except Exception:  # noqa: BLE001 — a bad toggle must not wedge the sweep
+            log.debug("patrol_enabled_get raised; treating as enabled",
+                      exc_info=True)
+            return True
 
     def _maybe_apply_pan_request(self) -> None:
         """M102 — consume + apply one pending manual pan request, if any.

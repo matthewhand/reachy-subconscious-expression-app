@@ -58,6 +58,7 @@
     sessions: [], sessTotal: 0, sessPage: 0, SESS_PAGE_SIZE: 6,
     sessSel: '', sessLatest: '', sessMainSrc: '', sessMainErr: '', sessBusy: false,
     panBusy: false, panMsg: '',   /* M102 — manual pan controls */
+    patrolEnabled: true, patrolBusy: false, patrolMsg: '',  /* patrol on/off toggle */
     async loadArm() {
       try {
         const b = await (await fetch('/config')).json();
@@ -100,6 +101,23 @@
       } catch (e) { this.panMsg = 'failed'; }
       this.panBusy = false;
     },
+    // ---- patrol on/off toggle ----
+    async togglePatrol() {
+      // POST the sticky patrol flag. NOT a motor command: the guard
+      // PatrolController reads the flag each sweep step and holds position when
+      // off (still watches + honours manual pan). Only effective while engaged.
+      this.patrolBusy = true; this.patrolMsg = '';
+      try {
+        const r = await fetch('/guard/patrol', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: this.patrolEnabled }),
+        });
+        const b = await r.json();
+        if (r.ok && b.ok) { this.patrolMsg = b.note ? b.note : 'saved ✓'; }
+        else { this.patrolMsg = b.error || 'failed'; this.patrolEnabled = !this.patrolEnabled; }
+      } catch (e) { this.patrolMsg = 'failed'; this.patrolEnabled = !this.patrolEnabled; }
+      this.patrolBusy = false;
+    },
     // ---- angle slider (absolute base yaw) ----
     extentRad() { return this.yawExtent || (30 * Math.PI / 180); },
     curDeg() { return this.bodyYaw == null ? '—' : (this.bodyYaw * 180 / Math.PI).toFixed(0); },
@@ -127,11 +145,13 @@
       if (this.engaged !== true) return 'Idle — guard off · motor bus free';
       if (this.lockedOn) return 'Locked on: ' + (this.trackedLabel || 'target') + ' · head-tracking';
       if (this.panBusy) return 'Manual pan queued · patrol applies on next sweep';
+      if (!this.patrolEnabled) return 'Patrol paused · holding position (still watching)';
       return 'Patrol sweeping · owns the motor bus';
     },
     motorUserColor() {
       if (this.engaged !== true) return '#888';
       if (this.lockedOn) return '#e0a44a';   /* amber — actively tracking */
+      if (!this.patrolEnabled) return '#7a8fa6'; /* slate — paused, holding */
       return '#4a9';                          /* teal — patrol owns the bus */
     },
     async panAngle() {
@@ -164,6 +184,11 @@
         // Live base position for the angle slider.
         this.bodyYaw = (typeof b.body_yaw === 'number') ? b.body_yaw : null;
         this.yawExtent = (typeof b.yaw_extent === 'number') ? b.yaw_extent : null;
+        // Sticky patrol toggle — keep the checkbox in sync unless the operator is
+        // mid-toggle (patrolBusy), so a concurrent change can't clobber the click.
+        if (!this.patrolBusy && typeof b.patrol_enabled === 'boolean') {
+          this.patrolEnabled = b.patrol_enabled;
+        }
         // Keep the dial reflecting the real position until the operator grabs it.
         if (!this.panSliderTouched && this.bodyYaw != null && this.yawExtent) {
           this.panSlider = Math.round(this.bodyYaw / this.yawExtent * 100);
@@ -733,6 +758,24 @@
         <span>Guard mode on boot</span>
       </label>
       <span style="font-size:11px;color:#888" x-text="armMsg"></span>
+    </div>
+
+    <!-- Patrol toggle — pause/resume AUTOMATIC panning. Cooperative (POST
+         /guard/patrol writes a sticky flag the patrol reads each sweep step);
+         NOT a motor command. When paused the robot holds position but keeps
+         watching and still honours manual pan. Effective while guard is engaged;
+         the flag persists either way. -->
+    <h3 style="margin-bottom:4px;font-size:14px">Patrol</h3>
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px"
+         data-testid="guard-patrol-controls">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px"
+             title="When off, the robot stops panning around on its own and holds position — it keeps watching and you can still aim it by hand">
+        <input type="checkbox" x-model="patrolEnabled" @change="togglePatrol()"
+               :disabled="patrolBusy" data-testid="guard-patrol-toggle">
+        <span>Automatic panning (patrol)</span>
+      </label>
+      <span class="muted" style="font-size:11px" x-text="patrolMsg"
+            data-testid="guard-patrol-msg"></span>
     </div>
 
     <!-- M102 — manual pan controls. QUEUED + cooperative (POST /guard/pan

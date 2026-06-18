@@ -57,6 +57,9 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     # patrol test that writes a pan request would clobber the LIVE robot's
     # /tmp/reachy-guard-pan-request and could nudge a real patrol.
     monkeypatch.setenv("REACHY_GUARD_PAN_REQUEST_FILE", str(tmp_path / "guard-pan-request"))
+    # The sticky patrol on/off flag — same hazard: a toggle test must not write
+    # the LIVE robot's /tmp/reachy-guard-patrol-enabled and pause a real patrol.
+    monkeypatch.setenv("REACHY_GUARD_PATROL_ENABLED_FILE", str(tmp_path / "guard-patrol-enabled"))
 
 
 @pytest.fixture(autouse=True)
