@@ -50,7 +50,7 @@ def current_milestone_from_status() -> str:
 
 def pick_random_pair() -> tuple[str, str]:
     """Random emotion + dance from the live registries."""
-    from reachy_subconscious_expression_app.primitives import default_registry
+    from reachy_subconscious_expression_app.expression.primitives import default_registry
 
     reg = default_registry()
     emos = list(reg.emotions())
@@ -62,8 +62,8 @@ def pick_random_pair() -> tuple[str, str]:
 
 
 def run(message: str) -> int:
-    from reachy_subconscious_expression_app.queue import DesiresQueue
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     emotion, dance = pick_random_pair()
     log.info("announce: emotion=%r dance=%r msg=%r", emotion, dance, message)

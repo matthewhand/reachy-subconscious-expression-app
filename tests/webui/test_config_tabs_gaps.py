@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import reachy_subconscious_expression_app.webui.server as server
-from reachy_subconscious_expression_app import llm_models
+from reachy_subconscious_expression_app.llm import llm_models
 
 
 @pytest.fixture

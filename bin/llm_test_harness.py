@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """M30.5 — LLM + MCP test harness CLI entry point.
 
-All logic lives in `reachy_subconscious_expression_app.llm_harness` so it's
+All logic lives in `reachy_subconscious_expression_app.llm.llm_harness` so it's
 importable and unit-testable; this file is just the CLI shim.
 
 Usage:
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import sys
 
-from reachy_subconscious_expression_app.llm_harness import main
+from reachy_subconscious_expression_app.llm.llm_harness import main
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import mood_state as ms
+from reachy_subconscious_expression_app.expression import mood_state as ms
 from reachy_subconscious_expression_app.webui import server
 
 

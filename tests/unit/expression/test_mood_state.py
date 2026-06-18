@@ -6,13 +6,13 @@ import time
 
 import pytest
 
-from reachy_subconscious_expression_app.mood_state import (
+from reachy_subconscious_expression_app.expression.mood_state import (
     BASELINE,
     MOOD_DELTAS,
     MoodState,
     record_event,
 )
-from reachy_subconscious_expression_app.primitive_tags import MoodAxes
+from reachy_subconscious_expression_app.expression.primitive_tags import MoodAxes
 
 
 @pytest.fixture
@@ -127,14 +127,14 @@ def test_mood_deltas_have_valid_keys():
 
 
 def test_record_event_unknown_kind_returns_none(monkeypatch):
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     # Force a fresh default so prior test state doesn't bleed in
     monkeypatch.setattr(ms, "_DEFAULT", None)
     assert record_event("not_a_real_event_kind") is None
 
 
 def test_default_state_singleton():
-    from reachy_subconscious_expression_app.mood_state import default_state
+    from reachy_subconscious_expression_app.expression.mood_state import default_state
     a = default_state()
     b = default_state()
     assert a is b
@@ -142,7 +142,7 @@ def test_default_state_singleton():
 
 def test_record_event_actually_applies_mood_delta(tmp_path, monkeypatch):
     """End-to-end: record_event('milestone_done') should boost valence + engagement."""
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     fresh = MoodState(state_path=tmp_path / "m.json")
     fresh.reset_to_baseline()
     monkeypatch.setattr(ms, "_DEFAULT", fresh)
@@ -156,7 +156,7 @@ def test_record_event_actually_applies_mood_delta(tmp_path, monkeypatch):
 
 def test_record_event_for_every_documented_kind(tmp_path, monkeypatch):
     """Every kind in MOOD_DELTAS must be record_event()-callable without TypeError."""
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     fresh = MoodState(state_path=tmp_path / "m.json")
     monkeypatch.setattr(ms, "_DEFAULT", fresh)
     for kind in MOOD_DELTAS:
@@ -276,7 +276,7 @@ def test_load_clamps_engagement_lower_bound_to_zero(tmp_path):
 
 # ---- M27 finish: rule-based conv-turn sentiment -------------------------------
 
-from reachy_subconscious_expression_app.mood_state import (  # noqa: E402
+from reachy_subconscious_expression_app.expression.mood_state import (  # noqa: E402
     classify_turn_sentiment,
     record_user_turn,
 )
@@ -345,7 +345,7 @@ def test_sentiment_respects_word_boundaries():
 
 
 def test_record_user_turn_neutral_fires_only_user_speaks(tmp_path, monkeypatch):
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     fired: list[str] = []
     monkeypatch.setattr(ms, "record_event", lambda kind: fired.append(kind))
     assert ms.record_user_turn("hello there") == ["user_speaks"]
@@ -353,7 +353,7 @@ def test_record_user_turn_neutral_fires_only_user_speaks(tmp_path, monkeypatch):
 
 
 def test_record_user_turn_compliment_layers_sentiment_event(monkeypatch):
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     fired: list[str] = []
     monkeypatch.setattr(ms, "record_event", lambda kind: fired.append(kind))
     assert ms.record_user_turn("good robot") == ["user_speaks", "user_compliment"]
@@ -363,7 +363,7 @@ def test_record_user_turn_compliment_layers_sentiment_event(monkeypatch):
 def test_record_user_turn_complaint_moves_valence_down(tmp_path, monkeypatch):
     """End-to-end through the real singleton: a complaint turn lowers valence
     versus a plain turn (which is valence-neutral)."""
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     fresh = MoodState(state_path=tmp_path / "m.json", clock=FakeClock())
     monkeypatch.setattr(ms, "_DEFAULT", fresh)
     before = fresh.snapshot()

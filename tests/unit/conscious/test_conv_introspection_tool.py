@@ -26,14 +26,14 @@ import types
 
 import pytest
 
-from reachy_subconscious_expression_app import live_contracts
+from reachy_subconscious_expression_app.core import live_contracts
 from reachy_subconscious_expression_app.conscious import conv_introspection_tool
 from reachy_subconscious_expression_app.conscious.conv_introspection_tool import (
     INTROSPECTION_TOOL_NAME,
     UNKNOWN,
     DescribeExpressionTool,
 )
-from reachy_subconscious_expression_app.recency import RecencyStore
+from reachy_subconscious_expression_app.expression.recency import RecencyStore
 from reachy_subconscious_expression_app.subconscious import motor_state
 
 

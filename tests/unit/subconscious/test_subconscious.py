@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from reachy_subconscious_expression_app.primitives import Primitive, PrimitiveRegistry
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.expression.primitives import Primitive, PrimitiveRegistry
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious import motor_state
 from reachy_subconscious_expression_app.subconscious.motion_executor import (
     _resolve_primitive,

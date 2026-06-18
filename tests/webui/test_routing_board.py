@@ -25,8 +25,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import live_contracts, llm_models
-from reachy_subconscious_expression_app import mcp_registry as mcp_registry_mod
+from reachy_subconscious_expression_app.core import live_contracts
+from reachy_subconscious_expression_app.llm import llm_models
+from reachy_subconscious_expression_app.integrations import mcp_registry as mcp_registry_mod
 from reachy_subconscious_expression_app.agents import registry as agents_registry
 from reachy_subconscious_expression_app.tts import engines as tts_engines
 from reachy_subconscious_expression_app.webui import server

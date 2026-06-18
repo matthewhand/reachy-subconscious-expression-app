@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import antenna
+from reachy_subconscious_expression_app.behaviours import antenna
 from reachy_subconscious_expression_app.webui import server
 
 

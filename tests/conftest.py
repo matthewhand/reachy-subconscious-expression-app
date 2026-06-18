@@ -135,7 +135,7 @@ def _isolate_mood_state(monkeypatch, tmp_path):
     mood file (and tests would smear mood deltas into each other). A fresh
     per-test instance keeps the suite hermetic; tests that want a specific
     state still construct their own ``MoodState(state_path=...)``."""
-    from reachy_subconscious_expression_app import mood_state as ms
+    from reachy_subconscious_expression_app.expression import mood_state as ms
     monkeypatch.setattr(
         ms, "_DEFAULT", ms.MoodState(state_path=tmp_path / "mood_state.json")
     )
@@ -202,7 +202,7 @@ def _isolate_credentials_env_file(monkeypatch, tmp_path):
     ``credentials.DEFAULT_ENV_FILE`` to their own tmp path (the
     established ``test_credentials.py`` / ``test_daemon_app.py`` pattern).
     """
-    from reachy_subconscious_expression_app import credentials
+    from reachy_subconscious_expression_app.core import credentials
     monkeypatch.setattr(credentials, "DEFAULT_ENV_FILE", tmp_path / "boot.env")
 
 

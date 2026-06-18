@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_subconscious_expression_app import llm_harness as lh
+from reachy_subconscious_expression_app.llm import llm_harness as lh
 
 pytestmark = pytest.mark.asyncio
 
@@ -88,7 +88,7 @@ async def test_llm_flow_unknown_persona_warns_and_uses_base_prompt(
 
 async def test_llm_flow_dry_run_with_real_persona_prefixes_attitude(
         instructions, capsys, monkeypatch):
-    from reachy_subconscious_expression_app.personas import PERSONAS
+    from reachy_subconscious_expression_app.identity.personas import PERSONAS
     p = PERSONAS[0]
     rc = await lh._llm_flow(tools=[], prompt="hi", persona=p.name,
                             instructions_txt=instructions, dry_run=True)

@@ -17,8 +17,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_subconscious_expression_app.queue import DesiresQueue
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious.service import (
     SubconsciousService,
 )

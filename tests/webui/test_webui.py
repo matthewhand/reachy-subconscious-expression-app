@@ -621,7 +621,7 @@ def test_tools_have_signature_and_badge():
 def isolated_mcp_state(monkeypatch, tmp_path):
     """Redirect MCPRegistry's state file to a tmp path so route tests don't
     mutate the user's real state."""
-    from reachy_subconscious_expression_app import mcp_registry
+    from reachy_subconscious_expression_app.integrations import mcp_registry
     monkeypatch.setattr(mcp_registry, "DEFAULT_STATE_FILE", tmp_path / "mcp_state.json")
     return tmp_path
 
@@ -1096,7 +1096,7 @@ def test_motors_renders_simulation_panel(client):
 
 def test_simulate_wake_writes_verb_with_model(client, _sim_request_isolation):
     """POST /simulate/wake writes simulate_wake:<model> to the control channel."""
-    from reachy_subconscious_expression_app import live_contracts as lc
+    from reachy_subconscious_expression_app.core import live_contracts as lc
     r = client.post("/simulate/wake", data={"model": "okay_nabu"})
     assert r.status_code == 200
     body = r.json()
@@ -1111,7 +1111,7 @@ def test_simulate_wake_writes_verb_with_model(client, _sim_request_isolation):
 
 def test_simulate_wake_empty_model_writes_argless(client, _sim_request_isolation):
     """An empty model → bare verb, guardian falls back to its default."""
-    from reachy_subconscious_expression_app import live_contracts as lc
+    from reachy_subconscious_expression_app.core import live_contracts as lc
     r = client.post("/simulate/wake", data={"model": ""})
     assert r.status_code == 200
     assert r.json()["model"] is None
@@ -1169,7 +1169,7 @@ def test_sleep_writes_bare_verb_via_overridable_channel(client, _sim_request_iso
     """POST /sleep writes the bare ``sleep`` verb to the env-redirected channel
     (honouring REACHY_GUARDIAN_REQUEST_FILE — no longer the hard-coded /tmp file)
     and echoes the operator's reason back unchanged."""
-    from reachy_subconscious_expression_app import live_contracts as lc
+    from reachy_subconscious_expression_app.core import live_contracts as lc
     r = client.post("/sleep", data={"reason": "nap-time"})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "action": "sleep", "reason": "nap-time"}
@@ -1184,7 +1184,7 @@ def test_sleep_writes_bare_verb_via_overridable_channel(client, _sim_request_iso
 def test_wake_writes_bare_verb_via_overridable_channel(client, _sim_request_isolation):
     """POST /wake mirrors /sleep — the bare ``wake`` verb through the same
     env-overridable, single-line contract, echoing the operator's reason."""
-    from reachy_subconscious_expression_app import live_contracts as lc
+    from reachy_subconscious_expression_app.core import live_contracts as lc
     r = client.post("/wake", data={"reason": "back-online"})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "action": "wake", "reason": "back-online"}
@@ -1201,7 +1201,7 @@ def test_wake_writes_bare_verb_via_overridable_channel(client, _sim_request_isol
 def _isolated_desires_queue(tmp_path, monkeypatch):
     """Redirect the desires queue the control routes construct (`DesiresQueue()`)
     to a tmp file so the test never touches the real /tmp/reachy-desires.jsonl."""
-    from reachy_subconscious_expression_app import queue as queue_mod
+    from reachy_subconscious_expression_app.core import queue as queue_mod
     p = tmp_path / "desires.jsonl"
     real = queue_mod.DesiresQueue
     monkeypatch.setattr(queue_mod, "DesiresQueue", lambda: real(path=p))

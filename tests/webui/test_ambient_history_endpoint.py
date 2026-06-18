@@ -223,7 +223,7 @@ def test_history_endpoint_thresholds_match_publisher_defaults(
         client, tmp_path, monkeypatch):
     """When the snapshot file is missing, the response falls back to
     the publisher's DEFAULT_THRESHOLDS so the chart bands still render."""
-    from reachy_subconscious_expression_app.wakewords.ambient_noise import (
+    from reachy_subconscious_expression_app.audio.ambient_noise import (
         DEFAULT_THRESHOLDS,
     )
     # Point both files at non-existent paths so we exercise the fallback.

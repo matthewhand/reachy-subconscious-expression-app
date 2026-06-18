@@ -34,7 +34,7 @@ from pydantic import BaseModel
 # Three dots — the SAME module object server.py imports (see the note in
 # routers/control.py), so tests that patch ``server.live_contracts.<fn>``
 # are observed here too.
-from ... import live_contracts
+from ...core import live_contracts
 from .. import activations as _activations
 
 

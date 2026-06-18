@@ -12,8 +12,8 @@ from typing import List, Optional, Sequence
 
 import pytest
 
-from reachy_subconscious_expression_app import volume
-from reachy_subconscious_expression_app.volume import VolumeController
+from reachy_subconscious_expression_app.audio import volume
+from reachy_subconscious_expression_app.audio.volume import VolumeController
 
 
 # --------------------------------------------------------------------------
@@ -355,7 +355,7 @@ def test_restore_full_swallows_exception():
 def test_real_default_runner_does_not_raise_on_missing_amixer(monkeypatch):
     # Force the real subprocess runner to hit FileNotFoundError and confirm
     # the controller swallows it (amixer absent on a dev box).
-    import reachy_subconscious_expression_app.volume as volmod
+    import reachy_subconscious_expression_app.audio.volume as volmod
 
     def boom(*a, **k):
         raise FileNotFoundError("amixer")

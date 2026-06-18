@@ -27,7 +27,7 @@ import pytest
 
 import reachy_subconscious_expression_app.main as app_mod
 import reachy_subconscious_expression_app.folded_app as folded_mod
-from reachy_subconscious_expression_app import credentials
+from reachy_subconscious_expression_app.core import credentials
 
 
 # ---- entry-point registration ---------------------------------------------

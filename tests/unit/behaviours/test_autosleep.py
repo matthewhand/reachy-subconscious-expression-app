@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from reachy_subconscious_expression_app import autosleep
+from reachy_subconscious_expression_app.behaviours import autosleep
 
 
 @pytest.fixture(autouse=True)

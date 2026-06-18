@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from reachy_subconscious_expression_app import cold_start
+from reachy_subconscious_expression_app.behaviours import cold_start
 
 
 def test_is_enabled_by_default(monkeypatch):

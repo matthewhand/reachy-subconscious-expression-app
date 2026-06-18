@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from reachy_subconscious_expression_app.mcp_launch import (
+from reachy_subconscious_expression_app.integrations.mcp_launch import (
     LaunchConfig,
     MissingEnvVar,
     expand_env_dict,
@@ -209,7 +209,7 @@ def test_missing_env_var_is_a_valueerror():
 
 def _shipped_ha_bridge():
     import json
-    from reachy_subconscious_expression_app.mcp_registry import SEED_FILE
+    from reachy_subconscious_expression_app.integrations.mcp_registry import SEED_FILE
     return json.loads(SEED_FILE.read_text())["servers"]["home_assistant"]
 
 
@@ -241,8 +241,8 @@ def test_shipped_ha_bridge_env_matches_authoritative_spec():
 def test_shipped_ha_bridge_resolves_against_creds(tmp_path):
     """End-to-end resolve of the REAL bridge: ${HA_URL}/${HA_TOKEN} expand,
     no /api appended to the base, bearer header carries the token."""
-    from reachy_subconscious_expression_app import llm_harness as H
-    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    from reachy_subconscious_expression_app.llm import llm_harness as H
+    from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
     reg = MCPRegistry(state_path=tmp_path / "state.json")  # default SEED_FILE
     cfg = H.resolve_bridge_launch(
         "home_assistant", registry=reg, env_file=tmp_path / "no.env",

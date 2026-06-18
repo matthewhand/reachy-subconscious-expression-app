@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app import motor_lock
+from reachy_subconscious_expression_app.core import motor_lock
 
 
 @pytest.fixture(autouse=True)
@@ -91,7 +91,7 @@ def _child_holds_lock(lock_path: str, heartbeat_path: str, ready_event, release_
     """Subprocess that acquires the lock and waits for signal."""
     import json
     from pathlib import Path
-    from reachy_subconscious_expression_app import motor_lock as ml
+    from reachy_subconscious_expression_app.core import motor_lock as ml
     ml.LOCK_FILE = Path(lock_path)
     ml.HEARTBEAT_FILE = Path(heartbeat_path)
     ml.REQUIRE_DAEMON_FREE = False

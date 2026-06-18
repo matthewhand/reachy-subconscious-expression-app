@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from reachy_subconscious_expression_app.entity_search import (
+from reachy_subconscious_expression_app.llm.entity_search import (
     EntityIndex,
     search_entities,
 )
@@ -103,7 +103,7 @@ def test_index_marks_itself_stale_after_ttl():
 
 def test_search_entities_helper_calls_ha_when_stale(monkeypatch):
     """search_entities should refresh the index from HA if stale."""
-    from reachy_subconscious_expression_app import entity_search as es
+    from reachy_subconscious_expression_app.llm import entity_search as es
     # Force a fresh module-level index for isolation
     monkeypatch.setattr(es, "_DEFAULT", None)
 
@@ -113,19 +113,19 @@ def test_search_entities_helper_calls_ha_when_stale(monkeypatch):
         calls["count"] += 1
         return {"ok": True, "data": SAMPLE_ENTITIES}
 
-    monkeypatch.setattr("reachy_subconscious_expression_app.ha_client.ha_get", fake_ha_get)
+    monkeypatch.setattr("reachy_subconscious_expression_app.integrations.ha_client.ha_get", fake_ha_get)
     hits = es.search_entities("kitchen", fetch_if_stale=True)
     assert calls["count"] == 1
     assert any("kitchen" in h.entity_id for h in hits)
 
 
 def test_search_entities_helper_skips_fetch_when_disabled(monkeypatch):
-    from reachy_subconscious_expression_app import entity_search as es
+    from reachy_subconscious_expression_app.llm import entity_search as es
     monkeypatch.setattr(es, "_DEFAULT", None)
 
     def boom(*a, **kw):
         raise RuntimeError("must not call HA")
 
-    monkeypatch.setattr("reachy_subconscious_expression_app.ha_client.ha_get", boom)
+    monkeypatch.setattr("reachy_subconscious_expression_app.integrations.ha_client.ha_get", boom)
     hits = es.search_entities("anything", fetch_if_stale=False)
     assert hits == []

@@ -15,13 +15,13 @@ import time
 import pytest
 
 import reachy_subconscious_expression_app.guardian.orchestrator as _orch
-import reachy_subconscious_expression_app.live_contracts as live_contracts
-from reachy_subconscious_expression_app.capabilities import GUARD_WAKE_MODEL
+import reachy_subconscious_expression_app.core.live_contracts as live_contracts
+from reachy_subconscious_expression_app.core.capabilities import GUARD_WAKE_MODEL
 from reachy_subconscious_expression_app.guardian.orchestrator import (
     ConsciousHook,
     Guardian,
 )
-from reachy_subconscious_expression_app.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.subconscious.state_machine import (
     State,
     StateMachine,

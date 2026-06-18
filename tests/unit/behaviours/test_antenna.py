@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app import antenna as ant
+from reachy_subconscious_expression_app.behaviours import antenna as ant
 
 
 # ---- fixtures -----------------------------------------------------------

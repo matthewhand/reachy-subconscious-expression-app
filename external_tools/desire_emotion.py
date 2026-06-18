@@ -7,7 +7,7 @@ from typing import Any, Dict
 
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
-from reachy_subconscious_expression_app.tool_helpers import build_desire, get_queue, get_registry
+from reachy_subconscious_expression_app.core.tool_helpers import build_desire, get_queue, get_registry
 
 logger = logging.getLogger(__name__)
 

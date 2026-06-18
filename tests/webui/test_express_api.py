@@ -13,8 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import reachy_subconscious_expression_app.webui.server as server
-from reachy_subconscious_expression_app import queue as queue_mod
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core import queue as queue_mod
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 
 
 @pytest.fixture

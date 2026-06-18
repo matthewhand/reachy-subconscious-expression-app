@@ -16,8 +16,8 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import capabilities
-from reachy_subconscious_expression_app.capabilities import (
+from reachy_subconscious_expression_app.core import capabilities
+from reachy_subconscious_expression_app.core.capabilities import (
     GUARD_WAKE_MODEL,
     HA_ASSIST_MODE_LABEL,
     HELP_WAKE_MODEL,
@@ -28,8 +28,8 @@ from reachy_subconscious_expression_app.guardian.orchestrator import (
     ConsciousHook,
     Guardian,
 )
-from reachy_subconscious_expression_app.personas import current_persona
-from reachy_subconscious_expression_app.queue import DesiresQueue
+from reachy_subconscious_expression_app.identity.personas import current_persona
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.subconscious.state_machine import (
     State,
     StateMachine,

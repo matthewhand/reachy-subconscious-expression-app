@@ -35,8 +35,8 @@ from reachy_subconscious_expression_app.notifications import (
     NotificationRequest,
     drain_notifications_to_desires,
 )
-from reachy_subconscious_expression_app.queue import DesiresQueue
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 
 
 @pytest.fixture
@@ -1137,7 +1137,7 @@ def test_summarise_batch_with_llm_falls_back_to_none_without_hf_token(
     notif_q, monkeypatch,
 ):
     """If `hf_token()` returns None, the summariser must abort gracefully."""
-    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.llm import llm_models
     real = notif_mod._real_summarise_batch_with_llm
     monkeypatch.setattr(llm_models, "hf_token", lambda: None)
 
@@ -1152,7 +1152,7 @@ def test_summarise_batch_with_llm_returns_summary_when_instructor_succeeds(
 ):
     """Mock the instructor client to return a BatchSummary; we get the
     `summary` string back."""
-    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.llm import llm_models
     from reachy_subconscious_expression_app.notifications import BatchSummary
     real = notif_mod._real_summarise_batch_with_llm
     monkeypatch.setattr(llm_models, "hf_token", lambda: "fake-token")
@@ -1188,7 +1188,7 @@ def test_summarise_batch_with_llm_returns_none_on_exception(
 ):
     """When the LLM call raises, summarise_batch_with_llm swallows and
     returns None (caller will fall back to rule-based)."""
-    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.llm import llm_models
     real = notif_mod._real_summarise_batch_with_llm
     monkeypatch.setattr(llm_models, "hf_token", lambda: "fake-token")
 
@@ -1533,7 +1533,7 @@ def test_content_desire_uses_pool_for_mood_celebrate(
 ):
     """Classified mood_category='joy' → content desire's primitive is from
     the 'joy' pool (e.g. cheerful1, success1, etc.)."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     classified = NotificationClassification(
         urgency="high", intent="celebrate",
         spoken_announcement="Dishes are done.", prosody="warm",
@@ -1570,7 +1570,7 @@ def test_content_desire_uses_pool_for_mood_alert_fearful(
 ):
     """alert → fearful pool by default → content desire picks from the
     'fearful' category (anxiety1/fear1/scared1/...)."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     # Don't stub classify_notification — autouse stub returns None so
     # fallback_classification runs, which attaches mood_category=fearful.
     notif_q.enqueue(NotificationRequest(
@@ -1600,7 +1600,7 @@ def test_content_desire_falls_back_when_mood_missing(
 ):
     """If classification omits mood_category, the drainer derives a default
     via `_mood_for_intent(intent)` and still picks a sensible pool."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     classified = NotificationClassification(
         urgency="high", intent="inform",
         spoken_announcement="Front door opened.", prosody="calm",
@@ -1646,7 +1646,7 @@ def test_batch_summary_content_gesture_by_dominant_urgency(
 ):
     """The batch-summary desire's primitive comes from
     `primitives_for(BATCH_URGENCY_TO_MOOD[dominant_urgency])`."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     # Force quiet to be just-expired so the batch path runs.
     _quiet_file_isolation.write_text(str(time.time() - 1))
     for i, u in enumerate(urgencies):
@@ -2351,7 +2351,7 @@ def test_m2013_celebrate_yields_three_stage_sequence(
     """celebrate/joy → content desire has 3 stages: opener, body, closer.
     Stage 1 (opener) is from the attention pool, stage 2 (body) is from the
     joy pool, stage 3 (closer) is from the settle pool."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     from reachy_subconscious_expression_app.notifications import (
         INTRO_ATTENTION_POOL, NOTIFY_CLOSER_POOL,
     )
@@ -2386,7 +2386,7 @@ def test_m2013_alert_fearful_yields_three_stage_sequence(
 ):
     """alert/fearful (non-critical) → 3-stage [opener, body, closer] with
     body from the fearful pool and closer from the gentle settle pool."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     from reachy_subconscious_expression_app.notifications import NOTIFY_CLOSER_POOL
     _force_content_loud(monkeypatch, mood="fearful",
                         urgency="high", intent="alert", prosody="serious")
@@ -2410,7 +2410,7 @@ def test_m2013_inform_curious_yields_three_stage_sequence(
     notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
 ):
     """inform/curious → 3-stage with body from the curious pool."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     _force_content_loud(monkeypatch, mood="curious",
                         urgency="high", intent="inform", prosody="calm")
     notif_q.enqueue(NotificationRequest(
@@ -2546,7 +2546,7 @@ def test_m2013_max_stages_2_drops_closer(
     notif_q, desires_q, coalesce, _intro_pool_mode_isolation, monkeypatch,
 ):
     """REACHY_NOTIFY_ANIM_MAX_STAGES=2 → opener + body, no closer."""
-    from reachy_subconscious_expression_app.primitive_tags import primitives_for
+    from reachy_subconscious_expression_app.expression.primitive_tags import primitives_for
     from reachy_subconscious_expression_app.notifications import (
         INTRO_ATTENTION_POOL, NOTIFY_CLOSER_POOL,
     )
@@ -2606,13 +2606,13 @@ def test_m2013_executor_walks_all_stages_when_no_tts(monkeypatch):
     stage in order. No early-stop possible because there's no aplay to
     finish first."""
     from unittest.mock import MagicMock
-    from reachy_subconscious_expression_app.primitives import (
+    from reachy_subconscious_expression_app.expression.primitives import (
         Primitive, PrimitiveRegistry,
     )
     from reachy_subconscious_expression_app.subconscious.motion_executor import (
         execute_desire,
     )
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     reg = PrimitiveRegistry(
         dances={},
@@ -2646,13 +2646,13 @@ def test_m2013_executor_early_stops_when_tts_finishes_mid_sequence(
     executor must NOT start stage 3 (don't truncate mid-primitive). Stage 2
     completes (it already started); stage 3 is skipped entirely."""
     from unittest.mock import MagicMock
-    from reachy_subconscious_expression_app.primitives import (
+    from reachy_subconscious_expression_app.expression.primitives import (
         Primitive, PrimitiveRegistry,
     )
     from reachy_subconscious_expression_app.subconscious.motion_executor import (
         execute_desire,
     )
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     reg = PrimitiveRegistry(
         dances={},
@@ -2730,13 +2730,13 @@ def test_m2013_executor_closer_holds_when_tts_outlasts_sequence(
     verify by spying on wait() — it must be called exactly once on the
     Popen object after the last stage."""
     from unittest.mock import MagicMock
-    from reachy_subconscious_expression_app.primitives import (
+    from reachy_subconscious_expression_app.expression.primitives import (
         Primitive, PrimitiveRegistry,
     )
     from reachy_subconscious_expression_app.subconscious.motion_executor import (
         execute_desire,
     )
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     reg = PrimitiveRegistry(
         dances={},
@@ -2808,13 +2808,13 @@ def test_m2013_executor_single_stage_preserves_legacy_aplay_path(
     blocking subprocess.run(['aplay', ...]) so single-stage callers
     (e.g. intro desire, REACHY_NOTIFY_ANIM_OFF=1) don't change behaviour."""
     from unittest.mock import MagicMock
-    from reachy_subconscious_expression_app.primitives import (
+    from reachy_subconscious_expression_app.expression.primitives import (
         Primitive, PrimitiveRegistry,
     )
     from reachy_subconscious_expression_app.subconscious.motion_executor import (
         execute_desire,
     )
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     reg = PrimitiveRegistry(
         dances={},

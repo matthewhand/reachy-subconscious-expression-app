@@ -17,7 +17,7 @@ from reachy_subconscious_expression_app.guardian.orchestrator import (
     Guardian,
     SystemdConsciousHook,
 )
-from reachy_subconscious_expression_app.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.subconscious.state_machine import (
     State,
     StateMachine,
@@ -29,7 +29,7 @@ def _autosleep_on_for_legacy(monkeypatch):
     """This suite predates the now-configurable auto-sleep (OFF by default).
     Re-enable it so the inactivity-timer sleep assertions hold; the OFF default
     + the gate are covered by test_autosleep.py and the dedicated gate tests."""
-    from reachy_subconscious_expression_app import autosleep
+    from reachy_subconscious_expression_app.behaviours import autosleep
     monkeypatch.setattr(autosleep, "enabled", lambda: True)
     monkeypatch.setattr(autosleep, "config", lambda: (True, autosleep.DEFAULT_IDLE_S))
 
@@ -235,7 +235,7 @@ def test_wake_from_sleeping_enqueues_ack_then_greet(queue):
     assert not ack.announce_text
     # Greet: persona self-announce in the persona's voice. okay_nabu -> Nabu,
     # so the wake event makes Nabu current and speaks Nabu's greeting/voice.
-    from reachy_subconscious_expression_app.personas import persona_for_wake
+    from reachy_subconscious_expression_app.identity.personas import persona_for_wake
     nabu = persona_for_wake("okay_nabu")
     assert greet.intent == "greet"
     assert greet.announce_text == nabu.greeting
@@ -260,7 +260,7 @@ def test_wake_from_idle_enqueues_ack_then_re_greet(queue, tmp_path, monkeypatch)
     assert ack.primitives == ["attentive1"]
     assert abs(ack.intensity - 0.4) < 1e-6  # plain cmp: dodge numpy lazy-import flake
     assert ack.interruptible is True
-    from reachy_subconscious_expression_app.personas import persona_for_wake
+    from reachy_subconscious_expression_app.identity.personas import persona_for_wake
     nabu = persona_for_wake("okay_nabu")
     assert greet.intent == "greet"
     assert greet.announce_text == nabu.greeting
@@ -278,7 +278,7 @@ def test_wake_switches_persona_and_self_announces(queue, tmp_path, monkeypatch):
     Monkeypatches the persona file to a tmp path so the test doesn't touch the
     operator's real ~/.config/reachy/current_persona.txt.
     """
-    import reachy_subconscious_expression_app.personas as personas
+    import reachy_subconscious_expression_app.identity.personas as personas
     persona_file = tmp_path / "current_persona.txt"
     monkeypatch.setenv("REACHY_CURRENT_PERSONA_FILE", str(persona_file))
     # also reset the inactivity/activity file so the IDLE branch is clean
@@ -504,7 +504,7 @@ def test_guardian_default_wake_models_arms_personas_plus_guard_action(queue, mon
     from reachy_subconscious_expression_app.guardian.orchestrator import (
         DEFAULT_WAKE_MODELS,
     )
-    from reachy_subconscious_expression_app.capabilities import GUARD_WAKE_MODEL
+    from reachy_subconscious_expression_app.core.capabilities import GUARD_WAKE_MODEL
     monkeypatch.delenv("REACHY_WAKE_MODELS", raising=False)
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook())
@@ -561,7 +561,7 @@ def test_guardian_explicit_list_constructor(queue, monkeypatch):
 
 # ---- M59.1: guardian publishes its live state ----------------------------
 
-import reachy_subconscious_expression_app.live_contracts as live_contracts  # noqa: E402
+import reachy_subconscious_expression_app.core.live_contracts as live_contracts  # noqa: E402
 
 
 @pytest.fixture
@@ -901,7 +901,7 @@ def test_handle_verb_terminate_conv_dispatch(queue, lc_paths, monkeypatch):
 
 # ---- M74: boot capability announce + 'help' action-wakeword --------------
 
-from reachy_subconscious_expression_app.capabilities import (  # noqa: E402
+from reachy_subconscious_expression_app.core.capabilities import (  # noqa: E402
     HELP_WAKE_MODEL,
 )
 
@@ -1413,7 +1413,7 @@ def test_supervisor_reconciles_wedged_guard_patrol_exit(queue, lc_paths, monkeyp
         # repro). Waiting on the published value waits for the whole reconcile to
         # finish; the isolated lc_paths state file makes the read deterministic
         # (no contention with the live robot's shared /tmp state file).
-        import reachy_subconscious_expression_app.live_contracts as _lc
+        import reachy_subconscious_expression_app.core.live_contracts as _lc
         assert _wait_until(
             lambda: (_lc.read_guardian_state() or {}).get("guard_mode_engaged")
             is False), (
@@ -1561,7 +1561,7 @@ def _m19_persona(tmp_path, monkeypatch):
     self-announce and the operator's real persona file is never touched."""
     persona_file = tmp_path / "current_persona.txt"
     monkeypatch.setenv("REACHY_CURRENT_PERSONA_FILE", str(persona_file))
-    from reachy_subconscious_expression_app.personas import persona_for_wake
+    from reachy_subconscious_expression_app.identity.personas import persona_for_wake
     return persona_for_wake("okay_nabu")
 
 

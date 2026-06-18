@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app import recency as R
-from reachy_subconscious_expression_app.primitives import (
+from reachy_subconscious_expression_app.expression import recency as R
+from reachy_subconscious_expression_app.expression.primitives import (
     Primitive, PrimitiveRegistry,
 )
 
@@ -355,7 +355,7 @@ def test_pick_for_intent_uniform_when_disabled(monkeypatch, tmp_path):
 
 
 def test_pick_for_mood_deprioritises_recent(monkeypatch, tmp_path):
-    from reachy_subconscious_expression_app.primitive_tags import MoodAxes, pool_for_mood
+    from reachy_subconscious_expression_app.expression.primitive_tags import MoodAxes, pool_for_mood
     monkeypatch.setenv(R.ENV_FILE, str(tmp_path / "r.json"))
     mood = MoodAxes(valence=0.8, arousal=0.6, engagement=0.9)
     pool = pool_for_mood(mood, top_n=3)
@@ -372,7 +372,7 @@ def test_pick_for_mood_deprioritises_recent(monkeypatch, tmp_path):
 
 
 def test_pick_for_mood_pool_of_one_still_fires(monkeypatch, tmp_path):
-    from reachy_subconscious_expression_app.primitive_tags import MoodAxes, pool_for_mood
+    from reachy_subconscious_expression_app.expression.primitive_tags import MoodAxes, pool_for_mood
     monkeypatch.setenv(R.ENV_FILE, str(tmp_path / "r.json"))
     mood = MoodAxes(valence=0.8, arousal=0.6, engagement=0.9)
     only = pool_for_mood(mood, top_n=3)[0]
@@ -385,12 +385,12 @@ def test_pick_for_mood_pool_of_one_still_fires(monkeypatch, tmp_path):
 
 def test_recency_failure_degrades_to_uniform_choice(monkeypatch, tmp_path):
     """A blown-up recency layer must never break a pick."""
-    import reachy_subconscious_expression_app.primitives as P
+    import reachy_subconscious_expression_app.expression.primitives as P
 
     def _boom():
         raise RuntimeError("store exploded")
 
-    monkeypatch.setattr("reachy_subconscious_expression_app.recency.default_store", _boom)
+    monkeypatch.setattr("reachy_subconscious_expression_app.expression.recency.default_store", _boom)
     reg = _registry_with(["welcoming1", "welcoming2", "helpful1"])
     pick = reg.pick_for_intent("greet", rng=random.Random(1))
     assert pick in {"welcoming1", "welcoming2", "helpful1"}
@@ -404,7 +404,7 @@ def test_executor_records_played_stage(monkeypatch, tmp_path):
     from reachy_subconscious_expression_app.subconscious.motion_executor import (
         execute_desire,
     )
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     reg = _registry_with(["yes1"])
 
@@ -429,7 +429,7 @@ def test_executor_skips_record_on_motion_failure(monkeypatch, tmp_path):
     from reachy_subconscious_expression_app.subconscious.motion_executor import (
         execute_desire,
     )
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     reg = _registry_with(["yes1"])
 

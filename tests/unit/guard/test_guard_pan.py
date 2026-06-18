@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import live_contracts as lc
+from reachy_subconscious_expression_app.core import live_contracts as lc
 from reachy_subconscious_expression_app.guard.patrol import (
     PatrolController,
     build_sweep_plan,

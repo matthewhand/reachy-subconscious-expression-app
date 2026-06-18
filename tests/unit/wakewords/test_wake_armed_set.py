@@ -20,7 +20,7 @@ from reachy_subconscious_expression_app.guardian.orchestrator import (
     Guardian,
     resolve_wake_models,
 )
-from reachy_subconscious_expression_app.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.subconscious.state_machine import (
     State,
     StateMachine,

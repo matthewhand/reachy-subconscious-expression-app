@@ -25,8 +25,8 @@ from types import ModuleType
 
 import pytest
 
-from reachy_subconscious_expression_app import live_contracts
-from reachy_subconscious_expression_app.llm_models import read_current_model
+from reachy_subconscious_expression_app.core import live_contracts
+from reachy_subconscious_expression_app.llm.llm_models import read_current_model
 
 BIN_DIR = Path(__file__).resolve().parents[3] / "bin"
 

@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 def motor_locks_snapshot() -> dict:
     """Compute the live per-group lock snapshot. Best-effort: missing live
     state falls back to a safe 'sleep/disabled' picture."""
-    from ... import live_contracts, motor_groups as mg
+    from ...core import live_contracts, motor_groups as mg
     from ...subconscious import motor_state
 
     gs = live_contracts.read_guardian_state() or {}

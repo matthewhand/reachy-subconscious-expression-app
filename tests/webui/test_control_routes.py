@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import reachy_subconscious_expression_app.webui.server as server
-from reachy_subconscious_expression_app import live_contracts, queue as queue_mod
+from reachy_subconscious_expression_app.core import live_contracts, queue as queue_mod
 
 
 @pytest.fixture
@@ -96,7 +96,7 @@ def test_reset_head_queues_neutral_pose_marker(client, desires_path):
     assert r.status_code == 200, r.text
     assert r.json() == {"ok": True, "action": "reset_head"}
     import json as _json
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
     lines = desires_path.read_text().splitlines()
     assert len(lines) == 1
     d = MotionDesire.model_validate(_json.loads(lines[0]))

@@ -17,7 +17,7 @@ from typing import Any, Dict
 
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
-from reachy_subconscious_expression_app.entity_search import search_entities
+from reachy_subconscious_expression_app.llm.entity_search import search_entities
 
 logger = logging.getLogger(__name__)
 

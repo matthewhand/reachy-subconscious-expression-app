@@ -16,8 +16,8 @@ import pytest
 EXT_TOOLS = Path(__file__).resolve().parents[3] / "external_tools"
 sys.path.insert(0, str(EXT_TOOLS))
 
-from reachy_subconscious_expression_app.queue import DesiresQueue
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 
 
 @pytest.fixture
@@ -25,9 +25,9 @@ def queue_path(tmp_path, monkeypatch):
     p = tmp_path / "desires.jsonl"
     monkeypatch.setenv("REACHY_DESIRES_PATH", str(p))
     # Modules cache the env at import time; reload to pick up the override.
-    import reachy_subconscious_expression_app.queue as q
+    import reachy_subconscious_expression_app.core.queue as q
     importlib.reload(q)
-    from reachy_subconscious_expression_app import tool_helpers as s
+    from reachy_subconscious_expression_app.core import tool_helpers as s
     importlib.reload(s)
     return p
 
@@ -94,7 +94,7 @@ def test_desire_dance_validates_name(queue_path):
 
 def test_desire_dance_accepts_real_name(queue_path):
     """Uses the live registry — skip if dances library isn't present."""
-    from reachy_subconscious_expression_app.primitives import default_registry
+    from reachy_subconscious_expression_app.expression.primitives import default_registry
     dances = default_registry().dances()
     if not dances:
         pytest.skip("dances library not loaded")
@@ -119,7 +119,7 @@ def test_desire_emotion_validates_name(queue_path):
 
 
 def test_desire_emotion_accepts_real_name(queue_path):
-    from reachy_subconscious_expression_app.primitives import default_registry
+    from reachy_subconscious_expression_app.expression.primitives import default_registry
     emos = default_registry().emotions()
     if not emos:
         pytest.skip("emotions library not loaded")
@@ -173,14 +173,14 @@ def test_sleep_writes_guardian_request_verb(queue_path, tmp_path, monkeypatch):
     from sleep import SleepTool
     result = asyncio.run(SleepTool()(_fake_deps(), reason="end of demo"))
     assert result["sleeping"] is True
-    from reachy_subconscious_expression_app import live_contracts
+    from reachy_subconscious_expression_app.core import live_contracts
     assert req.read_text() == f"{live_contracts.VERB_SLEEP}\n"
 
 
 def test_sleep_still_reports_sleeping_when_verb_write_fails(queue_path, monkeypatch):
     # write_guardian_request never raises; a False return is logged but the
     # calm desire already enqueued, so the tool still acknowledges sleep.
-    from reachy_subconscious_expression_app import live_contracts
+    from reachy_subconscious_expression_app.core import live_contracts
     monkeypatch.setattr(live_contracts, "write_guardian_request", lambda *a, **k: False)
     from sleep import SleepTool
     result = asyncio.run(SleepTool()(_fake_deps()))
@@ -191,7 +191,7 @@ def test_sleep_still_reports_sleeping_when_verb_write_fails(queue_path, monkeypa
 # ---- queue mechanics ------------------------------------------------------
 
 def test_queue_enqueue_then_drain(queue_path):
-    from reachy_subconscious_expression_app.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
     q = DesiresQueue(path=queue_path)
     d = MotionDesire(source="tool_call", intent="amused")
     q.enqueue(d)
@@ -203,7 +203,7 @@ def test_queue_enqueue_then_drain(queue_path):
 
 
 def test_queue_tail_does_not_pop(queue_path):
-    from reachy_subconscious_expression_app.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
     q = DesiresQueue(path=queue_path)
     for _ in range(3):
         q.enqueue(MotionDesire(source="ambient", intent="calm"))
@@ -216,7 +216,7 @@ def test_queue_tail_does_not_pop(queue_path):
 
 
 def test_queue_malformed_line_dropped(queue_path):
-    from reachy_subconscious_expression_app.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
     q = DesiresQueue(path=queue_path)
     queue_path.write_text("not-json\n" + MotionDesire(source="tool_call", intent="greet").model_dump_json() + "\n")
     drained = q.drain()

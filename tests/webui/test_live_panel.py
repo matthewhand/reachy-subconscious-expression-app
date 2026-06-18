@@ -21,7 +21,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import live_contracts
+from reachy_subconscious_expression_app.core import live_contracts
 from reachy_subconscious_expression_app.webui import server
 
 

@@ -19,9 +19,9 @@ import os
 
 import pytest
 
-from reachy_subconscious_expression_app import live_contracts
-from reachy_subconscious_expression_app.queue import DesiresQueue
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core import live_contracts
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
 from reachy_subconscious_expression_app.subconscious.expression_llm import (
     ExpressionLLM,

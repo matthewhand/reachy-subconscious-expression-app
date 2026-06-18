@@ -15,7 +15,7 @@ from typing import List, Optional
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import night_volume as nv
+from reachy_subconscious_expression_app.audio import night_volume as nv
 from reachy_subconscious_expression_app.webui import server
 
 

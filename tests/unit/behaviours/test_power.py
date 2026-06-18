@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app import power as power_mod
-from reachy_subconscious_expression_app.power import (
+from reachy_subconscious_expression_app.behaviours import power as power_mod
+from reachy_subconscious_expression_app.behaviours.power import (
     CompositePowerDetector,
     ManualOverrideDetector,
     PowerController,

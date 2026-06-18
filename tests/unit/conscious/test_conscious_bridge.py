@@ -8,7 +8,7 @@ from reachy_subconscious_expression_app.conscious.movement_bridge import (
     ConvMovementBridge,
     _name_to_intent,
 )
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 
 
 class _Emotion:

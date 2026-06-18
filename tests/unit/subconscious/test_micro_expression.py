@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious.micro_expression import (
     DEFAULT_MICRO_EXPR_INTERVAL_S,
     MICRO_EXPRESSION_ROTATION,
@@ -324,8 +324,8 @@ def test_enqueue_failure_does_not_consume_interval(monkeypatch):
 
 import random as _random_mod
 
-from reachy_subconscious_expression_app import recency
-from reachy_subconscious_expression_app.primitive_tags import (
+from reachy_subconscious_expression_app.expression import recency
+from reachy_subconscious_expression_app.expression.primitive_tags import (
     MoodAxes,
     pool_for_mood,
 )

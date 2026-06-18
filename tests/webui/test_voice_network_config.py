@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import reachy_subconscious_expression_app.credentials as creds
+import reachy_subconscious_expression_app.core.credentials as creds
 import reachy_subconscious_expression_app.tts.engines as eng
 import reachy_subconscious_expression_app.webui.server as server
 

@@ -140,7 +140,7 @@ def test_autosleep_announces_in_persona_voice(quiet_loop, monkeypatch):
     monkeypatch.setattr(tts_pkg, "speak",
                         lambda text, engine=None, voice=None, instructions=None:
                         spoken.append((text, engine, voice)) or True)
-    import reachy_subconscious_expression_app.personas as personas_mod
+    import reachy_subconscious_expression_app.identity.personas as personas_mod
     monkeypatch.setattr(personas_mod, "current_persona",
                         lambda: MagicMock(voice="en_GB-alan-low"))
 
@@ -157,7 +157,7 @@ def test_autosleep_announces_in_persona_voice(quiet_loop, monkeypatch):
 def test_desire_after_rest_reenergizes_motors(quiet_loop, monkeypatch):
     """Once auto-slept, the next queued desire must enable_motors + wake_up
     (via the executor's wake_motors_fn) before playing."""
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
 
     monkeypatch.setattr(svc_mod.autosleep_mod, "config",
                         lambda: (True, 0.05))

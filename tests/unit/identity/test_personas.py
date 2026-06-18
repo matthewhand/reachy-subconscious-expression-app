@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from reachy_subconscious_expression_app.personas import (
+from reachy_subconscious_expression_app.identity.personas import (
     NAME_TO_PERSONA,
     PERSONAS,
     WAKE_TO_PERSONA,
@@ -14,7 +14,7 @@ from reachy_subconscious_expression_app.personas import (
     persona_for_wake,
 )
 from reachy_subconscious_expression_app.tts.engines import PIPER_VOICES
-from reachy_subconscious_expression_app.primitive_tags import TAGS
+from reachy_subconscious_expression_app.expression.primitive_tags import TAGS
 
 
 def test_eight_personas():

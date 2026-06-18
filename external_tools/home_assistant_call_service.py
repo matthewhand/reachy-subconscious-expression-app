@@ -13,7 +13,7 @@ from typing import Any, Dict
 
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
-from reachy_subconscious_expression_app.ha_client import ha_post
+from reachy_subconscious_expression_app.integrations.ha_client import ha_post
 
 logger = logging.getLogger(__name__)
 

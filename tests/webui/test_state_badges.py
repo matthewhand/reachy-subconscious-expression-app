@@ -34,7 +34,7 @@ from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.agents import registry as ag_reg
 from reachy_subconscious_expression_app.agents.hermes import HERMES_URL_ENV
-from reachy_subconscious_expression_app import mcp_registry as mcp_registry_mod
+from reachy_subconscious_expression_app.integrations import mcp_registry as mcp_registry_mod
 from reachy_subconscious_expression_app.webui import server
 
 STATES = ("active", "idle", "error", "off", "unconfigured")

@@ -20,8 +20,8 @@ import json
 import pytest
 
 from reachy_subconscious_expression_app.notifications import NotificationRequest
-from reachy_subconscious_expression_app import notifications_mqtt_sub as sub_mod
-from reachy_subconscious_expression_app.notifications_mqtt_sub import (
+from reachy_subconscious_expression_app.notifications import mqtt_sub as sub_mod
+from reachy_subconscious_expression_app.notifications.mqtt_sub import (
     MQTTSubscriber,
     adapter_ha_state,
     adapter_plain_text,

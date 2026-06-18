@@ -51,7 +51,7 @@ def categorise(text: str):
 
 
 def enqueue(desire) -> None:
-    from reachy_subconscious_expression_app.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
 
     # Mark as a reaction so the executor wakes motors + treats it as explicit.
     try:
@@ -68,8 +68,8 @@ def _publish_transcript_event(text: str, desire, latency_s: float) -> None:
     Never raises into the bridge's tail loop.
     """
     try:
-        from reachy_subconscious_expression_app import live_contracts
-        from reachy_subconscious_expression_app.llm_models import read_current_model
+        from reachy_subconscious_expression_app.core import live_contracts
+        from reachy_subconscious_expression_app.llm.llm_models import read_current_model
 
         live_contracts.append_transcript_event(
             text=text,

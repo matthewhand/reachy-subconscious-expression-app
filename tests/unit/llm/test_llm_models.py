@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app import llm_models
+from reachy_subconscious_expression_app.llm import llm_models
 
 
 def test_curated_catalog_nonempty():

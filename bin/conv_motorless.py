@@ -79,7 +79,7 @@ def _publish_backend_identity(
     """Best-effort publish of the active realtime backend identity for the
     WebUI. Never raises (the conv app must still launch if /tmp is unhappy)."""
     try:
-        from reachy_subconscious_expression_app import live_contracts
+        from reachy_subconscious_expression_app.core import live_contracts
 
         ident = _resolve_backend_identity(provider)
         live_contracts.write_conv_backend(
@@ -116,7 +116,7 @@ def main() -> int:
     _publish_backend_identity(provider, model=model, connection_mode=connection_mode)
 
     # Publish our PID so the WebUI's terminate-conversation route can find us.
-    from reachy_subconscious_expression_app import live_contracts
+    from reachy_subconscious_expression_app.core import live_contracts
 
     try:
         live_contracts.write_conv_pid()

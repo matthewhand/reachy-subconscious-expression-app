@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import reachy_subconscious_expression_app.folded_app as folded_app
 import reachy_subconscious_expression_app.guardian.orchestrator as orch
 from reachy_subconscious_expression_app.conscious.hook import InProcessConsciousHook
-from reachy_subconscious_expression_app.motor_lock import MotorLockHeld
+from reachy_subconscious_expression_app.core.motor_lock import MotorLockHeld
 from reachy_subconscious_expression_app.tts.audio_sink import MediaAudioSink
 
 

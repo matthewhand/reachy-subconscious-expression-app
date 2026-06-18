@@ -19,8 +19,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import power as power_mod
-from reachy_subconscious_expression_app.power import PowerSource
+from reachy_subconscious_expression_app.behaviours import power as power_mod
+from reachy_subconscious_expression_app.behaviours.power import PowerSource
 from reachy_subconscious_expression_app.webui import server
 
 

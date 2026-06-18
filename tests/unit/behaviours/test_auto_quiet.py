@@ -16,9 +16,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app import auto_quiet as aq_mod
+from reachy_subconscious_expression_app.behaviours import auto_quiet as aq_mod
 from reachy_subconscious_expression_app import notifications as notif_mod
-from reachy_subconscious_expression_app.auto_quiet import (
+from reachy_subconscious_expression_app.behaviours.auto_quiet import (
     AutoQuietController,
     read_quiet_source,
     record_quiet_source,

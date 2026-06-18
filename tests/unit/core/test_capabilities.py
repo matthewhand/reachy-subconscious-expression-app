@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from reachy_subconscious_expression_app import capabilities
+from reachy_subconscious_expression_app.core import capabilities
 
 
 def test_help_wake_model_is_okay_computer_for_now():

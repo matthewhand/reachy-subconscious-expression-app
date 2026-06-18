@@ -33,7 +33,7 @@ from pydantic import BaseModel
 
 from ...guard.gallery import GuardGallery
 from ...guard import panorama as _panorama
-from ... import live_contracts
+from ...core import live_contracts
 
 
 # M104 — brief in-memory panorama cache. Stitching is heavy (decode N frames +

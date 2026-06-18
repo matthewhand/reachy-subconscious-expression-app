@@ -20,8 +20,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_subconscious_expression_app.primitives import Primitive, PrimitiveRegistry
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.expression.primitives import Primitive, PrimitiveRegistry
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious import motion_executor
 from reachy_subconscious_expression_app.subconscious.motion_executor import (
     ANNOUNCE_AMBIENT_STALE_S,

@@ -73,7 +73,7 @@ def _silence_file_path() -> Path:
     if override:
         return Path(override)
     try:
-        from reachy_subconscious_expression_app.state_paths import state_dir
+        from reachy_subconscious_expression_app.core.state_paths import state_dir
         return state_dir() / "notify-silence-until"
     except Exception:
         # Defensive: the announcer script must keep working even if the
@@ -121,14 +121,14 @@ def main() -> int:
     title = _title_for(mid)
     spoken_id = _spell_id(mid)
 
-    from reachy_subconscious_expression_app.queue import DesiresQueue
-    from reachy_subconscious_expression_app.schema import MotionDesire
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
     from reachy_subconscious_expression_app.narrator.scripts import script_for
     from reachy_subconscious_expression_app.narrator.broadcast import (
         NEWS_VOICES, DEV_VOICES, PHIL_VOICES, APHORISMS_BY_MOOD,
     )
-    from reachy_subconscious_expression_app.primitive_tags import MoodAxes
-    from reachy_subconscious_expression_app.primitives import default_registry
+    from reachy_subconscious_expression_app.expression.primitive_tags import MoodAxes
+    from reachy_subconscious_expression_app.expression.primitives import default_registry
 
     news_voice = random.choice(NEWS_VOICES)
     dev_voice  = random.choice(DEV_VOICES)

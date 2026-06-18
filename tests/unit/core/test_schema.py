@@ -9,7 +9,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from reachy_subconscious_expression_app.schema import (
+from reachy_subconscious_expression_app.core.schema import (
     MotionDesire,
     MotionDesireContext,
     MotionPlan,

@@ -134,7 +134,7 @@ def test_install_splices_guide_tool_hint_for_default_persona(fake_conv):
 def test_guide_tool_hint_absent_for_non_default_persona(fake_conv):
     """M43 — a themed persona doesn't carry the guide-tool line (it doesn't
     have the tool)."""
-    from reachy_subconscious_expression_app import personas
+    from reachy_subconscious_expression_app.identity import personas
     personas.set_current_persona("Lex")
     prompts, _openai, _gemini, _original = fake_conv
     token = conv_prompt.install_prompt_filter()
@@ -373,7 +373,7 @@ def test_wrapped_instructions_empty_store_is_noop(fake_conv, monkeypatch,
     prompts, _o, _g, _orig = fake_conv
     # Non-default persona so the M43 guide-tool hint is not spliced and this
     # test isolates the notification-splice path exactly.
-    from reachy_subconscious_expression_app import personas
+    from reachy_subconscious_expression_app.identity import personas
     personas.set_current_persona("Lex")
     import reachy_subconscious_expression_app.notifications as notif
     monkeypatch.setattr(notif, "PRE_PROMPT_FILE",
@@ -392,7 +392,7 @@ def test_pre_prompt_splice_failure_is_swallowed(fake_conv, monkeypatch):
     prompts, _o, _g, _orig = fake_conv
     # Non-default persona suppresses the M43 hint so we assert the plain
     # filtered instructions exactly.
-    from reachy_subconscious_expression_app import personas
+    from reachy_subconscious_expression_app.identity import personas
     personas.set_current_persona("Lex")
 
     def _boom():
@@ -412,7 +412,7 @@ def test_pre_prompt_consume_failure_is_swallowed(fake_conv, monkeypatch):
     prompts, _o, _g, _orig = fake_conv
     # Non-default persona suppresses the M43 hint so we assert the plain
     # filtered instructions exactly.
-    from reachy_subconscious_expression_app import personas
+    from reachy_subconscious_expression_app.identity import personas
     personas.set_current_persona("Lex")
     from reachy_subconscious_expression_app.notifications import silent
 

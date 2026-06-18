@@ -15,7 +15,7 @@ from typing import Any, Dict
 
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
-from reachy_subconscious_expression_app.skills_registry import SkillRegistry
+from reachy_subconscious_expression_app.identity.skills_registry import SkillRegistry
 
 logger = logging.getLogger(__name__)
 

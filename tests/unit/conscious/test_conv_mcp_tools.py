@@ -426,7 +426,7 @@ def test_tool_whitelist_honoured():
     """The real llm_harness._apply_tool_filter drops non-whitelisted tools; the
     opener path runs it, so only whitelisted tools become conv tools. We test
     the filter directly against a server config carrying a whitelist."""
-    from reachy_subconscious_expression_app.llm_harness import _apply_tool_filter
+    from reachy_subconscious_expression_app.llm.llm_harness import _apply_tool_filter
 
     remote = [
         types.SimpleNamespace(name="get_states"),

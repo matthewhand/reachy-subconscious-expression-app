@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from reachy_subconscious_expression_app import antenna, autosleep
+from reachy_subconscious_expression_app.behaviours import antenna, autosleep
 from reachy_subconscious_expression_app.guard import boot as guard_boot
 from reachy_subconscious_expression_app.guard import settings as guard_settings
 from reachy_subconscious_expression_app.subconscious import (

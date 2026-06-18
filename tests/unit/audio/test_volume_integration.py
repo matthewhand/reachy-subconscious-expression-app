@@ -37,7 +37,7 @@ from reachy_subconscious_expression_app.guardian.orchestrator import (
     ConsciousHook,
     Guardian,
 )
-from reachy_subconscious_expression_app.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.subconscious.state_machine import (
     State,
     StateMachine,
@@ -305,7 +305,7 @@ def test_default_path_does_not_touch_volume(queue):
 def test_guardian_builds_default_volume_controller(queue):
     """When no volume is injected the Guardian builds a real VolumeController
     (it does not shell out until a method is called)."""
-    from reachy_subconscious_expression_app.volume import VolumeController
+    from reachy_subconscious_expression_app.audio.volume import VolumeController
     g = Guardian(state=StateMachine(initial=State.IDLE), queue=queue,
                  conscious=RecordingHook())
     assert isinstance(g._volume, VolumeController)
@@ -453,5 +453,5 @@ def test_conv_manager_installs_and_removes_silence_tool(monkeypatch):
     # Installed before conv ran, removed after (LIFO unwind in finally).
     assert events == ["install_silence", "conv_run", "remove_silence"]
     # A real VolumeController was passed to the tool.
-    from reachy_subconscious_expression_app.volume import VolumeController
+    from reachy_subconscious_expression_app.audio.volume import VolumeController
     assert isinstance(seen["vol"], VolumeController)

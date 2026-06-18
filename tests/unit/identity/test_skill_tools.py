@@ -188,7 +188,7 @@ def test_invoke_each_new_skill_returns_body(skill_name, needle):
 def test_new_skills_have_valid_frontmatter_via_registry():
     """Each new skill parses with required + optional frontmatter fields and
     is discoverable by the registry under DEFAULT_SKILLS_DIR."""
-    from reachy_subconscious_expression_app.skills_registry import (
+    from reachy_subconscious_expression_app.identity.skills_registry import (
         DEFAULT_SKILLS_DIR,
         SkillRegistry,
     )
@@ -210,7 +210,7 @@ def test_new_skills_have_valid_frontmatter_via_registry():
 def test_full_registry_loads_cleanly_with_all_bundled_skills():
     """With every bundled skill present, the registry loads with ZERO errors —
     a malformed addition would surface here."""
-    from reachy_subconscious_expression_app.skills_registry import (
+    from reachy_subconscious_expression_app.identity.skills_registry import (
         DEFAULT_SKILLS_DIR,
         SkillRegistry,
     )
@@ -227,7 +227,7 @@ def test_malformed_skill_rejected_without_breaking_the_others(tmp_path):
     the good skills still load, the bad one is recorded in errors() and does
     NOT take the registry down. This guards the contract that a future broken
     skill can never knock out the working ones."""
-    from reachy_subconscious_expression_app.skills_registry import (
+    from reachy_subconscious_expression_app.identity.skills_registry import (
         DEFAULT_SKILLS_DIR,
         SkillRegistry,
     )

@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious.expression_llm import (
     parse_llm_json_to_desire,
 )
@@ -177,7 +177,7 @@ def test_audit_summary_is_documented():
     default (5/5 valid + fastest reliable at ~1.2s warm).
     """
     # The constants we use today should match the audit
-    from reachy_subconscious_expression_app.llm_models import (
+    from reachy_subconscious_expression_app.llm.llm_models import (
         EXPRESSION_DEFAULT_MODEL_ID,
     )
     assert EXPRESSION_DEFAULT_MODEL_ID == "google/gemma-4-26B-A4B-it"

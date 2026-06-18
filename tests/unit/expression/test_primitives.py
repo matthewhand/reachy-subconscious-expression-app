@@ -7,7 +7,7 @@ from typing import Iterable
 
 import pytest
 
-from reachy_subconscious_expression_app.primitives import (
+from reachy_subconscious_expression_app.expression.primitives import (
     INTENT_TO_PRIMITIVES,
     Primitive,
     PrimitiveRegistry,

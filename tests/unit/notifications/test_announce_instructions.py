@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app.schema import MotionDesire, Prosody
+from reachy_subconscious_expression_app.core.schema import MotionDesire, Prosody
 from reachy_subconscious_expression_app.tts.engines import (
     PROSODY_INSTRUCTIONS,
     resolve_instructions,
@@ -30,7 +30,7 @@ def test_desire_defaults_to_no_instructions():
 
 
 def test_desire_round_trips_instructions_through_queue(tmp_path):
-    from reachy_subconscious_expression_app.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
     q = DesiresQueue(path=tmp_path / "desires.jsonl")
     d = MotionDesire(
         source="tool_call", intent="alert",

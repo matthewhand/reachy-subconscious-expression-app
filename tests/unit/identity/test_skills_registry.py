@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app.skills_registry import (
+from reachy_subconscious_expression_app.identity.skills_registry import (
     Skill,
     SkillFrontmatter,
     SkillLoadError,
@@ -208,7 +208,7 @@ def test_body_for_llm_unknown_returns_none(tmp_path):
 
 
 def test_bundled_announce_milestone_loads():
-    from reachy_subconscious_expression_app.skills_registry import DEFAULT_SKILLS_DIR
+    from reachy_subconscious_expression_app.identity.skills_registry import DEFAULT_SKILLS_DIR
     reg = SkillRegistry(root=DEFAULT_SKILLS_DIR)
     s = reg.get("announce_milestone")
     assert s is not None
@@ -217,7 +217,7 @@ def test_bundled_announce_milestone_loads():
 
 
 def test_bundled_handoff_to_persona_loads():
-    from reachy_subconscious_expression_app.skills_registry import DEFAULT_SKILLS_DIR
+    from reachy_subconscious_expression_app.identity.skills_registry import DEFAULT_SKILLS_DIR
     reg = SkillRegistry(root=DEFAULT_SKILLS_DIR)
     s = reg.get("handoff_to_persona")
     assert s is not None

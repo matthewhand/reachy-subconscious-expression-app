@@ -84,7 +84,7 @@ def test_hf_llm_model_resolution_env_beats_default(fake_hub, monkeypatch):
 
 
 def test_hf_llm_default_model_matches_curated_source_of_truth(fake_hub):
-    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.llm import llm_models
     fake_hub["response"] = _ok_response("x")
     xl.hf_llm([], "p")
     assert fake_hub["model"] == llm_models.EXPRESSION_DEFAULT_MODEL_ID

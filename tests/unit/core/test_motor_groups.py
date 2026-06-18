@@ -6,8 +6,8 @@ can be active at once both DRIVE the same group ("=disaster")."""
 
 from __future__ import annotations
 
-from reachy_subconscious_expression_app import motor_groups as mg
-from reachy_subconscious_expression_app.motor_groups import (
+from reachy_subconscious_expression_app.core import motor_groups as mg
+from reachy_subconscious_expression_app.core.motor_groups import (
     Control, LockState, Mode, MotorGroup,
 )
 

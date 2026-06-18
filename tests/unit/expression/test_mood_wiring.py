@@ -23,7 +23,7 @@ import logging
 
 import pytest
 
-from reachy_subconscious_expression_app import mood_state as ms
+from reachy_subconscious_expression_app.expression import mood_state as ms
 from reachy_subconscious_expression_app.conscious import transcript_tap as tt
 from reachy_subconscious_expression_app.conscious.conv_agent_tool import (
     DelegateToAgentTool,
@@ -32,7 +32,7 @@ from reachy_subconscious_expression_app.guardian.orchestrator import (
     ConsciousHook,
     Guardian,
 )
-from reachy_subconscious_expression_app.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.subconscious.state_machine import (
     State,
     StateMachine,

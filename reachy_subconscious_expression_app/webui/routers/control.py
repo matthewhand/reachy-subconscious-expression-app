@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 # (reachy_subconscious_expression_app.live_contracts), the SAME module object
 # server.py imports as ``from ..core import live_contracts``. Routers live one
 # package deeper (webui.routers), hence ``...``.
-from ... import live_contracts
+from ...core import live_contracts
 
 
 def register(app) -> None:

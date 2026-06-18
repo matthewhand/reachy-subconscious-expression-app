@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app.wakewords import ambient_noise
+from reachy_subconscious_expression_app.audio import ambient_noise
 
 
 @pytest.fixture(autouse=True)

@@ -6,8 +6,8 @@ import time
 
 import pytest
 
-from reachy_subconscious_expression_app.queue import DesiresQueue
-from reachy_subconscious_expression_app.schema import MotionDesire
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.schema import MotionDesire
 from reachy_subconscious_expression_app.subconscious.expression_llm import (
     ExpressionLLM,
     parse_llm_json_to_desire,
@@ -233,7 +233,7 @@ def test_instructor_llm_uses_env_model_override(monkeypatch):
 def test_instructor_llm_default_model_is_curated(monkeypatch):
     """Without EXPRESS_HF_MODEL, default to EXPRESSION_DEFAULT_MODEL_ID."""
     from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
-    from reachy_subconscious_expression_app import llm_models
+    from reachy_subconscious_expression_app.llm import llm_models
 
     captured = {}
 

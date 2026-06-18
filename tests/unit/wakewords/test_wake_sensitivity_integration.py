@@ -478,7 +478,7 @@ from reachy_subconscious_expression_app.guardian.orchestrator import (  # noqa: 
     ConsciousHook,
     Guardian,
 )
-from reachy_subconscious_expression_app.queue import DesiresQueue  # noqa: E402
+from reachy_subconscious_expression_app.core.queue import DesiresQueue  # noqa: E402
 from reachy_subconscious_expression_app.subconscious.state_machine import (  # noqa: E402
     State,
     StateMachine,
@@ -629,7 +629,7 @@ def test_guardian_sleep_wake_without_listener_is_safe(tmp_path):
 # reporting hard-locked the verb does NOT call _on_wake_event; with not-locked
 # it proceeds exactly as before.
 
-import reachy_subconscious_expression_app.live_contracts as live_contracts  # noqa: E402
+import reachy_subconscious_expression_app.core.live_contracts as live_contracts  # noqa: E402
 
 
 def test_simulate_wake_suppressed_during_hard_lockout(tmp_path, monkeypatch, caplog):

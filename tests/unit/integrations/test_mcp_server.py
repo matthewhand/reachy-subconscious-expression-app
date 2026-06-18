@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from reachy_subconscious_expression_app.mcp_server import server as srv
-from reachy_subconscious_expression_app.queue import DesiresQueue
+from reachy_subconscious_expression_app.core.queue import DesiresQueue
 
 
 @pytest.fixture
@@ -16,7 +16,7 @@ def isolated_queue(tmp_path, monkeypatch):
     p = tmp_path / "desires.jsonl"
     monkeypatch.setenv("REACHY_DESIRES_PATH", str(p))
     import importlib
-    import reachy_subconscious_expression_app.queue as q
+    import reachy_subconscious_expression_app.core.queue as q
     importlib.reload(q)
     importlib.reload(srv)  # picks up the new env via lazy DesiresQueue()
     return p

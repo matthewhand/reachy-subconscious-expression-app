@@ -16,8 +16,8 @@ from typing import Any, Dict
 
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
-from reachy_subconscious_expression_app import live_contracts
-from reachy_subconscious_expression_app.tool_helpers import build_desire, get_queue
+from reachy_subconscious_expression_app.core import live_contracts
+from reachy_subconscious_expression_app.core.tool_helpers import build_desire, get_queue
 
 logger = logging.getLogger(__name__)
 

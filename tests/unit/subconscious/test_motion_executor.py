@@ -15,8 +15,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_subconscious_expression_app.primitives import Primitive, PrimitiveRegistry
-from reachy_subconscious_expression_app.schema import MotionDesire, MotionDesireContext
+from reachy_subconscious_expression_app.expression.primitives import Primitive, PrimitiveRegistry
+from reachy_subconscious_expression_app.core.schema import MotionDesire, MotionDesireContext
 from reachy_subconscious_expression_app.subconscious import motion_executor
 from reachy_subconscious_expression_app.subconscious.motion_executor import (
     _desire_is_notification,
@@ -382,7 +382,7 @@ def test_log_activity_failure_does_not_break_execute(monkeypatch, fake_reachy):
     """The activity-diary hook at the end of execute_desire is best-effort:
     a raising log_activity must not disturb the motor path — the desire still
     completes and its plan is returned."""
-    from reachy_subconscious_expression_app import activity_diary as ad
+    from reachy_subconscious_expression_app.behaviours import activity_diary as ad
 
     def _boom(**kwargs):
         raise RuntimeError("diary on fire")

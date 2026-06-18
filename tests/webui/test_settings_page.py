@@ -199,7 +199,7 @@ def test_config_sections_still_work(client):
 def nv_isolated(tmp_path, monkeypatch):
     """Point the night-volume override file at a tmp dir so panel round-trip
     tests don't touch the live ~/.local/state file."""
-    from reachy_subconscious_expression_app import night_volume as nv
+    from reachy_subconscious_expression_app.audio import night_volume as nv
     monkeypatch.setattr(nv, "STATE_FILE", tmp_path / "night-volume.json")
     for var in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT):
         monkeypatch.delenv(var, raising=False)

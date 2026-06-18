@@ -78,7 +78,7 @@ def factory():
 
 
 def test_construct_and_connect(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     q = MQTTNotificationQueue(client_factory=make)
     assert holder["client"].connected is True
@@ -87,7 +87,7 @@ def test_construct_and_connect(factory):
 
 
 def test_enqueue_publishes_retained(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     q = MQTTNotificationQueue(client_factory=make)
     item = q.enqueue(NotificationRequest(message="hi"))
@@ -103,7 +103,7 @@ def test_enqueue_publishes_retained(factory):
 
 
 def test_peek_undelivered_reflects_published(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     a = q.enqueue(NotificationRequest(message="first"))
@@ -114,7 +114,7 @@ def test_peek_undelivered_reflects_published(factory):
 
 
 def test_mark_delivered_clears_retain_and_publishes_delivered(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     q = MQTTNotificationQueue(client_factory=make)
     a = q.enqueue(NotificationRequest(message="x"))
@@ -133,7 +133,7 @@ def test_mark_delivered_clears_retain_and_publishes_delivered(factory):
 
 
 def test_mark_delivered_unknown_returns_false(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     assert q.mark_delivered("nope") is False
@@ -142,7 +142,7 @@ def test_mark_delivered_unknown_returns_false(factory):
 def test_retained_message_replay_rebuilds_state(factory):
     """When connecting to a broker that already has retained pending
     messages, on_message should restore them into the local map."""
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     q = MQTTNotificationQueue(client_factory=make)
     c = holder["client"]
@@ -161,7 +161,7 @@ def test_retained_message_replay_rebuilds_state(factory):
 
 
 def test_empty_retained_message_removes_from_pending(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     q = MQTTNotificationQueue(client_factory=make)
     c = holder["client"]
@@ -178,7 +178,7 @@ def test_empty_retained_message_removes_from_pending(factory):
 
 
 def test_username_password_passed_through(factory, monkeypatch):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     monkeypatch.setenv("MQTT_USERNAME", "reachy")
     monkeypatch.setenv("MQTT_PASSWORD", "s3cret")
@@ -188,7 +188,7 @@ def test_username_password_passed_through(factory, monkeypatch):
 
 
 def test_custom_base_topic(factory, monkeypatch):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     monkeypatch.setenv("MQTT_BASE_TOPIC", "house/robot/alerts")
     q = MQTTNotificationQueue(client_factory=make)
@@ -198,7 +198,7 @@ def test_custom_base_topic(factory, monkeypatch):
 
 
 def test_stats_reports_pending_count(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     q.enqueue(NotificationRequest(message="a"))
@@ -210,7 +210,7 @@ def test_stats_reports_pending_count(factory):
 
 
 def test_mqtt_mark_acknowledged_clears_urgent(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     q = MQTTNotificationQueue(client_factory=make)
     item = q.enqueue(NotificationRequest(message="x", urgency="critical"))
@@ -227,14 +227,14 @@ def test_mqtt_mark_acknowledged_clears_urgent(factory):
 
 
 def test_mqtt_mark_acknowledged_unknown_returns_false(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     assert q.mark_acknowledged("never-existed") is False
 
 
 def test_mqtt_mark_delivered_auto_acks_low_urgency(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     item = q.enqueue(NotificationRequest(message="low", urgency="low"))
@@ -245,7 +245,7 @@ def test_mqtt_mark_delivered_auto_acks_low_urgency(factory):
 
 
 def test_mqtt_mark_delivered_does_NOT_auto_ack_critical(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     item = q.enqueue(NotificationRequest(message="!", urgency="critical"))
@@ -256,7 +256,7 @@ def test_mqtt_mark_delivered_does_NOT_auto_ack_critical(factory):
 
 
 def test_mqtt_mark_delivered_increments_announce_count(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     item = q.enqueue(NotificationRequest(message="!", urgency="high"))
@@ -272,7 +272,7 @@ def test_mqtt_mark_delivered_increments_announce_count(factory):
 
 
 def test_mqtt_peek_due_for_announce_returns_urgent_unacked(factory):
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, _ = factory
     q = MQTTNotificationQueue(client_factory=make)
     a = q.enqueue(NotificationRequest(message="alert", urgency="critical"))
@@ -289,7 +289,7 @@ def test_mqtt_peek_due_for_announce_returns_urgent_unacked(factory):
 
 def test_mqtt_on_disconnect_marks_disconnected(factory):
     """Wave 22 fix: broker drop must flip _connected so callers can detect."""
-    from reachy_subconscious_expression_app.notifications_mqtt import MQTTNotificationQueue
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
     make, holder = factory
     q = MQTTNotificationQueue(client_factory=make)
     assert q._connected is True

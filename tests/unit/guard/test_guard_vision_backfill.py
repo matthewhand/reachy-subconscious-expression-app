@@ -456,7 +456,7 @@ def test_summary_text_via_real_client_payload(monkeypatch, tmp_path):
     """Exercise _raw_completion against the REAL VisionLLMClient payload path
     with httpx mocked — so the summary travels the same configured transport as
     a deep pass, the summary prompt is swapped in, and the reply is parsed."""
-    import reachy_subconscious_expression_app.credentials as creds
+    import reachy_subconscious_expression_app.core.credentials as creds
     import reachy_subconscious_expression_app.guard.vision_llm as vl
 
     # Configure the live endpoint via a tmp .env.
@@ -497,7 +497,7 @@ def test_summary_text_via_real_client_payload(monkeypatch, tmp_path):
 
 
 def test_summary_text_returns_empty_when_unconfigured(monkeypatch, tmp_path):
-    import reachy_subconscious_expression_app.credentials as creds
+    import reachy_subconscious_expression_app.core.credentials as creds
     import reachy_subconscious_expression_app.guard.vision_llm as vl
     p = tmp_path / ".env"
     monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)  # absent file
@@ -516,7 +516,7 @@ def test_summary_text_returns_empty_when_unconfigured(monkeypatch, tmp_path):
 def guardian(tmp_path, monkeypatch):
     """A minimal Guardian for hook tests (no robot, no patrol thread)."""
     import reachy_subconscious_expression_app.guardian.orchestrator as orch
-    from reachy_subconscious_expression_app.queue import DesiresQueue
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
     from reachy_subconscious_expression_app.subconscious.state_machine import (
         State, StateMachine,
     )
@@ -587,7 +587,7 @@ def test_hook_failure_isolated(guardian, gallery, monkeypatch):
 def test_hook_endpoint_gated_real_client_unconfigured(guardian, gallery, monkeypatch, tmp_path):
     """With the REAL (unconfigured) M99 client, the hook calls run_idle_pass but
     it no-ops inside (endpoint-gated) — no verify/summarise ever happens."""
-    import reachy_subconscious_expression_app.credentials as creds
+    import reachy_subconscious_expression_app.core.credentials as creds
     import reachy_subconscious_expression_app.guard.vision_llm as vl
 
     p = tmp_path / ".env"

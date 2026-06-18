@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app import credentials as creds
+from reachy_subconscious_expression_app.core import credentials as creds
 
 
 # ---- catalog ------------------------------------------------------------

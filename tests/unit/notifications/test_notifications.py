@@ -528,14 +528,14 @@ def test_default_queue_picks_mqtt_when_host_set_and_connect_succeeds(
 ):
     """MQTT_HOST set + connect() returns True → MQTT queue is selected
     and cached as the singleton."""
-    from reachy_subconscious_expression_app import notifications_mqtt
+    from reachy_subconscious_expression_app.notifications import mqtt
     from reachy_subconscious_expression_app.notifications import default_queue
 
     monkeypatch.setenv("MQTT_HOST", "test-broker.local")
 
     # Patch connect() to a no-op success — avoids any real network.
     monkeypatch.setattr(
-        notifications_mqtt.MQTTNotificationQueue, "connect",
+        mqtt.MQTTNotificationQueue, "connect",
         lambda self, timeout_s=5.0: True,
     )
     # And stub the paho Client so __init__ doesn't try to import/run paho
@@ -557,7 +557,7 @@ def test_default_queue_picks_mqtt_when_host_set_and_connect_succeeds(
     monkeypatch.setattr(paho_client_mod, "Client", _StubClient)
 
     q = default_queue()
-    assert isinstance(q, notifications_mqtt.MQTTNotificationQueue)
+    assert isinstance(q, mqtt.MQTTNotificationQueue)
     # Singleton sticky
     assert default_queue() is q
 
@@ -569,7 +569,7 @@ def test_default_queue_falls_back_to_jsonl_when_mqtt_connect_fails(
     This is the resilience contract: a dead broker must NOT brick the
     robot."""
     import logging as _logging
-    from reachy_subconscious_expression_app import notifications_mqtt
+    from reachy_subconscious_expression_app.notifications import mqtt
     from reachy_subconscious_expression_app.notifications import (
         NotificationQueue,
         default_queue,
@@ -579,7 +579,7 @@ def test_default_queue_falls_back_to_jsonl_when_mqtt_connect_fails(
 
     # connect() returns False (the spec'd "soft failure" signal).
     monkeypatch.setattr(
-        notifications_mqtt.MQTTNotificationQueue, "connect",
+        mqtt.MQTTNotificationQueue, "connect",
         lambda self, timeout_s=5.0: False,
     )
     # Stub paho.Client so __init__ doesn't fail on missing paho-mqtt or try
@@ -602,7 +602,7 @@ def test_default_queue_falls_back_to_jsonl_when_mqtt_connect_fails(
         q = default_queue()
 
     assert isinstance(q, NotificationQueue)
-    assert not isinstance(q, notifications_mqtt.MQTTNotificationQueue)
+    assert not isinstance(q, mqtt.MQTTNotificationQueue)
     # WARN must mention the fallback so on-call operators can spot it.
     fallback_warns = [
         r for r in caplog.records

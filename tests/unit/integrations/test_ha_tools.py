@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from reachy_subconscious_expression_app import ha_client  # noqa: E402 (after pytest)
+from reachy_subconscious_expression_app.integrations import ha_client  # noqa: E402 (after pytest)
 
 # external_tools is a flat directory; add it to the path so we can import
 # each tool by its file stem (the same way the conv app's loader does).
@@ -226,7 +226,7 @@ class TestRenderTemplate:
 class TestHaToolShared:
     def test_helper_module_exists(self):
         """The three tools share a small helper module for HA auth + URL."""
-        from reachy_subconscious_expression_app import ha_client
+        from reachy_subconscious_expression_app.integrations import ha_client
         assert hasattr(ha_client, "ha_url")
         assert hasattr(ha_client, "ha_token")
         assert hasattr(ha_client, "ha_get")
@@ -234,7 +234,7 @@ class TestHaToolShared:
 
     def test_ha_url_normalises_trailing_slash(self, monkeypatch):
         monkeypatch.setenv("HA_URL", "http://10.0.0.111:8123/")
-        from reachy_subconscious_expression_app import ha_client
+        from reachy_subconscious_expression_app.integrations import ha_client
         importlib.reload(ha_client)
         # url() returns base without trailing slash, and ensures /api suffix logic is at call sites
         assert ha_client.ha_url() == "http://10.0.0.111:8123"

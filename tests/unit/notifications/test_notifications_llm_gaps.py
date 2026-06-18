@@ -32,9 +32,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from reachy_subconscious_expression_app import llm_models
+from reachy_subconscious_expression_app.llm import llm_models
 from reachy_subconscious_expression_app import notifications as notif_mod
-from reachy_subconscious_expression_app.llm_models import (
+from reachy_subconscious_expression_app.llm.llm_models import (
     EXPRESSION_DEFAULT_MODEL_ID,
 )
 from reachy_subconscious_expression_app.notifications import (

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from reachy_subconscious_expression_app.mcp_registry import (
+from reachy_subconscious_expression_app.integrations.mcp_registry import (
     MCPRegistry,
     MCPServerConfig,
 )
@@ -359,7 +359,7 @@ def test_aggregate_unions_distinct_ids(registry):
 
 
 def test_default_allowlist_contains_expected_commands():
-    from reachy_subconscious_expression_app.mcp_registry import (
+    from reachy_subconscious_expression_app.integrations.mcp_registry import (
         MCP_COMMAND_ALLOWLIST,
     )
     assert MCP_COMMAND_ALLOWLIST == frozenset(
@@ -372,7 +372,7 @@ def test_every_seed_server_command_is_allowlisted(registry):
     commands. If a future seed entry introduces a launcher not in the
     default set, this fails and the seed-author must either pick an
     allowlisted launcher or expand MCP_COMMAND_ALLOWLIST."""
-    from reachy_subconscious_expression_app.mcp_registry import (
+    from reachy_subconscious_expression_app.integrations.mcp_registry import (
         MCP_COMMAND_ALLOWLIST,
     )
     preloaded = [s for s in registry.list_all() if s.source == "preloaded"]

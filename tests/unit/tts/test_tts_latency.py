@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from reachy_subconscious_expression_app.tts_latency import (
+from reachy_subconscious_expression_app.tts.latency import (
     DEFAULT_S,
     MIN_SAMPLES_FOR_EMA,
     TTSLatencyTracker,

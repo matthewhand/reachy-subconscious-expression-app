@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from reachy_subconscious_expression_app import llm_harness as H
+from reachy_subconscious_expression_app.llm import llm_harness as H
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +163,7 @@ def test_collisions_lists_all_dupes():
 
 def _seed_registry(tmp_path, server_id="ha_test", env_dict=None):
     """Build a minimal MCPRegistry with one server entry for testing."""
-    from reachy_subconscious_expression_app.mcp_registry import MCPRegistry
+    from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
     seed = {
         "version": 1,
         "servers": {
@@ -229,7 +229,7 @@ def test_resolve_bridge_base_env_wins_over_dotenv(tmp_path):
 
 
 def test_resolve_bridge_missing_envvar_raises_named_error(tmp_path):
-    from reachy_subconscious_expression_app.mcp_launch import MissingEnvVar
+    from reachy_subconscious_expression_app.integrations.mcp_launch import MissingEnvVar
     reg = _seed_registry(tmp_path)
     with pytest.raises(MissingEnvVar) as exc:
         H.resolve_bridge_launch(

@@ -15,8 +15,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from reachy_subconscious_expression_app.primitive_tags import CATEGORIES, TAGS
-from reachy_subconscious_expression_app.primitives import default_registry
+from reachy_subconscious_expression_app.expression.primitive_tags import CATEGORIES, TAGS
+from reachy_subconscious_expression_app.expression.primitives import default_registry
 from reachy_subconscious_expression_app.webui import server
 
 

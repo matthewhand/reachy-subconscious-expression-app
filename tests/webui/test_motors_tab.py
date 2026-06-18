@@ -40,7 +40,7 @@ def test_motor_locks_endpoint_shape(client):
 
 def test_snapshot_reflects_guard(monkeypatch):
     """When guard is engaged the base is locked to the patrol and driving."""
-    from reachy_subconscious_expression_app import live_contracts
+    from reachy_subconscious_expression_app.core import live_contracts
     from reachy_subconscious_expression_app.subconscious import motor_state
     monkeypatch.setattr(live_contracts, "read_guardian_state",
                         lambda *a, **k: {"state": "IDLE", "guard_mode_engaged": True})
@@ -53,7 +53,7 @@ def test_snapshot_reflects_guard(monkeypatch):
 
 
 def test_snapshot_reflects_sleep(monkeypatch):
-    from reachy_subconscious_expression_app import live_contracts
+    from reachy_subconscious_expression_app.core import live_contracts
     from reachy_subconscious_expression_app.subconscious import motor_state
     monkeypatch.setattr(live_contracts, "read_guardian_state",
                         lambda *a, **k: {"state": "SLEEPING", "guard_mode_engaged": False})

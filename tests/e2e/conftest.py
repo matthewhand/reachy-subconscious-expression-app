@@ -57,7 +57,7 @@ def isolated_state_dir() -> Generator[Path, None, None]:
 def live_server(isolated_state_dir):
     """Boot the FastAPI app on a free port in a daemon thread. Yields the base URL."""
     from _pytest.monkeypatch import MonkeyPatch
-    from reachy_subconscious_expression_app import mcp_registry
+    from reachy_subconscious_expression_app.integrations import mcp_registry
     from reachy_subconscious_expression_app.webui import server
     from uvicorn import Config, Server
 

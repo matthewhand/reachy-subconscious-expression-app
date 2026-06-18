@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from reachy_subconscious_expression_app import primitive_tags as pt
-from reachy_subconscious_expression_app.primitive_tags import (
+from reachy_subconscious_expression_app.expression import primitive_tags as pt
+from reachy_subconscious_expression_app.expression.primitive_tags import (
     CATEGORIES,
     MoodAxes,
     categories_for,
@@ -14,7 +14,7 @@ from reachy_subconscious_expression_app.primitive_tags import (
     primitives_for,
     primitives_for_any,
 )
-from reachy_subconscious_expression_app.primitives import default_registry
+from reachy_subconscious_expression_app.expression.primitives import default_registry
 
 
 def test_categories_constant_has_12_entries():

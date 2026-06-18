@@ -319,7 +319,7 @@ def test_installed_tool_is_dispatchable(fake_core, built_index):
 
 def test_install_skipped_for_non_default_persona(fake_core, monkeypatch):
     """Themed personas don't get the concierge tool."""
-    from reachy_subconscious_expression_app import personas
+    from reachy_subconscious_expression_app.identity import personas
     personas.set_current_persona("Lex")
     token = conv_guide_tool.install_guide_tool()
     assert token is None
@@ -328,7 +328,7 @@ def test_install_skipped_for_non_default_persona(fake_core, monkeypatch):
 
 def test_install_for_non_default_when_override_set(fake_core, monkeypatch):
     """REACHY_GUIDE_TOOL_ALL_PERSONAS forces the tool on for any persona."""
-    from reachy_subconscious_expression_app import personas
+    from reachy_subconscious_expression_app.identity import personas
     personas.set_current_persona("Lex")
     monkeypatch.setenv("REACHY_GUIDE_TOOL_ALL_PERSONAS", "1")
     token = conv_guide_tool.install_guide_tool()

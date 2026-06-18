@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from reachy_subconscious_expression_app import live_contracts as lc
+from reachy_subconscious_expression_app.core import live_contracts as lc
 
 
 @pytest.fixture(autouse=True)
