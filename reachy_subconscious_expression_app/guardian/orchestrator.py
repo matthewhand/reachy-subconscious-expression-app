@@ -522,6 +522,12 @@ def _guard_cadence() -> tuple[float, float]:
     return settle, base
 
 
+# Hard safety clamp on the base-yaw value sent to the SDK (radians). The gain
+# (invert/calibration) can scale the command up, so cap it well inside a sane
+# turntable range so a bad gain can never command a wild rotation. ~150 deg.
+_PAN_ANGLE_MAX_RAD = 2.6
+
+
 def _guard_body_yaw_inverted() -> bool:
     """Whether to NEGATE body_yaw before sending it to the SDK (default True).
 
@@ -537,6 +543,14 @@ def _guard_body_yaw_inverted() -> bool:
     convention: if the base now turns the WRONG way, set
     REACHY_GUARD_BODY_YAW_INVERT=0 and restart — no code change needed."""
     return os.environ.get("REACHY_GUARD_BODY_YAW_INVERT", "1").strip().lower() \
+        not in ("0", "false", "no", "off")
+
+
+def _guard_base_calibrate_enabled() -> bool:
+    """Whether to run the camera-based base-yaw self-calibration on guard entry
+    (env REACHY_GUARD_BASE_CALIBRATE, default ON). Set to 0 to skip the brief
+    calibration sweep and use the invert-only default gain."""
+    return os.environ.get("REACHY_GUARD_BASE_CALIBRATE", "1").strip().lower() \
         not in ("0", "false", "no", "off")
 
 
@@ -2048,6 +2062,11 @@ class Guardian:
             log.debug("guard gallery init failed (non-fatal)", exc_info=True)
             gallery = None
         _gpos = {"body_yaw": None, "head_hint": None}
+        # Base-yaw correction gain applied to every body_yaw command. Initial
+        # value is the sign-only invert default (REACHY_GUARD_BODY_YAW_INVERT);
+        # the camera self-calibration below REPLACES it with a measured
+        # sign+magnitude gain when it gets a confident reading. 1.0 = no change.
+        _ycal = {"gain": (-1.0 if _guard_body_yaw_inverted() else 1.0)}
         # M99 — also cache the last captured JPEG so the deep-pass closure can
         # send the SAME bytes to the vision endpoint without re-reading from
         # tmpfs (and without re-encoding the frame).
@@ -2062,18 +2081,18 @@ class Guardian:
                 return
             try:
                 pose = self._guard_head_pose_for_hint(head_hint)
-                # The base rotates opposite to the app's 'left = positive yaw'
-                # convention (live diagnostic: commanded +0.30 settled at head
-                # yaw -0.25), so NEGATE the value we send to the SDK. Env-gated
-                # (REACHY_GUARD_BODY_YAW_INVERT, default ON) — flip to 0 + restart
-                # if the base turns the wrong way. The gallery still records the
-                # APP-side yaw (below) so the panorama layout matches the now
-                # physically-correct direction.
-                sent_yaw = -body_yaw if _guard_body_yaw_inverted() else body_yaw
+                # Apply the base-yaw correction gain (camera-calibrated when
+                # available; otherwise the invert-only default). The gain carries
+                # SIGN (a base that turns the wrong way -> negative gain) and
+                # MAGNITUDE (under-rotation -> gain > 1). Clamp the result to the
+                # safe command range so a bad gain can never drive the base wild.
+                sent_yaw = body_yaw * _ycal["gain"]
+                sent_yaw = max(-_PAN_ANGLE_MAX_RAD,
+                               min(_PAN_ANGLE_MAX_RAD, sent_yaw))
                 # INFO (not debug) so a live run is observable: this is the line
                 # that confirms the base is being commanded to pan each sweep.
-                log.info("guard pan -> body_yaw=%.2f (sent=%.2f) head=%s",
-                         body_yaw, sent_yaw,
+                log.info("guard pan -> body_yaw=%.2f (sent=%.2f, gain=%.2f) head=%s",
+                         body_yaw, sent_yaw, _ycal["gain"],
                          "pose" if pose is not None else "none")
                 # Remember where we're looking so the next capture's gallery
                 # sidecar records the angle this frame was shot from (app-side).
@@ -2624,6 +2643,47 @@ class Guardian:
             except Exception:
                 log.exception("guard patrol controller build failed; aborting patrol")
                 return
+
+            # Camera closed-loop base-yaw calibration. The base has no position
+            # readback, so we measure the realized rotation from the camera and
+            # set _ycal['gain'] (sign+magnitude). Head held FLAT during the sweep
+            # so only the base motion shifts the scene. Best-effort: a
+            # low-confidence / under-rotating base keeps the invert-default gain
+            # and logs why (likely a hardware/daemon fault, not a software fix).
+            if _guard_base_calibrate_enabled() and reachy is not None:
+                try:
+                    from ..guard import base_calibration as _bcal
+                    fx = float(os.environ.get("REACHY_GUARD_CAMERA_FX",
+                                              _bcal.DEFAULT_FX))
+                    flat = self._guard_head_pose_up(0.0)
+                    _set_yaw = getattr(reachy, "set_target_body_yaw", None)
+                    _samples = []
+                    for _cy in (-0.5, -0.25, 0.0, 0.25, 0.5):
+                        try:
+                            if callable(_set_yaw):
+                                _set_yaw(_cy)
+                            reachy.goto_target(head=flat, body_yaw=_cy,
+                                               duration=0.6)
+                        except Exception:
+                            log.debug("calib step command failed", exc_info=True)
+                        time.sleep(0.8)
+                        _samples.append((_cy, _grab_frame()))
+                    _gain, _diag = _bcal.calibrate(_samples, fx)
+                    if _gain is not None:
+                        _ycal["gain"] = _gain
+                        log.info("guard base calibration: gain=%.2f (base realized "
+                                 "%.0f%% of command, fx=%.0f, %d/%d steps used)",
+                                 _gain,
+                                 (_diag.get("realized_fraction") or 0.0) * 100.0,
+                                 fx, _diag.get("n_used", 0),
+                                 _diag.get("n_total", 0))
+                    else:
+                        log.warning("guard base calibration INCONCLUSIVE: %s "
+                                    "(keeping gain=%.2f)",
+                                    _diag.get("reason", "?"), _ycal["gain"])
+                except Exception:
+                    log.debug("guard base calibration failed (non-fatal)",
+                              exc_info=True)
 
             # M101 — idle vision-backfill throttle. We fire the LLM idle pass
             # (deep-pass backfill + burst summaries) only once per N idle waits

@@ -63,6 +63,11 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     # The sticky head-pitch override — same hazard: a slider/route test must not
     # write the LIVE robot's /tmp/reachy-guard-head-pitch and tilt a real head.
     monkeypatch.setenv("REACHY_GUARD_HEAD_PITCH_FILE", str(tmp_path / "guard-head-pitch"))
+    # Camera base-yaw self-calibration is a LIVE-robot-only routine (it commands
+    # the base + reads the camera in a tight loop on guard entry). Disable it for
+    # the whole suite so driving the patrol loop in tests never does the
+    # calibration sweep; the pure gain math is covered by test_base_calibration.
+    monkeypatch.setenv("REACHY_GUARD_BASE_CALIBRATE", "0")
 
 
 @pytest.fixture(autouse=True)
