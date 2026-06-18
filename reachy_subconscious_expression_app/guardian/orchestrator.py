@@ -2056,6 +2056,30 @@ class Guardian:
                 _gpos["body_yaw"] = body_yaw
                 _gpos["head_hint"] = head_hint
                 reachy.goto_target(head=pose, body_yaw=body_yaw, duration=dur)
+                # DIAGNOSTIC (panorama bug): after the move settles, read the
+                # base back and log commanded-vs-actual. If the base motor never
+                # rotates (auto_body_yaw still on, or a hardware fault) the
+                # actual yaw stays ~0 while we keep commanding a sweep — which is
+                # exactly why panoramas look wrong (all frames shot from ~center,
+                # yet tagged with distinct commanded yaws). Best-effort; the read
+                # is a cheap client RPC and never issues a motor command.
+                try:
+                    heads, _ant = reachy.get_current_joint_positions()
+                    # On Reachy Mini the 7th head joint is the body rotation.
+                    actual_yaw = heads[-1] if heads else None
+                    if actual_yaw is not None:
+                        delta = abs(actual_yaw - body_yaw)
+                        # Full vector too — so we can confirm WHICH joint is the
+                        # base if heads[-1] turns out not to be it.
+                        log.info(
+                            "guard pan readback: commanded=%.3f actual[-1]=%.3f "
+                            "delta=%.3f joints=%s%s",
+                            body_yaw, actual_yaw, delta,
+                            [round(h, 3) for h in heads],
+                            "  <-- BASE NOT TRACKING" if delta > 0.15 else "")
+                except Exception:
+                    log.debug("guard pan readback failed (non-fatal)",
+                              exc_info=True)
             except Exception:
                 log.debug("guard pan_to failed (non-fatal)", exc_info=True)
 
