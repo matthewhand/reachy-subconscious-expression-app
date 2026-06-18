@@ -133,9 +133,13 @@
 
   <div class="actions">
     <button type="button" class="btn btn--primary" @click="save()"
+            :disabled="armed.length === 0"
+            :title="armed.length === 0 ? 'Arm at least one wake word first' : ''"
             data-testid="wake-save">Save armed set</button>
+    <span class="t-danger" style="font-size:12px" x-show="armed.length === 0"
+          data-testid="wake-empty-warn">At least one wake word must stay armed.</span>
     <span data-testid="wake-save-msg" x-show="msg" x-transition
-          :style="'font-size:12px;color:' + (ok ? '#4ade80' : '#f87171')"
+          :class="ok ? 't-ok' : 't-danger'" style="font-size:12px"
           x-text="msg"></span>
   </div>
   <p class="muted" style="font-size:11px">
