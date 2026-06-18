@@ -276,6 +276,219 @@
       channel. Requires the token and channel ID to be set.
     </p>
   </section>
+  {% elif row.key == 'ftp' %}
+  {# ---------------- M96 FTP config panel ------------------------- #}
+  <section class="prompt-card" style="margin-top:20px"
+           data-testid="ftp-panel"
+           x-data='{
+             enabled: {{ "true" if row.enabled else "false" }},
+             host: {{ row.host|default("")|tojson }},
+             port: {{ (row.port|default(21))|tojson }},
+             user: {{ row.user|default("")|tojson }},
+             remoteDir: {{ row.remote_dir|default(".")|tojson }},
+             tls: {{ "true" if row.tls else "false" }},
+             pwSet: {{ "true" if row.secrets.FTP_PASSWORD.set else "false" }},
+             pwLast4: {{ row.secrets.FTP_PASSWORD.last4|default("")|tojson }},
+             busy: false, saved: false, error: null,
+             tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
+             testing: false, testResult: null,
+             postConfig() {
+               this.busy = true; this.saved = false; this.error = null;
+               const fd = new FormData();
+               fd.append("key", "ftp");
+               fd.append("enabled", this.enabled ? "1" : "0");
+               fd.append("host", this.host);
+               fd.append("port", this.port);
+               fd.append("user", this.user);
+               fd.append("remote_dir", this.remoteDir);
+               fd.append("tls", this.tls ? "1" : "0");
+               return fetch("/integrations/config", { method: "POST", body: fd })
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   this.busy = false;
+                   if (o.ok && o.body.ok) {
+                     this.saved = true; setTimeout(() => this.saved = false, 2500);
+                   } else { this.error = (o.body && o.body.error) || "save failed"; }
+                 })
+                 .catch(() => { this.busy = false; this.error = "network error"; });
+             },
+             saveToken(key) {
+               this.tokenBusy = true; this.tokenError = null;
+               const fd = new FormData();
+               fd.append("key", key); fd.append("action", "set");
+               fd.append("value", this.tokenValue);
+               fetch("/integrations/secret", { method: "POST", body: fd })
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   this.tokenBusy = false;
+                   if (o.ok && o.body.ok) { location.reload(); }
+                   else { this.tokenError = (o.body && o.body.error) || "save failed"; }
+                 })
+                 .catch(() => { this.tokenBusy = false; this.tokenError = "network error"; });
+             },
+             clearToken(key, label) {
+               if (!confirm("Clear " + label + "?")) return;
+               const fd = new FormData();
+               fd.append("key", key); fd.append("action", "clear");
+               fetch("/integrations/secret", { method: "POST", body: fd })
+                 .then(() => location.reload());
+             },
+             sendTest() {
+               this.testing = true; this.testResult = null;
+               const fd = new FormData(); fd.append("key", "ftp");
+               fetch("/integrations/test", { method: "POST", body: fd })
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   this.testing = false;
+                   this.testResult = (o.ok && o.body.ok)
+                     ? { ok: true, msg: "Uploaded — check the server." }
+                     : { ok: false, msg: (o.body && o.body.error) || "upload failed" };
+                 })
+                 .catch(() => { this.testing = false;
+                   this.testResult = { ok: false, msg: "network error" }; });
+             }
+           }'>
+    <h3 style="margin-top:0">
+      FTP — detection frames
+      {{ sev_badge(row) }}
+    </h3>
+    <p class="muted" style="font-size:12px">
+      Uploads each guard CV-<strong>detection</strong> frame (a capture whose
+      M86 detector identified an object/person) to an FTP/FTPS server. Default
+      off; the password is read at upload time — <strong>no restart needed</strong>
+      after setting it.
+    </p>
+
+    {# --- enable toggle + plain config --------------------------- #}
+    <div style="display:flex;align-items:center;gap:8px;margin:10px 0">
+      <input type="checkbox" id="ftp-enabled" x-model="enabled"
+             data-testid="ftp-enabled-toggle">
+      <label for="ftp-enabled">Enabled — upload detection frames as they're captured</label>
+    </div>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin:8px 0">
+      <div style="flex:2 1 220px">
+        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
+               for="ftp-host">Host <code>FTP_HOST</code> (required)</label>
+        <input type="text" id="ftp-host" x-model="host" placeholder="ftp.example.net"
+               data-testid="ftp-host"
+               style="width:100%;background:var(--bg-3);color:var(--fg);
+                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
+                      font-size:12px;box-sizing:border-box">
+      </div>
+      <div style="flex:0 1 90px">
+        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
+               for="ftp-port">Port <code>FTP_PORT</code></label>
+        <input type="number" id="ftp-port" x-model="port" placeholder="21"
+               data-testid="ftp-port"
+               style="width:100%;background:var(--bg-3);color:var(--fg);
+                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
+                      font-size:12px;box-sizing:border-box">
+      </div>
+    </div>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin:8px 0">
+      <div style="flex:1 1 200px">
+        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
+               for="ftp-user">User <code>FTP_USER</code> (required)</label>
+        <input type="text" id="ftp-user" x-model="user" placeholder="reachy"
+               data-testid="ftp-user"
+               style="width:100%;background:var(--bg-3);color:var(--fg);
+                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
+                      font-size:12px;box-sizing:border-box">
+      </div>
+      <div style="flex:1 1 200px">
+        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
+               for="ftp-remote-dir">Remote dir <code>FTP_REMOTE_DIR</code></label>
+        <input type="text" id="ftp-remote-dir" x-model="remoteDir" placeholder="."
+               data-testid="ftp-remote-dir"
+               style="width:100%;background:var(--bg-3);color:var(--fg);
+                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
+                      font-size:12px;box-sizing:border-box">
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;margin:8px 0">
+      <input type="checkbox" id="ftp-tls" x-model="tls" data-testid="ftp-tls-toggle">
+      <label for="ftp-tls">Use FTPS (explicit TLS) <code>FTP_TLS</code></label>
+    </div>
+
+    <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn btn--primary btn--small" data-testid="ftp-save-config"
+              :disabled="busy" @click="postConfig()">Save config</button>
+      <span class="saved-flash" x-show="saved" x-cloak data-testid="ftp-saved-flash">✓ saved</span>
+      <span class="t-danger" style="font-size:12px" x-show="error" x-cloak
+            x-text="error" data-testid="ftp-config-error"></span>
+    </div>
+
+    {# --- masked password (set/clear via the credentials path) ---- #}
+    <h4 style="margin:16px 0 6px">Password</h4>
+    <p class="muted" style="font-size:11px;margin:0 0 8px">
+      Stored masked in the .env via the credentials path (ADMIN). The value is
+      never shown back — only set/last-4. Rotate by setting again.
+    </p>
+    <div data-testid="ftp-password-row"
+         style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0">
+      <code style="min-width:160px">FTP_PASSWORD</code>
+      <template x-if="pwSet">
+        <span class="badge on-device" data-testid="ftp-password-status">set ••••<span x-text="pwLast4"></span></span>
+      </template>
+      <template x-if="!pwSet">
+        <span class="badge" style="color:#888" data-testid="ftp-password-status">unset</span>
+      </template>
+      <button class="btn btn--small" data-testid="ftp-password-set"
+              @click="tokenModal = 'FTP_PASSWORD'; tokenValue = ''; tokenError = null">
+        <span x-text="pwSet ? 'Rotate' : 'Set'"></span>
+      </button>
+      <button class="btn btn--danger btn--small" data-testid="ftp-password-clear"
+              x-show="pwSet" @click="clearToken('FTP_PASSWORD', 'FTP_PASSWORD')">Clear</button>
+    </div>
+
+    {# password set/rotate modal #}
+    <div x-show="tokenModal" x-cloak data-testid="ftp-token-modal"
+         @keydown.escape.window="tokenModal = null"
+         style="position:fixed;inset:0;background:rgba(0,0,0,0.6);
+                display:flex;align-items:center;justify-content:center;z-index:1000">
+      <div @click.outside="tokenModal = null"
+           style="background:var(--bg-2);border:1px solid var(--border);
+                  padding:20px;min-width:420px;max-width:90vw">
+        <h4 style="margin-top:0">Set <code x-text="tokenModal"></code></h4>
+        <p class="muted" style="font-size:12px;margin:4px 0 12px">
+          Stored masked in the .env. Overwrites any current value.
+        </p>
+        <input type="password" x-model="tokenValue" placeholder="paste password…"
+               data-testid="ftp-token-input"
+               @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
+               x-init="$nextTick(() => $el.focus())"
+               style="width:100%;background:var(--bg-3);color:var(--fg);
+                      border:1px solid var(--border);padding:6px;
+                      font-family:var(--mono);font-size:12px;box-sizing:border-box">
+        <div x-show="tokenError" class="t-danger" style="font-size:11px;margin-top:6px"
+             x-text="tokenError" data-testid="ftp-token-error"></div>
+        <div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn btn--small" @click="tokenModal = null">Cancel</button>
+          <button class="btn btn--primary btn--small" data-testid="ftp-token-save"
+                  :disabled="tokenBusy || !tokenValue" @click="saveToken(tokenModal)">Save</button>
+        </div>
+      </div>
+    </div>
+
+    {# --- send test upload -------------------------------------- #}
+    <h4 style="margin:16px 0 6px">Test</h4>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <button class="btn btn--small" data-testid="ftp-send-test"
+              :disabled="testing" @click="sendTest()">
+        <span x-text="testing ? 'Uploading…' : 'Send test upload'"></span>
+      </button>
+      <span x-show="testResult" x-cloak data-testid="ftp-test-result"
+            :class="testResult && testResult.ok ? 't-ok' : 't-danger'"
+            style="font-size:12px" x-text="testResult ? testResult.msg : ''"></span>
+    </div>
+    <p class="muted" style="font-size:11px;margin-top:6px">
+      Uploads a tiny marker file using the stored host/user/password. Requires
+      host, user and FTP_PASSWORD to be set.
+    </p>
+  </section>
   {% endif %}
 {% endfor %}
 

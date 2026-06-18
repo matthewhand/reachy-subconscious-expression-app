@@ -24,8 +24,18 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 # Secret keys the Integrations tab is allowed to write — a strict allow-list so
 # this route can never be turned into a generic .env writer (that's
-# /credentials' job, ADMIN-gated). Both are the M95 Slack family.
-_ALLOWED_SECRET_KEYS = frozenset({"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"})
+# /credentials' job, ADMIN-gated). M95 Slack family + M96 FTP password.
+_ALLOWED_SECRET_KEYS = frozenset({"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN",
+                                  "FTP_PASSWORD"})
+
+
+def _masked_for_key(key: str) -> dict:
+    """Masked secret descriptor for ``key`` from whichever integration owns it.
+    Never returns the raw value."""
+    from reachy_subconscious_expression_app.integrations import ftp, slack
+    if key == "FTP_PASSWORD":
+        return ftp.INSTANCE.secret_status().get(key, {})
+    return slack.INSTANCE.secret_status().get(key, {})
 
 
 def register(app) -> None:
@@ -56,26 +66,50 @@ def register(app) -> None:
               responses={400: _ERR_400})
     async def integrations_config(
         key: str = Form(...),
+        enabled: str | None = Form(None),
+        # Slack fields
         channel_id: str | None = Form(None),
         public_base_url: str | None = Form(None),
-        enabled: str | None = Form(None),
+        # M96 FTP fields
+        host: str | None = Form(None),
+        port: str | None = Form(None),
+        user: str | None = Form(None),
+        remote_dir: str | None = Form(None),
+        tls: str | None = Form(None),
     ) -> JSONResponse:
-        """Write Slack's plain (non-secret) config: channel id, base url, enable
-        toggle. ``key`` selects the integration (only ``slack`` today)."""
-        if key != "slack":
+        """Write an integration's plain (non-secret) config. ``key`` selects the
+        integration (``slack`` or ``ftp``); only the relevant fields are read."""
+        def _to_bool(v):
+            return None if v is None else str(v).strip().lower() in (
+                "1", "true", "yes", "on")
+
+        if key == "slack":
+            from reachy_subconscious_expression_app.integrations import slack
+            cfg = slack.set_config(
+                enabled=_to_bool(enabled),
+                channel_id=channel_id,
+                public_base_url=public_base_url,
+            )
+        elif key == "ftp":
+            from reachy_subconscious_expression_app.integrations import ftp
+            port_int: int | None = None
+            if port is not None and str(port).strip():
+                try:
+                    port_int = int(port)
+                except (TypeError, ValueError):
+                    return JSONResponse(
+                        {"ok": False, "error": "port must be an integer"},
+                        status_code=400)
+            cfg = ftp.set_config(
+                enabled=_to_bool(enabled),
+                host=host, port=port_int, user=user,
+                remote_dir=remote_dir, tls=_to_bool(tls),
+            )
+        else:
             return JSONResponse(
                 {"ok": False, "error": f"unknown integration {key!r}"},
                 status_code=400,
             )
-        from reachy_subconscious_expression_app.integrations import slack
-        enabled_bool: bool | None = None
-        if enabled is not None:
-            enabled_bool = str(enabled).strip().lower() in ("1", "true", "yes", "on")
-        cfg = slack.set_config(
-            enabled=enabled_bool,
-            channel_id=channel_id,
-            public_base_url=public_base_url,
-        )
         return JSONResponse({"ok": True, "key": key, "config": cfg})
 
     @app.post("/integrations/secret", tags=["admin"], dependencies=_ADMIN,
@@ -123,8 +157,7 @@ def register(app) -> None:
                 status_code=400,
             )
         # Re-read the masked status so the UI updates without echoing the value.
-        from reachy_subconscious_expression_app.integrations import slack
-        masked = slack.INSTANCE.secret_status().get(key, {})
+        masked = _masked_for_key(key)
         return JSONResponse({
             "ok": True, "key": key, "action": action, "masked": masked,
             "note": "Stored in .env. The bot token is read at post time; no "
@@ -134,21 +167,29 @@ def register(app) -> None:
     @app.post("/integrations/test", tags=["control"], dependencies=_FAMILY,
               responses={400: _ERR_400})
     async def integrations_test(key: str = Form(...)) -> JSONResponse:
-        """Fire a one-line test post via the integration's own client. Real on
-        the operator's click; mocked in tests. Never echoes the token."""
-        if key != "slack":
+        """Fire a one-line test via the integration's own client (Slack post /
+        FTP upload). Real on the operator's click; mocked in tests. Never echoes
+        the secret."""
+        if key == "slack":
+            from reachy_subconscious_expression_app.integrations import slack
+            inst, hint = slack.INSTANCE, "Set the bot token + channel id first."
+            runner = inst.send_test_message
+        elif key == "ftp":
+            from reachy_subconscious_expression_app.integrations import ftp
+            inst = ftp.INSTANCE
+            hint = "Set the host, user and FTP_PASSWORD first."
+            runner = inst.send_test_upload
+        else:
             return JSONResponse(
                 {"ok": False, "error": f"unknown integration {key!r}"},
                 status_code=400,
             )
-        from reachy_subconscious_expression_app.integrations import slack
-        if not slack.INSTANCE.is_configured():
+        if not inst.is_configured():
             return JSONResponse(
-                {"ok": False, "error": "not_configured",
-                 "hint": "Set the bot token + channel id first."},
+                {"ok": False, "error": "not_configured", "hint": hint},
                 status_code=400,
             )
-        result = slack.INSTANCE.send_test_message()
+        result = runner()
         ok = bool(result.get("ok"))
         return JSONResponse({"ok": ok, "key": key,
                              "error": None if ok else result.get("error")})

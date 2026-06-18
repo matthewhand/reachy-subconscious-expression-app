@@ -259,3 +259,61 @@ def test_feed_event_shape_has_type_and_labels():
     feed.tick()
     e = det.seen[0]
     assert e["type"] == "detection" and e["id"] == "f2" and e["labels"] == ["person"]
+
+
+# --------------------------------------------------------------------------
+# WebUI routes + page (generalised from slack to key-dispatched)
+# --------------------------------------------------------------------------
+
+from fastapi.testclient import TestClient  # noqa: E402
+from reachy_subconscious_expression_app.webui import server  # noqa: E402
+
+
+@pytest.fixture
+def client():
+    return TestClient(server.app)
+
+
+def test_ftp_panel_renders_on_integrations_page(client):
+    t = client.get("/integrations").text
+    assert 'data-testid="ftp-panel"' in t
+    assert 'data-testid="ftp-host"' in t
+    assert 'data-testid="ftp-enabled-toggle"' in t
+    assert "FTP_PASSWORD" in t
+
+
+def test_ftp_config_route_roundtrip(client):
+    r = client.post("/integrations/config", data={
+        "key": "ftp", "host": "ftp.example.net", "port": "2121",
+        "user": "bot", "remote_dir": "frames", "tls": "1", "enabled": "1"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    cfg = body["config"]
+    assert cfg["host"] == "ftp.example.net" and cfg["port"] == 2121
+    assert cfg["tls"] is True and cfg["enabled"] is True
+
+
+def test_ftp_config_route_bad_port_is_400(client):
+    r = client.post("/integrations/config",
+                    data={"key": "ftp", "port": "notanint"})
+    assert r.status_code == 400
+
+
+def test_ftp_secret_route_sets_masked(client, monkeypatch, tmp_path):
+    # route through the credentials path into an isolated .env
+    monkeypatch.setenv("REACHY_ENV_FILE", str(tmp_path / ".env"))
+    from reachy_subconscious_expression_app.core import credentials
+    monkeypatch.setattr(credentials, "DEFAULT_ENV_FILE", tmp_path / ".env")
+    r = client.post("/integrations/secret",
+                    data={"key": "FTP_PASSWORD", "action": "set",
+                          "value": "hunter2pw"})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    masked = r.json()["masked"]
+    assert masked["set"] is True and "hunter2pw" not in str(masked)
+
+
+def test_ftp_test_route_not_configured_is_400(client):
+    r = client.post("/integrations/test", data={"key": "ftp"})
+    assert r.status_code == 400
+    assert r.json()["error"] == "not_configured"
