@@ -82,7 +82,8 @@
         <tr x-data='{
               "enabled": {{ "true" if a.enabled else "false" }},
               "selected": {{ "true" if a.selected else "false" }}
-            }'>
+            }'
+            @agent-selected.window="selected = ($event.detail === '{{ a.name }}')">
           <td><code>{{ a.name }}</code></td>
           <td>
             {% if a.name == "none" %}
@@ -111,7 +112,13 @@
             <input type="radio" name="selected_agent" :checked="selected" @change="
               const fd = new FormData(); fd.append('name', '{{ a.name }}');
               fetch('/agents/select', { method: 'POST', body: fd })
-                .then(() => location.reload());
+                .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                .then(o => {
+                  if (o.ok && (o.body.ok === undefined || o.body.ok)) {
+                    /* optimistic, no page reload: tell every row who's selected */
+                    window.dispatchEvent(new CustomEvent('agent-selected', { detail: '{{ a.name }}' }));
+                  }
+                });
             ">
           </td>
         </tr>
