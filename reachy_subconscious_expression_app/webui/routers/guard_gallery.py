@@ -81,6 +81,14 @@ class _PatrolBody(BaseModel):
     enabled: bool
 
 
+class _HeadPitchBody(BaseModel):
+    """Set or clear the sticky head-pitch override. ``pitch`` is an absolute head
+    pitch in degrees (0 = level, + = look up), clamped to the safe range;
+    ``pitch=null`` CLEARS the override so the sweep controls the head again."""
+
+    pitch: float | None = None
+
+
 def register(app) -> None:
     from .. import server as S
 
@@ -371,6 +379,36 @@ def register(app) -> None:
         return JSONResponse({
             "ok": True,
             "enabled": body.enabled,
+            "engaged": engaged,
+            "note": None if engaged else (
+                "Saved, but guard mode is idle — it takes effect when the "
+                "patrol next engages."),
+        })
+
+    @app.post("/guard/head_pitch", tags=["control"], dependencies=_FAMILY)
+    async def guard_head_pitch(body: _HeadPitchBody) -> JSONResponse:
+        """Set (or clear) the guard's HEAD-PITCH override (look up/down).
+
+        Writes the sticky head-pitch contract
+        (``live_contracts.write_head_pitch``) that the PatrolController reads each
+        sweep step and applies as the head pose on every pan — a held nod that
+        overrides the sweep's coarse up/down cue. ``pitch`` is degrees (0 = level,
+        + = up), clamped to the safe range; ``pitch=null`` CLEARS it so the sweep
+        controls the head again. Cooperative (no second motor owner), like the
+        pan controls. Open-loop: this commands a target; there is no live pitch
+        readback. Effective while engaged; written best-effort either way. 400 on
+        a non-finite pitch. FAMILY tier."""
+        wrote = live_contracts.write_head_pitch(body.pitch)
+        if not wrote:
+            return JSONResponse(
+                {"ok": False, "error": "invalid head pitch (must be finite)",
+                 "hint": f"degrees in [-{live_contracts.HEAD_PITCH_MAX_DEG:.0f}, "
+                         f"{live_contracts.HEAD_PITCH_MAX_DEG:.0f}], or null to clear"},
+                status_code=400)
+        engaged = S._guard_mode_engaged()
+        return JSONResponse({
+            "ok": True,
+            "pitch": live_contracts.read_head_pitch(),
             "engaged": engaged,
             "note": None if engaged else (
                 "Saved, but guard mode is idle — it takes effect when the "

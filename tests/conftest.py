@@ -60,6 +60,9 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     # The sticky patrol on/off flag — same hazard: a toggle test must not write
     # the LIVE robot's /tmp/reachy-guard-patrol-enabled and pause a real patrol.
     monkeypatch.setenv("REACHY_GUARD_PATROL_ENABLED_FILE", str(tmp_path / "guard-patrol-enabled"))
+    # The sticky head-pitch override — same hazard: a slider/route test must not
+    # write the LIVE robot's /tmp/reachy-guard-head-pitch and tilt a real head.
+    monkeypatch.setenv("REACHY_GUARD_HEAD_PITCH_FILE", str(tmp_path / "guard-head-pitch"))
 
 
 @pytest.fixture(autouse=True)

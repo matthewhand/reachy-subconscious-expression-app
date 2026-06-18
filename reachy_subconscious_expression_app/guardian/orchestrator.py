@@ -1917,14 +1917,22 @@ class Guardian:
                       exc_info=True)
             return True
 
-    def _guard_head_pose_for_hint(self, head_hint: str | None):
-        """Translate an opaque sweep head-hint string into a 4x4 head pose.
+    def _guard_head_pose_for_hint(self, head_hint):
+        """Translate a sweep head-hint into a 4x4 head pose.
+
+        A NUMERIC hint is an EXPLICIT absolute pitch in degrees (the WebUI
+        head-pitch slider): build a real pose via ``create_head_pose`` so the
+        operator's held nod is honoured precisely. A STRING hint keeps the coarse
+        sweep up/down cue below.
 
         Best-effort: derives a small pitch offset from ``INIT_HEAD_POSE`` in the
         reachy_mini module. If the module / constant isn't importable (this
         runtime, a vendored build without it) we return None so the caller pans
         on ``body_yaw`` alone — the sweep still works, the head just stays put.
         Never raises into the patrol loop."""
+        if isinstance(head_hint, (int, float)) and not isinstance(head_hint, bool):
+            # Explicit pitch (degrees) from the head-pitch slider.
+            return self._guard_head_pose_up(float(head_hint))
         try:
             import numpy as np
             from reachy_mini import INIT_HEAD_POSE  # type: ignore
@@ -2572,6 +2580,13 @@ class Guardian:
                     # auto-panning. Absent flag => ON, so default behaviour is
                     # unchanged. Reading it here is cooperative (no motor owner).
                     patrol_enabled_get=live_contracts.read_patrol_enabled,
+                    # Head-pitch override (WebUI head-pitch slider). Read the
+                    # sticky pitch each sweep step; when set the patrol applies it
+                    # as the head pose on every pan (a numeric head hint, built
+                    # into a real create_head_pose by _guard_head_pose_for_hint)
+                    # instead of the sweep's coarse up/down cue. None => sweep
+                    # controls the head, unchanged. Cooperative (no motor owner).
+                    head_pitch_get=live_contracts.read_head_pitch,
                 )
             except Exception:
                 log.exception("guard patrol controller build failed; aborting patrol")

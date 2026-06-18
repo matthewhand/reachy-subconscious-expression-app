@@ -161,7 +161,8 @@ def test_status_reflects_engaged_true(client, monkeypatch):
     assert r.status_code == 200
     assert r.json() == {
         "guard_mode_engaged": True, "locked_on": False, "tracked_label": None,
-        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True}
+        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
+        "head_pitch": None}
 
 
 def test_status_reflects_engaged_false(client, monkeypatch):
@@ -171,7 +172,8 @@ def test_status_reflects_engaged_false(client, monkeypatch):
     assert r.status_code == 200
     assert r.json() == {
         "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
-        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True}
+        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
+        "head_pitch": None}
 
 
 def test_status_false_when_state_missing(client, monkeypatch):
@@ -182,7 +184,8 @@ def test_status_false_when_state_missing(client, monkeypatch):
     assert r.status_code == 200
     assert r.json() == {
         "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
-        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True}
+        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
+        "head_pitch": None}
 
 
 def test_status_false_when_flag_absent(client, monkeypatch):
@@ -198,7 +201,8 @@ def test_status_false_when_flag_absent(client, monkeypatch):
     assert r.status_code == 200
     assert r.json() == {
         "guard_mode_engaged": False, "locked_on": False, "tracked_label": None,
-        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True}
+        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
+        "head_pitch": None}
 
 
 # ---- /guard/status lock-on badge ---------------------------------------
@@ -211,7 +215,8 @@ def test_status_reports_lockon_with_label(client, monkeypatch):
     assert r.status_code == 200
     assert r.json() == {
         "guard_mode_engaged": True, "locked_on": True, "tracked_label": "person",
-        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True}
+        "body_yaw": None, "yaw_extent": None, "patrol_enabled": True,
+        "head_pitch": None}
 
 
 def test_status_lockon_without_label(client, monkeypatch):

@@ -67,4 +67,7 @@ def register(app) -> None:
             "body_yaw": body_yaw,
             "yaw_extent": yaw_extent,
             "patrol_enabled": live_contracts.read_patrol_enabled(),
+            # The commanded head-pitch override (degrees) or null when the sweep
+            # controls the head. Open-loop: the commanded target, not a readback.
+            "head_pitch": live_contracts.read_head_pitch(),
         })

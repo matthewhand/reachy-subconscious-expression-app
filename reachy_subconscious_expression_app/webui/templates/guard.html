@@ -59,6 +59,7 @@
     sessSel: '', sessLatest: '', sessMainSrc: '', sessMainErr: '', sessBusy: false,
     panBusy: false, panMsg: '',   /* M102 — manual pan controls */
     patrolEnabled: true, patrolBusy: false, patrolMsg: '',  /* patrol on/off toggle */
+    headPitch: 0, headPitchOn: false, headPitchBusy: false, headPitchMsg: '', headPitchTouched: false,
     async loadArm() {
       try {
         const b = await (await fetch('/config')).json();
@@ -117,6 +118,37 @@
         else { this.patrolMsg = b.error || 'failed'; this.patrolEnabled = !this.patrolEnabled; }
       } catch (e) { this.patrolMsg = 'failed'; this.patrolEnabled = !this.patrolEnabled; }
       this.patrolBusy = false;
+    },
+    // ---- head-pitch slider (look up/down) ----
+    async setHeadPitch() {
+      // POST an absolute head pitch (degrees). Cooperative like the pan
+      // controls: the patrol applies it as the head pose on its next pan. Open
+      // loop — no live pitch readback. Only effective while engaged.
+      this.headPitchTouched = true; this.headPitchBusy = true; this.headPitchMsg = '';
+      try {
+        const r = await fetch('/guard/head_pitch', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pitch: this.headPitch }),
+        });
+        const b = await r.json();
+        if (r.ok && b.ok) { this.headPitchOn = true; this.headPitchMsg = b.note ? b.note : 'set ✓'; }
+        else { this.headPitchMsg = b.error || 'failed'; }
+      } catch (e) { this.headPitchMsg = 'failed'; }
+      this.headPitchBusy = false;
+    },
+    async clearHeadPitch() {
+      // Hand the head back to the sweep (clears the override).
+      this.headPitchBusy = true; this.headPitchMsg = '';
+      try {
+        const r = await fetch('/guard/head_pitch', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pitch: null }),
+        });
+        const b = await r.json();
+        if (r.ok && b.ok) { this.headPitchOn = false; this.headPitch = 0; this.headPitchMsg = 'auto ✓'; }
+        else { this.headPitchMsg = b.error || 'failed'; }
+      } catch (e) { this.headPitchMsg = 'failed'; }
+      this.headPitchBusy = false;
     },
     // ---- angle slider (absolute base yaw) ----
     extentRad() { return this.yawExtent || (30 * Math.PI / 180); },
@@ -188,6 +220,12 @@
         // mid-toggle (patrolBusy), so a concurrent change can't clobber the click.
         if (!this.patrolBusy && typeof b.patrol_enabled === 'boolean') {
           this.patrolEnabled = b.patrol_enabled;
+        }
+        // Head-pitch override (commanded; open-loop). Sync the slider unless the
+        // operator is mid-drag/-toggle so a poll can't clobber an in-flight set.
+        if (!this.headPitchBusy && !this.headPitchTouched) {
+          this.headPitchOn = (typeof b.head_pitch === 'number');
+          if (this.headPitchOn) this.headPitch = b.head_pitch;
         }
         // Keep the dial reflecting the real position until the operator grabs it.
         if (!this.panSliderTouched && this.bodyYaw != null && this.yawExtent) {
@@ -872,6 +910,40 @@
       </button>
       <span class="muted" style="font-size:11px" x-text="panMsg" data-testid="guard-pan-msg"></span>
       </div>
+    </div>
+
+    <!-- Head tilt (pitch) — look up/down. Cooperative (POST /guard/head_pitch
+         writes a sticky override the patrol applies as the head pose on its next
+         pan); NOT a direct motor command. Open-loop: commands a target, no live
+         readback. "Auto" hands the head back to the sweep. Disabled while idle. -->
+    <h3 style="margin-bottom:4px;font-size:14px">Head tilt (pitch)</h3>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"
+         data-testid="guard-head-pitch-controls">
+      <span class="muted" style="font-size:11px">Down</span>
+      <div style="display:flex;flex-direction:column;gap:2px;min-width:170px;flex:1 1 200px"
+           data-testid="guard-head-pitch-slider">
+        <input type="range" min="-30" max="30" step="1" style="width:100%"
+               x-model.number="headPitch"
+               @input="headPitchTouched = true"
+               @change="setHeadPitch()"
+               :disabled="headPitchBusy || engaged !== true"
+               data-testid="guard-head-pitch-slider-input"
+               title="Drag to tilt the head up/down (queued; applied on the next pan)">
+        <div style="display:flex;justify-content:space-between;font-size:10px" class="muted">
+          <span>▼</span>
+          <span data-testid="guard-head-pitch-readout"
+                x-text="(headPitchOn ? 'held ' : 'set ') + headPitch + '°'"></span>
+          <span>▲</span>
+        </div>
+      </div>
+      <span class="muted" style="font-size:11px">Up</span>
+      <button type="button" class="btn" @click="clearHeadPitch()"
+              :disabled="headPitchBusy || engaged !== true" data-testid="guard-head-pitch-auto"
+              title="Hand the head back to the patrol sweep (clear the override)">
+        Auto
+      </button>
+      <span class="muted" style="font-size:11px" x-text="headPitchMsg"
+            data-testid="guard-head-pitch-msg"></span>
     </div>
   </div>
 </section>

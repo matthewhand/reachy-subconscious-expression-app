@@ -68,6 +68,16 @@ CAMERA_FRAME_FILE_DEFAULT = Path("/tmp/reachy-camera-frame.jpg")
 # correct for a live, transient control request).
 PAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guard-pan-request")
 
+# Head-pitch override — the WebUI head-pitch slider WRITES a sticky absolute
+# pitch (degrees, 0 = level, + = look up); the guard PatrolController READS it
+# (non-destructively) each sweep step and, when set, applies it as the head pose
+# on every pan instead of the sweep's coarse up/down hint. Sticky (a held nod),
+# absent => no override (the sweep controls the head as before). Open-loop: this
+# is the COMMANDED pitch, not a measured readback. tmpfs (transient, reset on
+# reboot). Bounded so a junk/huge value never reaches create_head_pose.
+HEAD_PITCH_FILE_DEFAULT = Path("/tmp/reachy-guard-head-pitch")
+HEAD_PITCH_MAX_DEG = 30.0
+
 # Patrol toggle — the WebUI WRITES a sticky on/off flag; the guard
 # PatrolController READS it (non-destructively) at the top of each sweep step.
 # When OFF the patrol holds its current position instead of advancing the
@@ -171,6 +181,10 @@ def pan_request_file() -> Path:
 
 def patrol_enabled_file() -> Path:
     return _resolve("REACHY_GUARD_PATROL_ENABLED_FILE", PATROL_ENABLED_FILE_DEFAULT)
+
+
+def head_pitch_file() -> Path:
+    return _resolve("REACHY_GUARD_HEAD_PITCH_FILE", HEAD_PITCH_FILE_DEFAULT)
 
 
 def guardian_state_history_file() -> Path:
@@ -809,3 +823,50 @@ def read_patrol_enabled(path: Path | None = None) -> bool:
     except OSError:
         return True
     return raw != "0"
+
+
+def write_head_pitch(deg: float | None, *, path: Path | None = None) -> bool:
+    """Set (or clear) the sticky head-pitch override the guard patrol applies.
+
+    ``deg`` is an absolute pitch in degrees (0 = level, + = look up), clamped at
+    the WRITE boundary to ``±HEAD_PITCH_MAX_DEG``: a non-finite value returns
+    False and writes nothing, but an in-direction over-range value is CLAMPED (so
+    the slider can't ask past the safe range yet a slightly-off value still
+    applies). ``deg=None`` CLEARS the override (deletes the file) so the sweep
+    controls the head again. Atomic tmp+rename; never raises into the route."""
+    p = path or head_pitch_file()
+    if deg is None:
+        try:
+            p.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
+    if isinstance(deg, bool) or not isinstance(deg, (int, float)):
+        return False
+    if not math.isfinite(deg):
+        return False
+    clamped = max(-HEAD_PITCH_MAX_DEG, min(HEAD_PITCH_MAX_DEG, float(deg)))
+    return _atomic_write_text(p, f"{clamped:.3f}\n")
+
+
+def read_head_pitch(path: Path | None = None) -> float | None:
+    """Read the sticky head-pitch override (degrees), or None when unset.
+
+    None — the DEFAULT — means no override, so the sweep controls the head pose
+    exactly as before. Returns None for an absent/empty/malformed/out-of-range or
+    unreadable file (fail-safe: a junk value can never drive the head to a wild
+    pitch). Non-destructive. Never raises into the sweep step."""
+    p = path or head_pitch_file()
+    try:
+        if not p.exists():
+            return None
+        raw = p.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    try:
+        val = float(raw)
+    except ValueError:
+        return None
+    if not math.isfinite(val) or abs(val) > HEAD_PITCH_MAX_DEG:
+        return None
+    return val

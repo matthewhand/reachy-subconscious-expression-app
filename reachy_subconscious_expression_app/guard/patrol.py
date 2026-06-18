@@ -40,6 +40,7 @@ Behaviour summary:
 from __future__ import annotations
 
 import logging
+import math
 import os
 import random
 import threading
@@ -451,6 +452,18 @@ class PatrolController:
     #   the call is wrapped + swallowed (treated as enabled = fail-safe-watching).
     patrol_enabled_get: Optional[Callable[[], bool]] = None
 
+    # ---- head-pitch override (WebUI head-pitch slider) -------------------
+    # head_pitch_get — best-effort hook returning an absolute head pitch in
+    #   DEGREES (0 = level, + = up) or None for "no override". When set, the
+    #   patrol passes the pitch (a float) as the head hint to pan_to on every
+    #   pan, so the operator's held nod overrides the sweep's coarse up/down cue;
+    #   None restores the sweep's own head hints. Applied wherever a pan already
+    #   happens (manual pan or, when the patrol is panning, each sweep step) — a
+    #   pitch set while the patrol is paused takes effect on the next pan/resume.
+    #   None (default + most unit tests) = sweep controls the head, byte-for-byte
+    #   unchanged. A failure is swallowed (treated as no override).
+    head_pitch_get: Optional[Callable[[], Optional[float]]] = None
+
     # ---- mutable patrol state (not constructor args) ---------------------
     _pos_index: int = field(default=0, init=False)
     # M99 — deep passes spent in the CURRENT sweep pass (reset on wrap).
@@ -616,16 +629,18 @@ class PatrolController:
         """
         self._maybe_apply_pan_request()
         patrol_on = self._patrol_enabled()
+        pitch = self._head_pitch_override()  # degrees, or None for sweep-controlled
         if self._manual_yaw is not None:
             # One-shot absolute-angle pan (slider). Use the nearest position's
             # head hint; skip the centre-neutral re-square (an explicit angle is
             # a deliberate look-there, not a sweep crossing centre). A manual pan
             # is honoured EVEN WHEN the patrol is paused — the operator can still
-            # aim a held sentry by hand.
+            # aim a held sentry by hand. A held head-pitch overrides the hint.
             body_yaw = self._manual_yaw
             self._manual_yaw = None
             head_hint = self.sweep_plan[self._pos_index][1]
-            self.pan_to(body_yaw, head_hint, self.settle_s)
+            self.pan_to(body_yaw, pitch if pitch is not None else head_hint,
+                        self.settle_s)
             self._current_yaw = body_yaw
         elif patrol_on:
             body_yaw, head_hint = self.sweep_plan[self._pos_index]
@@ -633,12 +648,17 @@ class PatrolController:
                 self.stand_up_straight
                 and self.center_to_neutral is not None
                 and abs(body_yaw) < 1e-9
+                and pitch is None
             ):
+                # A held head pitch wins over the centre-neutral re-square — the
+                # operator asked for a specific nod, so don't square it away.
                 self.center_to_neutral()
             else:
-                self.pan_to(body_yaw, head_hint, self.settle_s)
+                self.pan_to(body_yaw, pitch if pitch is not None else head_hint,
+                            self.settle_s)
             self._current_yaw = body_yaw
         # else: patrol paused with no manual request — HOLD position (no pan).
+        # A head pitch set while paused applies on the next pan/resume.
         self.sleep(self.settle_s)
         frame = self.capture_frame()
         detections = list(self.detect(frame))
@@ -882,6 +902,30 @@ class PatrolController:
             log.debug("patrol_enabled_get raised; treating as enabled",
                       exc_info=True)
             return True
+
+    def _head_pitch_override(self) -> Optional[float]:
+        """The held head-pitch override in degrees, or None for sweep-controlled.
+
+        Reads the injected ``head_pitch_get`` hook (the WebUI head-pitch slider).
+        With no hook (default + most unit tests) returns None so the sweep's own
+        head hints drive the head, byte-for-byte unchanged. A hook failure or a
+        non-finite value is swallowed and treated as None — a broken slider must
+        never drive the head to a wild pitch."""
+        if self.head_pitch_get is None:
+            return None
+        try:
+            val = self.head_pitch_get()
+        except Exception:  # noqa: BLE001 — a bad hook must not wedge the sweep
+            log.debug("head_pitch_get raised; treating as no override",
+                      exc_info=True)
+            return None
+        if val is None:
+            return None
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
 
     def _maybe_apply_pan_request(self) -> None:
         """M102 — consume + apply one pending manual pan request, if any.
