@@ -1319,6 +1319,7 @@ _register_all_routers(app)
 # the WebUI). Disable entirely with REACHY_INTEGRATIONS_DISABLED=1.
 
 _integrations_dispatcher = None  # populated at startup; kept for introspection/stop
+_integrations_detection_feed = None  # M96 — detection feed daemon, same lifecycle
 
 
 @app.on_event("startup")
@@ -1330,9 +1331,15 @@ async def _start_integrations_dispatcher() -> None:
         log.info("integrations dispatcher disabled via REACHY_INTEGRATIONS_DISABLED")
         return
     try:
-        from ..integrations import registry as _ireg  # noqa: F401 (self-registers Slack)
+        from ..integrations import registry as _ireg  # noqa: F401 (self-registers Slack + FTP)
         from ..integrations.dispatcher import spawn_default_dispatcher
         _integrations_dispatcher = spawn_default_dispatcher()
+        # M96 — the detection feed (guard gallery → detection integrations, e.g.
+        # FTP frame upload). Separate daemon from the categorisation dispatcher;
+        # starts only if a detection-consuming integration is registered.
+        from ..integrations.detection_feed import spawn_default_detection_feed
+        global _integrations_detection_feed
+        _integrations_detection_feed = spawn_default_detection_feed()
     except Exception:
         log.exception("integrations dispatcher: startup hook raised (non-fatal)")
 

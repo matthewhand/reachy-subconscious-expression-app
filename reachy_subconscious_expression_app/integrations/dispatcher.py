@@ -206,10 +206,19 @@ class IntegrationDispatcher:
         return (self.monotonic() - self._last_delivery_m) >= self.min_interval_s
 
     def _fan_out(self, event: dict, targets: list) -> int:
+        # This dispatcher tails the categorisation ring, so its events are
+        # type="categorisation" (M96 typed-event routing). Tag it and deliver
+        # only to integrations that consume this type — a detection-only
+        # integration (e.g. FTP) is skipped here and served by the detection feed.
+        event = dict(event)
+        event.setdefault("type", "categorisation")
+        etype = event.get("type")
         fanned = 0
         for integ in targets:
             try:
-                integ.on_event(dict(event))
+                if not integ.handles(etype):
+                    continue
+                integ.on_event(event)
                 fanned += 1
             except Exception:  # noqa: BLE001 — one bad integration must not block the rest
                 log.warning("integration %r on_event raised (swallowed)",

@@ -36,6 +36,18 @@ class Integration(abc.ABC):
     #: Human-readable name shown in the tab header / badge.
     display_name: str = ""
 
+    #: M96 — which TYPED event streams this integration consumes. The dispatcher
+    #: fans an event to an integration only when the event's ``type`` is in this
+    #: tuple. Default ``("categorisation",)`` keeps every pre-M96 integration on
+    #: the categorisation ring byte-for-byte; a detection-handling integration
+    #: (e.g. FTP frame upload) sets ``("detection",)``.
+    event_types: tuple[str, ...] = ("categorisation",)
+
+    def handles(self, event_type: str) -> bool:
+        """Whether this integration consumes ``event_type`` (default-safe: an
+        untyped/None event is treated as 'categorisation' for back-compat)."""
+        return (event_type or "categorisation") in self.event_types
+
     # -- lifecycle predicates ------------------------------------------------
 
     @abc.abstractmethod

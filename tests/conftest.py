@@ -288,3 +288,26 @@ def _isolate_slack_integration(monkeypatch, tmp_path):
         "SLACK_CHANNEL_ID", "SLACK_PUBLIC_BASE_URL", "SLACK_ENABLED",
     ):
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_ftp_integration(monkeypatch, tmp_path):
+    """M96 — keep every test off the operator's live FTP config + FTP_PASSWORD.
+
+    Same shape as ``_isolate_slack_integration``: redirect the import-time
+    ``ftp.CONFIG_FILE`` to a per-test tmp path (and set the env for re-resolvers)
+    and clear the ``FTP_*`` env so a host that has real values exported can't
+    flip ``is_configured`` / ``is_enabled`` under a test that only sets the file
+    tier. The secret ``FTP_PASSWORD`` is cleared too; the ``.env`` is already
+    redirected by ``_isolate_credentials_env_file``."""
+    from reachy_subconscious_expression_app.integrations import ftp
+
+    cfg = tmp_path / "ftp-config.json"
+    monkeypatch.setenv("REACHY_FTP_CONFIG_FILE", str(cfg))
+    monkeypatch.setattr(ftp, "CONFIG_FILE", cfg)
+
+    for var in (
+        "FTP_PASSWORD", "FTP_HOST", "FTP_PORT", "FTP_USER",
+        "FTP_REMOTE_DIR", "FTP_TLS", "FTP_ENABLED",
+    ):
+        monkeypatch.delenv(var, raising=False)

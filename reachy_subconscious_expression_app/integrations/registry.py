@@ -92,3 +92,4 @@ def status_rows() -> list[dict]:
 # here. Kept at the bottom to avoid an import cycle (slack imports base only).
 
 from . import slack as _slack  # noqa: E402,F401  (import side-effect: self-register)
+from . import ftp as _ftp  # noqa: E402,F401  (M96 — import side-effect: self-register)
