@@ -1143,6 +1143,26 @@ def _guard_mode_engaged() -> bool:
     return bool(isinstance(snap, dict) and snap.get("guard_mode_engaged") is True)
 
 
+def _state_guard_frame() -> dict:
+    """Newest guard gallery frame id + count, for the /ws/state live feed.
+
+    Lets the Guard tab refresh its recent-frame strip the INSTANT the patrol
+    saves a new frame (the id changes), instead of on a fixed polling timer.
+    Best-effort cross-process read of the tmpfs gallery; an empty/unavailable
+    gallery reads back ``{id: None, count: 0, engaged: ...}`` so the feed never
+    breaks. ``id`` is the change signal the client watches; ``count`` lets it
+    show totals without a second request."""
+    from reachy_subconscious_expression_app.guard.gallery import GuardGallery
+    from reachy_subconscious_expression_app.guard import panorama as _pano
+    g = GuardGallery()
+    entries = g.list_entries(limit=1)
+    return {
+        "id": _pano.newest_entry_id(entries),
+        "count": g.count(),
+        "engaged": _guard_mode_engaged(),
+    }
+
+
 def _guard_lockon() -> tuple[bool, str | None]:
     """Live (locked_on, tracked_label) from the guardian-state file.
 

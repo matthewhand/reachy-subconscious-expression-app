@@ -58,6 +58,11 @@ def register(app) -> None:
                     # 1 Hz socket (no second polling loop). `_safe` so a missing
                     # ambient file never breaks the feed.
                     "ambient_noise": S._safe(S._state_ambient_noise),
+                    # Guard recent-frame signal: newest gallery id + count, so the
+                    # Guard tab refreshes its preview strip the instant the patrol
+                    # saves a frame (id change) instead of on a fixed poll. `_safe`
+                    # so an empty/offline gallery never breaks the feed.
+                    "guard_frame": S._safe(S._state_guard_frame),
                 })
                 await asyncio.sleep(1.0)
         except WebSocketDisconnect:

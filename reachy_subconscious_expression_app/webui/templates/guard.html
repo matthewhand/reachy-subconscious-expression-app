@@ -42,6 +42,7 @@
     panSliderTouched: false,/* once the user drags, stop auto-syncing the dial */
     poll: null,
     recent: [], count: 0, recentPoll: null,
+    guardWs: null, lastFrameId: undefined, wsRetry: null,  /* live preview push over /ws/state */
     recentCount: 5,         /* M105 — Recent-strip size, read from /config (default 5) */
     lb: false, all: [], idx: 0, lbBusy: false,
     /* M105 — paginated Browse-all: PAGE_SIZE thumbnails per DOM page; the
@@ -248,6 +249,40 @@
         this.recent = b.entries || [];
       } catch (e) { console.warn('guard recent fetch failed', e); }
     },
+    // Live preview push: the /ws/state feed carries a `guard_frame` block
+    // ({id, count, engaged}); when the newest frame id CHANGES the patrol just
+    // saved a frame, so refresh the recent strip (and per-session panoramas in
+    // pano mode) IMMEDIATELY instead of waiting for the slow poll. The 1 Hz poll
+    // below stays as a fallback for when the socket is down. Self-reconnecting.
+    connectGuardWs() {
+      try {
+        const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+        const ws = new WebSocket(proto + location.host + '/ws/state');
+        this.guardWs = ws;
+        ws.onmessage = (ev) => {
+          let gf;
+          try { gf = JSON.parse(ev.data).guard_frame; } catch (e) { return; }
+          if (!gf) return;
+          if (typeof gf.count === 'number') this.count = gf.count;
+          // First message just seeds the baseline; only a CHANGE triggers a pull.
+          if (gf.id !== this.lastFrameId) {
+            const seeded = this.lastFrameId !== undefined;
+            this.lastFrameId = gf.id;
+            if (seeded && gf.id) {
+              this.fetchRecent();
+              if (this.panoMode) this.fetchSessions();
+            }
+          }
+        };
+        ws.onclose = () => {
+          this.guardWs = null;
+          // Reconnect after a short backoff so a dropped socket self-heals.
+          if (this.wsRetry) clearTimeout(this.wsRetry);
+          this.wsRetry = setTimeout(() => this.connectGuardWs(), 3000);
+        };
+        ws.onerror = () => { try { ws.close(); } catch (e) {} };
+      } catch (e) { console.warn('guard ws connect failed', e); }
+    },
     async openBrowse(startId, globalHint) {
       // M105 — open the paginated Browse-all. Loads ONE page (PAGE_SIZE) into
       // the DOM at a time so hundreds of retained frames never all render at
@@ -410,8 +445,12 @@
     detLabel(dets) { return (dets && dets.length) ? dets.map(d => d.label).join(', ') : ''; },
     when(ts) { try { return ts ? new Date(ts*1000).toLocaleTimeString() : ''; } catch (e) { return ''; } },
   }" x-init="loadArm().then(() => { if (panoMode) fetchSessions(); }); fetchEngaged(); fetchRecent();
+            connectGuardWs();
             poll = setInterval(() => fetchEngaged(), 3000);
-            recentPoll = setInterval(() => { fetchRecent(); if (panoMode) fetchSessions(); }, 5000)"
+            /* Recent strip now refreshes via the /ws/state guard_frame push
+               (connectGuardWs); this poll is just a slow fallback for when the
+               socket is down, hence 20s instead of the old 5s. */
+            recentPoll = setInterval(() => { fetchRecent(); if (panoMode) fetchSessions(); }, 20000)"
    @keydown.window.escape="closeBrowse(); closePanorama()">
 
   <!-- =================== ZONE 1 — LIVE =================== -->
