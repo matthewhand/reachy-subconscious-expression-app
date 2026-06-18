@@ -264,7 +264,8 @@
     <h4 style="margin:16px 0 6px">Test</h4>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <button class="btn btn--small" data-testid="slack-send-test"
-              :disabled="testing" @click="sendTest()">
+              :disabled="testing || !channelId || !botSet" @click="sendTest()"
+              :title="(!channelId || !botSet) ? 'Set the bot token + channel id first' : ''">
         <span x-text="testing ? 'Sending…' : 'Send test message'"></span>
       </button>
       <span x-show="testResult" x-cloak data-testid="slack-test-result"
@@ -477,7 +478,8 @@
     <h4 style="margin:16px 0 6px">Test</h4>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <button class="btn btn--small" data-testid="ftp-send-test"
-              :disabled="testing" @click="sendTest()">
+              :disabled="testing || !host || !user || !pwSet" @click="sendTest()"
+              :title="(!host || !user || !pwSet) ? 'Set the host, user and FTP_PASSWORD first' : ''">
         <span x-text="testing ? 'Uploading…' : 'Send test upload'"></span>
       </button>
       <span x-show="testResult" x-cloak data-testid="ftp-test-result"
