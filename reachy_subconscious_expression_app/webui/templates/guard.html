@@ -104,6 +104,36 @@
     extentRad() { return this.yawExtent || (30 * Math.PI / 180); },
     curDeg() { return this.bodyYaw == null ? '—' : (this.bodyYaw * 180 / Math.PI).toFixed(0); },
     tgtDeg() { return (this.panSlider / 100 * this.extentRad() * 180 / Math.PI).toFixed(0); },
+    // ---- base-orientation dial (top-down mini robot diagram) ----
+    // The dial mirrors the same data the slider drives: a needle for the live
+    // base yaw (where the robot is actually pointing) and a ghost needle for the
+    // target the operator has dialled in. Angles are in DEGREES, SVG-clockwise
+    // (positive yaw = right), pivoting on the robot icon at (60,64).
+    extentDeg() { return this.extentRad() * 180 / Math.PI; },
+    curYawNum() { return this.bodyYaw == null ? 0 : this.bodyYaw * 180 / Math.PI; },
+    tgtYawNum() { return this.panSlider / 100 * this.extentRad() * 180 / Math.PI; },
+    // Arc spanning the full sweep extent (±extentDeg) at radius 40 around (60,64).
+    extentArcPath() {
+      const E = this.extentRad(), R = 40, cx = 60, cy = 64;
+      const xL = cx + R * Math.sin(-E), yL = cy - R * Math.cos(-E);
+      const xR = cx + R * Math.sin(E),  yR = cy - R * Math.cos(E);
+      return 'M ' + xL.toFixed(1) + ' ' + yL.toFixed(1) +
+             ' A ' + R + ' ' + R + ' 0 0 1 ' + xR.toFixed(1) + ' ' + yR.toFixed(1);
+    },
+    // ---- whats-using-the-motors status ----
+    // One line answering who is driving the base right now. Mirrors the live
+    // /guard/status fields already polled into scope — no extra request.
+    motorUser() {
+      if (this.engaged !== true) return 'Idle — guard off · motor bus free';
+      if (this.lockedOn) return 'Locked on: ' + (this.trackedLabel || 'target') + ' · head-tracking';
+      if (this.panBusy) return 'Manual pan queued · patrol applies on next sweep';
+      return 'Patrol sweeping · owns the motor bus';
+    },
+    motorUserColor() {
+      if (this.engaged !== true) return '#888';
+      if (this.lockedOn) return '#e0a44a';   /* amber — actively tracking */
+      return '#4a9';                          /* teal — patrol owns the bus */
+    },
     async panAngle() {
       // Drag-to-aim: POST an ABSOLUTE yaw (radians) = slider% × sweep extent.
       // Same cooperative contract as the buttons (the patrol clamps + applies it
@@ -710,7 +740,54 @@
          direct motor command. Disabled while guard is idle (engaged !== true)
          since the patrol must be running to honour the request. -->
     <h3 style="margin-bottom:4px;font-size:14px">Manual pan</h3>
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"
+
+    <!-- The pan controls now sit BESIDE a top-down base-orientation diagram so
+         the operator can see where the robot is pointing (and what's driving the
+         motors) right next to the controls that move it. Both read the same live
+         /guard/status data the slider already polls. -->
+    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;margin-bottom:6px">
+
+      <!-- Base-orientation dial — a mini robot diagram. Solid needle = live base
+           yaw; dashed needle = the dialled-in target; shaded wedge = sweep
+           extent. -->
+      <div style="flex:0 0 auto" data-testid="guard-base-dial">
+        <svg viewBox="0 0 120 80" width="160" height="107"
+             style="background:#0e0e10;border:1px solid #222;border-radius:8px">
+          <!-- sweep-extent wedge + arc -->
+          <path :d="extentArcPath()" fill="none" stroke="#2a2a30" stroke-width="2"/>
+          <line x1="60" y1="64" :x2="60 + 40 * Math.sin(-extentRad())"
+                :y2="64 - 40 * Math.cos(extentRad())" stroke="#222" stroke-width="1"/>
+          <line x1="60" y1="64" :x2="60 + 40 * Math.sin(extentRad())"
+                :y2="64 - 40 * Math.cos(extentRad())" stroke="#222" stroke-width="1"/>
+          <!-- forward (0°) reference tick -->
+          <line x1="60" y1="64" x2="60" y2="20" stroke="#333" stroke-width="1" stroke-dasharray="2 3"/>
+          <!-- target needle (ghost) — only meaningful while engaged -->
+          <line x1="60" y1="64" x2="60" y2="26" stroke="#6cf" stroke-width="2"
+                stroke-dasharray="3 3" stroke-linecap="round"
+                x-show="engaged === true"
+                :transform="'rotate(' + tgtYawNum().toFixed(1) + ' 60 64)'"
+                data-testid="guard-base-dial-target"/>
+          <!-- live base needle -->
+          <line x1="60" y1="64" x2="60" y2="24" :stroke="motorUserColor()" stroke-width="3"
+                stroke-linecap="round"
+                x-show="bodyYaw != null"
+                :transform="'rotate(' + curYawNum().toFixed(1) + ' 60 64)'"
+                data-testid="guard-base-dial-needle"/>
+          <!-- robot pivot icon -->
+          <circle cx="60" cy="64" r="6" fill="#1b1b20" stroke="#444" stroke-width="1.5"/>
+          <circle cx="60" cy="64" r="2" fill="#888"/>
+        </svg>
+        <!-- what's-using-the-motors status -->
+        <div style="display:flex;align-items:center;gap:6px;margin-top:4px;max-width:160px">
+          <span style="width:8px;height:8px;border-radius:50%;flex:0 0 auto"
+                :style="'background:' + motorUserColor()"></span>
+          <span style="font-size:10px;line-height:1.2" :style="'color:' + motorUserColor()"
+                x-text="motorUser()" data-testid="guard-motor-user"></span>
+        </div>
+      </div>
+
+      <!-- the existing manual-pan controls, now in the right column -->
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1 1 240px"
          data-testid="guard-pan-controls">
       <span class="muted" style="font-size:11px">Pan:</span>
       <button type="button" class="btn" @click="pan('left')"
@@ -751,6 +828,7 @@
         Recenter
       </button>
       <span class="muted" style="font-size:11px" x-text="panMsg" data-testid="guard-pan-msg"></span>
+      </div>
     </div>
   </div>
 </section>
