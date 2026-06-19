@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge %}
+{% from "_macros.html" import state_badge, empty_state %}
 {% block content %}
 
 <section>
@@ -37,6 +37,10 @@
             {{ state_badge('idle', 'available', testid='backend-status-' ~ b.name) }}
           {% endif %}
         </td>
+      </tr>
+    {% else %}
+      <tr>
+        <td colspan="4">{{ empty_state('No backends configured yet.', 'Add credentials and restart to register a backend.', testid='backends-empty') }}</td>
       </tr>
     {% endfor %}
   </tbody>

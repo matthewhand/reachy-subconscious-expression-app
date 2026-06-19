@@ -3,6 +3,7 @@
 
 <section>
   <h2>Personas</h2>
+  <p class="muted" style="font-size:11px;margin-top:0">Personas are read-only in v1 — edit <code>personas.toml</code> to add or modify.</p>
   <p class="muted">
     One persona per bundled wake-word. Saying a wake-word summons the matching persona — it announces itself in its own voice ("Nabu here.") and starts listening, so you always know who you're talking to. Some personas are built for specific jobs (see Role). Mid-conversation switching via a future <code>switch_to_persona(name)</code> tool (M26 enhancement).
   </p>
@@ -15,13 +16,13 @@
   </thead>
   <tbody>
     {% for p in personas %}
-      <tr class="{{ 'selected' if p.id == default_id else '' }}">
+      <tr class="{{ 'selected' if p.id == default_id else '' }}" {% if p.id == default_id %}style="background:var(--bg-3);outline:1px solid var(--border)"{% endif %}>
         <td>
           <code>{{ p.id }}</code>
           {% if p.id == default_id %}<div class="muted" style="font-size:11px">default</div>{% endif %}
         </td>
         <td>
-          <strong>{{ p.name }}</strong>
+          <strong>{{ p.name }}</strong>{% if p.id == default_id %}<span class="badge muted" style="font-size:10px;margin-left:6px">default</span>{% endif %}
           <div class="muted" style="font-size:11px">{{ p.description }}</div>
         </td>
         <td class="muted" style="font-size:12px">{{ p.role }}</td>

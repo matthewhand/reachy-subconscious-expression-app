@@ -7,6 +7,7 @@
   --accent: #ffb86c;
   --accent-dim: #5f4a30;
   --ok: #84d68a;
+  --warn: #ca8a04;
   --wip: #f9c66b;
   --todo: #5a607a;
   --blocked: #ff6b7a;
@@ -72,7 +73,7 @@ header {
   border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg-3); padding: 2px; line-height: 0;
 }
-.topbar-thumb:hover { border-color: #888; }
+.topbar-thumb:hover { border-color: var(--muted); }
 .topbar-thumb .topbar-thumb-img {
   height: 26px; width: auto; max-width: 48px;
   object-fit: cover; border-radius: 4px; display: block;
@@ -346,6 +347,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 
 /* --- semantic text colours (replaces raw #c66 / #7c7 inline hex) --- */
 .t-ok { color: var(--ok); }
+.t-warn { color: var(--warn); }
 .t-danger { color: var(--blocked); }
 .t-muted { color: var(--muted); }
 

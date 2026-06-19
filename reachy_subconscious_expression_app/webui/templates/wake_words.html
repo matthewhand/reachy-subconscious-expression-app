@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import state_badge %}
 {% block content %}
 
 <section>
@@ -113,11 +114,9 @@
           <td>{{ w.library }}</td>
           <td>
             {% if w.broken %}
-              <span class="badge" data-testid="wake-broken-badge"
-                    style="background:#7f1d1d;color:#fecaca"
-                    title="{{ w.broken_reason }}">broken — not armable</span>
+              {{ state_badge('error', 'broken — not armable', testid='wake-broken-badge') }}
             {% elif w.is_stop %}
-              <span class="badge on-device">🤖</span> stop-word (always on)
+              {{ state_badge('active', 'stop-word (always on)') }}
             {% else %}
               <span class="badge on-device">🤖</span>
               <span x-text="isArmed('{{ w.name }}') ? 'armed' : 'available'"></span>

@@ -170,6 +170,7 @@
         try { await fetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; await this.load(); }
         catch (e) { this.msg = 'failed'; }
       },
+      quietClass(a) { return a ? 'badge badge--state badge--error' : 'badge badge--state badge--off'; },
     }" x-init="load(); poll = setInterval(() => load(), 5000)">
     <h3 style="margin-bottom:4px">Quiet mode</h3>
     <p class="muted" style="font-size:11px;margin-top:0">
@@ -180,7 +181,7 @@
     </p>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <span data-testid="quiet-state"
-            :style="'font-weight:600;color:' + (active ? '#ea580c' : '#888')"
+            :class="quietClass(active)"
             x-text="active ? 'Quiet mode ON' : 'Quiet mode OFF'"></span>
       <span class="muted" style="font-size:11px" x-show="active && remaining != null"
             x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
@@ -242,6 +243,9 @@
           } else { this.msg = b.error || 'rejected'; }
         } catch (e) { this.msg = 'save failed'; }
       },
+      phaseClass(p) {
+        return { day:'badge badge--state badge--active', night:'badge badge--state badge--idle', disabled:'badge badge--state badge--off' }[p] || 'badge badge--state badge--unconfigured';
+      },
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
      data-testid="night-volume-panel">
     <h3 style="margin-bottom:4px">Night-time volume</h3>
@@ -254,7 +258,7 @@
     </p>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <span data-testid="night-volume-phase"
-            :style="'font-weight:600;color:' + (phase === 'night' ? '#ea580c' : '#888')"
+            :class="phaseClass(phase)"
             x-text="phase === 'night' ? 'NIGHT — dimmed' : phase === 'day' ? 'Day' : phase === 'disabled' ? 'Disabled' : '…'"></span>
       <span class="muted" style="font-size:11px"
             x-show="phase === 'night' && pre_night != null"
@@ -462,6 +466,7 @@
           else { this.msg = b.error || 'rejected'; }
         } catch (e) { this.msg = 'save failed'; }
       },
+      powerClass(s) { return { ac:'badge badge--state badge--active', battery:'badge badge--state badge--idle' }[s] || 'badge badge--state badge--unconfigured'; },
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
      data-testid="power-panel">
     <h3 style="margin-bottom:4px">Power</h3>
@@ -474,7 +479,7 @@
     </p>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <span data-testid="power-source"
-            :style="'font-weight:600;color:' + (source === 'battery' ? '#ea580c' : source === 'ac' ? '#16a34a' : '#888')"
+            :class="powerClass(source)"
             x-text="source === 'ac' ? 'AC power' : source === 'battery' ? 'BATTERY' : 'unknown'"></span>
       <span class="muted" style="font-size:11px"
             x-text="detector === 'manual_override' ? '(forced by override)' : '(auto-detected)'"></span>

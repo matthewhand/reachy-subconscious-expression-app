@@ -24,6 +24,9 @@
     badge(v) {
       return { avoid:'#ea580c', sometimes:'#ca8a04', safe:'#16a34a', unknown:'#888' }[v] || '#888';
     },
+    badgeClass(v) {
+      return { avoid:'badge badge--state badge--error', sometimes:'badge badge--state badge--idle', safe:'badge badge--state badge--active', unknown:'badge badge--state badge--unconfigured' }[v] || 'badge badge--state badge--unconfigured';
+    },
   }" x-init="load(); setInterval(() => load(), 10000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
   <h3 style="margin-bottom:4px">Curation summary</h3>
@@ -33,7 +36,7 @@
     the most nose-down end-state seen (negative = down); <code>worst roll</code>
     the most sideways-tilted (sign = direction).
   </p>
-  <div x-show="err" style="color:#ea580c;font-size:12px" x-text="err"></div>
+  <div x-show="err" class="t-danger" style="font-size:12px" x-text="err"></div>
   <div x-show="!rows.length && !err" class="muted" style="font-size:12px">
     No activity recorded yet — play an expression or run guard mode.
   </div>
@@ -55,7 +58,7 @@
       <template x-for="r in rows" :key="r.primitive + '/' + r.kind">
         <tr style="border-bottom:1px solid #1c1c1c" :data-testid="'diary-row-' + r.primitive">
           <td style="padding:4px 6px">
-            <span :style="'color:' + badge(r.verdict) + ';font-weight:600'" x-text="r.verdict"></span>
+            <span :class="badgeClass(r.verdict)" x-text="r.verdict"></span>
           </td>
           <td style="padding:4px 6px;font-family:monospace" x-text="r.primitive"></td>
           <td style="padding:4px 6px;color:#888" x-text="r.kind"></td>
@@ -100,7 +103,7 @@
           data-testid="diary-log-count"
           x-text="'(showing ' + visible.length + ' of ' + count + ')'"></span>
   </h3>
-  <div x-show="err" style="color:#ea580c;font-size:12px" x-text="err"></div>
+  <div x-show="err" class="t-danger" style="font-size:12px" x-text="err"></div>
   <div x-show="!entries.length && !err" class="muted" style="font-size:12px"
        data-testid="diary-log-empty">
     No activity recorded yet — play an expression or run guard mode.
@@ -127,9 +130,9 @@
           <td style="padding:4px 6px" x-text="e.head?.pitch_deg ?? '—'"></td>
           <td style="padding:4px 6px" x-text="e.head?.tilt_deg ?? '—'"></td>
           <td style="padding:4px 6px">
-            <span x-show="e.facing_down" style="color:#ea580c;font-weight:600">facing down</span>
-            <span x-show="e.tilted" style="color:#ca8a04;font-weight:600">tilted</span>
-            <span x-show="!e.facing_down && !e.tilted" style="color:#16a34a">ok</span>
+            <span x-show="e.facing_down" class="t-danger" style="font-weight:600">facing down</span>
+            <span x-show="e.tilted" class="t-warn" style="font-weight:600">tilted</span>
+            <span x-show="!e.facing_down && !e.tilted" class="t-ok">ok</span>
           </td>
         </tr>
       </template>

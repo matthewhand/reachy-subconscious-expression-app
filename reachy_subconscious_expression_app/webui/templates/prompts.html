@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import empty_state %}
 {% block content %}
 
 <section>
@@ -78,6 +79,8 @@
       </div>
     </form>
   </section>
+{% else %}
+  {{ empty_state('No prompts configured.', 'System prompts are loaded from disk at startup — check that the prompts directory exists.', testid='prompts-empty') }}
 {% endfor %}
 
 {% endblock %}

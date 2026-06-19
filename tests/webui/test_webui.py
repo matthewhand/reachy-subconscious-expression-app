@@ -362,7 +362,7 @@ _GUARD_PRE_M107_TESTIDS = (
     "guard-pan-left", "guard-pan-msg", "guard-panorama-close",
     "guard-panorama-empty", "guard-panorama-img", "guard-panorama-lightbox",
     "guard-panorama-open", "guard-pan-right", "guard-pan-save", "guard-pan-warn",
-    "guard-recent-empty", "guard-recent-strip", "guard-recent-thumb",
+    "guard-gallery-empty", "guard-recent-strip", "guard-recent-thumb",
     "guard-rotate-toggle", "guard-settings-close", "guard-settings-modal",
     "guard-settings-open", "guard-stand-antenna", "guard-stand-headup",
     "guard-stand-now", "guard-stand-pose", "guard-stand-pose-save",
