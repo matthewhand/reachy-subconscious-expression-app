@@ -85,35 +85,35 @@
 
   <!-- listening badge + wake-word-armed indicator -->
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
-    <span style="font-size:11px;color:#888">listening:</span>
+    <span class="muted" style="font-size:11px">listening:</span>
     <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
                   ';color:#fff;padding:3px 12px;border-radius:12px;' +
                   'font-size:13px;font-weight:700;letter-spacing:0.5px;'"
           x-text="guardian ? guardian.state : 'unknown'"
           data-testid="listening-badge"></span>
     <span x-show="guardian && guardian.wake_word_armed === true"
-          style="font-size:11px;color:#16a34a;font-weight:600">wake word ARMED</span>
+          class="t-ok" style="font-size:11px;font-weight:600">wake word ARMED</span>
     <span x-show="guardian && guardian.wake_word_armed === false"
-          style="font-size:11px;color:#dc2626;font-weight:600">wake word disarmed</span>
+          class="t-danger" style="font-size:11px;font-weight:600">wake word disarmed</span>
     <span x-show="!guardian || guardian.wake_word_armed === null"
-          style="font-size:11px;color:#888">wake word: unknown</span>
+          class="muted" style="font-size:11px">wake word: unknown</span>
 
     <!-- realtime-API badge for the conversation backend -->
-    <span style="margin-left:auto;font-size:11px;color:#888">realtime API:</span>
+    <span class="muted" style="margin-left:auto;font-size:11px">realtime API:</span>
     <span x-show="convBackend"
           style="background:#1f3a5f;color:#cde;padding:3px 10px;border-radius:10px;font-size:12px;font-weight:600"
           data-testid="realtime-api-badge"
           x-text="convBackend ? (convBackend.display || convBackend.backend) : ''"></span>
-    <span x-show="!convBackend" style="font-size:11px;color:#666">conv app offline</span>
+    <span x-show="!convBackend" class="muted" style="font-size:11px">conv app offline</span>
   </div>
 
   <!-- motion state: init / express / dance -->
   <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
-    <span style="font-size:11px;color:#888">motion:</span>
+    <span class="muted" style="font-size:11px">motion:</span>
     <span style="background:#2a2a2a;color:#eee;padding:2px 10px;border-radius:10px;font-size:12px;font-weight:600"
           data-testid="motion-state"
           x-text="motionLabel()"></span>
-    <span x-show="motor && motor.current_primitive" style="font-size:11px;color:#888"
+    <span x-show="motor && motor.current_primitive" class="muted" style="font-size:11px"
           x-text="'primitive: ' + (motor ? motor.current_primitive : '')"></span>
   </div>
 
@@ -121,7 +121,7 @@
   <div style="margin-top:6px;padding-top:10px;border-top:1px solid #2a2a2a">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
       <h4 style="margin:0">Heard &rarr; categorisation</h4>
-      <span style="font-size:11px;color:#888">expression model:</span>
+      <span class="muted" style="font-size:11px">expression model:</span>
       <span style="background:#2d2d3a;color:#ccd;padding:1px 8px;border-radius:8px;font-size:11px;font-weight:600"
             data-testid="expression-model-badge"
             x-text="modelId || '—'"></span>
@@ -139,8 +139,8 @@
         <template x-for="(t, i) in transcript" :key="i">
           <li style="padding:6px 0;border-bottom:1px solid #1a1a1a">
             <div style="display:flex;gap:8px;align-items:baseline">
-              <span style="color:#666;font-size:10px" x-text="fmtTime(t.ts)"></span>
-              <span style="color:#888;font-size:10px" x-text="t.role || 'user'"></span>
+              <span class="muted" style="font-size:10px" x-text="fmtTime(t.ts)"></span>
+              <span class="muted" style="font-size:10px" x-text="t.role || 'user'"></span>
               <span x-text="t.text"></span>
             </div>
             <div style="margin-top:2px;display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:#9ab">
@@ -234,12 +234,12 @@
     <div>
       <!-- classification badge -->
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
-        <span style="font-size:11px;color:#888">classification:</span>
+        <span class="muted" style="font-size:11px">classification:</span>
         <span :style="'background:' + classColor(amb.classification) +
                       ';color:#fff;padding:2px 10px;border-radius:10px;' +
                       'font-size:12px;font-weight:600;letter-spacing:0.5px;'"
               x-text="amb.classification"></span>
-        <span style="font-size:11px;color:#888;margin-left:auto"
+        <span class="muted" style="font-size:11px;margin-left:auto"
               x-text="'rms ' + fmtRms(amb.rms_now) + ' · ' + fmtAgo(amb.ts)"></span>
       </div>
 
@@ -260,8 +260,8 @@
           </template>
         </template>
       </div>
-      <div style="display:flex;justify-content:space-between;
-                  font-size:10px;color:#666;margin-bottom:12px">
+      <div class="muted" style="display:flex;justify-content:space-between;
+                  font-size:10px;margin-bottom:12px">
         <span>0.0</span>
         <template x-if="amb.thresholds">
           <span>
@@ -275,7 +275,7 @@
       </div>
 
       <!-- rolling averages from the M50.1 publisher itself -->
-      <div style="display:flex;gap:14px;font-size:11px;color:#888;margin-bottom:10px">
+      <div class="muted" style="display:flex;gap:14px;font-size:11px;margin-bottom:10px">
         <span>5-min avg: <strong x-text="fmtRms(amb.rms_5min_avg)"></strong></span>
         <span>30-min avg: <strong x-text="fmtRms(amb.rms_30min_avg)"></strong></span>
         <span x-show="amb.samples_n != null">samples: <span x-text="amb.samples_n"></span></span>
@@ -288,7 +288,7 @@
        Lives OUTSIDE the suppression-template fork so the chart is visible
        even when the snapshot reports suppressed=true (suppressed gaps are
        drawn as line breaks). The chart module mounts itself on x-init. -->
-  <div style="font-size:11px;color:#888;margin:8px 0 4px 0">
+  <div class="muted" style="font-size:11px;margin:8px 0 4px 0">
     Time-series (server-backed; window-selectable)
   </div>
   <div id="ambient-chart"></div>
@@ -356,7 +356,7 @@
     <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:10px"
            data-testid="noise-class-table">
       <thead>
-        <tr style="color:#888;text-align:left">
+        <tr class="muted" style="text-align:left">
           <th style="padding:3px 6px">class</th>
           <th style="padding:3px 6px">loudness range</th>
           <th style="padding:3px 6px">antenna</th>
@@ -384,7 +384,7 @@
 
     <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
       <template x-for="k in ['silent','quiet','normal','loud']" :key="k">
-        <label style="font-size:10px;color:#888;display:flex;flex-direction:column;gap:2px">
+        <label class="muted" style="font-size:10px;display:flex;flex-direction:column;gap:2px">
           <span x-text="k + ' ≤'"></span>
           <input type="number" step="0.01" min="0" max="1" x-model="edit[k]"
                  :data-testid="'th-'+k"
@@ -393,7 +393,7 @@
       </template>
       <button type="button" class="btn" @click="save()" :disabled="saving"
               data-testid="save-thresholds-btn" style="margin-left:4px">Save</button>
-      <span style="font-size:11px;color:#888" x-text="msg"></span>
+      <span class="muted" style="font-size:11px" x-text="msg"></span>
     </div>
   </div>
 
@@ -416,9 +416,9 @@
                           ';color:#fff;padding:1px 6px;border-radius:8px;' +
                           'font-size:10px;font-weight:600;'"
                   x-text="h.classification"></span>
-            <span style="color:#888" x-text="fmtAgo(h.ts)"></span>
+            <span class="muted" x-text="fmtAgo(h.ts)"></span>
             <span x-text="'rms ' + h.rms_avg_at_trigger.toFixed(3)"></span>
-            <span style="margin-left:auto;color:#888"
+            <span class="muted" style="margin-left:auto"
                   x-text="'for ' + fmtDuration(h.duration_s)"></span>
           </li>
         </template>
@@ -520,7 +520,7 @@
       </line>
     </template>
   </svg>
-  <div style="display:flex;justify-content:space-between;font-size:10px;color:#666;margin-top:2px">
+  <div class="muted" style="display:flex;justify-content:space-between;font-size:10px;margin-top:2px">
     <span x-text="windows.find(w => w.s === windowS) ? windows.find(w => w.s === windowS).label + ' ago' : ''"></span>
     <span>now</span>
   </div>
@@ -547,10 +547,10 @@
             <span style="flex:1;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
                   data-testid="activation-label"
                   x-text="ev.label"></span>
-            <span style="color:#888;font-size:11px;white-space:nowrap"
+            <span class="muted" style="font-size:11px;white-space:nowrap"
                   data-testid="activation-ago"
                   x-text="fmtAgo(ev.ts)"></span>
-            <span style="color:#555;font-size:10px;white-space:nowrap"
+            <span class="muted" style="font-size:10px;white-space:nowrap"
                   x-text="ev.source"></span>
           </div>
           <!-- full detail, rendered per-kind -->
@@ -559,7 +559,7 @@
             <template x-if="ev.kind === 'notify'">
               <span>
                 <span x-text="'“' + (ev.detail.message || '') + '”'"></span>
-                <span x-show="ev.detail.source" style="color:#789"
+                <span x-show="ev.detail.source" class="muted"
                       x-text="' · from ' + ev.detail.source"></span>
                 <span x-show="ev.detail.urgency"
                       :style="'margin-left:6px;padding:0 6px;border-radius:6px;font-size:10px;background:#222;color:#cdc'"
@@ -571,7 +571,7 @@
                 <span x-text="'model ' + (ev.detail.model || '?')"></span>
                 <span x-show="ev.detail.score != null"
                       x-text="' · score ' + (ev.detail.score != null ? ev.detail.score.toFixed(2) : '')"></span>
-                <span x-show="ev.detail.state" style="color:#789"
+                <span x-show="ev.detail.state" class="muted"
                       x-text="' · while ' + ev.detail.state"></span>
               </span>
             </template>
@@ -586,7 +586,7 @@
             <template x-if="ev.kind === 'state'">
               <span>
                 <span x-text="ev.detail.from + ' → ' + ev.detail.to"></span>
-                <span x-show="ev.detail.reason" style="color:#789"
+                <span x-show="ev.detail.reason" class="muted"
                       x-text="' · ' + ev.detail.reason"></span>
               </span>
             </template>

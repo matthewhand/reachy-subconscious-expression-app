@@ -108,7 +108,10 @@ def register(app) -> None:
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)
-        return JSONResponse({"ok": True, **cfg})
+        # Include current phase so the badge can update immediately (no extra
+        # round-trip needed by the WebUI — it reads b.phase directly).
+        st = night_volume.status()
+        return JSONResponse({"ok": True, **cfg, "phase": st["phase"]})
 
     @app.get("/power", tags=["control"])
     async def get_power() -> dict:

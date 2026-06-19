@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge %}
+{% from "_macros.html" import state_badge, empty_state %}
 {% block content %}
 
 <section class="hero">
@@ -114,6 +114,8 @@
           <td><code>{{ r.source }}</code></td>
           <td class="muted" style="font-size:12px">{{ r.detail }}</td>
         </tr>
+      {% else %}
+        <tr><td colspan="5">{{ empty_state('No service routes configured.', 'Add backend endpoints to see routing here.', testid='routing-empty') }}</td></tr>
       {% endfor %}
     </tbody>
   </table>
@@ -139,8 +141,8 @@
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
           <strong style="font-size:16px">{{ p.name }}</strong>
           <span>
-            {% if p.id == current_id %}<span class="badge on-device">active now</span>{% endif %}
-            {% if p.id == default_id %}<span class="badge switch">default</span>{% endif %}
+            {% if p.id == current_id %}<span class="badge on-device t-ok">(active)</span>{% endif %}
+            {% if p.id == default_id %}<span class="badge muted">(default)</span>{% endif %}
             {% if p.id in armed %}<span class="badge on-device">armed</span>{% else %}<span class="badge cloud">off</span>{% endif %}
           </span>
         </div>

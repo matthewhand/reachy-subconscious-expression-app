@@ -38,3 +38,34 @@
         {%- if testid %} data-testid="{{ testid }}"{% endif %}
         {%- if attrs %} {{ attrs|safe }}{% endif %}>{{ label }}</span>
 {%- endmacro -%}
+
+{#
+  section_header(title, hint, testid)
+  Consistent h3 + optional muted sub-hint. Use instead of bare <h3> wherever a
+  section has a descriptive sub-line or needs a testid anchor.
+#}
+{%- macro section_header(title, hint='', testid=None) -%}
+  <div class="section-header"
+       {%- if testid %} data-testid="{{ testid }}"{% endif %}>
+    <h3 style="margin:0 0 2px">{{ title }}</h3>
+    {%- if hint %}
+      <p class="muted" style="font-size:12px;margin:0 0 8px">{{ hint }}</p>
+    {%- endif %}
+  </div>
+{%- endmacro -%}
+
+{#
+  empty_state(message, hint, testid)
+  Muted centred message for empty lists/tables. Always include a next-step hint
+  so users know how to populate the list.
+#}
+{%- macro empty_state(message, hint='', testid=None) -%}
+  <div class="empty-state"
+       {%- if testid %} data-testid="{{ testid }}"{% endif %}
+       style="text-align:center;padding:24px 16px;color:var(--muted)">
+    <p style="margin:0;font-size:13px">{{ message }}</p>
+    {%- if hint %}
+      <p style="margin:6px 0 0;font-size:11px">{{ hint }}</p>
+    {%- endif %}
+  </div>
+{%- endmacro -%}

@@ -14,14 +14,20 @@
   <pre class="ascii">{{ aggregated_prompt if aggregated_prompt else "(no servers enabled — addendum is empty)" }}</pre>
 </section>
 
-<section x-data='{
-  "baseText": {{ base_json | tojson }},
-  "aggregate": {{ aggregate_json | tojson }},
-  "aggregateCount": {{ aggregate_count }},
-  "saving": false,
-  "saved": false,
-  "error": null
-}' style="margin-top:20px">
+<section x-data="{
+  baseText: {{ base_json | tojson }},
+  aggregate: {{ aggregate_json | tojson }},
+  aggregateCount: {{ aggregate_count }},
+  saving: false,
+  saved: false,
+  error: null,
+  jsonErr: '',
+  confirmClear: false,
+  doClear() {
+    fetch('/mcp_bridges/base/clear', { method: 'POST' })
+      .then(() => location.reload());
+  }
+}" style="margin-top:20px">
   <h3>Base launch config <span class="muted" style="font-size:12px;font-weight:normal">(Claude-Desktop-style mcpServers JSON; overlaid by enabled servers below)</span></h3>
   <p class="muted" style="font-size:13px">
     Paste a raw <code>{"mcpServers": {...}}</code> JSON. It becomes the foundation; any registry server you
@@ -33,9 +39,11 @@
       <label style="font-size:11px;color:var(--muted)">your base (editable)</label>
       <textarea x-model="baseText" rows="14"
                 placeholder='{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"], "env": {}}}}'
-                style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"></textarea>
+                style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"
+                @input="try { JSON.parse($event.target.value); jsonErr='' } catch(e) { jsonErr = e.message }"></textarea>
+      <p class="t-danger" style="font-size:11px;margin:4px 0 0" x-show="jsonErr" x-text="jsonErr"></p>
       <div class="actions" style="margin-top:4px">
-        <button class="btn btn--primary" :disabled="saving" @click="
+        <button class="btn btn--primary" :disabled="!!jsonErr || saving" @click="
           saving = true; saved = false; error = null;
           let data; try { data = JSON.parse(baseText || '{}'); } catch (e) { error = 'invalid JSON: ' + e.message; saving = false; return; }
           const fd = new FormData(); fd.append('payload', baseText);
@@ -47,11 +55,11 @@
               saving = false;
             });
         ">Save</button>
-        <button class="btn btn--danger" @click="
-          if (!confirm('Clear the base config?')) return;
-          fetch('/mcp_bridges/base/clear', { method: 'POST' })
-            .then(() => location.reload());
-        ">Clear</button>
+        <button type="button" class="btn btn--ghost btn--small"
+                @click="const b = new Blob([baseText], {type:'application/json'});
+                        const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+                        a.download = 'base.json'; a.click()">Download base.json</button>
+        <button class="btn btn--danger" @click="confirmClear = true">Clear</button>
         <span x-show="saved" x-transition class="t-ok">✓ saved · reloading</span>
         <span x-show="error" x-text="error" class="t-danger"></span>
       </div>
@@ -59,6 +67,17 @@
     <div>
       <label style="font-size:11px;color:var(--muted)">live aggregate (base ∪ enabled · enabled wins): <span x-text="aggregateCount"></span> server(s)</label>
       <pre class="ascii" style="height:300px;overflow:auto;font-size:11px" x-text="JSON.stringify(aggregate, null, 2)"></pre>
+    </div>
+  </div>
+
+  <div x-show="confirmClear" class="modal-overlay" @click.self="confirmClear = false">
+    <div class="modal-card">
+      <h3 style="margin-top:0">Clear bridge config?</h3>
+      <p class="muted" style="font-size:13px">This resets the base config to defaults. Download a backup first if needed.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <button class="btn btn--ghost" @click="confirmClear = false">Cancel</button>
+        <button class="btn btn--danger" @click="confirmClear = false; doClear()">Clear</button>
+      </div>
     </div>
   </div>
 </section>

@@ -144,6 +144,7 @@
        from the persistent registry settings above — so it keeps its own
        panel. The notification-LLM toggles that used to sit alongside it are
        plain registry settings now (notify_* cards in Behaviour). -->
+  <div style="border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-top:16px;background:var(--bg-2)">
   <div class="settings-card" x-data="{
       active: false,
       minutes: 30,
@@ -195,6 +196,7 @@
       <span style="font-size:11px;color:#888" x-text="msg"></span>
     </div>
   </div>
+  </div>
 
   <!-- Night-time volume (M58). Like quiet mode above, this keeps its own
        panel rather than a registry card: it has a live clock-driven phase
@@ -202,6 +204,7 @@
        generic bool/number/choice renderer doesn't model. The /night_volume
        routes use merge semantics; Save posts the full set of fields. The
        scheduler re-reads the file every minute, so edits apply live. -->
+  <div style="border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-top:16px;background:var(--bg-2)">
   <div class="settings-card" x-data="{
       phase: null,
       pre_night: null,
@@ -232,8 +235,11 @@
             body: JSON.stringify({ enabled: !!this.enabled, start: this.start, end: this.end,
               volume_pct: Math.max(0, Math.min(100, Math.round(parseFloat(this.volume_pct) || 0))) }) });
           const b = await r.json();
-          if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
-          else { this.msg = b.error || 'rejected'; }
+          if (r.ok && b.ok) {
+            this.msg = 'saved ✓';
+            this.phase = b.phase || this.phase;
+            await this.load(true);
+          } else { this.msg = b.error || 'rejected'; }
         } catch (e) { this.msg = 'save failed'; }
       },
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
@@ -281,6 +287,7 @@
       <button type="button" class="btn" @click="save()" data-testid="night-volume-save">Save</button>
       <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg"></span>
     </div>
+  </div>
   </div>
   {% endcall %}
 
@@ -419,6 +426,7 @@
        controller's detector chain re-reads it every poll (~10 s), so the
        change ripples without a restart. 'auto' clears the override and lets
        the detector chain (sysfs, AC fallback) decide. -->
+  <div style="border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-top:16px;background:var(--bg-2)">
   <div class="settings-card" x-data="{
       source: null,
       detector: null,
@@ -490,6 +498,7 @@
       <button type="button" class="btn" @click="save()" data-testid="power-save">Save</button>
       <span style="font-size:11px;color:#888" x-text="msg" data-testid="power-msg"></span>
     </div>
+  </div>
   </div>
   {% endcall %}
 

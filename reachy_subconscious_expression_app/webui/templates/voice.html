@@ -55,63 +55,62 @@
         } else { error = (o.body && o.body.error) || 'save failed'; }
       })
   ">
-    <table>
-      <tbody>
-        <tr>
-          <td style="white-space:nowrap"><code>URL</code></td>
-          <td><input type="text" name="url" value="{{ network.url }}"
-                     placeholder="https://api.openai.com/v1"
-                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
-        </tr>
-        <tr>
-          <td style="white-space:nowrap"><code>KEY</code></td>
-          <td>
-            <input type="password" name="key" value="" autocomplete="new-password"
-                   :placeholder="keySet ? 'unchanged — leave blank to keep' : 'sk-...'"
-                   style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
-            <div class="muted" style="font-size:11px;margin-top:2px">
-              <template x-if="keySet">
-                <span data-testid="network-key-status">
-                  <span class="t-ok">•••••••••</span>
-                  key set<span x-show="keyLast4"> (ends …<span x-text="keyLast4"></span>)</span>
-                  — <label style="cursor:pointer"><input type="checkbox" name="clear_key" value="1"> clear on save</label>
-                </span>
-              </template>
-              <template x-if="!keySet">
-                <span data-testid="network-key-status">key not set</span>
-              </template>
-            </div>
-          </td>
-        </tr>
-        <tr>
-          <td style="white-space:nowrap"><code>MODEL</code></td>
-          <td><input type="text" name="model" value="{{ network.model }}"
-                     placeholder="tts-1 (or tts-1-hd, gpt-4o-mini-tts)"
-                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
-        </tr>
-        <tr>
-          <td style="white-space:nowrap"><code>VOICE</code></td>
-          <td><input type="text" name="voice" value="{{ network.voice }}"
-                     placeholder="alloy (or echo, fable, onyx, nova, shimmer)"
-                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
-        </tr>
-        <tr>
-          <td style="white-space:nowrap"><code>INSTRUCTIONS</code></td>
-          <td><input type="text" name="instructions" value="{{ network.instructions }}"
-                     placeholder="optional stage-direction, e.g. speak warmly (gpt-4o-mini-tts honors it)"
-                     style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
-        </tr>
-      </tbody>
-    </table>
+    <div style="display:flex;flex-wrap:wrap;gap:12px">
+      <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 260px">
+        <label style="font-size:12px;color:var(--muted)"><code>URL</code></label>
+        <input type="text" name="url" value="{{ network.url }}"
+               placeholder="https://api.openai.com/v1"
+               style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+      </div>
+      <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 260px">
+        <label style="font-size:12px;color:var(--muted)"><code>KEY</code> <span class="muted" style="font-size:11px">(optional)</span></label>
+        <input type="password" name="key" value="" autocomplete="new-password"
+               :placeholder="keySet ? 'unchanged — leave blank to keep' : 'sk-...'"
+               style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+        <div class="muted" style="font-size:11px;margin-top:2px">
+          <template x-if="keySet">
+            <span data-testid="network-key-status">
+              <span class="t-ok">•••••••••</span>
+              key set<span x-show="keyLast4"> (ends …<span x-text="keyLast4"></span>)</span>
+              — <label style="cursor:pointer"><input type="checkbox" name="clear_key" value="1"> clear on save</label>
+            </span>
+          </template>
+          <template x-if="!keySet">
+            <span data-testid="network-key-status">key not set</span>
+          </template>
+        </div>
+      </div>
+      <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 200px">
+        <label style="font-size:12px;color:var(--muted)"><code>MODEL</code></label>
+        <input type="text" name="model" value="{{ network.model }}"
+               placeholder="tts-1 (or tts-1-hd, gpt-4o-mini-tts)"
+               style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+      </div>
+      <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 200px">
+        <label style="font-size:12px;color:var(--muted)"><code>VOICE</code> <span class="muted" style="font-size:11px">(optional)</span></label>
+        <input type="text" name="voice" value="{{ network.voice }}"
+               placeholder="alloy (or echo, fable, onyx, nova, shimmer)"
+               style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+      </div>
+      <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 300px">
+        <label style="font-size:12px;color:var(--muted)"><code>INSTRUCTIONS</code> <span class="muted" style="font-size:11px">(optional)</span></label>
+        <input type="text" name="instructions" value="{{ network.instructions }}"
+               placeholder="e.g. speak warmly (gpt-4o-mini-tts only)"
+               style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px">
+      </div>
+    </div>
     <div class="actions">
       <button type="submit" class="btn btn--primary" :disabled="busy">Save</button>
-      <button type="button" class="btn" :disabled="testing || !available" @click="
+      <button type="button" class="btn" :disabled="testing || !available"
+              title="Synthesis takes ~2–5 s on first call"
+              @click="
         testing = true; testResult = null;
         fetch('/voice/network/test', { method: 'POST',
             headers: { 'Content-Type': 'application/json' }, body: '{}' })
           .then(r => r.json())
           .then(d => { testing = false; testResult = d; })
       "><span x-text="testing ? 'speaking...' : 'Test speak'"></span></button>
+      <span class="muted" style="font-size:11px">est. 2–5 s</span>
       <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span> — live now</span>
       <span class="t-danger" style="font-size:12px" x-show="error" x-text="error"></span>
       <span class="muted" style="font-size:12px" x-show="testResult"
