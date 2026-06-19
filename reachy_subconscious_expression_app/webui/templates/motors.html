@@ -104,8 +104,8 @@
 </section>
 
 <!-- Operator controls: reset head, remote simulation, and e-stops. -->
-<section style="border:1px solid var(--border);background:var(--bg-2);padding:14px 16px;border-radius:8px;margin-top:16px">
-  <h3 style="margin:0 0 12px 0">Operator tools</h3>
+<section class="operator-card">
+  <h3>Operator tools</h3>
 
   <!-- Motor controls -->
   <div x-data="{
@@ -132,6 +132,7 @@
     </p>
     <button type="button" class="btn"
             :disabled="resetBusy"
+            :title="resetBusy ? 'Working…' : 'Reset the head to level, center position'"
             @click="resetHead()">
       <span x-text="resetBusy ? 'resetting…' : 'Reset head to neutral'"></span>
     </button>
@@ -199,6 +200,7 @@
       <button type="button" class="btn btn--primary"
               data-testid="simulate-wake-btn"
               :disabled="simBusy"
+              :title="simBusy ? 'Working…' : ''"
               @click="simulateWake()">
         Simulate wake-word
       </button>
@@ -218,6 +220,7 @@
       <button type="button" class="btn btn--primary"
               data-testid="simulate-text-btn"
               :disabled="simBusy"
+              :title="simBusy ? 'Working…' : ''"
               @click="simulateText()">
         Send text
       </button>
@@ -265,12 +268,14 @@
     <button type="button" class="btn btn--danger"
             data-testid="terminate-motors-btn"
             :disabled="busy"
+            :title="busy ? 'Working…' : 'Immediately cut power to all motors — robot goes limp'"
             @click="confirmKind = 'motors'; confirm = true">
       Terminate motors (no animation)
     </button>
     <button type="button" class="btn btn--danger"
             data-testid="terminate-conversation-btn"
             :disabled="busy"
+            :title="busy ? 'Working…' : 'Immediately end the current conversation with no animation'"
             @click="confirmKind = 'conversation'; confirm = true"
             style="margin-left:8px">
       Terminate conversation (no animation)

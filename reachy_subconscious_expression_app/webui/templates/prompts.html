@@ -17,6 +17,8 @@
            x-data='{
              "saved": false,
              "savedAt": null,
+             "saveBusy": false,
+             "saveError": null,
              "text": {{ p.text|tojson }},
              "loaded": {{ p.text|tojson }},
              "resetBusy": false,
@@ -32,14 +34,17 @@
       <div class="muted">{{ p.deploy_note }}</div>
     </div>
     <form @submit.prevent="
+      saveBusy = true; saved = false; saveError = null;
       const fd = new FormData($el);
       fetch('/prompts/save', { method: 'POST', body: fd })
-        .then(r => r.json())
-        .then(d => {
-          saved = d.ok;
-          savedAt = new Date().toLocaleTimeString();
-          if (d.ok) { loaded = text; }
+        .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+        .then(o => {
+          saveBusy = false;
+          if (o.ok && o.body.ok) {
+            saved = true; savedAt = new Date().toLocaleTimeString(); loaded = text;
+          } else { saveError = (o.body && o.body.error) || 'save failed'; }
         })
+        .catch(() => { saveBusy = false; saveError = 'request failed'; })
     ">
       <input type="hidden" name="name" value="{{ p.name }}">
       {# server-rendered content kept as no-JS fallback; x-model re-syncs
@@ -53,7 +58,8 @@
       <div class="actions">
         <button type="submit" class="btn btn--primary"
                 data-testid="prompt-save-{{ slug }}"
-                x-text="text !== loaded ? 'Save (unsaved changes)' : 'Save'"></button>
+                :disabled="saveBusy"
+                x-text="saveBusy ? 'Saving…' : (text !== loaded ? 'Save (unsaved changes)' : 'Save')"></button>
         <button type="button" class="btn"
                 data-testid="prompt-reset-{{ slug }}"
                 :disabled="resetBusy" @click="
@@ -74,6 +80,8 @@
         <span class="saved-flash" x-show="saved && text === loaded" x-transition>
           ✓ saved at <span x-text="savedAt"></span>
         </span>
+        <span class="t-danger" style="font-size:11px" x-show="saveError"
+              x-text="saveError"></span>
         <span class="t-danger" style="font-size:11px" x-show="resetError"
               x-text="resetError"></span>
       </div>

@@ -100,9 +100,10 @@
       </div>
     </div>
     <div class="actions">
-      <button type="submit" class="btn btn--primary" :disabled="busy">Save</button>
+      <button type="submit" class="btn btn--primary" :disabled="busy"
+              :title="busy ? 'Saving…' : ''">Save</button>
       <button type="button" class="btn" :disabled="testing || !available"
-              title="Synthesis takes ~2–5 s on first call"
+              :title="!available ? 'Enter a URL and save first to enable test speak' : (testing ? 'Speaking…' : 'Synthesis takes ~2–5 s on first call')"
               @click="
         testing = true; testResult = null;
         fetch('/voice/network/test', { method: 'POST',

@@ -85,6 +85,7 @@
              appLast4: {{ row.secrets.SLACK_APP_TOKEN.last4|default("")|tojson }},
              busy: false, saved: false, error: null,
              tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
+             tokenSaved: false,
              testing: false, testResult: null,
              postConfig() {
                this.busy = true; this.saved = false; this.error = null;
@@ -112,8 +113,13 @@
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.tokenBusy = false;
-                   if (o.ok && o.body.ok) { location.reload(); }
-                   else { this.tokenError = (o.body && o.body.error) || "save failed"; }
+                   if (o.ok && o.body.ok) {
+                     const last4 = this.tokenValue.slice(-4);
+                     if (key === "SLACK_BOT_TOKEN") { this.botSet = true; this.botLast4 = last4; }
+                     else if (key === "SLACK_APP_TOKEN") { this.appSet = true; this.appLast4 = last4; }
+                     this.tokenModal = null; this.tokenValue = "";
+                     this.tokenSaved = true; setTimeout(() => this.tokenSaved = false, 2500);
+                   } else { this.tokenError = (o.body && o.body.error) || "save failed"; }
                  })
                  .catch(() => { this.tokenBusy = false; this.tokenError = "network error"; });
              },
@@ -122,7 +128,15 @@
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
                fetch("/integrations/secret", { method: "POST", body: fd })
-                 .then(() => location.reload());
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   if (o.ok && o.body.ok) {
+                     if (key === "SLACK_BOT_TOKEN") { this.botSet = false; this.botLast4 = ""; }
+                     else if (key === "SLACK_APP_TOKEN") { this.appSet = false; this.appLast4 = ""; }
+                     this.tokenSaved = true; setTimeout(() => this.tokenSaved = false, 2500);
+                   } else { this.tokenError = (o.body && o.body.error) || "clear failed"; }
+                 })
+                 .catch(() => { this.tokenError = "network error"; });
              },
              sendTest() {
                this.testing = true; this.testResult = null;
@@ -158,24 +172,16 @@
       <label for="slack-enabled">Enabled — fan categorised events to the channel</label>
     </div>
 
-    <div style="margin:8px 0">
-      <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
-             for="slack-channel">Channel ID <code>SLACK_CHANNEL_ID</code> (required)</label>
+    <div class="form-field" style="max-width:420px;margin:8px 0">
+      <label for="slack-channel">Channel ID <code>SLACK_CHANNEL_ID</code> (required)</label>
       <input type="text" id="slack-channel" x-model="channelId"
-             placeholder="C0123456789" data-testid="slack-channel-id"
-             style="width:100%;max-width:420px;background:var(--bg-3);color:var(--fg);
-                    border:1px solid var(--border);padding:6px;font-family:var(--mono);
-                    font-size:12px;box-sizing:border-box">
+             placeholder="C0123456789" data-testid="slack-channel-id">
     </div>
 
-    <div style="margin:8px 0">
-      <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
-             for="slack-baseurl">Public base URL <code>SLACK_PUBLIC_BASE_URL</code> (for the diary deep link)</label>
+    <div class="form-field" style="max-width:420px;margin:8px 0">
+      <label for="slack-baseurl">Public base URL <code>SLACK_PUBLIC_BASE_URL</code> (for the diary deep link)</label>
       <input type="text" id="slack-baseurl" x-model="baseUrl"
-             placeholder="https://reachy.example.net" data-testid="slack-public-base-url"
-             style="width:100%;max-width:420px;background:var(--bg-3);color:var(--fg);
-                    border:1px solid var(--border);padding:6px;font-family:var(--mono);
-                    font-size:12px;box-sizing:border-box">
+             placeholder="https://reachy.example.net" data-testid="slack-public-base-url">
     </div>
 
     <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">
@@ -229,6 +235,8 @@
               x-show="appSet" @click="clearToken('SLACK_APP_TOKEN', 'SLACK_APP_TOKEN')">Clear</button>
       <span class="muted" style="font-size:11px">(stored for a future inbound path; unused for posting)</span>
     </div>
+    <span class="saved-flash" x-show="tokenSaved" x-cloak
+          data-testid="slack-token-saved-flash">✓ token updated</span>
 
     {# token set/rotate modal — shared, keyed by tokenModal #}
     <div x-show="tokenModal" x-cloak data-testid="slack-token-modal"
@@ -292,6 +300,7 @@
              pwLast4: {{ row.secrets.FTP_PASSWORD.last4|default("")|tojson }},
              busy: false, saved: false, error: null,
              tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
+             tokenSaved: false,
              testing: false, testResult: null,
              postConfig() {
                this.busy = true; this.saved = false; this.error = null;
@@ -322,8 +331,12 @@
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.tokenBusy = false;
-                   if (o.ok && o.body.ok) { location.reload(); }
-                   else { this.tokenError = (o.body && o.body.error) || "save failed"; }
+                   if (o.ok && o.body.ok) {
+                     const last4 = this.tokenValue.slice(-4);
+                     if (key === "FTP_PASSWORD") { this.pwSet = true; this.pwLast4 = last4; }
+                     this.tokenModal = null; this.tokenValue = "";
+                     this.tokenSaved = true; setTimeout(() => this.tokenSaved = false, 2500);
+                   } else { this.tokenError = (o.body && o.body.error) || "save failed"; }
                  })
                  .catch(() => { this.tokenBusy = false; this.tokenError = "network error"; });
              },
@@ -332,7 +345,14 @@
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
                fetch("/integrations/secret", { method: "POST", body: fd })
-                 .then(() => location.reload());
+                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                 .then(o => {
+                   if (o.ok && o.body.ok) {
+                     if (key === "FTP_PASSWORD") { this.pwSet = false; this.pwLast4 = ""; }
+                     this.tokenSaved = true; setTimeout(() => this.tokenSaved = false, 2500);
+                   } else { this.tokenError = (o.body && o.body.error) || "clear failed"; }
+                 })
+                 .catch(() => { this.tokenError = "network error"; });
              },
              sendTest() {
                this.testing = true; this.testResult = null;
@@ -367,45 +387,29 @@
       <label for="ftp-enabled">Enabled — upload detection frames as they're captured</label>
     </div>
 
-    <div style="display:flex;gap:12px;flex-wrap:wrap;margin:8px 0">
-      <div style="flex:2 1 220px">
-        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
-               for="ftp-host">Host <code>FTP_HOST</code> (required)</label>
+    <div class="form-grid" style="margin:8px 0">
+      <div class="form-field" style="flex:2 1 220px">
+        <label for="ftp-host">Host <code>FTP_HOST</code> (required)</label>
         <input type="text" id="ftp-host" x-model="host" placeholder="ftp.example.net"
-               data-testid="ftp-host"
-               style="width:100%;background:var(--bg-3);color:var(--fg);
-                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
-                      font-size:12px;box-sizing:border-box">
+               data-testid="ftp-host">
       </div>
-      <div style="flex:0 1 90px">
-        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
-               for="ftp-port">Port <code>FTP_PORT</code></label>
+      <div class="form-field" style="flex:0 1 90px">
+        <label for="ftp-port">Port <code>FTP_PORT</code></label>
         <input type="number" id="ftp-port" x-model="port" placeholder="21"
-               data-testid="ftp-port"
-               style="width:100%;background:var(--bg-3);color:var(--fg);
-                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
-                      font-size:12px;box-sizing:border-box">
+               data-testid="ftp-port">
       </div>
     </div>
 
-    <div style="display:flex;gap:12px;flex-wrap:wrap;margin:8px 0">
-      <div style="flex:1 1 200px">
-        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
-               for="ftp-user">User <code>FTP_USER</code> (required)</label>
+    <div class="form-grid" style="margin:8px 0">
+      <div class="form-field" style="flex:1 1 200px">
+        <label for="ftp-user">User <code>FTP_USER</code> (required)</label>
         <input type="text" id="ftp-user" x-model="user" placeholder="reachy"
-               data-testid="ftp-user"
-               style="width:100%;background:var(--bg-3);color:var(--fg);
-                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
-                      font-size:12px;box-sizing:border-box">
+               data-testid="ftp-user">
       </div>
-      <div style="flex:1 1 200px">
-        <label class="muted" style="font-size:12px;display:block;margin-bottom:2px"
-               for="ftp-remote-dir">Remote dir <code>FTP_REMOTE_DIR</code></label>
+      <div class="form-field" style="flex:1 1 200px">
+        <label for="ftp-remote-dir">Remote dir <code>FTP_REMOTE_DIR</code></label>
         <input type="text" id="ftp-remote-dir" x-model="remoteDir" placeholder="."
-               data-testid="ftp-remote-dir"
-               style="width:100%;background:var(--bg-3);color:var(--fg);
-                      border:1px solid var(--border);padding:6px;font-family:var(--mono);
-                      font-size:12px;box-sizing:border-box">
+               data-testid="ftp-remote-dir">
       </div>
     </div>
 
@@ -444,6 +448,8 @@
       <button class="btn btn--danger btn--small" data-testid="ftp-password-clear"
               x-show="pwSet" @click="clearToken('FTP_PASSWORD', 'FTP_PASSWORD')">Clear</button>
     </div>
+    <span class="saved-flash" x-show="tokenSaved" x-cloak
+          data-testid="ftp-token-saved-flash">✓ password updated</span>
 
     {# password set/rotate modal #}
     <div x-show="tokenModal" x-cloak data-testid="ftp-token-modal"

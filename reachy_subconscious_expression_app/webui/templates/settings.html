@@ -123,8 +123,10 @@
               </div>
             </template>
             <button type="button" class="btn" x-show="!s.auto_save" :disabled="s._busy"
+                    :title="s._busy ? 'Saving…' : ''"
                     @click="save(s)" :data-testid="s.key + '-save'">Save</button>
             <button type="button" class="btn btn--ghost" x-show="s.resettable" :disabled="s._busy"
+                    :title="s._busy ? 'Working…' : ''"
                     @click="reset(s)" :data-testid="s.key + '-reset'">Reset to default</button>
             <span style="font-size:11px;color:#888" x-text="s._msg"></span>
           </div>
@@ -144,7 +146,7 @@
        from the persistent registry settings above — so it keeps its own
        panel. The notification-LLM toggles that used to sit alongside it are
        plain registry settings now (notify_* cards in Behaviour). -->
-  <div style="border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-top:16px;background:var(--bg-2)">
+  <div class="info-card" style="margin-top:16px">
   <div class="settings-card" x-data="{
       active: false,
       minutes: 30,
@@ -205,7 +207,7 @@
        generic bool/number/choice renderer doesn't model. The /night_volume
        routes use merge semantics; Save posts the full set of fields. The
        scheduler re-reads the file every minute, so edits apply live. -->
-  <div style="border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-top:16px;background:var(--bg-2)">
+  <div class="info-card" style="margin-top:16px">
   <div class="settings-card" x-data="{
       phase: null,
       pre_night: null,
@@ -402,8 +404,11 @@
         </tbody>
       </table>
       <div class="actions">
-        <button type="submit" class="btn btn--primary" :disabled="busy">Save</button>
-        <button type="button" class="btn" :disabled="testing || !configured" @click="
+        <button type="submit" class="btn btn--primary" :disabled="busy"
+                :title="busy ? 'Saving…' : ''">Save</button>
+        <button type="button" class="btn" :disabled="testing || !configured"
+                :title="!configured ? 'Enter a URL and model, then save first' : (testing ? 'Checking…' : '')"
+                @click="
           testing = true; testResult = null;
           fetch('/settings/vision_llm/test', { method: 'POST',
               headers: { 'Content-Type': 'application/json' }, body: '{}' })
@@ -430,7 +435,7 @@
        controller's detector chain re-reads it every poll (~10 s), so the
        change ripples without a restart. 'auto' clears the override and lets
        the detector chain (sysfs, AC fallback) decide. -->
-  <div style="border:1px solid var(--border);border-radius:8px;padding:14px 16px;margin-top:16px;background:var(--bg-2)">
+  <div class="info-card" style="margin-top:16px">
   <div class="settings-card" x-data="{
       source: null,
       detector: null,

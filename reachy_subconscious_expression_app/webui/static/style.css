@@ -441,6 +441,62 @@ details.settings-section[open] > summary.settings-section__summary {
 .guard-zone__head h3 { margin: 0; }
 .guard-zone__hint { color: var(--muted); font-size: 11px; }
 
+/* ---------- UX2 — reusable form / layout primitives ----------
+   Extracted from per-template inline styles so theming + responsive
+   live in one place. Templates should use these classes instead of
+   repeating display:flex;flex-direction:column;gap:4px everywhere. */
+
+/* Single labelled field: label above input, stacks cleanly on mobile */
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  flex: 1 1 140px;
+}
+.form-field label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.form-field input,
+.form-field select,
+.form-field textarea {
+  background: var(--bg-3);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  width: 100%;
+}
+
+/* Multi-field row that wraps to a column on narrow screens */
+.form-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+/* Simple info/status card — bordered panel, no heavy background */
+.info-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  padding: 14px 16px;
+}
+
+/* Operator group card — groups destructive/advanced controls */
+.operator-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  padding: 14px 16px;
+  margin-top: 16px;
+}
+.operator-card h3 { margin: 0 0 12px; font-size: 14px; }
+
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
    Goals: tables don't blow out the page width, two-column grids

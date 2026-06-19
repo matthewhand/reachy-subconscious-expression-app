@@ -567,12 +567,13 @@
          Panorama: angle-stitches the recent frames into one wide view (M104). -->
     <div style="margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <button type="button" class="btn" @click="openBrowse()"
-              :disabled="lbBusy || count === 0" data-testid="guard-browse-all">
+              :disabled="lbBusy || count === 0" data-testid="guard-browse-all"
+              :title="count === 0 ? 'No frames captured yet — enable guard mode and let the patrol run' : (lbBusy ? 'Loading…' : '')">
         <span x-text="lbBusy ? 'Loading…' : ('Browse all (' + count + ')')"></span>
       </button>
       <button type="button" class="btn" @click="openPanorama()"
               :disabled="panoBusy || count === 0" data-testid="guard-panorama-open"
-              title="Stitch the recent frames into one wide-angle panorama">
+              :title="count === 0 ? 'No frames captured yet — enable guard mode and let the patrol run' : (panoBusy ? 'Stitching…' : 'Stitch the recent frames into one wide-angle panorama')">
         <span x-text="panoBusy ? 'Stitching…' : '🖼 Panorama'"></span>
       </button>
       <span class="muted" style="font-size:11px">
@@ -922,7 +923,7 @@
       <span class="muted" style="font-size:11px">Pan:</span>
       <button type="button" class="btn" @click="pan('left')"
               :disabled="panBusy || engaged !== true" data-testid="guard-pan-left"
-              title="Pan all the way left (queued; honoured on the next sweep step)">
+              :title="engaged !== true ? 'Enable guard mode first' : (panBusy ? 'Working…' : 'Pan all the way left (queued; honoured on the next sweep step)')">
         ◀ All left
       </button>
       <!-- Angle slider: drag to set an ABSOLUTE base yaw. Like the buttons it
@@ -939,7 +940,7 @@
                @change="panAngle()"
                :disabled="panBusy || engaged !== true"
                data-testid="guard-pan-slider-input"
-               title="Drag to aim the base (queued; honoured on the next sweep step)">
+               :title="engaged !== true ? 'Enable guard mode first' : (panBusy ? 'Working…' : 'Drag to aim the base (queued; honoured on the next sweep step)')">
         <div style="display:flex;justify-content:space-between;font-size:10px" class="muted">
           <span>◀</span>
           <span data-testid="guard-pan-slider-readout"
@@ -949,12 +950,12 @@
       </div>
       <button type="button" class="btn" @click="pan('right')"
               :disabled="panBusy || engaged !== true" data-testid="guard-pan-right"
-              title="Pan all the way right (queued; honoured on the next sweep step)">
+              :title="engaged !== true ? 'Enable guard mode first' : (panBusy ? 'Working…' : 'Pan all the way right (queued; honoured on the next sweep step)')">
         All right ▶
       </button>
       <button type="button" class="btn" @click="pan('center')"
               :disabled="panBusy || engaged !== true" data-testid="guard-pan-center"
-              title="Recenter (queued; honoured on the next sweep step)">
+              :title="engaged !== true ? 'Enable guard mode first' : (panBusy ? 'Working…' : 'Recenter (queued; honoured on the next sweep step)')">
         Recenter
       </button>
       <span class="muted" style="font-size:11px" x-text="panMsg" data-testid="guard-pan-msg"></span>
@@ -977,7 +978,7 @@
                @change="setHeadPitch()"
                :disabled="headPitchBusy || engaged !== true"
                data-testid="guard-head-pitch-slider-input"
-               title="Drag to tilt the head up/down (queued; applied on the next pan)">
+               :title="engaged !== true ? 'Enable guard mode first' : (headPitchBusy ? 'Working…' : 'Drag to tilt the head up/down (queued; applied on the next pan)')">
         <div style="display:flex;justify-content:space-between;font-size:10px" class="muted">
           <span>▼</span>
           <span data-testid="guard-head-pitch-readout"
@@ -988,7 +989,7 @@
       <span class="muted" style="font-size:11px">Up</span>
       <button type="button" class="btn" @click="clearHeadPitch()"
               :disabled="headPitchBusy || engaged !== true" data-testid="guard-head-pitch-auto"
-              title="Hand the head back to the patrol sweep (clear the override)">
+              :title="engaged !== true ? 'Enable guard mode first' : (headPitchBusy ? 'Working…' : 'Hand the head back to the patrol sweep (clear the override)')">
         Auto
       </button>
       <span class="muted" style="font-size:11px" x-text="headPitchMsg"
@@ -1144,6 +1145,7 @@
       <span class="muted" style="font-size:12px">seconds</span>
     </label>
     <button type="button" class="btn" @click="savePan()" :disabled="!loaded"
+            :title="!loaded ? 'Settings still loading…' : ''"
             data-testid="guard-pan-save">Save</button>
     <span style="font-size:11px;color:#888" x-text="panMsg"></span>
   </div>
@@ -1166,6 +1168,7 @@
       <span class="muted" style="font-size:12px">degrees each side</span>
     </label>
     <button type="button" class="btn" @click="saveAngle()" :disabled="!loaded"
+            :title="!loaded ? 'Settings still loading…' : ''"
             data-testid="guard-angle-save">Save</button>
     <span style="font-size:11px;color:#888" x-text="angleMsg"></span>
   </div>
@@ -1255,6 +1258,7 @@
         <span class="muted">rad (±)</span>
       </label>
       <button type="button" class="btn" @click="saveStandPose()" :disabled="!loaded"
+              :title="!loaded ? 'Settings still loading…' : ''"
               data-testid="guard-stand-pose-save">Save pose</button>
     </div>
   </div>

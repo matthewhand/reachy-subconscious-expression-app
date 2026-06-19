@@ -52,6 +52,7 @@
   "custom": "",
   "saving": false,
   "saved": false,
+  "saveError": null,
   "testing": false,
   "testResult": null
 }'>
@@ -95,12 +96,19 @@
 
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
     <button class="btn btn--primary" :disabled="saving" @click="
-      saving = true; saved = false;
+      saving = true; saved = false; saveError = null;
       const fd = new FormData(); fd.append('model_id', selected);
       fetch('/backends/model', { method: 'POST', body: fd })
-        .then(r => r.json()).then(d => { saved = d.ok; saving = false; setTimeout(() => saved = false, 2000); });
+        .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+        .then(o => {
+          saving = false;
+          if (o.ok && o.body.ok) { saved = true; setTimeout(() => saved = false, 2000); }
+          else { saveError = (o.body && o.body.error) || 'save failed'; }
+        })
+        .catch(() => { saving = false; saveError = 'request failed'; });
     ">Save</button>
     <span x-show="saved" x-transition class="t-ok">✓ saved</span>
+    <span x-show="saveError" x-transition class="t-danger" x-text="saveError"></span>
 
     <button class="btn" :disabled="testing" @click="
       testing = true; testResult = null;
@@ -117,7 +125,19 @@
       testing = true; testResult = null;
       fetch('/backends/model/probe_all', { method: 'POST' })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-        .then(o => { testResult = o; testing = false; if (o.ok) setTimeout(() => location.reload(), 1200); });
+        .then(o => {
+          testing = false;
+          if (o.ok && o.body.ok) {
+            const res = o.body.results || [];
+            const nOk = res.filter(x => x.ok).length;
+            testResult = { ok: true, body: { ok: true, model_id: 'all', tool_called: true,
+              tool_name: 'probe_all', tool_args: nOk + '/' + res.length + ' models OK — tiers updated; reload to see new catalog',
+              latency_ms: Math.max(...res.filter(x => x.ok).map(x => x.latency_ms || 0), 0) } };
+          } else {
+            testResult = { ok: false, body: { ok: false, error: (o.body && o.body.error) || 'probe failed' } };
+          }
+        })
+        .catch(() => { testing = false; testResult = { ok: false, body: { ok: false, error: 'request failed' } }; });
     " style="margin-left:8px" title="Times every catalog model in parallel and re-tiers them.">Probe all + retier</button>
   </div>
 
