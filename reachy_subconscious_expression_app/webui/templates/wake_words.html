@@ -105,7 +105,7 @@
                 <option value="expressive_chat"
                         {% if modes[w.name] == 'expressive_chat' %}selected{% endif %}>expressive_chat</option>
                 <option value="ha_assist"
-                        {% if modes[w.name] == 'ha_assist' %}selected{% endif %}>ha_assist (falls back — M65 pending)</option>
+                        {% if modes[w.name] == 'ha_assist' %}selected{% endif %}>ha_assist (not yet available — falls back to chat)</option>
               </select>
             {% else %}
               {{ w.mode }}
@@ -146,10 +146,10 @@
     known-broken — its bundled .tflite is incompatible with the
     pymicro_wakeword runtime — and cannot be armed until a replacement model
     ships; the Boris persona stays selectable on the Personas tab. The
-    <em>Mode</em> column is LIVE (M64): each non-action wake-word routes to a
+    <em>Mode</em> column is LIVE: each non-action wake-word routes to a
     mode — <code>expressive_chat</code> (the realtime-LLM conversation) or
-    <code>ha_assist</code> (Home-Assistant assist, M65 — selectable now but
-    stubbed: it falls back to chat until M65 lands). Changes persist to
+    <code>ha_assist</code> (Home-Assistant assist — selectable now but not yet
+    available: falls back to chat). Changes persist to
     <code>~/.local/state/reachy/wake-modes.json</code> and apply on the next
     wake — no restart. The help and guard ACTION words dispatch before mode
     resolution and cannot be re-pointed.

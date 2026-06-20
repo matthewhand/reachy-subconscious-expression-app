@@ -81,7 +81,7 @@
     fetchTranscript();
     poll = setInterval(() => { fetchAll(); fetchTranscript(); }, 3000);
   ">
-  <h3>Conversation pipeline (M59)</h3>
+  <h3>Conversation pipeline</h3>
 
   <!-- listening badge + wake-word-armed indicator -->
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
@@ -485,7 +485,7 @@
     fetchEvents();
     poll = setInterval(() => fetchEvents(), 5000);
   ">
-  <h3>Activations timeline (M50.3.1)</h3>
+  <h3>Activations timeline</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
     What just happened, merged newest-first across subsystems: wake-word fires,
     announced notifications, auto-quiet activations, and guardian state
@@ -608,7 +608,7 @@
    way. #}
 {% if hud_2d %}
 <section id="sec-hud" class="hud2d" data-testid="hud-2d-section">
-  <h3>2D HUD (M92)</h3>
+  <h3>2D HUD</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
     Live part call-outs: a box lights up while its part is in use, then fades
     out. Head / neck / base / antennas follow the 1&nbsp;Hz
@@ -759,7 +759,7 @@
   </section>
 
   <section id="sec-motor">
-    <h3>Motor controller (M36)</h3>
+    <h3>Motor controller</h3>
     <template x-if="wsState && wsState.signals.motor_controller">
       <div>
         <div class="stat-row">
@@ -845,7 +845,7 @@
         } catch (e) { console.warn('mood seed fetch failed', e); }
       },
     }" x-init="seedMood()">
-    <h3>Mood (M27 — valence / arousal / engagement)</h3>
+    <h3>Mood (valence / arousal / engagement)</h3>
     <template x-if="mood">
       <div>
         <div class="stat-row"><span class="label">valence</span>     <span class="value" x-text="mood.valence"></span></div>

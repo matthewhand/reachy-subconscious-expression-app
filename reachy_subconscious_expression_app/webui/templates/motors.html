@@ -233,30 +233,34 @@
   <div x-data="{
          confirm: false,
          confirmKind: null,
-         busy: false,
+         busyMotors: false,
+         busyConv: false,
          lastAction: null,
-         doEstop() {
-           const kind = this.confirmKind;
-           const url = kind === 'motors'
+         async doEstop() {
+           const flag = this.confirmKind === 'motors' ? 'busyMotors' : 'busyConv';
+           const url = this.confirmKind === 'motors'
              ? '/control/terminate_motors'
              : '/control/terminate_conversation';
-           this.busy = true;
-           fetch(url, { method: 'POST' })
-             .then(r => r.json())
-             .then(body => {
-               this.lastAction = body.ok ? ('sent: ' + body.verb) : ('failed: ' + (body.error || '?'));
-             })
-             .catch(e => { this.lastAction = 'failed: ' + e; })
-             .finally(() => { this.busy = false; });
+           this[flag] = true;
+           try {
+             const r = await fetch(url, { method: 'POST' });
+             const body = await r.json();
+             this.lastAction = body.ok ? ('sent: ' + body.verb) : ('failed: ' + (body.error || '?'));
+           } catch (e) { this.lastAction = 'failed: ' + e; }
+           finally { this[flag] = false; }
          },
        }">
     <div x-show="confirm" class="modal-overlay" @click.self="confirm = false">
       <div class="modal-card">
-        <h3 style="margin-top:0">Emergency stop?</h3>
-        <p class="muted" style="font-size:13px">This immediately cuts power to all motors. The robot will go limp.</p>
+        <h3 style="margin-top:0" x-text="confirmKind === 'motors' ? 'Emergency stop?' : 'Terminate conversation?'"></h3>
+        <p class="muted" style="font-size:13px"
+           x-text="confirmKind === 'motors'
+             ? 'This immediately cuts power to all motors. The robot will go limp.'
+             : 'This immediately ends the current conversation with no wind-down animation.'"></p>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
           <button class="btn btn--ghost" @click="confirm = false">Cancel</button>
-          <button class="btn btn--danger" @click="confirm = false; doEstop()">Stop motors</button>
+          <button class="btn btn--danger" @click="confirm = false; doEstop()"
+                  x-text="confirmKind === 'motors' ? 'Stop motors' : 'End conversation'"></button>
         </div>
       </div>
     </div>
@@ -267,15 +271,15 @@
     </p>
     <button type="button" class="btn btn--danger"
             data-testid="terminate-motors-btn"
-            :disabled="busy"
-            :title="busy ? 'Working…' : 'Immediately cut power to all motors — robot goes limp'"
+            :disabled="busyMotors"
+            :title="busyMotors ? 'Working…' : 'Immediately cut power to all motors — robot goes limp'"
             @click="confirmKind = 'motors'; confirm = true">
       Terminate motors (no animation)
     </button>
     <button type="button" class="btn btn--danger"
             data-testid="terminate-conversation-btn"
-            :disabled="busy"
-            :title="busy ? 'Working…' : 'Immediately end the current conversation with no animation'"
+            :disabled="busyConv"
+            :title="busyConv ? 'Working…' : 'Immediately end the current conversation with no animation'"
             @click="confirmKind = 'conversation'; confirm = true"
             style="margin-left:8px">
       Terminate conversation (no animation)

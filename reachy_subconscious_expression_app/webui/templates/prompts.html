@@ -24,9 +24,7 @@
              "resetBusy": false,
              "resetError": null
            }'
-           x-init="window.addEventListener('beforeunload', (e) => {
-             if (text !== loaded) { e.preventDefault(); e.returnValue = ''; }
-           })">
+           @beforeunload.window="if (text !== loaded) { $event.preventDefault(); $event.returnValue = ''; }">
     <h3>{{ p.name }}</h3>
     <div class="meta">
       <div><strong>Used by:</strong> {{ p.used_by }}</div>
@@ -56,6 +54,10 @@
         <span x-text="text.length"></span> chars
       </div>
       <div class="actions">
+        <button type="button" class="btn btn--ghost"
+                data-testid="prompt-discard-{{ slug }}"
+                x-show="text !== loaded"
+                @click="text = loaded; msg = ''; ok = null">Discard changes</button>
         <button type="submit" class="btn btn--primary"
                 data-testid="prompt-save-{{ slug }}"
                 :disabled="saveBusy"

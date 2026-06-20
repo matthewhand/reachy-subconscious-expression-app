@@ -36,7 +36,7 @@
 {% endmacro %}
 
 <section>
-  <h2>Integrations (M95)</h2>
+  <h2>Integrations</h2>
   <p class="muted">
     Outbound bridges from the live categorisation pipeline to external
     services. When an integration is <strong>configured</strong> and
@@ -87,6 +87,7 @@
              tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
              tokenSaved: false,
              testing: false, testResult: null,
+             confirmClearToken: false, pendingClearKey: null, pendingClearLabel: null,
              postConfig() {
                this.busy = true; this.saved = false; this.error = null;
                const fd = new FormData();
@@ -124,7 +125,11 @@
                  .catch(() => { this.tokenBusy = false; this.tokenError = "network error"; });
              },
              clearToken(key, label) {
-               if (!confirm("Clear " + label + "?")) return;
+               this.pendingClearKey = key; this.pendingClearLabel = label;
+               this.confirmClearToken = true;
+             },
+             doClearToken() {
+               const key = this.pendingClearKey;
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
                fetch("/integrations/secret", { method: "POST", body: fd })
@@ -268,6 +273,18 @@
       </div>
     </div>
 
+    {# confirm clear token modal — Slack #}
+    <div x-show="confirmClearToken" class="modal-overlay" @click.self="confirmClearToken = false" x-cloak>
+      <div class="modal-card">
+        <h3 style="margin-top:0">Remove token?</h3>
+        <p class="muted" style="font-size:13px">This removes the stored token. The integration will stop working until a new token is set.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+          <button class="btn btn--ghost" @click="confirmClearToken = false">Cancel</button>
+          <button class="btn btn--danger" @click="confirmClearToken = false; doClearToken()">Remove token</button>
+        </div>
+      </div>
+    </div>
+
     {# --- send test message ------------------------------------- #}
     <h4 style="margin:16px 0 6px">Test</h4>
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -302,6 +319,7 @@
              tokenModal: null, tokenValue: "", tokenBusy: false, tokenError: null,
              tokenSaved: false,
              testing: false, testResult: null,
+             confirmClearToken: false, pendingClearKey: null, pendingClearLabel: null,
              postConfig() {
                this.busy = true; this.saved = false; this.error = null;
                const fd = new FormData();
@@ -341,7 +359,11 @@
                  .catch(() => { this.tokenBusy = false; this.tokenError = "network error"; });
              },
              clearToken(key, label) {
-               if (!confirm("Clear " + label + "?")) return;
+               this.pendingClearKey = key; this.pendingClearLabel = label;
+               this.confirmClearToken = true;
+             },
+             doClearToken() {
+               const key = this.pendingClearKey;
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
                fetch("/integrations/secret", { method: "POST", body: fd })
@@ -476,6 +498,18 @@
           <button class="btn btn--small" @click="tokenModal = null">Cancel</button>
           <button class="btn btn--primary btn--small" data-testid="ftp-token-save"
                   :disabled="tokenBusy || !tokenValue" @click="saveToken(tokenModal)">Save</button>
+        </div>
+      </div>
+    </div>
+
+    {# confirm clear token modal — FTP #}
+    <div x-show="confirmClearToken" class="modal-overlay" @click.self="confirmClearToken = false" x-cloak>
+      <div class="modal-card">
+        <h3 style="margin-top:0">Remove token?</h3>
+        <p class="muted" style="font-size:13px">This removes the stored token. The integration will stop working until a new token is set.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+          <button class="btn btn--ghost" @click="confirmClearToken = false">Cancel</button>
+          <button class="btn btn--danger" @click="confirmClearToken = false; doClearToken()">Remove token</button>
         </div>
       </div>
     </div>

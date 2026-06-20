@@ -66,7 +66,7 @@
           <td style="padding:4px 6px" x-text="r.mean_pitch_deg ?? '—'"></td>
           <td style="padding:4px 6px" x-text="r.worst_pitch_deg ?? '—'"></td>
           <td style="padding:4px 6px" x-text="r.worst_roll_deg ?? '—'"></td>
-          <td style="padding:4px 6px" x-text="((r.off_neutral_rate ?? r.facing_down_rate) * 100).toFixed(0) + '%'"></td>
+          <td style="padding:4px 6px" x-text="(r.off_neutral_rate ?? r.facing_down_rate) != null ? ((r.off_neutral_rate ?? r.facing_down_rate) * 100).toFixed(0) + '%' : '—'"></td>
         </tr>
       </template>
     </tbody>

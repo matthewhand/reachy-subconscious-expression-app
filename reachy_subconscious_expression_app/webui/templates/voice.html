@@ -20,7 +20,7 @@
                    keySet: {{ 'true' if network.key_set else 'false' }},
                    keyLast4: {{ network.key_last4|tojson }} }">
   <h3>
-    Off-device TTS (M28)
+    Off-device TTS
     {# M108: M93 network_status decides availability (URL + key both set);
        this only re-skins it. available → active, !available → unconfigured.
        Two Alpine-toggled badges keep the reactive save flow + the existing

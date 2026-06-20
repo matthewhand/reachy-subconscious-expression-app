@@ -96,7 +96,13 @@
           "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson }},
           "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson }},
           "testing": false,
-          "testResult": null
+          "testResult": null,
+          "confirmDelete": false,
+          doDelete() {
+            const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
+            fetch("/mcp_bridges/remove", { method: "POST", body: fd })
+              .then(() => location.reload());
+          }
         }'>
       <tr class="{{ 'selected' if s.enabled else '' }}">
         <td>
@@ -133,12 +139,7 @@
               .catch(e => { testResult = { ok: false, body: { error: String(e) } }; testing = false; });
           ">Test</button>
           {% if s.source == 'custom' %}
-            <button class="btn btn--danger btn--small" @click="
-              if (!confirm('Delete custom bridge {{ s.id }}?')) return;
-              const fd = new FormData(); fd.append('server_id', '{{ s.id }}');
-              fetch('/mcp_bridges/remove', { method: 'POST', body: fd })
-                .then(() => location.reload());
-            ">Delete</button>
+            <button class="btn btn--danger btn--small" @click="confirmDelete = true">Delete</button>
           {% endif %}
         </td>
       </tr>
@@ -202,6 +203,22 @@
           </div>
         </td>
       </tr>
+      {% if s.source == 'custom' %}
+      <tr style="display:contents">
+        <td style="padding:0;border:none">
+          <div x-show="confirmDelete" class="modal-overlay" @click.self="confirmDelete = false" x-cloak>
+            <div class="modal-card">
+              <h3 style="margin-top:0">Delete bridge?</h3>
+              <p class="muted" style="font-size:13px">This removes the custom bridge configuration. It cannot be undone.</p>
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+                <button class="btn btn--ghost" @click="confirmDelete = false">Cancel</button>
+                <button class="btn btn--danger" @click="confirmDelete = false; doDelete()">Delete</button>
+              </div>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {% endif %}
     </tbody>
     {% endfor %}
 </table>

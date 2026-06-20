@@ -21,9 +21,26 @@ window.expressPicker = (catalog) => ({
   previewErr: null,
   fireMsg: null,
 
+  /* UX30 — WS staleness tracking. wsLastSeen is updated each time wsState
+     changes; a 10-second watchdog flips wsStale so the Fire button is no
+     longer permanently locked when the feed drops mid-play. */
+  wsLastSeen: null,
+  wsStale: false,
+
   init() {
     const l = this.list();
     if (l.length) this.name = l[0].name;
+
+    // Watch the parent-scope wsState (shared from base.html) and record
+    // the timestamp of each real update.
+    this.$watch('wsState', () => { this.wsLastSeen = Date.now(); this.wsStale = false; });
+
+    // 5-second interval: mark stale if no WS message arrived in 10 s.
+    setInterval(() => {
+      this.wsStale = this.wsLastSeen === null
+        ? false   // never received anything — show offline, not stale
+        : (Date.now() - this.wsLastSeen > 10_000);
+    }, 5_000);
   },
 
   list() {
@@ -74,7 +91,7 @@ window.expressPicker = (catalog) => ({
   },
 
   async doFire(ws) {
-    if (!this.name || this.isPlaying(ws)) return;  // belt + braces with :disabled
+    if (!this.name || (this.isPlaying(ws) && !this.wsStale)) return;  // belt + braces with :disabled
     this.fireBusy = true;
     this.fireMsg = null;
     try {

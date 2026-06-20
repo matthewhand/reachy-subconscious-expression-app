@@ -68,9 +68,9 @@
     <code x-text="selected" style="background:var(--bg-3);padding:2px 6px;border-radius:3px"></code>
   </div>
 
-  <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px">
+  <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px;flex:1">
     <label style="min-width:90px;padding-top:4px">Catalog:</label>
-    <select x-model="selected" style="min-width:560px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
+    <select x-model="selected" style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
       {% for tier in ["fast", "medium", "slow", "reasoning"] %}
         <optgroup label="{{ tier }} tier (audit)">
           {% for m in curated_models %}
@@ -95,7 +95,7 @@
   </div>
 
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
-    <button class="btn btn--primary" :disabled="saving" @click="
+    <button class="btn btn--primary" :disabled="saving" x-text="saving ? 'Saving…' : 'Save'" @click="
       saving = true; saved = false; saveError = null;
       const fd = new FormData(); fd.append('model_id', selected);
       fetch('/backends/model', { method: 'POST', body: fd })
@@ -106,7 +106,7 @@
           else { saveError = (o.body && o.body.error) || 'save failed'; }
         })
         .catch(() => { saving = false; saveError = 'request failed'; });
-    ">Save</button>
+    "></button>
     <span x-show="saved" x-transition class="t-ok">✓ saved</span>
     <span x-show="saveError" x-transition class="t-danger" x-text="saveError"></span>
 

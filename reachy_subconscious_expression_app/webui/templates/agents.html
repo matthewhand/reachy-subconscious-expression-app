@@ -3,7 +3,7 @@
 {% block content %}
 
 <section>
-  <h2>Agents (M34)</h2>
+  <h2>Agents</h2>
   <p class="muted">
     Pluggable backend for <em>async, longer-running</em> AI tasks. The realtime conv-app stays
     snappy; an agent run can take seconds to minutes and the result lands later — injected into
@@ -76,7 +76,7 @@
   <h3>Available agents</h3>
   <div class="scroll-x">
   <table>
-    <thead><tr><th></th><th>Agent</th><th>Configured</th><th>Enabled</th><th>Selected</th></tr></thead>
+    <thead><tr><th>Name</th><th>Description</th><th>Configured</th><th>Enabled</th><th>Selected</th></tr></thead>
     <tbody>
       {% for a in agents %}
         <tr x-data='{
@@ -101,11 +101,14 @@
           </td>
           <td>
             <input type="checkbox" :checked="enabled" @change="
+              const prev = enabled;
               const fd = new FormData();
               fd.append('name', '{{ a.name }}');
               fd.append('enabled', $event.target.checked ? '1' : '0');
               fetch('/agents/enabled', { method: 'POST', body: fd })
-                .then(r => r.json()).then(d => { enabled = d.enabled; });
+                .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
+                .catch(() => { enabled = prev; });
             ">
           </td>
           <td>
@@ -129,7 +132,7 @@
 </section>
 
 <section x-data='{
-  "input": "Summarise today's commits.",
+  "input": "Hello — describe what you can do.",
   "session": "",
   "busy": false,
   "result": null
@@ -150,7 +153,7 @@
       fetch('/agents/submit', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => { result = o; busy = false; });
-    ">Run</button>
+    " x-text="busy ? 'Submitting…' : 'Run'"></button>
   </div>
   <template x-if="result">
     <pre class="ascii" style="font-size:11px;margin-top:8px" x-text="JSON.stringify(result, null, 2)"></pre>

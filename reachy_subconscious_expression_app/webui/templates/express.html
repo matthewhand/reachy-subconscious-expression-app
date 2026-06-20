@@ -99,17 +99,23 @@
       <span x-text="previewBusy ? 'previewing…' : 'Preview (dry-run)'"></span>
     </button>
     <!-- disable-fire-while-playing: isPlaying(wsState) reads the M36
-         motor-state block off the shared WS feed. -->
+         motor-state block off the shared WS feed. UX30: when the WS feed
+         is stale (no message in >10 s) the lock is lifted so operators
+         are not permanently blocked. -->
     <button type="button" class="btn btn--primary"
             data-testid="express-fire-btn"
-            :disabled="fireBusy || !name || isPlaying(wsState)"
-            :title="isPlaying(wsState) ? 'a primitive is playing — wait for it to finish' : 'enqueue this primitive'"
+            :disabled="fireBusy || !name || (isPlaying(wsState) && !wsStale)"
+            :title="(isPlaying(wsState) && !wsStale) ? 'a primitive is playing — wait for it to finish' : 'enqueue this primitive'"
             @click="doFire(wsState)">
-      <span x-text="fireBusy ? 'enqueuing…' : (isPlaying(wsState) ? 'Playing…' : 'Fire')"></span>
+      <span x-text="fireBusy ? 'enqueuing…' : ((isPlaying(wsState) && !wsStale) ? 'Playing…' : 'Fire')"></span>
     </button>
     <span class="muted" style="font-size:12px"
-          x-show="isPlaying(wsState)"
+          x-show="isPlaying(wsState) && !wsStale"
           x-text="'playing: ' + ((wsState && wsState.signals && wsState.signals.motor_controller && wsState.signals.motor_controller.current_primitive) ? wsState.signals.motor_controller.current_primitive : '…')"></span>
+    <span class="t-warn" style="font-size:12px"
+          x-show="wsStale && isPlaying(wsState)">
+      WS offline — motor state unknown. Fire may be unsafe.
+    </span>
     <span class="muted" style="font-size:11px"
           data-testid="express-fire-result"
           x-show="fireMsg" x-text="fireMsg"></span>
