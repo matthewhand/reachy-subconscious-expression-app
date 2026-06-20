@@ -150,6 +150,24 @@ def read_quiet_source() -> Optional[dict]:
         return None
 
 
+def _restore_quiet_source(prev: Optional[dict]) -> None:
+    """Rollback the quiet-source file to a previously saved state.
+
+    Called when set_quiet_window fails after we already stamped the file so we
+    don't leave an orphan 'ambient-noise-auto' row that silently erases a
+    prior 'manual' source and kills the manual cooldown."""
+    p = QUIET_SOURCE_FILE
+    try:
+        if prev is None:
+            p.unlink(missing_ok=True)
+        else:
+            tmp = p.with_suffix(p.suffix + ".tmp")
+            tmp.write_text(json.dumps(prev))
+            tmp.replace(p)
+    except Exception:
+        log.debug("_restore_quiet_source: rollback failed (non-fatal)", exc_info=True)
+
+
 # ---- ambient-noise file reading -----------------------------------------
 
 def _read_ambient(stale_after_s: float, now: float) -> Optional[dict]:
@@ -339,6 +357,10 @@ class AutoQuietController:
         )
         # Stamp source BEFORE set_quiet_window so a parallel reader
         # never sees a fresh quiet window without a matching source row.
+        # Save the previous row so we can restore it if set_quiet_window fails
+        # (orphan: we'd have overwritten "manual" with "ambient-noise-auto" even
+        # though no window was set, silently killing the manual cooldown).
+        _prev_src = read_quiet_source()
         record_quiet_source(
             "ambient-noise-auto",
             rms_avg_at_trigger=rms_avg_f,
@@ -348,6 +370,7 @@ class AutoQuietController:
             set_quiet_window(self.window_s)
         except Exception:
             log.exception("set_quiet_window failed; auto-activation aborted")
+            _restore_quiet_source(_prev_src)
             return "activate-failed"
         # M50.3 — append to history file so the Signals tab can show
         # when ambient noise triggered the auto-batching.

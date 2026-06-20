@@ -355,6 +355,66 @@ def test_history_file_appended_on_activation(
     assert row["classification"] == "loud"
 
 
+# ---- orphan source-row bug regression -----------------------------------
+
+def test_set_quiet_window_failure_restores_prior_source_row(
+    ambient_file, quiet_source_file, quiet_file, monkeypatch,
+):
+    """If set_quiet_window raises after we stamped "ambient-noise-auto", the
+    prior source row (e.g. "manual") must be restored so the cooldown guard
+    isn't silently erased."""
+    t0 = time.time()
+
+    # Pre-seed a "manual" source that is PAST the cooldown window (cooldown_s=60
+    # and source set 120s ago), so the controller reaches the activation path.
+    record_quiet_source("manual", now=t0 - 120)
+
+    def boom(seconds):
+        raise RuntimeError("notification queue broken")
+
+    # set_quiet_window is a lazy local import inside tick(); patch via notif_mod
+    monkeypatch.setattr(notif_mod, "set_quiet_window", boom)
+
+    ctrl = AutoQuietController(
+        enabled=True, sustained_s=1, cooldown_s=60, window_s=1800,
+        stale_after_s=60,
+    )
+    _write_ambient(ambient_file, rms_5min_avg=0.60, mtime=t0)
+    ctrl.tick(now=t0)       # prime streak
+    r = ctrl.tick(now=t0 + 2)  # sustained, tries to activate
+    assert r == "activate-failed"
+
+    # Source file must be back to "manual", NOT "ambient-noise-auto"
+    src = read_quiet_source()
+    assert src is not None
+    assert src["source"] == "manual"
+
+
+def test_set_quiet_window_failure_with_no_prior_source_removes_file(
+    ambient_file, quiet_source_file, quiet_file, monkeypatch,
+):
+    """When there was no prior source row and activation fails, the file
+    written during the attempt should be removed (no orphan row)."""
+    t0 = time.time()
+
+    def boom(seconds):
+        raise RuntimeError("activation failed")
+
+    monkeypatch.setattr(notif_mod, "set_quiet_window", boom)
+
+    ctrl = AutoQuietController(
+        enabled=True, sustained_s=1, cooldown_s=3600, window_s=1800,
+        stale_after_s=60,
+    )
+    _write_ambient(ambient_file, rms_5min_avg=0.60, mtime=t0)
+    ctrl.tick(now=t0)
+    r = ctrl.tick(now=t0 + 2)
+    assert r == "activate-failed"
+
+    # No orphan row should remain
+    assert not quiet_source_file.exists()
+
+
 # ---- thread plumbing smoke test ----------------------------------------
 
 def test_run_loop_is_daemon_and_stops(
