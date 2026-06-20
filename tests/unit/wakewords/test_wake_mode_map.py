@@ -370,7 +370,7 @@ def test_wake_tab_select_follows_the_live_map(client):
     mode_map.set_mode("hey_luna", "ha_assist")
     t = client.get("/wake_words").text
     luna = t.split('data-testid="wake-mode-hey_luna"')[1].split("</select>")[0]
-    assert "selected>ha_assist (falls back" in luna
+    assert "selected>ha_assist (not yet available" in luna
     # an expressive_chat row keeps chat selected
     nabu = t.split('data-testid="wake-mode-okay_nabu"')[1].split("</select>")[0]
     assert "selected>expressive_chat" in nabu

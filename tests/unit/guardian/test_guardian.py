@@ -1508,6 +1508,7 @@ import cv2 as _cv2  # noqa: E402
 
 from reachy_subconscious_expression_app.guard.vision import Detection  # noqa: E402
 from reachy_subconscious_expression_app.guardian import orchestrator as _orch  # noqa: E402
+from reachy_subconscious_expression_app.guardian import wake_models as _wm  # noqa: E402
 
 
 def _valid_jpeg() -> bytes:
@@ -1603,7 +1604,7 @@ def test_person_present_prepends_greeting(queue, _m19_persona, monkeypatch):
     """Flag ON + person visible: a short variant is PREPENDED to the persona
     line; the persona's own greeting + voice survive intact."""
     monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
-    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])  # deterministic
+    monkeypatch.setattr(_wm, "_PERSON_GREETING_CURSOR", [0])  # deterministic
     det = _FakeDetector(_person_det())
     g = Guardian(state=StateMachine(initial=State.SLEEPING),
                  queue=queue, conscious=RecordingHook())
@@ -1635,7 +1636,7 @@ def test_haar_and_yolo_person_labels_all_count(queue, _m19_persona, monkeypatch,
     """The coarse Haar labels (face/body) AND the precise YOLO label (person)
     all count as 'a person is present'."""
     monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
-    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])
+    monkeypatch.setattr(_wm, "_PERSON_GREETING_CURSOR", [0])
     det = _FakeDetector([Detection(label=label, confidence=0.6,
                                    bbox=(0, 0, 1, 1), source="haar")])
     g = Guardian(state=StateMachine(initial=State.SLEEPING),
@@ -1746,7 +1747,7 @@ def test_person_greeting_on_idle_re_greet(queue, _m19_persona, tmp_path, monkeyp
     """The IDLE re-summon path shares _enqueue_greet_desire, so it ALSO prepends
     the person greeting when enabled + a person is visible."""
     monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING", "1")
-    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])
+    monkeypatch.setattr(_wm, "_PERSON_GREETING_CURSOR", [0])
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
         tmp_path / "activity.ts")
@@ -1795,7 +1796,7 @@ def test_detections_have_person_true_false():
 
 def test_person_greeting_variants_cycle(monkeypatch):
     """Adjacent person-wakes pick different variants (cursor advances, wraps)."""
-    monkeypatch.setattr(_orch, "_PERSON_GREETING_CURSOR", [0])
+    monkeypatch.setattr(_wm, "_PERSON_GREETING_CURSOR", [0])
     seen = [_orch._next_person_greeting() for _ in range(len(_orch.WAKE_PERSON_GREETINGS) + 1)]
     assert seen[0] == "Human!"
     assert seen[1] != seen[0]

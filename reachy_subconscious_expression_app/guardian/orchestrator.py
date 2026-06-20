@@ -1,4 +1,12 @@
-"""Guardian orchestrator — sleep/wake state machine + thread lifecycle."""
+"""Guardian orchestrator — sleep/wake state machine + thread lifecycle.
+
+S3 split: module-level helpers extracted to sub-modules. All names remain
+re-exported from here so ``from .orchestrator import X`` paths are unchanged.
+
+  guardian/wake_models.py  — wake-word resolution, M19 person-detect, greetings
+  guardian/guard_config.py — patrol config readers + heal constants
+  guardian/conscious_hook.py — ConsciousHook / SystemdConsciousHook
+"""
 
 from __future__ import annotations
 
@@ -38,6 +46,52 @@ from ..wakewords import mode_map as wake_mode_map
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
+
+# S3 — re-exports from sub-modules (all public + private names tests reference)
+from .conscious_hook import ConsciousHook, SystemdConsciousHook  # noqa: F401
+from .guard_config import (  # noqa: F401
+    ACTIVITY_FILE,
+    DEFAULT_T_IDLE_SLEEP_S,
+    DEFAULT_T_SHUTDOWN_S,
+    GUARD_BASE_DELAY_S_DEFAULT,
+    GUARD_BLACK_MEAN,
+    GUARD_BLACK_RUN,
+    GUARD_ENTER_MOTOR_WAIT_S_DEFAULT,
+    GUARD_HEAL_COOLDOWN_S,
+    GUARD_LABEL_BLACKLIST_DEFAULT,
+    GUARD_SETTLE_S_DEFAULT,
+    GUARD_STREAM_PERIOD_S,
+    SUBCONSCIOUS_SUPERVISE_INTERVAL_S,
+    WAKE_DISARM_CONV_GRACE_S,
+    _GUARD_IDLE_VISION_EVERY,
+    _PAN_ANGLE_MAX_RAD,
+    _guard_base_calibrate_enabled,
+    _guard_black_heal_decision,
+    _guard_body_yaw_inverted,
+    _guard_cadence,
+    _guard_enter_motor_wait_s,
+    _guard_idle_vision_every,
+    _guard_label_blacklist,
+)
+from .wake_models import (  # noqa: F401
+    DEFAULT_WAKE_MODELS,
+    WAKE_GREETINGS,
+    WAKE_PERSON_GREETINGS,
+    WAKE_PERSON_GREETING_BUDGET_S_DEFAULT,
+    WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT,
+    _GREETING_CURSOR,
+    _PERSON_GREETING_CURSOR,
+    _PERSON_LABELS,
+    _det_to_dict,
+    _detections_have_person,
+    _next_person_greeting,
+    _next_wake_greeting,
+    _read_recent_camera_frame,
+    _wake_person_budget_s,
+    _wake_person_greeting_enabled,
+    _wake_person_max_age_s,
+    resolve_wake_models,
+)
 
 log = logging.getLogger("guardian")
 
@@ -104,521 +158,6 @@ def _get_guard_vision_llm():
     return _guard_vision_llm
 
 
-def _det_to_dict(d) -> dict:
-    """Serialize a ``guard.vision.Detection`` to a JSON-safe gallery sidecar dict.
-
-    Defensive on the field name (``confidence`` vs ``score``) so it survives a
-    detector that exposes either; bbox is coerced to a plain list.
-    """
-    conf = getattr(d, "confidence", None)
-    if conf is None:
-        conf = getattr(d, "score", 0.0)
-    bbox = getattr(d, "bbox", None)
-    return {
-        "label": getattr(d, "label", "?"),
-        "confidence": round(float(conf), 3),
-        "bbox": list(bbox) if bbox is not None else None,
-        "source": getattr(d, "source", None),
-    }
-
-
-# Short, varied utterances the robot speaks on wake so it doesn't become
-# the same "Hello." every single time. Kept tight (<=4 syllables) so the
-# user gets the ack fast — the goal is "I heard you", not a speech.
-# Sequenced via the module-level _GREETING_CURSOR so adjacent wakes pick
-# different lines; on every wake we advance one position. Persona-agnostic
-# today (M26 persona voice still applies to whichever line is picked).
-WAKE_GREETINGS: tuple[str, ...] = (
-    "Yes?",
-    "I'm here.",
-    "What's up?",
-    "Mm-hm?",
-    "Go ahead.",
-    "Listening.",
-    "Yeah?",
-)
-_GREETING_CURSOR: list[int] = [0]  # mutable container so module-level updates persist
-
-
-def _next_wake_greeting() -> str:
-    """Pick the next greeting in sequence. Module-level cursor advances on
-    each call so adjacent wakes pick different lines (cheaper than tracking
-    "last shown" + random-with-exclusion). Wraps around the tuple."""
-    idx = _GREETING_CURSOR[0] % len(WAKE_GREETINGS)
-    _GREETING_CURSOR[0] = (idx + 1) % len(WAKE_GREETINGS)
-    return WAKE_GREETINGS[idx]
-
-
-# ---- M19: person-detect-on-wake "Human!" greeting --------------------------
-#
-# On a GENUINE wake, best-effort grab the most-recent camera frame, run the
-# existing guard person-detector (guard/vision.TieredDetector — reused, NOT
-# re-implemented), and if a person is visible PREPEND a short greeting variant
-# to the wake-greeting that's already enqueued ("Human! <persona line>").
-#
-# Ships DARK: flag-gated OFF by default so it can be verified live by the
-# operator later. The whole path is best-effort + time-bounded — any camera /
-# detector failure, a stale/missing frame, or the detection overrunning its
-# budget degrades SILENTLY to the normal greeting and NEVER delays or blocks
-# the wake path.
-#
-# Frame source + availability constraint: the cheapest read-only frame is the
-# latest-JPEG live contract (``live_contracts.read_camera_frame`` ->
-# /tmp/reachy-camera-frame.jpg). That file is only WRITTEN by the guard patrol
-# (M86 ``_capture_frame``), so a fresh frame exists only when guard mode is or
-# was recently engaged. Outside guard mode no recent frame is available and the
-# greeting degrades to normal — there is no separate camera reader here (this
-# module owns no robot connection; opening one would violate the M1.7 single
-# motor/camera owner). The frame is age-bounded (REACHY_WAKE_PERSON_GREETING_MAX_AGE_S)
-# so a long-stale guard frame can't trigger a spurious "Human!" greeting.
-
-# Spoken variants prepended when a person is detected on wake. Kept SHORT — the
-# point is an instant "I see you" before the persona's own line. Sequenced so
-# adjacent person-wakes don't repeat the same word.
-WAKE_PERSON_GREETINGS: tuple[str, ...] = (
-    "Human!",
-    "Oh, hello!",
-    "There you are!",
-    "Hello there!",
-)
-_PERSON_GREETING_CURSOR: list[int] = [0]
-
-# Labels from the tiered detector that mean "a person is present". The Haar
-# fast pass emits the coarse face/body labels; YOLO emits the precise "person"
-# (see guard/vision.summarise._spoken_label, which maps all three -> person).
-_PERSON_LABELS: frozenset[str] = frozenset({"person", "face", "body"})
-
-# Default time budget (seconds) for the WHOLE best-effort detect — grab frame +
-# decode + run the detector. The detection runs on a short-lived worker thread
-# and the wake path waits at most this long; if it overruns we drop the result
-# and proceed with the plain greeting. Kept small so a wake is never perceptibly
-# delayed. Env-tunable.
-WAKE_PERSON_GREETING_BUDGET_S_DEFAULT = 0.8
-# Max age (seconds) of the published camera frame for it to count as "recent".
-# Outside guard mode the frame file is absent or stale; this guards against an
-# old guard-session frame triggering a spurious greeting. Env-tunable.
-WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT = 5.0
-
-
-def _wake_person_greeting_enabled() -> bool:
-    """Whether the M19 person-detect-on-wake greeting is ON. DEFAULT OFF.
-
-    Read fresh from ``REACHY_WAKE_PERSON_GREETING`` at call time (house pattern,
-    cf. autosleep / the guard cadence reads) so an operator can flip it live
-    without a restart. Ships dark — anything but an explicit truthy value keeps
-    the historical wake greeting byte-for-byte unchanged."""
-    return os.environ.get(
-        "REACHY_WAKE_PERSON_GREETING", "").strip().lower() in (
-        "1", "true", "yes", "on")
-
-
-def _wake_person_budget_s() -> float:
-    """Best-effort detect budget (seconds), read fresh from env. Falls back to
-    the default on a missing/malformed value; never raises."""
-    try:
-        val = float(os.environ.get(
-            "REACHY_WAKE_PERSON_GREETING_BUDGET_S",
-            WAKE_PERSON_GREETING_BUDGET_S_DEFAULT))
-        return val if val > 0 else WAKE_PERSON_GREETING_BUDGET_S_DEFAULT
-    except (TypeError, ValueError):
-        return WAKE_PERSON_GREETING_BUDGET_S_DEFAULT
-
-
-def _wake_person_max_age_s() -> float:
-    """Max camera-frame age (seconds) to count as recent. Read fresh from env;
-    falls back to the default on a missing/malformed value; never raises."""
-    try:
-        val = float(os.environ.get(
-            "REACHY_WAKE_PERSON_GREETING_MAX_AGE_S",
-            WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT))
-        return val if val > 0 else WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT
-    except (TypeError, ValueError):
-        return WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT
-
-
-def _next_person_greeting() -> str:
-    """Pick the next person-present greeting variant in sequence (wraps)."""
-    idx = _PERSON_GREETING_CURSOR[0] % len(WAKE_PERSON_GREETINGS)
-    _PERSON_GREETING_CURSOR[0] = (idx + 1) % len(WAKE_PERSON_GREETINGS)
-    return WAKE_PERSON_GREETINGS[idx]
-
-
-def _read_recent_camera_frame(
-    *,
-    frame_reader: "Callable[[], bytes | None] | None" = None,
-    clock: "Callable[[], float] | None" = None,
-    mtime_reader: "Callable[[], float | None] | None" = None,
-) -> "object | None":
-    """Read the latest published camera JPEG and decode it to a BGR ndarray,
-    iff it is RECENT (younger than the max-age cap). Returns the decoded frame
-    or ``None`` (missing/stale/unreadable/undecodable). Never raises.
-
-    ``frame_reader`` returns the raw JPEG bytes (defaults to the live-contract
-    reader). ``mtime_reader`` returns the frame's mtime epoch-seconds (defaults
-    to stat of the contract file). ``clock`` is ``time.time`` by default. All
-    three are injected in tests so the path runs offline + deterministically.
-    """
-    reader = frame_reader or live_contracts.read_camera_frame
-    now_fn = clock or time.time
-
-    # Freshness gate first — cheap stat, avoids decoding a stale frame.
-    try:
-        if mtime_reader is not None:
-            mtime = mtime_reader()
-        else:
-            p = live_contracts.camera_frame_file()
-            mtime = p.stat().st_mtime if p.exists() else None
-    except OSError:
-        mtime = None
-    if mtime is None:
-        return None
-    try:
-        if now_fn() - float(mtime) > _wake_person_max_age_s():
-            return None
-    except (TypeError, ValueError):
-        return None
-
-    try:
-        jpeg = reader()
-    except Exception:  # noqa: BLE001 — frame read must never break the wake path
-        log.debug("M19: camera frame read raised (non-fatal)", exc_info=True)
-        return None
-    if not jpeg:
-        return None
-    try:
-        import cv2
-        import numpy as np
-        arr = np.frombuffer(jpeg, dtype=np.uint8)
-        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    except Exception:  # noqa: BLE001 — decode must never break the wake path
-        log.debug("M19: camera frame decode raised (non-fatal)", exc_info=True)
-        return None
-    if frame is None or getattr(frame, "size", 0) == 0:
-        return None
-    return frame
-
-
-def _detections_have_person(detections) -> bool:
-    """True iff any detection carries a person-ish label (person/face/body)."""
-    try:
-        return any(
-            getattr(d, "label", None) in _PERSON_LABELS for d in detections
-        )
-    except TypeError:
-        return False
-
-
-# Default armed wake-word set. Per user direction (2026-05-29) we arm every
-# persona wake-word EXCEPT `alexa` — each phrase summons a distinct persona
-# (see personas.WAKE_TO_PERSONA) with its own voice + self-announcing greeting.
-# `stop` is the stop-word (not a persona summon) and is excluded here.
-# Override via the REACHY_WAKE_MODELS env var (CSV); unknown names warn + skip,
-# all-unknown falls back to [DEFAULT_WAKE] so the listener always starts.
-DEFAULT_WAKE_MODELS: list[str] = [
-    DEFAULT_WAKE,           # okay_nabu  -> Nabu   (default)
-    "okay_computer",       # okay_computer -> Computer
-    "hey_luna",            # -> Luna
-    "hey_mycroft",         # -> Mycroft
-    "hey_home_assistant",  # -> Casey
-    "choo_choo_homie",     # -> Homie
-    # M86 — `alexa` is armed as the Guard-mode ACTION wake-word (not a persona
-    # summon): saying it toggles the watchful patrol on/off. See
-    # capabilities.GUARD_WAKE_MODEL + Guardian._handle_guard_wake. It is
-    # deliberately NOT advertised as a persona in build_capability_announcement
-    # (mirrors how okay_computer is excluded as the help word).
-    GUARD_WAKE_MODEL,      # alexa -> Guard mode (action, not a persona)
-    # NOTE: `hey_monster` (-> Boris) is intentionally NOT armed. Its bundled
-    # .tflite is incompatible with the pymicro_wakeword runtime — every audio
-    # chunk raises `ValueError: can only convert an array of size 1 to a Python
-    # scalar` (output tensor size != 1), so it can never fire and floods the
-    # log. Boris stays selectable manually on the Personas tab; re-arm once a
-    # working model ships (tracked in STATUS M67 notes).
-]
-
-
-def resolve_wake_models(
-    env_value: str | None = None,
-    available: dict | None = None,
-) -> list[str]:
-    """Resolve the armed wake-model list. Precedence (M67):
-
-        file-backed armed-set (``wakewords.armed_set``, WebUI-managed)
-          > ``REACHY_WAKE_MODELS`` env (CSV)
-          > ``DEFAULT_WAKE_MODELS``
-
-    The file override is validated + default-first ordered by
-    ``armed_set.armed_override``; an unusable file (absent / corrupt / no
-    valid names) falls through to the historical env chain. Env parsing:
-    empty / unset → ``DEFAULT_WAKE_MODELS``; unknown names log WARN and are
-    dropped; if every name is unknown, falls back to ``[DEFAULT_WAKE]`` so
-    the listener can still start (better one model than none). Passing an
-    explicit ``env_value`` (tests) skips the file override — it asks
-    specifically for the env-parse behaviour.
-    """
-    if env_value is None:
-        # M67 — the operator's file-backed armed-set wins over everything.
-        try:
-            file_set = wake_armed_set.armed_override(available=available)
-        except Exception:
-            log.exception("armed-set file read failed; falling back to env")
-            file_set = None
-        if file_set is not None:
-            return file_set
-        env_value = os.environ.get("REACHY_WAKE_MODELS", "")
-    raw = [tok.strip() for tok in env_value.split(",") if tok.strip()]
-    if not raw:
-        return list(DEFAULT_WAKE_MODELS)
-    if available is None:
-        try:
-            available = wakeword_registry.list_models()
-        except Exception:
-            log.exception("could not list wake models for validation; "
-                          "using requested set as-is")
-            return raw
-    known = set(available.keys())
-    valid: list[str] = []
-    for name in raw:
-        if name in known:
-            valid.append(name)
-        else:
-            log.warning(
-                "REACHY_WAKE_MODELS: unknown wake model %r — skipping "
-                "(have %s)", name, sorted(known),
-            )
-    if not valid:
-        log.warning(
-            "REACHY_WAKE_MODELS=%r had no valid names; falling back to [%s]",
-            env_value, DEFAULT_WAKE,
-        )
-        return [DEFAULT_WAKE]
-    return valid
-
-
-# Path the conscious thread (conv app, M11) writes to on every user/assistant
-# event. Guardian reads its mtime for the inactivity watchdog. For M8 we tolerate
-# the file not existing (treat as if no activity yet).
-ACTIVITY_FILE = Path(os.environ.get(
-    "REACHY_ACTIVITY_FILE", "/tmp/reachy-activity.ts"
-))
-
-DEFAULT_T_IDLE_SLEEP_S = float(os.environ.get("IDLE_SLEEP_SECONDS", "300"))  # 5 min
-DEFAULT_T_SHUTDOWN_S = 10.0  # graceful subconscious shutdown timeout
-# M24/bug1 — how long the patrol thread bound-waits for the subconscious to
-# finish an in-flight motor-write before issuing its OWN first motor command on
-# guard ENTER. A non-tts_only subconscious play_move blocks ~2-6s (single- vs
-# multi-stage); cap at 6s so a wedged/slow write can't stall the patrol forever.
-# The wait ends early the instant the subconscious clears its motor-busy flag.
-GUARD_ENTER_MOTOR_WAIT_S_DEFAULT = 6.0
-
-
-def _guard_enter_motor_wait_s() -> float:
-    """Bound for the guard ENTER motor-idle barrier, read fresh from env.
-
-    Read at call time (like _guard_cadence) so tests can run the barrier fast and
-    an operator can tune it without re-import. Env:
-    REACHY_GUARD_ENTER_MOTOR_WAIT_S. A malformed value falls back to the default
-    (this gate must never wedge guard ENTER)."""
-    try:
-        return float(os.environ.get("REACHY_GUARD_ENTER_MOTOR_WAIT_S",
-                                    GUARD_ENTER_MOTOR_WAIT_S_DEFAULT))
-    except (TypeError, ValueError):
-        return GUARD_ENTER_MOTOR_WAIT_S_DEFAULT
-# M77 — how often the supervisor checks the subconscious thread is alive and
-# respawns it if it died (e.g. a transient ReachyMini connection drop). The
-# subconscious is an in-process daemon thread with no systemd Restart=, so the
-# guardian must watch it itself.
-SUBCONSCIOUS_SUPERVISE_INTERVAL_S = float(
-    os.environ.get("REACHY_SUBCONSCIOUS_SUPERVISE_S", "5"))
-
-# M62 — folded-app wake-word lockout grace. In the folded app the conv loop
-# runs continuously while the guardian sits in IDLE, so the state-machine
-# disarm in wake() (which only fires SLEEPING->LISTENING) never runs and the
-# wake-word would stay armed for the whole conversation — letting the robot's
-# own TTS false-trigger it and contending with conv's own VAD for the mic.
-# Instead we drive the arm state off the conversation-activity heartbeat
-# (conv_activity): while a conversation touchpoint is fresher than this window
-# the wake-word is disarmed; once the chat goes quiet past it the wake-word
-# re-arms so the user can summon by voice again. Mirrors the subconscious
-# motor-nap grace (REACHY_CONV_NAP_GRACE_S) so the two ride the same cadence.
-WAKE_DISARM_CONV_GRACE_S = float(
-    os.environ.get("REACHY_CONV_NAP_GRACE_S", "120"))
-
-# M86 — guard patrol cadence defaults. Settle time after a pan before
-# capturing, and the base inter-move backoff delay. Defaults match
-# PatrolController's (2.0s each — a slow, deliberate sweep on this Pi). Read at
-# call time via _guard_cadence() so tests can run the loop fast and an operator
-# can tune the watch cadence without re-import. Env: REACHY_GUARD_SETTLE_S /
-# REACHY_GUARD_BASE_DELAY_S.
-GUARD_SETTLE_S_DEFAULT = 2.0
-GUARD_BASE_DELAY_S_DEFAULT = 2.0
-
-# Vacation robustness (M24.x) — an UNATTENDED guard must keep a live, healthy
-# camera for the whole trip:
-#  * Black-frame heal: if the camera pipeline stalls it returns all-black frames
-#    forever. A short RUN of near-black frames (mean brightness below
-#    GUARD_BLACK_MEAN — well under a merely-dark night room, which still reads
-#    ~30/255) triggers a throttled media re-acquire that restarts the pipeline.
-#  * Smooth stream: between pans the patrol thread (the SOLE camera reader, so no
-#    new concurrency) refreshes the live contract every GUARD_STREAM_PERIOD_S so
-#    the MJPEG view stays fluid instead of stepping once per ~6 s sweep.
-GUARD_BLACK_MEAN = 6.0          # mean BGR < this == "black" (a glitch, not night)
-GUARD_BLACK_RUN = 3            # consecutive black frames before we heal
-GUARD_HEAL_COOLDOWN_S = 30.0   # min seconds between camera re-acquires
-GUARD_STREAM_PERIOD_S = 0.35   # ~3 fps live-stream refresh between pans
-
-
-# M101 — fire the idle vision pass (deep-pass backfill + burst summaries)
-# once every this-many CAUGHT-UP patrol cycles. >1 so we don't run the LLM
-# idle pass on every single sweep step; env-tunable for a faster converge.
-def _guard_idle_vision_every() -> int:
-    try:
-        v = int(os.environ.get("REACHY_VISION_BACKFILL_EVERY_TICKS", "4"))
-    except (TypeError, ValueError):
-        v = 4
-    return v if v >= 1 else 1
-
-
-_GUARD_IDLE_VISION_EVERY = _guard_idle_vision_every()
-
-
-def _guard_black_heal_decision(mean, run, last_t, now):
-    """Pure black-frame-heal state machine (unit-tested in test_guard_heal.py).
-
-    Given the current frame's mean brightness and the prior (run, last_t) heal
-    state, return (new_run, new_last_t, should_acquire):
-      * a frame at/above GUARD_BLACK_MEAN resets the run (camera is healthy);
-      * a run of < GUARD_BLACK_RUN black frames is tolerated (single fluke);
-      * once the run is long enough we re-acquire, but no more than once per
-        GUARD_HEAL_COOLDOWN_S so we never hammer the daemon.
-    """
-    if mean >= GUARD_BLACK_MEAN:
-        return 0, last_t, False
-    run += 1
-    if run < GUARD_BLACK_RUN:
-        return run, last_t, False
-    if now - last_t < GUARD_HEAL_COOLDOWN_S:
-        return run, last_t, False
-    return run, now, True
-
-
-# Detection labels the guard DROPS entirely — never announced, tracked, OR
-# written to a gallery sidecar. "cat" is a frequent false positive on this
-# camera (the operator asked to blacklist it). Override with a CSV in
-# REACHY_GUARD_LABEL_BLACKLIST (case-insensitive; set it empty to disable).
-GUARD_LABEL_BLACKLIST_DEFAULT = "cat, face"
-
-
-def _guard_label_blacklist() -> frozenset:
-    raw = os.environ.get("REACHY_GUARD_LABEL_BLACKLIST")
-    if raw is None:
-        raw = GUARD_LABEL_BLACKLIST_DEFAULT
-    return frozenset(s.strip().lower() for s in raw.split(",") if s.strip())
-
-
-def _guard_cadence() -> tuple[float, float]:
-    """(settle_s, base_delay_s) for the guard patrol, read fresh from env."""
-    settle = float(os.environ.get("REACHY_GUARD_SETTLE_S", GUARD_SETTLE_S_DEFAULT))
-    base = float(os.environ.get("REACHY_GUARD_BASE_DELAY_S", GUARD_BASE_DELAY_S_DEFAULT))
-    return settle, base
-
-
-# Hard safety clamp on the base-yaw value sent to the SDK (radians). The gain
-# (invert/calibration) can scale the command up, so cap it well inside a sane
-# turntable range so a bad gain can never command a wild rotation. ~150 deg.
-_PAN_ANGLE_MAX_RAD = 2.6
-
-
-def _guard_body_yaw_inverted() -> bool:
-    """Whether to NEGATE body_yaw before sending it to the SDK (default True).
-
-    The live pan diagnostic showed the head settling at the OPPOSITE sign of the
-    commanded body_yaw (commanded +0.30 -> head_pose_yaw -0.25), matching the
-    operator's report that the pan controls felt uncontrollable and panoramas
-    looked wrong — i.e. the base rotates opposite to the app's convention
-    ('left' = positive yaw). We correct it at the single SDK command boundary so
-    ALL pan paths (sweep, manual buttons, slider) agree, and the gallery still
-    records the app-side yaw so the panorama layout stays consistent with the now
-    physically-correct direction. Env-gated + default ON because logs alone
-    cannot fully distinguish a real inversion from a benign head-pose frame
-    convention: if the base now turns the WRONG way, set
-    REACHY_GUARD_BODY_YAW_INVERT=0 and restart — no code change needed."""
-    return os.environ.get("REACHY_GUARD_BODY_YAW_INVERT", "1").strip().lower() \
-        not in ("0", "false", "no", "off")
-
-
-def _guard_base_calibrate_enabled() -> bool:
-    """Whether to run the camera-based base-yaw self-calibration on guard entry
-    (env REACHY_GUARD_BASE_CALIBRATE, default ON). Set to 0 to skip the brief
-    calibration sweep and use the invert-only default gain."""
-    return os.environ.get("REACHY_GUARD_BASE_CALIBRATE", "1").strip().lower() \
-        not in ("0", "false", "no", "off")
-
-
-class ConsciousHook:
-    """Pluggable interface to the conscious thread (the conv app).
-
-    Default impl is a no-op so guardian works during dev. M11 will subclass to
-    wire `systemctl start/stop reachy-mini-conversation` here.
-    """
-
-    def start(self) -> None:
-        log.info("conscious-hook start (no-op default)")
-
-    def stop(self) -> None:
-        log.info("conscious-hook stop (no-op default)")
-
-    def is_active(self) -> bool:
-        """True iff a conversation is currently running.
-
-        M76: the guardian's inactivity timer uses this to AVOID auto-sleeping
-        mid-chat — while the conversation owns the interaction, *it* decides
-        when the chat is over, not the guardian's coarse 5-min idle proxy.
-        The no-op default is always inactive (dev/bench + the ``noop``
-        containment hook), so idle-sleep behaves exactly as before when no
-        real conv is wired.
-        """
-        return False
-
-
-class SystemdConsciousHook(ConsciousHook):
-    """M11 will use this to actually start/stop the conv service."""
-
-    def __init__(self, service_name: str = "reachy-mini-conversation.service") -> None:
-        self.service = service_name
-
-    def start(self) -> None:
-        try:
-            subprocess.run(["sudo", "-n", "systemctl", "start", self.service],
-                           check=False, capture_output=True, timeout=10)
-            log.info("conscious systemd start: %s", self.service)
-        except Exception:
-            log.exception("conscious systemd start failed")
-
-    def stop(self) -> None:
-        try:
-            subprocess.run(["sudo", "-n", "systemctl", "stop", self.service],
-                           check=False, capture_output=True, timeout=10)
-            log.info("conscious systemd stop: %s", self.service)
-        except Exception:
-            log.exception("conscious systemd stop failed")
-
-    def is_active(self) -> bool:
-        """M76: conversation is live iff the conv unit is ``active``.
-
-        ``systemctl is-active`` is the source of truth — no dependency on the
-        (currently unwired) conv-alive heartbeat / transcript contracts. No
-        sudo needed for a read. Any failure (timeout, systemctl missing) →
-        treat as inactive so a probe glitch can never PIN the robot awake
-        forever; worst case we fall back to the plain idle-sleep timer.
-        """
-        try:
-            r = subprocess.run(["systemctl", "is-active", self.service],
-                               capture_output=True, text=True, timeout=5)
-            return r.stdout.strip() == "active"
-        except Exception:
-            log.debug("conscious is_active probe failed; assuming inactive",
-                      exc_info=True)
-            return False
 
 
 class Guardian:
