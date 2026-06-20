@@ -434,6 +434,37 @@ def test_should_default_to_silent_when_urgency_missing():
     assert should_signal_silently(NotificationRequest(message="x")) is True
 
 
+def test_explicit_high_urgency_not_silenced_by_low_classified():
+    """A sender-explicit 'high' urgency must NOT be silenced by an LLM
+    classification of 'low'. effective_urgency takes the higher-ranked value,
+    so 'high' wins and the notification announces via TTS."""
+    from reachy_subconscious_expression_app.notifications import should_signal_silently
+    from reachy_subconscious_expression_app.notifications.models import (
+        NotificationClassification,
+    )
+    cls_low = NotificationClassification(
+        urgency="low", intent="inform", spoken_announcement="Some info.")
+    req = NotificationRequest(message="security alert", urgency="high")
+    assert should_signal_silently(req, classified=cls_low) is False, (
+        "sender-explicit high urgency must survive LLM classification of low"
+    )
+
+
+def test_classified_high_promotes_silent_to_announce():
+    """A sender-silent notification (no urgency) classified 'high' by the LLM
+    must NOT be silent — effective_urgency promotes it to 'high' → TTS."""
+    from reachy_subconscious_expression_app.notifications import should_signal_silently
+    from reachy_subconscious_expression_app.notifications.models import (
+        NotificationClassification,
+    )
+    cls_high = NotificationClassification(
+        urgency="high", intent="alert", spoken_announcement="Attention!")
+    req = NotificationRequest(message="something happened")  # no urgency
+    assert should_signal_silently(req, classified=cls_high) is False, (
+        "a classified-high notification (no sender urgency) must not be silenced"
+    )
+
+
 def test_primitive_for_silent_signal_by_intent():
     from reachy_subconscious_expression_app.notifications import (
         primitive_for_silent_signal, NotificationClassification,

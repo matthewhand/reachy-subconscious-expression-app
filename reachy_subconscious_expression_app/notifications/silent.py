@@ -19,6 +19,7 @@ from .models import (
     NotifyIntent,
     Urgency,
     _mood_for_intent,
+    effective_urgency,
 )
 from ..core.state_paths import persistent_path as _persistent_path
 
@@ -45,7 +46,10 @@ def should_signal_silently(req: NotificationRequest,
 
     Critical/high notifications always announce immediately (TTS).
     """
-    urgency = (classified.urgency if classified else None) or req.urgency or "medium"
+    urgency = effective_urgency(
+        req.urgency,
+        classified.urgency if classified else None,
+    )
     return urgency in SILENT_URGENCIES
 
 
