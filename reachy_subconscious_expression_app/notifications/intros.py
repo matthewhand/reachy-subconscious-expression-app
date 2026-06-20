@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from .models import NotificationClassification, NotificationRequest, log
+from .models import NotificationClassification, NotificationRequest, effective_urgency, log
 from ..core.state_paths import persistent_path as _persistent_path
 
 
@@ -355,7 +355,10 @@ def _build_content_primitive_sequence(
         seq.append(body_prim)
 
     if max_stages >= 3:
-        urgency = (classified.urgency if classified else None) or req.urgency
+        urgency = effective_urgency(
+            req.urgency,
+            classified.urgency if classified else None,
+        )
         closer = _pick_closer_primitive(urgency, reg, avoid=body_prim)
         if closer:
             seq.append(closer)

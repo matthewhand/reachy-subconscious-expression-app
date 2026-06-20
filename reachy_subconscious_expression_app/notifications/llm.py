@@ -25,6 +25,7 @@ from .models import (
     NotificationClassification,
     NotificationRequest,
     _mood_for_intent,
+    effective_urgency,
     log,
 )
 from ..core.state_paths import persistent_path as _persistent_path
@@ -207,7 +208,9 @@ def summarise_batch_with_llm(notifications: list,
         except Exception:
             continue
         label = _intro_label(req)
-        urgency = (req.urgency or "medium")
+        raw_cls = getattr(q, "classified", None)
+        cls_d = raw_cls if isinstance(raw_cls, dict) else None
+        urgency = effective_urgency(req.urgency, (cls_d or {}).get("urgency"))
         msg = (req.message or "").strip()
         lines.append(f"{i}. [{urgency}] from {label}: {msg}")
     if not lines:
@@ -340,10 +343,9 @@ def interpret_notification_with_llm(
         return None
 
     intent = (classified.intent if classified else None) or "unknown"
-    urgency = (
-        (classified.urgency if classified else None)
-        or req.urgency
-        or "medium"
+    urgency = effective_urgency(
+        req.urgency,
+        classified.urgency if classified else None,
     )
     title = (req.title or "(none)").strip() or "(none)"
     message = (req.message or "").strip()

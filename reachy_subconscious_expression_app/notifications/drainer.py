@@ -63,6 +63,7 @@ from .models import (
     NotificationRequest,
     _mood_for_intent,
     _next_reannounce_delay,
+    effective_urgency,
     log,
 )
 from .quiet import (
@@ -636,8 +637,10 @@ def _dominant_urgency(items: list) -> str:
         return "medium"
     best = None
     best_rank = -1
-    for _q, req in items:
-        urgency = (req.urgency or "medium")
+    for q_item, req in items:
+        raw_cls = getattr(q_item, "classified", None)
+        cls_d = raw_cls if isinstance(raw_cls, dict) else None
+        urgency = effective_urgency(req.urgency, (cls_d or {}).get("urgency"))
         rank = _URGENCY_RANK.get(urgency, 1)
         if rank > best_rank:
             best = urgency

@@ -93,7 +93,7 @@ def append_pre_prompt_entry(req: NotificationRequest,
         "ts": time.time(),
         "message": req.message,
         "title": req.title,
-        "urgency": (classified.urgency if classified else None) or req.urgency or "medium",
+        "urgency": effective_urgency(req.urgency, classified.urgency if classified else None),
         "intent": (classified.intent if classified else None) or "inform",
         "source": req.source,
     }

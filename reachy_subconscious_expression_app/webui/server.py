@@ -920,6 +920,7 @@ def _state_queue() -> dict:
     from reachy_subconscious_expression_app.notifications import (
         default_queue, NotificationQueue,
     )
+    from reachy_subconscious_expression_app.notifications.models import effective_urgency
     q = default_queue()
     backend = "jsonl" if isinstance(q, NotificationQueue) else "mqtt"
     stats = q.stats()
@@ -929,7 +930,11 @@ def _state_queue() -> dict:
     urgent_pending = 0
     try:
         for item in q.peek_undelivered():
-            urg = (item.request or {}).get("urgency") or "medium"
+            cls_d = item.classified if isinstance(item.classified, dict) else None
+            urg = effective_urgency(
+                (item.request or {}).get("urgency"),
+                (cls_d or {}).get("urgency"),
+            )
             if urg in ("high", "critical"):
                 urgent_pending += 1
     except Exception:

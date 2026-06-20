@@ -147,13 +147,18 @@ def _build_queue() -> dict | None:
     from reachy_subconscious_expression_app.notifications import (
         default_queue, NotificationQueue,
     )
+    from reachy_subconscious_expression_app.notifications.models import effective_urgency
     q = default_queue()
     stats = q.stats()
     pending = int(stats.get("pending") or 0)
     urgent = 0
     try:
         for item in q.peek_undelivered():
-            urg = (item.request or {}).get("urgency") or "medium"
+            cls_d = item.classified if isinstance(item.classified, dict) else None
+            urg = effective_urgency(
+                (item.request or {}).get("urgency"),
+                (cls_d or {}).get("urgency"),
+            )
             if urg in ("high", "critical"):
                 urgent += 1
     except Exception:
