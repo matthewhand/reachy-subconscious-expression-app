@@ -483,18 +483,18 @@ class WakeWordListener:
                                     "detector %r raised on chunk; continuing", name,
                                 )
                                 continue
-                            # OpenWakeWord-style detectors have no cutoff and
-                            # yield raw float scores; while the curve is engaged
-                            # gate those on the raised threshold directly.
-                            # MicroWakeWord returns a bool already gated by the
-                            # cutoff we set above, so it is untouched here. We
-                            # only intervene when engaged so the default OWW path
-                            # (yield-truthy) stays byte-for-byte unchanged.
-                            if (
-                                base_cutoff is None
-                                and self._sensitivity.engaged
-                                and _is_score_iterable(detected)
-                            ):
+                            # OpenWakeWord-style detectors expose no settable
+                            # probability_cutoff and yield raw float scores;
+                            # gate them against effective_threshold so a near-
+                            # zero score (any truthy float) cannot wake the robot.
+                            # When the sleep curve is NOT engaged, effective_
+                            # threshold returns _DEFAULT_SCORE_BASE (0.5)
+                            # unchanged — so this is the baseline OWW gate.
+                            # When engaged it uses the raised sleep threshold.
+                            # MicroWakeWord (every bundled model) returns a bool
+                            # already gated by its own cutoff, so it is
+                            # untouched by _is_score_iterable returning False.
+                            if base_cutoff is None and _is_score_iterable(detected):
                                 threshold = self._sensitivity.effective_threshold(
                                     _DEFAULT_SCORE_BASE, now,
                                 )

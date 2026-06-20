@@ -423,6 +423,100 @@ def test_strong_detection_unaffected_by_engaged_curve_after_lockout(
     )
 
 
+# ---- 5c. OWW score-gate: raw-score detectors always gated at base --------
+#
+# OpenWakeWord detectors have no probability_cutoff; process_streaming() yields
+# raw float scores. Before the fix, a truthy float (e.g. 0.01) would wake the
+# robot even without the sensitivity curve engaged. The fix: always gate OWW
+# scores against effective_threshold(_DEFAULT_SCORE_BASE, now) — which equals
+# _DEFAULT_SCORE_BASE (0.5) when not engaged, and the raised value when engaged.
+
+
+class _FakeOWWDetector:
+    """Stand-in for an OpenWakeWord detector.
+
+    Critically, it has NO ``probability_cutoff`` attribute (so base_cutoff is
+    None in the listener) and process_streaming() returns a list of floats.
+    """
+
+    def __init__(self, scores: list):
+        self.scores = scores
+        self.calls = 0
+
+    def process_streaming(self, features):
+        self.calls += 1
+        return list(self.scores)
+
+    def reset(self):
+        pass
+
+
+def test_oww_low_score_does_not_fire_without_sleep(monkeypatch, frozen_clock):
+    """An OWW score below the base threshold (0.5) must NOT fire the robot even
+    without the sensitivity curve engaged.  Before the fix, any truthy float
+    (e.g. 0.01) would pass through because the engaged-gate guarded the only
+    numeric check."""
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        "okay_nabu", on_detected=lambda name, score: fired.append((name, score)),
+    )
+    # 0.3 > 0 (truthy) but 0.3 < 0.5 (_DEFAULT_SCORE_BASE) — should NOT fire.
+    det = _FakeOWWDetector(scores=[0.3])
+    assert not hasattr(det, "probability_cutoff")
+
+    assert listener.sensitivity_schedule.engaged is False
+
+    _run_loop_with_fake_audio(listener, {"okay_nabu": det}, monkeypatch, n_frames=4)
+
+    assert fired == [], (
+        "OWW score 0.3 is below the 0.5 base threshold and must not wake the robot; "
+        f"got {fired}"
+    )
+
+
+def test_oww_high_score_fires_without_sleep(monkeypatch, frozen_clock):
+    """An OWW score above the base threshold (0.5) DOES fire the robot when the
+    sensitivity curve is not engaged — proves the gate is permissive for genuine
+    detections, not just restrictive for low noise."""
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        "okay_nabu", on_detected=lambda name, score: fired.append((name, score)),
+    )
+    # 0.8 > 0.5 (_DEFAULT_SCORE_BASE) → should fire.
+    det = _FakeOWWDetector(scores=[0.8])
+
+    assert listener.sensitivity_schedule.engaged is False
+
+    _run_loop_with_fake_audio(listener, {"okay_nabu": det}, monkeypatch, n_frames=4)
+
+    assert any(name == "okay_nabu" for name, _ in fired), (
+        f"OWW score 0.8 exceeds the 0.5 base threshold and must wake the robot; "
+        f"got {fired}"
+    )
+
+
+def test_oww_score_suppressed_during_sleep_plateau(monkeypatch, frozen_clock):
+    """An OWW score that clears the base threshold (0.5) is STILL suppressed
+    if the sleep curve is engaged and the score doesn't clear the raised threshold.
+    (Raised threshold = base + MAX_THRESH_DELTA = 0.5 + 0.12 = 0.62 by default.)"""
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        "okay_nabu", on_detected=lambda name, score: fired.append((name, score)),
+    )
+    # 0.55 > 0.5 (base) but 0.55 < 0.5 + 0.12 (raised) → suppressed in plateau.
+    det = _FakeOWWDetector(scores=[0.55])
+
+    listener.on_sleep(now=T0)
+    frozen_clock[0] = LOCKOUT_END + DEFAULT_LOWSENS_S / 2.0  # mid-plateau
+
+    _run_loop_with_fake_audio(listener, {"okay_nabu": det}, monkeypatch, n_frames=4)
+
+    assert fired == [], (
+        "OWW score 0.55 clears the base 0.5 threshold but not the raised sleep "
+        f"threshold; must not fire in the plateau; got {fired}"
+    )
+
+
 # ---- 5b. listener.is_wake_locked() public read (M91) --------------------
 #
 # The WebUI simulate_wake verb bypasses the audio loop, so it can't see the
