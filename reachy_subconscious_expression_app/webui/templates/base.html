@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Reachy Subconscious Expression — {{ page|capitalize }}</title>
   <link rel="stylesheet" href="/static/style.css">
-  <script defer src="/static/vendor/alpine.min.js"></script>
 </head>
 <body x-data="{
     wsState: null,
@@ -151,5 +150,15 @@
     <span>three threads: conscious · subconscious · guardian</span>
     <span class="muted">design: ~/reachy-boot/DESIGN.md</span>
   </footer>
+
+  <!-- Alpine loads LAST so page-specific component factories (registered by
+       defer scripts inside the content block, e.g. express_picker.js, and the
+       topbar_thumb.js above) are defined on window before Alpine auto-starts.
+       Alpine's bundle ends with queueMicrotask(() => Alpine.start()), which
+       fires as soon as its own script runs; loaded in <head> it walked the DOM
+       and evaluated every x-data BEFORE those factories existed, permanently
+       killing those components ("expressPicker is not defined"). defer
+       preserves document order, so placing it here runs it after them. -->
+  <script defer src="/static/vendor/alpine.min.js"></script>
 </body>
 </html>

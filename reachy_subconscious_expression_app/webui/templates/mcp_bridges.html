@@ -9,9 +9,16 @@
   </p>
 </section>
 
-<section>
-  <h3>Aggregated prompt addendum (live)</h3>
-  <pre class="ascii">{{ aggregated_prompt if aggregated_prompt else "(no servers enabled — addendum is empty)" }}</pre>
+<section class="info-card" style="margin-top:16px">
+  <div class="section-header">
+    <h3 style="margin:0">Aggregated prompt addendum <span class="muted" style="font-size:12px;font-weight:normal">(live)</span></h3>
+    <p class="muted" style="font-size:12px;margin:2px 0 0">Appended to the conv-app system prompt at next chat-thread restart — the concatenation of every enabled server's prompt fragment.</p>
+  </div>
+  {% if aggregated_prompt %}
+    <pre class="ascii" style="margin:0;max-height:180px;overflow:auto">{{ aggregated_prompt }}</pre>
+  {% else %}
+    <p class="muted" style="margin:0;font-style:italic">No servers enabled yet — the addendum is empty. Toggle a bridge on below to populate it.</p>
+  {% endif %}
 </section>
 
 <section x-data="{
@@ -96,55 +103,93 @@
 </section>
 
 <section style="margin-top:24px">
-  <details {% if not custom_bridges %}open{% endif %} style="margin-bottom:12px">
-    <summary style="cursor:pointer;padding:6px 0;font-size:13px">+ Add custom bridge</summary>
-    <p class="muted" style="font-size:13px;margin-top:6px">Bring your own OpenAPI spec. Use <code>${VAR}</code> in env values to reference secrets from <code>~/reachy-boot/.env</code> or the shell environment.</p>
+  <details {% if not custom_bridges %}open{% endif %}>
+    <summary class="btn btn--ghost btn--small" style="cursor:pointer;display:inline-block;list-style:none">+ Add custom bridge</summary>
     <div x-data="{ addBusy: false, result: null, envJsonErr: '',
                    server_id: '', display_name: '', description: '',
                    command: 'uvx', args: 'mcp-openapi-proxy',
                    env_json: '{\n  \042OPENAPI_SPEC_URL\042: \042https://...\042\n}',
-                   prompt_fragment: '' }">
-      <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:12px;border:1px solid var(--border);background:var(--bg-2)">
-        <label>id (unique) <input x-model="server_id" placeholder="my_api" style="width:100%"></label>
-        <label>display name <input x-model="display_name" placeholder="My API" style="width:100%"></label>
-        <label>description <input x-model="description" placeholder="What the LLM can do with this bridge" style="width:100%"></label>
-        <label>command <input x-model="command" style="width:100%"></label>
-        <label>args (comma-separated) <input x-model="args" style="width:100%"></label>
-        <label>env (JSON; use <code>${VAR}</code> for secrets)
-          <textarea x-model="env_json" rows="6" style="width:100%;font-family:var(--mono);font-size:12px"
-                    @input="try { JSON.parse($event.target.value || '{}'); envJsonErr='' } catch(e) { envJsonErr = e.message }"></textarea>
-        </label>
-        <p class="t-danger" style="font-size:11px;margin:2px 0 0" x-show="envJsonErr" x-text="envJsonErr"></p>
-        <label>prompt fragment <textarea x-model="prompt_fragment" rows="2" style="width:100%"></textarea></label>
-        <div class="actions">
-          <button class="btn btn--primary" :disabled="!!envJsonErr || addBusy || !server_id" @click="
-            addBusy = true; result = null;
-            const fd = new FormData();
-            fd.append('server_id', server_id);
-            fd.append('display_name', display_name);
-            fd.append('description', description);
-            fd.append('command', command);
-            fd.append('args', args);
-            fd.append('env_json', env_json);
-            fd.append('prompt_fragment', prompt_fragment);
-            fetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
-              .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-              .then(o => { result = o; addBusy = false; if (o.body.ok) setTimeout(() => location.reload(), 300); });
-          ">Save</button>
-          <template x-if="result">
-            <span :class="result.body.ok ? 't-ok' : 't-danger'"
-                  x-text="result.body.ok ? '✓ added' : ('✗ ' + (result.body.error || 'collision with preloaded'))"></span>
-          </template>
+                   prompt_fragment: '' }"
+         class="info-card" style="margin-top:12px">
+      <div class="section-header">
+        <h3 style="margin:0">New custom bridge</h3>
+        <p class="muted" style="font-size:12px;margin:2px 0 0">Bring your own OpenAPI spec. Use <code>${VAR}</code> in env values to reference secrets from <code>~/reachy-boot/.env</code> or the shell environment.</p>
+      </div>
+
+      <div class="form-grid" style="align-items:stretch">
+        <div class="form-field" style="flex:1 1 200px">
+          <label>Server id <span class="muted">(unique)</span></label>
+          <input x-model="server_id" placeholder="my_api">
         </div>
+        <div class="form-field" style="flex:1 1 200px">
+          <label>Display name</label>
+          <input x-model="display_name" placeholder="My API">
+        </div>
+      </div>
+
+      <div class="form-field" style="margin-top:12px">
+        <label>Description</label>
+        <input x-model="description" placeholder="What the LLM can do with this bridge">
+      </div>
+
+      <div class="form-grid" style="margin-top:12px;align-items:stretch">
+        <div class="form-field" style="flex:1 1 160px">
+          <label>Command</label>
+          <input x-model="command">
+        </div>
+        <div class="form-field" style="flex:2 1 240px">
+          <label>Args <span class="muted">(comma-separated)</span></label>
+          <input x-model="args">
+        </div>
+      </div>
+
+      <div class="form-field" style="margin-top:12px">
+        <label>Env <span class="muted">(JSON — use <code>${VAR}</code> for secrets)</span></label>
+        <textarea x-model="env_json" rows="6"
+                  @input="try { JSON.parse($event.target.value || '{}'); envJsonErr='' } catch(e) { envJsonErr = e.message }"></textarea>
+        <p class="t-danger" style="font-size:11px;margin:2px 0 0" x-show="envJsonErr" x-text="envJsonErr"></p>
+      </div>
+
+      <div class="form-field" style="margin-top:12px">
+        <label>Prompt fragment <span class="muted">(appended to the LLM system prompt when enabled)</span></label>
+        <textarea x-model="prompt_fragment" rows="2"></textarea>
+      </div>
+
+      <div class="actions" style="margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <button class="btn btn--primary" :disabled="!!envJsonErr || addBusy || !server_id" @click="
+          addBusy = true; result = null;
+          const fd = new FormData();
+          fd.append('server_id', server_id);
+          fd.append('display_name', display_name);
+          fd.append('description', description);
+          fd.append('command', command);
+          fd.append('args', args);
+          fd.append('env_json', env_json);
+          fd.append('prompt_fragment', prompt_fragment);
+          fetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
+            .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+            .then(o => { result = o; addBusy = false; if (o.body.ok) setTimeout(() => location.reload(), 300); });
+        ">Save</button>
+        <template x-if="result">
+          <span :class="result.body.ok ? 't-ok' : 't-danger'"
+                x-text="result.body.ok ? '✓ added' : ('✗ ' + (result.body.error || 'collision with preloaded'))"></span>
+        </template>
       </div>
     </div>
   </details>
 </section>
 
+<section style="margin-top:28px">
+  <div class="section-header">
+    <h3 style="margin:0">Servers</h3>
+    <p class="muted" style="font-size:12px;margin:2px 0 0">Toggle a bridge on, then <em>Edit</em> its prompt fragment + tool filter or <em>Test</em> it live.</p>
+  </div>
+</section>
+
 <div class="scroll-x">
-<table class="bridges">
+<table class="bridges" style="font-size:13px">
   <thead>
-    <tr><th></th><th>Server</th><th>Description</th><th>Spec / source</th><th>Filter</th><th></th></tr>
+    <tr><th style="width:36px"></th><th>Server</th><th>Description</th><th>Spec / source</th><th style="width:90px">Filter</th><th style="width:1%;white-space:nowrap"></th></tr>
   </thead>
     {% for s in servers %}
     <tbody x-data='{
@@ -203,7 +248,7 @@
             <small class="muted" style="font-size:10px;display:block" x-text="filterTools ? '(' + filterTools.split(',').length + ' rules)' : '(empty)'"></small>
           </template>
         </td>
-        <td>
+        <td style="white-space:nowrap">
           <button class="btn btn--ghost btn--small" @click="editing = !editing">Edit</button>
           <button class="btn btn--small" @click="
             testing = true; testResult = null;
