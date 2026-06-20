@@ -77,6 +77,7 @@
            data-testid="slack-panel"
            x-data='{
              enabled: {{ "true" if row.enabled else "false" }},
+             savedEnabled: {{ "true" if row.enabled else "false" }},
              channelId: {{ row.channel_id|default("")|tojson }},
              baseUrl: {{ row.public_base_url|default("")|tojson }},
              botSet: {{ "true" if row.secrets.SLACK_BOT_TOKEN.set else "false" }},
@@ -100,6 +101,7 @@
                  .then(o => {
                    this.busy = false;
                    if (o.ok && o.body.ok) {
+                     this.savedEnabled = this.enabled;
                      this.saved = true; setTimeout(() => this.saved = false, 2500);
                    } else { this.error = (o.body && o.body.error) || "save failed"; }
                  })
@@ -175,6 +177,7 @@
       <input type="checkbox" id="slack-enabled" x-model="enabled"
              data-testid="slack-enabled-toggle">
       <label for="slack-enabled">Enabled — fan categorised events to the channel</label>
+      <span class="t-warn" style="font-size:11px" x-show="enabled !== savedEnabled">unsaved</span>
     </div>
 
     <div class="form-field" style="max-width:420px;margin:8px 0">
@@ -192,9 +195,9 @@
     <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">
       <button class="btn btn--primary btn--small" data-testid="slack-save-config"
               :disabled="busy" @click="postConfig()">Save config</button>
-      <span class="saved-flash" x-show="saved" x-cloak data-testid="slack-saved-flash">✓ saved</span>
+      <span class="saved-flash" x-show="saved" x-cloak data-testid="slack-saved-flash" aria-live="polite">✓ saved</span>
       <span class="t-danger" style="font-size:12px" x-show="error" x-cloak
-            x-text="error" data-testid="slack-config-error"></span>
+            x-text="error" data-testid="slack-config-error" aria-live="polite"></span>
     </div>
 
     {# --- masked tokens (set/clear via the credentials path) ------ #}
@@ -241,7 +244,7 @@
       <span class="muted" style="font-size:11px">(stored for a future inbound path; unused for posting)</span>
     </div>
     <span class="saved-flash" x-show="tokenSaved" x-cloak
-          data-testid="slack-token-saved-flash">✓ token updated</span>
+          data-testid="slack-token-saved-flash" aria-live="polite">✓ token updated</span>
 
     {# token set/rotate modal — shared, keyed by tokenModal #}
     <div x-show="tokenModal" x-cloak data-testid="slack-token-modal"
@@ -295,7 +298,7 @@
       </button>
       <span x-show="testResult" x-cloak data-testid="slack-test-result"
             :class="testResult && testResult.ok ? 't-ok' : 't-danger'"
-            style="font-size:12px" x-text="testResult ? testResult.msg : ''"></span>
+            style="font-size:12px" x-text="testResult ? testResult.msg : ''" aria-live="polite"></span>
     </div>
     <p class="muted" style="font-size:11px;margin-top:6px">
       Posts a one-line test message using the already-stored bot token +
@@ -308,6 +311,7 @@
            data-testid="ftp-panel"
            x-data='{
              enabled: {{ "true" if row.enabled else "false" }},
+             savedEnabled: {{ "true" if row.enabled else "false" }},
              host: {{ row.host|default("")|tojson }},
              port: {{ (row.port|default(21))|tojson }},
              user: {{ row.user|default("")|tojson }},
@@ -335,6 +339,7 @@
                  .then(o => {
                    this.busy = false;
                    if (o.ok && o.body.ok) {
+                     this.savedEnabled = this.enabled;
                      this.saved = true; setTimeout(() => this.saved = false, 2500);
                    } else { this.error = (o.body && o.body.error) || "save failed"; }
                  })
@@ -407,6 +412,7 @@
       <input type="checkbox" id="ftp-enabled" x-model="enabled"
              data-testid="ftp-enabled-toggle">
       <label for="ftp-enabled">Enabled — upload detection frames as they're captured</label>
+      <span class="t-warn" style="font-size:11px" x-show="enabled !== savedEnabled">unsaved</span>
     </div>
 
     <div class="form-grid" style="margin:8px 0">
@@ -418,6 +424,7 @@
       <div class="form-field" style="flex:0 1 90px">
         <label for="ftp-port">Port <code>FTP_PORT</code></label>
         <input type="number" id="ftp-port" x-model="port" placeholder="21"
+               min="1" max="65535" inputmode="numeric"
                data-testid="ftp-port">
       </div>
     </div>
@@ -443,9 +450,9 @@
     <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">
       <button class="btn btn--primary btn--small" data-testid="ftp-save-config"
               :disabled="busy" @click="postConfig()">Save config</button>
-      <span class="saved-flash" x-show="saved" x-cloak data-testid="ftp-saved-flash">✓ saved</span>
+      <span class="saved-flash" x-show="saved" x-cloak data-testid="ftp-saved-flash" aria-live="polite">✓ saved</span>
       <span class="t-danger" style="font-size:12px" x-show="error" x-cloak
-            x-text="error" data-testid="ftp-config-error"></span>
+            x-text="error" data-testid="ftp-config-error" aria-live="polite"></span>
     </div>
 
     {# --- masked password (set/clear via the credentials path) ---- #}
@@ -471,7 +478,7 @@
               x-show="pwSet" @click="clearToken('FTP_PASSWORD', 'FTP_PASSWORD')">Clear</button>
     </div>
     <span class="saved-flash" x-show="tokenSaved" x-cloak
-          data-testid="ftp-token-saved-flash">✓ password updated</span>
+          data-testid="ftp-token-saved-flash" aria-live="polite">✓ password updated</span>
 
     {# password set/rotate modal #}
     <div x-show="tokenModal" x-cloak data-testid="ftp-token-modal"
@@ -524,7 +531,7 @@
       </button>
       <span x-show="testResult" x-cloak data-testid="ftp-test-result"
             :class="testResult && testResult.ok ? 't-ok' : 't-danger'"
-            style="font-size:12px" x-text="testResult ? testResult.msg : ''"></span>
+            style="font-size:12px" x-text="testResult ? testResult.msg : ''" aria-live="polite"></span>
     </div>
     <p class="muted" style="font-size:11px;margin-top:6px">
       Uploads a tiny marker file using the stored host/user/password. Requires

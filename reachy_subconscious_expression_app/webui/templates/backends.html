@@ -84,6 +84,9 @@
         </optgroup>
       {% endfor %}
     </select>
+    <p class="muted" style="font-size:11px;margin:4px 0 0">
+      <code>✓</code> = live-probed latency · <code>·</code> = static estimate
+    </p>
   </div>
 
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
@@ -130,20 +133,22 @@
           if (o.ok && o.body.ok) {
             const res = o.body.results || [];
             const nOk = res.filter(x => x.ok).length;
-            testResult = { ok: true, body: { ok: true, model_id: 'all', tool_called: true,
-              tool_name: 'probe_all', tool_args: nOk + '/' + res.length + ' models OK — tiers updated; reload to see new catalog',
-              latency_ms: Math.max(...res.filter(x => x.ok).map(x => x.latency_ms || 0), 0) } };
+            testResult = { summary: nOk + ' / ' + res.length + ' models probed OK — tiers updated', ok: true };
           } else {
             testResult = { ok: false, body: { ok: false, error: (o.body && o.body.error) || 'probe failed' } };
           }
         })
-        .catch(() => { testing = false; testResult = { ok: false, body: { ok: false, error: 'request failed' } }; });
+        .catch(() => { testing = false; testResult = { summary: 'request failed', ok: false }; });
     " style="margin-left:8px" title="Times every catalog model in parallel and re-tiers them.">Probe all + retier</button>
   </div>
 
-  <template x-if="testResult">
+  <template x-if="testResult && testResult.summary">
+    <p :class="testResult.ok ? 't-ok' : 't-danger'" x-text="testResult.summary" style="font-size:12px;margin:4px 0 0"></p>
+  </template>
+
+  <template x-if="testResult && !testResult.summary">
     <div style="margin-top:12px;padding:10px;border:1px solid var(--border);background:var(--bg-2);font-size:13px;border-radius:4px">
-      <template x-if="testResult.body.ok">
+      <template x-if="testResult.body && testResult.body.ok">
         <div>
           <strong class="t-ok" x-text="testResult.body.tool_called ? '✓ chat + tool-call OK' : '⚠ chat OK but no tool_call returned'"></strong>
           <div class="muted">
@@ -161,7 +166,7 @@
           </template>
         </div>
       </template>
-      <template x-if="!testResult.body.ok">
+      <template x-if="testResult.body && !testResult.body.ok">
         <div>
           <strong class="t-danger">✗ probe failed</strong>
           <div class="muted" x-text="testResult.body.error || 'unknown error'"></div>

@@ -112,15 +112,15 @@
           .then(d => { testing = false; testResult = d; })
       "><span x-text="testing ? 'speaking...' : 'Test speak'"></span></button>
       <span class="muted" style="font-size:11px">est. 2–5 s</span>
-      <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span> — live now</span>
-      <span class="t-danger" style="font-size:12px" x-show="error" x-text="error"></span>
-      <span class="muted" style="font-size:12px" x-show="testResult"
+      <span class="saved-flash" x-show="saved" x-transition aria-live="polite">✓ saved at <span x-text="savedAt"></span> — live now</span>
+      <span class="t-danger" style="font-size:12px" x-show="error" x-text="error" aria-live="polite"></span>
+      <span class="muted" style="font-size:12px" x-show="testResult" aria-live="polite"
             x-text="testResult ? (testResult.ok ? '✓ network voice OK' : '✗ ' + (testResult.error || 'failed') + (testResult.hint ? ' — ' + testResult.hint : '')) : ''"></span>
     </div>
   </form>
 </section>
 
-<section class="prompt-card" x-data="{ saved: false, savedAt: null, previewMsg: null }">
+<section class="prompt-card" x-data="{ saved: false, savedAt: null, previewMsg: null, saveErr: '' }">
   <h3>Engine</h3>
   <div class="meta">
     <div>Current: <code>{{ sel.engine_id }}</code></div>
@@ -128,8 +128,11 @@
   <form @submit.prevent="
     const fd = new FormData($el);
     fetch('/voice/select', { method: 'POST', body: fd })
-      .then(r => r.json())
-      .then(d => { saved = d.ok; savedAt = new Date().toLocaleTimeString(); })
+      .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+      .then(o => {
+        if (o.ok && o.body.ok) { saved = true; savedAt = new Date().toLocaleTimeString(); saveErr = ''; }
+        else { saved = false; saveErr = o.body.error || 'save failed'; }
+      })
   ">
     <table class="backends">
       <thead><tr><th></th><th>Engine</th><th>Available</th></tr></thead>
@@ -156,7 +159,8 @@
     </table>
     <div class="actions">
       <button type="submit" class="btn btn--primary">Save</button>
-      <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span></span>
+      <span class="saved-flash" x-show="saved" x-transition aria-live="polite">✓ saved at <span x-text="savedAt"></span></span>
+      <span class="t-danger" x-show="saveErr" x-text="saveErr" aria-live="polite"></span>
     </div>
   </form>
 </section>
@@ -171,15 +175,18 @@
       .then(d => { previewing = false; previewResult = d; })
   ">
     <input type="text" name="text" value="Hello, I am the Reachy Mini robot. How do I sound?" style="width:80%;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
-    <select name="engine" style="padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
-      <option value="">(current)</option>
-      {% for e in sel.available_engines %}{% if e.available %}
-        <option value="{{ e.id }}">{{ e.id }}</option>
-      {% endif %}{% endfor %}
-    </select>
+    <div class="form-field" style="display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle">
+      <label style="font-size:12px;color:var(--muted)">Preview with engine</label>
+      <select name="engine" style="padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
+        <option value="">(current)</option>
+        {% for e in sel.available_engines %}{% if e.available %}
+          <option value="{{ e.id }}">{{ e.id }}</option>
+        {% endif %}{% endfor %}
+      </select>
+    </div>
     <div class="actions">
       <button type="submit" class="btn btn--primary" :disabled="previewing"><span x-text="previewing ? 'speaking...' : 'Speak'"></span></button>
-      <span class="muted" x-show="previewResult" x-text="previewResult ? (previewResult.ok ? '✓ ' + previewResult.engine_id : '✗ ' + (previewResult.error || 'failed')) : ''"></span>
+      <span class="muted" x-show="previewResult" x-text="previewResult ? (previewResult.ok ? '✓ ' + previewResult.engine_id : '✗ ' + (previewResult.error || 'failed')) : ''" aria-live="polite"></span>
     </div>
   </form>
 </section>

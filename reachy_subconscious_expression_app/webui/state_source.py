@@ -217,6 +217,11 @@ class Tool:
     badge: str  # "🤖" | "☁️" | "🔀"
     note: str = ""
 
+    @property
+    def badge_type(self) -> str:
+        """CSS-safe badge type string derived from badge emoji."""
+        return {"🤖": "on-device", "☁️": "cloud"}.get(self.badge, "switch")
+
 
 def tools_by_thread() -> dict[str, list[Tool]]:
     """The hard-coded tool inventory across three threads. Static for M2.

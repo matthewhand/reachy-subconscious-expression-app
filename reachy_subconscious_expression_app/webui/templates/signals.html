@@ -135,7 +135,7 @@
       <p class="muted" style="font-size:11px">No transcript events yet.</p>
     </template>
     <template x-if="transcript.length > 0">
-      <ul style="list-style:none;padding:0;margin:0;font-size:12px">
+      <ul style="list-style:none;padding:0;margin:0;font-size:12px;max-height:240px;overflow-y:auto">
         <template x-for="(t, i) in transcript" :key="i">
           <li style="padding:6px 0;border-bottom:1px solid #1a1a1a">
             <div style="display:flex;gap:8px;align-items:baseline">
@@ -749,13 +749,13 @@
 {% endif %}
 
 <div class="signals-grid">
-  <section id="sec-state">
+  <section id="sec-state" class="info-card">
     <h3>State + transitions</h3>
     <div class="stat-row">
       <span class="label">current state</span>
       <span class="value" x-text="wsState ? wsState.signals.current_state : '...'"></span>
     </div>
-    <p class="muted">Will show: SLEEPING / IDLE / LISTENING / THINKING / SPEAKING / MUTED — last 10 transitions with timestamps.</p>
+    <p class="muted" style="font-size:12px;font-style:italic">State transition history — not yet wired. Subscribe to wsState.signals.current_state when available.</p>
   </section>
 
   <section id="sec-motor">
@@ -818,9 +818,22 @@
   <section id="sec-desires">
     <h3>Recent desires</h3>
     <p class="muted">M5+: tail of the last 10 motion desires with source (tool_call / reaction / ambient), intent, executed Y/N.</p>
-    <ul>
-      <template x-for="d in (wsState && wsState.signals.recent_desires) || []">
-        <li x-text="JSON.stringify(d)"></li>
+    <p class="muted" style="font-size:11px">Raw desire events from the subconscious thread.</p>
+    <ul style="list-style:none;padding:0;margin:0;font-size:12px">
+      <template x-for="(d, i) in (wsState && wsState.signals.recent_desires) || []" :key="i">
+        <li style="padding:4px 0;border-bottom:1px solid #1a1a1a">
+          <template x-if="d && (d.ts !== undefined || d.source !== undefined || d.intent !== undefined)">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:baseline">
+              <span class="muted" style="font-size:10px" x-show="d.ts" x-text="new Date((d.ts || 0) * 1000).toLocaleTimeString()"></span>
+              <span style="color:#9ab;font-size:11px" x-show="d.source" x-text="d.source"></span>
+              <span x-show="d.intent" x-text="d.intent"></span>
+              <span class="muted" style="font-size:11px" x-show="d.executed !== undefined" x-text="d.executed ? 'executed' : 'skipped'"></span>
+            </div>
+          </template>
+          <template x-if="!(d && (d.ts !== undefined || d.source !== undefined || d.intent !== undefined))">
+            <pre class="ascii" style="font-size:10px;max-height:120px;overflow:auto;margin:0" x-text="JSON.stringify(d, null, 2)"></pre>
+          </template>
+        </li>
       </template>
     </ul>
   </section>

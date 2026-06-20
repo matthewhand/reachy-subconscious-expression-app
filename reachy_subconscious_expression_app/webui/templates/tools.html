@@ -10,18 +10,18 @@
 <div class="tools-grid">
   {% for thread_name in ["conscious", "subconscious", "guardian"] %}
     <section class="thread-col" data-testid="tools-col-{{ thread_name }}">
-      <h3>{{ thread_name|upper }}
+      <h3>{{ thread_name|title }}
         <span class="badge" data-testid="tools-count-{{ thread_name }}"
-              style="font-size:11px;vertical-align:middle">{{ tools[thread_name]|length }}</span>
+              style="font-size:11px;vertical-align:middle">{{ (tools[thread_name] | default([]))|length }}</span>
       </h3>
-      {% if not tools[thread_name] %}
+      {% if not tools[thread_name] | default([]) %}
         {{ empty_state('No tools on this thread.', testid='tools-empty-' ~ thread_name) }}
       {% endif %}
       <ul>
-        {% for t in tools[thread_name] %}
+        {% for t in tools[thread_name] | default([]) %}
           <li>
             <code>{{ t.signature }}</code>
-            <span class="badge {% if t.badge == '🤖' %}on-device{% elif t.badge == '☁️' %}cloud{% else %}switch{% endif %}">{{ t.badge }}</span>
+            <span class="badge {% if t.badge_type == 'on-device' %}on-device{% elif t.badge_type == 'cloud' %}cloud{% else %}switch{% endif %}">{{ t.badge }}</span>
             {% if t.note %}<div class="note muted">{{ t.note }}</div>{% endif %}
           </li>
         {% endfor %}

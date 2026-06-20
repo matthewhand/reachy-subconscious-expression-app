@@ -475,6 +475,9 @@
       <template x-if="lockedOn">
         <div style="margin-top:8px" data-testid="guard-lockon">
           {{ state_badge('idle', '🔒 LOCKED ON') }}
+          <span class="muted" style="font-size:11px"
+                x-show="lockedOn && trackedLabel"
+                x-text="'— ' + trackedLabel"></span>
         </div>
       </template>
       <template x-if="engaged === false">
@@ -896,6 +899,7 @@
                 stroke-linecap="round"
                 x-show="bodyYaw != null"
                 :transform="'rotate(' + curYawNum().toFixed(1) + ' 60 64)'"
+                style="transition: transform 400ms ease"
                 data-testid="guard-base-dial-needle"/>
           <!-- robot pivot icon -->
           <circle cx="60" cy="64" r="6" fill="#1b1b20" stroke="#444" stroke-width="1.5"/>

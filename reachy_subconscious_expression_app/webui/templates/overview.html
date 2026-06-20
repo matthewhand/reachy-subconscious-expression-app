@@ -17,6 +17,9 @@
         persona: null,
         poll: null,
         stateColor(s) {
+          /* TODO: CSS var migration — these raw hex values bypass CSS custom
+             properties. Replace with computed var(--...) lookups once the
+             design-system tokens are wired into JS. */
           return ({
             SLEEPING:  '#6b7280',  /* gray   */
             IDLE:      '#2563eb',  /* blue   */
@@ -46,7 +49,7 @@
     <span x-show="guardian && guardian.wake_word_armed === true"
           class="t-ok" style="font-size:11px;font-weight:600">wake word ARMED</span>
     <span x-show="guardian && guardian.wake_word_armed === false"
-          style="font-size:11px;color:#dc2626;font-weight:600">wake word disarmed</span>
+          class="t-danger" style="font-size:11px;font-weight:600">wake word disarmed</span>
     <span x-show="!guardian || guardian.wake_word_armed === null"
           style="font-size:11px;color:#888">wake word: unknown</span>
 
@@ -135,6 +138,7 @@
   <div class="persona-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:12px">
     {% for p in personas %}
       <div class="persona-card{{ ' selected' if p.id == current_id else '' }}"
+           {% if p.id not in armed %}title="Wake word not armed — this persona won't respond to voice"{% endif %}
            style="border:1px solid var(--border,#333);border-radius:10px;padding:14px;
                   {% if p.id == current_id %}box-shadow:0 0 0 2px var(--accent,#4a9eff);{% endif %}
                   {% if p.id not in armed %}opacity:.55;{% endif %}">

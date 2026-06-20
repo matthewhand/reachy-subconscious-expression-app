@@ -15,10 +15,12 @@
 <section x-data="{
     rows: [],
     err: '',
+    lastFetched: null,
     async load() {
       try {
         const b = await (await fetch('/diary/summary')).json();
         this.rows = b.rows || [];
+        this.lastFetched = Date.now();
       } catch (e) { this.err = 'summary load failed'; }
     },
     badge(v) {
@@ -29,7 +31,11 @@
     },
   }" x-init="load(); setInterval(() => load(), 10000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
-  <h3 style="margin-bottom:4px">Curation summary</h3>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">
+    <h3 style="margin:0">Curation summary</h3>
+    <span class="muted" style="font-size:11px" x-show="lastFetched"
+          x-text="'updated ' + Math.round((Date.now() - lastFetched)/1000) + 's ago'"></span>
+  </div>
   <p class="muted" style="font-size:11px;margin-top:0">
     Worst-first. <code>verdict</code> is derived from how often the move ends
     off-neutral (facing down OR tilted sideways). <code>worst pitch</code> is
@@ -85,11 +91,13 @@
     pageSize: 25,
     expanded: false,
     err: '',
+    lastFetched: null,
     async load() {
       try {
         const b = await (await fetch('/diary/data?limit=' + this.limit)).json();
         this.entries = b.entries || [];
         this.count = b.count || 0;
+        this.lastFetched = Date.now();
       } catch (e) { this.err = 'log load failed'; }
     },
     get visible() {
@@ -98,17 +106,22 @@
     fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
   }" x-init="load(); setInterval(() => load(), 5000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:18px">
-  <h3 style="margin-bottom:4px">Recent activity
-    <span class="muted" style="font-size:11px;font-weight:400"
-          data-testid="diary-log-count"
-          x-text="'(showing ' + visible.length + ' of ' + count + ')'"></span>
-  </h3>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">
+    <h3 style="margin:0">Recent activity
+      <span class="muted" style="font-size:11px;font-weight:400"
+            data-testid="diary-log-count"
+            x-text="'(showing ' + visible.length + ' of ' + count + ')'"></span>
+    </h3>
+    <span class="muted" style="font-size:11px" x-show="lastFetched"
+          x-text="'updated ' + Math.round((Date.now() - lastFetched)/1000) + 's ago'"></span>
+  </div>
   <div x-show="err" class="t-danger" style="font-size:12px" x-text="err"></div>
   <div x-show="!entries.length && !err" class="muted" style="font-size:12px"
        data-testid="diary-log-empty">
     No activity recorded yet — play an expression or run guard mode.
   </div>
-  <table x-show="entries.length" style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
+  <div class="scroll-x" x-show="entries.length">
+  <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
     <thead>
       <tr style="text-align:left;color:#888;border-bottom:1px solid #2a2a2a">
         <th style="padding:4px 6px">When</th>
@@ -138,10 +151,11 @@
       </template>
     </tbody>
   </table>
+  </div>
   <div x-show="entries.length > pageSize" style="margin-top:8px">
     <button type="button" class="btn btn--ghost btn--small"
             data-testid="diary-log-toggle"
-            @click="expanded = !expanded"
+            @click="expanded = !expanded; if (!expanded) $el.closest('section').scrollIntoView({behavior:'smooth'})"
             x-text="expanded ? 'Show less' : ('Show all ' + count + ' entries')"></button>
   </div>
 </section>

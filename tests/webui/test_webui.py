@@ -134,7 +134,7 @@ def test_backends_status_is_a_badge_not_bare_text(client, monkeypatch):
 def test_tools_has_all_three_threads(client):
     r = client.get("/tools")
     assert r.status_code == 200
-    for thread in ("CONSCIOUS", "SUBCONSCIOUS", "GUARDIAN"):
+    for thread in ("Conscious", "Subconscious", "Guardian"):
         assert thread in r.text
 
 

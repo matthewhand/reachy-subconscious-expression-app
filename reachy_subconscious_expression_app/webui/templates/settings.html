@@ -47,7 +47,7 @@
           body: JSON.stringify(body),
         });
         const b = await r.json();
-        if (r.ok && b.ok) { s.value = b.value; s._msg = 'saved ✓'; }
+        if (r.ok && b.ok) { s.value = b.value; s._msg = 'saved ✓'; setTimeout(() => { if (s._msg === 'saved ✓') s._msg = ''; }, 4000); }
         else { s._msg = b.error || 'rejected'; }
       } catch (e) { s._msg = 'save failed'; }
       s._busy = false;
@@ -57,7 +57,7 @@
       try {
         const r = await fetch('/config/' + s.key, { method: 'DELETE' });
         const b = await r.json();
-        if (r.ok && b.ok) { s.value = b.value; s._msg = 'reset to default ✓'; }
+        if (r.ok && b.ok) { s.value = b.value; s._msg = 'reset to default ✓'; setTimeout(() => { if (s._msg === 'reset to default ✓') s._msg = ''; }, 4000); }
         else { s._msg = b.error || 'rejected'; }
       } catch (e) { s._msg = 'reset failed'; }
       s._busy = false;
@@ -128,7 +128,7 @@
             <button type="button" class="btn btn--ghost" x-show="s.resettable" :disabled="s._busy"
                     :title="s._busy ? 'Working…' : ''"
                     @click="reset(s)" :data-testid="s.key + '-reset'">Reset to default</button>
-            <span style="font-size:11px;color:#888" x-text="s._msg"></span>
+            <span style="font-size:11px;color:#888" x-text="s._msg" aria-live="polite"></span>
           </div>
         </div>
       </template>
@@ -146,8 +146,7 @@
        from the persistent registry settings above — so it keeps its own
        panel. The notification-LLM toggles that used to sit alongside it are
        plain registry settings now (notify_* cards in Behaviour). -->
-  <div class="info-card" style="margin-top:16px">
-  <div class="settings-card" x-data="{
+  <div class="settings-card" style="margin-top:16px" x-data="{
       active: false,
       minutes: 30,
       remaining: null,
@@ -192,13 +191,11 @@
         <input type="number" min="1" step="1" x-model="minutes" data-testid="quiet-minutes"
                style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
       </label>
-      <button type="button" class="btn" @click="enable()" data-testid="quiet-enable">
-        <span x-text="active ? 'Extend' : 'Quiet for N min'"></span>
-      </button>
+      <button type="button" class="btn" @click="enable()" data-testid="quiet-enable"
+              x-text="active ? 'Extend for ' + minutes + ' min' : 'Quiet for ' + minutes + ' min'"></button>
       <button type="button" class="btn" @click="disable()" data-testid="quiet-disable" x-show="active">Turn off</button>
-      <span style="font-size:11px;color:#888" x-text="msg"></span>
+      <span style="font-size:11px;color:#888" x-text="msg" aria-live="polite"></span>
     </div>
-  </div>
   </div>
 
   <!-- Night-time volume (M58). Like quiet mode above, this keeps its own
@@ -207,8 +204,7 @@
        generic bool/number/choice renderer doesn't model. The /night_volume
        routes use merge semantics; Save posts the full set of fields. The
        scheduler re-reads the file every minute, so edits apply live. -->
-  <div class="info-card" style="margin-top:16px">
-  <div class="settings-card" x-data="{
+  <div class="settings-card" style="margin-top:16px" x-data="{
       phase: null,
       pre_night: null,
       enabled: true,
@@ -240,6 +236,7 @@
           const b = await r.json();
           if (r.ok && b.ok) {
             this.msg = 'saved ✓';
+            setTimeout(() => { if (this.msg === 'saved ✓') this.msg = ''; }, 4000);
             this.phase = b.phase || this.phase;
             await this.load(true);
           } else { this.msg = b.error || 'rejected'; }
@@ -291,9 +288,8 @@
                style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
       </label>
       <button type="button" class="btn" @click="save()" data-testid="night-volume-save">Save</button>
-      <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg"></span>
+      <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg" aria-live="polite"></span>
     </div>
-  </div>
   </div>
   {% endcall %}
 
@@ -415,9 +411,9 @@
             .then(r => r.json())
             .then(d => { testing = false; testResult = d; })
         "><span x-text="testing ? 'checking...' : 'Test endpoint'"></span></button>
-        <span class="saved-flash" x-show="saved" x-transition>✓ saved at <span x-text="savedAt"></span> — live now</span>
-        <span class="t-danger" style="font-size:12px" x-show="error" x-text="error"></span>
-        <span class="muted" style="font-size:12px" x-show="testResult"
+        <span class="saved-flash" x-show="saved" x-transition aria-live="polite">✓ saved at <span x-text="savedAt"></span> — live now</span>
+        <span class="t-danger" style="font-size:12px" x-show="error" x-text="error" aria-live="polite"></span>
+        <span class="muted" style="font-size:12px" x-show="testResult" aria-live="polite"
               x-text="testResult ? (testResult.ok ? '✓ deep-pass endpoint OK' + (testResult.labels ? ' — saw: ' + testResult.labels.join(', ') : ' (no labels)') : '✗ ' + (testResult.error || 'failed') + (testResult.hint ? ' — ' + testResult.hint : '')) : ''"></span>
       </div>
     </form>
@@ -435,8 +431,7 @@
        controller's detector chain re-reads it every poll (~10 s), so the
        change ripples without a restart. 'auto' clears the override and lets
        the detector chain (sysfs, AC fallback) decide. -->
-  <div class="info-card" style="margin-top:16px">
-  <div class="settings-card" x-data="{
+  <div class="settings-card" style="margin-top:16px" x-data="{
       source: null,
       detector: null,
       profile: null,
@@ -467,7 +462,7 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ override: this.override }) });
           const b = await r.json();
-          if (r.ok && b.ok) { this.msg = 'saved ✓'; await this.load(true); }
+          if (r.ok && b.ok) { this.msg = 'saved ✓'; setTimeout(() => { if (this.msg === 'saved ✓') this.msg = ''; }, 4000); await this.load(true); }
           else { this.msg = b.error || 'rejected'; }
         } catch (e) { this.msg = 'save failed'; }
       },
@@ -506,9 +501,8 @@
         <span>Force battery</span>
       </label>
       <button type="button" class="btn" @click="save()" data-testid="power-save">Save</button>
-      <span style="font-size:11px;color:#888" x-text="msg" data-testid="power-msg"></span>
+      <span style="font-size:11px;color:#888" x-text="msg" data-testid="power-msg" aria-live="polite"></span>
     </div>
-  </div>
   </div>
   {% endcall %}
 
