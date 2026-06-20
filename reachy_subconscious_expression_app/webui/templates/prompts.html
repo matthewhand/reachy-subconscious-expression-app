@@ -22,7 +22,19 @@
              "text": {{ p.text|tojson }},
              "loaded": {{ p.text|tojson }},
              "resetBusy": false,
-             "resetError": null
+             "resetError": null,
+             "confirmReset": false,
+             doReset() {
+               this.resetBusy = true; this.resetError = null;
+               fetch("/prompts/default?name=" + encodeURIComponent("{{ p.name }}"))
+                 .then(r => r.json())
+                 .then(d => {
+                   this.resetBusy = false;
+                   if (d.ok) { this.text = d.default; }
+                   else { this.resetError = d.error || "failed to load default"; }
+                 })
+                 .catch(() => { this.resetBusy = false; this.resetError = "failed to load default"; });
+             }
            }'
            @beforeunload.window="if (text !== loaded) { $event.preventDefault(); $event.returnValue = ''; }">
     <h3>{{ p.name }}</h3>
@@ -39,7 +51,7 @@
         .then(o => {
           saveBusy = false;
           if (o.ok && o.body.ok) {
-            saved = true; savedAt = new Date().toLocaleTimeString(); loaded = text;
+            saved = true; savedAt = new Date().toLocaleTimeString(); loaded = text; saveError = null;
           } else { saveError = (o.body && o.body.error) || 'save failed'; }
         })
         .catch(() => { saveBusy = false; saveError = 'request failed'; })
@@ -57,25 +69,14 @@
         <button type="button" class="btn btn--ghost"
                 data-testid="prompt-discard-{{ slug }}"
                 x-show="text !== loaded"
-                @click="text = loaded; msg = ''; ok = null">Discard changes</button>
+                @click="text = loaded; saveError = null; saved = false">Discard changes</button>
         <button type="submit" class="btn btn--primary"
                 data-testid="prompt-save-{{ slug }}"
                 :disabled="saveBusy"
                 x-text="saveBusy ? 'Saving…' : (text !== loaded ? 'Save (unsaved changes)' : 'Save')"></button>
         <button type="button" class="btn"
                 data-testid="prompt-reset-{{ slug }}"
-                :disabled="resetBusy" @click="
-          if (!confirm('Replace the editor contents of {{ p.name }} with the stock default? Nothing is written until you press Save.')) return;
-          resetBusy = true; resetError = null;
-          fetch('/prompts/default?name=' + encodeURIComponent('{{ p.name }}'))
-            .then(r => r.json())
-            .then(d => {
-              resetBusy = false;
-              if (d.ok) { text = d.default; }
-              else { resetError = d.error || 'failed to load default'; }
-            })
-            .catch(() => { resetBusy = false; resetError = 'failed to load default'; });
-        ">Reset to default</button>
+                :disabled="resetBusy" @click="confirmReset = true">Reset to default</button>
         <span class="badge" style="color:var(--accent);border-color:var(--accent-dim)"
               data-testid="prompt-dirty-{{ slug }}"
               x-show="text !== loaded" x-transition>unsaved changes</span>
@@ -83,11 +84,21 @@
           ✓ saved at <span x-text="savedAt"></span>
         </span>
         <span class="t-danger" style="font-size:11px" x-show="saveError"
-              x-text="saveError"></span>
+              x-text="saveError" aria-live="polite"></span>
         <span class="t-danger" style="font-size:11px" x-show="resetError"
-              x-text="resetError"></span>
+              x-text="resetError" aria-live="polite"></span>
       </div>
     </form>
+    <div x-show="confirmReset" class="modal-overlay" @click.self="confirmReset = false" x-cloak>
+      <div class="modal-card">
+        <h3 style="margin-top:0">Reset to default?</h3>
+        <p class="muted" style="font-size:13px">This replaces the current editor contents with the stock default for this prompt. Any unsaved changes will be lost.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+          <button class="btn btn--ghost" @click="confirmReset = false">Cancel</button>
+          <button class="btn btn--danger" :disabled="resetBusy" @click="confirmReset = false; doReset()">Reset</button>
+        </div>
+      </div>
+    </div>
   </section>
 {% else %}
   {{ empty_state('No prompts configured.', 'System prompts are loaded from disk at startup — check that the prompts directory exists.', testid='prompts-empty') }}

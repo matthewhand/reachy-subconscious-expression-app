@@ -23,9 +23,19 @@
   error: null,
   jsonErr: '',
   confirmClear: false,
-  doClear() {
-    fetch('/mcp_bridges/base/clear', { method: 'POST' })
-      .then(() => location.reload());
+  clearBusy: false,
+  clearError: '',
+  async doClear() {
+    clearBusy = true; clearError = '';
+    try {
+      const r = await fetch('/mcp_bridges/base/clear', { method: 'POST' });
+      if (r.ok) { location.reload(); }
+      else {
+        const b = await r.json().catch(() => ({}));
+        clearError = b.error || 'clear failed';
+      }
+    } catch(e) { clearError = 'request failed'; }
+    finally { clearBusy = false; }
   }
 }" style="margin-top:20px">
   <h3>Base launch config <span class="muted" style="font-size:12px;font-weight:normal">(Claude-Desktop-style mcpServers JSON; overlaid by enabled servers below)</span></h3>
@@ -70,13 +80,14 @@
     </div>
   </div>
 
-  <div x-show="confirmClear" class="modal-overlay" @click.self="confirmClear = false">
+  <div x-show="confirmClear" x-cloak class="modal-overlay" @click.self="confirmClear = false">
     <div class="modal-card">
       <h3 style="margin-top:0">Clear bridge config?</h3>
       <p class="muted" style="font-size:13px">This resets the base config to defaults. Download a backup first if needed.</p>
+      <span class="t-danger" x-show="clearError" x-text="clearError" aria-live="polite" style="font-size:12px"></span>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
         <button class="btn btn--ghost" @click="confirmClear = false">Cancel</button>
-        <button class="btn btn--danger" @click="confirmClear = false; doClear()">Clear</button>
+        <button class="btn btn--danger" :disabled="clearBusy" @click="confirmClear = false; doClear()">Clear</button>
       </div>
     </div>
   </div>
@@ -139,26 +150,41 @@
           "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
           "editing": false,
           "fragmentSaved": false,
+          "fragmentError": "",
           "filterSaved": false,
+          "filterError": "",
           "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson }},
           "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson }},
           "testing": false,
           "testResult": null,
           "confirmDelete": false,
-          doDelete() {
-            const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
-            fetch("/mcp_bridges/remove", { method: "POST", body: fd })
-              .then(() => location.reload());
+          "deleteBusy": false,
+          "deleteError": "",
+          async doDelete() {
+            this.deleteBusy = true; this.deleteError = "";
+            try {
+              const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
+              const r = await fetch("/mcp_bridges/remove", { method: "POST", body: fd });
+              if (r.ok) { location.reload(); }
+              else {
+                const b = await r.json().catch(() => ({}));
+                this.deleteError = b.error || "delete failed";
+              }
+            } catch(e) { this.deleteError = "request failed"; }
+            finally { this.deleteBusy = false; }
           }
         }'>
       <tr class="{{ 'selected' if s.enabled else '' }}">
         <td>
           <input type="checkbox" :checked="enabled" @change="
+            const prev = enabled;
             const fd = new FormData();
             fd.append('server_id', '{{ s.id }}');
             fd.append('enabled', $event.target.checked ? '1' : '0');
             fetch('/mcp_bridges/toggle', { method: 'POST', body: fd })
-              .then(r => r.json()).then(d => { enabled = d.enabled; });
+              .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+              .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
+              .catch(() => { enabled = prev; });
           ">
         </td>
         <td>
@@ -198,13 +224,20 @@
                       style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
             <div class="actions">
               <button class="btn btn--primary" @click="
+                fragmentError = '';
                 const fd = new FormData();
                 fd.append('server_id', '{{ s.id }}');
                 fd.append('text', fragment);
                 fetch('/mcp_bridges/prompt_fragment', { method: 'POST', body: fd })
-                  .then(r => r.json()).then(d => { fragmentSaved = d.ok; setTimeout(() => fragmentSaved = false, 3000); });
+                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                  .then(o => {
+                    if (o.ok && o.body.ok) { fragmentSaved = true; setTimeout(() => fragmentSaved = false, 3000); }
+                    else { fragmentError = o.body.error || 'save failed'; }
+                  })
+                  .catch(() => { fragmentError = 'request failed'; });
               ">Save</button>
               <span class="saved-flash" x-show="fragmentSaved" x-transition>✓ saved</span>
+              <span class="t-danger" x-show="fragmentError" x-text="fragmentError" aria-live="polite" style="font-size:12px"></span>
             </div>
 
             <label style="font-size:11px;color:var(--muted);margin-top:8px">Tool filter</label>
@@ -219,14 +252,21 @@
                    :disabled="filterMode === 'none'">
             <div class="actions">
               <button class="btn btn--primary" @click="
+                filterError = '';
                 const fd = new FormData();
                 fd.append('server_id', '{{ s.id }}');
                 fd.append('mode', filterMode);
                 fd.append('tools', filterTools);
                 fetch('/mcp_bridges/tool_filter', { method: 'POST', body: fd })
-                  .then(r => r.json()).then(d => { filterSaved = d.ok; setTimeout(() => filterSaved = false, 3000); });
+                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                  .then(o => {
+                    if (o.ok && o.body.ok) { filterSaved = true; setTimeout(() => filterSaved = false, 3000); }
+                    else { filterError = o.body.error || 'save failed'; }
+                  })
+                  .catch(() => { filterError = 'request failed'; });
               ">Save</button>
               <span class="saved-flash" x-show="filterSaved" x-transition>✓ saved</span>
+              <span class="t-danger" x-show="filterError" x-text="filterError" aria-live="polite" style="font-size:12px"></span>
             </div>
 
             <template x-if="testing">
@@ -258,9 +298,10 @@
             <div class="modal-card">
               <h3 style="margin-top:0">Delete bridge?</h3>
               <p class="muted" style="font-size:13px">This removes the custom bridge configuration. It cannot be undone.</p>
+              <span class="t-danger" x-show="deleteError" x-text="deleteError" aria-live="polite" style="font-size:12px"></span>
               <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
                 <button class="btn btn--ghost" @click="confirmDelete = false">Cancel</button>
-                <button class="btn btn--danger" @click="confirmDelete = false; doDelete()">Delete</button>
+                <button class="btn btn--danger" :disabled="deleteBusy" @click="confirmDelete = false; doDelete()">Delete</button>
               </div>
             </div>
           </div>

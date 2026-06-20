@@ -30,7 +30,7 @@
 <section>
   <h3>{{ skills | length }} skill(s) loaded</h3>
   {% for s in skills %}
-    <section x-data='{ "showBody": false, "body": null, "busy": false }'
+    <section x-data='{ "showBody": false, "body": null, "busy": false, "fetchError": "", "skillName": {{ s.frontmatter.name | tojson }} }'
              style="margin-top:14px;padding:10px;border:1px solid var(--border);background:var(--bg-2)">
       <h4 style="margin:0 0 4px 0">
         <code>{{ s.frontmatter.name }}</code>
@@ -45,11 +45,18 @@
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
         <button class="btn btn--ghost" :disabled="busy" @click="
           if (showBody) { showBody = false; return; }
-          busy = true;
-          const name = encodeURIComponent('{{ s.frontmatter.name | replace("'", "\\'") }}');
+          busy = true; fetchError = '';
+          const name = encodeURIComponent(this.skillName);
           fetch('/skills/' + name)
-            .then(r => r.json()).then(d => { body = d.body || d.error; busy = false; showBody = true; });
+            .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+            .then(o => {
+              busy = false;
+              if (o.ok && o.body.ok) { body = o.body.body; showBody = true; }
+              else { body = null; fetchError = o.body.error || 'failed to load'; showBody = false; }
+            })
+            .catch(e => { busy = false; body = 'Request failed — check network'; showBody = true; });
         " x-text="busy ? 'Loading…' : (showBody ? 'Hide body' : 'Preview body (what the LLM sees)')"></button>
+        <span class="t-danger" style="font-size:12px" x-show="fetchError" x-text="fetchError"></span>
       </div>
       <template x-if="showBody">
         <pre class="ascii" style="font-size:11px;margin-top:6px;max-height:360px;overflow:auto" x-text="body"></pre>

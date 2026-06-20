@@ -47,7 +47,7 @@
 {%- macro section_header(title, hint='', testid=None) -%}
   <div class="section-header"
        {%- if testid %} data-testid="{{ testid }}"{% endif %}>
-    <h3 style="margin:0 0 2px">{{ title }}</h3>
+    <h3>{{ title }}</h3>
     {%- if hint %}
       <p class="muted" style="font-size:12px;margin:0 0 8px">{{ hint }}</p>
     {%- endif %}

@@ -32,9 +32,17 @@
       return ({ silent: '#6b7280', quiet: '#84d68a', normal: '#f9c66b', loud: '#ff6b7a' })[c] || '#6b7280';
     },
   }" x-init="
-  const ws = new WebSocket(`ws://${location.host}/ws/state`);
-  ws.onmessage = e => wsState = JSON.parse(e.data);
-  ws.onerror = () => console.warn('ws error');
+  const connectWS = () => {
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const ws = new WebSocket(`${proto}${location.host}/ws/state`);
+    ws.onmessage = e => { this.wsState = JSON.parse(e.data); };
+    ws.onerror = () => console.warn('ws error');
+    ws.onclose = () => {
+      this.wsState = null;
+      setTimeout(connectWS, 3000);
+    };
+  };
+  connectWS();
 ">
   <header>
     <div class="brand">
@@ -45,7 +53,7 @@
     <!-- M75 — global quick-access bar: live noise ticker + always-on e-stop.
          Present on every page (lives in base.html), so the kill is one click
          away no matter where the operator is. -->
-    <div class="topbar-actions">
+    <div class="topbar-actions" x-cloak>
       {% if topbar_thumb %}
       <!-- M94 — most-recent guard-camera capture, polled gently (15 s) from
            the read-only /guard/latest_capture route; clicks through to the
@@ -89,7 +97,7 @@
       <span class="estop-msg" x-show="killMsg" x-text="killMsg"></span>
     </div>
 
-    <div class="live-state" x-show="wsState">
+    <div class="live-state" x-cloak x-show="wsState">
       <span class="ws-dot"></span>
       <template x-if="wsState && wsState.signals && wsState.signals.current_state && wsState.signals.current_state !== '(M5+) not yet wired'">
         <span class="chip"

@@ -103,15 +103,21 @@
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select data-testid="wake-mode-{{ w.name }}"
                         title="{{ w.mode }}"
+                        :disabled="!$root.armed.includes('{{ w.name }}')"
                         @change="async (e) => {
                           modeMsg = ''; modeOk = null;
-                          const r = await fetch('/wake_words/mode', { method: 'POST',
-                            headers: {'Content-Type': 'application/json'},
-                            body: JSON.stringify({ model: '{{ w.name }}', mode: e.target.value }) });
-                          const b = await r.json();
-                          modeOk = r.ok && b.ok;
-                          modeMsg = modeOk ? '✓' : (b.error || '!');
-                          setTimeout(() => { modeMsg = ''; }, 3000);
+                          try {
+                            const r = await fetch('/wake_words/mode', { method: 'POST',
+                              headers: {'Content-Type': 'application/json'},
+                              body: JSON.stringify({ model: '{{ w.name }}', mode: e.target.value }) });
+                            const b = await r.json();
+                            modeOk = r.ok && b.ok;
+                            modeMsg = modeOk ? '✓' : (b.error || '!');
+                            setTimeout(() => { modeMsg = ''; }, 3000);
+                          } catch(e) {
+                            modeOk = false; modeMsg = 'failed';
+                            setTimeout(() => { modeMsg = ''; }, 3000);
+                          }
                         }">
                   <option value="expressive_chat"
                           {% if modes[w.name] == 'expressive_chat' %}selected{% endif %}>expressive_chat</option>

@@ -54,6 +54,7 @@
           $el.querySelector('input[name=key]').value = '';
         } else { error = (o.body && o.body.error) || 'save failed'; }
       })
+      .catch(e => { busy = false; error = 'request failed'; })
   ">
     <div style="display:flex;flex-wrap:wrap;gap:12px">
       <div class="form-field" style="display:flex;flex-direction:column;gap:4px;min-width:180px;flex:1 1 260px">
@@ -110,6 +111,7 @@
             headers: { 'Content-Type': 'application/json' }, body: '{}' })
           .then(r => r.json())
           .then(d => { testing = false; testResult = d; })
+          .catch(e => { testing = false; error = 'request failed'; })
       "><span x-text="testing ? 'speaking...' : 'Test speak'"></span></button>
       <span class="muted" style="font-size:11px">est. 2–5 s</span>
       <span class="saved-flash" x-show="saved" x-transition aria-live="polite">✓ saved at <span x-text="savedAt"></span> — live now</span>
@@ -120,19 +122,24 @@
   </form>
 </section>
 
-<section class="prompt-card" x-data="{ saved: false, savedAt: null, previewMsg: null, saveErr: '' }">
+<section class="prompt-card" x-data="{ saved: false, savedAt: null, previewMsg: null, saveErr: '', busy: false, currentEngine: '{{ sel.engine_id }}' }">
   <h3>Engine</h3>
   <div class="meta">
-    <div>Current: <code>{{ sel.engine_id }}</code></div>
+    <div>Current: <code x-text="currentEngine"></code></div>
   </div>
   <form @submit.prevent="
+    busy = true; saved = false; saveErr = '';
     const fd = new FormData($el);
     fetch('/voice/select', { method: 'POST', body: fd })
       .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
       .then(o => {
-        if (o.ok && o.body.ok) { saved = true; savedAt = new Date().toLocaleTimeString(); saveErr = ''; }
-        else { saved = false; saveErr = o.body.error || 'save failed'; }
+        busy = false;
+        if (o.ok && o.body.ok) {
+          saved = true; savedAt = new Date().toLocaleTimeString(); saveErr = '';
+          currentEngine = o.body.engine_id || currentEngine;
+        } else { saved = false; saveErr = o.body.error || 'save failed'; }
       })
+      .catch(e => { busy = false; saveErr = 'request failed'; })
   ">
     <table class="backends">
       <thead><tr><th></th><th>Engine</th><th>Available</th></tr></thead>
@@ -158,7 +165,8 @@
       </tbody>
     </table>
     <div class="actions">
-      <button type="submit" class="btn btn--primary">Save</button>
+      <button type="submit" class="btn btn--primary" :disabled="busy"
+              :title="busy ? 'Saving…' : ''">Save</button>
       <span class="saved-flash" x-show="saved" x-transition aria-live="polite">✓ saved at <span x-text="savedAt"></span></span>
       <span class="t-danger" x-show="saveErr" x-text="saveErr" aria-live="polite"></span>
     </div>
@@ -173,6 +181,7 @@
     fetch('/voice/preview', { method: 'POST', body: fd })
       .then(r => r.json())
       .then(d => { previewing = false; previewResult = d; })
+      .catch(e => { previewing = false; previewResult = { ok: false, error: 'request failed' }; })
   ">
     <input type="text" name="text" value="Hello, I am the Reachy Mini robot. How do I sound?" style="width:80%;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
     <div class="form-field" style="display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle">
@@ -186,7 +195,8 @@
     </div>
     <div class="actions">
       <button type="submit" class="btn btn--primary" :disabled="previewing"><span x-text="previewing ? 'speaking...' : 'Speak'"></span></button>
-      <span class="muted" x-show="previewResult" x-text="previewResult ? (previewResult.ok ? '✓ ' + previewResult.engine_id : '✗ ' + (previewResult.error || 'failed')) : ''" aria-live="polite"></span>
+      <span :class="previewResult && !previewResult.ok ? 't-danger' : 'muted'"
+            x-show="previewResult" x-text="previewResult ? (previewResult.ok ? '✓ ' + previewResult.engine_id : '✗ ' + (previewResult.error || 'failed')) : ''" aria-live="polite"></span>
     </div>
   </form>
 </section>

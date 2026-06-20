@@ -16,6 +16,7 @@
     rows: [],
     err: '',
     lastFetched: null,
+    now: Date.now(),
     async load() {
       try {
         const b = await (await fetch('/diary/summary')).json();
@@ -23,18 +24,15 @@
         this.lastFetched = Date.now();
       } catch (e) { this.err = 'summary load failed'; }
     },
-    badge(v) {
-      return { avoid:'#ea580c', sometimes:'#ca8a04', safe:'#16a34a', unknown:'#888' }[v] || '#888';
-    },
     badgeClass(v) {
       return { avoid:'badge badge--state badge--error', sometimes:'badge badge--state badge--idle', safe:'badge badge--state badge--active', unknown:'badge badge--state badge--unconfigured' }[v] || 'badge badge--state badge--unconfigured';
     },
-  }" x-init="load(); setInterval(() => load(), 10000)"
+  }" x-init="load(); setInterval(() => load(), 10000); setInterval(() => { now = Date.now(); }, 1000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">
     <h3 style="margin:0">Curation summary</h3>
     <span class="muted" style="font-size:11px" x-show="lastFetched"
-          x-text="'updated ' + Math.round((Date.now() - lastFetched)/1000) + 's ago'"></span>
+          x-text="'updated ' + Math.round((now - lastFetched)/1000) + 's ago'"></span>
   </div>
   <p class="muted" style="font-size:11px;margin-top:0">
     Worst-first. <code>verdict</code> is derived from how often the move ends
@@ -92,6 +90,7 @@
     expanded: false,
     err: '',
     lastFetched: null,
+    now: Date.now(),
     async load() {
       try {
         const b = await (await fetch('/diary/data?limit=' + this.limit)).json();
@@ -104,7 +103,7 @@
       return this.expanded ? this.entries : this.entries.slice(0, this.pageSize);
     },
     fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
-  }" x-init="load(); setInterval(() => load(), 5000)"
+  }" x-init="load(); setInterval(() => load(), 5000); setInterval(() => { now = Date.now(); }, 1000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:18px">
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px">
     <h3 style="margin:0">Recent activity
@@ -113,7 +112,7 @@
             x-text="'(showing ' + visible.length + ' of ' + count + ')'"></span>
     </h3>
     <span class="muted" style="font-size:11px" x-show="lastFetched"
-          x-text="'updated ' + Math.round((Date.now() - lastFetched)/1000) + 's ago'"></span>
+          x-text="'updated ' + Math.round((now - lastFetched)/1000) + 's ago'"></span>
   </div>
   <div x-show="err" class="t-danger" style="font-size:12px" x-text="err"></div>
   <div x-show="!entries.length && !err" class="muted" style="font-size:12px"

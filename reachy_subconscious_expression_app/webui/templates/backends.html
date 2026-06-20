@@ -105,7 +105,7 @@
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => {
           saving = false;
-          if (o.ok && o.body.ok) { saved = true; setTimeout(() => saved = false, 2000); }
+          if (o.ok && o.body.ok) { saved = true; if (o.body && o.body.model_id) selected = o.body.model_id; setTimeout(() => saved = false, 2000); }
           else { saveError = (o.body && o.body.error) || 'save failed'; }
         })
         .catch(() => { saving = false; saveError = 'request failed'; });
@@ -120,7 +120,8 @@
       fd.append('with_tool', 'true');
       fetch('/backends/model/test', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-        .then(o => { testResult = o; testing = false; });
+        .then(o => { testResult = o; testing = false; })
+        .catch(e => { testing = false; testResult = { ok: false, body: { ok: false, error: 'request failed' } }; });
     " style="margin-left:24px">Test (live probe + tool-call)</button>
     <span x-show="testing" class="muted">probing… up to 35 s</span>
 

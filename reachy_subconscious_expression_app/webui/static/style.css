@@ -122,6 +122,11 @@ h2 { margin: 0 0 6px 0; }
 h3 { margin: 12px 0 8px 0; }
 .muted { color: var(--muted); }
 
+.section-header { margin-bottom: 12px; }
+.section-header h3 { margin: 0 0 2px; }
+
+.item--unavailable { opacity: 0.55; }
+
 footer {
   display: flex; justify-content: space-between; padding: 14px 24px;
   border-top: 1px solid var(--border); color: var(--muted); font-size: 12px;

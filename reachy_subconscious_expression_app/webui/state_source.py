@@ -59,15 +59,13 @@ def _clean(text: str) -> str:
     return re.sub(r"\*\*", "", text).strip()
 
 
-def milestones_from_status() -> list[Milestone]:
-    """Parse the canonical milestone table out of STATUS.md.
+_status_cache: tuple[float, list] = (0.0, [])
 
-    Tolerates absent file (returns empty list) and rows that don't match.
-    """
-    if not STATUS_MD.exists():
-        return []
+
+def _parse_milestones(text: str) -> list[Milestone]:
+    """Parse the canonical milestone table out of STATUS.md text."""
     rows: list[Milestone] = []
-    for line in STATUS_MD.read_text().splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line.startswith("|"):
             continue
@@ -85,6 +83,26 @@ def milestones_from_status() -> list[Milestone]:
             continue
         rows.append(Milestone(id=mid, status=status, title=title, one_line=one_line))
     return rows
+
+
+def milestones_from_status() -> list[Milestone]:
+    """Parse the canonical milestone table out of STATUS.md.
+
+    Caches by mtime so repeated calls within a second are free.
+    Tolerates absent file (returns empty list) and rows that don't match.
+    """
+    global _status_cache
+    try:
+        if not STATUS_MD.exists():
+            return _status_cache[1]
+        mtime = STATUS_MD.stat().st_mtime
+        if mtime == _status_cache[0]:
+            return _status_cache[1]
+        result = _parse_milestones(STATUS_MD.read_text())
+        _status_cache = (mtime, result)
+        return result
+    except Exception:
+        return _status_cache[1]
 
 
 def current_milestone() -> Milestone | None:

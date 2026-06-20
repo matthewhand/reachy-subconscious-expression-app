@@ -41,11 +41,12 @@
     yawExtent: null,        /* sweep half-range (radians) for the slider scale */
     panSlider: 0,           /* slider value: percent of extent (-100..100) */
     panSliderTouched: false,/* once the user drags, stop auto-syncing the dial */
+    statusError: false,
     poll: null,
     recent: [], count: 0, recentPoll: null,
     guardWs: null, lastFrameId: undefined, wsRetry: null,  /* live preview push over /ws/state */
     recentCount: 5,         /* M105 — Recent-strip size, read from /config (default 5) */
-    lb: false, all: [], idx: 0, lbBusy: false,
+    lb: false, all: [], idx: 0, lbBusy: false, pageError: '',
     /* M105 — paginated Browse-all: PAGE_SIZE thumbnails per DOM page; the
        lightbox prev/next walks across page boundaries by fetching the
        neighbouring page. total = grand total count; page = 0-based index. */
@@ -75,6 +76,7 @@
       } catch (e) { console.warn('guard arm load failed', e); }
     },
     async toggleArm() {
+      const prev = this.armed;
       this.armBusy = true; this.armMsg = '';
       try {
         const r = await fetch('/config/guard_on_boot', {
@@ -83,8 +85,8 @@
         });
         const b = await r.json();
         if (r.ok && b.ok) { this.armed = !!b.value.enabled; this.armMsg = 'saved ✓'; }
-        else { this.armMsg = b.error || 'rejected'; }
-      } catch (e) { this.armMsg = 'save failed'; }
+        else { this.armed = prev; this.armMsg = b.error || 'rejected'; }
+      } catch (e) { this.armed = prev; this.armMsg = 'save failed'; }
       this.armBusy = false;
     },
     async pan(direction) {
@@ -147,7 +149,7 @@
           body: JSON.stringify({ pitch: null }),
         });
         const b = await r.json();
-        if (r.ok && b.ok) { this.headPitchOn = false; this.headPitch = 0; this.headPitchMsg = 'auto ✓'; }
+        if (r.ok && b.ok) { this.headPitchOn = false; this.headPitch = 0; this.headPitchTouched = false; this.headPitchMsg = 'auto ✓'; }
         else { this.headPitchMsg = b.error || 'failed'; }
       } catch (e) { this.headPitchMsg = 'failed'; }
       this.headPitchBusy = false;
@@ -233,10 +235,12 @@
         if (!this.panSliderTouched && this.bodyYaw != null && this.yawExtent) {
           this.panSlider = Math.round(this.bodyYaw / this.yawExtent * 100);
         }
+        this.statusError = false;
       } catch (e) {
         console.warn('guard status fetch failed', e);
-        this.engaged = false; this.lockedOn = false; this.trackedLabel = null;
-        this.bodyYaw = null; this.yawExtent = null;
+        this.statusError = true;
+        /* Do NOT reset engaged/lockedOn on a network blip — last known state
+           is safer than falsely showing 'idle' while the robot is patrolling. */
       }
     },
     async fetchRecent() {
@@ -307,12 +311,17 @@
     async fetchPage(p) {
       // Load page p (0-based) of PAGE_SIZE entries; updates total + page. idx
       // is left to the caller (openBrowse sets it; the pager resets to 0).
-      const want = Math.max(0, p);
-      const r = await fetch('/guard/gallery?offset=' + (want * this.PAGE_SIZE) + '&limit=' + this.PAGE_SIZE);
-      const b = await r.json();
-      this.total = b.count || 0;
-      this.all = b.entries || [];
-      this.page = want;
+      try {
+        const want = Math.max(0, p);
+        const r = await fetch('/guard/gallery?offset=' + (want * this.PAGE_SIZE) + '&limit=' + this.PAGE_SIZE);
+        const b = await r.json();
+        this.total = b.count || 0;
+        this.all = b.entries || [];
+        this.page = want;
+        this.pageError = '';
+      } catch(e) {
+        this.pageError = 'Failed to load — check connection';
+      }
     },
     get pageCount() { return Math.max(1, Math.ceil((this.total || 0) / this.PAGE_SIZE)); },
     async gotoPage(p) {
@@ -486,6 +495,8 @@
       <template x-if="engaged === null">
         <p class="muted" style="font-size:12px">Checking guard mode…</p>
       </template>
+      <span class="t-warn" style="font-size:11px"
+            x-show="statusError">Status unreachable — last known state shown</span>
     </div>
 
     <!-- live camera (only while engaged) -->
@@ -738,6 +749,7 @@
                     :disabled="page >= pageCount - 1"
                     data-testid="guard-page-last" title="Last page">Last »</button>
           </div>
+          <p class="t-danger" style="font-size:12px" x-show="pageError" x-text="pageError"></p>
         </div>
       </div>
     </template>

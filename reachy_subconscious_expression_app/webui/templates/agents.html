@@ -81,7 +81,8 @@
       {% for a in agents %}
         <tr x-data='{
               "enabled": {{ "true" if a.enabled else "false" }},
-              "selected": {{ "true" if a.selected else "false" }}
+              "selected": {{ "true" if a.selected else "false" }},
+              "selectError": null
             }'
             @agent-selected.window="selected = ($event.detail === '{{ a.name }}')">
           <td><code>{{ a.name }}</code></td>
@@ -113,6 +114,7 @@
           </td>
           <td>
             <input type="radio" name="selected_agent" :checked="selected" @change="
+              const prev = selected; selectError = null;
               const fd = new FormData(); fd.append('name', '{{ a.name }}');
               fetch('/agents/select', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
@@ -120,9 +122,11 @@
                   if (o.ok && (o.body.ok === undefined || o.body.ok)) {
                     /* optimistic, no page reload: tell every row who's selected */
                     window.dispatchEvent(new CustomEvent('agent-selected', { detail: '{{ a.name }}' }));
-                  }
-                });
+                  } else { selected = prev; selectError = (o.body && o.body.error) || 'select failed'; }
+                })
+                .catch(e => { selected = prev; selectError = 'request failed'; });
             ">
+            <span class="t-danger" style="font-size:11px" x-show="selectError" x-text="selectError"></span>
           </td>
         </tr>
       {% endfor %}
@@ -152,11 +156,12 @@
       fd.append('session_id', session);
       fetch('/agents/submit', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-        .then(o => { result = o; busy = false; });
+        .then(o => { result = o; busy = false; })
+        .catch(e => { result = { ok: false, body: { ok: false, error: 'request failed' } }; busy = false; });
     " x-text="busy ? 'Submitting…' : 'Run'"></button>
   </div>
   <template x-if="result">
-    <pre class="ascii" style="font-size:11px;margin-top:8px" x-text="JSON.stringify(result, null, 2)"></pre>
+    <pre aria-live="polite" class="ascii" style="font-size:11px;margin-top:8px" x-text="JSON.stringify(result, null, 2)"></pre>
   </template>
 </section>
 
