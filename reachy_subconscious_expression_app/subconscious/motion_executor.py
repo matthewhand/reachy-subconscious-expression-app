@@ -142,9 +142,9 @@ def _desire_is_notification(desire: MotionDesire) -> bool:
 #   - the desire has no announce_text (nothing will be spoken);
 #   - desire.interruptible is False. Urgency itself does not reach the
 #     executor, but the notification drainer stamps
-#     interruptible=(classified.urgency != "critical") on every content
-#     desire (notifications/drainer.py), so non-interruptible IS the
-#     executor-visible "critical" proxy. Criticals must never be delayed.
+#     interruptible=(effective_urgency(req, classified) != "critical") on
+#     every content desire (notifications/drainer.py), so non-interruptible
+#     IS the executor-visible "critical" proxy. Criticals must never be delayed.
 #   - the contract is absent, unreadable, malformed, suppressed (conv app
 #     owns the mic → rms_now is null), or stale (ts older than
 #     ANNOUNCE_AMBIENT_STALE_S). Never delay on missing data.
