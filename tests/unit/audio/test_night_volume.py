@@ -226,14 +226,15 @@ def test_tick_restart_mid_night_does_not_redim():
     assert vol.sets == [80]
 
 
-def test_tick_does_not_store_already_dimmed_level():
-    # Current volume already equals the night target: keep any prior
-    # pre_night_volume rather than recording 20 as the "day" level.
+def test_tick_day_vol_equals_night_target_restores_correctly():
+    # When the day volume already equals the night target (both 20%), the
+    # pre_night_volume MUST still be recorded so that the night→day restore
+    # returns to 20% — not the 100% fallback that the old omission caused.
     sched, vol = make(current=20)
     sched.tick(at("23:00"))
-    assert nv._read_state_file().get("pre_night_volume") is None
+    assert nv._read_state_file().get("pre_night_volume") == 20
     sched.tick(at("08:00"))
-    assert vol.sets == [20, 100]  # restore falls back to 100
+    assert vol.sets == [20, 20]  # dim (no-op) then restore to the real day level
 
 
 # --------------------------------------------------------------------------

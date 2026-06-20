@@ -194,7 +194,10 @@ class NightVolumeScheduler:
         if night and applied != "night":
             # day → night: remember the day level, then dim.
             current = self._ctl.current_percent()
-            if current is not None and current != cfg["volume_pct"]:
+            if current is not None:
+                # Always record the pre-night level even when it equals the
+                # night target; omitting it causes the night→day restore to
+                # fall back to 100% instead of the true pre-night value.
                 state["pre_night_volume"] = current
             ok = self._ctl.set_percent(cfg["volume_pct"])
             if not ok:
