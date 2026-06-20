@@ -191,7 +191,12 @@ def set_current_persona(name_or_id: str) -> Persona:
         )
     pf = current_persona_file()
     pf.parent.mkdir(parents=True, exist_ok=True)
-    pf.write_text(p.name + "\n")
+    _tmp = pf.with_suffix(pf.suffix + ".tmp")
+    with open(_tmp, "w", encoding="utf-8") as _f:
+        _f.write(p.name + "\n")
+        _f.flush()
+        os.fsync(_f.fileno())
+    _tmp.replace(pf)
     # M55.2 — notify observers (e.g. guardian wake-cache re-synth). Each
     # listener is exception-isolated.
     import logging as _logging

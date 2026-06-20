@@ -670,4 +670,9 @@ def current_selection() -> dict:
 def set_selection(engine_id: str) -> None:
     """Persist a chosen engine via the config file."""
     ENGINE_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    ENGINE_CONFIG_FILE.write_text(engine_id.strip() + "\n")
+    tmp = ENGINE_CONFIG_FILE.with_suffix(ENGINE_CONFIG_FILE.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(engine_id.strip() + "\n")
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(ENGINE_CONFIG_FILE)

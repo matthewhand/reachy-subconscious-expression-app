@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -101,7 +102,12 @@ class MoodState:
     def _save_locked(self) -> None:
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
-            self._state_path.write_text(json.dumps(asdict(self._mood), indent=2))
+            _tmp = self._state_path.with_suffix(self._state_path.suffix + ".tmp")
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                _f.write(json.dumps(asdict(self._mood), indent=2))
+                _f.flush()
+                os.fsync(_f.fileno())
+            _tmp.replace(self._state_path)
         except Exception:
             log.warning("mood state save failed", exc_info=True)
 

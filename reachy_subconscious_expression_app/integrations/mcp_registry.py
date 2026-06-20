@@ -166,7 +166,12 @@ class MCPRegistry:
         custom = [asdict(s) for s in self._servers.values() if s.source == "custom"]
         payload = {"version": 1, "servers": servers_state, "custom": custom}
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(payload, indent=2))
+        _tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
+        with open(_tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(payload, indent=2))
+            _f.flush()
+            os.fsync(_f.fileno())
+        _tmp.replace(self.state_path)
 
     # ---- query ----------------------------------------------------------
 
@@ -323,7 +328,12 @@ class MCPRegistry:
             _check_command_allowed(cfg["command"], path=f"base/{sid}")
         normalized = {"mcpServers": servers}
         self.base_config_path.parent.mkdir(parents=True, exist_ok=True)
-        self.base_config_path.write_text(json.dumps(normalized, indent=2))
+        _tmp = self.base_config_path.with_suffix(self.base_config_path.suffix + ".tmp")
+        with open(_tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(normalized, indent=2))
+            _f.flush()
+            os.fsync(_f.fileno())
+        _tmp.replace(self.base_config_path)
         return True
 
     def clear_base_config(self) -> bool:

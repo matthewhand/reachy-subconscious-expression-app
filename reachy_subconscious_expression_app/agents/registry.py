@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 from . import Agent, NoAgent
@@ -122,4 +123,9 @@ def _read_state(state_path: Path | None = None) -> dict:
 def _write_state(state: dict, state_path: Path | None = None) -> None:
     p = state_path or DEFAULT_STATE_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(state, indent=2))
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(json.dumps(state, indent=2))
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(p)

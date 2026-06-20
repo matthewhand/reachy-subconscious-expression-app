@@ -17,6 +17,7 @@ reads it back through the package object so the existing
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from .models import NotificationClassification, NotificationRequest, log
@@ -119,7 +120,12 @@ def set_intro_pool_mode(mode: str) -> str:
         )
     p = _intro_pool_mode_file()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(mode_l)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(mode_l)
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(p)
     return mode_l
 
 

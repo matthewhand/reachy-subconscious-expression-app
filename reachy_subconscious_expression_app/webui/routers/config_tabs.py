@@ -16,6 +16,8 @@ are captured from the live ``server`` module inside ``register(app)`` — see
 
 from __future__ import annotations
 
+import os
+
 # `Request` must be importable from THIS module's globals: FastAPI resolves a
 # handler's `request: Request` annotation via the handler's __globals__ (this
 # module), so it cannot be a register()-local. The rest of the shared
@@ -463,7 +465,12 @@ def register(app) -> None:
             if p.name == name:
                 try:
                     p.path.parent.mkdir(parents=True, exist_ok=True)
-                    p.path.write_text(text)
+                    _tmp = p.path.with_suffix(p.path.suffix + ".tmp")
+                    with open(_tmp, "w", encoding="utf-8") as _f:
+                        _f.write(text)
+                        _f.flush()
+                        os.fsync(_f.fileno())
+                    _tmp.replace(p.path)
                     log.info("prompt %r saved (%d bytes)", name, len(text))
                     return JSONResponse({"ok": True, "bytes": len(text)})
                 except Exception as e:

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -154,7 +155,12 @@ def write_current_model(model_id: str, state_path: Path | None = None) -> None:
     """Persist `model_id` as the active selection. Free-form, no whitelist check."""
     p = state_path or DEFAULT_STATE_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"model_id": model_id}, indent=2))
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(json.dumps({"model_id": model_id}, indent=2))
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(p)
 
 
 def list_curated() -> list[dict]:
@@ -214,7 +220,12 @@ def write_measured_latency(
         "tier": tier,
         "measured_at": int(_t.time()),
     }
-    p.write_text(json.dumps(data, indent=2))
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(json.dumps(data, indent=2))
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(p)
     return tier
 
 

@@ -15,6 +15,7 @@ the package object so `monkeypatch.setattr(notif_mod, "<FILE>", p)` works.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from .intros import _intro_label
@@ -147,7 +148,12 @@ def set_batch_summary_llm(active: bool) -> None:
     """Write "1" or "0" into the toggle file (creating parents)."""
     p = _batch_summary_llm_file()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("1" if active else "0")
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write("1" if active else "0")
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(p)
 
 
 def clear_batch_summary_llm() -> bool:
@@ -285,7 +291,12 @@ def set_interpret_mode(active: bool) -> None:
     """Write "1" or "0" into the toggle file (creating parents)."""
     p = _interpret_mode_file()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("1" if active else "0")
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write("1" if active else "0")
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(p)
 
 
 def clear_interpret_mode() -> bool:

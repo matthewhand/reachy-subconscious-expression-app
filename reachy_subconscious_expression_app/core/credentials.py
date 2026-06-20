@@ -305,7 +305,12 @@ def write_env_file(updates: dict[str, str], path: Path | None = None) -> int:
         out.append(f'{k}={quoted}')
         changed += 1
 
-    p.write_text("\n".join(out) + ("\n" if out else ""))
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write("\n".join(out) + ("\n" if out else ""))
+        _f.flush()
+        os.fsync(_f.fileno())
+    tmp.replace(p)
     try:
         p.chmod(0o600)
     except Exception:
