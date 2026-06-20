@@ -210,6 +210,36 @@ def test_critical_urgency_produces_loud_desire_with_announce_text(
     assert len(still_due) == 1
 
 
+# ---- Test 3b — explicit critical req not made interruptible by LLM misclassification ----
+
+
+def test_explicit_critical_request_not_interruptible_even_if_classified_low(
+    notif_q, desires_q, coalesce, monkeypatch,
+):
+    """A request sent with urgency='critical' must produce a non-interruptible
+    desire even when the LLM misclassifies it as 'low'. Regression guard for
+    the effective_urgency fix in _build_notification_desires()."""
+    classified = NotificationClassification(
+        urgency="low", intent="inform",
+        spoken_announcement="Fire alarm sounding.",
+        prosody="calm",
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+
+    notif_q.enqueue(NotificationRequest(
+        message="Fire alarm!", urgency="critical", source="ha.alarm"))
+
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q,
+        coalesce_state=coalesce,
+    )
+    desires = desires_q.drain()
+    content = desires[-1]
+    # Despite classified.urgency == "low", req.urgency == "critical" wins
+    assert content.interruptible is False
+
+
 # ---- Test 4 — coalesce within window ---------------------------------------
 
 

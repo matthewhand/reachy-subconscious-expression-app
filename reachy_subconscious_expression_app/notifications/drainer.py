@@ -877,7 +877,11 @@ def _build_desire_from_notification(req: NotificationRequest,
         intensity=intensity,
         duration_hint_s=2.5,
         # Critical notifications must not be preempted mid-utterance.
-        interruptible=(classified.urgency != "critical"),
+        # Use effective_urgency so a sender-explicit critical cannot be
+        # downgraded to interruptible by an LLM misclassification.
+        interruptible=(effective_urgency(req.urgency,
+                                         classified.urgency if classified else None)
+                       != "critical"),
         announce_text=announce_text,
         announce_voice=content_voice,
         announce_engine=content_engine,
