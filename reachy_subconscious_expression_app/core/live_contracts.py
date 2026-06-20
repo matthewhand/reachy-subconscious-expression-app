@@ -263,6 +263,8 @@ def _atomic_write_text(path: Path, text: str) -> bool:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, path)
             return True
         finally:
@@ -285,6 +287,8 @@ def _atomic_write_bytes(path: Path, data: bytes) -> bool:
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, path)
             return True
         finally:

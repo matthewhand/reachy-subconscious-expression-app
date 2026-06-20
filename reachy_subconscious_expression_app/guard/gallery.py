@@ -799,6 +799,8 @@ class GuardGallery:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, path)
         except Exception:
             try:

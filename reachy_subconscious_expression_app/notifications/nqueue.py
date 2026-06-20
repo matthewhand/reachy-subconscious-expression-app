@@ -345,7 +345,10 @@ class NotificationQueue:
             # Atomic replace: a reader in the other process must never see
             # a truncated/partial file (write_text truncates in place).
             tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-            tmp.write_text("\n".join(rewritten) + "\n")
+            with open(tmp, "w", encoding="utf-8") as _f:
+                _f.write("\n".join(rewritten) + "\n")
+                _f.flush()
+                os.fsync(_f.fileno())
             os.replace(tmp, self.path)
         return changed
 
@@ -444,7 +447,10 @@ class NotificationQueue:
                 # Same atomic-replace contract as mark_delivered — a reader
                 # in the other process must never see a partial file.
                 tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-                tmp.write_text("\n".join(rewritten) + "\n")
+                with open(tmp, "w", encoding="utf-8") as _f:
+                    _f.write("\n".join(rewritten) + "\n")
+                    _f.flush()
+                    os.fsync(_f.fileno())
                 os.replace(tmp, self.path)
         return changed
 
