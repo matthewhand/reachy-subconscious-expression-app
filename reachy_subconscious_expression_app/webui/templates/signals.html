@@ -557,9 +557,12 @@
     </p>
   </template>
 
-  <!-- detailed list: last ~20 line-items, FULL per-kind detail -->
+  <!-- detailed list: last ~20 line-items, FULL per-kind detail.
+       Bounded scroll region so a busy window doesn't make this the longest
+       thing on the page; newest rows are at the top so the cap stays useful. -->
   <template x-if="events.length > 0">
-    <ul style="list-style:none;padding:0;margin:8px 0 0 0;font-size:12px"
+    <ul style="list-style:none;padding:0;margin:8px 0 0 0;font-size:12px;
+               max-height:300px;overflow-y:auto"
         data-testid="activations-list">
       <template x-for="(ev, i) in listEvents" :key="i">
         <li style="display:flex;flex-direction:column;gap:2px;padding:5px 0;border-bottom:1px solid #1a1a1a"
@@ -774,16 +777,34 @@
 </section>
 {% endif %}
 
-<div class="signals-grid">
-  <section id="sec-state" class="info-card">
-    <h3>State + transitions</h3>
-    <div class="stat-row">
-      <span class="label">current state</span>
-      <span class="value" x-text="wsState?.signals?.current_state ?? '—'"></span>
-    </div>
-  </section>
+<!-- UX pass — bottom status block.
+     The Motor card carries the heavy 3D viewport, so it stands on its own
+     full-width row; the four sparse status cards (State, Desires, Mood,
+     Announce) sit in a tidy auto-fit grid that packs them side-by-side
+     instead of stacking tall whitespace. Scoped styles below give the cards a
+     consistent min-height + a compact centred empty-state. The `signals-grid`
+     class is retained on the sparse-card grid (e2e selector + house theme). -->
+<style>
+  /* Scoped bottom-status styling for the Signals tab only. */
+  .signals-status .info-card h3 { margin: 0 0 8px; font-size: 14px; }
+  /* Auto-fit so sparse cards pack 2-3 across and reflow on narrow screens. */
+  .signals-status .signals-grid {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    align-items: start;
+  }
+  /* Compact, centred empty-state instead of a tall blank card body. */
+  .signals-status .card-empty {
+    display: flex; align-items: center; justify-content: center;
+    text-align: center; min-height: 56px; padding: 8px 4px;
+    color: var(--muted); font-size: 12px;
+  }
+  /* Motor card: 3D viewport stays prominent but the card no longer warps a
+     shared grid row. */
+  .signals-status .motor-card { margin-bottom: 16px; }
+</style>
 
-  <section id="sec-motor">
+<div class="signals-status">
+  <section id="sec-motor" class="info-card motor-card">
     <h3>Motor controller</h3>
     <template x-if="wsState?.signals?.motor_controller">
       <div>
@@ -818,7 +839,7 @@
         <p class="muted" style="font-size:11px">File-backed contract at <code>/tmp/reachy-motor-state.json</code>; written by the subconscious-body service at wake / play-start / completion. Polled @ 1 Hz over <code>/ws/state</code>.</p>
       </div>
     </template>
-    <p x-show="!(wsState?.signals?.motor_controller)" class="muted">Motor controller offline — subconscious-body service not writing state. (Currently gated on motor safety; this UI plumbing will light up when the service is back on.)</p>
+    <p x-show="!(wsState?.signals?.motor_controller)" class="card-empty">Motor controller offline — subconscious-body service not writing state. (Gated on motor safety; lights up when the service is back on.)</p>
 
     <div class="r3d-panel" data-testid="r3d-panel" style="min-height:240px">
       <canvas id="reachy-3d" width="640" height="240"></canvas>
@@ -840,11 +861,24 @@
     <script type="module" src="/static/robot_3d.js"></script>
   </section>
 
-  <section id="sec-desires">
+  <!-- Sparse status cards: auto-fit grid packs them side-by-side.
+       `signals-grid` retained for the house theme + e2e selector. -->
+  <div class="signals-grid">
+  <section id="sec-state" class="info-card">
+    <h3>State + transitions</h3>
+    <div class="stat-row">
+      <span class="label">current state</span>
+      <span class="value" x-text="wsState?.signals?.current_state ?? '—'"></span>
+    </div>
+  </section>
+
+  <section id="sec-desires" class="info-card">
     <h3>Recent desires</h3>
-    <p class="muted">M5+: tail of the last 10 motion desires with source (tool_call / reaction / ambient), intent, executed Y/N.</p>
-    <p class="muted" style="font-size:11px">Raw desire events from the subconscious thread.</p>
-    <ul style="list-style:none;padding:0;margin:0;font-size:12px">
+    <p class="muted" style="font-size:11px;margin-top:0">Tail of the last 10 motion desires (source / intent / executed). Raw events from the subconscious thread.</p>
+    <template x-if="!((wsState?.signals?.recent_desires) || []).length">
+      <p class="card-empty">No desire events yet.</p>
+    </template>
+    <ul style="list-style:none;padding:0;margin:0;font-size:12px;max-height:200px;overflow-y:auto">
       <template x-for="(d, i) in (wsState?.signals?.recent_desires) || []" :key="i">
         <li style="padding:4px 0;border-bottom:1px solid #1a1a1a">
           <template x-if="d && (d.ts !== undefined || d.source !== undefined || d.intent !== undefined)">
@@ -882,7 +916,7 @@
           this.moodSeed = body.mood || null;
         } catch (e) { console.warn('mood seed fetch failed', e); }
       },
-    }" x-init="seedMood()">
+    }" x-init="seedMood()" class="info-card">
     <h3>Mood (valence / arousal / engagement)</h3>
     <template x-if="mood">
       <div>
@@ -894,10 +928,10 @@
         <p class="muted" style="font-size:11px">Decays toward calm baseline (V=0, A=0, E=0.5) with 90 s half-life. Events nudge it (wake / chat / tool-call success/fail / milestone / sleep).</p>
       </div>
     </template>
-    <p x-show="!mood" class="muted">Mood not yet wired this tick.</p>
+    <p x-show="!mood" class="card-empty">Mood not yet wired this tick.</p>
   </section>
 
-  <section id="sec-announce">
+  <section id="sec-announce" class="info-card">
     <h3>Last announce</h3>
     <template x-if="wsState?.signals?.last_announce">
       <div>
@@ -911,8 +945,9 @@
         </div>
       </div>
     </template>
-    <p x-show="!(wsState?.signals?.last_announce)" class="muted">No announce fired yet.</p>
+    <p x-show="!(wsState?.signals?.last_announce)" class="card-empty">No announce fired yet.</p>
   </section>
-</div>
+  </div> <!-- /.signals-grid (sparse status cards) -->
+</div> <!-- /.signals-status -->
 
 {% endblock %}

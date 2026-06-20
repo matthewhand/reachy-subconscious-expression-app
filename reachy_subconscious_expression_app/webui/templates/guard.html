@@ -463,12 +463,19 @@
             recentPoll = setInterval(() => { fetchRecent(); if (panoMode) fetchSessions(); }, 20000)"
    @keydown.window.escape="closeBrowse(); closePanorama()">
 
-  <!-- three-zone flex wrapper — wraps to a single column below ~840px -->
-  <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
+  <!-- three-zone flex wrapper — proportional columns that wrap to a single
+       column below ~880px. The columns are NOT equal width: LIVE is a single
+       status + camera so it takes the narrowest share; the GALLERY (a grid of
+       thumbnails) and CONTROLS (dense form) each take a wider share. The flex
+       grow ratios (2 / 3 / 3) keep the Live column from reading as dead space
+       while still giving the camera room. -->
+  <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:stretch">
 
   <!-- =================== ZONE 1 — LIVE =================== -->
-  <!-- What's happening right now: the engaged/idle banner + the live camera. -->
-  <div class="guard-zone" style="flex:1 1 280px;min-width:280px" data-testid="guard-zone-live">
+  <!-- What's happening right now: the engaged/idle banner, a live status
+       summary, and the live camera. Sized to its content (narrowest column) so
+       it stays full rather than dead. -->
+  <div class="guard-zone" style="flex:2 1 240px;min-width:240px;display:flex;flex-direction:column" data-testid="guard-zone-live">
     <div class="guard-zone__head">
       <h3>Live</h3>
       <span class="guard-zone__hint">What the robot sees right now.</span>
@@ -499,8 +506,43 @@
             x-show="statusError">Status unreachable — last known state shown</span>
     </div>
 
-    <!-- live camera (only while engaged) -->
-    <div style="margin-top:12px;max-width:560px">
+    <!-- Live status summary — fills the Live column with the at-a-glance state
+         the rest of the tab already polls (no extra request). Reads the same
+         scope fields as the dial/banner: who owns the motors, the lock-on
+         target, the live aim, and the running frame count. -->
+    <dl style="margin:12px 0 0;display:grid;grid-template-columns:auto 1fr;
+               gap:5px 12px;font-size:12px;align-items:baseline"
+        data-testid="guard-live-summary">
+      <dt class="muted">Status</dt>
+      <dd style="margin:0">
+        <span x-show="engaged === true" style="color:#4a9">Engaged</span>
+        <span x-show="engaged === false" style="color:#888">Idle</span>
+        <span x-show="engaged === null" class="muted">…</span>
+      </dd>
+      <dt class="muted">Motors</dt>
+      <dd style="margin:0;display:flex;align-items:center;gap:6px">
+        <span style="width:8px;height:8px;border-radius:50%;flex:0 0 auto"
+              :style="'background:' + motorUserColor()"></span>
+        <span :style="'color:' + motorUserColor()" x-text="motorUser()"></span>
+      </dd>
+      <template x-if="lockedOn">
+        <dt class="muted">Tracking</dt>
+      </template>
+      <template x-if="lockedOn">
+        <dd style="margin:0;color:#e0a44a" x-text="'🔒 ' + (trackedLabel || 'target')"></dd>
+      </template>
+      <dt class="muted">Aim</dt>
+      <dd style="margin:0" x-text="engaged === true
+            ? (curDeg() + '° yaw · ' + (headPitchOn ? headPitch + '° pitch' : 'pitch auto'))
+            : '—'"></dd>
+      <dt class="muted">Frames</dt>
+      <dd style="margin:0" x-text="count > 0 ? (count + ' captured') : 'none yet'"></dd>
+    </dl>
+
+    <!-- live camera (only while engaged). flex:1 lets the camera/placeholder
+         take the remaining column height so the Live column never bottoms out
+         in dead space. -->
+    <div style="margin-top:12px;flex:1 1 auto;display:flex;flex-direction:column">
       <template x-if="engaged === true">
         <div data-testid="guard-active">
           <img src="/guard/stream" alt="Guard mode live camera feed"
@@ -513,11 +555,40 @@
         </div>
       </template>
       <template x-if="engaged === false">
+        <!-- Idle: show the most-recent saved frame (if any) so the column shows
+             the last thing the robot saw instead of an empty box; fall back to
+             a friendly placeholder when nothing has been captured. -->
         <div data-testid="guard-inactive"
-             style="border:1px dashed #333;border-radius:6px;background:#111;
-                    aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;
-                    color:#6b7280;font-size:12px;text-align:center;padding:10px">
-          The live camera feed is only available while guard mode is engaged.
+             style="flex:1 1 auto;display:flex;flex-direction:column">
+          <template x-if="recent.length > 0">
+            <figure style="margin:0;border:1px solid #333;border-radius:6px;
+                           overflow:hidden;background:#111;cursor:pointer"
+                    @click="openBrowse(recent[0].id, 0)"
+                    title="Last saved frame — click to browse the gallery"
+                    data-testid="guard-live-lastframe">
+              <img :src="'/guard/gallery/image/' + recent[0].id"
+                   :alt="'Last guard frame ' + recent[0].id" loading="lazy"
+                   style="width:100%;display:block;aspect-ratio:16/9;object-fit:cover">
+              <figcaption class="muted" style="padding:5px 7px;font-size:10px">
+                Last seen — <span x-text="angleLabel(recent[0].body_yaw)"></span>
+                <span x-text="' · ' + when(recent[0].ts)"></span>
+                <template x-if="detLabel(recent[0].detections)">
+                  <span style="color:#fca5a5" x-text="' · ⚑ ' + detLabel(recent[0].detections)"></span>
+                </template>
+              </figcaption>
+            </figure>
+          </template>
+          <template x-if="recent.length === 0">
+            <div style="flex:1 1 auto;min-height:120px;border:1px dashed #333;
+                        border-radius:6px;background:#111;display:flex;
+                        align-items:center;justify-content:center;color:#6b7280;
+                        font-size:12px;text-align:center;padding:10px">
+              The live camera feed is only available while guard mode is engaged.
+            </div>
+          </template>
+          <p class="muted" style="font-size:11px;margin:6px 0 0">
+            Guard is idle — the live feed resumes when guard mode engages.
+          </p>
         </div>
       </template>
     </div>
@@ -527,7 +598,7 @@
   <!-- The detection-review surface: recent strip + Panorama + paginated
        Browse-all + pin. The two lightboxes (Browse-all, Panorama) are fixed
        overlays toggled from here. -->
-  <div class="guard-zone" style="flex:1 1 280px;min-width:280px" data-testid="guard-zone-gallery">
+  <div class="guard-zone" style="flex:3 1 320px;min-width:300px" data-testid="guard-zone-gallery">
     <div class="guard-zone__head">
       <h3>Event gallery</h3>
       <span class="guard-zone__hint">Review the frames the patrol captured.</span>
@@ -551,14 +622,17 @@
     <!-- recent thumbnails, scrollable. The newest frames are never rotated
          out, so they always show what we just saw (object ID may still be
          completing). Use "Browse all" for the full retained history. -->
-    <div style="width:148px;flex:0 0 auto" data-testid="guard-recent-strip">
+    <div data-testid="guard-recent-strip">
       <div class="muted" style="font-size:11px;margin-bottom:4px">
         Recent<span x-show="count > 0" x-text="' (' + count + ' total)'"></span>
       </div>
       <template x-if="recent.length === 0">
         {{ empty_state('No detections yet.', 'Enable guard mode and the camera will start capturing frames.', testid='guard-gallery-empty') }}
       </template>
-      <div style="display:flex;flex-direction:column;gap:6px;max-height:540px;overflow-y:auto">
+      <!-- Recent frames as a responsive grid so the strip fills the wider
+           gallery column instead of a single 148px sliver. -->
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));
+                  gap:8px;max-height:540px;overflow-y:auto">
         <template x-for="(e, i) in recent" :key="e.id">
           <figure style="margin:0;border:1px solid #333;border-radius:6px;overflow:hidden;
                          background:#111;cursor:pointer" @click="openBrowse(e.id, i)"
@@ -791,7 +865,7 @@
   <!-- =================== ZONE 3 — CONTROLS =================== -->
   <!-- Operate the robot: guard-on-boot + M102 pan + stand-up-straight + the
        Guard settings gear. -->
-  <div class="guard-zone" style="flex:1 1 280px;min-width:280px" data-testid="guard-zone-controls">
+  <div class="guard-zone" style="flex:3 1 320px;min-width:300px" data-testid="guard-zone-controls">
     <div class="guard-zone__head">
       <h3>Controls</h3>
       <span class="guard-zone__hint">Operate the robot and tune the patrol.</span>

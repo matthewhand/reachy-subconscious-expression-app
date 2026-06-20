@@ -2,6 +2,60 @@
 {% from "_macros.html" import state_badge %}
 {% block content %}
 
+{# M109 — Settings/Behaviour layout pass. The page was sparse: every setting
+   row packed its control to the LEFT and left the whole right half of the row
+   empty. These scoped styles (NOT in style.css) constrain the page to a
+   readable column and switch each setting card to a two-part row — the
+   label+help on the left, the control cluster right-aligned within a bounded
+   card — so toggles no longer trail a huge empty gap. All Alpine bindings,
+   POSTs/fetches, the <details> accordion and every data-testid are unchanged;
+   only wrapper markup + class names were added. #}
+<style>
+  /* Bound the settings column so cards don't stretch edge-to-edge. */
+  .settings-page { max-width: 860px; }
+  .settings-page > section + section { margin-top: 8px; }
+
+  /* Two-part setting card: text block (label + help) on the left, the live
+     control cluster pinned to the right. On narrow viewports it stacks. */
+  .settings-card.setting-row,
+  .settings-section__body > .settings-card.setting-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+  .setting-row__text { flex: 1 1 280px; min-width: 240px; }
+  .setting-row__text h3 { margin: 0 0 4px; font-size: 14px; }
+  .setting-row__text p { margin: 0; }
+  /* The control cluster: right-aligned, wraps as a tidy block, never trails
+     dead space because it sits flush against the right edge of the card. */
+  .setting-row__controls {
+    flex: 0 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  /* Status badges + readouts read better as their own line above the inputs
+     when a card carries both (night volume, power, quiet mode). */
+  .setting-row__status {
+    flex: 1 1 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 2px;
+  }
+  @media (max-width: 620px) {
+    .setting-row__controls { justify-content: flex-start; }
+  }
+</style>
+
+<div class="settings-page">
+
 <section>
   <h2>Settings — Behaviour</h2>
   <p class="muted">
@@ -87,10 +141,12 @@
     </summary>
     <div class="settings-section__body">
       <template x-for="s in inSection('{{ sec_id }}')" :key="s.key">
-        <div class="settings-card" :data-testid="'setting-' + s.key">
-          <h3 style="margin-bottom:4px" x-text="s.label"></h3>
-          <p class="muted" style="font-size:11px;margin-top:0" x-text="s.help"></p>
-          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <div class="settings-card setting-row" :data-testid="'setting-' + s.key">
+          <div class="setting-row__text">
+            <h3 x-text="s.label"></h3>
+            <p class="muted" style="font-size:11px" x-text="s.help"></p>
+          </div>
+          <div class="setting-row__controls">
             <template x-for="f in s.fields" :key="f.name">
               <div>
                 <label x-show="f.type === 'bool'"
@@ -150,7 +206,7 @@
        from the persistent registry settings above — so it keeps its own
        panel. The notification-LLM toggles that used to sit alongside it are
        plain registry settings now (notify_* cards in Behaviour). -->
-  <div class="settings-card" style="margin-top:16px" x-data="{
+  <div class="settings-card setting-row" style="margin-top:16px" x-data="{
       active: false,
       minutes: 30,
       remaining: null,
@@ -182,19 +238,23 @@
       },
       quietClass(a) { return a ? 'badge badge--state badge--error' : 'badge badge--state badge--off'; },
     }" x-init="load(); poll = setInterval(() => load(), 5000)">
-    <h3 style="margin-bottom:4px">Quiet mode</h3>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      Suppresses spoken notification announcements for a set time and batches
-      them into one summary announcement after the window expires. Critical
-      urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode. Auto-expires.
-      Off by default.
-    </p>
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <span data-testid="quiet-state"
-            :class="quietClass(active)"
-            x-text="active ? 'Quiet mode ON' : 'Quiet mode OFF'"></span>
-      <span class="muted" style="font-size:11px" x-show="active && remaining != null"
-            x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
+    <div class="setting-row__text">
+      <h3>Quiet mode</h3>
+      <p class="muted" style="font-size:11px">
+        Suppresses spoken notification announcements for a set time and batches
+        them into one summary announcement after the window expires. Critical
+        urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode. Auto-expires.
+        Off by default.
+      </p>
+    </div>
+    <div class="setting-row__controls">
+      <div class="setting-row__status">
+        <span data-testid="quiet-state"
+              :class="quietClass(active)"
+              x-text="active ? 'Quiet mode ON' : 'Quiet mode OFF'"></span>
+        <span class="muted" style="font-size:11px" x-show="active && remaining != null"
+              x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
+      </div>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
         minutes
         <input type="number" min="1" step="1" x-model="minutes" data-testid="quiet-minutes"
@@ -215,7 +275,7 @@
        generic bool/number/choice renderer doesn't model. The /night_volume
        routes use merge semantics; Save posts the full set of fields. The
        scheduler re-reads the file every minute, so edits apply live. -->
-  <div class="settings-card" style="margin-top:16px" x-data="{
+  <div class="settings-card setting-row" style="margin-top:16px" x-data="{
       phase: null,
       pre_night: null,
       enabled: true,
@@ -258,21 +318,25 @@
       },
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
      data-testid="night-volume-panel">
-    <h3 style="margin-bottom:4px">Night-time volume</h3>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      Dims the speaker to a low level during the night window (default
-      22:00 → 07:00 at 20 %) so late announcements don't wake the house,
-      then restores the pre-night day level in the morning. The window may
-      wrap midnight. Edits apply within a minute — no restart. On by
-      default.
-    </p>
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <span data-testid="night-volume-phase"
-            :class="phaseClass(phase)"
-            x-text="phase === 'night' ? 'NIGHT — dimmed' : phase === 'day' ? 'Day' : phase === 'disabled' ? 'Disabled' : '…'"></span>
-      <span class="muted" style="font-size:11px"
-            x-show="phase === 'night' && pre_night != null"
-            x-text="'day level ' + pre_night + '% restores at end of window'"></span>
+    <div class="setting-row__text">
+      <h3>Night-time volume</h3>
+      <p class="muted" style="font-size:11px">
+        Dims the speaker to a low level during the night window (default
+        22:00 → 07:00 at 20 %) so late announcements don't wake the house,
+        then restores the pre-night day level in the morning. The window may
+        wrap midnight. Edits apply within a minute — no restart. On by
+        default.
+      </p>
+    </div>
+    <div class="setting-row__controls">
+      <div class="setting-row__status">
+        <span data-testid="night-volume-phase"
+              :class="phaseClass(phase)"
+              x-text="phase === 'night' ? 'NIGHT — dimmed' : phase === 'day' ? 'Day' : phase === 'disabled' ? 'Disabled' : '…'"></span>
+        <span class="muted" style="font-size:11px"
+              x-show="phase === 'night' && pre_night != null"
+              x-text="'day level ' + pre_night + '% restores at end of window'"></span>
+      </div>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
         <input type="checkbox" x-model="enabled" data-testid="night-volume-enabled">
         <span>Night-time volume</span>
@@ -443,7 +507,7 @@
        controller's detector chain re-reads it every poll (~10 s), so the
        change ripples without a restart. 'auto' clears the override and lets
        the detector chain (sysfs, AC fallback) decide. -->
-  <div class="settings-card" style="margin-top:16px" x-data="{
+  <div class="settings-card setting-row" style="margin-top:16px" x-data="{
       source: null,
       detector: null,
       profile: null,
@@ -481,22 +545,26 @@
       powerClass(s) { return { ac:'badge badge--state badge--active', battery:'badge badge--state badge--idle' }[s] || 'badge badge--state badge--unconfigured'; },
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
      data-testid="power-panel">
-    <h3 style="margin-bottom:4px">Power</h3>
-    <p class="muted" style="font-size:11px;margin-top:0">
-      On wall power the robot allows the "superior" features (antenna
-      animation, full wake-word set, hi-fi TTS); on battery it trims to save
-      energy. Hardware sensing is blocked on this Pi, so the override below is
-      the de-facto switch: force AC or battery, or leave Auto to let the
-      detector chain decide (safe AC fallback). Applies within ~10 s.
-    </p>
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <span data-testid="power-source"
-            :class="powerClass(source)"
-            x-text="source === 'ac' ? 'AC power' : source === 'battery' ? 'BATTERY' : 'unknown'"></span>
-      <span class="muted" style="font-size:11px"
-            x-text="detector === 'manual_override' ? '(forced by override)' : '(auto-detected)'"></span>
-      <span class="muted" style="font-size:11px" data-testid="power-profile"
-            x-text="profileText()"></span>
+    <div class="setting-row__text">
+      <h3>Power</h3>
+      <p class="muted" style="font-size:11px">
+        On wall power the robot allows the "superior" features (antenna
+        animation, full wake-word set, hi-fi TTS); on battery it trims to save
+        energy. Hardware sensing is blocked on this Pi, so the override below is
+        the de-facto switch: force AC or battery, or leave Auto to let the
+        detector chain decide (safe AC fallback). Applies within ~10 s.
+      </p>
+    </div>
+    <div class="setting-row__controls">
+      <div class="setting-row__status">
+        <span data-testid="power-source"
+              :class="powerClass(source)"
+              x-text="source === 'ac' ? 'AC power' : source === 'battery' ? 'BATTERY' : 'unknown'"></span>
+        <span class="muted" style="font-size:11px"
+              x-text="detector === 'manual_override' ? '(forced by override)' : '(auto-detected)'"></span>
+        <span class="muted" style="font-size:11px" data-testid="power-profile"
+              x-text="profileText()"></span>
+      </div>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
         <input type="radio" name="power-override" value="auto" x-model="override"
                data-testid="power-override-auto">
@@ -529,6 +597,8 @@
   {% endcall %}
 
 </section>
+
+</div><!-- /.settings-page -->
 
 <!-- M106 — accordion open/closed persistence. Native <details> doesn't
      remember its state across reloads, so we restore it from localStorage on
