@@ -78,7 +78,10 @@ def set_enabled(value: bool) -> None:
     tmp = ANTENNA_LISTENING_FILE.with_suffix(
         ANTENNA_LISTENING_FILE.suffix + f".tmp.{os.getpid()}"
     )
-    tmp.write_text(v)
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(v)
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, ANTENNA_LISTENING_FILE)
     log.info("antenna listening set to %s", v)
 

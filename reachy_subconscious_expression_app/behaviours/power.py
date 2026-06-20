@@ -132,7 +132,10 @@ def set_manual_override(value: str) -> None:
         raise ValueError(f"power override must be one of {_VALID_OVERRIDES}, got {value!r}")
     MANUAL_OVERRIDE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = MANUAL_OVERRIDE_FILE.with_suffix(MANUAL_OVERRIDE_FILE.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(v)
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(v)
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, MANUAL_OVERRIDE_FILE)
     log.info("power manual override set to %s", v)
 
@@ -317,7 +320,10 @@ class PowerController:
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_file.with_suffix(self.state_file.suffix + f".tmp.{os.getpid()}")
-            tmp.write_text(json.dumps(payload))
+            with open(tmp, "w", encoding="utf-8") as _f:
+                _f.write(json.dumps(payload))
+                _f.flush()
+                os.fsync(_f.fileno())
             os.replace(tmp, self.state_file)
         except Exception:
             log.debug("power _write_contract failed (non-fatal)", exc_info=True)

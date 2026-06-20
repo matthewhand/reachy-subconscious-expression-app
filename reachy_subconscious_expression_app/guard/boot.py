@@ -40,7 +40,10 @@ def set_enabled(value: bool) -> None:
     try:
         GUARD_ON_BOOT_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = GUARD_ON_BOOT_FILE.with_suffix(GUARD_ON_BOOT_FILE.suffix + f".tmp.{os.getpid()}")
-        tmp.write_text(v)
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(v)
+            _f.flush()
+            os.fsync(_f.fileno())
         os.replace(tmp, GUARD_ON_BOOT_FILE)
         log.info("guard-on-boot set to %s", v)
     except OSError:

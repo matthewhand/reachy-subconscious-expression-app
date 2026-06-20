@@ -126,7 +126,10 @@ def _write(d: dict) -> None:
     p = mode_file()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(d, indent=2))
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(json.dumps(d, indent=2))
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, p)
 
 

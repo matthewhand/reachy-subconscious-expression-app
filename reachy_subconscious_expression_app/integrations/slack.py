@@ -98,7 +98,10 @@ def _write_config_file(d: dict) -> None:
     try:
         CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = CONFIG_FILE.with_suffix(CONFIG_FILE.suffix + ".tmp")
-        tmp.write_text(json.dumps(d, indent=2))
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(d, indent=2))
+            _f.flush()
+            os.fsync(_f.fileno())
         os.replace(tmp, CONFIG_FILE)
     except Exception:
         log.debug("slack: config write failed (non-fatal)", exc_info=True)

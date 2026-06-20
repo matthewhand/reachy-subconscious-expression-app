@@ -54,5 +54,8 @@ def set_enabled(value: bool) -> None:
     v = "on" if value else "off"
     HUD_2D_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = HUD_2D_FILE.with_suffix(HUD_2D_FILE.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(v)
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(v)
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, HUD_2D_FILE)

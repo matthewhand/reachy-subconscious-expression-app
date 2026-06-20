@@ -175,6 +175,8 @@ def _write_heartbeat(name: str) -> None:
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, HEARTBEAT_FILE)
     except Exception:
         try:

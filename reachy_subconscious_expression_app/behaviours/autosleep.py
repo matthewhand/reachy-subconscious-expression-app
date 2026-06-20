@@ -91,7 +91,10 @@ def set_config(*, enabled: bool, idle_s: float) -> bool:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}")
-        tmp.write_text(json.dumps({"enabled": en, "idle_s": idle}))
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps({"enabled": en, "idle_s": idle}))
+            _f.flush()
+            os.fsync(_f.fileno())
         os.replace(tmp, p)
         log.info("auto-sleep config set: enabled=%s idle_s=%s", en, idle)
         return True

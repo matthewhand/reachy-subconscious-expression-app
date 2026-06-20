@@ -61,7 +61,10 @@ def _write_flag(path: Path, value: bool) -> None:
     v = "on" if value else "off"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(v)
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(v)
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, path)
 
 

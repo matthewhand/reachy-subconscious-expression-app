@@ -60,5 +60,8 @@ def set_enabled(value: bool) -> None:
     v = "on" if value else "off"
     MCP_IN_CONV_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = MCP_IN_CONV_FILE.with_suffix(MCP_IN_CONV_FILE.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(v)
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(v)
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, MCP_IN_CONV_FILE)

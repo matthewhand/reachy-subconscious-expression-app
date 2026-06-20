@@ -253,7 +253,10 @@ def _write(data: dict) -> None:
     GUARD_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = GUARD_SETTINGS_FILE.with_suffix(
         GUARD_SETTINGS_FILE.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(json.dumps(data, indent=2))
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(json.dumps(data, indent=2))
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, GUARD_SETTINGS_FILE)
 
 

@@ -96,7 +96,10 @@ def _write_state_file(d: dict) -> None:
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATE_FILE.with_suffix(STATE_FILE.suffix + ".tmp")
-        tmp.write_text(json.dumps(d, indent=2))
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(d, indent=2))
+            _f.flush()
+            os.fsync(_f.fileno())
         os.replace(tmp, STATE_FILE)
     except Exception:
         log.debug("night-volume state write failed (non-fatal)", exc_info=True)

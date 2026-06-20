@@ -15,6 +15,7 @@ back through the package object so the existing
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -74,7 +75,10 @@ def _save_snooze_map(m: dict[str, float]) -> None:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(m))
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(m))
+            _f.flush()
+            os.fsync(_f.fileno())
         tmp.replace(p)
     except Exception:
         log.debug("snooze map persist failed", exc_info=True)

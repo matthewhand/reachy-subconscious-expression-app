@@ -129,7 +129,10 @@ def record_quiet_source(
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload))
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(payload))
+            _f.flush()
+            os.fsync(_f.fileno())
         tmp.replace(p)
     except Exception:
         log.exception("record_quiet_source(%r) failed (non-fatal)", source)
@@ -162,7 +165,10 @@ def _restore_quiet_source(prev: Optional[dict]) -> None:
             p.unlink(missing_ok=True)
         else:
             tmp = p.with_suffix(p.suffix + ".tmp")
-            tmp.write_text(json.dumps(prev))
+            with open(tmp, "w", encoding="utf-8") as _f:
+                _f.write(json.dumps(prev))
+                _f.flush()
+                os.fsync(_f.fileno())
             tmp.replace(p)
     except Exception:
         log.debug("_restore_quiet_source: rollback failed (non-fatal)", exc_info=True)

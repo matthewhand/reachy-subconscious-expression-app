@@ -107,7 +107,10 @@ def set_mood_aware_enabled(value: bool) -> None:
     MICRO_EXPR_MOOD_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = MICRO_EXPR_MOOD_FILE.with_suffix(
         MICRO_EXPR_MOOD_FILE.suffix + f".tmp.{os.getpid()}")
-    tmp.write_text(v)
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(v)
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, MICRO_EXPR_MOOD_FILE)
 
 

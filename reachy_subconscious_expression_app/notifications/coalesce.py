@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -128,7 +129,10 @@ def _save_persisted_coalesce(state: dict) -> None:
             to_dump[ks] = ts
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(to_dump))
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(to_dump))
+            _f.flush()
+            os.fsync(_f.fileno())
         tmp.replace(p)
     except Exception:
         log.debug("coalesce-state: persist failed", exc_info=True)

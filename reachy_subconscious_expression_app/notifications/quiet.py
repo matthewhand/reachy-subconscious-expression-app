@@ -78,7 +78,10 @@ def set_quiet_window(seconds: float = DEFAULT_QUIET_WINDOW_S) -> float:
     # a write_text truncation window parsed "" as quiet-off and could leak
     # one non-critical announcement mid-quiet.
     tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(str(until))
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(str(until))
+        _f.flush()
+        os.fsync(_f.fileno())
     os.replace(tmp, p)
     return until
 

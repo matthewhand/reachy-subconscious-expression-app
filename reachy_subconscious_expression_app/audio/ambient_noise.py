@@ -256,7 +256,10 @@ def set_thresholds(values: dict[str, float]) -> bool:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}")
-        tmp.write_text(json.dumps(payload))
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(json.dumps(payload))
+            _f.flush()
+            os.fsync(_f.fileno())
         os.replace(tmp, p)
         log.info("ambient thresholds updated: %s", payload)
         return True
@@ -350,6 +353,8 @@ def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(payload, f)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except Exception:
         try:
@@ -378,6 +383,8 @@ def _atomic_write_history(path: Path, payload: list[dict[str, Any]]) -> None:
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(payload, f)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except Exception:
         try:
