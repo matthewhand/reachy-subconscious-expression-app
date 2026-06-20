@@ -375,6 +375,30 @@ def test_sidecar_lock_serialises_writers(tmp_path):
     assert json.loads((g.root / f"{eid}.json").read_text("utf-8")).get("pinned") is True
 
 
+def test_save_json_failure_removes_orphan_jpg(tmp_path, monkeypatch):
+    """If the sidecar json write fails after the jpg was written, the jpg must
+    be cleaned up so _is_exempt(missing-sidecar) never leaves it immortal."""
+    import reachy_subconscious_expression_app.guard.gallery as gal_mod
+
+    call_count = {"n": 0}
+    original_write = gal_mod.GuardGallery._atomic_write
+
+    def patched_write(self, path, data):
+        call_count["n"] += 1
+        if call_count["n"] == 2 and str(path).endswith(".json"):
+            raise OSError("simulated json write failure")
+        original_write(self, path, data)
+
+    monkeypatch.setattr(gal_mod.GuardGallery, "_atomic_write", patched_write)
+
+    g = _gallery(tmp_path)
+    eid = g.save(_jpg(), ts=1.0)
+
+    assert eid is None               # save signals failure
+    jpgs = list(g.root.glob("*.jpg"))
+    assert jpgs == []                # no orphan jpg left behind
+
+
 def test_tmp_leftover_files_are_not_treated_as_entries(tmp_path):
     """A leftover .tmp-* atomic-write temp file (from a crash mid-write) must
     NOT be counted as a gallery entry. pathlib's glob('*.jpg') matches dotfiles,

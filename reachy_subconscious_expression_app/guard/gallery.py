@@ -345,11 +345,21 @@ class GuardGallery:
                 "pinned": False,
                 "analyzed": False,
             }
-            self._atomic_write(self.root / f"{eid}.jpg", jpeg_bytes)
-            self._atomic_write(
-                self.root / f"{eid}.json",
-                json.dumps(meta).encode("utf-8"),
-            )
+            jpg_path = self.root / f"{eid}.jpg"
+            self._atomic_write(jpg_path, jpeg_bytes)
+            try:
+                self._atomic_write(
+                    self.root / f"{eid}.json",
+                    json.dumps(meta).encode("utf-8"),
+                )
+            except Exception:
+                # Rollback the jpg so we don't leave an orphan that _is_exempt()
+                # (missing-sidecar → exempt) would never prune.
+                try:
+                    jpg_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
             self._prune()
             self._maybe_rotate_unidentified()
             return eid
