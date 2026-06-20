@@ -107,13 +107,27 @@ def _history_max_age_s() -> float:
 
 
 def _is_terminal_row(d: dict) -> bool:
-    """A row is fully resolved (reclaimable) once it has been delivered AND
-    acknowledged. After that no peek_* path ever surfaces it again, so it is
-    pure history. (`burnedin` is deliberately NOT required: a burned-in but
-    still-unacknowledged high/critical row is NON-terminal and must persist so
-    the user can still ACK it; conversely an acknowledged row is done whether
-    or not it ever burned in.)"""
-    return bool(d.get("delivered")) and bool(d.get("acknowledged"))
+    """A row is fully resolved (reclaimable) once either:
+    (a) it has been delivered AND acknowledged, OR
+    (b) it is burned-in (hit the re-announce cap) AND delivered, AND its
+        urgency is NOT critical.
+
+    Rationale for (b): a burned-in row will never be surfaced by peek_* again
+    (the `burnedin` flag gates it out), so it is effectively silent history.
+    The file can grow without bound if burned-in non-critical rows are never
+    reclaimed. CRITICAL rows (fire/CO/leak) are an exception: they must persist
+    until the user explicitly ACKs them, even after the re-announce cap, because
+    the consequences of silently discarding them are too severe."""
+    if bool(d.get("delivered")) and bool(d.get("acknowledged")):
+        return True
+    if bool(d.get("burnedin")) and bool(d.get("delivered")):
+        urgency = effective_urgency(
+            (d.get("request") or {}).get("urgency"),
+            (d.get("classified") or {}).get("urgency"),
+        )
+        if urgency != "critical":
+            return True
+    return False
 
 
 def _is_narrator_history_row(d: dict) -> bool:

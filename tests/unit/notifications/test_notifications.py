@@ -737,17 +737,15 @@ def test_pending_rows_always_retained_even_past_cap(q, monkeypatch):
     assert "term-0" not in surviving
 
 
-def test_delivered_but_unacked_rows_are_never_pruned(q, monkeypatch):
-    """High/critical rows that are delivered but awaiting an explicit ACK
-    (including burned-in-but-unacked) are NON-terminal and must survive an
-    aggressive cap, so the user can still ACK them."""
+def test_critical_burned_in_rows_are_never_pruned(q, monkeypatch):
+    """CRITICAL burned-in rows must survive even an aggressive count cap so
+    the user can still ACK a fire/CO/leak alarm after the re-announce limit."""
     monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "1")
     rows: list[dict] = [_terminal_row(i) for i in range(8)]
-    # A burned-in (cap-hit) but still UNacknowledged high row.
     rows.append({
-        "id": "urgent-unacked",
+        "id": "critical-unacked",
         "received_at": 1_700_002_000.0,
-        "request": {"message": "door forced", "urgency": "high"},
+        "request": {"message": "fire alarm", "urgency": "critical"},
         "classified": None,
         "delivered": True,
         "delivered_at": 1_700_002_000.0,
@@ -761,10 +759,40 @@ def test_delivered_but_unacked_rows_are_never_pruned(q, monkeypatch):
     q.mark_delivered("no-such-id")  # trigger compaction
 
     surviving = _read_ids(q)
-    assert "urgent-unacked" in surviving, \
-        "a delivered-but-unacked (burned-in) row was pruned — ACK would be lost"
-    # It is still ACK-able through the normal API after compaction.
-    assert q.mark_acknowledged("urgent-unacked") is True
+    assert "critical-unacked" in surviving, \
+        "a CRITICAL burned-in row was pruned before ACK — fire alarm lost"
+    assert q.mark_acknowledged("critical-unacked") is True
+
+
+def test_high_burned_in_rows_are_reclaimed_by_compaction(q, monkeypatch):
+    """HIGH burned-in rows are terminal (reclaimable) once the re-announce cap
+    is hit: they will never be surfaced again by peek_*, so compaction can
+    prune them to bound file growth.  CRITICAL rows are exempt (see above)."""
+    monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "1")
+    # Put the burned-in HIGH row FIRST (oldest) so with cap=1 it is the one
+    # that gets evicted, not one of the 8 regular terminal rows after it.
+    rows: list[dict] = [{
+        "id": "high-burnedin",
+        "received_at": 1_700_001_000.0,
+        "request": {"message": "door forced", "urgency": "high"},
+        "classified": None,
+        "delivered": True,
+        "delivered_at": 1_700_001_000.0,
+        "acknowledged": False,
+        "acknowledged_at": None,
+        "announce_count": 3,
+        "burnedin": True,
+    }]
+    rows.extend(_terminal_row(i) for i in range(8))
+    _seed_rows(q, rows)
+
+    q.mark_delivered("no-such-id")  # trigger compaction
+
+    surviving = _read_ids(q)
+    assert "high-burnedin" not in surviving, (
+        "a HIGH burned-in row survived aggressive compaction — "
+        "unbounded growth not fixed"
+    )
 
 
 def test_compaction_keeps_most_recent_terminal_rows(q, monkeypatch):
