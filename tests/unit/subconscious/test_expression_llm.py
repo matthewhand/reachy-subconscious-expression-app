@@ -415,3 +415,56 @@ def test_word_threshold_zero_is_disabled(queue, tmp_path, monkeypatch):
     ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
                        engaged_fn=lambda: True, word_threshold=0)
     assert ex.is_gated_open() is True  # content gate inactive
+
+
+def test_queue_depth_gate_blocks_when_backlogged(queue, monkeypatch):
+    """When the executor falls behind (queue.depth() >= MAX_QUEUE_DEPTH), the
+    gate must close to avoid wasting LLM calls on desires that won't run."""
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    monkeypatch.setattr(ex_mod, "MAX_QUEUE_DEPTH", 3)
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True)
+
+    # Pre-fill the queue to the depth limit.
+    desire = MotionDesire(intent="calm", intensity=0.0, source="ambient")
+    for _ in range(3):
+        queue.enqueue(desire)
+
+    assert queue.depth() == 3
+    assert ex.is_gated_open() is False  # depth gate closes
+
+
+def test_queue_depth_gate_opens_below_limit(queue, monkeypatch):
+    """Gate stays open when queue depth is below MAX_QUEUE_DEPTH."""
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    monkeypatch.setattr(ex_mod, "MAX_QUEUE_DEPTH", 3)
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True)
+
+    desire = MotionDesire(intent="calm", intensity=0.0, source="ambient")
+    for _ in range(2):  # only 2 — below limit of 3
+        queue.enqueue(desire)
+
+    assert queue.depth() == 2
+    assert ex.is_gated_open() is True
+
+
+def test_queue_depth_zero_disables_gate(queue, monkeypatch):
+    """MAX_QUEUE_DEPTH=0 disables the depth gate (historical behaviour)."""
+    from reachy_subconscious_expression_app.subconscious import expression_llm as ex_mod
+    monkeypatch.setattr(ex_mod, "MAX_QUEUE_DEPTH", 0)
+
+    sm = StateMachine(initial=State.IDLE)
+    ex = ExpressionLLM(state=sm, queue=queue, t_quiet_s=0, t_throttle_s=0,
+                       engaged_fn=lambda: True)
+
+    # Stuff the queue far beyond 3
+    desire = MotionDesire(intent="calm", intensity=0.0, source="ambient")
+    for _ in range(10):
+        queue.enqueue(desire)
+
+    assert ex.is_gated_open() is True  # gate disabled

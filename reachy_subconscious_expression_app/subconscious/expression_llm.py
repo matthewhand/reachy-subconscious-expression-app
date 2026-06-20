@@ -32,6 +32,10 @@ log = logging.getLogger("expression-llm")
 
 T_QUIET_S = float(os.environ.get("EXPRESS_T_QUIET", "1.5"))
 T_THROTTLE_S = float(os.environ.get("EXPRESS_T_THROTTLE", "2.0"))
+# Maximum pending desires in the queue before the express LLM stops adding
+# more.  When the executor falls behind (motor latency, busy signal), we skip
+# the enqueue so LLM cost doesn't grow with the backlog.
+MAX_QUEUE_DEPTH = int(os.environ.get("EXPRESS_MAX_QUEUE_DEPTH", "3"))
 CHAT_HISTORY_FILE = Path(os.environ.get(
     "REACHY_CHAT_HISTORY_FILE", "/tmp/reachy-chat-history.jsonl"
 ))
@@ -431,6 +435,10 @@ class ExpressionLLM:
             new_words = self._refresh_word_count() - self._words_at_last_call
             if new_words < self.word_threshold:
                 return False
+        # Queue-depth gate: if the executor is backed up, skip this LLM call
+        # rather than wasting tokens on desires that would sit unplayed.
+        if MAX_QUEUE_DEPTH > 0 and self.queue.depth() >= MAX_QUEUE_DEPTH:
+            return False
         return True
 
     def note_explicit_desire_enqueued(self) -> None:
