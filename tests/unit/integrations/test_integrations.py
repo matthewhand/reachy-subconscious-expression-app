@@ -223,6 +223,28 @@ def test_dispatcher_read_failure_is_non_fatal():
     assert d.tick()["verdict"] == "noop"
 
 
+def test_dispatcher_survives_backward_clock_step():
+    """A backward NTP step (ts drops below the high-water mark) must NOT
+    silently drop legitimately new events.
+
+    Setup: prime with an event at ts=1000, then add a NEW event at ts=999
+    (simulating a backward clock adjustment). The new event should be
+    delivered, not dropped.
+    """
+    fake = _FakeIntegration("fake")
+    ring = [{"ts": 1000.0, "role": "user", "text": "first"}]
+    d = _disp(lambda: ring, targets=[fake], min_interval=0.0)
+    assert d.tick()["verdict"] == "primed"
+
+    # Simulate a backward NTP step: new event has a lower ts than the primed hwm.
+    ring.append({"ts": 999.0, "role": "user", "text": "after-ntp-backward"})
+    v = d.tick()
+    assert v["verdict"] == "delivered", (
+        f"expected delivered (not dropped) but got {v['verdict']!r}"
+    )
+    assert [c["text"] for c in fake.calls] == ["after-ntp-backward"]
+
+
 def test_registry_enabled_integrations_filters_and_survives_raise():
     class _Raiser(_FakeIntegration):
         def is_enabled(self):

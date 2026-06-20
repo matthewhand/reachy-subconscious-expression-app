@@ -39,6 +39,7 @@ import logging
 import os
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -50,6 +51,10 @@ log = logging.getLogger("integrations.dispatcher")
 ENV_MIN_INTERVAL = "REACHY_INTEGRATIONS_MIN_INTERVAL_S"
 DEFAULT_MIN_INTERVAL_S = 60.0
 POLL_S = 5.0
+# Bounded cap for the seen-ID set: 2 000 IDs covers many hours of realistic
+# conversation traffic at 1 event / 5 min (i.e. >160 days) before eviction
+# starts.  Memory cost: ~2 000 × ~80 bytes ≈ 160 KB.
+_MAX_SEEN_IDS = 2000
 
 
 def _default_min_interval() -> float:
@@ -98,12 +103,15 @@ class IntegrationDispatcher:
     def __post_init__(self) -> None:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        # High-water mark: ts of the newest event we've SEEN (delivered or
-        # skipped-on-start). None until primed.
+        # Seen-ID set: every event ID observed since startup lives here until
+        # evicted (FIFO, capped at _MAX_SEEN_IDS).  This replaces the old
+        # ts-high-water-mark so a backward NTP step can't silently drop events
+        # whose wall-clock ts is below the old HWM.
+        self._seen_ids: set[str] = set()
+        self._seen_ids_order: deque[str] = deque()
+        # _hwm_ts is kept ONLY for logging / verdict reporting; it no longer
+        # drives the "is this event new?" decision.
         self._hwm_ts: float | None = None
-        # Identity of the newest-ts event already handled, so two events sharing
-        # the exact same ts aren't both treated as "newer than hwm".
-        self._hwm_ids: set[str] = set()
         # Monotonic stamp of the last delivery, for the debounce.
         self._last_delivery_m: float | None = None
         self._primed = False
@@ -172,33 +180,37 @@ class IntegrationDispatcher:
     # -- tick internals ------------------------------------------------------
 
     def _prime(self, events: list[dict]) -> None:
+        """Seed the seen-ID set with every event currently in the ring so the
+        first live tick starts from the true tail (no history replay)."""
+        for e in events:
+            self._mark_seen(e)
         if events:
-            newest_ts = max(_event_ts(e) for e in events)
-            self._hwm_ts = newest_ts
-            self._hwm_ids = {self._event_id(e) for e in events
-                             if _event_ts(e) == newest_ts}
-        else:
-            self._hwm_ts = None
-            self._hwm_ids = set()
+            self._hwm_ts = max(_event_ts(e) for e in events)
         self._primed = True
 
     def _is_new(self, event: dict) -> bool:
-        ts = _event_ts(event)
-        if self._hwm_ts is None:
-            return True
-        if ts > self._hwm_ts:
-            return True
-        if ts == self._hwm_ts:
-            return self._event_id(event) not in self._hwm_ids
-        return False
+        """True iff we have never seen this event ID before.
+
+        Identity-based (not ts-based) so a backward NTP step that lowers
+        the system clock below the old high-water mark cannot silently drop
+        legitimately new events.
+        """
+        return self._event_id(event) not in self._seen_ids
 
     def _mark_seen(self, event: dict) -> None:
+        eid = self._event_id(event)
+        if eid in self._seen_ids:
+            return
+        self._seen_ids.add(eid)
+        self._seen_ids_order.append(eid)
+        # Evict oldest entry if the set exceeds its cap.
+        while len(self._seen_ids) > _MAX_SEEN_IDS:
+            old = self._seen_ids_order.popleft()
+            self._seen_ids.discard(old)
+        # Keep _hwm_ts updated for logging (not for ordering decisions).
         ts = _event_ts(event)
         if self._hwm_ts is None or ts > self._hwm_ts:
             self._hwm_ts = ts
-            self._hwm_ids = {self._event_id(event)}
-        elif ts == self._hwm_ts:
-            self._hwm_ids.add(self._event_id(event))
 
     def _debounce_ok(self) -> bool:
         if self.min_interval_s <= 0 or self._last_delivery_m is None:
