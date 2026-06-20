@@ -170,6 +170,8 @@ def _maybe_trim(p: Path) -> None:
         tmp = p.with_suffix(p.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as fh:
             fh.writelines(tail)
+            fh.flush()
+            os.fsync(fh.fileno())
         tmp.replace(p)
         log.info("activity_diary: trimmed %s to %d entries", p, len(tail))
     except Exception:
