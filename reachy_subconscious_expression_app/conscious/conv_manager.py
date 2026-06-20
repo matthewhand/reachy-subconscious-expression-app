@@ -238,130 +238,132 @@ class ConvManager:
         conv_hw.HeadWobbler = _NoopHeadWobbler  # type: ignore[assignment]
         proxy = _SharedRobotProxy(self.reachy)
 
-        # M78 — mirror conv's transcript into the chat-history file so the
-        # subconscious ExpressionLLM can choose ambient motion from what's being
-        # said. Installed for this conv session, removed in the finally.
-        self._transcript_tap = install_transcript_tap()
-
-        # M20 — start the conv-inject inbox consumer for this session. The
-        # completion handler (M34 agent inject-back) and the WebUI's
-        # /simulate/text (M71) write JSONL lines into CONV_INJECT_FILE; this
-        # reader tails the file from EOF, injects role:"system" lines as
-        # passive context items and role:"user" lines as user turns that
-        # trigger a model response, and stamps the conv-alive heartbeat the
-        # writers' routing keys off. The handler-class wrap must be installed
-        # BEFORE conv_run's lazy handler import resolves, hence here. Removed
-        # in the finally (LIFO with the other seams); every failure inside the
-        # reader is logged + swallowed so it can never disturb the conv loop.
-        self._inject_reader_token = install_inject_reader(
-            self._load_handler_modules())
-
-        # M79 — strip the conv model's body-motion tools (play_emotion / dance /
-        # move_head / …). With M62 those calls were already rerouted motor-free
-        # through ConvMovementBridge, but they flattened to a bland
-        # acknowledge/calm; the subconscious's transcript-driven chooser (M78) is
-        # now the sole source of conversational body language. Removed from both
-        # the spec advertised to the realtime model and the dispatch registry,
-        # for this session only; restored in the finally.
-        self._tools_token = strip_motion_tools()
-
-        # M81 — give the conv model a way to END the conversation. Sleep/wake is
-        # the guardian's job, not the realtime model's, so without this the model
-        # can't honour "goodbye, go to sleep" and the paid session runs until
-        # something external sleeps it (which, folded, nothing does on its own).
-        # We ADD one tool, go_to_sleep, whose handler writes the guardian's sleep
-        # verb to the shared control channel — the same path the WebUI sleep
-        # control uses. Installed after the strip so the LIFO restore in finally
-        # (remove_sleep_tool before restore_motion_tools) unwinds cleanly.
-        self._sleep_tool_token = install_sleep_tool()
-
-        # M83 — give the conv model a delegate_to_agent tool so it can hand a
-        # self-contained task to the background agent (Hermes) and relay the
-        # answer. The handler awaits the run to completion and RETURNS the
-        # result as its tool output, which the realtime tool-call protocol feeds
-        # back to the model — so the round-trip works without the (currently
-        # dead in folded mode) async heartbeat/inject-file path. Installed after
-        # the sleep tool so the LIFO restore in finally unwinds cleanly.
-        self._agent_tool_token = install_agent_tool()
-
-        # M88 — give the conv model a WORKING camera/"look" tool. The vendor
-        # camera tool reads from deps.camera_worker, which is None when we run
-        # conv folded/headless (no_camera=True), so it always answers "Camera
-        # worker not available" — the model truthfully says it can't see. We
-        # REPLACE conv's "camera" entry with one that grabs a frame from the
-        # SHARED robot's media (proxy.media.get_frame() -> the one real source
-        # the guardian owns) and returns {"b64_im": …}; we keep the name "camera"
-        # so the realtime backend's input_image injection fires and the model
-        # actually sees the frame. The conv "look" is kept off the guard camera
-        # contract (privacy). Installed after the agent tool so the LIFO restore
-        # in finally (remove_camera_tool before remove_agent_tool) unwinds
-        # cleanly; the shared proxy is the same one handed to conv_run below.
-        self._camera_tool_token = install_camera_tool(proxy)
-
-        # silence tool — give the conv model a "go quiet" tool that mutes the
-        # ALSA volume (volume.py / PCM mixer) WITHOUT ending the conversation.
-        # Sleep (M81) is too blunt when the user just wants it to hush but keep
-        # listening. The handler calls set_percent(0) on a SHARED VolumeController;
-        # volume returns on the next genuine wake-word, where the guardian calls
-        # restore_full(). This touches only the system mixer — no motors, no robot
-        # connection. Installed after the camera tool so the LIFO restore in
-        # finally unwinds cleanly; uses its own VolumeController (the guardian owns
-        # a separate one for the sleep fade — both just shell out to the same
-        # amixer PCM control, so there's no shared in-process state to coordinate).
-        self._silence_tool_token = install_silence_tool(VolumeController())
-
-        # M60 — give the conv model READ-ONLY introspection over its own body.
-        # Since M79 all body language comes from the subconscious in a separate
-        # process, so the model can't answer "what was that dance?" / "how are
-        # you feeling?" except by guessing. describe_current_expression reads
-        # the already-published contracts (guardian state, motor_state, M66
-        # recency, M27 mood, transcript categorisation feed — the same read-
-        # side the Signals tab uses) and returns a compact snapshot the model
-        # narrates. No motors, no writes. Installed after the silence tool so
-        # the LIFO restore in finally (remove_introspection before
-        # remove_silence) unwinds cleanly.
-        self._introspection_tool_token = install_introspection_tool()
-
-        # M43 — give the DEFAULT persona (Nabu, the concierge) a
-        # query_user_guide tool so it can answer "what can you do?" / "how do I
-        # turn on guard mode?" from the robot's real USER_GUIDE.md. The handler
-        # searches the guide on-device with an in-memory BM25 index (the
-        # entity_search Haystack pattern) and returns the best section(s) for
-        # the model to relay in its own voice. The guide is read live from
-        # REACHY_USER_GUIDE_PATH (default ~/reachy-boot/USER_GUIDE.md) and
-        # degrades gracefully when absent (tool answers "unavailable"). Gated to
-        # the default persona — themed personas aren't feature-guides — so
-        # install is a no-op (returns None) under any other persona. Installed
-        # after the introspection tool so the LIFO restore in finally
-        # (remove_guide_tool before remove_introspection_tool) unwinds cleanly.
-        self._guide_tool_token = install_guide_tool()
-
-        # M97 — surface the ENABLED MCP bridges (Home Assistant and friends) to
-        # the live realtime conversation, so the voice model can actuate the
-        # home mid-conversation: read state AND call services (lights / climate /
-        # locks). The user has explicitly authorised real write actuation by the
-        # voice model. For each enabled registry bridge we open it (reusing the
-        # llm_harness MCP plumbing) on a DEDICATED host thread+loop — entirely
-        # off the conv loop so a slow HA call can't stall audio — list+filter its
-        # tools (M29.3 whitelist), and add each as a namespaced conv tool
-        # (home_assistant_get_states, …) to conv's two registry globals. Gated on
-        # the default-ON master toggle (conv_mcp_settings); a bridge that fails to
-        # launch is skipped with a WARN, never killing the conv. Installed LAST so
-        # its teardown (heaviest — sessions + uvx subprocesses) unwinds FIRST in
-        # the finally below (LIFO).
-        self._mcp_tools_token = install_mcp_tools()
-
-        # M80 — strip the now-stale movement/expression guidance from the conv
-        # model's session prompt. M79 removed the body-motion tools, but the
-        # vendor prompt still tells the model "the head can move" / "enable head
-        # tracking", inviting it to narrate gestures it can no longer perform.
-        # We wrap conv's get_session_instructions to drop those lines and append
-        # an authoritative "your body is animated automatically; don't move or
-        # narrate movement" clause. Restored in the finally.
-        self._prompt_token = install_prompt_filter()
-
-        log.info("conv loop starting in-process (motor-free, shared connection)")
+        # One try/finally covers all installs + the run so that a failure mid-
+        # install still unwinds every handler that was already registered.
         try:
+            # M78 — mirror conv's transcript into the chat-history file so the
+            # subconscious ExpressionLLM can choose ambient motion from what's being
+            # said. Installed for this conv session, removed in the finally.
+            self._transcript_tap = install_transcript_tap()
+
+            # M20 — start the conv-inject inbox consumer for this session. The
+            # completion handler (M34 agent inject-back) and the WebUI's
+            # /simulate/text (M71) write JSONL lines into CONV_INJECT_FILE; this
+            # reader tails the file from EOF, injects role:"system" lines as
+            # passive context items and role:"user" lines as user turns that
+            # trigger a model response, and stamps the conv-alive heartbeat the
+            # writers' routing keys off. The handler-class wrap must be installed
+            # BEFORE conv_run's lazy handler import resolves, hence here. Removed
+            # in the finally (LIFO with the other seams); every failure inside the
+            # reader is logged + swallowed so it can never disturb the conv loop.
+            self._inject_reader_token = install_inject_reader(
+                self._load_handler_modules())
+
+            # M79 — strip the conv model's body-motion tools (play_emotion / dance /
+            # move_head / …). With M62 those calls were already rerouted motor-free
+            # through ConvMovementBridge, but they flattened to a bland
+            # acknowledge/calm; the subconscious's transcript-driven chooser (M78) is
+            # now the sole source of conversational body language. Removed from both
+            # the spec advertised to the realtime model and the dispatch registry,
+            # for this session only; restored in the finally.
+            self._tools_token = strip_motion_tools()
+
+            # M81 — give the conv model a way to END the conversation. Sleep/wake is
+            # the guardian's job, not the realtime model's, so without this the model
+            # can't honour "goodbye, go to sleep" and the paid session runs until
+            # something external sleeps it (which, folded, nothing does on its own).
+            # We ADD one tool, go_to_sleep, whose handler writes the guardian's sleep
+            # verb to the shared control channel — the same path the WebUI sleep
+            # control uses. Installed after the strip so the LIFO restore in finally
+            # (remove_sleep_tool before restore_motion_tools) unwinds cleanly.
+            self._sleep_tool_token = install_sleep_tool()
+
+            # M83 — give the conv model a delegate_to_agent tool so it can hand a
+            # self-contained task to the background agent (Hermes) and relay the
+            # answer. The handler awaits the run to completion and RETURNS the
+            # result as its tool output, which the realtime tool-call protocol feeds
+            # back to the model — so the round-trip works without the (currently
+            # dead in folded mode) async heartbeat/inject-file path. Installed after
+            # the sleep tool so the LIFO restore in finally unwinds cleanly.
+            self._agent_tool_token = install_agent_tool()
+
+            # M88 — give the conv model a WORKING camera/"look" tool. The vendor
+            # camera tool reads from deps.camera_worker, which is None when we run
+            # conv folded/headless (no_camera=True), so it always answers "Camera
+            # worker not available" — the model truthfully says it can't see. We
+            # REPLACE conv's "camera" entry with one that grabs a frame from the
+            # SHARED robot's media (proxy.media.get_frame() -> the one real source
+            # the guardian owns) and returns {"b64_im": …}; we keep the name "camera"
+            # so the realtime backend's input_image injection fires and the model
+            # actually sees the frame. The conv "look" is kept off the guard camera
+            # contract (privacy). Installed after the agent tool so the LIFO restore
+            # in finally (remove_camera_tool before remove_agent_tool) unwinds
+            # cleanly; the shared proxy is the same one handed to conv_run below.
+            self._camera_tool_token = install_camera_tool(proxy)
+
+            # silence tool — give the conv model a "go quiet" tool that mutes the
+            # ALSA volume (volume.py / PCM mixer) WITHOUT ending the conversation.
+            # Sleep (M81) is too blunt when the user just wants it to hush but keep
+            # listening. The handler calls set_percent(0) on a SHARED VolumeController;
+            # volume returns on the next genuine wake-word, where the guardian calls
+            # restore_full(). This touches only the system mixer — no motors, no robot
+            # connection. Installed after the camera tool so the LIFO restore in
+            # finally unwinds cleanly; uses its own VolumeController (the guardian owns
+            # a separate one for the sleep fade — both just shell out to the same
+            # amixer PCM control, so there's no shared in-process state to coordinate).
+            self._silence_tool_token = install_silence_tool(VolumeController())
+
+            # M60 — give the conv model READ-ONLY introspection over its own body.
+            # Since M79 all body language comes from the subconscious in a separate
+            # process, so the model can't answer "what was that dance?" / "how are
+            # you feeling?" except by guessing. describe_current_expression reads
+            # the already-published contracts (guardian state, motor_state, M66
+            # recency, M27 mood, transcript categorisation feed — the same read-
+            # side the Signals tab uses) and returns a compact snapshot the model
+            # narrates. No motors, no writes. Installed after the silence tool so
+            # the LIFO restore in finally (remove_introspection before
+            # remove_silence) unwinds cleanly.
+            self._introspection_tool_token = install_introspection_tool()
+
+            # M43 — give the DEFAULT persona (Nabu, the concierge) a
+            # query_user_guide tool so it can answer "what can you do?" / "how do I
+            # turn on guard mode?" from the robot's real USER_GUIDE.md. The handler
+            # searches the guide on-device with an in-memory BM25 index (the
+            # entity_search Haystack pattern) and returns the best section(s) for
+            # the model to relay in its own voice. The guide is read live from
+            # REACHY_USER_GUIDE_PATH (default ~/reachy-boot/USER_GUIDE.md) and
+            # degrades gracefully when absent (tool answers "unavailable"). Gated to
+            # the default persona — themed personas aren't feature-guides — so
+            # install is a no-op (returns None) under any other persona. Installed
+            # after the introspection tool so the LIFO restore in finally
+            # (remove_guide_tool before remove_introspection_tool) unwinds cleanly.
+            self._guide_tool_token = install_guide_tool()
+
+            # M97 — surface the ENABLED MCP bridges (Home Assistant and friends) to
+            # the live realtime conversation, so the voice model can actuate the
+            # home mid-conversation: read state AND call services (lights / climate /
+            # locks). The user has explicitly authorised real write actuation by the
+            # voice model. For each enabled registry bridge we open it (reusing the
+            # llm_harness MCP plumbing) on a DEDICATED host thread+loop — entirely
+            # off the conv loop so a slow HA call can't stall audio — list+filter its
+            # tools (M29.3 whitelist), and add each as a namespaced conv tool
+            # (home_assistant_get_states, …) to conv's two registry globals. Gated on
+            # the default-ON master toggle (conv_mcp_settings); a bridge that fails to
+            # launch is skipped with a WARN, never killing the conv. Installed LAST so
+            # its teardown (heaviest — sessions + uvx subprocesses) unwinds FIRST in
+            # the finally below (LIFO).
+            self._mcp_tools_token = install_mcp_tools()
+
+            # M80 — strip the now-stale movement/expression guidance from the conv
+            # model's session prompt. M79 removed the body-motion tools, but the
+            # vendor prompt still tells the model "the head can move" / "enable head
+            # tracking", inviting it to narrate gestures it can no longer perform.
+            # We wrap conv's get_session_instructions to drop those lines and append
+            # an authoritative "your body is animated automatically; don't move or
+            # narrate movement" clause. Restored in the finally.
+            self._prompt_token = install_prompt_filter()
+
+            log.info("conv loop starting in-process (motor-free, shared connection)")
             conv_run(
                 self._args(),
                 robot=proxy,

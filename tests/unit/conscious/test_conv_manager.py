@@ -231,3 +231,66 @@ def test_run_gives_worker_thread_an_event_loop():
 
     assert "error" not in seen, f"conv crashed on worker thread: {seen.get('error')!r}"
     assert isinstance(seen.get("loop_time"), float)
+
+
+def test_install_failure_triggers_full_teardown(monkeypatch):
+    """If any install_* call raises, all already-installed handlers must still
+    be removed via the single shared finally block (regression: installs were
+    outside the try so a mid-sequence failure leaked every prior handler)."""
+    import reachy_subconscious_expression_app.conscious.conv_manager as cm
+
+    installed: list[str] = []
+    removed: list[str] = []
+
+    def _install(label, raises=False):
+        def _fn(*a, **k):
+            if raises:
+                raise RuntimeError(f"{label} install failed")
+            installed.append(label)
+            return f"{label}-tok"
+        return _fn
+
+    def _remove(label):
+        return lambda t: removed.append(label)
+
+    monkeypatch.setattr(cm, "install_transcript_tap", _install("transcript_tap"))
+    monkeypatch.setattr(cm, "install_inject_reader", _install("inject_reader"))
+    monkeypatch.setattr(cm, "strip_motion_tools", _install("motion_strip"))
+    monkeypatch.setattr(cm, "install_sleep_tool", _install("sleep_tool", raises=True))
+    # installs after the failing one should never run
+    monkeypatch.setattr(cm, "install_agent_tool", _install("agent_tool"))
+    monkeypatch.setattr(cm, "install_camera_tool", _install("camera_tool"))
+    monkeypatch.setattr(cm, "install_silence_tool", _install("silence_tool"))
+    monkeypatch.setattr(cm, "install_introspection_tool", _install("introspection_tool"))
+    monkeypatch.setattr(cm, "install_guide_tool", _install("guide_tool"))
+    monkeypatch.setattr(cm, "install_mcp_tools", _install("mcp_tools"))
+    monkeypatch.setattr(cm, "install_prompt_filter", _install("prompt_filter"))
+
+    monkeypatch.setattr(cm, "remove_transcript_tap", _remove("transcript_tap"))
+    monkeypatch.setattr(cm, "remove_inject_reader", _remove("inject_reader"))
+    monkeypatch.setattr(cm, "restore_motion_tools", _remove("motion_strip"))
+    monkeypatch.setattr(cm, "remove_sleep_tool", _remove("sleep_tool"))
+    monkeypatch.setattr(cm, "remove_agent_tool", _remove("agent_tool"))
+    monkeypatch.setattr(cm, "remove_camera_tool", _remove("camera_tool"))
+    monkeypatch.setattr(cm, "remove_silence_tool", _remove("silence_tool"))
+    monkeypatch.setattr(cm, "remove_introspection_tool", _remove("introspection_tool"))
+    monkeypatch.setattr(cm, "remove_guide_tool", _remove("guide_tool"))
+    monkeypatch.setattr(cm, "remove_mcp_tools", _remove("mcp_tools"))
+    monkeypatch.setattr(cm, "remove_prompt_filter", _remove("prompt_filter"))
+
+    moves, hw = _conv_doubles()
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (lambda *a, **k: None, moves, hw)
+    mgr._load_handler_modules = lambda: []
+
+    try:
+        mgr.run()
+    except RuntimeError as e:
+        assert "sleep_tool install failed" in str(e)
+
+    # Only the three installs before the failing one ran
+    assert installed == ["transcript_tap", "inject_reader", "motion_strip"]
+    # All three that were installed must be removed in the finally
+    assert "transcript_tap" in removed
+    assert "inject_reader" in removed
+    assert "motion_strip" in removed
