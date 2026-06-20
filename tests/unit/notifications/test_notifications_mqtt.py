@@ -287,6 +287,50 @@ def test_mqtt_peek_due_for_announce_returns_urgent_unacked(factory):
     assert [i.id for i in due] == [a.id]
 
 
+def test_mqtt_mark_delivered_uses_classified_urgency_not_raw(factory):
+    """A notification sent without explicit urgency but LLM-classified as
+    'critical' must NOT be auto-ACKed at delivery. Before the fix, mark_delivered
+    read only request.urgency, which is None, falling back to 'medium' → auto-ACK
+    → the fire alarm was silenced without an explicit acknowledgement."""
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
+    make, _ = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    # urgency=None (not set by caller), but classified says "critical"
+    item = q.enqueue(NotificationRequest(message="smoke detected"))
+    assert item.request.get("urgency") is None
+    # Simulate the drainer having persisted a critical classification.
+    with q._lock:
+        q._pending[item.id].classified = {"urgency": "critical", "intent": "alert"}
+    q.mark_delivered(item.id)
+    with q._lock:
+        tracked = q._pending.get(item.id)
+    assert tracked is not None, (
+        "a classified-critical notification was auto-ACKed; it must survive delivery"
+    )
+    assert tracked.delivered is True
+    assert tracked.acknowledged is False
+
+
+def test_mqtt_peek_due_uses_classified_urgency_not_raw(factory):
+    """A notification sent without explicit urgency but classified as 'critical'
+    must appear in peek_due_for_announce after delivery. Before the fix, the raw
+    request.urgency was used (None → 'medium'), so the notification would NOT
+    re-surface in the re-announce loop — the alarm went silent after one play."""
+    from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue
+    make, _ = factory
+    q = MQTTNotificationQueue(client_factory=make)
+    item = q.enqueue(NotificationRequest(message="co alarm"))
+    with q._lock:
+        q._pending[item.id].classified = {"urgency": "critical", "intent": "alert"}
+    q.mark_delivered(item.id)
+    # The item is now delivered + classified-critical + unacked → should stay due
+    due = q.peek_due_for_announce()
+    assert any(i.id == item.id for i in due), (
+        "classified-critical notification disappeared from peek_due_for_announce "
+        "after delivery — it must keep nagging until explicitly ACKed"
+    )
+
+
 def test_mqtt_on_disconnect_marks_disconnected(factory):
     """Wave 22 fix: broker drop must flip _connected so callers can detect."""
     from reachy_subconscious_expression_app.notifications.mqtt import MQTTNotificationQueue

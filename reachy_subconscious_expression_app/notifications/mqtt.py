@@ -42,6 +42,7 @@ from typing import Callable
 from uuid import uuid4
 
 from . import NotificationRequest, QueuedNotification
+from .models import effective_urgency
 
 
 log = logging.getLogger("notifications.mqtt")
@@ -213,7 +214,11 @@ class MQTTNotificationQueue:
             item.delivered = True
             item.delivered_at = time.time()
             item.announce_count = (item.announce_count or 0) + 1
-            urgency = (item.request or {}).get("urgency") or "medium"
+            cls_d = item.classified if isinstance(item.classified, dict) else None
+            urgency = effective_urgency(
+                (item.request or {}).get("urgency"),
+                (cls_d or {}).get("urgency"),
+            )
             # M21 fix carve-out: `critical` urgency (smoke/leak/safety) MUST
             # keep nagging until explicit ACK — never burns in. JSONL parity.
             if urgency != "critical" and item.announce_count >= MAX_REANNOUNCE_COUNT:
@@ -279,7 +284,11 @@ class MQTTNotificationQueue:
                     continue
                 if item.acknowledged:
                     continue
-                urgency = (item.request or {}).get("urgency") or "medium"
+                cls_d = item.classified if isinstance(item.classified, dict) else None
+                urgency = effective_urgency(
+                    (item.request or {}).get("urgency"),
+                    (cls_d or {}).get("urgency"),
+                )
                 if urgency in ("high", "critical"):
                     due.append(item)
             due.sort(key=lambda i: i.received_at)
