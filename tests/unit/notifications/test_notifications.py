@@ -198,6 +198,33 @@ def test_peek_due_for_announce_skips_low_urgency_post_delivery(q):
     assert not any(d.id == a.id for d in due)
 
 
+def test_peek_due_deduplicates_when_delivered_between_reads(q, monkeypatch):
+    """peek_due_for_announce() does two locked reads; a HIGH notification
+    delivered between them could appear as both pending (first read) and
+    urgent_unacked (second read).  The result must contain it exactly once."""
+    import reachy_subconscious_expression_app.notifications.nqueue as _nq
+
+    a = q.enqueue(NotificationRequest(message="fire alert", urgency="high"))
+
+    # Intercept peek_undelivered so we can mark it delivered before the second
+    # locked read runs inside peek_due_for_announce.
+    orig_undelivered = q.peek_undelivered
+
+    def _deliver_then_return():
+        items = orig_undelivered()
+        # Simulate delivery happening between the two reads.
+        q.mark_delivered(a.id)
+        return items
+
+    monkeypatch.setattr(q, "peek_undelivered", _deliver_then_return)
+    due = q.peek_due_for_announce()
+
+    ids = [it.id for it in due]
+    assert ids.count(a.id) == 1, (
+        f"Expected exactly one entry for {a.id!r}, got {ids}"
+    )
+
+
 def test_peek_skips_malformed_rows(q):
     """A row missing required fields should be logged + skipped, not crash."""
     q.path.parent.mkdir(parents=True, exist_ok=True)

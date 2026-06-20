@@ -503,8 +503,14 @@ class NotificationQueue:
                         urgent_unacked.append(QueuedNotification(**filtered))
                     except Exception:
                         continue
-        combined = all_items + urgent_unacked
-        return [it for it in combined if it.id not in snoozed]
+        # Dedup by id: a HIGH notification can be delivered between the two
+        # locked reads (peek_undelivered then urgent_unacked), appearing in both.
+        # Prefer the urgent_unacked version (has delivered=True) by building a
+        # dict that lets it overwrite the pending version.
+        seen: dict[str, QueuedNotification] = {}
+        for it in all_items + urgent_unacked:
+            seen[it.id] = it
+        return [it for it in seen.values() if it.id not in snoozed]
 
     def stats(self) -> dict:
         if not self.path.exists():
