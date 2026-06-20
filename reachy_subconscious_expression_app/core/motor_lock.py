@@ -123,6 +123,19 @@ def _check_daemon_free() -> tuple[bool, str]:
 
 # ---------- L5: heartbeat -------------------------------------------------
 
+def _pid_alive(pid: int) -> bool:
+    """True if the given PID exists in the OS process table. Never raises."""
+    try:
+        os.kill(pid, 0)  # signal 0 = existence check only, sends nothing
+        return True
+    except ProcessLookupError:
+        return False  # ESRCH: no such process
+    except PermissionError:
+        return True   # EPERM: process exists but we can't signal it (different uid)
+    except OSError:
+        return False  # pragma: no cover
+
+
 def _read_peer_heartbeat() -> dict | None:
     if not HEARTBEAT_FILE.exists():
         return None
@@ -133,8 +146,13 @@ def _read_peer_heartbeat() -> dict | None:
     age = time.time() - float(data.get("ts", 0))
     if age > HEARTBEAT_FRESH_S:
         return None
-    if data.get("pid") == os.getpid():
+    pid = data.get("pid")
+    if pid == os.getpid():
         return None  # our own stale heartbeat from a previous lock; ignore
+    # Even if the heartbeat is fresh, the peer may have crashed between its last
+    # write and now. Verify the PID is actually alive before refusing.
+    if pid is not None and not _pid_alive(int(pid)):
+        return None
     return data
 
 

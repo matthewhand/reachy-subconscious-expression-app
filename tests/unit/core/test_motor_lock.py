@@ -50,10 +50,11 @@ def test_two_lock_attempts_in_same_process_succeed_sequentially():
 
 
 def test_lock_rejects_when_peer_heartbeat_fresh():
-    # Simulate a different-pid heartbeat freshly written.
+    # Simulate a LIVE different-pid heartbeat freshly written.
+    # Use PID 1 (init/systemd) which is always alive on Linux.
     motor_lock.HEARTBEAT_FILE.parent.mkdir(parents=True, exist_ok=True)
     motor_lock.HEARTBEAT_FILE.write_text(json.dumps({
-        "pid": os.getpid() + 99999,  # not us
+        "pid": 1,        # init — guaranteed alive
         "name": "ghost-peer",
         "ts": time.time(),
     }))
@@ -132,6 +133,25 @@ def test_status_reflects_held_lock():
         s = motor_lock.status()
         assert s["peer_heartbeat"] is None  # own heartbeat is ignored
         assert s["lock_file_present"] is True
+
+
+def test_lock_allows_when_fresh_heartbeat_pid_is_dead(monkeypatch):
+    """L5 over-refuse regression: a heartbeat that is fresh (<5s old) but whose
+    PID is gone (peer crashed) must not block a new acquire attempt."""
+    from reachy_subconscious_expression_app.core import motor_lock as ml
+
+    # Write a heartbeat that APPEARS fresh (ts = now) but from a dead PID
+    motor_lock.HEARTBEAT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    motor_lock.HEARTBEAT_FILE.write_text(json.dumps({
+        "pid": 2**22,  # a very high PID that certainly doesn't exist
+        "name": "dead-peer",
+        "ts": time.time(),  # fresh timestamp
+    }))
+    assert motor_lock._read_peer_heartbeat() is None  # dead PID → None
+
+    # And the lock should be acquirable
+    with motor_lock.motor_lock(name="recoverer"):
+        pass
 
 
 def test_daemon_probe_optimistic_when_disabled(monkeypatch):
