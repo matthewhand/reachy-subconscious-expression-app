@@ -83,6 +83,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -289,6 +290,9 @@ class GuardGallery:
         self._now = now if now is not None else time.time
         self._seq = 0
         self._session = "sess-0"
+        # Thread lock for the _seq read-modify-write in save() so concurrent
+        # burst-capture and patrol calls can't collide on the same entry id.
+        self._seq_lock = threading.Lock()
 
     # -- session ----------------------------------------------------------
 
@@ -328,8 +332,9 @@ class GuardGallery:
             return None
         try:
             self.root.mkdir(parents=True, exist_ok=True)
-            self._seq = (self._seq + 1) % 10000
-            eid = f"{int(ts * 1000):013d}-{self._seq:04d}"
+            with self._seq_lock:
+                self._seq = (self._seq + 1) % 10000
+                eid = f"{int(ts * 1000):013d}-{self._seq:04d}"
             meta: dict[str, Any] = {
                 "id": eid,
                 "ts": ts,

@@ -1959,12 +1959,15 @@ class Guardian:
             # no-raise; anything else is swallowed so a burst tick can never
             # wedge the daemon thread (and run_burst_capture swallows too).
             frame = _capture_frame()
-            if frame is None:
+            # Snapshot the gallery id immediately after capture — _capture_frame
+            # sets _glast["id"] as a side-effect, but the patrol thread may
+            # overwrite it before we reach the annotate call.
+            burst_id = _glast.get("id")
+            if frame is None or burst_id is None:
                 return
-            if gallery is not None and _glast.get("id"):
+            if gallery is not None:
                 try:
-                    gallery.annotate(
-                        _glast["id"], [_det_to_dict(d) for d in detections])
+                    gallery.annotate(burst_id, [_det_to_dict(d) for d in detections])
                 except Exception:
                     log.debug("guard burst annotate failed (non-fatal)",
                               exc_info=True)
