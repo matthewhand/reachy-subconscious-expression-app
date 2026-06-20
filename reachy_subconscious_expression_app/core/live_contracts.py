@@ -43,10 +43,41 @@ import math
 import os
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger("live_contracts")
+
+# Advisory lock for read-modify-write JSONL appends.  Uses fcntl.flock (POSIX
+# only; always available on the Pi / Linux).  Falls back to a no-op context on
+# non-POSIX platforms (tests on macOS/Windows aren't affected).
+try:
+    import fcntl as _fcntl
+
+    @contextmanager  # type: ignore[misc]
+    def _flock_ctx(path: Path):
+        """Exclusive advisory lock on `path.with_suffix('.lock')`.
+
+        Protects the read-modify-write window in JSONL append helpers so two
+        concurrent writers (e.g. drainer + transcript bridge) don't lose each
+        other's event (last-write-wins race).  The lock file is created if
+        absent and is never deleted — it outlives the process, which is fine.
+        """
+        lock_path = path.with_suffix(".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, "a") as _lf:
+            _fcntl.flock(_lf, _fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                _fcntl.flock(_lf, _fcntl.LOCK_UN)
+
+except ImportError:  # pragma: no cover — non-POSIX; best-effort
+
+    @contextmanager  # type: ignore[misc]
+    def _flock_ctx(path: Path):  # type: ignore[misc]
+        yield
 
 # --- paths (all env-overridable for tests + advanced ops) ---------------
 
@@ -385,13 +416,14 @@ def append_transcript_event(
         "announce_text": announce_text,
     }
     try:
-        lines: list[str] = []
-        if p.exists():
-            lines = p.read_text(encoding="utf-8").splitlines()
-        lines.append(json.dumps(event))
-        if len(lines) > MAX_TRANSCRIPT_LINES:
-            lines = lines[-MAX_TRANSCRIPT_LINES:]
-        return _atomic_write_text(p, "\n".join(lines) + "\n")
+        with _flock_ctx(p):
+            lines: list[str] = []
+            if p.exists():
+                lines = p.read_text(encoding="utf-8").splitlines()
+            lines.append(json.dumps(event))
+            if len(lines) > MAX_TRANSCRIPT_LINES:
+                lines = lines[-MAX_TRANSCRIPT_LINES:]
+            return _atomic_write_text(p, "\n".join(lines) + "\n")
     except Exception:
         log.debug("append_transcript_event failed", exc_info=True)
         return False
@@ -445,13 +477,14 @@ def _append_bounded_jsonl(path: Path, event: dict[str, Any], max_lines: int) -> 
     :func:`append_transcript_event`. Best-effort: any failure logs at debug
     and returns False rather than raising into the caller's hot path."""
     try:
-        lines: list[str] = []
-        if path.exists():
-            lines = path.read_text(encoding="utf-8").splitlines()
-        lines.append(json.dumps(event))
-        if len(lines) > max_lines:
-            lines = lines[-max_lines:]
-        return _atomic_write_text(path, "\n".join(lines) + "\n")
+        with _flock_ctx(path):
+            lines: list[str] = []
+            if path.exists():
+                lines = path.read_text(encoding="utf-8").splitlines()
+            lines.append(json.dumps(event))
+            if len(lines) > max_lines:
+                lines = lines[-max_lines:]
+            return _atomic_write_text(path, "\n".join(lines) + "\n")
     except Exception:
         log.debug("append bounded jsonl failed for %s", path, exc_info=True)
         return False

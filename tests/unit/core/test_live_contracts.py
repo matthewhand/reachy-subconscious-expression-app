@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 
 import pytest
@@ -251,3 +252,36 @@ def test_no_tmp_leak_on_success(tmp_path):
     lc.write_guardian_state("IDLE")
     leftovers = [p for p in tmp_path.iterdir() if p.name.startswith(".lc-")]
     assert leftovers == []
+
+
+def test_concurrent_append_no_event_lost(tmp_path, monkeypatch):
+    """Two threads calling append_transcript_event concurrently must not lose
+    each other's event (flock guards the read-modify-write window)."""
+    p = tmp_path / "concurrent.jsonl"
+    monkeypatch.setenv("REACHY_TRANSCRIPT_FILE", str(p))
+
+    N = 40
+    errors: list[str] = []
+    barrier = threading.Barrier(2)
+
+    def writer(label: str):
+        barrier.wait()  # both threads enter append simultaneously
+        for i in range(N):
+            ok = lc.append_transcript_event(text=f"{label}-{i}", path=p)
+            if not ok:
+                errors.append(f"{label}-{i} append returned False")
+
+    t1 = threading.Thread(target=writer, args=("A",))
+    t2 = threading.Thread(target=writer, args=("B",))
+    t1.start(); t2.start()
+    t1.join(); t2.join()
+
+    assert not errors, errors
+    events = lc.read_transcript_events(path=p)
+    texts = {e["text"] for e in events}
+    # Both writers appended N events each; the ring is trimmed to
+    # MAX_TRANSCRIPT_LINES (100) which is ≥ 2×N=80 so nothing is trimmed.
+    assert len(events) == 2 * N, (
+        f"expected {2 * N} events, got {len(events)}; "
+        f"missing: {({f'A-{i}' for i in range(N)} | {f'B-{i}' for i in range(N)}) - texts}"
+    )
