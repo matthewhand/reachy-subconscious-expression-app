@@ -20,6 +20,7 @@ window.expressPicker = (catalog) => ({
   preview: null,
   previewErr: null,
   fireMsg: null,
+  fireOk: null,
 
   /* UX30 — WS staleness tracking. wsLastSeen is updated each time wsState
      changes; a 10-second watchdog flips wsStale so the Fire button is no
@@ -94,6 +95,7 @@ window.expressPicker = (catalog) => ({
     if (!this.name || (this.isPlaying(ws) && !this.wsStale)) return;  // belt + braces with :disabled
     this.fireBusy = true;
     this.fireMsg = null;
+    this.fireOk = null;
     try {
       const r = await fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
         method: 'POST',
@@ -104,14 +106,21 @@ window.expressPicker = (catalog) => ({
         }),
       });
       const b = await r.json();
-      this.fireMsg = (r.ok && b.ok)
-        ? ('queued ' + this.kind + ' "' + this.name + '" — queue depth ' + b.queue_depth)
-        : ('failed: ' + (b.error || ('HTTP ' + r.status)));
+      if (r.ok && b.ok) {
+        this.fireOk = true;
+        this.fireMsg = 'queued ✓';
+        setTimeout(() => { this.fireMsg = ''; this.fireOk = null; }, 4000);
+      } else {
+        this.fireOk = false;
+        this.fireMsg = b.error || ('HTTP ' + r.status);
+        setTimeout(() => { this.fireMsg = ''; this.fireOk = null; }, 4000);
+      }
     } catch (e) {
+      this.fireOk = false;
       this.fireMsg = 'failed: ' + e;
+      setTimeout(() => { this.fireMsg = ''; this.fireOk = null; }, 4000);
     } finally {
       this.fireBusy = false;
-      setTimeout(() => { this.fireMsg = null; }, 6000);
     }
   },
 });

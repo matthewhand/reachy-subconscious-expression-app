@@ -135,7 +135,7 @@ def test_signals_mood_card_renders_from_effective_mood_not_only_ws(client):
     WS push has arrived yet."""
     html = _signals_html(client)
     # effective-mood getter prefers the live WS block, falls back to the seed
-    assert "wsState.signals.mood) || this.moodSeed" in html
+    assert "wsState?.signals?.mood) || this.moodSeed" in html
     # placeholder gated on genuinely-absent mood, NOT on "!wsState"
     assert 'x-show="!mood"' in html
     # the headline rows bind to the effective mood (no lingering direct

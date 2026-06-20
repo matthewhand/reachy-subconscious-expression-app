@@ -49,7 +49,9 @@ def register(app) -> None:
             servers=reg.list_all(),
             aggregated_prompt=reg.aggregated_prompt_addendum(),
             base_json=_json.dumps(base, indent=2) if base else "",
+            base_config=base or {},
             aggregate_json=_json.dumps(aggregate, indent=2),
+            aggregate_config=aggregate or {},
             aggregate_count=len(aggregate.get("mcpServers", {})),
         )
 

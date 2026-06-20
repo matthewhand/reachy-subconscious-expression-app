@@ -131,6 +131,7 @@
                this.confirmClearToken = true;
              },
              doClearToken() {
+               this.tokenBusy = true; this.tokenError = null;
                const key = this.pendingClearKey;
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
@@ -143,7 +144,8 @@
                      this.tokenSaved = true; setTimeout(() => this.tokenSaved = false, 2500);
                    } else { this.tokenError = (o.body && o.body.error) || "clear failed"; }
                  })
-                 .catch(() => { this.tokenError = "network error"; });
+                 .catch(() => { this.tokenError = "network error"; })
+                 .finally(() => { this.tokenBusy = false; this.confirmClearToken = false; });
              },
              sendTest() {
                this.testing = true; this.testResult = null;
@@ -194,7 +196,10 @@
 
     <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">
       <button class="btn btn--primary btn--small" data-testid="slack-save-config"
-              :disabled="busy" @click="postConfig()">Save config</button>
+              :disabled="busy || !channelId.trim()" @click="postConfig()">Save config</button>
+      <span class="t-danger" style="font-size:11px" x-show="!channelId.trim()">
+        Channel ID required
+      </span>
       <span class="saved-flash" x-show="saved" x-cloak data-testid="slack-saved-flash" aria-live="polite">✓ saved</span>
       <span class="t-danger" style="font-size:12px" x-show="error" x-cloak
             x-text="error" data-testid="slack-config-error" aria-live="polite"></span>
@@ -262,7 +267,7 @@
         <input type="password" x-model="tokenValue" placeholder="paste token…"
                data-testid="slack-token-input"
                @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
-               x-init="$nextTick(() => $el.focus())"
+               x-effect="if (tokenModal) $nextTick(() => $el.focus())"
                style="width:100%;background:var(--bg-3);color:var(--fg);
                       border:1px solid var(--border);padding:6px;
                       font-family:var(--mono);font-size:12px;box-sizing:border-box">
@@ -283,7 +288,7 @@
         <p class="muted" style="font-size:13px">This removes the stored token. The integration will stop working until a new token is set.</p>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
           <button class="btn btn--ghost" @click="confirmClearToken = false">Cancel</button>
-          <button class="btn btn--danger" @click="confirmClearToken = false; doClearToken()">Remove token</button>
+          <button class="btn btn--danger" :disabled="tokenBusy" @click="doClearToken()">Remove token</button>
         </div>
       </div>
     </div>
@@ -368,6 +373,7 @@
                this.confirmClearToken = true;
              },
              doClearToken() {
+               this.tokenBusy = true; this.tokenError = null;
                const key = this.pendingClearKey;
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
@@ -379,7 +385,8 @@
                      this.tokenSaved = true; setTimeout(() => this.tokenSaved = false, 2500);
                    } else { this.tokenError = (o.body && o.body.error) || "clear failed"; }
                  })
-                 .catch(() => { this.tokenError = "network error"; });
+                 .catch(() => { this.tokenError = "network error"; })
+                 .finally(() => { this.tokenBusy = false; this.confirmClearToken = false; });
              },
              sendTest() {
                this.testing = true; this.testResult = null;
@@ -449,7 +456,7 @@
 
     <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">
       <button class="btn btn--primary btn--small" data-testid="ftp-save-config"
-              :disabled="busy" @click="postConfig()">Save config</button>
+              :disabled="busy || !host.trim() || !user.trim()" @click="postConfig()">Save config</button>
       <span class="saved-flash" x-show="saved" x-cloak data-testid="ftp-saved-flash" aria-live="polite">✓ saved</span>
       <span class="t-danger" style="font-size:12px" x-show="error" x-cloak
             x-text="error" data-testid="ftp-config-error" aria-live="polite"></span>
@@ -495,7 +502,7 @@
         <input type="password" x-model="tokenValue" placeholder="paste password…"
                data-testid="ftp-token-input"
                @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
-               x-init="$nextTick(() => $el.focus())"
+               x-effect="if (tokenModal) $nextTick(() => $el.focus())"
                style="width:100%;background:var(--bg-3);color:var(--fg);
                       border:1px solid var(--border);padding:6px;
                       font-family:var(--mono);font-size:12px;box-sizing:border-box">
@@ -516,7 +523,7 @@
         <p class="muted" style="font-size:13px">This removes the stored token. The integration will stop working until a new token is set.</p>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
           <button class="btn btn--ghost" @click="confirmClearToken = false">Cancel</button>
-          <button class="btn btn--danger" @click="confirmClearToken = false; doClearToken()">Remove token</button>
+          <button class="btn btn--danger" :disabled="tokenBusy" @click="doClearToken()">Remove token</button>
         </div>
       </div>
     </div>

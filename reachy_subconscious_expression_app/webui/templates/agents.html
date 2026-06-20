@@ -20,25 +20,36 @@
 </section>
 
 <section data-testid="agents-status-card"
+         x-data='{
+           "selectedName": {{ probe.active_backend | tojson }},
+           "selectedBadge": {{ (("error" if probe.severity == "warn") or ("unconfigured" if probe.kind in ("noop", "unavailable")) or "active") | tojson }}
+         }'
+         x-on:agent-selected.window="selectedName = $event.detail.name; selectedBadge = $event.detail.badge || 'unconfigured'"
          style="border:1px solid var(--border);background:var(--bg-2);
                 padding:14px 16px;border-radius:8px">
   <h3 style="margin-top:0">Status</h3>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <span style="font-size:13px">Selected agent:</span>
-    <strong data-testid="agents-status-selected"><code>{{ probe.active_backend }}</code></strong>
+    <strong data-testid="agents-status-selected"><code x-text="selectedName">{{ probe.active_backend or 'none' }}</code></strong>
     {# Verdict badge — same semantics as the Overview routing board
        (severity/kind come from the SAME probe, routing.probe_row).
        M108: mapped onto the unified badge vocabulary (probe logic unchanged).
          warn               → error         (configured but unusable)
          noop / unavailable → unconfigured  (no agent configured)
-         (else)             → active        (ready) #}
-    {% if probe.severity == 'warn' %}
-      {{ state_badge('error', 'configured but unusable', testid='agents-status-badge') }}
-    {% elif probe.kind in ('noop', 'unavailable') %}
-      {{ state_badge('unconfigured', 'not configured', testid='agents-status-badge') }}
-    {% else %}
-      {{ state_badge('active', 'ready', testid='agents-status-badge') }}
-    {% endif %}
+         (else)             → active        (ready)
+       After AJAX select, selectedBadge is updated via the agent-selected event.
+       Static Jinja attrs (class/data-state/text) seed the initial server-rendered
+       state so test clients (no Alpine) can assert the badge without JS. #}
+    {%- set _init_badge = "error" if probe.severity == "warn" else ("unconfigured" if probe.kind in ("noop", "unavailable") else "active") -%}
+    {%- set _init_label = "configured but unusable" if _init_badge == "error" else ("not configured" if _init_badge == "unconfigured" else "ready") -%}
+    <span data-testid="agents-status-badge"
+          class="badge badge--state badge--{{ _init_badge }}"
+          data-state="{{ _init_badge }}"
+          :class="'badge badge--state badge--' + selectedBadge"
+          :data-state="selectedBadge"
+          x-text="selectedBadge === 'error' ? 'configured but unusable'
+                : selectedBadge === 'unconfigured' ? 'not configured'
+                : 'ready'">{{ _init_label }}</span>
   </div>
   <div style="display:flex;gap:16px;margin-top:8px;font-size:12px;flex-wrap:wrap">
     <span data-testid="agents-status-configured">
@@ -84,7 +95,7 @@
               "selected": {{ "true" if a.selected else "false" }},
               "selectError": null
             }'
-            @agent-selected.window="selected = ($event.detail === '{{ a.name }}')">
+            @agent-selected.window="selected = ($event.detail.name === '{{ a.name }}')">
           <td><code>{{ a.name }}</code></td>
           <td>
             {% if a.name == "none" %}
@@ -120,8 +131,9 @@
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                 .then(o => {
                   if (o.ok && (o.body.ok === undefined || o.body.ok)) {
-                    /* optimistic, no page reload: tell every row who's selected */
-                    window.dispatchEvent(new CustomEvent('agent-selected', { detail: '{{ a.name }}' }));
+                    /* optimistic, no page reload: tell every row and the status card who's selected */
+                    const agentName = '{{ a.name }}';
+                    window.dispatchEvent(new CustomEvent('agent-selected', { detail: { name: agentName, badge: o.body.badge } }));
                   } else { selected = prev; selectError = (o.body && o.body.error) || 'select failed'; }
                 })
                 .catch(e => { selected = prev; selectError = 'request failed'; });

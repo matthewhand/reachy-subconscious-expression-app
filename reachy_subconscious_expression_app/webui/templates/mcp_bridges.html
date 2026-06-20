@@ -15,8 +15,8 @@
 </section>
 
 <section x-data="{
-  baseText: {{ base_json | tojson }},
-  aggregate: {{ aggregate_json | tojson }},
+  baseText: JSON.stringify({{ base_config | tojson | forceescape }}, null, 2),
+  aggregate: {{ aggregate_config | tojson | forceescape }},
   aggregateCount: {{ aggregate_count }},
   saving: false,
   saved: false,
@@ -25,11 +25,12 @@
   confirmClear: false,
   clearBusy: false,
   clearError: '',
+  clearMsg: '',
   async doClear() {
     clearBusy = true; clearError = '';
     try {
       const r = await fetch('/mcp_bridges/base/clear', { method: 'POST' });
-      if (r.ok) { location.reload(); }
+      if (r.ok) { baseText = '{}'; clearMsg = 'Cleared ✓'; setTimeout(() => { clearMsg = ''; }, 3000); }
       else {
         const b = await r.json().catch(() => ({}));
         clearError = b.error || 'clear failed';
@@ -60,7 +61,7 @@
           fetch('/mcp_bridges/base', { method: 'POST', body: fd })
             .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
             .then(o => {
-              if (o.ok && o.body.ok) { saved = true; aggregateCount = o.body.aggregate_count; setTimeout(() => location.reload(), 600); }
+              if (o.ok && o.body.ok) { saved = true; aggregateCount = o.body.aggregate_count; setTimeout(() => { saved = false; }, 3000); }
               else { error = o.body.error || 'save failed'; }
               saving = false;
             });
@@ -70,7 +71,8 @@
                         const a = document.createElement('a'); a.href = URL.createObjectURL(b);
                         a.download = 'base.json'; a.click()">Download base.json</button>
         <button class="btn btn--danger" @click="confirmClear = true">Clear</button>
-        <span x-show="saved" x-transition class="t-ok">✓ saved · reloading</span>
+        <span x-show="saved" x-transition class="t-ok">✓ saved</span>
+        <span class="t-ok" x-show="clearMsg" x-text="clearMsg" aria-live="polite" style="font-size:12px;margin-left:8px"></span>
         <span x-show="error" x-text="error" class="t-danger"></span>
       </div>
     </div>
@@ -127,7 +129,7 @@
             fd.append('prompt_fragment', prompt_fragment);
             fetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
               .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-              .then(o => { result = o; addBusy = false; if (o.body.ok) setTimeout(() => location.reload(), 800); });
+              .then(o => { result = o; addBusy = false; if (o.body.ok) setTimeout(() => location.reload(), 300); });
           ">Save</button>
           <template x-if="result">
             <span :class="result.body.ok ? 't-ok' : 't-danger'"
@@ -160,12 +162,13 @@
           "confirmDelete": false,
           "deleteBusy": false,
           "deleteError": "",
+          "deleted": false,
           async doDelete() {
             this.deleteBusy = true; this.deleteError = "";
             try {
               const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
               const r = await fetch("/mcp_bridges/remove", { method: "POST", body: fd });
-              if (r.ok) { location.reload(); }
+              if (r.ok) { this.deleted = true; }
               else {
                 const b = await r.json().catch(() => ({}));
                 this.deleteError = b.error || "delete failed";
@@ -173,7 +176,7 @@
             } catch(e) { this.deleteError = "request failed"; }
             finally { this.deleteBusy = false; }
           }
-        }'>
+        }' x-show="!deleted">
       <tr class="{{ 'selected' if s.enabled else '' }}">
         <td>
           <input type="checkbox" :checked="enabled" @change="

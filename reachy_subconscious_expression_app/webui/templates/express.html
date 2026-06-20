@@ -116,7 +116,12 @@
           x-show="wsStale && isPlaying(wsState)">
       WS offline — motor state unknown. Fire may be unsafe.
     </span>
-    <span class="muted" style="font-size:11px"
+    <span class="t-warn" style="font-size:12px"
+          x-show="wsStale && wsState === null">
+      WS not connected — motor state unknown
+    </span>
+    <span :class="fireOk === null ? 'muted' : (fireOk ? 't-ok' : 't-danger')"
+          style="font-size:11px"
           data-testid="express-fire-result"
           x-show="fireMsg" x-text="fireMsg"></span>
   </div>

@@ -134,7 +134,11 @@
           if (o.ok && o.body.ok) {
             const res = o.body.results || [];
             const nOk = res.filter(x => x.ok).length;
-            testResult = { summary: nOk + ' / ' + res.length + ' models probed OK — tiers updated', ok: true };
+            const b = o.body;
+            testResult = {
+              summary: (b.ok_count || nOk) + ' / ' + (b.total || res.length) + ' models probed OK — tiers updated on disk. Refresh the page to see updated groupings.',
+              ok: true
+            };
           } else {
             testResult = { ok: false, body: { ok: false, error: (o.body && o.body.error) || 'probe failed' } };
           }

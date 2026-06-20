@@ -14,6 +14,15 @@
   --border: #2a2f3d;
   --radius: 8px;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+
+  /* lifecycle state colours — used by stateColor() in overview + signals */
+  --state-sleeping: var(--muted);
+  --state-idle: var(--muted);
+  --state-listening: #2563eb;
+  --state-conversing: var(--ok, #4ade80);
+  --state-animating: #7c3aed;
+  --state-blocked: var(--blocked);
+  --state-error: var(--blocked);
 }
 * { box-sizing: border-box; }
 html, body {

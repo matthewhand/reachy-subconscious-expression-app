@@ -16,18 +16,17 @@
         guardian: null,
         persona: null,
         poll: null,
+        stateErr: false,
         stateColor(s) {
-          /* TODO: CSS var migration — these raw hex values bypass CSS custom
-             properties. Replace with computed var(--...) lookups once the
-             design-system tokens are wired into JS. */
-          return ({
-            SLEEPING:  '#6b7280',  /* gray   */
-            IDLE:      '#2563eb',  /* blue   */
-            LISTENING: '#16a34a',  /* green  */
-            THINKING:  '#7c3aed',  /* purple */
-            SPEAKING:  '#ea580c',  /* orange */
-            MUTED:     '#dc2626',  /* red    */
-          })[s] || '#6b7280';
+          const map = {
+            SLEEPING:  'var(--state-sleeping)',
+            IDLE:      'var(--state-idle)',
+            LISTENING: 'var(--state-listening)',
+            THINKING:  'var(--state-animating)',
+            SPEAKING:  'var(--state-conversing)',
+            MUTED:     'var(--state-blocked)',
+          };
+          return map[s] || 'var(--state-sleeping)';
         },
         async fetchState() {
           try {
@@ -35,11 +34,17 @@
             const body = await r.json();
             this.guardian = body.guardian;
             this.persona = body.current_persona;
-          } catch (e) { console.warn('overview /state fetch failed', e); }
+            this.stateErr = false;
+          } catch (e) { console.warn('overview /state fetch failed', e); this.stateErr = true; }
         },
       }"
-      x-init="fetchState(); poll = setInterval(() => fetchState(), 3000)"
+      x-init="fetchState(); this.poll = setInterval(() => fetchState(), 3000)"
+      @destroy="clearInterval(poll)"
       style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+    <div class="t-danger" style="font-size:12px;padding:8px 12px;margin-bottom:12px"
+         x-show="stateErr" aria-live="polite">
+      Service unreachable — last known state shown
+    </div>
     <span style="font-size:11px;color:#888">state:</span>
     <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
                   ';color:#fff;padding:3px 14px;border-radius:12px;' +
@@ -137,11 +142,10 @@
 
   <div class="persona-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:12px">
     {% for p in personas %}
-      <div class="persona-card{{ ' selected' if p.id == current_id else '' }}"
+      <div class="persona-card{{ ' selected' if p.id == current_id else '' }}{{ ' item--unavailable' if p.id not in armed else '' }}"
            {% if p.id not in armed %}title="Wake word not armed — this persona won't respond to voice"{% endif %}
            style="border:1px solid var(--border,#333);border-radius:10px;padding:14px;
-                  {% if p.id == current_id %}box-shadow:0 0 0 2px var(--accent,#4a9eff);{% endif %}
-                  {% if p.id not in armed %}opacity:.55;{% endif %}">
+                  {% if p.id == current_id %}box-shadow:0 0 0 2px var(--accent,#4a9eff);{% endif %}">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
           <strong style="font-size:16px">{{ p.name }}</strong>
           <span>
