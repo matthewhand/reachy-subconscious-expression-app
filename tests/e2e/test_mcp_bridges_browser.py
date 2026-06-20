@@ -98,7 +98,7 @@ def test_edit_panel_opens_and_saves_fragment(live_server, page):
     with page.expect_response(lambda r: r.url.endswith("/mcp_bridges/prompt_fragment")):
         tb.locator("tr.prompt-editor button:has-text('Save')").first.click()
 
-    tb.locator("text=✓ saved").wait_for(state="visible", timeout=3000)
+    tb.locator("[data-testid='frag-saved']").wait_for(state="visible", timeout=3000)
 
     # Reload and verify the fragment persisted
     page.goto(f"{live_server}/mcp_bridges")
@@ -138,10 +138,11 @@ def test_add_custom_server_form(live_server, page):
     page.goto(f"{live_server}/mcp_bridges")
     page.wait_for_selector("table.bridges")
 
-    # The add-custom block has its own x-data scope (a sibling <div>). Find it.
-    add_section = page.locator("section:has-text('Add a custom MCP bridge')")
-    add_section.locator("button:has-text('+ add custom bridge')").click()
-    # Wait for the form to expand
+    # The add-custom block lives inside a <details open> (always open — the route never
+    # passes custom_bridges to the template so the panel is never collapsed).
+    add_section = page.locator("section").filter(
+        has=page.locator("summary:has-text('+ Add custom bridge')")
+    )
     add_section.locator("input[placeholder='my_api']").wait_for(state="visible", timeout=3000)
 
     add_section.locator("input[placeholder='my_api']").fill("e2e_custom_x")
@@ -155,7 +156,9 @@ def test_add_custom_server_form(live_server, page):
     page.wait_for_selector("code:text-is('e2e_custom_x')", timeout=5000)
     tb = _server_tbody(page, "e2e_custom_x")
     assert "custom" in tb.inner_text()
-    assert tb.locator("button:has-text('Delete')").count() == 1
+    # Two Delete buttons exist: the trigger (btn--small, always visible) and the
+    # modal confirm button (hidden by x-show until confirmDelete is true).
+    assert tb.locator("button.btn--small:has-text('Delete')").count() == 1
 
 
 # ---- Full-stack live test: browser → backend → uvx → HA -----------------

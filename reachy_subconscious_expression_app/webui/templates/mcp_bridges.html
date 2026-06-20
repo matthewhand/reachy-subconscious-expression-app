@@ -239,7 +239,7 @@
                   })
                   .catch(() => { fragmentError = 'request failed'; });
               ">Save</button>
-              <span class="saved-flash" x-show="fragmentSaved" x-transition>✓ saved</span>
+              <span class="saved-flash" data-testid="frag-saved" x-show="fragmentSaved" x-transition>✓ saved</span>
               <span class="t-danger" x-show="fragmentError" x-text="fragmentError" aria-live="polite" style="font-size:12px"></span>
             </div>
 
@@ -268,7 +268,7 @@
                   })
                   .catch(() => { filterError = 'request failed'; });
               ">Save</button>
-              <span class="saved-flash" x-show="filterSaved" x-transition>✓ saved</span>
+              <span class="saved-flash" data-testid="filter-saved" x-show="filterSaved" x-transition>✓ saved</span>
               <span class="t-danger" x-show="filterError" x-text="filterError" aria-live="polite" style="font-size:12px"></span>
             </div>
 
