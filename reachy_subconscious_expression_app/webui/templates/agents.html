@@ -22,9 +22,11 @@
 <section data-testid="agents-status-card"
          x-data='{
            "selectedName": {{ probe.active_backend | tojson }},
-           "selectedBadge": {{ (("error" if probe.severity == "warn") or ("unconfigured" if probe.kind in ("noop", "unavailable")) or "active") | tojson }}
+           "selectedBadge": {{ (("error" if probe.severity == "warn") or ("unconfigured" if probe.kind in ("noop", "unavailable")) or "active") | tojson }},
+           "selectedConfigured": {{ (true if (selected_row and selected_row.configured) else false) | tojson }},
+           "selectedEnabled": {{ (true if (selected_row and selected_row.enabled) else false) | tojson }}
          }'
-         x-on:agent-selected.window="selectedName = $event.detail.name; selectedBadge = $event.detail.badge || 'unconfigured'"
+         x-on:agent-selected.window="selectedName = $event.detail.name; selectedBadge = $event.detail.badge || 'unconfigured'; selectedConfigured = !!$event.detail.configured; selectedEnabled = !!$event.detail.enabled"
          style="border:1px solid var(--border);background:var(--bg-2);
                 padding:14px 16px;border-radius:8px">
   <h3 style="margin-top:0">Status</h3>
@@ -53,14 +55,12 @@
   </div>
   <div style="display:flex;gap:16px;margin-top:8px;font-size:12px;flex-wrap:wrap">
     <span data-testid="agents-status-configured">
-      configured:
-      {% if selected_row and selected_row.configured %}<span class="t-ok">yes</span>
-      {% else %}<span class="muted">no</span>{% endif %}
+      configured: <span :class="selectedConfigured ? 't-ok' : 'muted'"
+                        x-text="selectedConfigured ? 'yes' : 'no'">{{ 'yes' if (selected_row and selected_row.configured) else 'no' }}</span>
     </span>
     <span data-testid="agents-status-enabled">
-      enabled:
-      {% if selected_row and selected_row.enabled %}<span class="t-ok">yes</span>
-      {% else %}<span class="muted">no</span>{% endif %}
+      enabled: <span :class="selectedEnabled ? 't-ok' : 'muted'"
+                     x-text="selectedEnabled ? 'yes' : 'no'">{{ 'yes' if (selected_row and selected_row.enabled) else 'no' }}</span>
     </span>
   </div>
   <p class="muted" style="font-size:12px;margin:8px 0 0"
@@ -133,7 +133,7 @@
                   if (o.ok && (o.body.ok === undefined || o.body.ok)) {
                     /* optimistic, no page reload: tell every row and the status card who's selected */
                     const agentName = '{{ a.name }}';
-                    window.dispatchEvent(new CustomEvent('agent-selected', { detail: { name: agentName, badge: o.body.badge } }));
+                    window.dispatchEvent(new CustomEvent('agent-selected', { detail: { name: agentName, badge: o.body.badge, configured: {{ 'true' if a.configured else 'false' }}, enabled: enabled } }));
                   } else { selected = prev; selectError = (o.body && o.body.error) || 'select failed'; }
                 })
                 .catch(e => { selected = prev; selectError = 'request failed'; });

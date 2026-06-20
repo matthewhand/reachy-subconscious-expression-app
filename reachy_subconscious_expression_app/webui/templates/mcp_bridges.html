@@ -27,16 +27,16 @@
   clearError: '',
   clearMsg: '',
   async doClear() {
-    clearBusy = true; clearError = '';
+    this.clearBusy = true; this.clearError = '';
     try {
       const r = await fetch('/mcp_bridges/base/clear', { method: 'POST' });
-      if (r.ok) { baseText = '{}'; clearMsg = 'Cleared ✓'; setTimeout(() => { clearMsg = ''; }, 3000); }
+      if (r.ok) { this.baseText = '{}'; this.clearMsg = 'Cleared ✓'; setTimeout(() => { this.clearMsg = ''; }, 3000); }
       else {
         const b = await r.json().catch(() => ({}));
-        clearError = b.error || 'clear failed';
+        this.clearError = b.error || 'clear failed';
       }
-    } catch(e) { clearError = 'request failed'; }
-    finally { clearBusy = false; }
+    } catch(e) { this.clearError = 'request failed'; }
+    finally { this.clearBusy = false; }
   }
 }" style="margin-top:20px">
   <h3>Base launch config <span class="muted" style="font-size:12px;font-weight:normal">(Claude-Desktop-style mcpServers JSON; overlaid by enabled servers below)</span></h3>
