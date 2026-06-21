@@ -70,9 +70,22 @@
 </table>
 </div>
 
-{# ---------------- Slack config panel ----------------------------- #}
+{# ---------------- per-integration config panels ------------------ #}
+{# Build the tab strip from whichever config panels actually render.   #}
+{# A panel exists only when its integration is in the registry, so we  #}
+{# scan once to assemble the (id,label) list, then render each panel   #}
+{# inside the shared tabs() component wrapped in its own x-show.        #}
+{% set _keys = integrations | map(attribute='key') | list %}
+{% set panel_items = [] %}
+{% if 'slack' in _keys %}{% set _ = panel_items.append(('slack', 'Slack')) %}{% endif %}
+{% if 'ftp' in _keys %}{% set _ = panel_items.append(('ftp', 'FTP')) %}{% endif %}
+
+{% if panel_items %}
+{% from "_macros.html" import tabs %}
+{% call tabs(panel_items, 'integrations-tabs') %}
 {% for row in integrations %}
   {% if row.key == 'slack' %}
+  <div x-show="tab === 'slack'">
   <section class="prompt-card" style="margin-top:20px"
            data-testid="slack-panel"
            x-data='{
@@ -310,8 +323,10 @@
       channel. Requires the token and channel ID to be set.
     </p>
   </section>
+  </div>
   {% elif row.key == 'ftp' %}
   {# ---------------- M96 FTP config panel ------------------------- #}
+  <div x-show="tab === 'ftp'" x-cloak>
   <section class="prompt-card" style="margin-top:20px"
            data-testid="ftp-panel"
            x-data='{
@@ -545,7 +560,10 @@
       host, user and FTP_PASSWORD to be set.
     </p>
   </section>
+  </div>
   {% endif %}
 {% endfor %}
+{% endcall %}
+{% endif %}
 
 {% endblock %}
