@@ -61,6 +61,13 @@
           x-text="primitive ? ('playing: ' + primitive) : 'idle (no primitive)'"></span>
   </div>
 
+  <!-- Two-column row: diagram (left, ~560px) | legend + table (right, fills the
+       previously-empty band). Wraps to a single column below ~900px because the
+       left column has flex:1 1 480px and the right column flex:1 1 320px. -->
+  <div style="display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap;margin-top:8px">
+
+   <!-- left column: diagram + offline notice -->
+   <div style="flex:1 1 480px;min-width:300px;max-width:560px">
   <svg viewBox="0 0 560 320" style="width:100%;max-width:560px;height:auto;background:#0c0c0c;border:1px solid #222;border-radius:8px">
     <!-- column captions -->
     <text x="130" y="34" fill="#888" font-size="11" font-weight="600"
@@ -145,14 +152,17 @@
 
   <p class="t-danger" style="font-size:12px;margin:8px 0 0"
      x-show="offline">Motor lock service offline — status unknown.</p>
+   </div><!-- /left column -->
 
+   <!-- right column: legend + per-group detail, fills the band beside the diagram -->
+   <div style="flex:1 1 320px;min-width:280px">
   <!-- legend + per-group detail -->
-  <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:12px">
+  <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px">
     <span><span style="color:#16a34a">━━</span> driving (moving now)</span>
     <span><span style="color:#ca8a04">┄┄</span> locked (held by owner)</span>
     <span><span style="color:#555">┄┄</span> disabled (motors off)</span>
   </div>
-  <table style="width:100%;max-width:560px;border-collapse:collapse;font-size:12px;margin-top:10px">
+  <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:10px">
     <thead><tr style="text-align:left;color:#888;border-bottom:1px solid #2a2a2a">
       <th style="padding:4px 6px">Group</th><th style="padding:4px 6px">Owner</th><th style="padding:4px 6px">State</th>
     </tr></thead>
@@ -167,6 +177,8 @@
       </template>
     </tbody>
   </table>
+   </div><!-- /right column -->
+  </div><!-- /two-column row -->
 </section>
 
 <!-- Operator controls: reset head, remote simulation, and e-stops. -->

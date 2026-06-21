@@ -33,6 +33,46 @@
   .express-help { font-size: 12px; line-height: 1.5; color: var(--muted); }
   .express-help li { margin-bottom: 6px; }
   .express-help code { font-size: 11px; }
+
+  /* Browse-catalog: filterable grid of every primitive in the active kind.
+     Scoped here (not in the shared style.css) per the same convention as
+     the picker layout above. */
+  .express-catalog { margin-top: 16px; }
+  .express-catalog-toolbar {
+    display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+    margin-bottom: 12px;
+  }
+  .express-catalog-filter {
+    flex: 1 1 220px; min-width: 180px;
+    background: #1a1a1a; color: #eee; border: 1px solid #333;
+    border-radius: 4px; padding: 6px 9px; font-size: 13px;
+  }
+  .express-catalog-filter::placeholder { color: var(--muted); }
+  .express-catalog-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+  .express-catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .express-catalog-card {
+    text-align: left; cursor: pointer;
+    border: 1px solid #2a2a2a; border-radius: 8px;
+    padding: 10px 12px; background: #161616; color: #eee;
+    transition: border-color .12s ease, background .12s ease;
+    display: flex; flex-direction: column; gap: 4px;
+    font: inherit;
+  }
+  .express-catalog-card:hover { border-color: #3d3d3d; background: #1c1c1c; }
+  .express-catalog-card:focus-visible { outline: 2px solid #f9c66b; outline-offset: 1px; }
+  .express-catalog-card.is-selected {
+    border-color: #f9c66b; background: #241f12;
+  }
+  .express-catalog-card .cc-name {
+    font-size: 13px; font-weight: 600; word-break: break-word;
+  }
+  .express-catalog-card .cc-mood { font-size: 11px; color: var(--muted); }
+  .express-catalog-empty { font-size: 12px; color: var(--muted); padding: 8px 2px; }
 </style>
 
 <section>
@@ -212,6 +252,46 @@
       </p>
     </aside>
 
+  </div>
+
+  <!-- Browse catalog — a filterable grid over every primitive in the
+       ACTIVE kind (shares the same `kind` selector + `name` selection as
+       the dropdown above). Clicking a card selects it so Preview/Fire
+       reflect it; the dropdown stays in sync. Fills the formerly-empty
+       lower half of the page with a scannable catalog. -->
+  <div class="express-catalog">
+    <h3 style="margin:0 0 8px 0;font-size:14px">
+      Browse catalog
+      <span class="muted" style="font-weight:400;font-size:12px"
+            x-text="'· ' + (kind === 'dance' ? 'dances' : 'emotions')"></span>
+    </h3>
+
+    <div class="express-catalog-toolbar">
+      <input type="text" class="express-catalog-filter"
+             data-testid="express-catalog-filter"
+             x-model="catalogQuery"
+             placeholder="Filter by name, mood, or description…"
+             aria-label="Filter catalog">
+      <span class="express-catalog-count" data-testid="express-catalog-count"
+            x-text="filteredCatalog().length + ' / ' + list().length"></span>
+    </div>
+
+    <div class="express-catalog-grid" data-testid="express-catalog-grid">
+      <template x-for="e in filteredCatalog()" :key="e.name">
+        <button type="button" class="express-catalog-card"
+                data-testid="express-catalog-card"
+                :class="e.name === name ? 'is-selected' : ''"
+                :aria-pressed="e.name === name ? 'true' : 'false'"
+                :title="e.description || e.name"
+                @click="pickCard(e)">
+          <span class="cc-name" x-text="e.name"></span>
+          <span class="cc-mood" x-text="e.mood_category || '—'"></span>
+        </button>
+      </template>
+    </div>
+    <p class="express-catalog-empty" x-show="filteredCatalog().length === 0" x-cloak
+       data-testid="express-catalog-empty"
+       x-text="'No ' + (kind === 'dance' ? 'dances' : 'emotions') + ' match “' + catalogQuery + '”.'"></p>
   </div>
 </section>
 

@@ -15,6 +15,7 @@ window.expressPicker = (catalog) => ({
   name: '',
   prosody: 'calm',
   intensity: 0.5,
+  catalogQuery: '',
   previewBusy: false,
   fireBusy: false,
   preview: null,
@@ -50,6 +51,30 @@ window.expressPicker = (catalog) => ({
 
   selected() {
     return this.list().find((e) => e.name === this.name) || null;
+  },
+
+  /* Browse-catalog grid. Returns the entries for the ACTIVE kind (same
+     source as list() / the dropdown), filtered live by catalogQuery as a
+     case-insensitive substring over name, mood_category, or description.
+     An empty query returns the full list. */
+  filteredCatalog() {
+    const q = (this.catalogQuery || '').trim().toLowerCase();
+    const all = this.list();
+    if (!q) return all;
+    return all.filter((e) => {
+      const hay = [e.name, e.mood_category, e.description]
+        .filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  },
+
+  /* Click-to-select from the grid: select this primitive so the existing
+     dropdown + Preview/Fire reflect it. Reset any stale preview. */
+  pickCard(entry) {
+    if (!entry) return;
+    this.name = entry.name;
+    this.preview = null;
+    this.previewErr = null;
   },
 
   kindChanged() {
