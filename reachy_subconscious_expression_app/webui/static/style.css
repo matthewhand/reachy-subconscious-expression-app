@@ -280,8 +280,27 @@ button {
 }
 .btn:hover,
 button:hover { filter: brightness(1.15); border-color: var(--muted); }
+/* Keyboard focus ring. Progressive: the plain :focus rule is the fallback for
+   browsers without :focus-visible; the :not(:focus-visible) rule then suppresses
+   the ring for pointer (mouse/touch) focus so it only shows during keyboard nav.
+   Net: keyboard users keep a clear focus indicator; mouse clicks don't leave a
+   lingering outline. Also covers links + inputs for full keyboard traversal. */
 .btn:focus,
-button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:focus,
+a:focus,
+input:focus,
+select:focus,
+textarea:focus,
+summary:focus,
+[tabindex]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn:focus:not(:focus-visible),
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible),
+input:focus:not(:focus-visible),
+select:focus:not(:focus-visible),
+textarea:focus:not(:focus-visible),
+summary:focus:not(:focus-visible),
+[tabindex]:focus:not(:focus-visible) { outline: none; }
 .btn:disabled,
 button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 
