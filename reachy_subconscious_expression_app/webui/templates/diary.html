@@ -195,11 +195,17 @@
     </tbody>
   </table>
   </div>
-  <div x-show="entries.length > pageSize" style="margin-top:8px">
+  <div x-show="entries.length" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <button type="button" class="btn btn--ghost btn--small"
+            x-show="entries.length > pageSize"
             data-testid="diary-log-toggle"
             @click="expanded = !expanded; if (!expanded) $el.closest('section').scrollIntoView({behavior:'smooth'})"
-            x-text="expanded ? 'Show less' : ('Show all ' + count + ' entries')"></button>
+            x-text="expanded ? 'Show less' : ('Show all ' + entries.length + ' loaded')"></button>
+    <button type="button" class="btn btn--ghost btn--small"
+            x-show="expanded && entries.length < count"
+            data-testid="diary-load-more"
+            @click="limit += 100; load()"
+            x-text="'Load more (' + (count - entries.length) + ' older)'"></button>
   </div>
 </section>
 </div>
