@@ -24,6 +24,11 @@ class Persona:
     description: str          # short flavor text for the UI
     greeting: str             # self-announcing line spoken on wake ("Nabu here.")
     role: str = "general"     # what this persona is built for (UI hint)
+    archived: bool = False    # M112 — UI de-clutter: archived personas still
+                              # resolve + respond to their wake-word (fully
+                              # functional), but the UI/guide hides them behind a
+                              # "show archived" toggle so new users aren't
+                              # overwhelmed. See ~/.local/reachy/personas-archive/.
 
 
 PERSONAS: list[Persona] = [
@@ -56,6 +61,7 @@ PERSONAS: list[Persona] = [
         description="Dreamy, lyrical, contemplative.",
         greeting="Luna's here. I'm listening.",
         role="Reflection / calm company",
+        archived=True,
     ),
     Persona(
         id="hey_mycroft",
@@ -96,6 +102,7 @@ PERSONAS: list[Persona] = [
         description="Hype, casual, energetic.",
         greeting="Homie's up — let's go!",
         role="Hype / motivation",
+        archived=True,
     ),
     Persona(
         id="hey_monster",
@@ -106,6 +113,7 @@ PERSONAS: list[Persona] = [
         description="Theatrical, growly, comedic-spooky.",
         greeting="Boris is awake. What do you seek?",
         role="Play / entertainment",
+        archived=True,
     ),
 ]
 
@@ -131,6 +139,17 @@ def default_persona() -> Persona:
 
 def list_personas() -> list[Persona]:
     return list(PERSONAS)
+
+
+def featured_personas() -> list[Persona]:
+    """The personas shown by default in the UI/guide (not archived)."""
+    return [p for p in PERSONAS if not p.archived]
+
+
+def archived_personas() -> list[Persona]:
+    """Archived personas — still fully functional (wake-word resolves + responds),
+    just hidden behind a 'show archived' toggle so new users aren't overwhelmed."""
+    return [p for p in PERSONAS if p.archived]
 
 
 # ---------- live persona selection ----------------------------------------

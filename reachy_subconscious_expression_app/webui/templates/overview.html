@@ -18,6 +18,19 @@
         persona: null,
         poll: null,
         stateErr: false,
+        // Live-data freshness watchdog (mirrors the Motors tab chip). lastOk =
+        // ms timestamp of the most recent SUCCESSFUL /state poll; null until
+        // first success. nowTick advances every 1s so the chip re-renders even
+        // when no new poll lands. Stale threshold 5s (this panel polls every 3s).
+        lastOk: null,
+        nowTick: Date.now(),
+        freshAge() { return this.lastOk === null ? null : Math.floor((this.nowTick - this.lastOk) / 1000); },
+        freshStale() { const a = this.freshAge(); return a !== null && a > 5; },
+        freshLabel() {
+          const a = this.freshAge();
+          if (a === null) return 'connecting…';
+          return 'updated ' + a + 's ago';
+        },
         stateColor(s) {
           const map = {
             SLEEPING:  'var(--state-sleeping)',
@@ -36,16 +49,26 @@
             this.guardian = body.guardian;
             this.persona = body.current_persona;
             this.stateErr = false;
+            this.lastOk = Date.now(); // freshness watchdog: record last good poll
           } catch (e) { console.warn('overview /state fetch failed', e); this.stateErr = true; }
         },
       }"
-      x-init="fetchState(); this.poll = setInterval(() => fetchState(), 3000)"
+      x-init="fetchState(); this.poll = setInterval(() => fetchState(), 3000); setInterval(() => { nowTick = Date.now(); }, 1000)"
       @destroy="clearInterval(poll)"
       style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
     <div class="t-danger" style="font-size:12px;padding:8px 12px;margin-bottom:12px"
          x-show="stateErr" aria-live="polite">
       Service unreachable — last known state shown
     </div>
+    <!-- Live-data freshness chip (QoL): green/muted when fresh (<=5s),
+         amber/danger when a poll has been missed (>5s). Shows 'connecting…'
+         before the first successful /state load. -->
+    <span class="chip" data-testid="overview-freshness"
+          :title="freshStale() ? 'Live feed may be stale — last successful poll was over 5s ago' : 'Live /state feed'"
+          :style="freshStale()
+            ? 'border-color:#ea580c;color:#ffb38a;font-size:12px'
+            : 'border-color:#16a34a;color:#86efac;font-size:12px'"
+          x-text="(lastOk === null ? '— ' : '● ') + freshLabel()"></span>
     <span style="font-size:11px;color:#888">state:</span>
     <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
                   ';color:#fff;padding:3px 14px;border-radius:12px;' +

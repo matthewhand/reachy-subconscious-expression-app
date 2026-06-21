@@ -1,6 +1,31 @@
 {% extends "base.html" %}
-{% from "_macros.html" import tabs %}
+{% from "_macros.html" import tabs, collapsible, collapsible_persist_script %}
 {% block content %}
+
+{% macro persona_row(p, current_id, default_id) %}
+  <tr class="{{ 'selected' if p.id == current_id else '' }}"
+      {% if p.id == current_id %}style="background:var(--bg-3);outline:2px solid var(--accent,#4a9eff)"
+      {%- elif p.id == default_id %} style="background:var(--bg-2)"{% endif %}>
+    <td><code>{{ p.id }}</code></td>
+    <td>
+      <strong>{{ p.name }}</strong>
+      {%- if p.id == current_id %} <span class="badge on-device t-ok" style="font-size:10px;margin-left:6px"
+            data-testid="persona-active-badge" title="The persona Reachy is using right now">● active now</span>{% endif %}
+      {%- if p.id == default_id %} <span class="badge muted" style="font-size:10px;margin-left:6px"
+            title="Used at boot and as the fallback persona">default</span>{% endif %}
+      <div class="muted" style="font-size:11px">{{ p.description }}</div>
+    </td>
+    <td class="muted" style="font-size:12px">{{ p.role }}</td>
+    <td><code>{{ p.voice }}</code></td>
+    <td class="muted" style="font-size:12px">&ldquo;{{ p.greeting }}&rdquo;</td>
+    <td><code>{{ p.wake_emotion }}</code></td>
+    <td class="muted" style="font-size:12px" x-data="{ expanded: false }">
+      <div :class="expanded ? '' : 'attitude-clamp'">{{ p.attitude }}</div>
+      <button type="button" class="attitude-toggle" data-testid="persona-attitude-toggle"
+              @click="expanded = !expanded" x-text="expanded ? 'less' : 'more'">more</button>
+    </td>
+  </tr>
+{% endmacro %}
 
 <style>
   .attitude-clamp {
@@ -46,37 +71,33 @@
     <tr><th>Wake-word</th><th>Persona</th><th>Role</th><th>Voice</th><th>Says on wake</th><th>Gesture</th><th>Attitude</th></tr>
   </thead>
   <tbody>
-    {% for p in personas %}
-      <tr class="{{ 'selected' if p.id == current_id else '' }}"
-          {% if p.id == current_id %}style="background:var(--bg-3);outline:2px solid var(--accent,#4a9eff)"
-          {%- elif p.id == default_id %} style="background:var(--bg-2)"{% endif %}>
-        <td>
-          <code>{{ p.id }}</code>
-        </td>
-        <td>
-          <strong>{{ p.name }}</strong>
-          {%- if p.id == current_id %} <span class="badge on-device t-ok" style="font-size:10px;margin-left:6px"
-                data-testid="persona-active-badge" title="The persona Reachy is using right now">● active now</span>{% endif %}
-          {%- if p.id == default_id %} <span class="badge muted" style="font-size:10px;margin-left:6px"
-                title="Used at boot and as the fallback persona">default</span>{% endif %}
-          <div class="muted" style="font-size:11px">{{ p.description }}</div>
-        </td>
-        <td class="muted" style="font-size:12px">{{ p.role }}</td>
-        <td><code>{{ p.voice }}</code></td>
-        <td class="muted" style="font-size:12px">&ldquo;{{ p.greeting }}&rdquo;</td>
-        <td><code>{{ p.wake_emotion }}</code></td>
-        <td class="muted" style="font-size:12px" x-data="{ expanded: false }">
-          <div :class="expanded ? '' : 'attitude-clamp'">{{ p.attitude }}</div>
-          <button type="button" class="attitude-toggle"
-                  data-testid="persona-attitude-toggle"
-                  @click="expanded = !expanded"
-                  x-text="expanded ? 'less' : 'more'">more</button>
-        </td>
-      </tr>
-    {% endfor %}
+    {% for p in featured %}{{ persona_row(p, current_id, default_id) }}{% endfor %}
   </tbody>
 </table>
 </div>
+
+{% if archived %}
+<div style="margin-top:14px">
+{% call collapsible('Archived personas', 'personas-archived', count=archived|length, open=False,
+        hint='still respond to their wake-word — hidden to keep the default set simple') %}
+  <p class="muted" style="font-size:11px;margin:0 0 8px">
+    These are fully functional (their wake-word still summons them); they're tucked away so new
+    users aren't overwhelmed. Scores &amp; rationale live in
+    <code>~/.local/reachy/personas-archive/</code>.
+  </p>
+  <div class="scroll-x">
+  <table class="personas" data-testid="personas-archived-table">
+    <thead>
+      <tr><th>Wake-word</th><th>Persona</th><th>Role</th><th>Voice</th><th>Says on wake</th><th>Gesture</th><th>Attitude</th></tr>
+    </thead>
+    <tbody>
+      {% for p in archived %}{{ persona_row(p, current_id, default_id) }}{% endfor %}
+    </tbody>
+  </table>
+  </div>
+{% endcall %}
+</div>
+{% endif %}
 </div>
 
 <div x-show="tab === 'tools'" x-cloak>
@@ -126,4 +147,5 @@
 </div>
 {% endcall %}
 
+{{ collapsible_persist_script() }}
 {% endblock %}

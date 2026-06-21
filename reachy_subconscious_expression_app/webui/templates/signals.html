@@ -40,6 +40,19 @@
     modelId: null,
     motor: null,
     poll: null,
+    // Live-data freshness watchdog (mirrors the Motors tab chip). lastOk = ms
+    // timestamp of the most recent SUCCESSFUL fetchAll; null until first
+    // success. nowTick advances every 1s so the chip re-renders even when no
+    // new poll has landed. Stale threshold 5s (this section polls every 3s).
+    lastOk: null,
+    nowTick: Date.now(),
+    freshAge() { return this.lastOk === null ? null : Math.floor((this.nowTick - this.lastOk) / 1000); },
+    freshStale() { const a = this.freshAge(); return a !== null && a > 5; },
+    freshLabel() {
+      const a = this.freshAge();
+      if (a === null) return 'connecting…';
+      return 'updated ' + a + 's ago';
+    },
     stateColor(s) {
       const map = {
         SLEEPING:  'var(--state-sleeping)',
@@ -72,6 +85,7 @@
         this.transcript = (body.transcript || []).slice().reverse();
         this.modelId = body.current_model_id;
         this.motor = (body.subconscious) || null;
+        this.lastOk = Date.now(); // freshness watchdog: record last good poll
       } catch (e) { console.warn('M59 /state fetch failed', e); }
     },
     async fetchTranscript() {
@@ -86,10 +100,20 @@
     fetchAll();
     fetchTranscript();
     poll = setInterval(() => { fetchAll(); fetchTranscript(); }, 3000);
+    setInterval(() => { nowTick = Date.now(); }, 1000);
   " @destroy="clearInterval(poll)">
 
   <!-- listening badge + wake-word-armed indicator -->
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+    <!-- Live-data freshness chip (QoL): green/muted when fresh (<=5s),
+         amber/danger when a poll has been missed (>5s). Shows 'connecting…'
+         before the first successful /state load. -->
+    <span class="chip" data-testid="signals-freshness"
+          :title="freshStale() ? 'Live feed may be stale — last successful poll was over 5s ago' : 'Live /state feed'"
+          :style="freshStale()
+            ? 'border-color:#ea580c;color:#ffb38a;font-size:12px'
+            : 'border-color:#16a34a;color:#86efac;font-size:12px'"
+          x-text="(lastOk === null ? '— ' : '● ') + freshLabel()"></span>
     <span class="muted" style="font-size:11px">listening:</span>
     <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
                   ';color:#fff;padding:3px 12px;border-radius:12px;' +

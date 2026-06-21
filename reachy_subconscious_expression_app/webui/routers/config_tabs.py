@@ -681,11 +681,17 @@ def register(app) -> None:
     @app.get("/personas", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def personas(request: Request) -> HTMLResponse:
-        from reachy_subconscious_expression_app.identity.personas import list_personas, default_persona
+        from reachy_subconscious_expression_app.identity.personas import (
+            list_personas, featured_personas, archived_personas,
+            default_persona, current_persona,
+        )
         return _render(
             request, "personas",
             personas=list_personas(),
+            featured=featured_personas(),
+            archived=archived_personas(),
             default_id=default_persona().id,
+            current_id=current_persona().id,
             tools_per_persona=src.tools_by_thread(),
         )
 

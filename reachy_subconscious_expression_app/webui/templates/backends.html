@@ -48,13 +48,21 @@
 </div>
 
 <section class="form-wide" style="margin-top:32px" x-data='{
-  "selected": {{ current_model | tojson }},
-  "custom": "",
-  "saving": false,
-  "saved": false,
-  "saveError": null,
-  "testing": false,
-  "testResult": null
+  selected: {{ current_model | tojson }},
+  custom: "",
+  saving: false,
+  saved: false,
+  saveError: null,
+  testing: false,
+  testResult: null,
+  filterQ: "",
+  filterTotal: {{ curated_models | length }},
+  get filterNeedle() { return this.filterQ.toLowerCase().trim(); },
+  match(hay) { return !this.filterNeedle || hay.toLowerCase().includes(this.filterNeedle); },
+  get filterCount() {
+    if (!this.filterNeedle) { return this.filterTotal; }
+    return Array.from(this.$root.querySelectorAll("option[data-hay]")).filter(o => this.match(o.dataset.hay)).length;
+  }
 }'>
   <h3>LLM model</h3>
   <p class="muted">
@@ -70,23 +78,53 @@
 
   <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px;flex:1">
     <label style="min-width:90px;padding-top:4px">Catalog:</label>
-    <select x-model="selected" style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
-      {% for tier in ["fast", "medium", "slow", "reasoning"] %}
-        <optgroup label="{{ tier }} tier (audit)">
+    <div style="flex:1;min-width:280px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="position:relative;display:inline-block;flex:1;min-width:200px;max-width:360px">
+          <input type="text" x-model="filterQ"
+                 data-testid="backends-model-filter"
+                 placeholder="Filter by name, size, or latency…"
+                 aria-label="Filter catalog models"
+                 @keydown.escape="filterQ = ''"
+                 style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;padding-right:26px;font-size:12px;box-sizing:border-box">
+          <button type="button" x-show="filterQ" x-cloak
+                  data-testid="backends-model-filter-clear"
+                  @click="filterQ = ''"
+                  aria-label="Clear filter"
+                  title="Clear filter (Esc)"
+                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:0 4px">&times;</button>
+        </span>
+        <span class="muted" style="font-size:11px;white-space:nowrap"
+              data-testid="backends-model-filter-count"
+              x-text="filterCount + ' of ' + filterTotal"></span>
+      </div>
+      <select x-model="selected" style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
+        {% for tier in ["fast", "medium", "slow", "reasoning"] %}
+          {% set ns = namespace(any=false) %}
           {% for m in curated_models %}
-            {% set effective_tier = m.measured_tier if m.measured_tier else m.tier %}
-            {% if effective_tier == tier %}
-              {% set effective_latency = m.measured_latency_ms if m.measured_latency_ms else m.latency_ms %}
-              {% set freshness = '✓' if m.measured_latency_ms else '·' %}
-              <option value="{{ m.id }}" title="{{ m.notes }}">{{ m.id }} &nbsp;·&nbsp; {{ m.params }} &nbsp;{{ freshness }}&nbsp; {{ effective_latency }}ms</option>
-            {% endif %}
+            {% if (m.measured_tier if m.measured_tier else m.tier) == tier %}{% set ns.any = true %}{% endif %}
           {% endfor %}
-        </optgroup>
-      {% endfor %}
-    </select>
-    <p class="muted" style="font-size:11px;margin:4px 0 0">
-      <code>✓</code> = live-probed latency · <code>·</code> = static estimate
-    </p>
+          {% if ns.any %}
+          <optgroup label="{{ tier }} tier (audit)"
+                    x-show="Array.from($el.querySelectorAll('option[data-hay]')).some(o => match(o.dataset.hay))">
+            {% for m in curated_models %}
+              {% set effective_tier = m.measured_tier if m.measured_tier else m.tier %}
+              {% if effective_tier == tier %}
+                {% set effective_latency = m.measured_latency_ms if m.measured_latency_ms else m.latency_ms %}
+                {% set freshness = '✓' if m.measured_latency_ms else '·' %}
+                <option value="{{ m.id }}" title="{{ m.notes }}"
+                        data-hay="{{ (m.id ~ ' ' ~ m.params ~ ' ' ~ effective_tier ~ ' ' ~ effective_latency ~ 'ms')|e }}"
+                        x-show="match($el.dataset.hay)">{{ m.id }} &nbsp;·&nbsp; {{ m.params }} &nbsp;{{ freshness }}&nbsp; {{ effective_latency }}ms</option>
+              {% endif %}
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+        {% endfor %}
+      </select>
+      <p class="muted" style="font-size:11px;margin:0">
+        <code>✓</code> = live-probed latency · <code>·</code> = static estimate
+      </p>
+    </div>
   </div>
 
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
