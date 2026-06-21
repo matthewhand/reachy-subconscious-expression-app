@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import empty_state %}
+{% from "_macros.html" import empty_state, collapsible, collapsible_persist_script %}
 {% block content %}
 
 <section>
@@ -30,12 +30,12 @@
 <section>
   <h3>{{ skills | length }} skill(s) loaded</h3>
   {% for s in skills %}
-    <section x-data='{ "showBody": false, "body": null, "busy": false, "fetchError": "", "skillName": {{ s.frontmatter.name | tojson }} }'
-             style="margin-top:14px;padding:10px;border:1px solid var(--border);background:var(--bg-2)">
-      <h4 style="margin:0 0 4px 0">
+    {% call collapsible(s.frontmatter.name, 'skill-' ~ s.frontmatter.name, hint=s.frontmatter.description, open=False, testid='skill-' ~ s.frontmatter.name) %}
+    <div x-data='{ "showBody": false, "body": null, "busy": false, "fetchError": "", "skillName": {{ s.frontmatter.name | tojson }} }'>
+      <p class="muted" style="font-size:11px;font-weight:normal;margin:0 0 6px 0">
         <code>{{ s.frontmatter.name }}</code>
-        <span class="muted" style="font-size:11px;font-weight:normal">v{{ s.frontmatter.version }}{% if s.frontmatter.author %} · {{ s.frontmatter.author }}{% endif %}</span>
-      </h4>
+        v{{ s.frontmatter.version }}{% if s.frontmatter.author %} · {{ s.frontmatter.author }}{% endif %}
+      </p>
       <p class="muted" style="font-size:13px;margin:4px 0">{{ s.frontmatter.description }}</p>
       {% if s.frontmatter.when_to_use %}
         <p class="muted" style="font-size:12px;margin:4px 0;font-style:italic">
@@ -61,7 +61,8 @@
       <template x-if="showBody">
         <pre class="ascii" style="font-size:11px;margin-top:6px;max-height:360px;overflow:auto" x-text="body"></pre>
       </template>
-    </section>
+    </div>
+    {% endcall %}
   {% else %}
     {{ empty_state('No skills loaded yet.', 'Drop a my_skill.md with YAML frontmatter into skills/ and restart the WebUI.', testid='skills-empty') }}
   {% endfor %}
@@ -90,5 +91,7 @@ instructions — there's no code execution on our side.</pre>
     <a href="/tools">Tools tab</a> + <code>external_tools/</code> — that's a separate concept.
   </p>
 </section>
+
+{{ collapsible_persist_script() }}
 
 {% endblock %}
