@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge %}
+{% from "_macros.html" import state_badge, voice_label %}
 {% block content %}
 
 <section>
@@ -211,7 +211,11 @@
           <td><code>{{ eid }}</code></td>
           <td>
             {% if vs %}
-              {% for v in vs %}<code style="margin-right:8px">{{ v }}</code>{% endfor %}
+              <span style="display:inline-flex;flex-wrap:wrap;gap:6px">
+                {% for v in vs %}<span class="voice-chip"
+                      title="{{ v }}"
+                      style="display:inline-block;padding:2px 8px;background:var(--bg-3);border:1px solid var(--border);border-radius:10px;font-size:12px;white-space:nowrap">{{ voice_label(v) }}</span>{% endfor %}
+              </span>
             {% else %}
               <span class="muted">n/a</span>
             {% endif %}

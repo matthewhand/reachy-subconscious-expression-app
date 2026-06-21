@@ -1,15 +1,6 @@
 {% extends "base.html" %}
-{% from "_macros.html" import tabs, collapsible, collapsible_persist_script %}
+{% from "_macros.html" import tabs, collapsible, collapsible_persist_script, voice_label %}
 {% block content %}
-
-{# Friendly label for a piper voice id like "en_GB-jenny_dioco-medium"
-   → "Jenny · UK · medium". Raw id stays available (tooltip + small code). #}
-{% macro voice_label(v) %}
-  {%- set parts = v.split('-') -%}
-  {%- set langlabel = {'en_US':'US','en_GB':'UK','en_AU':'AU'}.get(parts[0], parts[0]) -%}
-  {%- set vname = (parts[1:-1] | join('-')).split('_')[0] | capitalize -%}
-  {{ vname }} <span class="muted" style="font-size:11px">· {{ langlabel }} · {{ parts[-1] }}</span>
-{%- endmacro %}
 
 {% macro persona_row(p, current_id, default_id) %}
   <tr class="{{ 'selected' if p.id == current_id else '' }}"

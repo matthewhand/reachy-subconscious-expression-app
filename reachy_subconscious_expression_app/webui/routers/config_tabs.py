@@ -188,11 +188,19 @@ def register(app) -> None:
         """M67 — interactive Wake Words tab: per-model arm toggles, default
         picker, broken-model badges, armed count. Saves apply live (~1-3 s,
         no restart) via the guardian's armed-set file poll."""
+        from reachy_subconscious_expression_app.identity.personas import (
+            persona_for_wake,
+        )
         payload = _wake_armed_payload()
+        words = src.wake_words(armed_names=set(payload["armed"]),
+                               default_name=payload["default"])
+        # Map each wake-word id → its summoned persona (None if unmapped) so
+        # the tab can show who answers each word, next to where they're armed.
+        wake_to_persona = {w.name: persona_for_wake(w.name) for w in words}
         return _render(
             request, "wake_words",
-            words=src.wake_words(armed_names=set(payload["armed"]),
-                                 default_name=payload["default"]),
+            words=words,
+            wake_to_persona=wake_to_persona,
             # Seeded into the Alpine x-data attribute as single-quoted JS
             # strings (model names are [a-z_]) — double-quoted JSON would
             # terminate the double-quoted HTML attribute.

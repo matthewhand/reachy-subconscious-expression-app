@@ -178,6 +178,23 @@
   event, so collapsible_persist_script() saves the new state too. Place near the
   top of a dense collapsible page (e.g. next to the Signals quick-nav).
 #}
+{#
+  voice_label(v)
+  Humanize a piper voice id like "en_GB-jenny_dioco-medium" → "Jenny · UK · medium".
+  Non-piper ids (supertonic "M1", espeak "n/a", or anything without a lang prefix)
+  are returned unchanged. Keep the raw id available via a title= tooltip at the call site.
+#}
+{%- macro voice_label(v) -%}
+  {%- set parts = v.split('-') -%}
+  {%- if parts | length >= 3 and '_' in parts[0] -%}
+    {%- set langlabel = {'en_US':'US','en_GB':'UK','en_AU':'AU'}.get(parts[0], parts[0]) -%}
+    {%- set vname = (parts[1:-1] | join('-')).split('_')[0] | capitalize -%}
+    {{ vname }} <span class="muted" style="font-size:11px">· {{ langlabel }} · {{ parts[-1] }}</span>
+  {%- else -%}
+    {{ v }}
+  {%- endif -%}
+{%- endmacro -%}
+
 {%- macro collapsible_controls(testid='collapsible-controls') -%}
   <div class="collapsible-controls" data-testid="{{ testid }}"
        style="display:flex;gap:8px;margin:8px 0">

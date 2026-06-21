@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge, collapsible, collapsible_persist_script %}
+{% from "_macros.html" import state_badge, collapsible, collapsible_persist_script, voice_label %}
 {% block content %}
 
 <section>
@@ -69,7 +69,7 @@
   <div class="scroll-x">
   <table class="wake-words">
     <thead>
-      <tr><th>Armed</th><th>Default</th><th>Wake word</th><th>Mode</th><th>Library</th><th>Status</th></tr>
+      <tr><th>Armed</th><th>Default</th><th>Wake word</th><th>Persona</th><th>Mode</th><th>Library</th><th>Status</th></tr>
     </thead>
     <tbody>
       {% for w in words %}
@@ -97,6 +97,16 @@
             {% endif %}
           </td>
           <td><code>{{ w.name }}</code></td>
+          <td data-testid="wake-persona-{{ w.name }}">
+            {% set persona = wake_to_persona.get(w.name) %}
+            {% if persona %}
+              <span>{{ persona.name }}</span>{% if persona.archived %}
+                <span class="muted" style="font-size:10px;text-transform:uppercase;letter-spacing:.04em">archived</span>{% endif %}
+              <div class="muted" style="font-size:11px">{{ voice_label(persona.voice) }}</div>
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
           <td class="muted" style="font-size:12px"
               x-data="{modeMsg: '', modeOk: null}">
             {% if w.name in modes %}
@@ -144,7 +154,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="6" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
+        <tr><td colspan="7" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
       {% endfor %}
     </tbody>
   </table>
