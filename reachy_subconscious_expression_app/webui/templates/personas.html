@@ -35,6 +35,11 @@
 
 {% call tabs([('list', 'Personas'), ('tools', 'Tools'), ('map', 'Summary mapping')], 'personas-tabs') %}
 <div x-show="tab === 'list'">
+<p class="muted" style="font-size:12px;margin:0 0 8px" data-testid="persona-legend">
+  <span class="badge on-device t-ok" style="font-size:10px">● active now</span> = the persona Reachy is using right now ·
+  <span class="badge muted" style="font-size:10px">default</span> = used at boot &amp; as fallback (change it on the
+  <a href="/wake_words">Wake words</a> tab).
+</p>
 <div class="scroll-x">
 <table class="personas">
   <thead>
@@ -42,12 +47,18 @@
   </thead>
   <tbody>
     {% for p in personas %}
-      <tr class="{{ 'selected' if p.id == default_id else '' }}" {% if p.id == default_id %}style="background:var(--bg-3);outline:1px solid var(--border)"{% endif %}>
+      <tr class="{{ 'selected' if p.id == current_id else '' }}"
+          {% if p.id == current_id %}style="background:var(--bg-3);outline:2px solid var(--accent,#4a9eff)"
+          {%- elif p.id == default_id %} style="background:var(--bg-2)"{% endif %}>
         <td>
           <code>{{ p.id }}</code>
         </td>
         <td>
-          <strong>{{ p.name }}</strong>{% if p.id == default_id %}<span class="badge muted" style="font-size:10px;margin-left:6px">default</span>{% endif %}
+          <strong>{{ p.name }}</strong>
+          {%- if p.id == current_id %} <span class="badge on-device t-ok" style="font-size:10px;margin-left:6px"
+                data-testid="persona-active-badge" title="The persona Reachy is using right now">● active now</span>{% endif %}
+          {%- if p.id == default_id %} <span class="badge muted" style="font-size:10px;margin-left:6px"
+                title="Used at boot and as the fallback persona">default</span>{% endif %}
           <div class="muted" style="font-size:11px">{{ p.description }}</div>
         </td>
         <td class="muted" style="font-size:12px">{{ p.role }}</td>
