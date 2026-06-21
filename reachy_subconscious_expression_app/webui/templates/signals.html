@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import collapsible, collapsible_persist_script %}
 {% block content %}
 
 <section>
@@ -22,13 +23,15 @@
   <a class="chip" href="#sec-desires">Desires</a>
   <a class="chip" href="#sec-mood">Mood</a>
   <a class="chip" href="#sec-announce">Announce</a>
+  <a class="chip" href="#sec-status">Status</a>
 </nav>
 
 <!-- M59 — live conversation pipeline: listening state, motion state,
      heard-text + categorisation feed, realtime-API identity. (The simulation,
      reset-head and e-stop controls moved to the Motors tab; quiet-mode and
      notification-LLM config moved to Settings.) -->
-<section id="sec-pipeline" x-data="{
+{% call collapsible('Conversation pipeline', 'sig-pipeline', id='sec-pipeline') %}
+<div x-data="{
     guardian: null,
     convBackend: null,
     transcript: [],
@@ -82,7 +85,6 @@
     fetchTranscript();
     poll = setInterval(() => { fetchAll(); fetchTranscript(); }, 3000);
   " @destroy="clearInterval(poll)">
-  <h3>Conversation pipeline</h3>
 
   <!-- listening badge + wake-word-armed indicator -->
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
@@ -157,11 +159,13 @@
     </template>
   </div>
 
-</section>
+</div>
+{% endcall %}
 
 
 <!-- M50.3 — live ambient noise meter + auto-quiet history -->
-<section id="sec-ambient" x-data="{
+{% call collapsible('Ambient noise', 'sig-ambient', id='sec-ambient') %}
+<div x-data="{
     amb: null,
     hist: [],
     poll: null,
@@ -228,7 +232,6 @@
   " @destroy="
     window.__signals5sCbs = (window.__signals5sCbs || []).filter(cb => cb !== _ambCb);
   ">
-  <h3>Ambient noise</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
     Live room loudness measured by the sensor. Loud sustained periods
     auto-trigger quiet mode. When the conversation app holds the
@@ -442,7 +445,8 @@
   </div>
 
   </div> <!-- /.grid-2col-md (noise classes + auto-quiet) -->
-</section>
+</div>
+{% endcall %}
 
 
 <!-- M50.3.1 — unified activations timeline: a sparkline along a horizontal
@@ -452,7 +456,8 @@
      urgency), auto-quiet activations (RMS at trigger), and guardian lifecycle
      transitions (from -> to). Read-only: polls GET /activations (FAMILY).
      Each row is colour-coded by `kind`; timestamps render relative. -->
-<section id="sec-activations" x-data="{
+{% call collapsible('Activations timeline', 'sig-activations', id='sec-activations') %}
+<div x-data="{
     events: [],
     windowS: 21600,            /* default 6h */
     windows: [
@@ -511,7 +516,6 @@
   " @destroy="
     window.__signals5sCbs = (window.__signals5sCbs || []).filter(cb => cb !== _actCb);
   ">
-  <h3>Activations timeline</h3>
   <p class="muted" style="font-size:11px;margin-top:0">
     What just happened, merged newest-first across subsystems: wake-word fires,
     announced notifications, auto-quiet activations, and guardian state
@@ -624,7 +628,8 @@
       </template>
     </ul>
   </template>
-</section>
+</div>
+{% endcall %}
 
 
 {# M92 — 2D HUD: hand-authored SVG schematic of Reachy with callout boxes
@@ -636,8 +641,8 @@
    markers into the toggled-off page). The 3D widget below stays either
    way. #}
 {% if hud_2d %}
-<section id="sec-hud" class="hud2d" data-testid="hud-2d-section">
-  <h3>2D HUD</h3>
+{% call collapsible('2D HUD', 'sig-hud', id='sec-hud') %}
+<div class="hud2d" data-testid="hud-2d-section">
   <p class="muted" style="font-size:11px;margin-top:0">
     Live part call-outs: a box lights up while its part is in use, then fades
     out. Head / neck / base / antennas follow the 1&nbsp;Hz
@@ -774,7 +779,8 @@
       .then(m => m.mount(document.getElementById('hud-2d')))
       .catch(e => console.warn('hud_2d load failed', e));
   </script>
-</section>
+</div>
+{% endcall %}
 {% endif %}
 
 <!-- UX pass — bottom status block.
@@ -803,6 +809,7 @@
   .signals-status .motor-card { margin-bottom: 16px; }
 </style>
 
+{% call collapsible('Status', 'sig-status', id='sec-status') %}
 <div class="signals-status">
   <section id="sec-motor" class="info-card motor-card">
     <h3>Motor controller</h3>
@@ -949,5 +956,7 @@
   </section>
   </div> <!-- /.signals-grid (sparse status cards) -->
 </div> <!-- /.signals-status -->
+{% endcall %}
 
+{{ collapsible_persist_script() }}
 {% endblock %}

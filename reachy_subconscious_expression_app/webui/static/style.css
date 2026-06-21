@@ -435,6 +435,68 @@ details.settings-section[open] > summary.settings-section__summary {
 .settings-section__body > .settings-card { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
 .settings-section__body > .settings-card:first-child { border-top: 0; margin-top: 12px; }
 
+/* ---------- Reusable collapsible() component (_macros.html) ----------
+   Generalized from the Settings accordion: a bordered section with a clickable
+   header that collapses its body. Used to declutter dense live-dashboard pages.
+   Default-open (the macro sets `open`); state persists via collapsible_persist_script. */
+details.collapsible {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  margin: 12px 0;
+}
+details.collapsible > summary.collapsible__summary {
+  cursor: pointer;
+  list-style: none;            /* hide default marker; we draw our own chevron */
+  padding: 11px 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  user-select: none;
+}
+details.collapsible > summary.collapsible__summary::-webkit-details-marker { display: none; }
+details.collapsible > summary.collapsible__summary::before {
+  content: "▸";
+  color: var(--muted);
+  font-size: 11px;
+  transition: transform 0.12s ease;
+  align-self: center;
+}
+details.collapsible[open] > summary.collapsible__summary::before { transform: rotate(90deg); }
+details.collapsible[open] > summary.collapsible__summary { border-bottom: 1px solid var(--border); }
+.collapsible__title { font-weight: 600; font-size: 14px; }
+.collapsible__count { font-size: 12px; }
+.collapsible__hint { font-size: 12px; margin-left: auto; }
+.collapsible__body { padding: 12px 14px; }
+summary.collapsible__summary:hover .collapsible__title { color: #fff; }
+
+/* ---------- Reusable tabs() component (_macros.html) ----------
+   In-page tab strip for config-heavy pages. One panel visible at a time. */
+.tabs__bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.tabs__btn {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 14px;
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+.tabs__btn:hover { color: var(--fg); }
+.tabs__btn--active {
+  color: var(--fg);
+  border-bottom-color: var(--accent, #f9c66b);
+  font-weight: 600;
+}
+
 /* ---------- Guard tab three-zone layout (M107) ---------- */
 /* The Guard tab groups its controls into three bordered zones —
    LIVE (banner + stream), EVENT GALLERY (recent strip + panorama +

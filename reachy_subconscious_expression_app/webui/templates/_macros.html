@@ -69,3 +69,92 @@
     {%- endif %}
   </div>
 {%- endmacro -%}
+
+{#
+  collapsible(title, sid, count=None, hint='', open=True, testid=None)
+  Reusable collapsible section built on the native <details>/<summary> element
+  (same zero-JS approach as the Settings accordion, generalized). Use to declutter
+  dense live-dashboard pages: each major section becomes a header the user can
+  collapse. Default OPEN so the page is a full dashboard at first paint and e2e
+  visibility checks still pass; open/closed state persists across reloads
+  (localStorage key `collapsible-open:<sid>`) via collapsible_persist_script(),
+  which MUST be included once at the foot of any page using this macro.
+
+  Call as a block:
+    {% from "_macros.html" import collapsible %}
+    {% call collapsible('Ambient noise', 'ambient', hint='live RMS') %}
+      ...section content...
+    {% endcall %}
+#}
+{%- macro collapsible(title, sid, count=None, hint='', open=True, testid=None, id=None) -%}
+  <details class="collapsible" data-collapsible="{{ sid }}"
+           {%- if id %} id="{{ id }}"{% endif %}
+           {%- if testid %} data-testid="{{ testid }}"{% endif %}
+           {%- if open %} open{% endif %}>
+    <summary class="collapsible__summary">
+      <span class="collapsible__title">{{ title }}</span>
+      {%- if count is not none %}
+      <span class="muted collapsible__count" data-testid="{{ (testid ~ '-count') if testid else '' }}">{{ count }}</span>
+      {%- endif %}
+      {%- if hint %}
+      <span class="muted collapsible__hint">{{ hint }}</span>
+      {%- endif %}
+    </summary>
+    <div class="collapsible__body">
+      {{ caller() }}
+    </div>
+  </details>
+{%- endmacro -%}
+
+{# Include ONCE at the foot of any page that uses collapsible(). Persists each
+   section's open/closed state in localStorage so reloads remember it. #}
+{%- macro collapsible_persist_script() -%}
+  <script>
+  (function () {
+    document.querySelectorAll('details.collapsible[data-collapsible]').forEach(function (d) {
+      var key = 'collapsible-open:' + d.getAttribute('data-collapsible');
+      var saved = localStorage.getItem(key);
+      if (saved === 'true') d.open = true;
+      else if (saved === 'false') d.open = false;
+      d.addEventListener('toggle', function () {
+        localStorage.setItem(key, d.open ? 'true' : 'false');
+      });
+    });
+  })();
+  </script>
+{%- endmacro -%}
+
+{#
+  tabs(items, tid, default=None)
+  Reusable in-page tab strip (Alpine) for config-heavy pages where you act on one
+  thing at a time. `items` is a list of (id, label) or (id, label, count). The
+  caller renders one panel per tab, each guarded by x-show="tab === '<id>'":
+
+    {% from "_macros.html" import tabs %}
+    {% call tabs([('a','Alpha'), ('b','Beta',3)], 'mytabs') %}
+      <div x-show="tab === 'a'">...</div>
+      <div x-show="tab === 'b'" x-cloak>...</div>
+    {% endcall %}
+
+  The wrapper owns `tab` in its own Alpine scope, so it nests fine inside other
+  x-data. Tab state is NOT persisted (a fresh page starts on the default tab).
+#}
+{%- macro tabs(items, tid, default=None) -%}
+  <div class="tabs" data-testid="{{ tid }}"
+       x-data="{ tab: '{{ default or items[0][0] }}' }">
+    <div class="tabs__bar" role="tablist">
+      {%- for it in items %}
+      <button type="button" class="tabs__btn" role="tab"
+              :class="tab === '{{ it[0] }}' ? 'tabs__btn--active' : ''"
+              :aria-selected="tab === '{{ it[0] }}'"
+              @click="tab = '{{ it[0] }}'"
+              data-testid="{{ tid }}-tab-{{ it[0] }}">{{ it[1] }}
+        {%- if it|length > 2 and it[2] is not none %} <span class="muted">({{ it[2] }})</span>{% endif %}
+      </button>
+      {%- endfor %}
+    </div>
+    <div class="tabs__panels">
+      {{ caller() }}
+    </div>
+  </div>
+{%- endmacro -%}
