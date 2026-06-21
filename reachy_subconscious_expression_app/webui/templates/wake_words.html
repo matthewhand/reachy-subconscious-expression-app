@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge %}
+{% from "_macros.html" import state_badge, collapsible, collapsible_persist_script %}
 {% block content %}
 
 <section>
@@ -176,8 +176,7 @@
   </p>
 </section>
 
-<section>
-  <h3>Background</h3>
+{% call collapsible('Background', 'wake-background', open=False) %}
   <p>Two on-device libraries, same abstraction:</p>
   <ul>
     <li><strong><code>pymicro_wakeword</code></strong> — TFLite, designed for embedded/Pi. Default.</li>
@@ -185,6 +184,8 @@
   </ul>
   <p>The models in the table above are bundled in this app's own data dir at
      <code>reachy_subconscious_expression_app/wakewords/models/</code> (no external dependency on the HA refs).</p>
-</section>
+{% endcall %}
+
+{{ collapsible_persist_script() }}
 
 {% endblock %}

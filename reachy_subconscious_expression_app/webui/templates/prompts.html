@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import empty_state %}
+{% from "_macros.html" import empty_state, tabs %}
 {% block content %}
 
 <section>
@@ -11,8 +11,11 @@
   </p>
 </section>
 
+{% if prompts %}
+{% call tabs([('chat-prompt','Chat prompt'), ('express-prompt','Express prompt')], 'prompts-tabs') %}
 {% for p in prompts %}
   {% set slug = p.name|lower|replace(' ', '-') %}
+  <div x-show="tab === '{{ slug }}'"{% if not loop.first %} x-cloak{% endif %}>
   <section class="prompt-card"
            x-data='{
              "saved": false,
@@ -100,8 +103,11 @@
       </div>
     </div>
   </section>
+  </div>
+{% endfor %}
+{% endcall %}
 {% else %}
   {{ empty_state('No prompts configured.', 'System prompts are loaded from disk at startup — check that the prompts directory exists.', testid='prompts-empty') }}
-{% endfor %}
+{% endif %}
 
 {% endblock %}
