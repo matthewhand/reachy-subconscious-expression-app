@@ -94,6 +94,7 @@
     limit: 100,
     pageSize: 25,
     expanded: false,
+    q: '',
     err: '',
     lastFetched: null,
     now: Date.now(),
@@ -107,6 +108,14 @@
     },
     get visible() {
       return this.expanded ? this.entries : this.entries.slice(0, this.pageSize);
+    },
+    get needle() { return this.q.toLowerCase().trim(); },
+    rowMatches(e) {
+      if (!this.needle) return true;
+      return ((e.primitive || '') + ' ' + (e.mode || '') + ' ' + (e.kind || '')).toLowerCase().includes(this.needle);
+    },
+    get anyMatch() {
+      return !this.needle || this.visible.some(e => this.rowMatches(e));
     },
     fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
   }" x-init="load(); setInterval(() => load(), 5000); setInterval(() => { now = Date.now(); }, 1000)"
@@ -125,6 +134,14 @@
        data-testid="diary-log-empty">
     No activity recorded yet — play an expression or run guard mode.
   </div>
+  <div x-show="entries.length" style="margin:8px 0">
+    <input type="text" x-model="q"
+           data-testid="diary-filter"
+           placeholder="Filter by primitive, mode or kind…"
+           aria-label="Filter recent activity"
+           style="width:100%;max-width:360px;background:var(--bg-3);color:var(--fg);
+                  border:1px solid var(--border);padding:6px;font-size:12px;box-sizing:border-box">
+  </div>
   <div class="scroll-x" x-show="entries.length">
   <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">
     <thead>
@@ -140,7 +157,7 @@
     </thead>
     <tbody>
       <template x-for="(e, i) in visible" :key="i">
-        <tr style="border-bottom:1px solid #1c1c1c">
+        <tr style="border-bottom:1px solid #1c1c1c" x-show="rowMatches(e)">
           <td style="padding:4px 6px;color:#888;white-space:nowrap" x-text="fmt(e.ts)"></td>
           <td style="padding:4px 6px" x-text="e.mode"></td>
           <td style="padding:4px 6px;font-family:monospace" x-text="e.primitive"></td>
@@ -154,6 +171,11 @@
           </td>
         </tr>
       </template>
+      <tr x-show="!anyMatch" x-cloak data-testid="diary-no-matches">
+        <td colspan="7" class="muted" style="padding:4px 6px;font-size:12px;font-style:italic">
+          No matching rows.
+        </td>
+      </tr>
     </tbody>
   </table>
   </div>

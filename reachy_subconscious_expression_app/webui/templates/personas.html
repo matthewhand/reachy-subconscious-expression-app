@@ -2,6 +2,25 @@
 {% from "_macros.html" import tabs %}
 {% block content %}
 
+<style>
+  .attitude-clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .attitude-toggle {
+    background: none;
+    border: none;
+    padding: 0;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--accent, #4a90d9);
+    cursor: pointer;
+    text-decoration: underline;
+  }
+</style>
+
 <section>
   <h2>Personas</h2>
   <p class="muted" style="font-size:11px;margin-top:0">
@@ -35,7 +54,13 @@
         <td><code>{{ p.voice }}</code></td>
         <td class="muted" style="font-size:12px">&ldquo;{{ p.greeting }}&rdquo;</td>
         <td><code>{{ p.wake_emotion }}</code></td>
-        <td class="muted" style="font-size:12px">{{ p.attitude }}</td>
+        <td class="muted" style="font-size:12px" x-data="{ expanded: false }">
+          <div :class="expanded ? '' : 'attitude-clamp'">{{ p.attitude }}</div>
+          <button type="button" class="attitude-toggle"
+                  data-testid="persona-attitude-toggle"
+                  @click="expanded = !expanded"
+                  x-text="expanded ? 'less' : 'more'">more</button>
+        </td>
       </tr>
     {% endfor %}
   </tbody>

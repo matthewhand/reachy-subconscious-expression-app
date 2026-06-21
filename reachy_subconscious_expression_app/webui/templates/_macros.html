@@ -106,8 +106,14 @@
   </details>
 {%- endmacro -%}
 
-{# Include ONCE at the foot of any page that uses collapsible(). Persists each
-   section's open/closed state in localStorage so reloads remember it. #}
+{# Include ONCE at the foot of any page that uses collapsible(). Two behaviours:
+   (1) Persists each section's open/closed state in localStorage so reloads
+       remember it.
+   (2) Anchor-opens collapsibles: an in-page anchor click (or an initial load
+       with a #hash) that targets a <details> — or any element inside one —
+       OPENS that <details> (walking nested ones) before scrolling, so a
+       quick-nav link to a collapsed section actually reveals it. Generic to any
+       page with collapsibles + anchors (Signals quick-nav, etc.); dependency-free. #}
 {%- macro collapsible_persist_script() -%}
   <script>
   (function () {
@@ -120,6 +126,30 @@
         localStorage.setItem(key, d.open ? 'true' : 'false');
       });
     });
+
+    // --- anchor opens target <details> ---
+    function openTargetDetails(id) {
+      if (!id) return null;
+      var target = document.getElementById(id);
+      if (!target) return null;
+      var d = target.closest('details');
+      while (d) {
+        if (!d.open) d.open = true;
+        d = d.parentElement ? d.parentElement.closest('details') : null;
+      }
+      return target;
+    }
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest('a[href^="#"]');
+      if (!a) return;
+      var id = decodeURIComponent((a.getAttribute('href') || '').slice(1));
+      var target = openTargetDetails(id);
+      if (target) requestAnimationFrame(function () { target.scrollIntoView(); });
+    });
+    if (window.location.hash) {
+      var target = openTargetDetails(decodeURIComponent(window.location.hash.slice(1)));
+      if (target) requestAnimationFrame(function () { target.scrollIntoView(); });
+    }
   })();
   </script>
 {%- endmacro -%}

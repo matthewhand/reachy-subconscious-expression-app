@@ -959,46 +959,8 @@
 </div> <!-- /.signals-status -->
 {% endcall %}
 
+{# The quick-nav anchors target sections that are now collapsible <details>;
+   the shared collapsible_persist_script() above handles opening a collapsed
+   target on anchor-click / #hash-load (promoted from this page in M111). #}
 {{ collapsible_persist_script() }}
-
-<!-- Signals-page-local: quick-nav anchors target sections that are now
-     collapsible <details>. If the target (or its enclosing section) is a
-     collapsed <details>, jumping to it would scroll to a closed header and
-     hide the content. So: on any in-page anchor click, and on initial load
-     with a #hash, OPEN the target's enclosing <details> before scrolling.
-     Scoped to this page; dependency-free. (Recommend promoting into the
-     shared collapsible component if other collapsible pages grow quick-navs.) -->
-<script>
-(function () {
-  function openTargetDetails(id) {
-    if (!id) return null;
-    var target = document.getElementById(id);
-    if (!target) return null;
-    var d = target.closest('details');
-    while (d) {
-      if (!d.open) d.open = true;
-      d = d.parentElement ? d.parentElement.closest('details') : null;
-    }
-    return target;
-  }
-  document.addEventListener('click', function (e) {
-    var a = e.target.closest('a[href^="#"]');
-    if (!a) return;
-    var id = decodeURIComponent((a.getAttribute('href') || '').slice(1));
-    if (!id) return;
-    var target = openTargetDetails(id);
-    // Let the browser's native anchor scroll proceed; nudge it for the case
-    // where opening the <details> changed layout after the default scroll.
-    if (target) {
-      requestAnimationFrame(function () { target.scrollIntoView(); });
-    }
-  });
-  // Initial load with a hash (e.g. /signals#sec-hud): open + scroll.
-  if (window.location.hash) {
-    var id = decodeURIComponent(window.location.hash.slice(1));
-    var target = openTargetDetails(id);
-    if (target) requestAnimationFrame(function () { target.scrollIntoView(); });
-  }
-})();
-</script>
 {% endblock %}
