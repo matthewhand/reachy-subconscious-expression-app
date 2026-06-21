@@ -42,12 +42,26 @@
     display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
     margin-bottom: 12px;
   }
+  /* Filter input + its clear (×) affordance share a relative wrapper so the
+     button sits inside the field's right edge. */
+  .express-catalog-filter-wrap {
+    position: relative; flex: 1 1 220px; min-width: 180px;
+    display: flex; align-items: center;
+  }
   .express-catalog-filter {
-    flex: 1 1 220px; min-width: 180px;
+    flex: 1 1 auto; width: 100%;
     background: #1a1a1a; color: #eee; border: 1px solid #333;
-    border-radius: 4px; padding: 6px 9px; font-size: 13px;
+    border-radius: 4px; padding: 6px 28px 6px 9px; font-size: 13px;
   }
   .express-catalog-filter::placeholder { color: var(--muted); }
+  .express-catalog-clear {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    width: 20px; height: 20px; line-height: 18px; text-align: center;
+    padding: 0; border: 0; border-radius: 4px; cursor: pointer;
+    background: transparent; color: var(--muted); font-size: 16px;
+  }
+  .express-catalog-clear:hover { color: #eee; background: #2a2a2a; }
+  .express-catalog-clear:focus-visible { outline: 2px solid #f9c66b; outline-offset: 1px; }
   .express-catalog-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
   .express-catalog-grid {
@@ -73,6 +87,14 @@
   }
   .express-catalog-card .cc-mood { font-size: 11px; color: var(--muted); }
   .express-catalog-empty { font-size: 12px; color: var(--muted); padding: 8px 2px; }
+
+  /* Fire-from-card: a compact primary button that appears only on the
+     selected card so the operator can fire without scrolling up. */
+  .express-card-fire {
+    margin-top: 6px; align-self: flex-start;
+    font-size: 12px; padding: 3px 12px; min-width: 0;
+  }
+  .express-card-fire:disabled { opacity: 0.55; cursor: default; }
 </style>
 
 <section>
@@ -130,11 +152,18 @@
           </select>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:4px">
-          <label style="font-size:12px;color:var(--muted)" for="express-primitive">Primitive</label>
+        <!-- Primitive dropdown — DEMOTED to a compact secondary control now
+             that the "Browse catalog" grid below is the primary picker. Kept
+             in the DOM (and still two-way bound to `name`) so it stays in
+             sync with the grid and so contract tests can target it. -->
+        <div style="display:flex;flex-direction:column;gap:4px" class="express-primitive-compact">
+          <label style="font-size:11px;color:var(--muted)" for="express-primitive">
+            Primitive <span class="muted" style="font-size:10px">(or use the grid below)</span>
+          </label>
           <select id="express-primitive" x-model="name"
                   data-testid="express-primitive-select"
-                  style="min-width:220px;background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+                  title="Quick-pick — the catalog grid below is the primary picker"
+                  style="min-width:180px;background:#1a1a1a;color:#aaa;border:1px solid #2a2a2a;border-radius:4px;padding:2px 5px;font-size:11px">
             <template x-for="e in list()" :key="e.name">
               <option :value="e.name"
                       x-text="e.name + (e.mood_category ? (' · ' + e.mood_category) : '')"></option>
@@ -267,26 +296,60 @@
     </h3>
 
     <div class="express-catalog-toolbar">
-      <input type="text" class="express-catalog-filter"
-             data-testid="express-catalog-filter"
-             x-model="catalogQuery"
-             placeholder="Filter by name, mood, or description…"
-             aria-label="Filter catalog">
+      <!-- QoL #3 — filter input with a clear affordance: a × button (shown
+           only when non-empty) and the ESC key, both empty `catalogQuery`. -->
+      <div class="express-catalog-filter-wrap">
+        <input type="text" class="express-catalog-filter"
+               data-testid="express-catalog-filter"
+               x-model="catalogQuery"
+               @keydown.escape.stop.prevent="clearCatalogQuery()"
+               placeholder="Filter by name, mood, or description…"
+               aria-label="Filter catalog">
+        <button type="button" class="express-catalog-clear"
+                data-testid="express-catalog-clear"
+                x-show="catalogQuery" x-cloak
+                @click="clearCatalogQuery()"
+                title="Clear filter (Esc)" aria-label="Clear filter">×</button>
+      </div>
       <span class="express-catalog-count" data-testid="express-catalog-count"
             x-text="filteredCatalog().length + ' / ' + list().length"></span>
     </div>
 
-    <div class="express-catalog-grid" data-testid="express-catalog-grid">
-      <template x-for="e in filteredCatalog()" :key="e.name">
-        <button type="button" class="express-catalog-card"
-                data-testid="express-catalog-card"
-                :class="e.name === name ? 'is-selected' : ''"
-                :aria-pressed="e.name === name ? 'true' : 'false'"
-                :title="e.description || e.name"
-                @click="pickCard(e)">
+    <!-- QoL #4 — the grid is the PRIMARY picker. Cards are focusable via a
+         roving tabindex (only the focused/selected card is in the tab order);
+         arrow keys move the focus ring and Enter/Space commit a selection
+         (see onCardKey). The selected card grows an inline Fire affordance so
+         the operator can act without scrolling back to the top actions. -->
+    <div class="express-catalog-grid" data-testid="express-catalog-grid"
+         x-ref="catalogGrid" role="listbox" aria-label="Primitive catalog">
+      <template x-for="(e, i) in filteredCatalog()" :key="e.name">
+        <div class="express-catalog-card"
+             data-testid="express-catalog-card"
+             role="option"
+             :class="e.name === name ? 'is-selected' : ''"
+             :aria-selected="e.name === name ? 'true' : 'false'"
+             :tabindex="(focusedIndex < 0 ? (e.name === name ? 0 : (i === 0 ? 0 : -1)) : (i === focusedIndex ? 0 : -1))"
+             :title="e.description || e.name"
+             @click="pickCard(e)"
+             @focus="focusedIndex = i"
+             @keydown="onCardKey($event, e)">
           <span class="cc-name" x-text="e.name"></span>
           <span class="cc-mood" x-text="e.mood_category || '—'"></span>
-        </button>
+          <!-- Fire-from-card: only on the SELECTED card. Mirrors the top
+               Fire button's gate + endpoint exactly (fireFromCard → doFire);
+               click is stopped so it does not also re-trigger card select. -->
+          <button type="button" class="express-card-fire btn btn--primary"
+                  data-testid="express-card-fire-btn"
+                  x-show="e.name === name" x-cloak
+                  :disabled="fireBusy || (isPlaying(wsState) && !wsStale)"
+                  :title="(isPlaying(wsState) && !wsStale) ? 'a primitive is playing — wait for it to finish' : 'enqueue this primitive'"
+                  @click.stop="fireFromCard(e, wsState)"
+                  @keydown.stop>
+            <span x-show="!fireBusy && !(isPlaying(wsState) && !wsStale)">Fire</span>
+            <span x-show="fireBusy" x-cloak>Enqueuing…</span>
+            <span x-show="isPlaying(wsState) && !wsStale" x-cloak>Playing…</span>
+          </button>
+        </div>
       </template>
     </div>
     <p class="express-catalog-empty" x-show="filteredCatalog().length === 0" x-cloak

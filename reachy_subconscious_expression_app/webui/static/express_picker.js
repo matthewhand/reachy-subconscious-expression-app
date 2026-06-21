@@ -16,6 +16,11 @@ window.expressPicker = (catalog) => ({
   prosody: 'calm',
   intensity: 0.5,
   catalogQuery: '',
+  /* QoL #4 — roving-tabindex focus cursor over the catalog grid. Index into
+     filteredCatalog(); -1 means nothing focused yet. Kept distinct from the
+     SELECTED primitive (name): you can arrow a focus ring around and only
+     commit a selection on Enter/click. */
+  focusedIndex: -1,
   previewBusy: false,
   fireBusy: false,
   preview: null,
@@ -69,12 +74,74 @@ window.expressPicker = (catalog) => ({
   },
 
   /* Click-to-select from the grid: select this primitive so the existing
-     dropdown + Preview/Fire reflect it. Reset any stale preview. */
+     dropdown + Preview/Fire reflect it. Reset any stale preview. Also sync
+     the focus cursor to the picked card so keyboard nav resumes from here. */
   pickCard(entry) {
     if (!entry) return;
     this.name = entry.name;
     this.preview = null;
     this.previewErr = null;
+    const i = this.filteredCatalog().findIndex((e) => e.name === entry.name);
+    if (i >= 0) this.focusedIndex = i;
+  },
+
+  /* QoL #4 — clear the catalog filter (the × affordance + the ESC key). */
+  clearCatalogQuery() {
+    this.catalogQuery = '';
+    this.focusedIndex = -1;
+  },
+
+  /* QoL #4 — keyboard navigation over the catalog grid (roving tabindex).
+     Arrow keys move a focus ring; Enter/Space commit the selection. The
+     grid is laid out with CSS auto-fill so the column count is dynamic; we
+     measure it from the DOM so Up/Down jump a whole visual row. */
+  gridColumns() {
+    const grid = this.$refs.catalogGrid;
+    if (!grid) return 1;
+    const style = getComputedStyle(grid);
+    const cols = style.gridTemplateColumns.split(' ').filter(Boolean).length;
+    return Math.max(1, cols);
+  },
+
+  /* Move the focus ring by a delta within the filtered list, clamping to
+     bounds, then move real DOM focus onto the now-focused card. */
+  moveFocus(delta) {
+    const list = this.filteredCatalog();
+    if (!list.length) { this.focusedIndex = -1; return; }
+    let i = this.focusedIndex < 0 ? 0 : this.focusedIndex + delta;
+    i = Math.max(0, Math.min(list.length - 1, i));
+    this.focusedIndex = i;
+    this.$nextTick(() => {
+      const grid = this.$refs.catalogGrid;
+      if (!grid) return;
+      const cards = grid.querySelectorAll('[data-testid="express-catalog-card"]');
+      if (cards[i]) cards[i].focus();
+    });
+  },
+
+  /* Keydown handler bound on each card. Returns nothing; mutates focus or
+     commits a selection. The template calls preventDefault for the keys we
+     own so the page does not also scroll. */
+  onCardKey(event, entry) {
+    switch (event.key) {
+      case 'ArrowRight': this.moveFocus(1); break;
+      case 'ArrowLeft': this.moveFocus(-1); break;
+      case 'ArrowDown': this.moveFocus(this.gridColumns()); break;
+      case 'ArrowUp': this.moveFocus(-this.gridColumns()); break;
+      case 'Enter':
+      case ' ':
+        this.pickCard(entry);
+        break;
+      default:
+        return;  // let other keys (typing into nothing) pass through
+    }
+  },
+
+  /* QoL #4 — Fire straight from the selected card. Same gate + endpoint as
+     the top Fire button (doFire); no new route. */
+  fireFromCard(entry, ws) {
+    if (entry && entry.name !== this.name) this.pickCard(entry);
+    return this.doFire(ws);
   },
 
   kindChanged() {
@@ -82,6 +149,7 @@ window.expressPicker = (catalog) => ({
     this.name = l.length ? l[0].name : '';
     this.preview = null;
     this.previewErr = null;
+    this.focusedIndex = -1;
   },
 
   /* M36 contract: a primitive is playing iff current_primitive is set. */

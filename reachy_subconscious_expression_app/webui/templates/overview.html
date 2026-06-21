@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import state_badge, empty_state %}
-{% from "_macros.html" import collapsible, collapsible_persist_script %}
+{% from "_macros.html" import collapsible, collapsible_persist_script, collapsible_controls %}
 {% block content %}
 
 <section class="hero">
@@ -87,6 +87,8 @@
   <script type="module" src="/static/vendor/urdf-loader.js"></script>
   <script type="module" src="/static/robot_3d.js"></script>
 </section>
+
+{{ collapsible_controls() }}
 
 <section style="margin-top:24px">
   {% call collapsible('Service routing', 'ov-routing', testid='routing-board') %}

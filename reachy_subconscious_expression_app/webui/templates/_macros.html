@@ -167,11 +167,40 @@
     {% endcall %}
 
   The wrapper owns `tab` in its own Alpine scope, so it nests fine inside other
-  x-data. Tab state is NOT persisted (a fresh page starts on the default tab).
+  x-data. The active tab is PERSISTED in localStorage (key `tab:<tid>`) and can be
+  DEEP-LINKED: loading the page with `#<tab-id>` opens that tab (hash wins over the
+  saved value). Falls back to `default`/first tab.
 #}
+{#
+  collapsible_controls(testid='collapsible-controls')
+  A small "Expand all / Collapse all" button pair that opens/closes every
+  <details.collapsible> on the page. Setting .open fires the native 'toggle'
+  event, so collapsible_persist_script() saves the new state too. Place near the
+  top of a dense collapsible page (e.g. next to the Signals quick-nav).
+#}
+{%- macro collapsible_controls(testid='collapsible-controls') -%}
+  <div class="collapsible-controls" data-testid="{{ testid }}"
+       style="display:flex;gap:8px;margin:8px 0">
+    <button type="button" class="btn btn--ghost btn--small" data-testid="collapsible-expand-all"
+            onclick="document.querySelectorAll('details.collapsible').forEach(function (d) { if (!d.open) { d.open = true; } })">Expand all</button>
+    <button type="button" class="btn btn--ghost btn--small" data-testid="collapsible-collapse-all"
+            onclick="document.querySelectorAll('details.collapsible').forEach(function (d) { if (d.open) { d.open = false; } })">Collapse all</button>
+  </div>
+{%- endmacro -%}
+
 {%- macro tabs(items, tid, default=None) -%}
   <div class="tabs" data-testid="{{ tid }}"
-       x-data="{ tab: '{{ default or items[0][0] }}' }">
+       x-data="{
+         tab: '{{ default or items[0][0] }}',
+         _ids: [{% for it in items %}'{{ it[0] }}'{% if not loop.last %}, {% endif %}{% endfor %}],
+         init() {
+           var key = 'tab:{{ tid }}';
+           var h = (window.location.hash || '').replace('#', '');
+           if (this._ids.indexOf(h) !== -1) { this.tab = h; }
+           else { var s = localStorage.getItem(key); if (s && this._ids.indexOf(s) !== -1) { this.tab = s; } }
+           this.$watch('tab', function (v) { try { localStorage.setItem(key, v); } catch (err) {} });
+         }
+       }">
     <div class="tabs__bar" role="tablist">
       {%- for it in items %}
       <button type="button" class="tabs__btn" role="tab"

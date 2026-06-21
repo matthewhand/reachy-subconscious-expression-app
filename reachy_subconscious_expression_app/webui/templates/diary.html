@@ -117,6 +117,8 @@
     get anyMatch() {
       return !this.needle || this.visible.some(e => this.rowMatches(e));
     },
+    get total() { return this.visible.length; },
+    get matchCount() { return this.needle ? this.visible.filter(e => this.rowMatches(e)).length : this.visible.length; },
     fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
   }" x-init="load(); setInterval(() => load(), 5000); setInterval(() => { now = Date.now(); }, 1000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:18px">
@@ -134,13 +136,27 @@
        data-testid="diary-log-empty">
     No activity recorded yet — play an expression or run guard mode.
   </div>
-  <div x-show="entries.length" style="margin:8px 0">
-    <input type="text" x-model="q"
-           data-testid="diary-filter"
-           placeholder="Filter by primitive, mode or kind…"
-           aria-label="Filter recent activity"
-           style="width:100%;max-width:360px;background:var(--bg-3);color:var(--fg);
-                  border:1px solid var(--border);padding:6px;font-size:12px;box-sizing:border-box">
+  <div x-show="entries.length" style="margin:8px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <span style="position:relative;display:inline-block;width:100%;max-width:360px">
+      <input type="text" x-model="q"
+             data-testid="diary-filter"
+             placeholder="Filter by primitive, mode or kind…"
+             aria-label="Filter recent activity"
+             @keydown.escape="q = ''"
+             style="width:100%;background:var(--bg-3);color:var(--fg);
+                    border:1px solid var(--border);padding:6px;padding-right:26px;font-size:12px;box-sizing:border-box">
+      <button type="button" x-show="q" x-cloak
+              data-testid="diary-filter-clear"
+              @click="q = ''"
+              aria-label="Clear filter"
+              title="Clear filter (Esc)"
+              style="position:absolute;right:4px;top:50%;transform:translateY(-50%);
+                     background:none;border:none;color:var(--muted);cursor:pointer;
+                     font-size:15px;line-height:1;padding:0 4px">&times;</button>
+    </span>
+    <span class="muted" style="font-size:11px;white-space:nowrap"
+          data-testid="diary-filter-count"
+          x-text="matchCount + ' of ' + total"></span>
   </div>
   <div class="scroll-x" x-show="entries.length">
   <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px">

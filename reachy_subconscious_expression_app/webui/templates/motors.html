@@ -23,6 +23,19 @@
     groups: {},
     offline: false,
     order: ['antenna', 'head', 'base'],
+    // Live-data freshness watchdog (mirrors express_picker.js wsLastSeen/wsStale).
+    // lastOk = ms timestamp of the most recent SUCCESSFUL /motor_locks load;
+    // null until the first success. nowTick advances every 1s so the
+    // freshness chip re-renders even when no new poll has landed.
+    lastOk: null,
+    nowTick: Date.now(),
+    freshAge() { return this.lastOk === null ? null : Math.floor((this.nowTick - this.lastOk) / 1000); },
+    freshStale() { const a = this.freshAge(); return a !== null && a > 3; },
+    freshLabel() {
+      const a = this.freshAge();
+      if (a === null) return 'connecting…';
+      return 'updated ' + a + 's ago';
+    },
     // Two-column layout across the full 560-wide canvas.
     //   left column  = motor groups (antenna / head / base), evenly stacked
     //   right column = owning processes (subconscious / patrol)
@@ -45,12 +58,13 @@
         this.guard = b.guard_engaged; this.gstate = b.guardian_state;
         this.groups = b.groups || {};
         this.offline = false;
+        this.lastOk = Date.now(); // freshness watchdog: record last good poll
       } catch (e) {
         if (!this.mode) this.offline = true; // first load only
         // keep last good
       }
     },
-  }" x-init="load(); setInterval(() => load(), 1000)"
+  }" x-init="load(); setInterval(() => load(), 1000); setInterval(() => { nowTick = Date.now(); }, 1000)"
    style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
 
   <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
@@ -59,6 +73,15 @@
     <span class="muted" style="font-size:12px" x-text="'guardian: ' + (gstate || '?')"></span>
     <span class="muted" style="font-size:12px"
           x-text="primitive ? ('playing: ' + primitive) : 'idle (no primitive)'"></span>
+    <!-- Live-data freshness chip (QoL #5): green/muted when fresh (<=3s),
+         amber/danger when a poll has been missed (>3s). Shows 'connecting…'
+         before the first successful /motor_locks load. -->
+    <span class="chip" data-testid="motors-freshness"
+          :title="freshStale() ? 'Live feed may be stale — last successful poll was over 3s ago' : 'Live /motor_locks feed'"
+          :style="freshStale()
+            ? 'border-color:#ea580c;color:#ffb38a;font-size:12px'
+            : 'border-color:#16a34a;color:#86efac;font-size:12px'"
+          x-text="(lastOk === null ? '— ' : '● ') + freshLabel()"></span>
   </div>
 
   <!-- Two-column row: diagram (left, ~560px) | legend + table (right, fills the

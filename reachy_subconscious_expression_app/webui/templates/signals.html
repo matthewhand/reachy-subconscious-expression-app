@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import collapsible, collapsible_persist_script %}
+{% from "_macros.html" import collapsible, collapsible_persist_script, collapsible_controls %}
 {% block content %}
 
 <section>
@@ -25,6 +25,8 @@
   <a class="chip" href="#sec-announce">Announce</a>
   <a class="chip" href="#sec-status">Status</a>
 </nav>
+
+{{ collapsible_controls() }}
 
 <!-- M59 — live conversation pipeline: listening state, motion state,
      heard-text + categorisation feed, realtime-API identity. (The simulation,
