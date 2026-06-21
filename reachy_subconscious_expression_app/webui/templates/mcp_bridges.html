@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import tabs %}
 {% block content %}
 
 <section>
@@ -9,102 +10,209 @@
   </p>
 </section>
 
-<section class="info-card" style="margin-top:16px">
-  <div class="section-header">
-    <h3 style="margin:0">Aggregated prompt addendum <span class="muted" style="font-size:12px;font-weight:normal">(live)</span></h3>
-    <p class="muted" style="font-size:12px;margin:2px 0 0">Appended to the conv-app system prompt at next chat-thread restart — the concatenation of every enabled server's prompt fragment.</p>
-  </div>
-  {% if aggregated_prompt %}
-    <pre class="ascii" style="margin:0;max-height:180px;overflow:auto">{{ aggregated_prompt }}</pre>
-  {% else %}
-    <p class="muted" style="margin:0;font-style:italic">No servers enabled yet — the addendum is empty. Toggle a bridge on below to populate it.</p>
-  {% endif %}
-</section>
+{% call tabs([('servers','Servers'), ('add','Add custom bridge'), ('config','Base config')], 'mcp-tabs') %}
 
-<section x-data="{
-  baseText: JSON.stringify({{ base_config | tojson | forceescape }}, null, 2),
-  aggregate: {{ aggregate_config | tojson | forceescape }},
-  aggregateCount: {{ aggregate_count }},
-  saving: false,
-  saved: false,
-  error: null,
-  jsonErr: '',
-  confirmClear: false,
-  clearBusy: false,
-  clearError: '',
-  clearMsg: '',
-  async doClear() {
-    this.clearBusy = true; this.clearError = '';
-    try {
-      const r = await fetch('/mcp_bridges/base/clear', { method: 'POST' });
-      if (r.ok) { this.baseText = '{}'; this.clearMsg = 'Cleared ✓'; setTimeout(() => { this.clearMsg = ''; }, 3000); }
-      else {
-        const b = await r.json().catch(() => ({}));
-        this.clearError = b.error || 'clear failed';
-      }
-    } catch(e) { this.clearError = 'request failed'; }
-    finally { this.clearBusy = false; }
-  }
-}" style="margin-top:20px">
-  <h3>Base launch config <span class="muted" style="font-size:12px;font-weight:normal">(Claude-Desktop-style mcpServers JSON; overlaid by enabled servers below)</span></h3>
-  <p class="muted" style="font-size:13px">
-    Paste a raw <code>{"mcpServers": {...}}</code> JSON. It becomes the foundation; any registry server you
-    toggle on overrides the matching id in the base. The final aggregate (rightmost panel) is what the
-    subprocess manager actually launches at next conv-thread restart.
-  </p>
-  <div class="grid-2col-md" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-    <div>
-      <label style="font-size:11px;color:var(--muted)">your base (editable)</label>
-      <textarea x-model="baseText" rows="14"
-                placeholder='{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"], "env": {}}}}'
-                style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"
-                @input="try { JSON.parse($event.target.value); jsonErr='' } catch(e) { jsonErr = e.message }"></textarea>
-      <p class="t-danger" style="font-size:11px;margin:4px 0 0" x-show="jsonErr" x-text="jsonErr"></p>
-      <div class="actions" style="margin-top:4px">
-        <button class="btn btn--primary" :disabled="!!jsonErr || saving" @click="
-          saving = true; saved = false; error = null;
-          let data; try { data = JSON.parse(baseText || '{}'); } catch (e) { error = 'invalid JSON: ' + e.message; saving = false; return; }
-          const fd = new FormData(); fd.append('payload', baseText);
-          fetch('/mcp_bridges/base', { method: 'POST', body: fd })
-            .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-            .then(o => {
-              if (o.ok && o.body.ok) { saved = true; aggregateCount = o.body.aggregate_count; setTimeout(() => { saved = false; }, 3000); }
-              else { error = o.body.error || 'save failed'; }
-              saving = false;
-            });
-        ">Save</button>
-        <button type="button" class="btn btn--ghost btn--small"
-                @click="const b = new Blob([baseText], {type:'application/json'});
-                        const a = document.createElement('a'); a.href = URL.createObjectURL(b);
-                        a.download = 'base.json'; a.click()">Download base.json</button>
-        <button class="btn btn--danger" @click="confirmClear = true">Clear</button>
-        <span x-show="saved" x-transition class="t-ok">✓ saved</span>
-        <span class="t-ok" x-show="clearMsg" x-text="clearMsg" aria-live="polite" style="font-size:12px;margin-left:8px"></span>
-        <span x-show="error" x-text="error" class="t-danger"></span>
-      </div>
+<!-- ===================== TAB: Servers (default) ===================== -->
+<div x-show="tab === 'servers'">
+  <section style="margin-top:16px">
+    <div class="section-header">
+      <h3 style="margin:0">Servers</h3>
+      <p class="muted" style="font-size:12px;margin:2px 0 0">Toggle a bridge on, then <em>Edit</em> its prompt fragment + tool filter or <em>Test</em> it live.</p>
     </div>
-    <div>
-      <label style="font-size:11px;color:var(--muted)">live aggregate (base ∪ enabled · enabled wins): <span x-text="aggregateCount"></span> server(s)</label>
-      <pre class="ascii" style="height:300px;overflow:auto;font-size:11px" x-text="JSON.stringify(aggregate, null, 2)"></pre>
-    </div>
+  </section>
+
+  <div class="scroll-x">
+  <table class="bridges" style="font-size:13px">
+    <thead>
+      <tr><th style="width:36px"></th><th>Server</th><th>Description</th><th>Spec / source</th><th style="width:90px">Filter</th><th style="width:1%;white-space:nowrap"></th></tr>
+    </thead>
+      {% for s in servers %}
+      <tbody x-data='{
+            "enabled": {{ "true" if s.enabled else "false" }},
+            "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
+            "editing": false,
+            "fragmentSaved": false,
+            "fragmentError": "",
+            "filterSaved": false,
+            "filterError": "",
+            "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson }},
+            "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson }},
+            "testing": false,
+            "testResult": null,
+            "confirmDelete": false,
+            "deleteBusy": false,
+            "deleteError": "",
+            "deleted": false,
+            async doDelete() {
+              this.deleteBusy = true; this.deleteError = "";
+              try {
+                const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
+                const r = await fetch("/mcp_bridges/remove", { method: "POST", body: fd });
+                if (r.ok) { this.deleted = true; }
+                else {
+                  const b = await r.json().catch(() => ({}));
+                  this.deleteError = b.error || "delete failed";
+                }
+              } catch(e) { this.deleteError = "request failed"; }
+              finally { this.deleteBusy = false; }
+            }
+          }' x-show="!deleted">
+        <tr class="{{ 'selected' if s.enabled else '' }}">
+          <td>
+            <input type="checkbox" :checked="enabled" @change="
+              const prev = enabled;
+              const fd = new FormData();
+              fd.append('server_id', '{{ s.id }}');
+              fd.append('enabled', $event.target.checked ? '1' : '0');
+              fetch('/mcp_bridges/toggle', { method: 'POST', body: fd })
+                .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
+                .catch(() => { enabled = prev; });
+            ">
+          </td>
+          <td>
+            <code>{{ s.id }}</code>
+            <div class="muted" style="font-size:11px">{{ s.display_name }}</div>
+            <div class="muted" style="font-size:10px;opacity:0.6">{{ s.source }}</div>
+          </td>
+          <td class="muted">{{ s.description }}</td>
+          <td><small class="muted">{{ s.url_hint or '—' }}</small></td>
+          <td>
+            <span x-text="filterMode" class="muted" style="font-size:11px"></span>
+            <template x-if="filterMode !== 'none'">
+              <small class="muted" style="font-size:10px;display:block" x-text="filterTools ? '(' + filterTools.split(',').length + ' rules)' : '(empty)'"></small>
+            </template>
+          </td>
+          <td style="white-space:nowrap">
+            <button class="btn btn--ghost btn--small" @click="editing = !editing">Edit</button>
+            <button class="btn btn--small" @click="
+              testing = true; testResult = null;
+              const fd = new FormData();
+              fd.append('server_id', '{{ s.id }}');
+              fetch('/mcp_bridges/test', { method: 'POST', body: fd })
+                .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                .then(o => { testResult = o; testing = false; })
+                .catch(e => { testResult = { ok: false, body: { error: String(e) } }; testing = false; });
+            ">Test</button>
+            {% if s.source == 'custom' %}
+              <button class="btn btn--danger btn--small" @click="confirmDelete = true">Delete</button>
+            {% endif %}
+          </td>
+        </tr>
+        <tr x-show="editing" class="prompt-editor">
+          <td colspan="6">
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <label style="font-size:11px;color:var(--muted)">Prompt fragment</label>
+              <textarea x-model="fragment" rows="3"
+                        style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
+              <div class="actions">
+                <button class="btn btn--primary" @click="
+                  fragmentError = '';
+                  const fd = new FormData();
+                  fd.append('server_id', '{{ s.id }}');
+                  fd.append('text', fragment);
+                  fetch('/mcp_bridges/prompt_fragment', { method: 'POST', body: fd })
+                    .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                    .then(o => {
+                      if (o.ok && o.body.ok) { fragmentSaved = true; setTimeout(() => fragmentSaved = false, 3000); }
+                      else { fragmentError = o.body.error || 'save failed'; }
+                    })
+                    .catch(() => { fragmentError = 'request failed'; });
+                ">Save</button>
+                <span class="saved-flash" data-testid="frag-saved" x-show="fragmentSaved" x-transition>✓ saved</span>
+                <span class="t-danger" x-show="fragmentError" x-text="fragmentError" aria-live="polite" style="font-size:12px"></span>
+              </div>
+
+              <label style="font-size:11px;color:var(--muted);margin-top:8px">Tool filter</label>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <label><input type="radio" :name="'mode-{{ s.id }}'" value="none" x-model="filterMode"> none</label>
+                <label><input type="radio" :name="'mode-{{ s.id }}'" value="whitelist" x-model="filterMode"> whitelist</label>
+                <label><input type="radio" :name="'mode-{{ s.id }}'" value="blacklist" x-model="filterMode"> blacklist</label>
+              </div>
+              <input type="text" x-model="filterTools"
+                     placeholder="comma-separated tool names (e.g. get_states,post_template)"
+                     style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"
+                     :disabled="filterMode === 'none'">
+              <div class="actions">
+                <button class="btn btn--primary" @click="
+                  filterError = '';
+                  const fd = new FormData();
+                  fd.append('server_id', '{{ s.id }}');
+                  fd.append('mode', filterMode);
+                  fd.append('tools', filterTools);
+                  fetch('/mcp_bridges/tool_filter', { method: 'POST', body: fd })
+                    .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+                    .then(o => {
+                      if (o.ok && o.body.ok) { filterSaved = true; setTimeout(() => filterSaved = false, 3000); }
+                      else { filterError = o.body.error || 'save failed'; }
+                    })
+                    .catch(() => { filterError = 'request failed'; });
+                ">Save</button>
+                <span class="saved-flash" data-testid="filter-saved" x-show="filterSaved" x-transition>✓ saved</span>
+                <span class="t-danger" x-show="filterError" x-text="filterError" aria-live="polite" style="font-size:12px"></span>
+              </div>
+
+              <template x-if="testing">
+                <div class="muted" style="font-size:12px">testing… (up to 30 s)</div>
+              </template>
+              <template x-if="testResult">
+                <div style="font-size:12px">
+                  <strong x-text="testResult.ok ? '✓ bridge probe succeeded' : '✗ bridge probe failed'"
+                          :class="testResult.ok ? 't-ok' : 't-danger'"></strong>
+                  <template x-if="testResult.ok">
+                    <div class="muted">
+                      discovered <span x-text="testResult.body.tool_count_discovered"></span> tools
+                      (<span x-text="testResult.body.tool_count_after_filter"></span> after filter):
+                      <code x-text="(testResult.body.tool_names || []).join(', ')"></code>
+                    </div>
+                  </template>
+                  <template x-if="!testResult.ok">
+                    <div class="muted" x-text="testResult.body.error || 'unknown error'"></div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </td>
+        </tr>
+        {% if s.source == 'custom' %}
+        <tr style="display:contents">
+          <td style="padding:0;border:none">
+            <div x-show="confirmDelete" class="modal-overlay" @click.self="confirmDelete = false" x-cloak>
+              <div class="modal-card">
+                <h3 style="margin-top:0">Delete bridge?</h3>
+                <p class="muted" style="font-size:13px">This removes the custom bridge configuration. It cannot be undone.</p>
+                <span class="t-danger" x-show="deleteError" x-text="deleteError" aria-live="polite" style="font-size:12px"></span>
+                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+                  <button class="btn btn--ghost" @click="confirmDelete = false">Cancel</button>
+                  <button class="btn btn--danger" :disabled="deleteBusy" @click="confirmDelete = false; doDelete()">Delete</button>
+                </div>
+              </div>
+            </div>
+          </td>
+        </tr>
+        {% endif %}
+      </tbody>
+      {% endfor %}
+  </table>
   </div>
 
-  <div x-show="confirmClear" x-cloak class="modal-overlay" @click.self="confirmClear = false">
-    <div class="modal-card">
-      <h3 style="margin-top:0">Clear bridge config?</h3>
-      <p class="muted" style="font-size:13px">This resets the base config to defaults. Download a backup first if needed.</p>
-      <span class="t-danger" x-show="clearError" x-text="clearError" aria-live="polite" style="font-size:12px"></span>
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-        <button class="btn btn--ghost" @click="confirmClear = false">Cancel</button>
-        <button class="btn btn--danger" :disabled="clearBusy" @click="confirmClear = false; doClear()">Clear</button>
-      </div>
-    </div>
-  </div>
-</section>
+  <section style="margin-top:24px">
+    <h3>Notes</h3>
+    <ul class="muted" style="font-size:13px;line-height:1.6">
+      <li><strong>Secrets</strong>: write them once in <code>~/reachy-boot/.env</code> as <code>KEY=value</code>, then reference them with <code>${KEY}</code> in any server's <code>env</code>. The <code>.env</code> file is never committed.</li>
+      <li><strong>Test</strong> launches the bridge as a subprocess for ~5–15 s and asks it to list its tools. If you see a count + names, your credentials work and the LLM will see those tools at next conv-thread restart.</li>
+      <li><strong>Tool filter</strong>: <em>whitelist</em> = only the named tools reach the LLM; <em>blacklist</em> = all tools except the named ones. Empty whitelist = nothing reaches the LLM (explicit lockdown).</li>
+      <li>The aggregated prompt addendum (under the <em>Base config</em> tab) will be appended to the conv-app system prompt on next chat-thread restart (after M11 brings the conv service back).</li>
+    </ul>
+  </section>
+</div>
 
-<section style="margin-top:24px">
-  <details {% if not custom_bridges %}open{% endif %}>
-    <summary class="btn btn--ghost btn--small" style="cursor:pointer;display:inline-block;list-style:none">+ Add custom bridge</summary>
+<!-- ===================== TAB: Add custom bridge ===================== -->
+<div x-show="tab === 'add'" x-cloak>
+  <section style="margin-top:16px">
+    <div class="section-header">
+      <summary class="btn btn--ghost btn--small" style="cursor:default;display:inline-block;list-style:none">+ Add custom bridge</summary>
+    </div>
     <div x-data="{ addBusy: false, result: null, envJsonErr: '',
                    server_id: '', display_name: '', description: '',
                    command: 'uvx', args: 'mcp-openapi-proxy',
@@ -176,199 +284,106 @@
         </template>
       </div>
     </div>
-  </details>
-</section>
-
-<section style="margin-top:28px">
-  <div class="section-header">
-    <h3 style="margin:0">Servers</h3>
-    <p class="muted" style="font-size:12px;margin:2px 0 0">Toggle a bridge on, then <em>Edit</em> its prompt fragment + tool filter or <em>Test</em> it live.</p>
-  </div>
-</section>
-
-<div class="scroll-x">
-<table class="bridges" style="font-size:13px">
-  <thead>
-    <tr><th style="width:36px"></th><th>Server</th><th>Description</th><th>Spec / source</th><th style="width:90px">Filter</th><th style="width:1%;white-space:nowrap"></th></tr>
-  </thead>
-    {% for s in servers %}
-    <tbody x-data='{
-          "enabled": {{ "true" if s.enabled else "false" }},
-          "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
-          "editing": false,
-          "fragmentSaved": false,
-          "fragmentError": "",
-          "filterSaved": false,
-          "filterError": "",
-          "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson }},
-          "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson }},
-          "testing": false,
-          "testResult": null,
-          "confirmDelete": false,
-          "deleteBusy": false,
-          "deleteError": "",
-          "deleted": false,
-          async doDelete() {
-            this.deleteBusy = true; this.deleteError = "";
-            try {
-              const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
-              const r = await fetch("/mcp_bridges/remove", { method: "POST", body: fd });
-              if (r.ok) { this.deleted = true; }
-              else {
-                const b = await r.json().catch(() => ({}));
-                this.deleteError = b.error || "delete failed";
-              }
-            } catch(e) { this.deleteError = "request failed"; }
-            finally { this.deleteBusy = false; }
-          }
-        }' x-show="!deleted">
-      <tr class="{{ 'selected' if s.enabled else '' }}">
-        <td>
-          <input type="checkbox" :checked="enabled" @change="
-            const prev = enabled;
-            const fd = new FormData();
-            fd.append('server_id', '{{ s.id }}');
-            fd.append('enabled', $event.target.checked ? '1' : '0');
-            fetch('/mcp_bridges/toggle', { method: 'POST', body: fd })
-              .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-              .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
-              .catch(() => { enabled = prev; });
-          ">
-        </td>
-        <td>
-          <code>{{ s.id }}</code>
-          <div class="muted" style="font-size:11px">{{ s.display_name }}</div>
-          <div class="muted" style="font-size:10px;opacity:0.6">{{ s.source }}</div>
-        </td>
-        <td class="muted">{{ s.description }}</td>
-        <td><small class="muted">{{ s.url_hint or '—' }}</small></td>
-        <td>
-          <span x-text="filterMode" class="muted" style="font-size:11px"></span>
-          <template x-if="filterMode !== 'none'">
-            <small class="muted" style="font-size:10px;display:block" x-text="filterTools ? '(' + filterTools.split(',').length + ' rules)' : '(empty)'"></small>
-          </template>
-        </td>
-        <td style="white-space:nowrap">
-          <button class="btn btn--ghost btn--small" @click="editing = !editing">Edit</button>
-          <button class="btn btn--small" @click="
-            testing = true; testResult = null;
-            const fd = new FormData();
-            fd.append('server_id', '{{ s.id }}');
-            fetch('/mcp_bridges/test', { method: 'POST', body: fd })
-              .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-              .then(o => { testResult = o; testing = false; })
-              .catch(e => { testResult = { ok: false, body: { error: String(e) } }; testing = false; });
-          ">Test</button>
-          {% if s.source == 'custom' %}
-            <button class="btn btn--danger btn--small" @click="confirmDelete = true">Delete</button>
-          {% endif %}
-        </td>
-      </tr>
-      <tr x-show="editing" class="prompt-editor">
-        <td colspan="6">
-          <div style="display:flex;flex-direction:column;gap:8px">
-            <label style="font-size:11px;color:var(--muted)">Prompt fragment</label>
-            <textarea x-model="fragment" rows="3"
-                      style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
-            <div class="actions">
-              <button class="btn btn--primary" @click="
-                fragmentError = '';
-                const fd = new FormData();
-                fd.append('server_id', '{{ s.id }}');
-                fd.append('text', fragment);
-                fetch('/mcp_bridges/prompt_fragment', { method: 'POST', body: fd })
-                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-                  .then(o => {
-                    if (o.ok && o.body.ok) { fragmentSaved = true; setTimeout(() => fragmentSaved = false, 3000); }
-                    else { fragmentError = o.body.error || 'save failed'; }
-                  })
-                  .catch(() => { fragmentError = 'request failed'; });
-              ">Save</button>
-              <span class="saved-flash" data-testid="frag-saved" x-show="fragmentSaved" x-transition>✓ saved</span>
-              <span class="t-danger" x-show="fragmentError" x-text="fragmentError" aria-live="polite" style="font-size:12px"></span>
-            </div>
-
-            <label style="font-size:11px;color:var(--muted);margin-top:8px">Tool filter</label>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <label><input type="radio" :name="'mode-{{ s.id }}'" value="none" x-model="filterMode"> none</label>
-              <label><input type="radio" :name="'mode-{{ s.id }}'" value="whitelist" x-model="filterMode"> whitelist</label>
-              <label><input type="radio" :name="'mode-{{ s.id }}'" value="blacklist" x-model="filterMode"> blacklist</label>
-            </div>
-            <input type="text" x-model="filterTools"
-                   placeholder="comma-separated tool names (e.g. get_states,post_template)"
-                   style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"
-                   :disabled="filterMode === 'none'">
-            <div class="actions">
-              <button class="btn btn--primary" @click="
-                filterError = '';
-                const fd = new FormData();
-                fd.append('server_id', '{{ s.id }}');
-                fd.append('mode', filterMode);
-                fd.append('tools', filterTools);
-                fetch('/mcp_bridges/tool_filter', { method: 'POST', body: fd })
-                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-                  .then(o => {
-                    if (o.ok && o.body.ok) { filterSaved = true; setTimeout(() => filterSaved = false, 3000); }
-                    else { filterError = o.body.error || 'save failed'; }
-                  })
-                  .catch(() => { filterError = 'request failed'; });
-              ">Save</button>
-              <span class="saved-flash" data-testid="filter-saved" x-show="filterSaved" x-transition>✓ saved</span>
-              <span class="t-danger" x-show="filterError" x-text="filterError" aria-live="polite" style="font-size:12px"></span>
-            </div>
-
-            <template x-if="testing">
-              <div class="muted" style="font-size:12px">testing… (up to 30 s)</div>
-            </template>
-            <template x-if="testResult">
-              <div style="font-size:12px">
-                <strong x-text="testResult.ok ? '✓ bridge probe succeeded' : '✗ bridge probe failed'"
-                        :class="testResult.ok ? 't-ok' : 't-danger'"></strong>
-                <template x-if="testResult.ok">
-                  <div class="muted">
-                    discovered <span x-text="testResult.body.tool_count_discovered"></span> tools
-                    (<span x-text="testResult.body.tool_count_after_filter"></span> after filter):
-                    <code x-text="(testResult.body.tool_names || []).join(', ')"></code>
-                  </div>
-                </template>
-                <template x-if="!testResult.ok">
-                  <div class="muted" x-text="testResult.body.error || 'unknown error'"></div>
-                </template>
-              </div>
-            </template>
-          </div>
-        </td>
-      </tr>
-      {% if s.source == 'custom' %}
-      <tr style="display:contents">
-        <td style="padding:0;border:none">
-          <div x-show="confirmDelete" class="modal-overlay" @click.self="confirmDelete = false" x-cloak>
-            <div class="modal-card">
-              <h3 style="margin-top:0">Delete bridge?</h3>
-              <p class="muted" style="font-size:13px">This removes the custom bridge configuration. It cannot be undone.</p>
-              <span class="t-danger" x-show="deleteError" x-text="deleteError" aria-live="polite" style="font-size:12px"></span>
-              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-                <button class="btn btn--ghost" @click="confirmDelete = false">Cancel</button>
-                <button class="btn btn--danger" :disabled="deleteBusy" @click="confirmDelete = false; doDelete()">Delete</button>
-              </div>
-            </div>
-          </div>
-        </td>
-      </tr>
-      {% endif %}
-    </tbody>
-    {% endfor %}
-</table>
+  </section>
 </div>
 
-<section style="margin-top:24px">
-  <h3>Notes</h3>
-  <ul class="muted" style="font-size:13px;line-height:1.6">
-    <li><strong>Secrets</strong>: write them once in <code>~/reachy-boot/.env</code> as <code>KEY=value</code>, then reference them with <code>${KEY}</code> in any server's <code>env</code>. The <code>.env</code> file is never committed.</li>
-    <li><strong>Test</strong> launches the bridge as a subprocess for ~5–15 s and asks it to list its tools. If you see a count + names, your credentials work and the LLM will see those tools at next conv-thread restart.</li>
-    <li><strong>Tool filter</strong>: <em>whitelist</em> = only the named tools reach the LLM; <em>blacklist</em> = all tools except the named ones. Empty whitelist = nothing reaches the LLM (explicit lockdown).</li>
-    <li>The aggregated prompt addendum above will be appended to the conv-app system prompt on next chat-thread restart (after M11 brings the conv service back).</li>
-  </ul>
-</section>
+<!-- ===================== TAB: Base config ===================== -->
+<div x-show="tab === 'config'" x-cloak>
+  <section class="info-card" style="margin-top:16px">
+    <div class="section-header">
+      <h3 style="margin:0">Aggregated prompt addendum <span class="muted" style="font-size:12px;font-weight:normal">(live)</span></h3>
+      <p class="muted" style="font-size:12px;margin:2px 0 0">Appended to the conv-app system prompt at next chat-thread restart — the concatenation of every enabled server's prompt fragment.</p>
+    </div>
+    {% if aggregated_prompt %}
+      <pre class="ascii" style="margin:0;max-height:180px;overflow:auto">{{ aggregated_prompt }}</pre>
+    {% else %}
+      <p class="muted" style="margin:0;font-style:italic">No servers enabled yet — the addendum is empty. Toggle a bridge on (Servers tab) to populate it.</p>
+    {% endif %}
+  </section>
+
+  <section x-data="{
+    baseText: JSON.stringify({{ base_config | tojson | forceescape }}, null, 2),
+    aggregate: {{ aggregate_config | tojson | forceescape }},
+    aggregateCount: {{ aggregate_count }},
+    saving: false,
+    saved: false,
+    error: null,
+    jsonErr: '',
+    confirmClear: false,
+    clearBusy: false,
+    clearError: '',
+    clearMsg: '',
+    async doClear() {
+      this.clearBusy = true; this.clearError = '';
+      try {
+        const r = await fetch('/mcp_bridges/base/clear', { method: 'POST' });
+        if (r.ok) { this.baseText = '{}'; this.clearMsg = 'Cleared ✓'; setTimeout(() => { this.clearMsg = ''; }, 3000); }
+        else {
+          const b = await r.json().catch(() => ({}));
+          this.clearError = b.error || 'clear failed';
+        }
+      } catch(e) { this.clearError = 'request failed'; }
+      finally { this.clearBusy = false; }
+    }
+  }" style="margin-top:20px">
+    <h3>Base launch config <span class="muted" style="font-size:12px;font-weight:normal">(Claude-Desktop-style mcpServers JSON; overlaid by enabled servers)</span></h3>
+    <p class="muted" style="font-size:13px">
+      Paste a raw <code>{"mcpServers": {...}}</code> JSON. It becomes the foundation; any registry server you
+      toggle on overrides the matching id in the base. The final aggregate (rightmost panel) is what the
+      subprocess manager actually launches at next conv-thread restart.
+    </p>
+    <div class="grid-2col-md" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div>
+        <label style="font-size:11px;color:var(--muted)">your base (editable)</label>
+        <textarea x-model="baseText" rows="14"
+                  placeholder='{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"], "env": {}}}}'
+                  style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"
+                  @input="try { JSON.parse($event.target.value); jsonErr='' } catch(e) { jsonErr = e.message }"></textarea>
+        <p class="t-danger" style="font-size:11px;margin:4px 0 0" x-show="jsonErr" x-text="jsonErr"></p>
+        <div class="actions" style="margin-top:4px">
+          <button class="btn btn--primary" :disabled="!!jsonErr || saving" @click="
+            saving = true; saved = false; error = null;
+            let data; try { data = JSON.parse(baseText || '{}'); } catch (e) { error = 'invalid JSON: ' + e.message; saving = false; return; }
+            const fd = new FormData(); fd.append('payload', baseText);
+            fetch('/mcp_bridges/base', { method: 'POST', body: fd })
+              .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+              .then(o => {
+                if (o.ok && o.body.ok) { saved = true; aggregateCount = o.body.aggregate_count; setTimeout(() => { saved = false; }, 3000); }
+                else { error = o.body.error || 'save failed'; }
+                saving = false;
+              });
+          ">Save</button>
+          <button type="button" class="btn btn--ghost btn--small"
+                  @click="const b = new Blob([baseText], {type:'application/json'});
+                          const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+                          a.download = 'base.json'; a.click()">Download base.json</button>
+          <button class="btn btn--danger" @click="confirmClear = true">Clear</button>
+          <span x-show="saved" x-transition class="t-ok">✓ saved</span>
+          <span class="t-ok" x-show="clearMsg" x-text="clearMsg" aria-live="polite" style="font-size:12px;margin-left:8px"></span>
+          <span x-show="error" x-text="error" class="t-danger"></span>
+        </div>
+      </div>
+      <div>
+        <label style="font-size:11px;color:var(--muted)">live aggregate (base ∪ enabled · enabled wins): <span x-text="aggregateCount"></span> server(s)</label>
+        <pre class="ascii" style="height:300px;overflow:auto;font-size:11px" x-text="JSON.stringify(aggregate, null, 2)"></pre>
+      </div>
+    </div>
+
+    <div x-show="confirmClear" x-cloak class="modal-overlay" @click.self="confirmClear = false">
+      <div class="modal-card">
+        <h3 style="margin-top:0">Clear bridge config?</h3>
+        <p class="muted" style="font-size:13px">This resets the base config to defaults. Download a backup first if needed.</p>
+        <span class="t-danger" x-show="clearError" x-text="clearError" aria-live="polite" style="font-size:12px"></span>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+          <button class="btn btn--ghost" @click="confirmClear = false">Cancel</button>
+          <button class="btn btn--danger" :disabled="clearBusy" @click="confirmClear = false; doClear()">Clear</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+{% endcall %}
 
 {% endblock %}
+</content>

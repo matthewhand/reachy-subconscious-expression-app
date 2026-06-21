@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import state_badge, empty_state %}
+{% from "_macros.html" import collapsible, collapsible_persist_script %}
 {% block content %}
 
 <section class="hero">
@@ -87,8 +88,8 @@
   <script type="module" src="/static/robot_3d.js"></script>
 </section>
 
-<section style="margin-top:24px" data-testid="routing-board">
-  <h3>Service routing</h3>
+<section style="margin-top:24px">
+  {% call collapsible('Service routing', 'ov-routing', testid='routing-board') %}
   <p class="muted" style="font-size:12px" data-testid="routing-note">
     {{ routing_note }} &mdash; per engine, which backend the next request would use
     (local fallback vs network-endpoint override) and which config layer picked it.
@@ -128,10 +129,11 @@
     </tbody>
   </table>
   </div>
+  {% endcall %}
 </section>
 
 <section style="margin-top:24px">
-  <h3>Personas &amp; wake-words</h3>
+  {% call collapsible('Personas & wake-words', 'ov-personas') %}
   <p class="muted">
     Whichever wake-word you say summons that persona — armed words are live now.
     <code>alexa</code> is armed as the Guard-mode <em>action</em> word (it toggles the
@@ -164,10 +166,11 @@
       </div>
     {% endfor %}
   </div>
+  {% endcall %}
 </section>
 
 <section style="margin-top:24px">
-  <h3>Wake-word &rarr; persona &rarr; voice (quick map)</h3>
+  {% call collapsible('Wake-word → persona → voice (quick map)', 'ov-quickmap') %}
   <div class="scroll-x">
   <table class="personas">
     <thead><tr><th>Say&hellip;</th><th>Wakes</th><th>Role</th><th>Voice</th><th>Armed</th></tr></thead>
@@ -184,6 +187,8 @@
     </tbody>
   </table>
   </div>
+  {% endcall %}
 </section>
 
+{{ collapsible_persist_script() }}
 {% endblock %}

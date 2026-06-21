@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import tabs %}
 {% block content %}
 
 <section>
@@ -13,6 +14,8 @@
   </p>
 </section>
 
+{% call tabs([('list', 'Personas'), ('tools', 'Tools'), ('map', 'Summary mapping')], 'personas-tabs') %}
+<div x-show="tab === 'list'">
 <div class="scroll-x">
 <table class="personas">
   <thead>
@@ -38,7 +41,9 @@
   </tbody>
 </table>
 </div>
+</div>
 
+<div x-show="tab === 'tools'" x-cloak>
 <section style="margin-top:24px">
   <h3>Tools available to all personas (current build)</h3>
   <p class="muted">For v1, every persona shares the same tool surface. Per-persona tool curation comes later as an extension.</p>
@@ -58,7 +63,9 @@
     {% endfor %}
   </div>
 </section>
+</div>
 
+<div x-show="tab === 'map'" x-cloak>
 <section style="margin-top:24px">
   <h3>Summary mapping</h3>
   <div class="scroll-x">
@@ -80,5 +87,7 @@
   </table>
   </div>
 </section>
+</div>
+{% endcall %}
 
 {% endblock %}

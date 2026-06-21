@@ -138,8 +138,9 @@ def test_add_custom_server_form(live_server, page):
     page.goto(f"{live_server}/mcp_bridges")
     page.wait_for_selector("table.bridges")
 
-    # The add-custom block lives inside a <details open> (always open — the route never
-    # passes custom_bridges to the template so the panel is never collapsed).
+    # The add-custom form lives on the "Add custom bridge" tab (M110 tabs()
+    # redesign) — click the tab to reveal it.
+    page.locator("[data-testid='mcp-tabs-tab-add']").click()
     add_section = page.locator("section").filter(
         has=page.locator("summary:has-text('+ Add custom bridge')")
     )

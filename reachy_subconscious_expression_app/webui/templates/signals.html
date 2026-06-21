@@ -536,20 +536,21 @@
   </div>
 
   <!-- sparkline along a horizontal time axis: one tick per event, coloured by
-       kind, positioned by ts within the selected window. Older <- | -> newer. -->
-  <svg viewBox="0 0 1000 48" preserveAspectRatio="none"
-       data-testid="activations-sparkline"
-       style="width:100%;height:48px;display:block;background:#0e0e0e;border:1px solid #1f1f1f;border-radius:6px">
+       kind, positioned by ts within the selected window. Older <- | -> newer.
+       HTML (not SVG): Alpine <template x-for> does NOT work inside <svg> (the
+       SVG <template> has no content fragment), so ticks are absolutely-positioned
+       divs over a relative container — same reason the Motors diagram avoids
+       x-for in SVG. sparkX(ts) returns 0..1000 → /10 for a left percentage. -->
+  <div data-testid="activations-sparkline"
+       style="position:relative;width:100%;height:48px;background:#0e0e0e;border:1px solid #1f1f1f;border-radius:6px;overflow:hidden">
     <!-- baseline axis -->
-    <line x1="0" y1="40" x2="1000" y2="40" stroke="#333" stroke-width="1"/>
+    <div style="position:absolute;left:0;right:0;bottom:8px;height:1px;background:#333"></div>
     <template x-for="(ev, i) in events" :key="i">
-      <line :x1="sparkX(ev.ts)" :x2="sparkX(ev.ts)" y1="8" y2="40"
-            :stroke="kindColor(ev.kind)" stroke-width="3" stroke-linecap="round"
-            data-testid="spark-tick">
-        <title x-text="ev.label + ' — ' + fmtAgo(ev.ts)"></title>
-      </line>
+      <div data-testid="spark-tick"
+           :style="'position:absolute;bottom:8px;height:32px;width:3px;border-radius:2px;background:'+kindColor(ev.kind)+';left:calc('+(sparkX(ev.ts)/10)+'% - 1.5px)'"
+           :title="ev.label + ' — ' + fmtAgo(ev.ts)"></div>
     </template>
-  </svg>
+  </div>
   <div class="muted" style="display:flex;justify-content:space-between;font-size:10px;margin-top:2px">
     <span x-text="windows.find(w => w.s === windowS) ? windows.find(w => w.s === windowS).label + ' ago' : ''"></span>
     <span>now</span>
