@@ -598,4 +598,12 @@ summary.collapsible__summary:hover .collapsible__title { color: #fff; }
   .form-wide select,
   .form-wide input[type="text"] { min-width: 0 !important; width: 100% !important; flex: 1 1 100% !important; }
   .form-wide label { min-width: 0 !important; }
+
+  /* Phone fix: <pre> blocks (skill bodies, ascii examples) scroll WITHIN their
+     box instead of pushing the whole page wide; long inline <code> tokens
+     (file paths, model ids) wrap instead of forcing horizontal page scroll.
+     Found via a 390px responsiveness audit — Prompts (176px) + Skills (90px)
+     overflowed; everything else was already clean. */
+  pre { overflow-x: auto; max-width: 100%; }
+  code { overflow-wrap: anywhere; word-break: break-word; }
 }
