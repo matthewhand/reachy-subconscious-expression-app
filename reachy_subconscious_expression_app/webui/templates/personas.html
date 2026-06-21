@@ -2,6 +2,15 @@
 {% from "_macros.html" import tabs, collapsible, collapsible_persist_script %}
 {% block content %}
 
+{# Friendly label for a piper voice id like "en_GB-jenny_dioco-medium"
+   → "Jenny · UK · medium". Raw id stays available (tooltip + small code). #}
+{% macro voice_label(v) %}
+  {%- set parts = v.split('-') -%}
+  {%- set langlabel = {'en_US':'US','en_GB':'UK','en_AU':'AU'}.get(parts[0], parts[0]) -%}
+  {%- set vname = (parts[1:-1] | join('-')).split('_')[0] | capitalize -%}
+  {{ vname }} <span class="muted" style="font-size:11px">· {{ langlabel }} · {{ parts[-1] }}</span>
+{%- endmacro %}
+
 {% macro persona_row(p, current_id, default_id) %}
   <tr class="{{ 'selected' if p.id == current_id else '' }}"
       {% if p.id == current_id %}style="background:var(--bg-3);outline:2px solid var(--accent,#4a9eff)"
@@ -16,7 +25,10 @@
       <div class="muted" style="font-size:11px">{{ p.description }}</div>
     </td>
     <td class="muted" style="font-size:12px">{{ p.role }}</td>
-    <td><code>{{ p.voice }}</code></td>
+    <td style="font-size:12px" title="{{ p.voice }}">
+      {{ voice_label(p.voice) }}
+      <div class="muted" style="font-size:10px"><code>{{ p.voice }}</code></div>
+    </td>
     <td class="muted" style="font-size:12px">&ldquo;{{ p.greeting }}&rdquo;</td>
     <td><code>{{ p.wake_emotion }}</code></td>
     <td class="muted" style="font-size:12px" x-data="{ expanded: false }">
@@ -58,7 +70,7 @@
   </p>
 </section>
 
-{% call tabs([('list', 'Personas'), ('tools', 'Tools'), ('map', 'Summary mapping')], 'personas-tabs') %}
+{% call tabs([('list', 'Personas'), ('tools', 'Tools')], 'personas-tabs') %}
 <div x-show="tab === 'list'">
 <p class="muted" style="font-size:12px;margin:0 0 8px" data-testid="persona-legend">
   <span class="badge on-device t-ok" style="font-size:10px">● active now</span> = the persona Reachy is using right now ·
@@ -122,29 +134,6 @@
 </section>
 </div>
 
-<div x-show="tab === 'map'" x-cloak>
-<section style="margin-top:24px">
-  <h3>Summary mapping</h3>
-  <div class="scroll-x">
-  <table>
-    <thead><tr><th>Wake</th><th>→</th><th>Persona</th><th>+</th><th>Voice</th><th>+</th><th>Wake emotion</th></tr></thead>
-    <tbody>
-      {% for p in personas %}
-        <tr>
-          <td><code>{{ p.id }}</code></td>
-          <td>→</td>
-          <td><strong>{{ p.name }}</strong></td>
-          <td>+</td>
-          <td><code>{{ p.voice }}</code></td>
-          <td>+</td>
-          <td><code>{{ p.wake_emotion }}</code></td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</section>
-</div>
 {% endcall %}
 
 {{ collapsible_persist_script() }}
