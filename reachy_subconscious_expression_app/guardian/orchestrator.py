@@ -821,8 +821,11 @@ class Guardian:
         try:
             from ..behaviours import boot_chime
             if boot_chime.enabled():
+                log.info("boot chime enabled — playing startup cue")
                 threading.Thread(target=boot_chime.play,
                                  name="guardian-boot-chime", daemon=True).start()
+            else:
+                log.info("boot chime disabled — no startup cue")
         except Exception:
             log.exception("boot chime hook failed (non-fatal)")
 

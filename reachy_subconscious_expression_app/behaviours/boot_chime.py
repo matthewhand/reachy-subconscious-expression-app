@@ -23,12 +23,23 @@ import logging
 import math
 import os
 import struct
+import subprocess
+import time
 import wave
 from pathlib import Path
 
 from ..core.state_paths import persistent_path
 
 log = logging.getLogger("boot_chime")
+
+# Let the daemon audio pipeline warm up before playing — at boot the
+# MediaAudioSink is registered only moments before this runs and can drop the
+# first clip while it's still coming up.
+_SETTLE_S = float(os.environ.get("REACHY_BOOT_CHIME_SETTLE_S", "1.5"))
+# If the ALSA volume is faded/low (e.g. the robot was asleep before a restart),
+# floor it to this so the chime is actually heard. A fresh boot is already at
+# full (the unit's ExecStartPre), so this is a no-op there.
+_AUDIBLE_FLOOR_PCT = int(os.environ.get("REACHY_BOOT_CHIME_MIN_VOLUME_PCT", "60"))
 
 # Persistent. File contents: "on" | "off". MISSING == on (default — the operator
 # gets an audible "I'm up" cue out of the box; they opt out from the dashboard).
@@ -91,14 +102,55 @@ def ensure_chime_wav(path: Path | None = None) -> Path:
     return p
 
 
+def _ensure_audible() -> None:
+    """Best-effort: if the ALSA volume is faded/low, raise it to an audible
+    floor so the chime is heard. Leaves a healthy volume untouched. Never
+    raises."""
+    try:
+        from ..audio.volume import VolumeController
+        vc = VolumeController()
+        cur = vc.current_percent()
+        if cur is None or cur < _AUDIBLE_FLOOR_PCT:
+            vc.set_percent(_AUDIBLE_FLOOR_PCT)
+            log.info("boot chime: raised volume %s%% -> %d%% for audibility",
+                     cur, _AUDIBLE_FLOOR_PCT)
+    except Exception:  # noqa: BLE001
+        log.debug("boot chime volume floor failed (non-fatal)", exc_info=True)
+
+
 def play() -> bool:
-    """Play the chime now (blocking) through the active TTS audio sink.
-    Best-effort: returns True on success, False on any failure — never raises
-    (a boot cue must not be able to break startup)."""
+    """Play the chime now (blocking). Robust + verbose so a boot can CONFIRM it
+    sounded: floor the volume, let the audio pipeline settle, play through the
+    active sink, and fall back to a direct ``aplay`` if that sink isn't ready
+    yet (the MediaAudioSink can be mid-warmup at boot). Returns True if any path
+    played it; best-effort, never raises (a boot cue must not break startup)."""
+    try:
+        wav = ensure_chime_wav()
+    except Exception:  # noqa: BLE001
+        log.exception("boot chime: WAV generation failed")
+        return False
+    _ensure_audible()
+    if _SETTLE_S > 0:
+        time.sleep(_SETTLE_S)  # let the daemon audio pipeline come up
+    # 1) the active sink (MediaAudioSink in the folded app)
     try:
         from ..tts import audio_sink
-        wav = ensure_chime_wav()
-        return bool(audio_sink.get_sink().play_blocking(wav))
+        if audio_sink.get_sink().play_blocking(wav):
+            log.info("boot chime played (active sink)")
+            return True
+        log.warning("boot chime: active sink returned failure — trying aplay")
     except Exception:  # noqa: BLE001
-        log.exception("boot chime play failed (non-fatal)")
-        return False
+        log.warning("boot chime: active sink raised — trying aplay", exc_info=True)
+    # 2) direct aplay fallback (verified to coexist with the daemon audio)
+    try:
+        from ..tts.engines import AUDIO_DEVICE
+        rc = subprocess.run(["aplay", "-q", "-D", AUDIO_DEVICE, str(wav)],
+                            capture_output=True, timeout=10)
+        if rc.returncode == 0:
+            log.info("boot chime played (aplay fallback)")
+            return True
+        log.warning("boot chime: aplay rc=%d stderr=%r", rc.returncode,
+                    (rc.stderr or b"")[:200])
+    except Exception:  # noqa: BLE001
+        log.exception("boot chime: aplay fallback failed")
+    return False
