@@ -359,13 +359,61 @@ class Guardian:
             log.debug("disarm wake-word failed (non-fatal)", exc_info=True)
 
     def _arm_wake_word(self) -> None:
-        """M59.7 — resume the wake-word listener (no conversation active)."""
+        """M59.7 — resume the wake-word listener (no conversation active).
+
+        Honors the persistent 'listening' master switch (the dashboard mic
+        on/off): when listening is disabled we keep the listener PAUSED instead
+        of resuming, so no re-arm path (boot, sleep, conv-quiet, terminate_conv)
+        can turn the mic back on behind the operator's back. The configured
+        armed-set is never touched. A read failure fails safe to arming."""
         if self._listener is None:
             return
+        try:
+            from ..behaviours import listening
+            if not listening.enabled():
+                self._listener.pause()
+                return
+        except Exception:
+            log.debug("listening gate check failed (non-fatal); arming",
+                      exc_info=True)
         try:
             self._listener.resume()
         except Exception:
             log.debug("arm wake-word failed (non-fatal)", exc_info=True)
+
+    def _reconcile_listening_gate(self) -> None:
+        """Apply the persistent 'listening' master switch each reconcile tick.
+
+        OFF → keep the wake-word listener paused in EVERY lifecycle state
+        (including SLEEPING, so the robot can't be voice-woken while the mic is
+        off — wake it from the dashboard instead). ON → restore arming in the
+        mic-driven states (IDLE / SLEEPING); mid-conversation stays disarmed
+        (the conv lockout owns it then).
+
+        Read live so a dashboard toggle applies within ~1-2s with no restart.
+        The armed *set* is never touched, so toggling back on restores exactly
+        what was armed. Best-effort: a read/probe failure leaves arming as-is."""
+        if self._listener is None or self._stop.is_set():
+            return
+        try:
+            from ..behaviours import listening
+            want = listening.enabled()
+        except Exception:
+            return
+        try:
+            armed = self._listener.is_armed()
+        except Exception:
+            log.debug("listening reconcile is_armed probe failed", exc_info=True)
+            return
+        if not want:
+            if armed:
+                log.info("listening master switch OFF — disarming wake-word")
+                self._disarm_wake_word()
+                self._publish_state()
+        elif not armed and self.state.current in (State.IDLE, State.SLEEPING):
+            log.info("listening master switch ON — re-arming wake-word")
+            self._arm_wake_word()  # gated, but want==True here so it resumes
+            self._publish_state()
 
     # ---- M67 — live re-arm on armed-set file change -----------------------
 
@@ -577,6 +625,15 @@ class Guardian:
             return
         if self._listener is None or self.state.current == State.SLEEPING:
             return
+        # Master mic switch off → the listening gate owns arm/disarm; don't fight
+        # it. Re-arming here would just be re-paused by the gate next tick,
+        # spamming "re-arming" logs + state publishes every cycle.
+        try:
+            from ..behaviours import listening
+            if not listening.enabled():
+                return
+        except Exception:
+            pass
         conv_live = conversation_activity_age_s() < WAKE_DISARM_CONV_GRACE_S
         try:
             armed = self._listener.is_armed()
@@ -704,19 +761,70 @@ class Guardian:
         )
         self._supervisor_thread.start()
 
-        # Guard-on-boot (vacation sentry): if the operator left this set, enter
-        # guard mode once the subconscious has energized the motors, so the
-        # robot resumes guarding after a reboot. Off by default.
+        # On-boot mode: the operator picks what the robot does on power-up —
+        # 'awake' (default IDLE), 'guard' (vacation sentry — enter guard once the
+        # subconscious has energised the motors), or 'sleep' (rest until a
+        # wake-word). Read once here and reused below to keep the boot announce
+        # quiet when we're about to sleep. Default 'awake'; best-effort.
         try:
             from ..guard import boot as guard_boot
-            if guard_boot.enabled():
-                log.info("guard-on-boot is ON — will enter guard once motors are up")
-                threading.Thread(
-                    target=self._boot_into_guard,
-                    name="guardian-guard-on-boot", daemon=True,
-                ).start()
+            _boot_mode = guard_boot.mode()
         except Exception:
-            log.exception("guard-on-boot startup hook failed (non-fatal)")
+            log.exception("boot-mode read failed (non-fatal); defaulting to awake")
+            _boot_mode = "awake"
+        if _boot_mode == "guard":
+            log.info("boot mode = guard — will enter guard once motors are up")
+            threading.Thread(
+                target=self._boot_into_guard,
+                name="guardian-guard-on-boot", daemon=True,
+            ).start()
+        elif _boot_mode in ("sleep", "disabled"):
+            # 'disabled' is 'sleep' + the wake-word mic OFF: turn off the
+            # persistent 'listening' master switch first (the reconcile gate then
+            # keeps the listener paused), then go to sleep. The robot powers on
+            # silent + deaf; only the dashboard can bring it back.
+            if _boot_mode == "disabled":
+                try:
+                    from ..behaviours import listening
+                    listening.set_enabled(False)
+                    log.info("boot mode = disabled — wake-word mic turned off")
+                except Exception:
+                    log.exception("boot mode disabled: could not disable "
+                                  "listening (non-fatal)")
+            log.info("boot mode = %s — will go to sleep once motors are up",
+                     _boot_mode)
+            threading.Thread(
+                target=self._boot_into_sleep,
+                name="guardian-sleep-on-boot", daemon=True,
+            ).start()
+        # 'awake' → default IDLE boot, nothing extra to do.
+
+        # Close the boot window: the listener started ARMED above, but if the
+        # 'listening' master switch is off — including a 'disabled' boot, which
+        # just turned it off — the wake-word must NOT be live even for the few
+        # seconds until the periodic reconcile loop's first tick (that gap let a
+        # wake slip through on boot). Disarm NOW so the mic is off from the very
+        # first frame. Direct (not via _reconcile_listening_gate) so it runs
+        # regardless of loop/stop state. Best-effort.
+        try:
+            from ..behaviours import listening as _listening
+            if not _listening.enabled():
+                self._disarm_wake_word()
+                self._publish_state()
+        except Exception:
+            log.debug("boot listening-gate disarm failed (non-fatal)", exc_info=True)
+
+        # Boot chime — a short "I'm up" tone so the operator knows the robot came
+        # online even on a silent (disabled/sleep) boot. Played in a daemon
+        # thread (off the desire queue) so synth/play never blocks the run loop.
+        # Persistent toggle, default on.
+        try:
+            from ..behaviours import boot_chime
+            if boot_chime.enabled():
+                threading.Thread(target=boot_chime.play,
+                                 name="guardian-boot-chime", daemon=True).start()
+        except Exception:
+            log.exception("boot chime hook failed (non-fatal)")
 
         # M55.2 — pre-synthesise every wake greeting under the current
         # persona's voice so the first wake-event after boot doesn't pay
@@ -754,14 +862,18 @@ class Guardian:
             # available wake-words and what each one does. Best-effort: a
             # failure here must never block the run loop. The subconscious we
             # just spawned drains these desires once it has energised the
-            # motors + connected.
-            try:
-                self._enqueue_wake_ack_flick()
-                self._enqueue_announce_desire(
-                    self._capability_announcement(), reason="boot",
-                )
-            except Exception:
-                log.exception("boot announce enqueue failed (non-fatal)")
+            # motors + connected. Suppressed for the resting boot modes
+            # ('sleep'/'disabled') — the _boot_into_sleep worker rests the robot
+            # as soon as the motors are up, so a wake-flick + capability spiel
+            # would be noise.
+            if _boot_mode not in ("sleep", "disabled"):
+                try:
+                    self._enqueue_wake_ack_flick()
+                    self._enqueue_announce_desire(
+                        self._capability_announcement(), reason="boot",
+                    )
+                except Exception:
+                    log.exception("boot announce enqueue failed (non-fatal)")
 
         # Main loop waits 1 s per tick; the work happens in event handlers.
         # M67 — each tick also runs the cheap armed-set change check (one
@@ -869,7 +981,11 @@ class Guardian:
             # behaviour was a silent gesture only; user feedback was "have it say
             # something on wake".
             self._enqueue_greet_desire(reason=f"wake:{reason}")
-            # 4. tell conscious to (re)start
+            # 4. tell conscious to (re)start. The conversation hook itself holds
+            # the realtime engage until the head has left the sleeping cradle and
+            # reached the awake posture (InProcessConsciousHook waits on the
+            # motor-state 'awake' signal in its conv thread) — so wake() stays
+            # fast + synchronous here while conv never talks while still docked.
             self.conscious.start()
             # 5. M59.7 — the conversation is now active: disarm the wake-word
             # so mic frames stop being routed to the detectors (the conv
@@ -1143,6 +1259,37 @@ class Guardian:
             self._handle_guard_wake(GUARD_WAKE_MODEL)
         except Exception:
             log.exception("guard-on-boot: enter guard failed")
+
+    def _boot_into_sleep(self) -> None:
+        """Boot-mode 'sleep' worker: wait until the subconscious has energised
+        the motors, then go to sleep so the robot powers on quietly and rests
+        until a wake-word. Spawned from run() only when boot mode is 'sleep'.
+
+        Mirrors :meth:`_boot_into_guard`: we wait for the subconscious to
+        connect + energise (``motors_at_rest == False``) before sleeping, so the
+        graceful ``sleep()`` teardown (stop subconscious, re-arm wake-word, fade
+        volume) runs against a fully-up robot rather than racing the initial
+        energise. Bounded + best-effort; a wake-word that arrives first wins
+        (we bail if no longer the boot path)."""
+        from ..subconscious import motor_state
+
+        deadline = time.monotonic() + 90.0
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            st = motor_state.read_state()
+            if st is not None and st.get("motors_at_rest") is False:
+                break  # subconscious connected + motors energized
+            self._stop.wait(1.5)
+        # Bail if shutting down, already asleep, or a wake-word/guard already
+        # moved us out of the plain boot-idle state.
+        if self._stop.is_set() or self.state.current == State.SLEEPING:
+            return
+        if self._guard_mode_active:
+            return  # a guard wake beat us to it — don't sleep out from under it
+        log.info("boot mode sleep: motors energized — going to sleep")
+        try:
+            self.sleep("boot")
+        except Exception:
+            log.exception("boot mode sleep: sleep failed")
 
     def _handle_guard_wake(self, model_name: str) -> None:
         """M86 — the guard action-wakeword: TOGGLE the watchful patrol.
@@ -2397,6 +2544,11 @@ class Guardian:
                 # reconcile clears it the instant the wedged thread dies,
                 # regardless of lifecycle state. No-op on every normal tick.
                 self._reconcile_guard_patrol_exit()
+                # Master wake-word mic switch — applied in EVERY state (before
+                # the SLEEPING early-return) so turning listening off also stops
+                # a voice-wake from SLEEPING. No-op when listening is on and the
+                # state-driven arm logic already matches.
+                self._reconcile_listening_gate()
                 if self.state.current == State.SLEEPING:
                     continue
                 # M62 — keep the wake-word locked out while a conversation is live

@@ -42,6 +42,22 @@ class _AntennaBody(BaseModel):
     enabled: bool
 
 
+class _BootModeBody(BaseModel):
+    """POST /boot_mode body — what the robot does on power-up."""
+    model_config = ConfigDict(extra="forbid")
+    mode: str   # "sleep" | "awake" | "guard"
+
+
+class _ListeningBody(BaseModel):
+    """Listening master-switch on/off (the wake-word mic gate)."""
+    enabled: bool
+
+
+class _BootChimeBody(BaseModel):
+    """Boot-chime on/off (the 'I'm up' startup sound)."""
+    enabled: bool
+
+
 class _PowerBody(BaseModel):
     """POST /power body — manual power-source override."""
     model_config = ConfigDict(extra="forbid")
@@ -152,6 +168,67 @@ def register(app) -> None:
         forced = power.read_manual_override()
         return JSONResponse(
             {"ok": True, "override": forced.value if forced is not None else "auto"})
+
+    @app.get("/boot_mode", tags=["control"])
+    async def get_boot_mode() -> dict:
+        """What the robot does on power-up: ``sleep`` (rest until a wake-word),
+        ``awake`` (energised + listening — the default), or ``guard`` (enter the
+        watchful patrol). Persisted; the guardian reads it once at startup."""
+        from reachy_subconscious_expression_app.guard import boot
+
+        return {"mode": boot.mode(), "options": list(boot.VALID_MODES)}
+
+    @app.post("/boot_mode", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_boot_mode(body: _BootModeBody) -> JSONResponse:
+        """Persist the on-boot mode (FAMILY). 400 on anything outside
+        sleep/awake/guard. Takes effect on the NEXT boot — the guardian reads
+        the mode once at startup (a restart is needed to apply a change to a
+        running robot), so unlike the live toggles this one is not hot-applied."""
+        from reachy_subconscious_expression_app.guard import boot
+
+        try:
+            boot.set_mode(body.mode)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        return JSONResponse({"ok": True, "mode": boot.mode()})
+
+    @app.get("/listening", tags=["control"])
+    async def get_listening() -> dict:
+        """Whether the wake-word mic is live (default ON). The master switch on
+        top of the per-word armed-set: off = the robot ignores wake-words
+        entirely without forgetting which words were armed."""
+        from reachy_subconscious_expression_app.behaviours import listening
+
+        return {"enabled": listening.enabled()}
+
+    @app.post("/listening", tags=["control"], dependencies=_FAMILY)
+    async def set_listening(body: _ListeningBody) -> JSONResponse:
+        """Enable/disable the wake-word mic (FAMILY). The guardian re-reads this
+        live each reconcile tick and pauses/resumes the listener within ~1-2s —
+        no restart, and the configured armed-set is left untouched. While off,
+        wake the robot from the Sleep/Wake controls instead of by voice."""
+        from reachy_subconscious_expression_app.behaviours import listening
+
+        listening.set_enabled(body.enabled)
+        return JSONResponse({"ok": True, "enabled": body.enabled})
+
+    @app.get("/boot_chime", tags=["control"])
+    async def get_boot_chime() -> dict:
+        """Whether a chime plays on boot (default ON) — an audible 'I'm up' cue
+        that fires even in a silent disabled/sleep boot."""
+        from reachy_subconscious_expression_app.behaviours import boot_chime
+
+        return {"enabled": boot_chime.enabled()}
+
+    @app.post("/boot_chime", tags=["control"], dependencies=_FAMILY)
+    async def set_boot_chime(body: _BootChimeBody) -> JSONResponse:
+        """Enable/disable the boot chime (FAMILY). Takes effect on the next
+        boot — it's played once at guardian startup."""
+        from reachy_subconscious_expression_app.behaviours import boot_chime
+
+        boot_chime.set_enabled(body.enabled)
+        return JSONResponse({"ok": True, "enabled": body.enabled})
 
     @app.get("/antenna", tags=["control"])
     async def get_antenna() -> dict:

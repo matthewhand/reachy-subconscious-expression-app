@@ -6,8 +6,20 @@ import threading
 import time
 from unittest.mock import MagicMock
 
+import pytest
+
 import reachy_subconscious_expression_app.conscious.hook as hook_mod
 from reachy_subconscious_expression_app.conscious.hook import InProcessConsciousHook
+
+
+@pytest.fixture(autouse=True)
+def _head_already_awake(monkeypatch):
+    """Most hook tests don't exercise the cradle gate — report the head as
+    already up so the conv-thread's _wait_for_awake_posture returns at once.
+    The dedicated gate tests below re-patch this."""
+    from reachy_subconscious_expression_app.subconscious import motor_state
+    monkeypatch.setattr(motor_state, "read_state",
+                        lambda *a, **k: {"motors_at_rest": False})
 
 
 class _FakeConvManager:
@@ -88,3 +100,37 @@ def test_crash_in_run_is_swallowed(monkeypatch):
             break
         time.sleep(0.01)
     assert h.is_active() is False
+
+
+# ---- cradle gate: hold the conversation until the head is awake ------------
+
+def test_conv_held_until_awake_posture(monkeypatch):
+    """run() (realtime engage) must NOT fire while the head is still docked
+    (motors_at_rest True); it proceeds the instant the head reaches awake."""
+    from reachy_subconscious_expression_app.subconscious import motor_state
+    state = {"motors_at_rest": True}  # docked in the sleeping cradle
+    monkeypatch.setattr(motor_state, "read_state", lambda *a, **k: dict(state))
+    monkeypatch.setattr(hook_mod, "_AWAKE_POSTURE_TIMEOUT_S", 5.0)
+    h = _hook(monkeypatch)
+    h.start()
+    mgr = _FakeConvManager.instances[0]
+    # still docked → conversation must be held
+    assert mgr.ran.wait(timeout=0.5) is False
+    # head reaches the awake posture → conversation engages
+    state["motors_at_rest"] = False
+    assert mgr.ran.wait(timeout=2.0) is True
+    h.stop()
+
+
+def test_conv_proceeds_after_posture_timeout(monkeypatch):
+    """A subconscious that never energises must not wedge conversation forever
+    — the bounded wait gives up and engages anyway."""
+    from reachy_subconscious_expression_app.subconscious import motor_state
+    monkeypatch.setattr(motor_state, "read_state",
+                        lambda *a, **k: {"motors_at_rest": True})
+    monkeypatch.setattr(hook_mod, "_AWAKE_POSTURE_TIMEOUT_S", 0.3)
+    h = _hook(monkeypatch)
+    h.start()
+    mgr = _FakeConvManager.instances[0]
+    assert mgr.ran.wait(timeout=2.0) is True  # engaged despite never-awake
+    h.stop()

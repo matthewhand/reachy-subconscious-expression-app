@@ -113,6 +113,50 @@ def register(app) -> None:
             log.exception("terminate_conversation request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    # ---------- M86 — guard-mode enter/exit ----------------------------------
+    #
+    # Toggle the subconscious "guard" posture (camera-streaming watch mode)
+    # from the dashboard, the same way the "alexa" action word does it by
+    # voice. Like the e-stop verbs these SIGNAL the guardian via the shared
+    # control channel (enter_guard / exit_guard are KNOWN_VERBS) rather than
+    # touching motors here — the WebUI is a sidecar. The live engaged state is
+    # read separately from GET /guard/status. FAMILY tier, matching the other
+    # control verbs (operator-in-the-room trust model).
+
+    @app.post("/guard/enter", tags=["control"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def guard_enter() -> JSONResponse:
+        """M86 — signal the guardian to ENTER guard mode (watchful patrol).
+        Writes the `enter_guard` verb to the shared control channel; the
+        guardian executes it. No-op if already engaged."""
+        try:
+            ok = live_contracts.write_guardian_request(live_contracts.VERB_ENTER_GUARD)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("control: enter_guard verb written")
+            return JSONResponse({"ok": True, "verb": live_contracts.VERB_ENTER_GUARD})
+        except Exception as e:
+            log.exception("guard_enter request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/guard/exit", tags=["control"], dependencies=_FAMILY,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def guard_exit() -> JSONResponse:
+        """M86 — signal the guardian to EXIT guard mode (return to default
+        behaviour). Writes the `exit_guard` verb to the shared control channel;
+        the guardian executes it. No-op if not engaged."""
+        try:
+            ok = live_contracts.write_guardian_request(live_contracts.VERB_EXIT_GUARD)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("control: exit_guard verb written")
+            return JSONResponse({"ok": True, "verb": live_contracts.VERB_EXIT_GUARD})
+        except Exception as e:
+            log.exception("guard_exit request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
     @app.post("/control/reset_head", tags=["control"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse,
                                "description": "Motor reset failed."}})

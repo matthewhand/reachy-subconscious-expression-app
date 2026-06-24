@@ -570,6 +570,19 @@ def lc_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "request.txt"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
+    # run() now reads the persistent on-boot mode + listening master switch, so
+    # isolate both to tmp — otherwise these tests pick up ambient machine state.
+    # Module-level Paths, computed at import from persistent_path(), so setenv
+    # wouldn't take — patch the attributes. The boot file is pinned to an
+    # explicit 'awake' (not left missing): the default is now 'disabled', and a
+    # disabled/sleep boot would suppress the announce + sleep, breaking the
+    # awake-boot assertions here. Listening left default (on).
+    from reachy_subconscious_expression_app.guard import boot as _boot
+    from reachy_subconscious_expression_app.behaviours import listening as _listening
+    boot_file = tmp_path / "guard-on-boot"
+    boot_file.write_text("awake")
+    monkeypatch.setattr(_boot, "GUARD_ON_BOOT_FILE", boot_file)
+    monkeypatch.setattr(_listening, "LISTENING_FILE", tmp_path / "listening")
     return tmp_path
 
 
@@ -1016,6 +1029,58 @@ def test_run_enqueues_boot_announce(queue, lc_paths, monkeypatch):
     drained = queue.drain()
     assert any(d.announce_text and d.announce_text.startswith("Reachy online.")
                for d in drained)
+
+
+def test_run_disabled_boot_mutes_listening_and_suppresses_announce(
+        queue, lc_paths, monkeypatch):
+    """Boot mode 'disabled' turns the wake-word mic off (the persistent
+    listening switch) and does NOT enqueue the capability announce — the robot
+    powers on silent + deaf."""
+    from reachy_subconscious_expression_app.guardian import orchestrator as orch
+    from reachy_subconscious_expression_app.guard import boot
+    from reachy_subconscious_expression_app.behaviours import listening
+
+    # lc_paths pins 'awake' + listening-on, so flip to the disabled boot mode.
+    boot.set_mode("disabled")
+    assert listening.enabled() is True  # precondition: on before boot runs
+
+    class _StubListener:
+        """Stateful stub so the boot-window disarm is observable: starts ARMED,
+        pause()/resume() flip it (the real M59.7 semantics)."""
+        def __init__(self, *a, **k): self._armed = True
+        def start(self): pass
+        def stop(self): pass
+        def is_armed(self): return self._armed
+        def pause(self): self._armed = False
+        def resume(self): self._armed = True
+
+    monkeypatch.setattr(orch, "WakeWordListener", _StubListener)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    monkeypatch.setattr(g, "_spawn_subconscious", lambda: None)
+    monkeypatch.setattr(g, "_prebuild_wake_cache_worker", lambda: None)
+    monkeypatch.setattr(g, "_inactivity_loop", lambda: None)
+    monkeypatch.setattr(g, "_request_poll_loop", lambda: None)
+    # Don't actually drive the sleep worker thread to completion.
+    monkeypatch.setattr(g, "_boot_into_sleep", lambda: None)
+    orig_publish = g._publish_state
+
+    def _spy_publish() -> None:
+        orig_publish()
+        g._stop.set()
+
+    monkeypatch.setattr(g, "_publish_state", _spy_publish)
+
+    assert g.run() == 0
+    # mic turned off at boot
+    assert listening.enabled() is False
+    # boot-window fix: the listener is disarmed by run() itself (no ~11s gap
+    # waiting for the periodic reconcile loop's first tick).
+    assert g._listener.is_armed() is False
+    # capability announce suppressed
+    drained = queue.drain()
+    assert not any(d.announce_text and d.announce_text.startswith("Reachy online.")
+                   for d in drained)
 
 
 # ---- M76: don't auto-sleep mid-conversation ------------------------------

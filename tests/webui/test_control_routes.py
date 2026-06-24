@@ -60,6 +60,10 @@ def desires_path(tmp_path, monkeypatch):
      {"verb": live_contracts.VERB_KILL_MOTORS}),
     ("/control/terminate_conversation", live_contracts.VERB_TERMINATE_CONV,
      {"verb": live_contracts.VERB_TERMINATE_CONV}),
+    ("/guard/enter", live_contracts.VERB_ENTER_GUARD,
+     {"verb": live_contracts.VERB_ENTER_GUARD}),
+    ("/guard/exit", live_contracts.VERB_EXIT_GUARD,
+     {"verb": live_contracts.VERB_EXIT_GUARD}),
 ])
 def test_route_writes_exact_verb(client, verbs, path, verb, extra):
     r = client.post(path)
@@ -74,6 +78,7 @@ def test_route_writes_exact_verb(client, verbs, path, verb, extra):
 @pytest.mark.parametrize("path", [
     "/sleep", "/wake",
     "/control/terminate_motors", "/control/terminate_conversation",
+    "/guard/enter", "/guard/exit",
 ])
 def test_route_500s_when_contract_write_fails(client, write_fails, path):
     r = client.post(path)

@@ -111,6 +111,227 @@
   <script type="module" src="/static/robot_3d.js"></script>
 </section>
 
+<!-- Quick controls (M86+) — one place to enable/disable the live features the
+     dashboard otherwise scatters across the Motors / Guard / Settings tabs.
+     Every button SIGNALS the guardian/subconscious via the same HTTP contracts
+     those tabs use (the WebUI is a sidecar; it never drives motors/mic here).
+     Toggles reflect live state: guard/patrol poll GET /guard/status, the
+     wake-word + lifecycle state come from /state, and the persistent behaviour
+     toggles (antenna / auto-sleep / guard-on-boot) load their stored value. -->
+<section style="margin-top:24px" data-testid="quick-controls">
+  <h3>Quick controls</h3>
+  <p class="muted" style="font-size:12px;margin-top:0">
+    Enable/disable the live features in one place. Changes apply within a second
+    or two (no restart) — the guardian + subconscious re-read each contract live.
+  </p>
+
+  <div x-data="{
+        // live (polled)
+        guardEngaged: null, patrolEnabled: null, wakeArmed: null, guardianState: null,
+        // persistent toggles (loaded once + reconciled on change)
+        antenna: null, autosleepOn: null, autosleepIdle: 30, bootMode: null,
+        listening: null, bootChime: null,
+        // ui
+        busyKey: null, result: '', estopConfirm: false, poll: null,
+        onLabel(v) { return v === null ? '…' : (v ? 'ON' : 'off'); },
+        cls(v) { return v ? 'btn btn--primary' : 'btn'; },
+        async loadStatus() {
+          try { const s = await (await fetch('/state')).json();
+                this.guardianState = s.guardian ? s.guardian.state : null;
+                this.wakeArmed = s.guardian ? s.guardian.wake_word_armed : null;
+          } catch (e) { /* keep last-known */ }
+          try { const g = await (await fetch('/guard/status')).json();
+                this.guardEngaged = !!g.guard_mode_engaged;
+                this.patrolEnabled = !!g.patrol_enabled;
+          } catch (e) { /* keep last-known */ }
+        },
+        async loadToggles() {
+          try { this.antenna = !!(await (await fetch('/antenna')).json()).enabled; } catch (e) {}
+          try { const a = await (await fetch('/autosleep')).json();
+                this.autosleepOn = !!a.enabled;
+                if (a.idle_s > 0) this.autosleepIdle = a.idle_s;
+          } catch (e) {}
+          try { const c = await (await fetch('/boot_mode')).json();
+                this.bootMode = c.mode || 'awake';
+          } catch (e) {}
+          try { this.listening = !!(await (await fetch('/listening')).json()).enabled; } catch (e) {}
+          try { this.bootChime = !!(await (await fetch('/boot_chime')).json()).enabled; } catch (e) {}
+        },
+        _json(obj) { return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) }; },
+        _jsonPut(obj) { return { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) }; },
+        async _run(key, url, opts, okMsg) {
+          this.busyKey = key;
+          try {
+            const r = await fetch(url, opts || { method: 'POST' });
+            const b = await r.json().catch(() => ({}));
+            this.result = (r.ok && b.ok !== false) ? okMsg : ('failed: ' + (b.error || r.status));
+            return r.ok && b.ok !== false;
+          } catch (e) { this.result = 'failed: ' + e; return false; }
+          finally { this.busyKey = null; }
+        },
+        async toggleGuard() {
+          const next = !this.guardEngaged;
+          if (await this._run('guard', next ? '/guard/enter' : '/guard/exit', { method: 'POST' },
+                              'guard mode ' + (next ? 'on' : 'off'))) this.guardEngaged = next;
+        },
+        async togglePatrol() {
+          const next = !this.patrolEnabled;
+          if (await this._run('patrol', '/guard/patrol', this._json({ enabled: next }),
+                              'patrol ' + (next ? 'on' : 'off'))) this.patrolEnabled = next;
+        },
+        async toggleAntenna() {
+          const next = !this.antenna;
+          if (await this._run('antenna', '/antenna', this._json({ enabled: next }),
+                              'antenna ' + (next ? 'on' : 'off'))) this.antenna = next;
+        },
+        async toggleListening() {
+          const next = !this.listening;
+          if (await this._run('listening', '/listening', this._json({ enabled: next }),
+                              'listening ' + (next ? 'on' : 'off'))) this.listening = next;
+        },
+        async toggleAutosleep() {
+          const next = !this.autosleepOn;
+          const idle = this.autosleepIdle > 0 ? this.autosleepIdle : 30;
+          if (await this._run('autosleep', '/autosleep', this._json({ enabled: next, idle_s: idle }),
+                              'auto-sleep ' + (next ? 'on' : 'off'))) this.autosleepOn = next;
+        },
+        async setBootMode(m) {
+          const prev = this.bootMode;
+          this.bootMode = m;  // optimistic — the <select> reflects it immediately
+          if (!await this._run('bootmode', '/boot_mode', this._json({ mode: m }),
+                               'on boot = ' + m)) this.bootMode = prev;
+        },
+        async toggleBootChime() {
+          const next = !this.bootChime;
+          if (await this._run('bootchime', '/boot_chime', this._json({ enabled: next }),
+                              'boot chime ' + (next ? 'on' : 'off'))) this.bootChime = next;
+        },
+        doSleep() { return this._run('sleep', '/sleep', { method: 'POST' }, 'sleep requested'); },
+        doWake() { return this._run('wake', '/wake', { method: 'POST' }, 'wake requested'); },
+        doEstop() { this.estopConfirm = false; return this._run('estop', '/control/terminate_motors', { method: 'POST' }, 'E-STOP — motors cut'); },
+        doResetHead() { return this._run('resethead', '/control/reset_head', { method: 'POST' }, 'reset head queued'); },
+        doStand() { return this._run('stand', '/control/stand_up_straight', { method: 'POST' }, 'stand-up-straight queued'); },
+      }"
+      x-init="loadStatus(); loadToggles(); this.poll = setInterval(() => loadStatus(), 3000)"
+      @destroy="clearInterval(poll)">
+
+    <!-- E-STOP confirm modal (same pattern as the Motors tab) -->
+    <div x-show="estopConfirm" class="modal-overlay" @click.self="estopConfirm = false" x-cloak>
+      <div class="modal-card">
+        <h3 style="margin-top:0">Emergency stop?</h3>
+        <p class="muted" style="font-size:13px">This immediately cuts power to all motors, with no
+           wind-down animation. The robot will go limp.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+          <button class="btn btn--ghost" @click="estopConfirm = false">Cancel</button>
+          <button class="btn btn--danger" data-testid="qc-estop-confirm" @click="doEstop()">Stop motors</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modes -->
+    <div style="margin-bottom:14px">
+      <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Modes</h4>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" :class="cls(listening)" data-testid="qc-listening-toggle"
+                :disabled="busyKey==='listening'" @click="toggleListening()"
+                title="Master wake-word mic switch. Off = the robot stops responding to wake-words entirely (your configured words are kept; wake it with Sleep/Wake or the dashboard). Applies within ~1-2s, no restart.">
+          Listening (wake-word mic): <strong x-text="onLabel(listening)"></strong>
+        </button>
+        <button type="button" :class="cls(guardEngaged)" data-testid="qc-guard-toggle"
+                :disabled="busyKey==='guard'" @click="toggleGuard()"
+                title="Enter/exit the watchful guard patrol (camera watch mode)">
+          Guard mode: <strong x-text="onLabel(guardEngaged)"></strong>
+        </button>
+        <button type="button" :class="cls(patrolEnabled)" data-testid="qc-patrol-toggle"
+                :disabled="busyKey==='patrol'" @click="togglePatrol()"
+                title="Guard auto-pan: when off the patrol holds position but still watches. Only effective while guard is engaged.">
+          Patrol auto-pan: <strong x-text="onLabel(patrolEnabled)"></strong>
+        </button>
+        <button type="button" :class="cls(antenna)" data-testid="qc-antenna-toggle"
+                :disabled="busyKey==='antenna'" @click="toggleAntenna()"
+                title="Antennas follow the room's noise level">
+          Antenna follow-noise: <strong x-text="onLabel(antenna)"></strong>
+        </button>
+        <button type="button" :class="cls(autosleepOn)" data-testid="qc-autosleep-toggle"
+                :disabled="busyKey==='autosleep'" @click="toggleAutosleep()"
+                :title="'Auto-sleep on idle (after ' + autosleepIdle + 's)'">
+          Auto-sleep: <strong x-text="onLabel(autosleepOn)"></strong>
+        </button>
+        <label data-testid="qc-bootmode"
+               title="What the robot does on power-up — applies on the next boot (needs a guardian restart to change a running robot)"
+               style="display:inline-flex;align-items:center;gap:6px;font-size:13px;
+                      border:1px solid var(--border,#333);border-radius:8px;padding:5px 10px">
+          On boot:
+          <select :value="bootMode === null ? 'awake' : bootMode"
+                  @change="setBootMode($event.target.value)"
+                  :disabled="busyKey==='bootmode'"
+                  style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:13px">
+            <option value="disabled">Disabled — silent &amp; deaf (no wake-word)</option>
+            <option value="sleep">Sleep — rest until a wake-word</option>
+            <option value="awake">Awake — energised &amp; listening</option>
+            <option value="guard">Guard — enter the patrol</option>
+          </select>
+        </label>
+        <button type="button" :class="cls(bootChime)" data-testid="qc-bootchime-toggle"
+                :disabled="busyKey==='bootchime'" @click="toggleBootChime()"
+                title="Play a short 'I'm up' chime on startup — fires even on a silent disabled/sleep boot so you know it came online">
+          Chime on boot: <strong x-text="onLabel(bootChime)"></strong>
+        </button>
+      </div>
+      <p class="muted" style="font-size:11px;margin:6px 0 0">
+        Live mic: wake words are
+        <strong x-show="wakeArmed === true" class="t-ok">ARMED</strong>
+        <strong x-show="wakeArmed === false" class="t-danger">disarmed</strong>
+        <span x-show="wakeArmed === null">unknown</span>
+        — follows the Listening toggle within ~1-2s. The toggle is the master
+        on/off; pick <em>which</em> words respond on the
+        <a href="/wake_words">Wake Words</a> tab. While listening is off, wake the
+        robot with <strong>Sleep/Wake</strong> below rather than by voice.
+      </p>
+    </div>
+
+    <!-- Lifecycle -->
+    <div style="margin-bottom:14px">
+      <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Lifecycle</h4>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn" data-testid="qc-sleep-btn"
+                :disabled="busyKey==='sleep'" @click="doSleep()"
+                title="Rest the motors (graceful goto-sleep)">Sleep</button>
+        <button type="button" class="btn btn--primary" data-testid="qc-wake-btn"
+                :disabled="busyKey==='wake'" @click="doWake()"
+                title="Wake the robot (re-energise + idle)">Wake</button>
+        <span class="muted" style="font-size:11px">current state:
+          <strong x-text="guardianState || 'offline'"></strong></span>
+      </div>
+    </div>
+
+    <!-- Motors -->
+    <div>
+      <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Motors</h4>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn btn--danger" data-testid="qc-estop-btn"
+                :disabled="busyKey==='estop'" @click="estopConfirm = true"
+                title="Immediately cut power to all motors — robot goes limp (no animation)">
+          🛑 E-STOP — kill motors
+        </button>
+        <button type="button" class="btn" data-testid="qc-reset-head-btn"
+                :disabled="busyKey==='resethead'" @click="doResetHead()"
+                title="Level + centre the head (no-op while guard owns the motors)">
+          Reset head
+        </button>
+        <button type="button" class="btn" data-testid="qc-stand-straight-btn"
+                :disabled="busyKey==='stand'" @click="doStand()"
+                title="Square to neutral posture — head up, antennas raised, facing forward">
+          Stand up straight
+        </button>
+      </div>
+    </div>
+
+    <p class="muted" style="font-size:11px;margin-top:10px" x-show="result"
+       data-testid="qc-result" x-text="'last action — ' + result"></p>
+  </div>
+</section>
+
 {{ collapsible_controls() }}
 
 <section style="margin-top:24px">

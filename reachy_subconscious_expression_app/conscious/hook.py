@@ -14,12 +14,20 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 from ..guardian.orchestrator import ConsciousHook
 from ..core.queue import DesiresQueue
 from .conv_manager import ConvManager
 
 log = logging.getLogger("conscious.hook")
+
+# How long the conv thread will wait for the head to reach the awake posture
+# before engaging the realtime conversation anyway (a slow/broken subconscious
+# must not wedge conversation forever). Env-overridable for tuning/tests.
+import os as _os
+_AWAKE_POSTURE_TIMEOUT_S = float(
+    _os.environ.get("REACHY_CONV_AWAKE_POSTURE_TIMEOUT_S", "8.0"))
 
 
 class InProcessConsciousHook(ConsciousHook):
@@ -66,9 +74,44 @@ class InProcessConsciousHook(ConsciousHook):
 
     def _run_guarded(self, mgr: ConvManager) -> None:
         try:
+            self._wait_for_awake_posture(mgr)
             mgr.run()
         except Exception:
             log.exception("conv loop crashed")
+
+    def _wait_for_awake_posture(
+        self, mgr: ConvManager, timeout_s: float | None = None
+    ) -> None:
+        """Hold the realtime conversation until the head has left the sleeping
+        cradle and reached the AWAKE posture, so the robot never starts talking
+        while its body is still docked.
+
+        The subconscious energises the motors + plays ``wake_up()`` in its own
+        thread and publishes ``motors_at_rest == False`` only AFTER that
+        completes (subconscious/service.py energize path), so the motor-state
+        flag is a faithful 'head is up' marker. Runs in THIS conv thread (not
+        the guardian's wake() path), so wake() stays fast and the lifecycle
+        state contract is unchanged.
+
+        Bounded + best-effort: on timeout (a slow/broken subconscious) we log
+        and proceed — conversation must not be wedgeable. Aborts immediately if
+        the session is asked to stop during the wait."""
+        from ..subconscious import motor_state
+
+        budget = _AWAKE_POSTURE_TIMEOUT_S if timeout_s is None else timeout_s
+        deadline = time.monotonic() + budget
+        while not mgr.stop_event.is_set() and time.monotonic() < deadline:
+            try:
+                st = motor_state.read_state()
+            except Exception:
+                log.debug("awake-posture probe failed; proceeding", exc_info=True)
+                return
+            if isinstance(st, dict) and st.get("motors_at_rest") is False:
+                return  # energised + wake_up() done → head is up
+            mgr.stop_event.wait(0.1)
+        if not mgr.stop_event.is_set():
+            log.warning("conv start: awake posture not confirmed in %.0fs — "
+                        "engaging conversation anyway", budget)
 
     def stop(self) -> None:
         with self._lock:
