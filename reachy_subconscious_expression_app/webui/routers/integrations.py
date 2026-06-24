@@ -18,7 +18,7 @@ M53 ``register(app)`` pattern: shared ``_render``/``_FAMILY``/``_ADMIN``/
 
 from __future__ import annotations
 
-from fastapi import Form, Request
+from fastapi import Body, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 
@@ -163,6 +163,61 @@ def register(app) -> None:
             "note": "Stored in .env. The bot token is read at post time; no "
                     "restart needed for the integration to use it.",
         })
+
+    # -- inbound Slack channel monitoring (read direction) -----------------
+
+    @app.get("/integrations/slack/channels", tags=["webui"],
+             dependencies=_FAMILY)
+    async def slack_channels() -> JSONResponse:
+        """List the Slack channels this bot can see, each tagged with its
+        current monitor state + notify policy. Needs a read-scoped
+        ``SLACK_BOT_TOKEN`` (channels:read + channels:history). Degrades to an
+        ``ok:false`` with a hint (never raises) when the token is missing or
+        lacks scope, so the UI can explain itself."""
+        from reachy_subconscious_expression_app.integrations import (
+            slack, slack_monitor,
+        )
+        mons = slack_monitor.monitors()
+        token = slack._secret(slack.KEY_BOT_TOKEN)
+        if not token:
+            return JSONResponse({
+                "ok": False, "error": "no_token", "channels": [], "monitors": mons,
+                "hint": "Add a read-scoped SLACK_BOT_TOKEN (channels:read + "
+                        "channels:history) on the Credentials tab.",
+            })
+        res = slack.SlackClient(token).list_channels()
+        if not res.get("ok"):
+            return JSONResponse({
+                "ok": False, "error": res.get("error"), "channels": [],
+                "monitors": mons,
+                "hint": "Token may be missing channels:read scope, or the bot "
+                        "isn't installed in the workspace.",
+            })
+        chans = []
+        for c in res["channels"]:
+            m = mons.get(c["id"])
+            chans.append({**c, "monitor": m is not None,
+                          "policy": (m or {}).get("policy", "all")})
+        return JSONResponse({"ok": True, "channels": chans, "monitors": mons})
+
+    @app.post("/integrations/slack/monitor", tags=["control"],
+              dependencies=_FAMILY, responses={400: _ERR_400})
+    async def slack_set_monitor(body: dict = Body(...)) -> JSONResponse:
+        """Turn monitoring on/off for a Slack channel (+ set its notify policy).
+        JSON body: ``{channel_id, monitor: bool, name?, policy?}``. ``policy`` is
+        ``all`` (every new message) or ``mentions`` (only @mentions)."""
+        from reachy_subconscious_expression_app.integrations import slack_monitor
+        cid = str((body or {}).get("channel_id") or "").strip()
+        if not cid:
+            return JSONResponse({"ok": False, "error": "channel_id required"},
+                                status_code=400)
+        try:
+            mons = slack_monitor.set_monitor(
+                cid, monitor=bool(body.get("monitor")),
+                name=body.get("name"), policy=body.get("policy"))
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        return JSONResponse({"ok": True, "monitors": mons})
 
     @app.post("/integrations/test", tags=["control"], dependencies=_FAMILY,
               responses={400: _ERR_400})

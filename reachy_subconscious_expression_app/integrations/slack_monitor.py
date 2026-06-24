@@ -1,0 +1,249 @@
+"""Inbound Slack channel monitoring — watch selected channels and raise a user
+notification for new messages.
+
+OUTBOUND Slack (:mod:`.slack`) posts reachy's OWN events TO a channel. This is
+the INBOUND direction: poll ``conversations.history`` on each MONITORED channel
+and, for each new message, enqueue a :class:`NotificationRequest`. The existing
+M20 notification pipeline (classifier + quiet hours + snooze + coalescing) then
+decides whether/how to actually announce it — so "decide if a notification is
+needed" is handled by the same brain that gates every other notification.
+
+Config (``slack-monitors.json``): ``{channel_id: {"name", "policy"}}`` where
+policy is ``"all"`` (every new message) or ``"mentions"`` (only messages with an
+@mention). Cursors (``slack-monitor-cursors.json``): ``{channel_id: last_ts}`` —
+advanced as messages are consumed so each notifies once. The FIRST poll of a
+newly-monitored channel only seeds the cursor (no backlog flood); only messages
+arriving AFTER you start monitoring notify.
+
+Requires ``SLACK_BOT_TOKEN`` with read scopes (``channels:read`` +
+``channels:history``; ``groups:*`` for private) and the bot invited to the
+channel. No token / no monitored channels ⇒ the poll is a cheap no-op.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from pathlib import Path
+from typing import Optional
+
+from ..core.state_paths import persistent_path
+
+log = logging.getLogger("slack_monitor")
+
+MONITORS_FILE: Path = persistent_path(
+    "REACHY_SLACK_MONITORS_FILE", "slack-monitors.json")
+CURSORS_FILE: Path = persistent_path(
+    "REACHY_SLACK_MONITOR_CURSORS_FILE", "slack-monitor-cursors.json")
+
+VALID_POLICIES = ("all", "mentions")
+DEFAULT_POLICY = "all"
+
+ENV_POLL_S = "REACHY_SLACK_MONITOR_POLL_S"
+_DEFAULT_POLL_S = 30.0
+
+
+# ---- small JSON file helpers ---------------------------------------------
+
+def _read_json(path: Path) -> dict:
+    try:
+        d = json.loads(path.read_text())
+        return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except Exception:  # noqa: BLE001
+        log.debug("slack_monitor: %s unreadable (non-fatal)", path, exc_info=True)
+        return {}
+
+
+def _write_json(path: Path, d: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+# ---- config: monitored channels + per-channel policy ---------------------
+
+def monitors() -> dict:
+    """Monitored ``channel_id -> {name, policy}``. Empty when none."""
+    out: dict = {}
+    for cid, cfg in _read_json(MONITORS_FILE).items():
+        if not isinstance(cfg, dict):
+            continue
+        policy = cfg.get("policy", DEFAULT_POLICY)
+        out[cid] = {
+            "name": str(cfg.get("name", cid)),
+            "policy": policy if policy in VALID_POLICIES else DEFAULT_POLICY,
+        }
+    return out
+
+
+def set_monitor(channel_id: str, *, monitor: bool, name: str | None = None,
+                policy: str | None = None) -> dict:
+    """Turn monitoring on/off for a channel (+ set its policy). Returns the
+    updated monitors map. Disabling also drops the channel's cursor so a later
+    re-enable starts fresh (no backlog replay)."""
+    channel_id = (channel_id or "").strip()
+    if not channel_id:
+        raise ValueError("channel_id required")
+    d = _read_json(MONITORS_FILE)
+    if monitor:
+        cur = d.get(channel_id) if isinstance(d.get(channel_id), dict) else {}
+        if name is not None:
+            cur["name"] = str(name).strip() or channel_id
+        cur.setdefault("name", channel_id)
+        p = policy if policy in VALID_POLICIES else cur.get("policy", DEFAULT_POLICY)
+        cur["policy"] = p if p in VALID_POLICIES else DEFAULT_POLICY
+        d[channel_id] = cur
+    else:
+        d.pop(channel_id, None)
+        _drop_cursor(channel_id)
+    _write_json(MONITORS_FILE, d)
+    return monitors()
+
+
+# ---- cursors (last-seen ts per channel) ----------------------------------
+
+def _read_cursors() -> dict:
+    return {k: str(v) for k, v in _read_json(CURSORS_FILE).items()}
+
+
+def _write_cursors(c: dict) -> None:
+    _write_json(CURSORS_FILE, c)
+
+
+def _drop_cursor(channel_id: str) -> None:
+    c = _read_cursors()
+    if c.pop(channel_id, None) is not None:
+        _write_cursors(c)
+
+
+def _passes_policy(msg: dict, policy: str) -> bool:
+    if policy == "mentions":
+        return "<@" in (msg.get("text") or "")  # any @mention
+    return True  # 'all'
+
+
+# ---- the poll ------------------------------------------------------------
+
+def poll_once(*, client=None, queue=None) -> int:
+    """Poll every monitored channel once; enqueue a notification per NEW message
+    (per policy). Returns the count enqueued. Best-effort: a failing channel is
+    logged + skipped. No-op without a bot token or monitored channels. First
+    sight of a channel only seeds the cursor — no backlog flood."""
+    mons = monitors()
+    if not mons:
+        return 0
+    if client is not None:
+        cl = client
+    else:
+        from .slack import KEY_BOT_TOKEN, SlackClient, _secret
+        token = _secret(KEY_BOT_TOKEN)
+        if not token:
+            return 0
+        cl = SlackClient(token)
+    if queue is not None:
+        q = queue
+    else:
+        from ..notifications.nqueue import default_queue
+        q = default_queue()
+    from ..notifications.models import NotificationRequest
+
+    cursors = _read_cursors()
+    enqueued = 0
+    for cid, cfg in mons.items():
+        try:
+            oldest = cursors.get(cid, "")
+            res = cl.channel_history(cid, oldest=oldest)
+            if not res.get("ok"):
+                log.warning("slack_monitor: history failed for %s: %s",
+                            cid, res.get("error"))
+                continue
+            name = cfg.get("name", cid)
+            policy = cfg.get("policy", DEFAULT_POLICY)
+            newest = oldest
+            for m in res.get("messages", []):
+                ts = str(m.get("ts", ""))
+                if ts and (not newest or float(ts) > float(newest)):
+                    newest = ts
+                if not oldest:
+                    continue  # first sync: seed the cursor, don't replay history
+                if not _passes_policy(m, policy):
+                    continue
+                text = (m.get("text") or "").strip()
+                if not text:
+                    continue
+                q.enqueue(
+                    NotificationRequest(message=text, title=f"Slack #{name}",
+                                        source=f"slack:{cid}"),
+                    source=f"slack:{cid}")
+                enqueued += 1
+            if newest and newest != oldest:
+                cursors[cid] = newest
+        except Exception:  # noqa: BLE001
+            log.exception("slack_monitor: channel %s poll failed (non-fatal)", cid)
+    _write_cursors(cursors)
+    return enqueued
+
+
+# ---- background scheduler ------------------------------------------------
+
+def _poll_interval_s() -> float:
+    try:
+        return max(5.0, float(os.environ.get(ENV_POLL_S, _DEFAULT_POLL_S)))
+    except (TypeError, ValueError):
+        return _DEFAULT_POLL_S
+
+
+class SlackMonitorScheduler:
+    """Daemon poll loop (modelled on the integrations dispatcher). Calls
+    :func:`poll_once` on a fixed cadence; a raise inside can't take the loop
+    down. Cheap no-op while nothing is monitored / no token."""
+
+    def __init__(self, *, poll_s: float | None = None) -> None:
+        self._poll_s = poll_s if poll_s is not None else _poll_interval_s()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._loop, name="slack-monitor", daemon=True)
+        self._thread.start()
+        log.info("slack monitor scheduler started (poll=%.0fs)", self._poll_s)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                n = poll_once()
+                if n:
+                    log.info("slack monitor: enqueued %d notification(s)", n)
+            except Exception:  # noqa: BLE001
+                log.exception("slack monitor poll loop iteration failed")
+            self._stop.wait(self._poll_s)
+
+
+def spawn_default_monitor() -> "SlackMonitorScheduler | None":
+    """Start the Slack-monitor daemon (called by the WebUI server at startup —
+    the network-capable process). Always starts: poll_once is a cheap no-op
+    while nothing is monitored / no token, and the operator can toggle channels
+    live (the monitor set + token are re-read each tick, no restart). Never
+    raises into the caller's startup."""
+    try:
+        sched = SlackMonitorScheduler()
+        sched.start()
+        return sched
+    except Exception:  # noqa: BLE001
+        log.exception("slack monitor: failed to start (non-fatal)")
+        return None

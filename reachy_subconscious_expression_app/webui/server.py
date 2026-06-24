@@ -1325,6 +1325,7 @@ _register_all_routers(app)
 
 _integrations_dispatcher = None  # populated at startup; kept for introspection/stop
 _integrations_detection_feed = None  # M96 — detection feed daemon, same lifecycle
+_slack_monitor = None  # inbound Slack channel-monitor daemon, same lifecycle
 
 
 @app.on_event("startup")
@@ -1345,6 +1346,12 @@ async def _start_integrations_dispatcher() -> None:
         from ..integrations.detection_feed import spawn_default_detection_feed
         global _integrations_detection_feed
         _integrations_detection_feed = spawn_default_detection_feed()
+        # Inbound Slack channel monitor: poll watched channels for new messages
+        # and enqueue notifications. Cheap no-op until channels are watched + a
+        # read-scoped token is set; toggled live from the Integrations tab.
+        from ..integrations.slack_monitor import spawn_default_monitor
+        global _slack_monitor
+        _slack_monitor = spawn_default_monitor()
     except Exception:
         log.exception("integrations dispatcher: startup hook raised (non-fatal)")
 

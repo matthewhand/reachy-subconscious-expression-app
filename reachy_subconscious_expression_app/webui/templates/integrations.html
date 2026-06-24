@@ -264,6 +264,82 @@
     <span class="saved-flash" x-show="tokenSaved" x-cloak
           data-testid="slack-token-saved-flash" aria-live="polite">✓ token updated</span>
 
+    {# --- inbound: monitor channels for incoming messages ---------------- #}
+    <div data-testid="slack-monitor-panel" x-data='{
+           channels: [], note: "", loading: false, err: "", busyId: "",
+           async load() {
+             this.loading = true; this.err = ""; this.note = "";
+             try {
+               const r = await fetch("/integrations/slack/channels");
+               const b = await r.json();
+               if (b.ok) { this.channels = b.channels || []; }
+               else { this.err = b.error || "failed"; this.note = b.hint || ""; this.channels = []; }
+             } catch (e) { this.err = "load failed"; }
+             this.loading = false;
+           },
+           async save(ch, monitor) {
+             this.busyId = ch.id;
+             try {
+               const r = await fetch("/integrations/slack/monitor", {
+                 method: "POST", headers: { "Content-Type": "application/json" },
+                 body: JSON.stringify({ channel_id: ch.id, name: ch.name, monitor: monitor, policy: ch.policy || "all" }),
+               });
+               const b = await r.json();
+               if (r.ok && b.ok) ch.monitor = monitor;
+             } catch (e) {}
+             this.busyId = "";
+           },
+         }' x-init="load()"
+         style="margin-top:20px;border-top:1px solid var(--border,#333);padding-top:14px">
+      <h4 style="margin:0 0 4px">Monitor channels (incoming)</h4>
+      <p class="muted" style="font-size:11px;margin:0 0 8px">
+        Watch selected channels for new messages — reachy decides whether to
+        notify you (relevance + quiet hours still apply). Needs a bot token with
+        <code>channels:read</code> + <code>channels:history</code> and the bot
+        invited to the channel. Only messages that arrive AFTER you switch a
+        channel on are considered (no backlog replay).
+      </p>
+      <button class="btn btn--small" data-testid="slack-channels-refresh"
+              :disabled="loading" @click="load()">
+        <span x-text="loading ? 'Loading…' : 'Refresh channels'"></span>
+      </button>
+      <p class="t-danger" style="font-size:11px;margin:8px 0 0" x-show="err"
+         data-testid="slack-channels-error">
+        <span x-text="'Could not list channels: ' + err"></span>
+        <span class="muted" x-show="note" x-text="' — ' + note"></span>
+      </p>
+      <div class="scroll-x" x-show="channels.length" style="margin-top:10px">
+        <table class="personas" data-testid="slack-channels-table">
+          <thead><tr><th>Channel</th><th>Monitor</th><th>Notify on</th></tr></thead>
+          <tbody>
+            <template x-for="ch in channels" :key="ch.id">
+              <tr>
+                <td>
+                  <code x-text="'#' + ch.name"></code>
+                  <span class="muted" style="font-size:10px" x-show="ch.is_private"> (private)</span>
+                  <span class="muted" style="font-size:10px" x-show="!ch.is_member"> — bot not in channel</span>
+                </td>
+                <td>
+                  <button type="button"
+                          :class="ch.monitor ? 'btn btn--primary btn--small' : 'btn btn--small'"
+                          :disabled="busyId === ch.id" @click="save(ch, !ch.monitor)"
+                          x-text="ch.monitor ? 'ON' : 'off'"></button>
+                </td>
+                <td>
+                  <select x-model="ch.policy" @change="save(ch, true)"
+                          :disabled="!ch.monitor || busyId === ch.id"
+                          style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:2px 6px;font-size:12px">
+                    <option value="all">every message</option>
+                    <option value="mentions">@mentions only</option>
+                  </select>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     {# token set/rotate modal — shared, keyed by tokenModal #}
     <div x-show="tokenModal" x-cloak data-testid="slack-token-modal"
          @keydown.escape.window="tokenModal = null"

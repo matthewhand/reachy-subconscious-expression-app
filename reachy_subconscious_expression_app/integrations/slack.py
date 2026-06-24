@@ -433,6 +433,63 @@ class SlackClient:
             log.debug("slack: upload PUT failed (non-fatal)", exc_info=True)
             return False
 
+    # -- read methods (inbound monitoring) ----------------------------------
+
+    def list_channels(self, *, types: str = "public_channel,private_channel",
+                      limit: int = 200, max_pages: int = 20) -> dict:
+        """conversations.list — the channels this token can see. Pages until
+        done (bounded). Returns ``{"ok": True, "channels": [{id, name,
+        is_member, is_private}, ...]}`` or an ``{"ok": False, "error": ...}``
+        from the first failing page. Needs ``channels:read`` (+ ``groups:read``
+        for private)."""
+        channels: list[dict] = []
+        cursor = ""
+        for _ in range(max_pages):
+            payload = {"types": types, "limit": str(limit),
+                       "exclude_archived": "true"}
+            if cursor:
+                payload["cursor"] = cursor
+            res = self._api_post("conversations.list", payload, as_form=True)
+            if not res.get("ok"):
+                return res
+            for c in res.get("channels", []):
+                channels.append({
+                    "id": c.get("id", ""),
+                    "name": c.get("name", ""),
+                    "is_member": bool(c.get("is_member")),
+                    "is_private": bool(c.get("is_private")),
+                })
+            cursor = ((res.get("response_metadata") or {}).get("next_cursor")
+                      or "")
+            if not cursor:
+                break
+        return {"ok": True, "channels": channels}
+
+    def channel_history(self, channel: str, *, oldest: str = "",
+                        limit: int = 50) -> dict:
+        """conversations.history — real user messages in ``channel`` newer than
+        ``oldest`` (a Slack ts; empty = most recent page). Skips subtype/system
+        and bot messages (incl. our own posts). Returns ``{"ok": True,
+        "messages": [{ts, user, text}, ...]}`` oldest→newest, or an error dict.
+        Needs ``channels:history`` (+ ``groups:history`` for private)."""
+        payload = {"channel": channel, "limit": str(limit)}
+        if oldest:
+            payload["oldest"] = oldest
+        res = self._api_post("conversations.history", payload, as_form=True)
+        if not res.get("ok"):
+            return res
+        msgs = []
+        for m in res.get("messages", []):
+            if m.get("subtype") or m.get("bot_id"):
+                continue  # joins/leaves/system/bot posts (incl. ours)
+            msgs.append({
+                "ts": m.get("ts", ""),
+                "user": m.get("user", ""),
+                "text": m.get("text", ""),
+            })
+        msgs.reverse()  # Slack returns newest→oldest; hand back oldest→newest
+        return {"ok": True, "messages": msgs}
+
 
 # --- the Integration -----------------------------------------------------
 
