@@ -41,6 +41,33 @@ def _pkg():
 # ---- LLM classifier ------------------------------------------------------
 
 
+def _openai_compat_endpoint() -> "tuple[str, str, str] | None":
+    """Return ``(base_url, api_key, default_model)`` for an OpenAI-compatible
+    analysis endpoint (e.g. a local/LiteLLM proxy) when configured via
+    ``OPENAI_BASE_URL`` (or ``OPENAI_API_BASE``) + ``OPENAI_API_KEY``, else None.
+
+    Reads the live ``~/reachy-boot/.env`` as a fallback to the process env, so a
+    key added from the dashboard takes effect without a service restart. The
+    model defaults to ``REACHY_EXPRESS_LLM_MODEL`` or ``large``."""
+    import os
+
+    def _get(k: str) -> str:
+        v = os.environ.get(k)
+        if v:
+            return v
+        try:
+            from ..core.credentials import read_env_file
+            return read_env_file().get(k, "") or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    base = _get("OPENAI_BASE_URL") or _get("OPENAI_API_BASE")
+    key = _get("OPENAI_API_KEY")
+    if not (base and key):
+        return None
+    return base, key, (_get("REACHY_EXPRESS_LLM_MODEL") or "large")
+
+
 def classify_notification(req: NotificationRequest, *,
                           model: str | None = None) -> NotificationClassification | None:
     """Use the expression LLM (gemma-4-26B-A4B-it by default, audited 6/6
@@ -52,25 +79,40 @@ def classify_notification(req: NotificationRequest, *,
     `data.classified`; that path bypasses the LLM entirely.
     """
     try:
-        from ..llm.llm_models import EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token
         import instructor
         from openai import OpenAI
     except Exception as e:
         log.warning("classify_notification: missing deps: %s", e)
         return None
 
-    token = hf_token()
-    if not token:
-        log.warning("classify_notification: no HF_TOKEN; skipping classification")
-        return None
+    # Prefer an OpenAI-compatible analysis endpoint (local / LiteLLM proxy) when
+    # configured; otherwise fall back to the HF router. Either way it's the same
+    # OpenAI client + instructor structured-output path below.
+    endpoint = _openai_compat_endpoint()
+    if endpoint is not None:
+        base_url, api_key, default_model = endpoint
+    else:
+        try:
+            from ..llm.llm_models import (
+                EXPRESSION_DEFAULT_MODEL_ID, hf_router_base_url, hf_token,
+            )
+        except Exception as e:  # noqa: BLE001
+            log.warning("classify_notification: missing HF deps: %s", e)
+            return None
+        api_key = hf_token()
+        if not api_key:
+            log.warning("classify_notification: no analysis LLM configured "
+                        "(set OPENAI_BASE_URL+OPENAI_API_KEY, or HF_TOKEN)")
+            return None
+        base_url, default_model = hf_router_base_url(), EXPRESSION_DEFAULT_MODEL_ID
 
-    chosen_model = model or EXPRESSION_DEFAULT_MODEL_ID
+    chosen_model = model or default_model
     user_msg = req.message
     if req.title:
         user_msg = f"{req.title}: {req.message}"
 
     try:
-        base = OpenAI(api_key=token, base_url=hf_router_base_url(), timeout=20.0)
+        base = OpenAI(api_key=api_key, base_url=base_url, timeout=20.0)
         client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
         result = client.chat.completions.create(
             model=chosen_model,

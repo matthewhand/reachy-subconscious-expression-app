@@ -490,6 +490,19 @@ class SlackClient:
         msgs.reverse()  # Slack returns newest→oldest; hand back oldest→newest
         return {"ok": True, "messages": msgs}
 
+    def set_status(self, text: str, *, emoji: str = "",
+                   expiration: int = 0) -> dict:
+        """users.profile.set — set THIS bot user's custom status (text +
+        emoji). Empty text AND emoji clears it. Needs the ``users.profile:write``
+        scope. Returns the API result dict; never raises."""
+        profile = {
+            "status_text": (text or "")[:100],
+            "status_emoji": emoji or "",
+            "status_expiration": int(expiration or 0),
+        }
+        return self._api_post("users.profile.set",
+                              {"profile": json.dumps(profile)}, as_form=True)
+
 
 # --- the Integration -----------------------------------------------------
 

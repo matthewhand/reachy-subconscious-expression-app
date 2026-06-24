@@ -144,3 +144,42 @@ def test_poll_channel_error_is_skipped():
     cl = _FakeClient({"C1": {"ok": False, "error": "missing_scope"}})
     q = _FakeQueue()
     assert slack_monitor.poll_once(client=cl, queue=q) == 0  # skipped, no crash
+
+
+# ---- bot status ("relaying to the robot") --------------------------------
+
+class _StatusClient:
+    def __init__(self):
+        self.calls = []
+
+    def set_status(self, text, *, emoji="", expiration=0):
+        self.calls.append((text, emoji))
+        return {"ok": True}
+
+
+def test_sync_bot_status_set_while_monitoring():
+    slack_monitor.set_monitor("C1", monitor=True, name="hive")
+    cl = _StatusClient()
+    assert slack_monitor.sync_bot_status(client=cl) == {"ok": True}
+    assert cl.calls == [("Notifying via Reachy", ":robot_face:")]
+
+
+def test_sync_bot_status_cleared_when_none_monitored():
+    cl = _StatusClient()  # no monitors configured
+    slack_monitor.sync_bot_status(client=cl)
+    assert cl.calls == [("", "")]  # cleared
+
+
+def test_set_status_calls_users_profile_set():
+    c = slack.SlackClient("xoxb")
+    sent = {}
+
+    def fake_urlopen(req):
+        sent["url"] = req.full_url
+        sent["data"] = req.data or b""
+        return (200, b'{"ok": true}')
+
+    c._urlopen = fake_urlopen
+    assert c.set_status("Notifying via Reachy", emoji=":robot_face:") == {"ok": True}
+    assert sent["url"].endswith("/users.profile.set")
+    assert b"status_text" in sent["data"] and b"robot_face" in sent["data"]

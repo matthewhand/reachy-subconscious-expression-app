@@ -217,6 +217,13 @@ def register(app) -> None:
                 name=body.get("name"), policy=body.get("policy"))
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        # Reflect "I'm relaying to the robot" on the bot's Slack status (set
+        # while ≥1 channel is watched, cleared when none). Best-effort — a
+        # missing users.profile:write scope must not fail the toggle.
+        try:
+            slack_monitor.sync_bot_status()
+        except Exception:  # noqa: BLE001
+            pass
         return JSONResponse({"ok": True, "monitors": mons})
 
     @app.post("/integrations/test", tags=["control"], dependencies=_FAMILY,

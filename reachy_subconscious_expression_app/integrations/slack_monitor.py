@@ -44,6 +44,14 @@ DEFAULT_POLICY = "all"
 ENV_POLL_S = "REACHY_SLACK_MONITOR_POLL_S"
 _DEFAULT_POLL_S = 30.0
 
+# Bot Slack status while ≥1 channel is monitored (cleared when none). Shown on
+# the bot's profile so people in the workspace can see it's relaying to the
+# physical robot. Needs the ``users.profile:write`` scope.
+ENV_STATUS_TEXT = "REACHY_SLACK_STATUS_TEXT"
+ENV_STATUS_EMOJI = "REACHY_SLACK_STATUS_EMOJI"
+_DEFAULT_STATUS_TEXT = "Notifying via Reachy"
+_DEFAULT_STATUS_EMOJI = ":robot_face:"
+
 
 # ---- small JSON file helpers ---------------------------------------------
 
@@ -128,6 +136,43 @@ def _passes_policy(msg: dict, policy: str) -> bool:
     if policy == "mentions":
         return "<@" in (msg.get("text") or "")  # any @mention
     return True  # 'all'
+
+
+# ---- bot status (reflects "I'm relaying to the robot") -------------------
+
+def sync_bot_status(*, client=None) -> dict | None:
+    """Reflect the monitor state in the bot's Slack profile status: set a custom
+    status (default "Notifying via Reachy" 🤖) while ANY channel is monitored,
+    and CLEAR it when none are. Idempotent + best-effort — never raises; returns
+    the API result, or None when skipped (no token). Needs the
+    ``users.profile:write`` scope (a ``missing_scope`` result is logged, not
+    raised)."""
+    active = bool(monitors())
+    if client is not None:
+        cl = client
+    else:
+        from .slack import KEY_BOT_TOKEN, SlackClient, _secret
+        token = _secret(KEY_BOT_TOKEN)
+        if not token:
+            return None
+        cl = SlackClient(token)
+    if active:
+        text = os.environ.get(ENV_STATUS_TEXT) or _DEFAULT_STATUS_TEXT
+        emoji = os.environ.get(ENV_STATUS_EMOJI) or _DEFAULT_STATUS_EMOJI
+    else:
+        text, emoji = "", ""  # clear
+    try:
+        res = cl.set_status(text, emoji=emoji)
+        if not res.get("ok"):
+            log.warning("slack_monitor: set bot status failed: %s "
+                        "(needs users.profile:write scope)", res.get("error"))
+        else:
+            log.info("slack_monitor: bot status %s",
+                     "set: %r" % text if active else "cleared")
+        return res
+    except Exception:  # noqa: BLE001
+        log.exception("slack_monitor: set bot status raised (non-fatal)")
+        return None
 
 
 # ---- the poll ------------------------------------------------------------
