@@ -121,23 +121,12 @@ def register(app) -> None:
     @app.get("/overview", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def overview(request: Request) -> HTMLResponse:
-        from reachy_subconscious_expression_app.identity.personas import (
-            list_personas, default_persona, current_persona,
-        )
-        from reachy_subconscious_expression_app.guardian.orchestrator import (
-            resolve_wake_models,
-        )
         # M61 — server-rendered service-routing board (same rows as
         # GET /routing). build_routing_board never raises (per-probe
         # degrade-to-unknown), so the overview render can't break.
         from .routing import ROUTING_NOTE, build_routing_board
-        armed = set(resolve_wake_models())
         return _render(
             request, "overview",
-            personas=list_personas(),
-            default_id=default_persona().id,
-            current_id=current_persona().id,
-            armed=armed,
             routing=build_routing_board(),
             routing_note=ROUTING_NOTE,
         )

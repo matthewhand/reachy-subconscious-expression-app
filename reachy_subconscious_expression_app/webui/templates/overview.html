@@ -3,11 +3,6 @@
 {% from "_macros.html" import collapsible, collapsible_persist_script, collapsible_controls %}
 {% block content %}
 
-<section class="hero">
-  <h2>Reachy, present.</h2>
-  <p class="muted">Say a wake-word and the matching persona wakes, announces itself in its own voice, and starts listening. Each persona has its own attitude, voice, and the jobs it's built for.</p>
-</section>
-
 <section>
   <h3>Live</h3>
 
@@ -393,64 +388,6 @@
         </tr>
       {% else %}
         <tr><td colspan="5">{{ empty_state('No service routes configured.', 'Add backend endpoints to see routing here.', testid='routing-empty') }}</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% endcall %}
-</section>
-
-<section style="margin-top:24px">
-  {% call collapsible('Personas & wake-words', 'ov-personas') %}
-  <p class="muted">
-    Whichever wake-word you say summons that persona — armed words are live now.
-    <code>alexa</code> is armed as the Guard-mode <em>action</em> word (it toggles the
-    watchful patrol, M86 — not a persona summon); <code>okay_computer</code> is the
-    help/announce action word; <code>stop</code> is the stop-word.
-    Manage the full set on the <a href="/personas">Personas</a> and <a href="/wake_words">Wake Words</a> tabs.
-  </p>
-
-  <div class="persona-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:12px">
-    {% for p in personas %}
-      <div class="persona-card{{ ' selected' if p.id == current_id else '' }}{{ ' item--unavailable' if p.id not in armed else '' }}"
-           {% if p.id not in armed %}title="Wake word not armed — this persona won't respond to voice"{% endif %}
-           style="border:1px solid var(--border,#333);border-radius:10px;padding:14px;
-                  {% if p.id == current_id %}box-shadow:0 0 0 2px var(--accent,#4a9eff);{% endif %}">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
-          <strong style="font-size:16px">{{ p.name }}</strong>
-          <span>
-            {% if p.id == current_id %}<span class="badge on-device t-ok">(active)</span>{% endif %}
-            {% if p.id == default_id %}<span class="badge muted">(default)</span>{% endif %}
-            {% if p.id in armed %}<span class="badge on-device">armed</span>{% else %}<span class="badge cloud">off</span>{% endif %}
-          </span>
-        </div>
-        <div class="muted" style="font-size:12px;margin:4px 0 8px">{{ p.role }}</div>
-        <table style="width:100%;font-size:12px">
-          <tr><td class="muted" style="width:80px">wake-word</td><td><code>{{ p.id }}</code></td></tr>
-          <tr><td class="muted">voice</td><td><code>{{ p.voice }}</code></td></tr>
-          <tr><td class="muted">on wake</td><td>&ldquo;{{ p.greeting }}&rdquo;</td></tr>
-          <tr><td class="muted">gesture</td><td><code>{{ p.wake_emotion }}</code></td></tr>
-        </table>
-      </div>
-    {% endfor %}
-  </div>
-  {% endcall %}
-</section>
-
-<section style="margin-top:24px">
-  {% call collapsible('Wake-word → persona → voice (quick map)', 'ov-quickmap') %}
-  <div class="scroll-x">
-  <table class="personas">
-    <thead><tr><th>Say&hellip;</th><th>Wakes</th><th>Role</th><th>Voice</th><th>Armed</th></tr></thead>
-    <tbody>
-      {% for p in personas %}
-        <tr class="{{ 'selected' if p.id == current_id else '' }}">
-          <td><code>{{ p.id }}</code></td>
-          <td><strong>{{ p.name }}</strong></td>
-          <td class="muted">{{ p.role }}</td>
-          <td><code>{{ p.voice }}</code></td>
-          <td>{% if p.id in armed %}✅{% else %}—{% endif %}</td>
-        </tr>
       {% endfor %}
     </tbody>
   </table>
