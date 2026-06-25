@@ -49,7 +49,7 @@ DELEGATE_TOOL_NAME = "delegate_to_agent"
 
 # Default ceiling on how long the tool waits for the agent before returning a
 # "still working" message. Kept modest so the conversation isn't left hanging.
-DEFAULT_TOOL_TIMEOUT_S = 60.0
+DEFAULT_TOOL_TIMEOUT_S = 180.0
 
 _DESCRIPTION = (
     "Delegate a self-contained task to a more capable background AI agent and "
@@ -268,3 +268,157 @@ def remove_agent_tool(token) -> None:
         log.info("removed conv delegate_to_agent tool")
     except Exception:
         log.debug("agent-tool remove failed (non-fatal)", exc_info=True)
+
+
+# ---------------------------------------------------------------------------
+# SubmitAgentTaskTool — fire-and-forget variant (M84)
+#
+# Unlike DelegateToAgentTool (which blocks until the run finishes),
+# this tool submits the task, records the run_id in pending_agent_runs.json,
+# and returns immediately. Guardian's _agent_run_watcher_loop polls that
+# file and delivers the result as a notification (TTS + WebUI) once done.
+#
+# Install/remove mirrors the existing pattern so the conv manager can use
+# one try/finally to clean up both tools.
+# ---------------------------------------------------------------------------
+
+SUBMIT_TOOL_NAME = "submit_agent_task"
+
+_SUBMIT_DESCRIPTION = (
+    "Submit a task to a capable background AI agent and return immediately — "
+    "you won't wait for the answer here. Use this for tasks that will take a "
+    "while (model warm-up, heavy research, long computation). Tell the user "
+    "you've submitted it and Reachy will announce the result when it's ready. "
+    "The agent cannot see this conversation, so write a complete, standalone "
+    "task description. Results arrive via the notification system (spoken aloud)."
+)
+# TODO: the model now has two overlapping delegation tools — delegate_to_agent
+# (blocks up to 180 s, returns inline) and submit_agent_task (returns at once,
+# result arrives later as a notification). The descriptions steer the model but
+# there is no hard enforcement. Options:
+#   A. Drop delegate_to_agent entirely and always use the async path — simpler
+#      but loses the "answer in the same breath" UX for fast Hermes responses.
+#   B. Add a "fast_task" vs "slow_task" split — delegate if estimated < N s,
+#      submit otherwise. Needs Hermes to expose a rough ETA or we guess by task.
+#   C. Keep both; tune descriptions to make the tradeoff more explicit (current
+#      approach). Monitor which the model actually picks in practice before
+#      committing to A or B.
+
+_SUBMIT_PARAMETERS_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "task": {
+            "type": "string",
+            "description": (
+                "The complete, self-contained task or question for the agent. "
+                "Include all needed context — the agent can't see the chat."
+            ),
+        }
+    },
+    "required": ["task"],
+}
+
+
+async def _default_submit_runner(task: str) -> Dict[str, Any]:
+    """Submit to the agent and record the run_id in pending_runs. Returns
+    immediately — does not wait for the run to complete."""
+    from ..agents.registry import selected_agent
+    from ..agents import pending_runs
+
+    agent = selected_agent()
+    if getattr(agent, "name", "none") == "none":
+        return {
+            "status": "unavailable",
+            "detail": (
+                "No background agent is configured. Tell the user you can't "
+                "submit tasks until one is set up in the WebUI."
+            ),
+        }
+
+    handle = await agent.submit(input=task)
+    pending_runs.append(handle.run_id, task)
+    log.info("submit_agent_task: run %s queued for async callback", handle.run_id)
+    return {
+        "status": "submitted",
+        "run_id": handle.run_id,
+        "detail": (
+            "Task submitted. Tell the user you've sent it off and Reachy will "
+            "announce the result aloud when the agent finishes."
+        ),
+    }
+
+
+class SubmitAgentTaskTool:
+    """Fire-and-forget conv tool. Submits to the agent and returns at once;
+    the guardian's run-watcher delivers the answer via the notification queue."""
+
+    name = SUBMIT_TOOL_NAME
+    description = _SUBMIT_DESCRIPTION
+    parameters_schema = _SUBMIT_PARAMETERS_SCHEMA
+
+    def __init__(
+        self,
+        runner: Callable[[str], Awaitable[Dict[str, Any]]] = _default_submit_runner,
+    ) -> None:
+        self._runner = runner
+
+    def spec(self) -> Dict[str, Any]:
+        return {
+            "type": "function",
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters_schema,
+        }
+
+    async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
+        task = str(kwargs.get("task") or "").strip()
+        if not task:
+            return {"status": "error", "detail": "No task was provided."}
+        log.info("submit_agent_task: submitting (%d chars)", len(task))
+        try:
+            return await self._runner(task)
+        except Exception:
+            log.exception("submit_agent_task: runner raised")
+            return {
+                "status": "error",
+                "detail": "Could not reach the background agent.",
+            }
+
+
+def install_submit_agent_tool(tool: SubmitAgentTaskTool | None = None):
+    """Add ``submit_agent_task`` to conv's registry for this session.
+    Returns a restore token for :func:`remove_submit_agent_tool`, or ``None``."""
+    try:
+        import reachy_mini_conversation_app.tools.core_tools as core
+    except Exception:
+        log.debug("conv core_tools not importable — submit-tool install skipped",
+                  exc_info=True)
+        return None
+    try:
+        tool = tool or SubmitAgentTaskTool()
+        saved_tools = dict(core.ALL_TOOLS)
+        saved_specs = list(core.ALL_TOOL_SPECS)
+        core.ALL_TOOLS = {**core.ALL_TOOLS, SUBMIT_TOOL_NAME: tool}
+        specs = [s for s in core.ALL_TOOL_SPECS if s.get("name") != SUBMIT_TOOL_NAME]
+        specs.append(tool.spec())
+        core.ALL_TOOL_SPECS = specs
+        log.info("installed conv submit_agent_task tool")
+        return (saved_tools, saved_specs)
+    except Exception:
+        log.exception("submit-tool install failed (non-fatal)")
+        return None
+
+
+def remove_submit_agent_tool(token) -> None:
+    """Restore conv's registry from an :func:`install_submit_agent_tool` token.
+    Safe with ``None``."""
+    if token is None:
+        return
+    try:
+        import reachy_mini_conversation_app.tools.core_tools as core
+        saved_tools, saved_specs = token
+        core.ALL_TOOLS = saved_tools
+        core.ALL_TOOL_SPECS = saved_specs
+        log.info("removed conv submit_agent_task tool")
+    except Exception:
+        log.debug("submit-tool remove failed (non-fatal)", exc_info=True)

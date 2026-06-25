@@ -761,6 +761,14 @@ class Guardian:
         )
         self._supervisor_thread.start()
 
+        # M84 — async agent-run callback watcher. Polls pending_agent_runs.json
+        # for submitted Hermes runs and delivers results as notifications.
+        self._agent_run_watcher_thread = threading.Thread(
+            target=self._agent_run_watcher_loop,
+            name="guardian-agent-run-watcher", daemon=True,
+        )
+        self._agent_run_watcher_thread.start()
+
         # On-boot mode: the operator picks what the robot does on power-up —
         # 'awake' (default IDLE), 'guard' (vacation sentry — enter guard once the
         # subconscious has energised the motors), or 'sleep' (rest until a
@@ -2798,6 +2806,98 @@ class Guardian:
     # that still references _watchdog_loop keeps working. Schedule for
     # removal after one release cycle.
     _watchdog_loop = _inactivity_loop
+
+    def _agent_run_watcher_loop(self) -> None:
+        """M84 — poll pending_agent_runs.json and deliver results as notifications.
+
+        SubmitAgentTaskTool (conv) appends a run_id here on submit and returns
+        to the conversation immediately.  This loop checks the authoritative
+        Hermes ``/v1/runs/{id}`` endpoint every ``POLL_S`` seconds.  On a
+        terminal status it enqueues a notification (spoken via TTS + shown in
+        WebUI) and removes the run from the pending list.
+
+        Uses ``asyncio.run()`` per iteration so we can reuse the async
+        HermesAgent client without needing a persistent event loop.
+        """
+        # TODO: if Hermes ever gains a push/webhook callback, replace the
+        # poll loop with a persistent SSE subscription per run on a dedicated
+        # asyncio loop (like MCPHost's daemon thread). asyncio.run() per tick
+        # is fine for now but spins up a fresh event loop every 15 s.
+        import asyncio
+
+        POLL_S = 15.0
+
+        while not self._stop.is_set():
+            self._stop.wait(POLL_S)
+            if self._stop.is_set():
+                break
+            try:
+                self._agent_run_watcher_tick()
+            except Exception:
+                log.exception("agent-run-watcher: tick failed")
+
+    def _agent_run_watcher_tick(self) -> None:
+        """Single iteration of the run-watcher — split out for testability."""
+        import asyncio
+        from ..agents import pending_runs
+        from ..agents.hermes import HermesAgent
+        from ..notifications.models import NotificationRequest
+        from ..notifications.nqueue import default_queue
+
+        runs = pending_runs.read_all()
+        if not runs:
+            return
+
+        agent = HermesAgent()
+        if not agent.is_configured():
+            return
+
+        async def _check_one(run: dict) -> None:
+            run_id = run.get("run_id")
+            if not run_id:
+                return
+            try:
+                final = await agent.final(run_id)
+            except Exception:
+                log.warning("agent-run-watcher: final() failed for %s",
+                            run_id, exc_info=True)
+                return
+
+            status = final.get("status") or "unknown"
+            if status not in ("completed", "failed", "cancelled"):
+                log.debug("agent-run-watcher: run %s still %s", run_id, status)
+                return
+
+            task_label = run.get("task_summary", "your task")[:80]
+            output = (final.get("output") or "").strip()
+
+            if status == "completed" and output:
+                message = f"Agent result for '{task_label}': {output}"
+                urgency = "high"
+            else:
+                err = final.get("error") or "no output returned"
+                message = f"Agent task '{task_label}' {status}: {err}"
+                urgency = "medium"
+
+            try:
+                default_queue().enqueue(
+                    NotificationRequest(
+                        message=message,
+                        title="Agent task complete",
+                        source="hermes",
+                        urgency=urgency,
+                    ),
+                    source="hermes",
+                )
+                log.info("agent-run-watcher: run %s %s → notification queued",
+                         run_id, status)
+            except Exception:
+                log.warning("agent-run-watcher: enqueue failed for %s",
+                            run_id, exc_info=True)
+
+            pending_runs.remove(run_id)
+
+        asyncio.run(asyncio.gather(*(_check_one(r) for r in runs)))
 
     def _request_poll_loop(self) -> None:
         """Poll the guardian-request file for control verbs from the WebUI.

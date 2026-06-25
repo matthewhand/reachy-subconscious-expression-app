@@ -34,7 +34,10 @@ import threading
 
 from ..core.queue import DesiresQueue
 from ..audio.volume import VolumeController
-from .conv_agent_tool import install_agent_tool, remove_agent_tool
+from .conv_agent_tool import (
+    install_agent_tool, remove_agent_tool,
+    install_submit_agent_tool, remove_submit_agent_tool,
+)
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
@@ -286,6 +289,9 @@ class ConvManager:
             # dead in folded mode) async heartbeat/inject-file path. Installed after
             # the sleep tool so the LIFO restore in finally unwinds cleanly.
             self._agent_tool_token = install_agent_tool()
+            # M84 — fire-and-forget variant: submit and return immediately;
+            # guardian watcher delivers the result as a notification.
+            self._submit_agent_tool_token = install_submit_agent_tool()
 
             # M88 — give the conv model a WORKING camera/"look" tool. The vendor
             # camera tool reads from deps.camera_worker, which is None when we run
@@ -383,6 +389,7 @@ class ConvManager:
                 getattr(self, "_introspection_tool_token", None))
             remove_silence_tool(getattr(self, "_silence_tool_token", None))
             remove_camera_tool(getattr(self, "_camera_tool_token", None))
+            remove_submit_agent_tool(getattr(self, "_submit_agent_tool_token", None))
             remove_agent_tool(getattr(self, "_agent_tool_token", None))
             remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
             restore_motion_tools(getattr(self, "_tools_token", None))
