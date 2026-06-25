@@ -2837,10 +2837,17 @@ class Guardian:
                 log.exception("agent-run-watcher: tick failed")
 
     def _agent_run_watcher_tick(self) -> None:
-        """Single iteration of the run-watcher — split out for testability."""
-        import asyncio
+        """Single iteration of the run-watcher — split out for testability.
+
+        Intentionally synchronous + urllib-only so it works safely in a
+        background thread without requiring an asyncio event loop (Python 3.12+
+        changed thread event-loop semantics; asyncio.run() in a guardian
+        worker thread is unreliable)."""
+        import json
+        import urllib.error
+        import urllib.request
         from ..agents import pending_runs
-        from ..agents.hermes import HermesAgent
+        from ..agents.hermes import hermes_url, hermes_key
         from ..notifications.models import NotificationRequest
         from ..notifications.nqueue import default_queue
 
@@ -2848,25 +2855,33 @@ class Guardian:
         if not runs:
             return
 
-        agent = HermesAgent()
-        if not agent.is_configured():
+        url_base = hermes_url()
+        if not url_base:
             return
 
-        async def _check_one(run: dict) -> None:
+        headers = {"Accept": "application/json"}
+        key = hermes_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+
+        for run in runs:
             run_id = run.get("run_id")
             if not run_id:
-                return
+                continue
             try:
-                final = await agent.final(run_id)
+                req = urllib.request.Request(
+                    f"{url_base}/v1/runs/{run_id}", headers=headers)
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    final = json.loads(resp.read())
             except Exception:
                 log.warning("agent-run-watcher: final() failed for %s",
                             run_id, exc_info=True)
-                return
+                continue
 
             status = final.get("status") or "unknown"
             if status not in ("completed", "failed", "cancelled"):
                 log.debug("agent-run-watcher: run %s still %s", run_id, status)
-                return
+                continue
 
             task_label = run.get("task_summary", "your task")[:80]
             output = (final.get("output") or "").strip()
@@ -2896,8 +2911,6 @@ class Guardian:
                             run_id, exc_info=True)
 
             pending_runs.remove(run_id)
-
-        asyncio.run(asyncio.gather(*(_check_one(r) for r in runs)))
 
     def _request_poll_loop(self) -> None:
         """Poll the guardian-request file for control verbs from the WebUI.
