@@ -115,6 +115,19 @@ export function guardianFlags(guardian) {
   };
 }
 
+// Format a body-yaw value (radians) as a short degree string.
+function _yawDeg(rad) {
+  if (rad == null || !isFinite(rad)) return null;
+  const deg = Math.round(rad * 180 / Math.PI);
+  return `${deg >= 0 ? '+' : ''}${deg}°`;
+}
+
+// Shorten a primitive name for the callout label (strip snake_case noise).
+function _primLabel(name) {
+  if (!name) return null;
+  return name.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 18);
+}
+
 export function mount(root) {
   if (!root) return null;
   const boxes = {};
@@ -122,11 +135,25 @@ export function mount(root) {
     boxes[el.getAttribute('data-part')] = el;
   });
 
+  // Capture original label text for each box so we can restore them.
+  const originalLabel = {};
+  Object.entries(boxes).forEach(([part, el]) => {
+    const t = el.querySelector('text');
+    if (t) originalLabel[part] = t.textContent;
+  });
+
+  function _setLabel(part, text) {
+    const t = boxes[part] && boxes[part].querySelector('text');
+    if (t) t.textContent = text != null ? text : (originalLabel[part] || part);
+  }
+
   const live = {
     motion: _emptyMotion(),
     guardian: { mic: false, speaker: false },
     camera: false,
     speakerPulseUntil: 0,
+    expr: null,       // current_primitive when motors active (expression/dance)
+    yawRad: null,     // latest body-yaw reading (radians)
   };
   let prevJp = null;
   let lastAnnounceTs;
@@ -148,6 +175,22 @@ export function mount(root) {
       const el = boxes[part];
       if (el) el.classList.toggle('hud-on', !!on[part]);
     });
+
+    // Label priority: expression/dance running → show primitive name on
+    // head + neck + base (mutually exclusive with motor-angle display).
+    // Otherwise show the live yaw angle on the base callout.
+    if (live.expr) {
+      const label = _primLabel(live.expr);
+      _setLabel('head', label);
+      _setLabel('neck', label);
+      _setLabel('base', label);
+    } else {
+      _setLabel('head', null);  // restore original
+      _setLabel('neck', null);  // restore original
+      const yaw = _yawDeg(live.yawRad);
+      _setLabel('base', yaw ? `body yaw · ${yaw}` : null);
+    }
+
     // Re-render once when the announce pulse expires so the fade starts.
     if (live.speakerPulseUntil > now && !live.guardian.speaker) {
       clearTimeout(pulseTimer);
@@ -160,12 +203,22 @@ export function mount(root) {
     const jp = signals.joint_positions || null;
     if (jp) {
       live.motion = motionFlags(prevJp, jp);
+      // Extract body yaw from head[0] in the 7-tuple layout.
+      if (Array.isArray(jp.head) && jp.head.length === 7) {
+        live.yawRad = jp.head[0];
+      }
     } else if (motorFallbackActive(signals.motor_controller)) {
       live.motion = Object.assign(_emptyMotion(), { head: true, neck: true });
     } else {
       live.motion = _emptyMotion();
     }
     prevJp = jp;
+
+    // Track active expression/dance — only while motors are moving so the
+    // label clears as soon as the primitive finishes (motors_at_rest → true).
+    const mc = signals.motor_controller || {};
+    live.expr = (mc.current_primitive && mc.motors_at_rest === false)
+      ? mc.current_primitive : null;
 
     const ann = signals.last_announce;
     const ts = ann && ann.timestamp;

@@ -121,25 +121,30 @@ def register(app) -> None:
     @app.get("/overview", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def overview(request: Request) -> HTMLResponse:
+        from .routing import ROUTING_NOTE, build_routing_board
         from reachy_subconscious_expression_app.identity.personas import (
-            list_personas, default_persona, current_persona,
+            list_personas,
         )
         from reachy_subconscious_expression_app.guardian.orchestrator import (
             resolve_wake_models,
         )
-        # M61 — server-rendered service-routing board (same rows as
-        # GET /routing). build_routing_board never raises (per-probe
-        # degrade-to-unknown), so the overview render can't break.
-        from .routing import ROUTING_NOTE, build_routing_board
-        armed = set(resolve_wake_models())
+        from .. import hud as hud2d
+
+        mcp_bridge_count = 0
+        try:
+            from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
+            mcp_bridge_count = len(MCPRegistry().list_enabled())
+        except Exception:
+            pass
+
         return _render(
             request, "overview",
-            personas=list_personas(),
-            default_id=default_persona().id,
-            current_id=current_persona().id,
-            armed=armed,
             routing=build_routing_board(),
             routing_note=ROUTING_NOTE,
+            hud_2d=hud2d.enabled(),
+            personas=list_personas(),
+            armed=set(resolve_wake_models()),
+            mcp_bridge_count=mcp_bridge_count,
         )
 
     def _wake_armed_payload() -> dict:
@@ -743,13 +748,7 @@ def register(app) -> None:
     async def signals(request: Request) -> HTMLResponse:
         # Read-only telemetry. (The M71 simulate-wake picker moved to the
         # Motors tab along with the rest of the operator controls.)
-        # M92 — `hud_2d` gates the 2D HUD section server-side: the template
-        # only emits the HUD markup while the registry toggle (Settings →
-        # "2D HUD", default on) is on. Read at request time so a flip shows
-        # up on the next page load without a restart.
-        from .. import hud as hud2d
-        return _render(request, "signals", snap=src.signals_snapshot(),
-                       hud_2d=hud2d.enabled())
+        return _render(request, "signals", snap=src.signals_snapshot())
 
     @app.get("/skills", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)

@@ -3,112 +3,189 @@
 {% from "_macros.html" import collapsible, collapsible_persist_script, collapsible_controls %}
 {% block content %}
 
-<section class="hero">
-  <h2>Reachy, present.</h2>
-  <p class="muted">Say a wake-word and the matching persona wakes, announces itself in its own voice, and starts listening. Each persona has its own attitude, voice, and the jobs it's built for.</p>
-</section>
-
 <section>
   <h3>Live</h3>
 
-  <!-- Live lifecycle state — same /state contract the Signals tab reads
-       (M59.1 guardian-state). Polls every 3s. -->
   <div x-data="{
         guardian: null,
         persona: null,
-        poll: null,
-        stateErr: false,
-        // Live-data freshness watchdog (mirrors the Motors tab chip). lastOk =
-        // ms timestamp of the most recent SUCCESSFUL /state poll; null until
-        // first success. nowTick advances every 1s so the chip re-renders even
-        // when no new poll lands. Stale threshold 5s (this panel polls every 3s).
-        lastOk: null,
-        nowTick: Date.now(),
-        freshAge() { return this.lastOk === null ? null : Math.floor((this.nowTick - this.lastOk) / 1000); },
-        freshStale() { const a = this.freshAge(); return a !== null && a > 5; },
-        freshLabel() {
-          const a = this.freshAge();
-          if (a === null) return 'connecting…';
-          return 'updated ' + a + 's ago';
-        },
+        diaryEntries: [],
+        wsOk: false,
+        _ws: null,
         stateColor(s) {
           const map = {
-            SLEEPING:  'var(--state-sleeping)',
-            IDLE:      'var(--state-idle)',
-            LISTENING: 'var(--state-listening)',
-            THINKING:  'var(--state-animating)',
-            SPEAKING:  'var(--state-conversing)',
-            MUTED:     'var(--state-blocked)',
+            SLEEPING: 'var(--state-sleeping)', IDLE: 'var(--state-idle)',
+            LISTENING: 'var(--state-listening)', THINKING: 'var(--state-animating)',
+            SPEAKING: 'var(--state-conversing)', MUTED: 'var(--state-blocked)',
           };
           return map[s] || 'var(--state-sleeping)';
         },
-        async fetchState() {
-          try {
-            const r = await fetch('/state');
-            const body = await r.json();
-            this.guardian = body.guardian;
-            this.persona = body.current_persona;
-            this.stateErr = false;
-            this.lastOk = Date.now(); // freshness watchdog: record last good poll
-          } catch (e) { console.warn('overview /state fetch failed', e); this.stateErr = true; }
+        timeAgo(ts) {
+          const s = Math.floor(Date.now() / 1000 - ts);
+          if (s < 5)   return 'just now';
+          if (s < 60)  return s + 's ago';
+          if (s < 3600) return Math.floor(s / 60) + 'm ago';
+          return Math.floor(s / 3600) + 'h ago';
+        },
+        connect() {
+          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          this._ws = new WebSocket(proto + '//' + location.host + '/ws/state');
+          this._ws.onmessage = (e) => {
+            try {
+              const d = JSON.parse(e.data);
+              this.guardian = d.guardian ?? null;
+              this.persona = d.current_persona ?? null;
+              this.diaryEntries = d.diary_recent ?? [];
+              this.wsOk = true;
+            } catch (_) {}
+          };
+          this._ws.onclose = () => { this.wsOk = false; setTimeout(() => this.connect(), 3000); };
+          this._ws.onerror = () => { this.wsOk = false; };
         },
       }"
-      x-init="fetchState(); this.poll = setInterval(() => fetchState(), 3000); setInterval(() => { nowTick = Date.now(); }, 1000)"
-      @destroy="clearInterval(poll)"
-      style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
-    <div class="t-danger" style="font-size:12px;padding:8px 12px;margin-bottom:12px"
-         x-show="stateErr" aria-live="polite">
-      Service unreachable — last known state shown
+      x-init="connect()"
+      @destroy="_ws?.close()">
+
+    <!-- Status row -->
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+      <span data-testid="overview-freshness"
+            :title="wsOk ? 'Live /ws/state connected' : 'WebSocket reconnecting…'"
+            :style="wsOk ? 'color:#86efac;font-size:12px' : 'color:#ffb38a;font-size:12px'"
+            x-text="wsOk ? '● live' : '○ reconnecting'"></span>
+      <span style="font-size:11px;color:#888">state:</span>
+      <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
+                    ';color:#fff;padding:3px 14px;border-radius:12px;' +
+                    'font-size:14px;font-weight:700;letter-spacing:0.5px;'"
+            x-text="guardian ? guardian.state : 'offline'"
+            data-testid="overview-state-badge"></span>
+      <span x-show="guardian && guardian.wake_word_armed === true"
+            class="t-ok" style="font-size:11px;font-weight:600">wake word ARMED</span>
+      <span x-show="guardian && guardian.wake_word_armed === false"
+            class="t-danger" style="font-size:11px;font-weight:600">wake word disarmed</span>
+      <span x-show="!guardian || guardian.wake_word_armed === null"
+            style="font-size:11px;color:#888">wake word: unknown</span>
+      <span style="margin-left:auto;font-size:11px;color:#888">persona:</span>
+      <span x-show="persona"
+            style="background:#1f3a5f;color:#cde;padding:3px 12px;border-radius:12px;font-size:13px;font-weight:700"
+            data-testid="overview-persona-badge"
+            x-text="persona ? persona.name : ''"></span>
+      <span x-show="!persona" style="font-size:11px;color:#666">none</span>
     </div>
-    <!-- Live-data freshness chip (QoL): green/muted when fresh (<=5s),
-         amber/danger when a poll has been missed (>5s). Shows 'connecting…'
-         before the first successful /state load. -->
-    <span class="chip" data-testid="overview-freshness"
-          :title="freshStale() ? 'Live feed may be stale — last successful poll was over 5s ago' : 'Live /state feed'"
-          :style="freshStale()
-            ? 'border-color:#ea580c;color:#ffb38a;font-size:12px'
-            : 'border-color:#16a34a;color:#86efac;font-size:12px'"
-          x-text="(lastOk === null ? '— ' : '● ') + freshLabel()"></span>
-    <span style="font-size:11px;color:#888">state:</span>
-    <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
-                  ';color:#fff;padding:3px 14px;border-radius:12px;' +
-                  'font-size:14px;font-weight:700;letter-spacing:0.5px;'"
-          x-text="guardian ? guardian.state : 'offline'"
-          data-testid="overview-state-badge"></span>
-    <span x-show="guardian && guardian.wake_word_armed === true"
-          class="t-ok" style="font-size:11px;font-weight:600">wake word ARMED</span>
-    <span x-show="guardian && guardian.wake_word_armed === false"
-          class="t-danger" style="font-size:11px;font-weight:600">wake word disarmed</span>
-    <span x-show="!guardian || guardian.wake_word_armed === null"
-          style="font-size:11px;color:#888">wake word: unknown</span>
 
-    <span style="margin-left:auto;font-size:11px;color:#888">persona:</span>
-    <span x-show="persona"
-          style="background:#1f3a5f;color:#cde;padding:3px 12px;border-radius:12px;font-size:13px;font-weight:700"
-          data-testid="overview-persona-badge"
-          x-text="persona ? persona.name : ''"></span>
-    <span x-show="!persona" style="font-size:11px;color:#666">none</span>
-  </div>
-
-  <div class="r3d-panel" data-testid="r3d-panel" style="min-height:260px">
-    <canvas id="reachy-3d" width="640" height="260"></canvas>
-    <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
-  </div>
-  <p class="muted" style="font-size:11px">Live URDF render mirroring the head + antenna joints over <code>/ws/state</code>. Drag to orbit.</p>
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "/static/vendor/three/three.module.min.js",
-      "three/": "/static/vendor/three/",
-      "three/addons/": "/static/vendor/three/examples/jsm/",
-      "three/examples/jsm/": "/static/vendor/three/examples/jsm/"
+    <!-- 3D render -->
+    <div class="r3d-panel" data-testid="r3d-panel" style="min-height:260px">
+      <canvas id="reachy-3d" width="640" height="260"></canvas>
+      <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
+    </div>
+    <p class="muted" style="font-size:11px">Live URDF render over <code>/ws/state</code>. Drag to orbit.</p>
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three/three.module.min.js",
+        "three/": "/static/vendor/three/",
+        "three/addons/": "/static/vendor/three/examples/jsm/",
+        "three/examples/jsm/": "/static/vendor/three/examples/jsm/"
+      }
     }
-  }
-  </script>
-  <script type="module" src="/static/vendor/three.min.js"></script>
-  <script type="module" src="/static/vendor/STLLoader.js"></script>
-  <script type="module" src="/static/vendor/urdf-loader.js"></script>
-  <script type="module" src="/static/robot_3d.js"></script>
+    </script>
+    <script type="module" src="/static/vendor/three.min.js"></script>
+    <script type="module" src="/static/vendor/STLLoader.js"></script>
+    <script type="module" src="/static/vendor/urdf-loader.js"></script>
+    <script type="module" src="/static/robot_3d.js"></script>
+
+    <!-- 2D HUD schematic — SVG extracted to _hud2d_svg.html for reuse -->
+    {% if hud_2d %}
+    <div class="hud2d" data-testid="hud-2d-section" style="margin-top:12px">
+      <style>
+        .hud2d svg { width: 100%; max-width: 760px; height: auto; display: block; }
+        .hud2d .hud-outline { stroke: var(--muted); fill: none; stroke-width: 1.5; }
+        .hud2d .hud-outline-fill { fill: var(--muted); stroke: none; }
+        .hud2d .hud-box .hud-frame {
+          fill: var(--bg-2); stroke: var(--border);
+          transition: stroke 1.8s ease, fill 1.8s ease, filter 1.8s ease;
+        }
+        .hud2d .hud-box text {
+          fill: var(--muted); font-family: var(--mono); font-size: 11px;
+          transition: fill 1.8s ease;
+        }
+        .hud2d .hud-box .hud-lead { stroke: var(--border); stroke-width: 1; transition: stroke 1.8s ease; }
+        .hud2d .hud-box .hud-dot { fill: var(--bg-3); transition: fill 1.8s ease; }
+        .hud2d .hud-box.hud-on .hud-frame {
+          stroke: var(--accent); fill: var(--accent-dim);
+          filter: drop-shadow(0 0 5px var(--accent));
+          transition: stroke .15s ease, fill .15s ease, filter .15s ease;
+        }
+        .hud2d .hud-box.hud-on text { fill: var(--fg); transition: fill .15s ease; }
+        .hud2d .hud-box.hud-on .hud-lead { stroke: var(--accent); transition: stroke .15s ease; }
+        .hud2d .hud-box.hud-on .hud-dot { fill: var(--accent); transition: fill .15s ease; }
+      </style>
+      <div id="hud-2d">{% include "_hud2d_svg.html" %}</div>
+      <script type="module">
+        import('/static/hud_2d.js')
+          .then(m => m.mount(document.getElementById('hud-2d')))
+          .catch(e => console.warn('hud_2d load failed', e));
+      </script>
+    </div>
+    {% endif %}
+
+    <!-- Recent activity diary — last 5 entries from WS feed, fading oldest -->
+    <div x-show="diaryEntries.length > 0" style="margin-top:14px">
+      <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px">
+        <span style="font-size:12px;font-weight:600;color:var(--muted)">Recent activity</span>
+        <a href="/diary" style="font-size:11px;color:var(--accent);text-decoration:none">full diary →</a>
+      </div>
+      <template x-for="(e, i) in diaryEntries" :key="e.ts">
+        <a href="/diary" style="display:flex;align-items:center;gap:8px;
+                                padding:4px 0;text-decoration:none;
+                                border-bottom:1px solid var(--border);"
+           :style="'opacity:' + [1, 0.75, 0.55, 0.38, 0.22][i]">
+          <code style="font-size:12px;color:var(--fg)" x-text="e.primitive || '—'"></code>
+          <span style="font-size:11px;color:var(--muted)" x-text="timeAgo(e.ts)"></span>
+          <span x-show="e.facing_down || e.tilted"
+                style="font-size:11px;color:#f59e0b" title="head ended off-neutral">⚠</span>
+        </a>
+      </template>
+    </div>
+
+  </div>
+</section>
+
+<section style="margin-top:24px" data-testid="ov-capabilities">
+  <h3>Capabilities</h3>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <div>
+      <span class="muted" style="font-size:12px;margin-right:8px">Chat tools:</span>
+      {% set chat_tools = [
+        ("dance", "robot dance"),
+        ("play_emotion", "facial expression"),
+        ("move_head", "head movement"),
+        ("head_tracking", "gaze tracking"),
+        ("camera", "take photo"),
+        ("go_to_sleep", "sleep command"),
+        ("delegate_to_agent", "delegate task"),
+        ("submit_agent_task", "background task"),
+      ] %}
+      {% for name, _ in chat_tools %}
+        <span class="chip" style="font-size:11px;margin:2px">{{ name }}</span>
+      {% endfor %}
+      {% if mcp_bridge_count %}
+        <a href="/integrations" style="font-size:11px;margin:2px;text-decoration:none">
+          <span class="chip" style="font-size:11px;border-color:var(--accent);color:var(--accent)">
+            +{{ mcp_bridge_count }} via MCP bridge{{ 's' if mcp_bridge_count != 1 else '' }}
+          </span>
+        </a>
+      {% endif %}
+    </div>
+    <div>
+      <span class="muted" style="font-size:12px;margin-right:8px">Wake-word modes:</span>
+      {% for p in personas %}
+        <span class="chip" style="font-size:11px;margin:2px;{% if p.id in armed %}border-color:var(--accent);color:var(--accent){% endif %}">
+          {{ p.name }}{% if p.id in armed %} ●{% else %} ○{% endif %}
+        </span>
+      {% endfor %}
+      <a href="/wake_words" class="muted" style="font-size:11px;margin-left:6px">manage →</a>
+    </div>
+  </div>
 </section>
 
 <!-- Quick controls (M86+) — one place to enable/disable the live features the
@@ -133,7 +210,7 @@
         antenna: null, autosleepOn: null, autosleepIdle: 30, bootMode: null,
         listening: null, bootChime: null,
         // ui
-        busyKey: null, result: '', estopConfirm: false, poll: null,
+        busyKey: null, result: '', poll: null,
         onLabel(v) { return v === null ? '…' : (v ? 'ON' : 'off'); },
         cls(v) { return v ? 'btn btn--primary' : 'btn'; },
         async loadStatus() {
@@ -224,25 +301,11 @@
         },
         doSleep() { return this._run('sleep', '/sleep', { method: 'POST' }, 'sleep requested'); },
         doWake() { return this._run('wake', '/wake', { method: 'POST' }, 'wake requested'); },
-        doEstop() { this.estopConfirm = false; return this._run('estop', '/control/terminate_motors', { method: 'POST' }, 'E-STOP — motors cut'); },
         doResetHead() { return this._run('resethead', '/control/reset_head', { method: 'POST' }, 'reset head queued'); },
         doStand() { return this._run('stand', '/control/stand_up_straight', { method: 'POST' }, 'stand-up-straight queued'); },
       }"
       x-init="loadStatus(); loadToggles(); this.poll = setInterval(() => loadStatus(), 3000)"
       @destroy="clearInterval(poll)">
-
-    <!-- E-STOP confirm modal (same pattern as the Motors tab) -->
-    <div x-show="estopConfirm" class="modal-overlay" @click.self="estopConfirm = false" x-cloak>
-      <div class="modal-card">
-        <h3 style="margin-top:0">Emergency stop?</h3>
-        <p class="muted" style="font-size:13px">This immediately cuts power to all motors, with no
-           wind-down animation. The robot will go limp.</p>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-          <button class="btn btn--ghost" @click="estopConfirm = false">Cancel</button>
-          <button class="btn btn--danger" data-testid="qc-estop-confirm" @click="doEstop()">Stop motors</button>
-        </div>
-      </div>
-    </div>
 
     <!-- Modes -->
     <div style="margin-bottom:14px">
@@ -331,11 +394,6 @@
     <div>
       <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Motors</h4>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn--danger" data-testid="qc-estop-btn"
-                :disabled="busyKey==='estop'" @click="estopConfirm = true"
-                title="Immediately cut power to all motors — robot goes limp (no animation)">
-          🛑 E-STOP — kill motors
-        </button>
         <button type="button" class="btn" data-testid="qc-reset-head-btn"
                 :disabled="busyKey==='resethead'" @click="doResetHead()"
                 title="Level + centre the head (no-op while guard owns the motors)">
@@ -393,64 +451,6 @@
         </tr>
       {% else %}
         <tr><td colspan="5">{{ empty_state('No service routes configured.', 'Add backend endpoints to see routing here.', testid='routing-empty') }}</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-  {% endcall %}
-</section>
-
-<section style="margin-top:24px">
-  {% call collapsible('Personas & wake-words', 'ov-personas') %}
-  <p class="muted">
-    Whichever wake-word you say summons that persona — armed words are live now.
-    <code>alexa</code> is armed as the Guard-mode <em>action</em> word (it toggles the
-    watchful patrol, M86 — not a persona summon); <code>okay_computer</code> is the
-    help/announce action word; <code>stop</code> is the stop-word.
-    Manage the full set on the <a href="/personas">Personas</a> and <a href="/wake_words">Wake Words</a> tabs.
-  </p>
-
-  <div class="persona-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:12px">
-    {% for p in personas %}
-      <div class="persona-card{{ ' selected' if p.id == current_id else '' }}{{ ' item--unavailable' if p.id not in armed else '' }}"
-           {% if p.id not in armed %}title="Wake word not armed — this persona won't respond to voice"{% endif %}
-           style="border:1px solid var(--border,#333);border-radius:10px;padding:14px;
-                  {% if p.id == current_id %}box-shadow:0 0 0 2px var(--accent,#4a9eff);{% endif %}">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
-          <strong style="font-size:16px">{{ p.name }}</strong>
-          <span>
-            {% if p.id == current_id %}<span class="badge on-device t-ok">(active)</span>{% endif %}
-            {% if p.id == default_id %}<span class="badge muted">(default)</span>{% endif %}
-            {% if p.id in armed %}<span class="badge on-device">armed</span>{% else %}<span class="badge cloud">off</span>{% endif %}
-          </span>
-        </div>
-        <div class="muted" style="font-size:12px;margin:4px 0 8px">{{ p.role }}</div>
-        <table style="width:100%;font-size:12px">
-          <tr><td class="muted" style="width:80px">wake-word</td><td><code>{{ p.id }}</code></td></tr>
-          <tr><td class="muted">voice</td><td><code>{{ p.voice }}</code></td></tr>
-          <tr><td class="muted">on wake</td><td>&ldquo;{{ p.greeting }}&rdquo;</td></tr>
-          <tr><td class="muted">gesture</td><td><code>{{ p.wake_emotion }}</code></td></tr>
-        </table>
-      </div>
-    {% endfor %}
-  </div>
-  {% endcall %}
-</section>
-
-<section style="margin-top:24px">
-  {% call collapsible('Wake-word → persona → voice (quick map)', 'ov-quickmap') %}
-  <div class="scroll-x">
-  <table class="personas">
-    <thead><tr><th>Say&hellip;</th><th>Wakes</th><th>Role</th><th>Voice</th><th>Armed</th></tr></thead>
-    <tbody>
-      {% for p in personas %}
-        <tr class="{{ 'selected' if p.id == current_id else '' }}">
-          <td><code>{{ p.id }}</code></td>
-          <td><strong>{{ p.name }}</strong></td>
-          <td class="muted">{{ p.role }}</td>
-          <td><code>{{ p.voice }}</code></td>
-          <td>{% if p.id in armed %}✅{% else %}—{% endif %}</td>
-        </tr>
       {% endfor %}
     </tbody>
   </table>

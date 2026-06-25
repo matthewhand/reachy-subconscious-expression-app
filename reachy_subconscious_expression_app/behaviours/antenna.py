@@ -241,6 +241,7 @@ class AntennaListener:
         self._band = "silent"           # current committed class
         self._pending: Optional[str] = None
         self._pending_n = 0
+        self._sent_band: Optional[str] = None  # last band we actually sent a motor command for
 
     @property
     def band(self) -> str:
@@ -253,6 +254,7 @@ class AntennaListener:
         self._band = "silent"
         self._pending = None
         self._pending_n = 0
+        self._sent_band = None  # force a motor command on next poll
 
     def _commit(self, raw: str) -> str:
         """Apply debounce hysteresis to a freshly-read class; return the
@@ -281,6 +283,18 @@ class AntennaListener:
         raw = classification if classification in BAND_ORDER else "silent"
         return self.pose_for_band(self._commit(raw))
 
-    def pose_for_current_noise(self, now: Optional[float] = None) -> List[float]:
-        """Read the live ambient class and return the antenna target."""
-        return self.pose_for_classification(_read_classification(now))
+    def pose_for_current_noise(self, now: Optional[float] = None) -> Optional[List[float]]:
+        """Read the live ambient class and return the antenna target only when
+        the committed band has changed since the last call — None means the
+        band is unchanged so the caller should skip the motor command.
+
+        This prevents compliance-drift micro-jiggle: re-sending the same
+        target angle every second causes motors to visibly correct tiny drifts
+        even though nothing changed."""
+        raw = _read_classification(now)
+        raw = raw if raw in BAND_ORDER else "silent"
+        committed = self._commit(raw)
+        if committed == self._sent_band:
+            return None
+        self._sent_band = committed
+        return self.pose_for_band(committed)

@@ -2966,6 +2966,21 @@ class Guardian:
                     log.info("simulate_wake suppressed: sleep lockout active")
                     return
                 self._on_wake_event(model, score=1.0)
+            elif action == live_contracts.VERB_ENTER_GUARD:
+                # Idempotent enter: only call _handle_guard_wake (which wakes
+                # from SLEEPING if needed, then enters guard) when guard is not
+                # already active. Using "webui" as the model_name since this
+                # comes from a dashboard request rather than a wake-word.
+                if not self._guard_mode_active:
+                    self._handle_guard_wake("webui")
+                else:
+                    log.info("enter_guard verb: guard already active, no-op")
+            elif action == live_contracts.VERB_EXIT_GUARD:
+                # Idempotent exit: mirror enter_guard — only toggle if active.
+                if self._guard_mode_active:
+                    self._handle_guard_wake("webui")
+                else:
+                    log.info("exit_guard verb: guard not active, no-op")
             else:
                 log.warning("unknown guardian request action: %r", action)
         except Exception:

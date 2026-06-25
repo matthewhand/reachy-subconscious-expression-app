@@ -88,6 +88,14 @@ def register(app) -> None:
                 {"ok": False, "agent": agent.name, "error": str(e)},
                 status_code=400,
             )
+        # Register in pending_runs so the guardian watcher delivers the
+        # result as a spoken notification (same path as the conv tool).
+        try:
+            from reachy_subconscious_expression_app.agents.pending_runs import append
+            append(handle.run_id, (input or "")[:120])
+        except Exception as _e:
+            log.warning("agents/submit: pending_runs.append failed: %s", _e)
+
         return JSONResponse({
             "ok": True,
             "agent": agent.name,
