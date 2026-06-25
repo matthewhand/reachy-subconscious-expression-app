@@ -21,6 +21,15 @@ from fastapi import WebSocket, WebSocketDisconnect
 from .. import state_source as src
 
 
+def _diary_recent_safe() -> list:
+    """Last 5 diary entries, newest-first. Empty list on any error."""
+    try:
+        from ...behaviours.activity_diary import read_activities
+        return read_activities(offset=0, limit=5)["entries"]
+    except Exception:
+        return []
+
+
 def _milestone_payload(m: src.Milestone | None) -> dict | None:
     if m is None:
         return None
@@ -63,6 +72,12 @@ def register(app) -> None:
                     # saves a frame (id change) instead of on a fixed poll. `_safe`
                     # so an empty/offline gallery never breaks the feed.
                     "guard_frame": S._safe(S._state_guard_frame),
+                    # Overview panel — guardian lifecycle state + persona (so the
+                    # overview can switch from polling /state to this WS), plus the
+                    # last 5 diary entries for the live activity feed.
+                    "guardian": S._safe(S._state_guardian),
+                    "current_persona": S._safe(S._state_persona),
+                    "diary_recent": _diary_recent_safe(),
                 })
                 await asyncio.sleep(1.0)
         except WebSocketDisconnect:
