@@ -93,6 +93,9 @@
              savedEnabled: {{ "true" if row.enabled else "false" }},
              channelId: {{ row.channel_id|default("")|tojson }},
              baseUrl: {{ row.public_base_url|default("")|tojson }},
+             postDetections: {{ "true" if row.post_detections else "false" }},
+             detectionFilterMode: {{ row.detection_filter_mode|default("off")|tojson }},
+             detectionFilterLabels: {{ (row.detection_filter_labels|join(", "))|tojson }},
              botSet: {{ "true" if row.secrets.SLACK_BOT_TOKEN.set else "false" }},
              botLast4: {{ row.secrets.SLACK_BOT_TOKEN.last4|default("")|tojson }},
              appSet: {{ "true" if row.secrets.SLACK_APP_TOKEN.set else "false" }},
@@ -109,6 +112,9 @@
                fd.append("enabled", this.enabled ? "1" : "0");
                fd.append("channel_id", this.channelId);
                fd.append("public_base_url", this.baseUrl);
+               fd.append("post_detections", this.postDetections ? "1" : "0");
+               fd.append("detection_filter_mode", this.detectionFilterMode);
+               fd.append("detection_filter_labels", this.detectionFilterLabels);
                return fetch("/integrations/config", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
@@ -205,6 +211,50 @@
       <label for="slack-baseurl">Public base URL <code>SLACK_PUBLIC_BASE_URL</code> (for the diary deep link)</label>
       <input type="text" id="slack-baseurl" x-model="baseUrl"
              placeholder="https://reachy.example.net" data-testid="slack-public-base-url">
+    </div>
+
+    {# --- detection image posting ---------------------------------------- #}
+    <div style="border-top:1px solid var(--border);margin:16px 0 12px;padding-top:14px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+        <input type="checkbox" id="slack-post-detections" x-model="postDetections"
+               data-testid="slack-post-detections-toggle">
+        <label for="slack-post-detections" style="font-weight:600">
+          Post detection images — upload a JPEG to this channel whenever an object is detected
+        </label>
+      </div>
+
+      <div x-show="postDetections" style="margin-left:24px">
+        <div style="margin-bottom:10px">
+          <span style="font-size:12px;font-weight:600;color:var(--text-muted)">Label filter</span>
+          <div style="display:flex;gap:16px;margin-top:6px;flex-wrap:wrap">
+            <label style="display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer">
+              <input type="radio" x-model="detectionFilterMode" value="off"
+                     data-testid="slack-filter-off"> Off — post all detections
+            </label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer">
+              <input type="radio" x-model="detectionFilterMode" value="whitelist"
+                     data-testid="slack-filter-whitelist"> Whitelist — only post listed labels
+            </label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer">
+              <input type="radio" x-model="detectionFilterMode" value="blacklist"
+                     data-testid="slack-filter-blacklist"> Blacklist — skip listed labels
+            </label>
+          </div>
+        </div>
+
+        <div x-show="detectionFilterMode !== 'off'" class="form-field"
+             style="max-width:420px;margin:0">
+          <label for="slack-filter-labels">
+            Labels
+            <span x-show="detectionFilterMode === 'whitelist'" style="color:var(--text-muted)"> — only post these</span>
+            <span x-show="detectionFilterMode === 'blacklist'" style="color:var(--text-muted)"> — never post these</span>
+          </label>
+          <input type="text" id="slack-filter-labels" x-model="detectionFilterLabels"
+                 placeholder="e.g. person, dog" data-testid="slack-filter-labels"
+                 style="font-size:13px">
+          <span style="font-size:11px;color:var(--text-muted)">Comma-separated. Case-insensitive.</span>
+        </div>
+      </div>
     </div>
 
     <div class="actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px">

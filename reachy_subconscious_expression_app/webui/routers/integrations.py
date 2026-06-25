@@ -70,6 +70,9 @@ def register(app) -> None:
         # Slack fields
         channel_id: str | None = Form(None),
         public_base_url: str | None = Form(None),
+        post_detections: str | None = Form(None),
+        detection_filter_mode: str | None = Form(None),
+        detection_filter_labels: str | None = Form(None),
         # M96 FTP fields
         host: str | None = Form(None),
         port: str | None = Form(None),
@@ -85,10 +88,17 @@ def register(app) -> None:
 
         if key == "slack":
             from reachy_subconscious_expression_app.integrations import slack
+            labels: list[str] | None = None
+            if detection_filter_labels is not None:
+                labels = [l.strip() for l in detection_filter_labels.split(",")
+                          if l.strip()]
             cfg = slack.set_config(
                 enabled=_to_bool(enabled),
                 channel_id=channel_id,
                 public_base_url=public_base_url,
+                post_detections=_to_bool(post_detections),
+                detection_filter_mode=detection_filter_mode,
+                detection_filter_labels=labels,
             )
         elif key == "ftp":
             from reachy_subconscious_expression_app.integrations import ftp

@@ -115,6 +115,9 @@ def _pick(file_cfg: dict, file_key: str, env_var: str, default):
     return env if env is not None else default
 
 
+_DETECTION_FILTER_MODES = ("off", "whitelist", "blacklist")
+
+
 def config() -> dict:
     """Effective plain config: file > env > defaults. Read per call."""
     f = _read_config_file()
@@ -122,15 +125,32 @@ def config() -> dict:
     enabled = str(enabled_raw).strip().lower() not in ("0", "false", "no", "off", "")
     channel_id = str(_pick(f, "channel_id", ENV_CHANNEL_ID, "") or "").strip()
     base_url = str(_pick(f, "public_base_url", ENV_BASE_URL, "") or "").strip()
+
+    # Detection image posting config
+    post_detections = bool(f.get("post_detections", False))
+    raw_mode = str(f.get("detection_filter_mode") or "off").strip().lower()
+    detection_filter_mode = raw_mode if raw_mode in _DETECTION_FILTER_MODES else "off"
+    raw_labels = f.get("detection_filter_labels") or []
+    detection_filter_labels = (
+        [str(l).strip().lower() for l in raw_labels if str(l).strip()]
+        if isinstance(raw_labels, list) else []
+    )
+
     return {
         "enabled": enabled,
         "channel_id": channel_id,
         "public_base_url": base_url,
+        "post_detections": post_detections,
+        "detection_filter_mode": detection_filter_mode,
+        "detection_filter_labels": detection_filter_labels,
     }
 
 
 def set_config(*, enabled: bool | None = None, channel_id: str | None = None,
-               public_base_url: str | None = None) -> dict:
+               public_base_url: str | None = None,
+               post_detections: bool | None = None,
+               detection_filter_mode: str | None = None,
+               detection_filter_labels: list[str] | None = None) -> dict:
     """WebUI write path for the plain (non-secret) config. Merges into the file
     override and returns the effective config."""
     d = _read_config_file()
@@ -140,6 +160,15 @@ def set_config(*, enabled: bool | None = None, channel_id: str | None = None,
         d["channel_id"] = str(channel_id).strip()
     if public_base_url is not None:
         d["public_base_url"] = str(public_base_url).strip().rstrip("/")
+    if post_detections is not None:
+        d["post_detections"] = bool(post_detections)
+    if detection_filter_mode is not None:
+        mode = str(detection_filter_mode).strip().lower()
+        d["detection_filter_mode"] = mode if mode in _DETECTION_FILTER_MODES else "off"
+    if detection_filter_labels is not None:
+        d["detection_filter_labels"] = [
+            str(l).strip().lower() for l in detection_filter_labels if str(l).strip()
+        ]
     _write_config_file(d)
     return config()
 
@@ -504,16 +533,63 @@ class SlackClient:
                               {"profile": json.dumps(profile)}, as_form=True)
 
 
+# --- detection image helpers -----------------------------------------------
+
+
+def _detection_frame_bytes(event: dict) -> bytes | None:
+    """JPEG bytes for a detection event. Prefers inline; falls back to gallery."""
+    data = event.get("jpeg")
+    if isinstance(data, (bytes, bytearray)) and data:
+        return bytes(data)
+    eid = event.get("id")
+    if not eid:
+        return None
+    try:
+        from ..guard.gallery import GuardGallery
+        return GuardGallery().read_image(eid)
+    except Exception:
+        log.debug("slack: gallery read failed for detection frame %s", eid,
+                  exc_info=True)
+        return None
+
+
+def _label_allowed(labels: list[str], mode: str,
+                   filter_labels: list[str]) -> bool:
+    """Return True if the detection's label set passes the active filter.
+
+    * ``"off"``       — always allow.
+    * ``"whitelist"`` — allow iff ANY label is in the whitelist.
+    * ``"blacklist"`` — allow iff NO label is in the blacklist.
+    """
+    if mode == "off" or not filter_labels:
+        return True
+    normalised = {l.strip().lower() for l in labels}
+    if mode == "whitelist":
+        return bool(normalised & set(filter_labels))
+    if mode == "blacklist":
+        return not (normalised & set(filter_labels))
+    return True
+
+
 # --- the Integration -----------------------------------------------------
 
 
 class SlackIntegration(Integration):
-    """Slack outbound bridge (categorisation → channel post)."""
+    """Slack outbound bridge (categorisation + detection image → channel post)."""
 
     key = "slack"
     display_name = "Slack"
 
     # -- lifecycle ----------------------------------------------------------
+
+    def handles(self, event_type: str) -> bool:
+        """Categorisation always; detection only when post_detections is on."""
+        et = event_type or "categorisation"
+        if et == "categorisation":
+            return True
+        if et == "detection":
+            return bool(config().get("post_detections"))
+        return False
 
     def is_configured(self) -> bool:
         """Bot token AND channel id present. App token is NOT required (it's
@@ -545,6 +621,9 @@ class SlackIntegration(Integration):
             "public_base_url": cfg["public_base_url"],
             "secrets": self.secret_status(),
             "anim_frames": _anim_frames(),
+            "post_detections": cfg["post_detections"],
+            "detection_filter_mode": cfg["detection_filter_mode"],
+            "detection_filter_labels": cfg["detection_filter_labels"],
         })
         return base
 
@@ -572,44 +651,76 @@ class SlackIntegration(Integration):
             return {"ok": False, "error": f"exception: {e!r}"}
 
     def on_event(self, event: dict) -> None:
-        """Post one categorised event to the channel. Best-effort; never raises.
-
-        No-ops instantly if not configured+enabled (the dispatcher already
-        gates on this, but a direct call must be safe too). Attaches an animated
-        GIF (or latest still) of the recent guard frames when available;
-        otherwise posts text-only.
-        """
+        """Dispatch to the appropriate handler by event type. Never raises."""
         try:
             if not (self.is_configured() and self.is_enabled()):
                 return
-            cfg = config()
-            channel = cfg["channel_id"]
-            summary = build_summary(event, base_url=cfg["public_base_url"])
-            client = self._client()
-
-            payload, kind = assemble_animation(_latest_frames(_anim_frames()))
-            if payload is None or kind == "none":
-                res = client.post_message(channel, summary)
+            et = event.get("type") or "categorisation"
+            if et == "detection":
+                self._on_detection_event(event)
             else:
-                filename = "reachy.gif" if kind == "gif" else "reachy.jpg"
-                title = "Reachy — recent frames"
-                res = client.upload_file(
-                    channel, data=payload, filename=filename, title=title,
-                    initial_comment=summary,
-                )
-                if not res.get("ok"):
-                    # The files API is flakier than chat.postMessage; degrade to
-                    # text (the documented GIF -> still -> TEXT ladder) rather
-                    # than dropping the analysis summary entirely on a transient
-                    # upload failure.
-                    log.warning("slack: upload failed (%s) — falling back to "
-                                "text", res.get("error"))
-                    res = client.post_message(channel, summary)
-            if not res.get("ok"):
-                log.warning("slack: post failed (swallowed): %s",
-                            res.get("error"))
-        except Exception:  # noqa: BLE001 — contract: never raise into the poller
+                self._on_categorisation_event(event)
+        except Exception:  # noqa: BLE001
             log.warning("slack: on_event raised (swallowed)", exc_info=True)
+
+    def _on_categorisation_event(self, event: dict) -> None:
+        """Post one categorised utterance to the channel, with GIF/still if available."""
+        cfg = config()
+        channel = cfg["channel_id"]
+        summary = build_summary(event, base_url=cfg["public_base_url"])
+        client = self._client()
+
+        payload, kind = assemble_animation(_latest_frames(_anim_frames()))
+        if payload is None or kind == "none":
+            res = client.post_message(channel, summary)
+        else:
+            filename = "reachy.gif" if kind == "gif" else "reachy.jpg"
+            res = client.upload_file(
+                channel, data=payload, filename="reachy.gif" if kind == "gif" else "reachy.jpg",
+                title="Reachy — recent frames", initial_comment=summary,
+            )
+            if not res.get("ok"):
+                # Files API is flakier than chat.postMessage; degrade gracefully.
+                log.warning("slack: upload failed (%s) — falling back to text",
+                            res.get("error"))
+                res = client.post_message(channel, summary)
+        if not res.get("ok"):
+            log.warning("slack: post failed (swallowed): %s", res.get("error"))
+
+    def _on_detection_event(self, event: dict) -> None:
+        """Post a detection frame JPEG to the channel when post_detections is on."""
+        cfg = config()
+        if not cfg.get("post_detections"):
+            return
+
+        labels: list[str] = event.get("labels") or []
+        mode = cfg.get("detection_filter_mode", "off")
+        filter_labels = cfg.get("detection_filter_labels") or []
+        if not _label_allowed(labels, mode, filter_labels):
+            log.debug("slack: detection filtered out (mode=%s labels=%s)",
+                      mode, labels)
+            return
+
+        jpeg = _detection_frame_bytes(event)
+        label_str = ", ".join(labels) if labels else "object"
+        caption = f"*Reachy detected:* {label_str}"
+        channel = cfg["channel_id"]
+        client = self._client()
+
+        if jpeg:
+            eid = event.get("id") or "unknown"
+            res = client.upload_file(
+                channel, data=jpeg,
+                filename=f"reachy-detection-{eid}.jpg",
+                title=f"Detection: {label_str}",
+                initial_comment=caption,
+            )
+            if not res.get("ok"):
+                log.warning("slack: detection upload failed (%s) — text fallback",
+                            res.get("error"))
+                client.post_message(channel, caption)
+        else:
+            client.post_message(channel, caption)
 
 
 # --- self-registration (import side-effect) ------------------------------
