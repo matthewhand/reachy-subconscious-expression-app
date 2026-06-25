@@ -18,6 +18,12 @@ from .auth import (
 
 
 def main() -> int:
+    # Apply the same UNIT_ENV_DEFAULTS as the guardian so the webui reads
+    # the correct effective configuration (e.g. EXPRESS_LLM_MODE=instructor)
+    # even when those vars aren't explicitly set in ~/reachy-boot/.env.
+    from reachy_subconscious_expression_app.main import _overlay_unit_env
+    _overlay_unit_env()
+
     p = argparse.ArgumentParser()
     p.add_argument("--host", default=os.environ.get("WEBUI_HOST", "0.0.0.0"))
     p.add_argument("--port", type=int, default=int(os.environ.get("WEBUI_PORT", "8082")))
