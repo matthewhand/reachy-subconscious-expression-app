@@ -394,6 +394,25 @@ def _notify_interpret_clear() -> bool:
     return clear_interpret_mode()
 
 
+def _boot_announce_get() -> dict:
+    from ..guardian.boot_announce import active
+    return {"enabled": active()}
+
+
+def _boot_announce_put(v: dict) -> tuple[bool, str]:
+    from ..guardian.boot_announce import set_active
+    try:
+        set_active(bool(v["enabled"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
+def _boot_announce_clear() -> bool:
+    from ..guardian.boot_announce import clear
+    return clear()
+
+
 def _notify_intro_pool_get() -> dict:
     from ..notifications import intro_pool_mode_active
     return {"mode": intro_pool_mode_active()}
@@ -613,6 +632,18 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "LLM brief mode")],
         get=_notify_interpret_get, put=_notify_interpret_put,
         clear=_notify_interpret_clear, tier="family", auto_save=True,
+        section="behaviour",
+    ),
+    Setting(
+        key="boot_announce",
+        label="Boot capability announcement",
+        help=("When on, Reachy speaks its full wake-word / capability list "
+              "on every restart. Default OFF — the robot boots quietly. "
+              "Turn on temporarily to hear the current capability summary, "
+              "then turn off again."),
+        fields=[Field("enabled", "bool", "Announce capabilities on boot")],
+        get=_boot_announce_get, put=_boot_announce_put,
+        clear=_boot_announce_clear, tier="family", auto_save=True,
         section="behaviour",
     ),
     Setting(

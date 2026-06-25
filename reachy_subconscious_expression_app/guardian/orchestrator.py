@@ -880,9 +880,11 @@ class Guardian:
             if _boot_mode not in ("sleep", "disabled"):
                 try:
                     self._enqueue_wake_ack_flick()
-                    self._enqueue_announce_desire(
-                        self._capability_announcement(), reason="boot",
-                    )
+                    from .boot_announce import active as _boot_announce_active
+                    if _boot_announce_active():
+                        self._enqueue_announce_desire(
+                            self._capability_announcement(), reason="boot",
+                        )
                 except Exception:
                     log.exception("boot announce enqueue failed (non-fatal)")
 
