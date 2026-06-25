@@ -519,6 +519,24 @@ class SlackClient:
         msgs.reverse()  # Slack returns newest→oldest; hand back oldest→newest
         return {"ok": True, "messages": msgs}
 
+    def users_info(self, user_id: str) -> dict:
+        """users.info — return ``{"ok": True, "display_name": str}`` for a
+        Slack user ID, or an error dict. Best-effort: any failure returns
+        ``{"ok": False}``. Needs the ``users:read`` scope."""
+        if not user_id:
+            return {"ok": False, "error": "empty_user_id"}
+        res = self._api_post("users.info", {"user": user_id}, as_form=True)
+        if not res.get("ok"):
+            return res
+        profile = (res.get("user") or {}).get("profile") or {}
+        name = (
+            profile.get("display_name")
+            or profile.get("real_name")
+            or (res.get("user") or {}).get("name")
+            or user_id
+        )
+        return {"ok": True, "display_name": str(name).strip() or user_id}
+
     def set_status(self, text: str, *, emoji: str = "",
                    expiration: int = 0) -> dict:
         """users.profile.set — set THIS bot user's custom status (text +

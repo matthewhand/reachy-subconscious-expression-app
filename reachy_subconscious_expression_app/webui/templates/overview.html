@@ -168,6 +168,13 @@
       {% for name, _ in chat_tools %}
         <span class="chip" style="font-size:11px;margin:2px">{{ name }}</span>
       {% endfor %}
+      {% if mcp_bridge_count %}
+        <a href="/integrations" style="font-size:11px;margin:2px;text-decoration:none">
+          <span class="chip" style="font-size:11px;border-color:var(--accent);color:var(--accent)">
+            +{{ mcp_bridge_count }} via MCP bridge{{ 's' if mcp_bridge_count != 1 else '' }}
+          </span>
+        </a>
+      {% endif %}
     </div>
     <div>
       <span class="muted" style="font-size:12px;margin-right:8px">Wake-word modes:</span>
@@ -203,7 +210,7 @@
         antenna: null, autosleepOn: null, autosleepIdle: 30, bootMode: null,
         listening: null, bootChime: null,
         // ui
-        busyKey: null, result: '', estopConfirm: false, poll: null,
+        busyKey: null, result: '', poll: null,
         onLabel(v) { return v === null ? '…' : (v ? 'ON' : 'off'); },
         cls(v) { return v ? 'btn btn--primary' : 'btn'; },
         async loadStatus() {
@@ -294,25 +301,11 @@
         },
         doSleep() { return this._run('sleep', '/sleep', { method: 'POST' }, 'sleep requested'); },
         doWake() { return this._run('wake', '/wake', { method: 'POST' }, 'wake requested'); },
-        doEstop() { this.estopConfirm = false; return this._run('estop', '/control/terminate_motors', { method: 'POST' }, 'E-STOP — motors cut'); },
         doResetHead() { return this._run('resethead', '/control/reset_head', { method: 'POST' }, 'reset head queued'); },
         doStand() { return this._run('stand', '/control/stand_up_straight', { method: 'POST' }, 'stand-up-straight queued'); },
       }"
       x-init="loadStatus(); loadToggles(); this.poll = setInterval(() => loadStatus(), 3000)"
       @destroy="clearInterval(poll)">
-
-    <!-- E-STOP confirm modal (same pattern as the Motors tab) -->
-    <div x-show="estopConfirm" class="modal-overlay" @click.self="estopConfirm = false" x-cloak>
-      <div class="modal-card">
-        <h3 style="margin-top:0">Emergency stop?</h3>
-        <p class="muted" style="font-size:13px">This immediately cuts power to all motors, with no
-           wind-down animation. The robot will go limp.</p>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-          <button class="btn btn--ghost" @click="estopConfirm = false">Cancel</button>
-          <button class="btn btn--danger" data-testid="qc-estop-confirm" @click="doEstop()">Stop motors</button>
-        </div>
-      </div>
-    </div>
 
     <!-- Modes -->
     <div style="margin-bottom:14px">
@@ -401,11 +394,6 @@
     <div>
       <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Motors</h4>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn--danger" data-testid="qc-estop-btn"
-                :disabled="busyKey==='estop'" @click="estopConfirm = true"
-                title="Immediately cut power to all motors — robot goes limp (no animation)">
-          🛑 E-STOP — kill motors
-        </button>
         <button type="button" class="btn" data-testid="qc-reset-head-btn"
                 :disabled="busyKey==='resethead'" @click="doResetHead()"
                 title="Level + centre the head (no-op while guard owns the motors)">

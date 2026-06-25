@@ -120,15 +120,22 @@ def classify_notification(req: NotificationRequest, *,
             messages=[
                 {"role": "system",
                  "content":
-                    "Classify household notifications for a Reachy Mini robot.\n"
-                    "spoken_announcement: what the robot says aloud — be brief, "
-                    "natural, in second person. Max 80 chars when possible.\n"
-                    "mood_category (M20.11): the body-language category the "
-                    "robot should express WHILE speaking. Pick ONE of: "
+                    "Classify notifications for a Reachy Mini home robot.\n\n"
+                    "spoken_announcement: what the robot says aloud. Be brief "
+                    "and natural (≤80 chars). For Slack/chat messages relay them "
+                    "as an assistant would: e.g. 'Matt said sweet on Slack.' "
+                    "or 'Message from Sarah on Slack: dinner is ready.' "
+                    "For home events be direct: 'The dishwasher finished.' "
+                    "Never add information not in the input.\n\n"
+                    "urgency: For Slack messages from known people default to "
+                    "'low' unless the content is clearly urgent (fire, help, "
+                    "emergency, question needing immediate reply). Home alerts "
+                    "(smoke, water, security) → 'high'. Status/info → 'low'.\n\n"
+                    "mood_category: body-language while speaking. Pick ONE of: "
                     "calm, curious, joy, excited, playful, proud, love, sad, "
                     "angry, fearful, bored, shy. Examples — fire/leak → fearful; "
-                    "dishwasher finished → joy; doorbell → curious; idle status "
-                    "→ calm; ack/confirmation → calm."},
+                    "dishwasher done → joy; Slack message → curious; "
+                    "idle status → calm."},
                 {"role": "user", "content": user_msg},
             ],
             max_retries=2,

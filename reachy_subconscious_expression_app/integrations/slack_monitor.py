@@ -202,6 +202,23 @@ def poll_once(*, client=None, queue=None) -> int:
 
     cursors = _read_cursors()
     enqueued = 0
+    # Per-poll user-name cache so repeated lookups in one batch don't each
+    # make a separate users.info call.
+    user_cache: dict[str, str] = {}
+
+    def _display_name(uid: str) -> str:
+        if not uid:
+            return ""
+        if uid in user_cache:
+            return user_cache[uid]
+        try:
+            r = cl.users_info(uid)
+            name = r.get("display_name", uid) if r.get("ok") else uid
+        except Exception:  # noqa: BLE001
+            name = uid
+        user_cache[uid] = name
+        return name
+
     for cid, cfg in mons.items():
         try:
             oldest = cursors.get(cid, "")
@@ -224,9 +241,24 @@ def poll_once(*, client=None, queue=None) -> int:
                 text = (m.get("text") or "").strip()
                 if not text:
                     continue
+                sender = _display_name(m.get("user", ""))
+                # Build a relay-style title so the LLM classifier has full
+                # context: "Slack #general — Matt" → "Matt said sweet on Slack"
+                title = f"Slack #{name}" + (f" — {sender}" if sender else "")
+                # Spoken intro is set explicitly so TTS says e.g.
+                # "Matt says, via Slack." before the content rather than
+                # the generic "Message from Slack #general."
+                intro_text = (
+                    f"{sender} says, via Slack." if sender
+                    else f"Message via Slack #{name}."
+                )
                 q.enqueue(
-                    NotificationRequest(message=text, title=f"Slack #{name}",
-                                        source=f"slack:{cid}"),
+                    NotificationRequest(
+                        message=text,
+                        title=title,
+                        source=f"slack:{cid}",
+                        intro_text=intro_text,
+                    ),
                     source=f"slack:{cid}")
                 enqueued += 1
             if newest and newest != oldest:

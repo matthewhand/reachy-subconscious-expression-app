@@ -129,6 +129,14 @@ def register(app) -> None:
             resolve_wake_models,
         )
         from .. import hud as hud2d
+
+        mcp_bridge_count = 0
+        try:
+            from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
+            mcp_bridge_count = len(MCPRegistry().list_enabled())
+        except Exception:
+            pass
+
         return _render(
             request, "overview",
             routing=build_routing_board(),
@@ -136,6 +144,7 @@ def register(app) -> None:
             hud_2d=hud2d.enabled(),
             personas=list_personas(),
             armed=set(resolve_wake_models()),
+            mcp_bridge_count=mcp_bridge_count,
         )
 
     def _wake_armed_payload() -> dict:

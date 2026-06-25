@@ -758,15 +758,15 @@ class SubconsciousService:
                                 and conversation_activity_age_s() >= CONV_NAP_GRACE_S
                             ):
                                 antenna_last_ts = now_mono
-                                try:
-                                    reachy.set_target(
-                                        antennas=antenna_listener.pose_for_current_noise()
-                                    )
-                                except Exception:
-                                    log.debug(
-                                        "antenna-listening set_target failed",
-                                        exc_info=True,
-                                    )
+                                antenna_pose = antenna_listener.pose_for_current_noise()
+                                if antenna_pose is not None:
+                                    try:
+                                        reachy.set_target(antennas=antenna_pose)
+                                    except Exception:
+                                        log.debug(
+                                            "antenna-listening set_target failed",
+                                            exc_info=True,
+                                        )
                             # M87 — time-based micro-expression. Only while
                             # motors are awake (off when asleep); the emitter
                             # itself enforces the conversation gate, the M86.1
