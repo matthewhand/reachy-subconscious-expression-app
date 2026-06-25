@@ -123,6 +123,7 @@
   <p class="muted" style="font-size:12px;margin-top:0">
     Enable/disable the live features in one place. Changes apply within a second
     or two (no restart) — the guardian + subconscious re-read each contract live.
+    Use <strong>Apply now</strong> next to On boot to switch mode immediately.
   </p>
 
   <div x-data="{
@@ -201,6 +202,21 @@
           if (!await this._run('bootmode', '/boot_mode', this._json({ mode: m }),
                                'on boot = ' + m)) this.bootMode = prev;
         },
+        async applyBootModeNow() {
+          const m = this.bootMode;
+          if (m === 'guard') {
+            await this._run('applyboot', '/guard/enter', { method: 'POST' }, 'entering guard now');
+          } else if (m === 'awake') {
+            await this._run('applyboot', '/wake', { method: 'POST' }, 'waking now');
+          } else if (m === 'sleep') {
+            await this._run('applyboot', '/sleep', { method: 'POST' }, 'sleeping now');
+          } else if (m === 'disabled') {
+            await this._run('applyboot', '/sleep', { method: 'POST' }, 'sleeping + mic off');
+            await fetch('/listening', this._json({ enabled: false }));
+            this.listening = false;
+          }
+          await this.loadStatus();
+        },
         async toggleBootChime() {
           const next = !this.bootChime;
           if (await this._run('bootchime', '/boot_chime', this._json({ enabled: next }),
@@ -258,7 +274,7 @@
           Auto-sleep: <strong x-text="onLabel(autosleepOn)"></strong>
         </button>
         <label data-testid="qc-bootmode"
-               title="What the robot does on power-up — applies on the next boot (needs a guardian restart to change a running robot)"
+               title="What the robot does on power-up. Use 'Apply now' to switch immediately without rebooting."
                style="display:inline-flex;align-items:center;gap:6px;font-size:13px;
                       border:1px solid var(--border,#333);border-radius:8px;padding:5px 10px">
           On boot:
@@ -271,6 +287,12 @@
             <option value="awake">Awake — energised &amp; listening</option>
             <option value="guard">Guard — enter the patrol</option>
           </select>
+          <button type="button" class="btn btn--small" data-testid="qc-bootmode-apply"
+                  :disabled="busyKey==='applyboot' || bootMode === null"
+                  @click.stop="applyBootModeNow()"
+                  title="Switch the running robot to this mode right now (no reboot needed)">
+            Apply now
+          </button>
         </label>
         <button type="button" :class="cls(bootChime)" data-testid="qc-bootchime-toggle"
                 :disabled="busyKey==='bootchime'" @click="toggleBootChime()"
