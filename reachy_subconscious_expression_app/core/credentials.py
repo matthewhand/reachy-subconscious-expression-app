@@ -43,7 +43,26 @@ from typing import Iterable
 log = logging.getLogger("credentials")
 
 
-DEFAULT_ENV_FILE = Path.home() / "reachy-boot" / ".env"
+def _default_env_file() -> Path:
+    """Resolve the .env file with a three-level fallback chain.
+
+    Priority:
+    1. ``REACHY_ENV_FILE`` env var — explicit override, any path.
+    2. ``~/reachy-boot/.env`` if it already exists — backward compat for
+       existing installs that use the reachy-boot companion repo.
+    3. ``~/.config/reachy/.env`` — XDG-compliant default for fresh installs
+       that do not have reachy-boot checked out.
+    """
+    override = os.environ.get("REACHY_ENV_FILE", "").strip()
+    if override:
+        return Path(override).expanduser()
+    legacy = Path.home() / "reachy-boot" / ".env"
+    if legacy.exists():
+        return legacy
+    return Path.home() / ".config" / "reachy" / ".env"
+
+
+DEFAULT_ENV_FILE = _default_env_file()
 
 
 # Env-var keys must look like a normal POSIX identifier. This excludes

@@ -199,7 +199,7 @@
   <section style="margin-top:24px">
     <h3>Notes</h3>
     <ul class="muted" style="font-size:13px;line-height:1.6">
-      <li><strong>Secrets</strong>: write them once in <code>~/reachy-boot/.env</code> as <code>KEY=value</code>, then reference them with <code>${KEY}</code> in any server's <code>env</code>. The <code>.env</code> file is never committed.</li>
+      <li><strong>Secrets</strong>: write them once in <code>{{ env_file }}</code> as <code>KEY=value</code>, then reference them with <code>${KEY}</code> in any server's <code>env</code>. The <code>.env</code> file is never committed.</li>
       <li><strong>Test</strong> launches the bridge as a subprocess for ~5–15 s and asks it to list its tools. If you see a count + names, your credentials work and the LLM will see those tools at next conv-thread restart.</li>
       <li><strong>Tool filter</strong>: <em>whitelist</em> = only the named tools reach the LLM; <em>blacklist</em> = all tools except the named ones. Empty whitelist = nothing reaches the LLM (explicit lockdown).</li>
       <li>The aggregated prompt addendum (under the <em>Base config</em> tab) will be appended to the conv-app system prompt on next chat-thread restart (after M11 brings the conv service back).</li>
@@ -221,7 +221,7 @@
          class="info-card" style="margin-top:12px">
       <div class="section-header">
         <h3 style="margin:0">New custom bridge</h3>
-        <p class="muted" style="font-size:12px;margin:2px 0 0">Bring your own OpenAPI spec. Use <code>${VAR}</code> in env values to reference secrets from <code>~/reachy-boot/.env</code> or the shell environment.</p>
+        <p class="muted" style="font-size:12px;margin:2px 0 0">Bring your own OpenAPI spec. Use <code>${VAR}</code> in env values to reference secrets from <code>{{ env_file }}</code> or the shell environment.</p>
       </div>
 
       <div class="form-grid" style="align-items:stretch">

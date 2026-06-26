@@ -44,7 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 EXT_TOOLS = REPO_ROOT / "external_tools"
 DEFAULT_PROFILE_DIR = REPO_ROOT / "external_profiles" / "subconscious_expression"
 DEFAULT_HA_SPEC = Path.home() / "refs" / "openapi-specs" / "home-assistant.yaml"
-DEFAULT_ENV_FILE = Path.home() / "reachy-boot" / ".env"
+from ..core.credentials import DEFAULT_ENV_FILE  # honours REACHY_ENV_FILE + fallback chain
 
 
 # ---- tool-spec helpers ---------------------------------------------------

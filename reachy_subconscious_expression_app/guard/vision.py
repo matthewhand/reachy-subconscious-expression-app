@@ -65,8 +65,8 @@ _YOLO_WEIGHTS_KNOWN_LOCATIONS: tuple[Path, ...] = (
     # alongside this package's repo root (…/reachy_subconscious_expression_app/
     # guard/vision.py -> repo root is parents[2])
     Path(__file__).resolve().parents[2] / _YOLO_WEIGHTS_NAME,
-    # the reachy-boot platform dir on this host
-    Path("/home/pollen/reachy-boot") / _YOLO_WEIGHTS_NAME,
+    # the reachy-boot platform dir (portable: resolved from $HOME)
+    Path.home() / "reachy-boot" / _YOLO_WEIGHTS_NAME,
     # ultralytics' default cache location
     Path.home() / ".cache" / "ultralytics" / _YOLO_WEIGHTS_NAME,
     Path.home() / ".cache" / _YOLO_WEIGHTS_NAME,

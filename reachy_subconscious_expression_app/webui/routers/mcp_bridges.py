@@ -44,6 +44,7 @@ def register(app) -> None:
         reg = MCPRegistry()
         base = reg.read_base_config()
         aggregate = reg.aggregate_with_base()
+        from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
         return _render(
             request, "mcp_bridges",
             servers=reg.list_all(),
@@ -53,6 +54,7 @@ def register(app) -> None:
             aggregate_json=_json.dumps(aggregate, indent=2),
             aggregate_config=aggregate or {},
             aggregate_count=len(aggregate.get("mcpServers", {})),
+            env_file=str(DEFAULT_ENV_FILE),
         )
 
     @app.post("/mcp_bridges/toggle", tags=["admin"], dependencies=_ADMIN)

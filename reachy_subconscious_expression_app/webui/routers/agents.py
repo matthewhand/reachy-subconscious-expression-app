@@ -47,6 +47,7 @@ def register(app) -> None:
         selected_name = probe.get("active_backend", "none")
         selected_row = next(
             (a for a in agents_rows if a["name"] == selected_name), None)
+        from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
         return _render(
             request, "agents",
             agents=agents_rows,
@@ -56,6 +57,7 @@ def register(app) -> None:
             hermes_key_present=bool(_os.environ.get(HERMES_KEY_ENV)),
             url_env=HERMES_URL_ENV,
             key_env=HERMES_KEY_ENV,
+            env_file=str(DEFAULT_ENV_FILE),
         )
 
     @app.post("/agents/select", tags=["admin"], dependencies=_ADMIN)
