@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block content %}
+
+<section>
+  <h2>Glance</h2>
+  <p class="muted">The essentials — what the robot is doing right now, and the
+    last few things it did. The other tabs have the detail.</p>
+</section>
+
+<section x-data="glance()" x-init="load(); poll = setInterval(load, 4000)"
+         @destroy="clearInterval(poll)" data-testid="glance">
+
+  <div class="info-card" data-testid="glance-mode"
+       :style="'border-left:6px solid ' + mode.color">
+    <div class="muted" style="font-size:12px">Right now</div>
+    <div style="display:flex;align-items:center;gap:14px;margin-top:8px">
+      <span style="width:16px;height:16px;border-radius:50%;flex:0 0 auto"
+            :style="'background:' + mode.color"></span>
+      <span style="font-size:32px;font-weight:500;color:var(--fg)"
+            x-text="mode.label" data-testid="glance-mode-label"></span>
+    </div>
+    <div class="muted" style="font-size:15px;margin-top:8px"
+         x-text="mode.sub || '—'"></div>
+  </div>
+
+  <h3 style="margin-top:24px">Recent activity</h3>
+  <div x-show="entries.length === 0" class="muted" style="font-size:14px">
+    Nothing logged yet.</div>
+  <div style="display:flex;flex-direction:column;gap:6px" data-testid="glance-journal">
+    <template x-for="e in entries" :key="e.ts">
+      <div class="info-card"
+           style="padding:8px 14px;display:flex;align-items:baseline;gap:14px">
+        <span class="muted" style="font-size:12px;width:72px;flex:0 0 auto"
+              x-text="ago(e.ts)"></span>
+        <span style="font-size:15px;color:var(--fg)"
+              x-text="e.primitive || '—'"></span>
+        <span class="chip" style="margin-left:auto" x-text="e.mode"></span>
+      </div>
+    </template>
+  </div>
+  <a href="/diary" class="muted"
+     style="font-size:12px;display:inline-block;margin-top:12px">full diary &rarr;</a>
+</section>
+
+<script>
+function glance() {
+  return {
+    mode: { label: '…', sub: '', color: 'var(--state-sleeping)' },
+    entries: [],
+    poll: null,
+    stateColor(s) {
+      const map = {
+        SLEEPING: 'var(--state-sleeping)', IDLE: 'var(--state-idle)',
+        LISTENING: 'var(--state-listening)', THINKING: 'var(--state-animating)',
+        SPEAKING: 'var(--state-conversing)', MUTED: 'var(--state-blocked)',
+      };
+      return map[s] || 'var(--state-sleeping)';
+    },
+    async load() {
+      let state = null, guard = null;
+      try { state = await (await fetch('/state')).json(); } catch (e) {}
+      try { guard = await (await fetch('/guard/status')).json(); } catch (e) {}
+      this.mode = this.derive(state, guard);
+      try {
+        const d = await (await fetch('/diary/data?limit=8')).json();
+        this.entries = (d && Array.isArray(d.entries)) ? d.entries : [];
+      } catch (e) {}
+    },
+    derive(state, guard) {
+      const g = (state && state.guardian) || {};
+      const s = (g.state || 'UNKNOWN').toUpperCase();
+      const armed = g.wake_word_armed;
+      if (guard && guard.engaged) {
+        const who = (guard.locked_on && guard.tracked_label)
+          ? ('locked on ' + guard.tracked_label) : 'watching the room';
+        return { label: 'On guard', sub: who, color: 'var(--warn)' };
+      }
+      const labels = {
+        SLEEPING: 'Asleep', IDLE: 'Idle, ready', LISTENING: 'In conversation',
+        THINKING: 'In conversation', SPEAKING: 'In conversation', MUTED: 'Muted',
+      };
+      const label = labels[s] || 'Offline';
+      const sub = [];
+      if (s === 'SLEEPING')
+        sub.push(armed ? 'listening for a wake-word' : 'mic off — wake from the dashboard');
+      else if (armed === false) sub.push('mic off');
+      return { label: label, sub: sub.join(' · '), color: this.stateColor(s) };
+    },
+    ago(ts) {
+      if (!ts) return '';
+      const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+      if (s < 5) return 'just now';
+      if (s < 60) return s + 's ago';
+      if (s < 3600) return Math.round(s / 60) + 'm ago';
+      if (s < 86400) return Math.round(s / 3600) + 'h ago';
+      return Math.round(s / 86400) + 'd ago';
+    },
+  };
+}
+</script>
+{% endblock %}

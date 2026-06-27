@@ -39,6 +39,7 @@ from . import (
     express_page,
     integrations,
     llm,
+    glance,
 )
 
 
@@ -74,3 +75,4 @@ def register_all(app) -> None:
     express_page.register(app)
     integrations.register(app)
     llm.register(app)
+    glance.register(app)

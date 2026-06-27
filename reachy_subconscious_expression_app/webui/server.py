@@ -361,6 +361,7 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 # that still reference the flat shape continue to work.
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Live", [
+        ("glance", "Glance"),
         ("overview", "Overview"),
         ("signals", "Signals"),
         ("guard", "Guard"),

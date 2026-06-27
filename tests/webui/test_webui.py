@@ -1225,3 +1225,19 @@ def test_control_stand_up_straight_queues_desire(client, _isolated_desires_queue
     assert obj["primitives"] == ["stand_up_straight"]
     assert obj["source"] == "reaction"
     assert obj["intent"] == "calm"
+
+
+def test_glance_tab_renders_mode_and_journal(client):
+    """The dumbed-down Glance tab renders its two pieces: the current-mode
+    card and the recent-activity journal (data comes client-side from the
+    existing /state, /guard/status, /diary/data endpoints)."""
+    r = client.get("/glance")
+    assert r.status_code == 200
+    t = r.text
+    assert 'data-testid="glance-mode"' in t
+    assert 'data-testid="glance-journal"' in t
+
+
+def test_glance_appears_in_nav(client):
+    """Glance is wired into the Live nav group on every page."""
+    assert 'href="/glance"' in client.get("/overview").text
