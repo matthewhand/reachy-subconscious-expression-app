@@ -267,11 +267,15 @@ def test_unmute_invokes_amixer(monkeypatch):
 
 
 def test_unmute_swallows_failure(monkeypatch):
+    attempts = []
+
     def _boom(cmd, **kwargs):
+        attempts.append(cmd)
         raise FileNotFoundError("no amixer on this box")
 
     monkeypatch.setattr(app_mod.subprocess, "run", _boom)
     app_mod._best_effort_unmute()  # must not raise
+    assert attempts  # it actually tried to unmute; the failure was swallowed
 
 
 # ---- _start_webui / _stop_webui --------------------------------------------

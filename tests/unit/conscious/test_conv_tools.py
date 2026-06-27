@@ -80,8 +80,12 @@ def test_strip_returns_none_when_conv_absent(monkeypatch):
     assert token is None
 
 
-def test_restore_is_safe_with_none():
-    conv_tools.restore_motion_tools(None)  # must not raise
+def test_restore_with_none_token_leaves_registry_untouched(fake_core):
+    """restore(None) — nothing was stripped — is a clean no-op: it must not
+    raise AND must not mutate the existing tool registry."""
+    before = dict(fake_core.ALL_TOOLS)
+    conv_tools.restore_motion_tools(None)
+    assert fake_core.ALL_TOOLS == before
 
 
 def test_strip_is_idempotent_then_restore(fake_core):

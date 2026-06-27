@@ -123,14 +123,18 @@ def test_handle_empty_text_appends_nothing(t2m, monkeypatch):
 def test_handle_append_failure_never_breaks_bridge(t2m, monkeypatch):
     desire = _FakeDesire("calm", [], 0.1, None)
     monkeypatch.setattr(t2m, "categorise", lambda text: desire)
-    monkeypatch.setattr(t2m, "enqueue", lambda d: None)
+    enqueued = []
+    monkeypatch.setattr(t2m, "enqueue", lambda d: enqueued.append(d))
 
     def _boom(**kwargs):
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(live_contracts, "append_transcript_event", _boom)
-    # Must not raise into the tail loop.
+    # Must not raise into the tail loop — and the bridge's real job still gets
+    # done: the categorised motion is enqueued despite the transcript-append
+    # failing (the append is best-effort, not load-bearing).
     t2m.handle("still standing")
+    assert enqueued == [desire]
 
 
 # --- M59.3: conv backend identity + pidfile ----------------------------
