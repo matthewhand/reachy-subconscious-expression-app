@@ -20,7 +20,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from ..behaviours import autosleep, idle_mode
+from ..behaviours import idle_mode
+from .idle_controller import IdleActions, IdleController
 from ..core import live_contracts
 from ..core.capabilities import (
     GUARD_WAKE_MODEL,
@@ -219,12 +220,11 @@ class Guardian:
         # inactivity timer enters once the robot idles past t_idle_sleep_s. While
         # in it the robot plays a calm "still alive" animation every
         # ``animate_every_s`` and, after ``sleep_after_s`` of continuous idling,
-        # escalates to a real lifecycle sleep. ``_idle_since`` is None when NOT in
-        # idle mode, else the monotonic time idle mode was entered; reset on any
-        # genuine wake (and the moment activity returns) so a full fresh idle
-        # window must elapse again. Both clocks are time.monotonic() seconds.
-        self._idle_since: float | None = None
-        self._idle_last_anim: float = 0.0
+        # escalates to a real lifecycle sleep. The state + per-tick sequencing
+        # live in the IdleController collaborator (the first slice of decomposing
+        # this god-object); ``_idle_since`` / ``_idle_last_anim`` below stay as
+        # thin properties onto it so existing call sites + tests are unchanged.
+        self._idle = IdleController()
 
         self._stop = threading.Event()
         self._subconscious: SubconsciousService | None = None
@@ -2640,7 +2640,7 @@ class Guardian:
         self._clear_sleep_sensitivity()
         # Idle mode: a genuine wake re-engages the robot, so leave idle mode —
         # a full fresh idle window must elapse before it animates/sleeps again.
-        self._idle_since = None
+        self._idle.reset()
         # M74 — the 'help' action-wakeword does NOT switch persona or start a
         # conversation; it just animates + announces the available wake-words.
         # Bound to okay_computer for now (see capabilities.HELP_WAKE_MODEL).
@@ -2795,7 +2795,7 @@ class Guardian:
                     # Active again within the window — leave idle mode if we were
                     # in it so a fresh idle window must elapse before it animates
                     # or sleeps again.
-                    self._idle_since = None
+                    self._idle.reset()
                     continue
                 # Idle past the threshold. Hand off to the idle-mode step:
                 # default ON, it animates a while then escalates to sleep; with
@@ -2806,60 +2806,40 @@ class Guardian:
             except Exception:
                 log.exception("inactivity-timer tick raised; continuing")
 
+    # ``_idle_since`` / ``_idle_last_anim`` now live on the IdleController; these
+    # properties keep the historical attribute names working for existing call
+    # sites + tests during the incremental decomposition.
+    @property
+    def _idle_since(self) -> float | None:
+        return self._idle.since
+
+    @_idle_since.setter
+    def _idle_since(self, value: float | None) -> None:
+        self._idle.since = value
+
+    @property
+    def _idle_last_anim(self) -> float:
+        return self._idle.last_anim
+
+    @_idle_last_anim.setter
+    def _idle_last_anim(self, value: float) -> None:
+        self._idle.last_anim = value
+
     def _idle_step(self, now: float) -> str:
-        """One idle-mode decision + action for the inactivity timer (extracted
-        for tests).
+        """One idle-mode decision + action for the inactivity timer.
 
         The caller has already established the robot is idle past
-        ``t_idle_sleep_s`` and is not SLEEPING / guarding / mid-chat. Honours the
-        idle-mode toggle:
-
-          * idle mode ON (default): enter idle mode (record ``_idle_since`` and
-            keep the wake-word armed), play a "still alive" animation each
-            cadence, and after ``sleep_after_s`` escalate to a real sleep.
-          * idle mode OFF: fall back to the historical autosleep behaviour —
-            sleep if auto-sleep is enabled, else keep the activity clock fresh so
-            the robot simply stays awake.
-
-        Returns the action string (an ``idle_mode.ACTION_*`` value, or
-        ``"autosleep"`` / ``"stay"`` on the fallback path) for logging + tests.
-        """
-        if not idle_mode.enabled():
-            # Auto-sleep is operator-configurable + OFF by default. When off, the
-            # idle timer never sleeps the robot; keep the activity clock fresh so
-            # re-enabling it starts a clean idle window rather than sleeping the
-            # instant it's turned back on.
-            if autosleep.enabled():
-                log.info("inactivity-timer: idle > %.0fs — sleeping",
-                         self.t_idle_sleep_s)
-                self.sleep(reason="inactivity-timer")
-                return "autosleep"
-            self.touch_activity()
-            return "stay"
-        action = idle_mode.next_action(self._idle_since, self._idle_last_anim, now)
-        if action == idle_mode.ACTION_ENTER:
-            self._enter_idle_mode(now)
-        elif action == idle_mode.ACTION_SLEEP:
-            log.info("idle-mode: idled %.0fs — escalating to sleep",
-                     now - (self._idle_since or now))
-            self._idle_since = None  # cleared so the next wake starts clean
-            self.sleep(reason="idle-mode")
-        elif action == idle_mode.ACTION_ANIMATE:
-            self._play_idle_animation()
-            self._idle_last_anim = now
-        return action
-
-    def _enter_idle_mode(self, now: float) -> None:
-        """Enter idle mode: record the entry time + keep the path back open.
-
-        Arms the wake-word so a "hey nabu" resumes the conversation at any point,
-        and seeds ``_idle_last_anim`` to now so the first animation fires one
-        cadence later rather than instantly on entry."""
-        self._idle_since = now
-        self._idle_last_anim = now
-        self._arm_wake_word()
-        log.info("idle-mode: entering (sleep_after=%.0fs, animate_every=%.0fs)",
-                 idle_mode.sleep_after_s(), idle_mode.animate_every_s())
+        ``t_idle_sleep_s`` and is not SLEEPING / guarding / mid-chat. Delegates
+        the sequencing to the IdleController, injecting the four guardian side
+        effects it drives. Returns the controller's action string (an
+        ``idle_mode.ACTION_*`` value, or ``"autosleep"`` / ``"stay"`` on the
+        idle-mode-off fallback path)."""
+        return self._idle.step(now, IdleActions(
+            sleep=lambda reason: self.sleep(reason=reason),
+            touch=self.touch_activity,
+            arm_wake_word=self._arm_wake_word,
+            animate=self._play_idle_animation,
+        ))
 
     def _play_idle_animation(self) -> None:
         """Enqueue one calm idle animation for the subconscious (motor owner).
