@@ -475,12 +475,18 @@ def test_on_event_swallows_all_failures(monkeypatch):
     _configure_slack(monkeypatch, enabled=True)
     monkeypatch.setattr(slack, "_latest_frames", lambda n: [])
 
+    attempts = []
+
     def boom(self, ch, text):
+        attempts.append((ch, text))
         raise RuntimeError("network exploded")
 
     monkeypatch.setattr(slack.SlackClient, "post_message", boom)
     # MUST NOT raise — contract is best-effort
     slack.INSTANCE.on_event({"ts": 1.0, "text": "x"})
+    # The failure was swallowed at the network seam, not skipped earlier: it did
+    # reach post_message before the raise was caught.
+    assert attempts
 
 
 # ======================================================================

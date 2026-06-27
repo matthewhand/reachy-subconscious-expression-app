@@ -870,6 +870,10 @@ def test_reconcile_no_listener_is_safe(queue, lc_paths, monkeypatch):
                  conscious=RecordingHook(), manage_wake_for_conversation=True)
     g._listener = None
     g._reconcile_wake_arm_for_conversation()  # no exception
+    # A missing listener is a clean no-op: it neither conjures one nor perturbs
+    # the lifecycle state.
+    assert g._listener is None
+    assert g.state.current == State.IDLE
 
 
 # ---- M59.4 / M59.5 verb dispatch (poll-loop seam) ------------------------

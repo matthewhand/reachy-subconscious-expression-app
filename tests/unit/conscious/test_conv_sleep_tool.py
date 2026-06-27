@@ -120,8 +120,12 @@ def test_install_returns_none_when_conv_absent(monkeypatch):
     assert conv_sleep_tool.install_sleep_tool() is None
 
 
-def test_remove_is_safe_with_none():
-    conv_sleep_tool.remove_sleep_tool(None)  # must not raise
+def test_remove_with_none_token_leaves_registry_untouched(fake_core):
+    """remove(None) — nothing was installed — is a clean no-op: it must not
+    raise AND must not mutate the existing tool registry."""
+    before = dict(fake_core.ALL_TOOLS)
+    conv_sleep_tool.remove_sleep_tool(None)
+    assert fake_core.ALL_TOOLS == before
 
 
 def test_installed_tool_is_dispatchable(fake_core):
