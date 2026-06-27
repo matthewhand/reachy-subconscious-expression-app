@@ -68,6 +68,12 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     # the whole suite so driving the patrol loop in tests never does the
     # calibration sweep; the pure gain math is covered by test_base_calibration.
     monkeypatch.setenv("REACHY_GUARD_BASE_CALIBRATE", "0")
+    # LLM-backend health: the @health.tracked decorators record an outcome to
+    # this file on every LLM call, so ANY test that drives a decorated
+    # classify/interpret/batch/expression path (even ones that know nothing of
+    # llm.health) would otherwise write the LIVE robot's health file and make
+    # the dashboard chip show stale test outcomes. Redirect per-test.
+    monkeypatch.setenv("REACHY_LLM_HEALTH_FILE", str(tmp_path / "llm-health.json"))
 
 
 @pytest.fixture(autouse=True)

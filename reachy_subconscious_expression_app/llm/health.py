@@ -55,9 +55,14 @@ _last_ok: dict[str, bool] = {}
 
 
 def _health_file() -> Path:
-    """Indirection so tests can monkeypatch ``HEALTH_FILE`` on the module."""
-    import reachy_subconscious_expression_app.llm.health as _self
-    return getattr(_self, "HEALTH_FILE", HEALTH_FILE)
+    """Resolve the state-file path on every call.
+
+    Re-resolves ``REACHY_LLM_HEALTH_FILE`` each time (the ``recency_file()``
+    pattern) so a redirect set AFTER import — the conftest per-test isolation,
+    or an ops override — is honoured. Without this, the import-time
+    ``HEALTH_FILE`` constant pins the real state dir and any test touching a
+    decorated LLM call pollutes the live robot's health file."""
+    return persistent_path("REACHY_LLM_HEALTH_FILE", "llm-health")
 
 
 # ---- config detection ----------------------------------------------------

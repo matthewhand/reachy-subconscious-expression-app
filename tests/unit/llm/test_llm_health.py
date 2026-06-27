@@ -16,7 +16,9 @@ from reachy_subconscious_expression_app.llm import health
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
-    monkeypatch.setattr(health, "HEALTH_FILE", tmp_path / "llm-health.json")
+    # Resolve the state file via the env var (the live isolation seam) rather
+    # than the import-time constant, matching how the app + conftest redirect it.
+    monkeypatch.setenv("REACHY_LLM_HEALTH_FILE", str(tmp_path / "llm-health.json"))
     health._last_ok.clear()
     # Default: a configured backend, so tests exercise the ok/failing logic
     # rather than the unconfigured short-circuit. Individual tests override.
@@ -29,7 +31,7 @@ def _isolate(tmp_path, monkeypatch):
 
 def test_record_call_persists_outcome():
     health.record_call("classify", True, latency_ms=123.0)
-    data = json.loads(health.HEALTH_FILE.read_text())
+    data = json.loads(health._health_file().read_text())
     assert data["classify"]["ok"] is True
     assert data["classify"]["latency_ms"] == 123.0
     assert "ts" in data["classify"]
@@ -59,7 +61,7 @@ def test_tracked_records_then_reraises_exception():
 
     with pytest.raises(RuntimeError):
         boom()
-    data = json.loads(health.HEALTH_FILE.read_text())
+    data = json.loads(health._health_file().read_text())
     assert data["expression"]["ok"] is False
     assert "RuntimeError" in data["expression"]["detail"]
 
@@ -99,9 +101,9 @@ def test_snapshot_treats_stale_outcomes_as_unknown(monkeypatch):
     monkeypatch.setattr(health, "STALE_AFTER_S", 10.0)
     health.record_call("classify", True)
     # Age the recorded outcome past the staleness window.
-    data = json.loads(health.HEALTH_FILE.read_text())
+    data = json.loads(health._health_file().read_text())
     data["classify"]["ts"] = time.time() - 1000
-    health.HEALTH_FILE.write_text(json.dumps(data))
+    health._health_file().write_text(json.dumps(data))
     snap = health.snapshot()
     assert snap["overall"] == "unknown"
     by = {f["feature"]: f["status"] for f in snap["features"]}
