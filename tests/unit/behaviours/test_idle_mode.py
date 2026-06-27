@@ -84,3 +84,41 @@ def test_pick_is_from_available_pool():
 def test_pick_none_when_pool_absent():
     assert idle_mode.pick_idle_animation({"furious1", "scared1"}) is None
     assert idle_mode.pick_idle_animation([]) is None
+
+
+# ---- next_action ---------------------------------------------------------
+
+def test_next_action_enter_when_not_in_idle_mode():
+    assert idle_mode.next_action(None, 0.0, 1234.0) == idle_mode.ACTION_ENTER
+
+
+def test_next_action_sleep_takes_precedence_over_animate():
+    # Past BOTH the animate cadence and the sleep window -> sleep wins.
+    now = 1000.0
+    assert idle_mode.next_action(
+        idle_since=now - 901, last_anim_ts=now - 100, now=now
+    ) == idle_mode.ACTION_SLEEP
+
+
+def test_next_action_animate_on_cadence():
+    now = 1000.0
+    assert idle_mode.next_action(
+        idle_since=now - 100, last_anim_ts=now - 45, now=now
+    ) == idle_mode.ACTION_ANIMATE
+
+
+def test_next_action_wait_when_nothing_due():
+    now = 1000.0
+    assert idle_mode.next_action(
+        idle_since=now - 100, last_anim_ts=now - 10, now=now
+    ) == idle_mode.ACTION_WAIT
+
+
+def test_next_action_never_sleeps_when_disabled():
+    idle_mode.set_config(enabled=False, sleep_after_s=900, animate_every_s=45)
+    now = 1_000_000.0
+    # Even far past the window, disabled idle mode never escalates to sleep;
+    # it still animates on cadence (a calm, awake-forever idle).
+    assert idle_mode.next_action(
+        idle_since=0.0, last_anim_ts=now - 45, now=now
+    ) == idle_mode.ACTION_ANIMATE

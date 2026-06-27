@@ -154,3 +154,34 @@ def pick_idle_animation(available: Sequence[str],
     if not pool:
         return None
     return (rng or random).choice(pool)
+
+
+# ---- per-tick decision ---------------------------------------------------
+# The single decision the guardian's inactivity timer makes each tick once it
+# has established the robot is idle past its threshold (and not sleeping /
+# guarding / mid-chat). Kept here, pure, so the wiring in the orchestrator is a
+# thin switch over the action and the timing is fully testable offline.
+
+ACTION_ENTER = "enter"      # not in idle mode yet — record _idle_since + arm
+ACTION_ANIMATE = "animate"  # play one "still alive" idle animation
+ACTION_SLEEP = "sleep"      # idled long enough — escalate to a lifecycle sleep
+ACTION_WAIT = "wait"        # in idle mode, nothing due this tick
+
+
+def next_action(idle_since: float | None, last_anim_ts: float, now: float,
+                *, sleep_after: float | None = None,
+                animate_every: float | None = None) -> str:
+    """Decide the idle-mode action for this tick (pure).
+
+    ``idle_since`` is None until idle mode is entered, then the monotonic time
+    of entry. The caller has already confirmed idle mode is enabled and the
+    robot is idle past its threshold. Sleep takes precedence over animate so we
+    never animate then immediately escalate. Returns one of the ``ACTION_*``
+    constants."""
+    if idle_since is None:
+        return ACTION_ENTER
+    if should_sleep(idle_since, now, sleep_after=sleep_after):
+        return ACTION_SLEEP
+    if should_animate(last_anim_ts, now, every=animate_every):
+        return ACTION_ANIMATE
+    return ACTION_WAIT

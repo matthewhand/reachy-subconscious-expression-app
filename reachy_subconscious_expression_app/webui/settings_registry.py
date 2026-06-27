@@ -439,6 +439,55 @@ def _intro_pool_options() -> list[str]:
     return list(INTRO_POOL_MODES)
 
 
+def _audio_normalize_get() -> dict:
+    from ..tts import normalize
+    enabled, target = normalize.config()
+    return {"enabled": enabled, "target": target}
+
+
+def _audio_normalize_put(v: dict) -> tuple[bool, str]:
+    from ..tts import normalize
+    try:
+        ok = normalize.set_config(enabled=bool(v["enabled"]), target=float(v["target"]))
+        return (ok, "" if ok else "target must be in (0, 1]")
+    except (KeyError, TypeError, ValueError):
+        return False, "expected {enabled: bool, target: number in (0, 1]}"
+
+
+def _notify_expression_get() -> dict:
+    from ..notifications import notify_expression
+    return {"enabled": notify_expression.enabled()}
+
+
+def _notify_expression_put(v: dict) -> tuple[bool, str]:
+    from ..notifications import notify_expression
+    try:
+        notify_expression.set_enabled(bool(v["enabled"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
+def _idle_mode_get() -> dict:
+    from ..behaviours import idle_mode
+    enabled, sleep_after_s, animate_every_s = idle_mode.config()
+    return {"enabled": enabled, "sleep_after_s": sleep_after_s,
+            "animate_every_s": animate_every_s}
+
+
+def _idle_mode_put(v: dict) -> tuple[bool, str]:
+    from ..behaviours import idle_mode
+    try:
+        ok = idle_mode.set_config(
+            enabled=bool(v["enabled"]),
+            sleep_after_s=float(v["sleep_after_s"]),
+            animate_every_s=float(v["animate_every_s"]))
+        return (ok, "" if ok else "sleep_after_s and animate_every_s must be > 0")
+    except (KeyError, TypeError, ValueError):
+        return False, ("expected {enabled: bool, sleep_after_s: number > 0, "
+                       "animate_every_s: number > 0}")
+
+
 REGISTRY: list[Setting] = [
     Setting(
         key="guard_on_boot",
@@ -659,6 +708,55 @@ REGISTRY: list[Setting] = [
         get=_notify_intro_pool_get, put=_notify_intro_pool_put,
         clear=_notify_intro_pool_clear, tier="family", auto_save=True,
         section="behaviour",
+    ),
+    Setting(
+        key="audio_normalize",
+        label="Normalize TTS loudness",
+        help=("When on, every spoken clip is peak-normalized just before "
+              "playback so quiet engines/voices (e.g. supertonic, which comes "
+              "out a quarter as loud as piper) are brought up to a consistent "
+              "level. Off by default — playback loudness is unchanged. Target "
+              "is the peak as a fraction of full-scale (0.95 leaves headroom). "
+              "Takes effect on the next utterance, no restart."),
+        fields=[
+            Field("enabled", "bool", "Normalize TTS loudness"),
+            Field("target", "number", "peak target (0–1)", min=0, step=0.05,
+                  enabled_by="enabled"),
+        ],
+        get=_audio_normalize_get, put=_audio_normalize_put,
+        tier="family", auto_save=False, section="audio",
+    ),
+    Setting(
+        key="notify_expression",
+        label="Notification gestures",
+        help=("When on (default), a notification plays its body gesture along "
+              "with the spoken line. Turn off for a quieter, speech-only mode: "
+              "notifications still speak (and still store their content for the "
+              "next conversation) but drop the gesture. Takes effect on the "
+              "next notification, no restart."),
+        fields=[Field("enabled", "bool", "Notification gestures")],
+        get=_notify_expression_get, put=_notify_expression_put,
+        tier="family", auto_save=True, section="behaviour",
+    ),
+    Setting(
+        key="idle_mode",
+        label="Idle mode",
+        help=("When on (default), instead of sitting awake forever the robot "
+              "enters idle mode once a conversation lulls: it keeps the "
+              "wake-word armed and plays a calm \"still alive\" animation every "
+              "so often, then after a longer stretch of continuous idling it "
+              "rests its motors (a real sleep). A wake-word resumes the "
+              "conversation at any point. Read live — a change takes effect "
+              "without a restart."),
+        fields=[
+            Field("enabled", "bool", "Idle mode"),
+            Field("sleep_after_s", "number", "sleep after idle (s)",
+                  min=1, step=30, enabled_by="enabled"),
+            Field("animate_every_s", "number", "animate every (s)",
+                  min=1, step=5, enabled_by="enabled"),
+        ],
+        get=_idle_mode_get, put=_idle_mode_put,
+        tier="family", auto_save=False, section="behaviour",
     ),
     Setting(
         key="autosleep",

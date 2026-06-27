@@ -26,12 +26,16 @@ from reachy_subconscious_expression_app.subconscious.state_machine import (
 
 @pytest.fixture(autouse=True)
 def _autosleep_on_for_legacy(monkeypatch):
-    """This suite predates the now-configurable auto-sleep (OFF by default).
-    Re-enable it so the inactivity-timer sleep assertions hold; the OFF default
-    + the gate are covered by test_autosleep.py and the dedicated gate tests."""
-    from reachy_subconscious_expression_app.behaviours import autosleep
+    """This suite predates the now-configurable auto-sleep (OFF by default) AND
+    idle mode (the awake-but-unengaged animate-then-sleep state, default ON).
+    Re-enable auto-sleep and turn idle mode OFF so the inactivity-timer sleep
+    assertions exercise the historical direct-sleep path; the OFF auto-sleep
+    default + the idle-mode escalation are covered by test_autosleep.py,
+    test_idle_mode.py, and the dedicated idle-step tests below."""
+    from reachy_subconscious_expression_app.behaviours import autosleep, idle_mode
     monkeypatch.setattr(autosleep, "enabled", lambda: True)
     monkeypatch.setattr(autosleep, "config", lambda: (True, autosleep.DEFAULT_IDLE_S))
+    monkeypatch.setattr(idle_mode, "enabled", lambda: False)
 
 
 class RecordingHook(ConsciousHook):
@@ -999,9 +1003,14 @@ def test_help_wake_ignored_mid_interaction(queue, state):
 
 
 def test_run_enqueues_boot_announce(queue, lc_paths, monkeypatch):
-    """On boot into an awake state, run() must enqueue a capability
-    announcement (the spoken "here's what you can say" list)."""
+    """On boot into an awake state with the boot announce ENABLED, run() must
+    enqueue a capability announcement (the spoken "here's what you can say"
+    list). The announce is gated by the boot-announce toggle (default OFF since
+    the boot-announce milestone), so enable it for this assertion; the
+    default-OFF/disabled paths are covered by the tests below."""
     from reachy_subconscious_expression_app.guardian import orchestrator as orch
+    from reachy_subconscious_expression_app.guardian import boot_announce
+    monkeypatch.setattr(boot_announce, "active", lambda: True)
 
     class _StubListener:
         def __init__(self, *a, **k): pass
@@ -1874,3 +1883,85 @@ def test_budget_and_max_age_env_fallback_on_garbage(monkeypatch):
     monkeypatch.setenv("REACHY_WAKE_PERSON_GREETING_MAX_AGE_S", "")
     assert _orch._wake_person_budget_s() == _orch.WAKE_PERSON_GREETING_BUDGET_S_DEFAULT
     assert _orch._wake_person_max_age_s() == _orch.WAKE_PERSON_GREETING_MAX_AGE_S_DEFAULT
+
+
+# ---- idle mode wiring (_idle_step) ---------------------------------------
+# These exercise the orchestrator's idle handoff directly (no timer thread).
+# The autouse _autosleep_on_for_legacy fixture turns idle mode OFF, so each
+# idle-mode test re-enables it explicitly.
+
+def test_idle_step_enters_then_animates(queue, monkeypatch):
+    """First idle step ENTERs idle mode (no animation yet); a later step past
+    the cadence enqueues one calm idle animation for the subconscious."""
+    from reachy_subconscious_expression_app.behaviours import idle_mode
+    monkeypatch.setattr(idle_mode, "enabled", lambda: True)
+    monkeypatch.setattr(idle_mode, "sleep_after_s", lambda: 900.0)
+    monkeypatch.setattr(idle_mode, "animate_every_s", lambda: 45.0)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._arm_wake_word = lambda: None  # no real listener in this harness
+
+    assert g._idle_step(now=1000.0) == idle_mode.ACTION_ENTER
+    assert g._idle_since == 1000.0
+    assert queue.depth() == 0  # entry does not animate
+
+    # Before the cadence elapses: wait.
+    assert g._idle_step(now=1020.0) == idle_mode.ACTION_WAIT
+    assert queue.depth() == 0
+
+    # Past the cadence: one idle animation is enqueued.
+    assert g._idle_step(now=1050.0) == idle_mode.ACTION_ANIMATE
+    assert queue.depth() == 1
+
+
+def test_idle_step_escalates_to_sleep_after_window(queue, monkeypatch):
+    """Once idled past sleep_after_s, the step escalates to a lifecycle sleep
+    and clears _idle_since so the next wake starts a clean window."""
+    from reachy_subconscious_expression_app.behaviours import idle_mode
+    monkeypatch.setattr(idle_mode, "enabled", lambda: True)
+    monkeypatch.setattr(idle_mode, "sleep_after_s", lambda: 900.0)
+    monkeypatch.setattr(idle_mode, "animate_every_s", lambda: 45.0)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    g._arm_wake_word = lambda: None
+    slept = []
+    g.sleep = lambda reason="manual": slept.append(reason)
+
+    g._idle_step(now=0.0)              # ENTER
+    assert g._idle_step(now=901.0) == idle_mode.ACTION_SLEEP
+    assert slept == ["idle-mode"]
+    assert g._idle_since is None
+
+
+def test_idle_step_fallback_autosleep_when_idle_mode_off(queue, monkeypatch):
+    """With idle mode OFF, the step preserves the historical behaviour: it
+    sleeps via the inactivity-timer path when auto-sleep is enabled."""
+    from reachy_subconscious_expression_app.behaviours import idle_mode, autosleep
+    monkeypatch.setattr(idle_mode, "enabled", lambda: False)
+    monkeypatch.setattr(autosleep, "enabled", lambda: True)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    slept = []
+    g.sleep = lambda reason="manual": slept.append(reason)
+
+    assert g._idle_step(now=10.0) == "autosleep"
+    assert slept == ["inactivity-timer"]
+    assert g._idle_since is None  # never entered idle mode
+
+
+def test_idle_step_off_stays_awake_when_autosleep_off(queue, monkeypatch):
+    """Idle mode OFF + auto-sleep OFF: stay awake, keep the activity clock
+    fresh (the historical OFF-by-default behaviour)."""
+    from reachy_subconscious_expression_app.behaviours import idle_mode, autosleep
+    monkeypatch.setattr(idle_mode, "enabled", lambda: False)
+    monkeypatch.setattr(autosleep, "enabled", lambda: False)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    touched = []
+    g.touch_activity = lambda: touched.append(True)
+    slept = []
+    g.sleep = lambda reason="manual": slept.append(reason)
+
+    assert g._idle_step(now=10.0) == "stay"
+    assert slept == []
+    assert touched == [True]
