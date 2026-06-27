@@ -336,14 +336,17 @@ def test_current_percent_none_on_nonzero_returncode():
     assert vc.current_percent() is None
 
 
-def test_fade_swallows_failures_and_still_sleeps():
-    # runner always nonzero: set_percent returns False but fade must not raise
+def test_fade_swallows_set_failures_and_jumps_to_target():
+    # amixer fails on every call (nonzero rc): set_percent returns False AND
+    # current_percent reads back None, so fade cannot interpolate. It must still
+    # attempt the target set exactly once, do no interpolation sleeps, and never
+    # raise (distinct from the unreadable-read case above: here the SET fails too).
     runner = FakeRunner(sget_stdout="[100%]", returncode=1)
     clock = FakeClock()
     vc = VolumeController(runner=runner)
-    # current_percent will be None (nonzero rc) -> fade jumps to target, no sleeps
     vc.fade(0, steps=5, total_s=10.0, sleep_fn=clock.sleep, now_fn=clock.now)
-    # no exception escaped; that's the assertion
+    assert _sset_levels(runner) == [0]   # still drove to the target despite the failure
+    assert clock.sleeps == []            # no interpolation when the level is unreadable
 
 
 def test_restore_full_swallows_exception():

@@ -373,7 +373,9 @@ def test_publish_resumed_when_conv_alive_missing(tmp_path, monkeypatch):
 
 def test_publisher_stop_when_never_started_is_noop(tmp_path):
     pub = _fresh_publisher(tmp_path)
+    assert pub._thread is None  # never started
     pub.stop()  # should not raise
+    assert pub._thread is None  # clean no-op — nothing spun up or left dangling
 
 
 def test_file_path_env_override(monkeypatch, tmp_path):

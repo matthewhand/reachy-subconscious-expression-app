@@ -67,9 +67,13 @@ def test_tracked_records_then_reraises_exception():
 
 
 def test_record_call_never_raises_on_bad_file(monkeypatch):
-    # A broken state path must not propagate out of a wrapped LLM call.
+    # A broken state path must not propagate out of a wrapped LLM call — and the
+    # in-memory health memory (which drives log-once-on-transition) must still be
+    # updated even when the file write fails, so a recovered/failing flip is not
+    # lost just because the disk hiccuped.
     monkeypatch.setattr(health, "_health_file", lambda: (_ for _ in ()).throw(OSError()))
-    health.record_call("batch", True)  # should swallow
+    health.record_call("batch", True)  # swallows the OSError
+    assert health._last_ok["batch"] is True
 
 
 # ---- snapshot overall logic ----------------------------------------------

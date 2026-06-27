@@ -267,18 +267,23 @@ def test_enqueue_exception_is_swallowed(monkeypatch):
     def boom(_desire):
         raise RuntimeError("queue blew up")
 
+    selector = CapturingSelector()
     em = MicroExpressionEmitter(
         enqueue=boom,
         now=clock,
         engaged_fn=lambda: True,
         suppressed_fn=lambda: False,
         queue_idle_fn=lambda: True,
-        selector=CapturingSelector(),
+        selector=selector,
     )
 
     em.step()  # seed
     clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
     em.step()  # enqueue raises — must be swallowed (no exception propagates)
+    # The raise came from enqueue, not an early bail-out: the emitter ran the
+    # whole pipeline (it consulted the selector to pick a micro-expression)
+    # before the exception was swallowed.
+    assert len(selector.calls) >= 1
 
 
 def test_enqueue_failure_does_not_consume_interval(monkeypatch):

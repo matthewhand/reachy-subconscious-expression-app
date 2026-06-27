@@ -51,7 +51,9 @@ def test_full_desire_round_trips_through_json():
     "alert", "amused", "curious", "calm",
 ])
 def test_all_documented_intents_validate(intent):
-    MotionDesire(source="tool_call", intent=intent)
+    # Each documented intent constructs AND round-trips onto the field unchanged
+    # (a Literal/enum regression would either reject a valid intent or coerce it).
+    assert MotionDesire(source="tool_call", intent=intent).intent == intent
 
 
 def test_invalid_intent_rejected():

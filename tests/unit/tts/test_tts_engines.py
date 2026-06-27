@@ -362,8 +362,10 @@ def test_cache_budget_tolerates_missing_dir(monkeypatch, tmp_path):
     gone = tmp_path / "vanished"
     monkeypatch.setattr(tts, "_out_dir", lambda: gone)
     monkeypatch.setenv("REACHY_TTS_CACHE_MAX_MB", "1")
-    # Must not raise even though `gone` does not exist.
+    # Must not raise even though `gone` does not exist — and it must be a true
+    # no-op: enforcement must not create the directory as a side effect.
     tts._enforce_cache_budget(keep=gone / "x.wav")
+    assert not gone.exists()
 
 
 def test_cache_budget_tolerates_concurrent_unlink(monkeypatch, tmp_path):
