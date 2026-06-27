@@ -272,10 +272,16 @@ class AntennaListener:
         return self._band
 
     def pose_for_band(self, band: str) -> List[float]:
-        """Two-element antenna target [left, right] for a class — both equal
-        (symmetric noise meter). No debounce (caller-supplied class is used)."""
+        """Two-element antenna target [left, right] for a class.
+
+        The antennas are MIRROR-MOUNTED, so a symmetric raise needs the left
+        negated against the right — the same ``[-a, a]`` convention the neutral
+        pose uses (``motion_executor`` stand-straight). Feeding both the same
+        signed angle (the old ``[angle, angle]``) made the pair lean the same
+        physical way, which read as a lop-sided "both on one side" posture.
+        No debounce (caller-supplied class is used)."""
         angle = band_angle(band if band in BAND_ORDER else "silent")
-        return [angle, angle]
+        return [-angle, angle]
 
     def pose_for_classification(self, classification: Optional[str]) -> List[float]:
         """Debounce the given class then return the antenna target. None /

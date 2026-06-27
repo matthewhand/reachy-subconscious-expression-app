@@ -29,6 +29,15 @@ import time
 
 from fastapi import Body, Form
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+
+class _NotifyExpressionRequest(BaseModel):
+    """Notification-expression toggle: when ON (default), notifications carry a
+    body gesture; when OFF they are speech-only."""
+
+    enabled: bool
+
 
 # M49.1 — request models imported so FastAPI can resolve the type hints on
 # the /notify-family route signatures + emit components/schemas entries.
@@ -571,3 +580,27 @@ def register(app) -> None:
         payload["ok"] = True
         payload["cleared"] = cleared
         return JSONResponse(payload)
+
+    # ---------- notification-expression toggle ----------------------------
+    #
+    # ON by default. When ON, notifications carry a body gesture; when OFF they
+    # are speech-only. No motor-busy probe — the single motor owner serializes
+    # gestures and guard mode already runs tts_only. Persisted; the drainer
+    # re-reads it live per notification.
+
+    @app.get("/notify/expression", tags=["notifications"])
+    async def notify_expression_status() -> JSONResponse:
+        """Current state of the notification-expression toggle."""
+        from reachy_subconscious_expression_app.notifications import notify_expression
+
+        return JSONResponse({"enabled": notify_expression.enabled()})
+
+    @app.post("/notify/expression", tags=["notifications"], dependencies=_FAMILY,
+              responses={422: _ERR_400})
+    async def notify_expression_set(req: _NotifyExpressionRequest) -> JSONResponse:
+        """Set the notification-expression toggle. Body ``{"enabled": true|false}``.
+        OFF makes notifications speech-only (no body gesture)."""
+        from reachy_subconscious_expression_app.notifications import notify_expression
+
+        ok = notify_expression.set_enabled(req.enabled)
+        return JSONResponse({"ok": ok, "enabled": req.enabled})

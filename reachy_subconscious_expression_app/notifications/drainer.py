@@ -157,6 +157,17 @@ def drain_notifications_to_desires(
         "errors": 0,
     }
 
+    # Notification-expression toggle (notifications.notify_expression): ON by
+    # default. When OFF, a notification's body gesture is dropped so it is
+    # speech-only. No motor-busy probe — the desires queue + single motor owner
+    # (M1.7) already serialize gestures, and guard mode already runs the
+    # executor tts_only, so a notification never fights for the motors.
+    from . import notify_expression
+    _suppress = not notify_expression.enabled()
+
+    def _suppress_gesture() -> bool:
+        return _suppress
+
     # Backpressure check: if the motor pipeline is already deep, skip this tick.
     try:
         depth = des_q.depth()
@@ -296,7 +307,8 @@ def drain_notifications_to_desires(
                              req.source, req.message[:40])
                 continue
             try:
-                built = _build_desire_from_notification(req, classified)
+                built = _build_desire_from_notification(
+                    req, classified, suppress_gesture=_suppress_gesture())
             except Exception:
                 log.exception("drainer: build critical desire failed")
                 out["errors"] += 1
@@ -539,7 +551,8 @@ def drain_notifications_to_desires(
         # treats this as a single notification-unit; the desires queue
         # naturally serializes them.
         try:
-            built = _build_desire_from_notification(req, classified)
+            built = _build_desire_from_notification(
+                req, classified, suppress_gesture=_suppress_gesture())
         except Exception:
             log.exception("drainer: building MotionDesire failed for id=%s",
                           queued.id)
@@ -735,8 +748,15 @@ def _build_batch_summary_desire(items: list):
 
 
 def _build_desire_from_notification(req: NotificationRequest,
-                                    classified: NotificationClassification):
+                                    classified: NotificationClassification,
+                                    *, suppress_gesture: bool = False):
     """Construct one or two MotionDesires from a classified notification.
+
+    ``suppress_gesture`` (the motor-gate, see ``notifications.motor_gate``):
+    when True the body/intro primitives are dropped so the notification is
+    speech-only and never competes for the motors. A silent (gesture-only)
+    notification then yields no content desire at all — its content is still
+    stored for the next conversation by the caller's pre-prompt append.
 
     Returns a list of MotionDesires in playback order:
 
@@ -773,7 +793,7 @@ def _build_desire_from_notification(req: NotificationRequest,
         # validates names against the live registry so we never enqueue a
         # missing primitive.
         reg = default_registry()
-        intro_prim = _pick_intro_primitive(req, reg)
+        intro_prim = None if suppress_gesture else _pick_intro_primitive(req, reg)
         intro_desire = MotionDesire(
             source="reaction",
             intent="acknowledge",
@@ -863,6 +883,13 @@ def _build_desire_from_notification(req: NotificationRequest,
         )
         intensity = 0.85
 
+    # Motor-gate: drop the body gesture so a busy-motor notification is
+    # speech-only. A silent notification (no announce_text) then has nothing
+    # left to play and is skipped below — its content is still stored for the
+    # next conversation via the caller's pre-prompt append.
+    if suppress_gesture:
+        primitives = []
+
     content_voice = _validate_piper_voice(req.voice)
     # If announce_text is None (silent path) we don't bother pinning an
     # engine — the subconscious won't speak anyway. When we DO speak, we
@@ -890,5 +917,9 @@ def _build_desire_from_notification(req: NotificationRequest,
             tool_call_id=tool_call_id,
         ),
     )
-    desires.append(content_desire)
+    # Skip an empty content desire (silent + gesture suppressed → nothing to
+    # play). Otherwise it would enqueue a no-op desire with no speech + no
+    # motion.
+    if announce_text or primitives:
+        desires.append(content_desire)
     return desires

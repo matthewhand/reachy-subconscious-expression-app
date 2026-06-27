@@ -3311,3 +3311,77 @@ def test_save_coalesce_prunes_stale_keys_from_live_dict(_coalesce_state_isolatio
     assert ("a", "fresh") in state          # fresh retained
     assert ("b", "stale") not in state      # stale evicted from the LIVE dict
     assert ("c", "garbage") not in state    # garbage value evicted
+
+
+
+# ---- notification-expression toggle (default ON) --------------------------
+
+
+@pytest.fixture
+def _expr_isolation(tmp_path, monkeypatch):
+    """Redirect the notify-expression flag to tmp (default ON) per test."""
+    from reachy_subconscious_expression_app.notifications import notify_expression
+    monkeypatch.setattr(notify_expression, "NOTIFY_EXPRESSION_FILE",
+                        tmp_path / "notify-expression.json")
+    return notify_expression
+
+
+def _spoken_classified():
+    return NotificationClassification(
+        urgency="critical", intent="alert",
+        spoken_announcement="Water leak detected!", prosody="serious",
+    )
+
+
+def test_expression_on_by_default_keeps_gesture(
+    notif_q, desires_q, coalesce, _expr_isolation, monkeypatch,
+):
+    """Default ON: the spoken notification carries its body gesture."""
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: _spoken_classified())
+    notif_q.enqueue(NotificationRequest(
+        message="Leak!", urgency="critical", source="ha.sensor", intro=False))
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=coalesce)
+    d = desires_q.drain()[0]
+    assert d.announce_text == "Water leak detected!"
+    assert d.primitives  # gesture retained
+
+
+def test_expression_off_makes_spoken_notification_speech_only(
+    notif_q, desires_q, coalesce, _expr_isolation, monkeypatch,
+):
+    """Toggle OFF: spoken notification keeps its speech but drops the gesture."""
+    _expr_isolation.set_enabled(False)
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: _spoken_classified())
+    notif_q.enqueue(NotificationRequest(
+        message="Leak!", urgency="critical", source="ha.sensor", intro=False))
+    drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=coalesce)
+    desires = desires_q.drain()
+    assert len(desires) == 1
+    d = desires[0]
+    assert d.announce_text == "Water leak detected!"  # still speaks
+    assert d.primitives == []                          # gesture suppressed
+
+
+def test_expression_off_silent_notification_enqueues_nothing(
+    notif_q, desires_q, coalesce, pre_prompt_redirect, _expr_isolation, monkeypatch,
+):
+    """Toggle OFF + silent (low urgency, no speech): nothing to play, so no
+    desire is enqueued — content still stored for the next conversation."""
+    _expr_isolation.set_enabled(False)
+    classified = NotificationClassification(
+        urgency="low", intent="reminder",
+        spoken_announcement="Pick up milk.", prosody="calm",
+    )
+    monkeypatch.setattr(notif_mod, "classify_notification",
+                        lambda req, **kw: classified)
+    notif_q.enqueue(NotificationRequest(
+        message="Pick up milk", source="ha.shopping", intro=False))
+    out = drain_notifications_to_desires(
+        notif_queue=notif_q, desires_queue=desires_q, coalesce_state=coalesce)
+    assert out["drained"] == 1
+    assert desires_q.depth() == 0          # no gesture, no speech -> nothing queued
+    assert pre_prompt_redirect.exists()    # content still stored for later

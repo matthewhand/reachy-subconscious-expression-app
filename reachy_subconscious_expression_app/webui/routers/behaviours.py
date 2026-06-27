@@ -30,6 +30,13 @@ class _AutoSleepBody(BaseModel):
     idle_s: float
 
 
+class _AudioNormalizeBody(BaseModel):
+    """Peak audio-normalization config: on/off + target peak (0 < t <= 1)."""
+
+    enabled: bool
+    target: float
+
+
 # ---------- antenna-listening toggle -------------------------------------
 #
 # The antennas-follow-the-room's-noise animation is OFF by default; this
@@ -99,6 +106,33 @@ def register(app) -> None:
                 {"ok": False, "error": "idle_s must be a positive number"},
                 status_code=400)
         return JSONResponse({"ok": True, "enabled": body.enabled, "idle_s": body.idle_s})
+
+    # ---------- audio peak-normalization (toggle + target peak) -----------
+    #
+    # OFF by default. When on, every TTS clip is peak-normalized at the audio
+    # sink so quiet engines (e.g. supertonic) match loud ones (piper) without
+    # touching ALSA volume. Persisted; the sink re-reads it live per clip.
+
+    @app.get("/audio/normalize", tags=["control"])
+    async def get_audio_normalize() -> dict:
+        """Current audio-normalization config (``enabled`` + ``target``)."""
+        from reachy_subconscious_expression_app.tts import normalize
+
+        enabled, target = normalize.config()
+        return {"enabled": enabled, "target": target}
+
+    @app.post("/audio/normalize", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_audio_normalize(body: _AudioNormalizeBody) -> JSONResponse:
+        """Persist audio-normalization config (FAMILY). 400 if ``target`` is
+        outside ``(0, 1]``. The audio sink re-reads it live (next clip)."""
+        from reachy_subconscious_expression_app.tts import normalize
+
+        if not normalize.set_config(enabled=body.enabled, target=body.target):
+            return JSONResponse(
+                {"ok": False, "error": "target must be in (0, 1]"},
+                status_code=400)
+        return JSONResponse({"ok": True, "enabled": body.enabled, "target": body.target})
 
     @app.get("/night_volume", tags=["control"])
     async def get_night_volume() -> dict:

@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from reachy_subconscious_expression_app.tts import audio_sink
+from reachy_subconscious_expression_app.tts import audio_sink, normalize
 from reachy_subconscious_expression_app.tts.audio_sink import (
     AplayAudioSink,
     MediaAudioSink,
@@ -25,6 +25,13 @@ def _clean_sink():
     reset_sink()
     yield
     reset_sink()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_normalize(tmp_path, monkeypatch):
+    """Redirect the normalize toggle to a tmp file (default OFF) so these
+    tests never read the real persistent config."""
+    monkeypatch.setattr(normalize, "NORMALIZE_FILE", tmp_path / "norm.json")
 
 
 def _write_wav(path, *, rate=16000, n=1600, channels=1, sampwidth=2):
@@ -133,6 +140,61 @@ def test_media_play_blocking_pushes_pcm(monkeypatch, tmp_path):
     assert len(media.pushed) == 1
     # 1600 @16k resampled to 24k -> 2400 samples.
     assert media.pushed[0].shape[0] == 2400
+
+
+def _quiet_wav(path, *, rate=16000, n=1600, amp=0.04):
+    data = (np.sin(np.linspace(0, 6.28, n)) * amp * 32767).astype(np.int16)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(data.tobytes())
+    return path
+
+
+def test_media_normalize_off_leaves_quiet_pcm(tmp_path):
+    # Default OFF — a quiet clip is pushed at its original (low) peak.
+    wav = _quiet_wav(tmp_path / "q.wav", amp=0.04)
+    media = _FakeMedia(out_rate=16000)  # equal rate -> no resample
+    sink = MediaAudioSink(_FakeReachy(media))
+    assert sink.play_blocking(wav) is True
+    assert float(np.max(np.abs(media.pushed[0]))) < 0.1
+
+
+def test_media_normalize_on_boosts_pcm_to_target(tmp_path):
+    normalize.set_config(enabled=True, target=0.95)
+    wav = _quiet_wav(tmp_path / "q.wav", amp=0.04)
+    media = _FakeMedia(out_rate=16000)  # equal rate -> peak preserved
+    sink = MediaAudioSink(_FakeReachy(media))
+    assert sink.play_blocking(wav) is True
+    assert float(np.max(np.abs(media.pushed[0]))) == pytest.approx(0.95, abs=2e-3)
+
+
+def test_aplay_normalize_on_routes_through_normalized_wav(monkeypatch, tmp_path):
+    normalize.set_config(enabled=True, target=0.95)
+    wav = _quiet_wav(tmp_path / "q.wav", amp=0.04)
+    played = []
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda cmd, **kw: played.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    assert AplayAudioSink(device="d").play_blocking(wav) is True
+    played_path = played[0][-1]
+    assert played_path != str(wav)  # a normalized sibling, not the original
+    with wave.open(played_path, "rb") as w:
+        data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    assert float(np.max(np.abs(data))) == pytest.approx(0.95, abs=2e-3)
+
+
+def test_aplay_normalize_off_plays_original(monkeypatch, tmp_path):
+    wav = _quiet_wav(tmp_path / "q.wav", amp=0.04)
+    played = []
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda cmd, **kw: played.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    assert AplayAudioSink(device="d").play_blocking(wav) is True
+    assert played[0][-1] == str(wav)  # untouched when toggle OFF
 
 
 def test_media_play_async_returns_handle(tmp_path):

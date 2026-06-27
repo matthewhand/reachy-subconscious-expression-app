@@ -133,23 +133,32 @@ def test_pose_for_band_symmetric(monkeypatch):
     monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
     lis = ant.AntennaListener()
     pose = lis.pose_for_band("normal")
-    # Both antennas equal — the pair is one symmetric noise meter.
-    assert pose[0] == pose[1] == pytest.approx(ant.DEFAULT_BAND_FRACTIONS["normal"])
+    # Mirror-mounted antennas: left = -right so the pair raises SYMMETRICALLY
+    # (the same [-a, a] convention the neutral pose uses).
+    frac = ant.DEFAULT_BAND_FRACTIONS["normal"]
+    assert pose[0] == pytest.approx(-frac)
+    assert pose[1] == pytest.approx(frac)
+    assert pose[0] == pytest.approx(-pose[1])
 
 
 def test_band_baseline_silent_is_half_raised(monkeypatch):
     monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
     lis = ant.AntennaListener()
-    assert lis.pose_for_band("silent") == [pytest.approx(0.5), pytest.approx(0.5)]
+    assert lis.pose_for_band("silent") == [pytest.approx(-0.5), pytest.approx(0.5)]
 
 
 def test_band_heights_increase_with_loudness(monkeypatch):
     monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
     lis = ant.AntennaListener()
-    heights = [lis.pose_for_band(b)[0] for b in ant.BAND_ORDER]
+    # Use the right antenna (positive side) as the height; left is its mirror.
+    heights = [lis.pose_for_band(b)[1] for b in ant.BAND_ORDER]
     assert heights == sorted(heights)          # monotonic non-decreasing
     assert heights[0] == pytest.approx(0.5)    # silent = 50 % baseline
     assert heights[-1] == pytest.approx(1.0)   # very_loud = max
+    # And every band stays mirror-symmetric.
+    for b in ant.BAND_ORDER:
+        p = lis.pose_for_band(b)
+        assert p[0] == pytest.approx(-p[1])
 
 
 def test_debounce_holds_until_new_class_persists(monkeypatch):
@@ -192,14 +201,16 @@ def test_pose_for_current_noise_reads_classification(ambient_file, monkeypatch):
     _write_ambient(ambient_file, classification="loud", rms_now=0.2)
     lis = ant.AntennaListener()
     pose = lis.pose_for_current_noise()
-    assert pose[0] == pose[1] == pytest.approx(ant.DEFAULT_BAND_FRACTIONS["loud"])
+    frac = ant.DEFAULT_BAND_FRACTIONS["loud"]
+    assert pose[0] == pytest.approx(-frac)
+    assert pose[1] == pytest.approx(frac)
 
 
 def test_no_ambient_file_holds_baseline(ambient_file, monkeypatch):
     # No file -> classification None -> baseline (silent / 50 %), NOT rest.
     monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
     lis = ant.AntennaListener()
-    assert lis.pose_for_current_noise() == [pytest.approx(0.5), pytest.approx(0.5)]
+    assert lis.pose_for_current_noise() == [pytest.approx(-0.5), pytest.approx(0.5)]
 
 
 def test_stale_ambient_holds_baseline(ambient_file, monkeypatch):
@@ -209,7 +220,7 @@ def test_stale_ambient_holds_baseline(ambient_file, monkeypatch):
     lis = ant.AntennaListener()
     # Far-future "now" -> stale file -> baseline, not very_loud.
     assert lis.pose_for_current_noise(now=time.time() + 100) == [
-        pytest.approx(0.5), pytest.approx(0.5)]
+        pytest.approx(-0.5), pytest.approx(0.5)]
 
 
 def test_pose_two_elements():

@@ -55,6 +55,30 @@ class AudioSink(Protocol):
 
 
 # --------------------------------------------------------------------------
+# Optional peak normalization (operator toggle; DEFAULT OFF)
+# --------------------------------------------------------------------------
+
+def _maybe_normalized_wav(wav_path: str | Path) -> str | Path:
+    """Return a peak-normalized WAV path if the toggle is on, else ``wav_path``.
+
+    Used by the file-based aplay sink. When normalization is off this is a
+    single cheap config read and the original path is returned unchanged
+    (so the historical aplay behaviour — and its tests — are untouched). A
+    normalize failure is non-fatal: we fall back to the original clip.
+    """
+    from . import normalize as _norm
+
+    if not _norm.enabled():
+        return wav_path
+    try:
+        return _norm.normalized_wav_file(wav_path, _norm.target())
+    except Exception:
+        log.debug("normalize wav failed (non-fatal); playing original",
+                  exc_info=True)
+        return wav_path
+
+
+# --------------------------------------------------------------------------
 # Default: aplay (standalone — byte-for-byte historical behaviour)
 # --------------------------------------------------------------------------
 
@@ -73,6 +97,7 @@ class AplayAudioSink:
         return AUDIO_DEVICE
 
     def play_blocking(self, wav_path: str | Path) -> bool:
+        wav_path = _maybe_normalized_wav(wav_path)
         try:
             rc = subprocess.run(
                 ["aplay", "-q", "-D", self._dev(), str(wav_path)],
@@ -87,6 +112,7 @@ class AplayAudioSink:
         return True
 
     def play_async(self, wav_path: str | Path) -> PlaybackHandle | None:
+        wav_path = _maybe_normalized_wav(wav_path)
         try:
             return subprocess.Popen(
                 ["aplay", "-q", "-D", self._dev(), str(wav_path)],
@@ -197,6 +223,12 @@ class MediaAudioSink:
     def _push(self, wav_path: str | Path) -> float:
         """Load, resample and push the clip. Returns its duration in seconds."""
         samples, src_rate = _load_wav_float32(wav_path)
+        # Optional peak normalization (operator toggle; DEFAULT OFF). Applied
+        # in-process on the already-decoded float32 PCM — one numpy multiply,
+        # no extra file or subprocess — BEFORE resample so the scale is exact.
+        from . import normalize as _norm
+        if _norm.enabled():
+            samples = _norm.peak_normalize(samples, _norm.target())
         duration_s = (len(samples) / src_rate) if src_rate else 0.0
         media = self._reachy.media
         try:
