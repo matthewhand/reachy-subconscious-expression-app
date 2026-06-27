@@ -22,6 +22,12 @@ from typing import Callable
 
 from ..behaviours import idle_mode
 from .idle_controller import IdleActions, IdleController
+from .wake_router import (
+    ROUTE_GUARD,
+    ROUTE_HA_ASSIST,
+    ROUTE_HELP,
+    WakeRouter,
+)
 from ..core import live_contracts
 from ..core.capabilities import (
     GUARD_WAKE_MODEL,
@@ -43,7 +49,6 @@ from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..audio.volume import VolumeController
 from ..wakewords import armed_set as wake_armed_set
-from ..wakewords import mode_map as wake_mode_map
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from ..wakewords.registry import DEFAULT_WAKE
@@ -225,6 +230,13 @@ class Guardian:
         # this god-object); ``_idle_since`` / ``_idle_last_anim`` below stay as
         # thin properties onto it so existing call sites + tests are unchanged.
         self._idle = IdleController()
+
+        # Wake-word routing: the pure model_name -> route decision (M64
+        # precedence: action words first, then the mode map) lives in the
+        # WakeRouter collaborator; _on_wake_event does the per-wake housekeeping
+        # then dispatches to the matching handler on this object.
+        self._wake_router = WakeRouter(
+            help_model=HELP_WAKE_MODEL, guard_model=GUARD_WAKE_MODEL)
 
         self._stop = threading.Event()
         self._subconscious: SubconsciousService | None = None
@@ -2641,34 +2653,21 @@ class Guardian:
         # Idle mode: a genuine wake re-engages the robot, so leave idle mode —
         # a full fresh idle window must elapse before it animates/sleeps again.
         self._idle.reset()
-        # M74 — the 'help' action-wakeword does NOT switch persona or start a
-        # conversation; it just animates + announces the available wake-words.
-        # Bound to okay_computer for now (see capabilities.HELP_WAKE_MODEL).
-        if model_name == HELP_WAKE_MODEL:
+        # Classify the wake (M64 precedence: the 'help'/'guard' ACTION words —
+        # which animate/announce or toggle the patrol without switching persona
+        # or starting a conversation — first, else the mode map). The decision
+        # lives in WakeRouter; we dispatch to the matching handler here. The
+        # handler bodies stay on the guardian (they need deep state). A wake is
+        # never lost: an unknown route falls through to the expressive-chat path.
+        route = self._wake_router.route(model_name)
+        if route == ROUTE_HELP:
             self._handle_help_wake(model_name)
-            return
-        # M86 — the guard action-wakeword TOGGLES the watchful patrol; like the
-        # help word it does NOT switch persona or start a conversation. Bound to
-        # `alexa` (see capabilities.GUARD_WAKE_MODEL).
-        if model_name == GUARD_WAKE_MODEL:
+        elif route == ROUTE_GUARD:
             self._handle_guard_wake(model_name)
-            return
-        # M64 — second mapping axis: every NON-ACTION wake-word routes to a
-        # MODE (wakewords.mode_map: file > defaults > expressive_chat). The
-        # action-word checks above run FIRST by design — action words are a
-        # third kind of mapping that never reaches persona/mode resolution.
-        # mode_for() never raises; the belt-and-braces except keeps any
-        # surprise on the historical chat path (a wake must never be lost).
-        try:
-            mode = wake_mode_map.mode_for(model_name)
-        except Exception:
-            log.exception("wake mode resolution failed (model=%s) — "
-                          "defaulting to expressive_chat", model_name)
-            mode = wake_mode_map.MODE_EXPRESSIVE_CHAT
-        if mode == wake_mode_map.MODE_HA_ASSIST:
+        elif route == ROUTE_HA_ASSIST:
             self._handle_ha_assist_wake(model_name, score)
-            return
-        self._handle_expressive_chat_wake(model_name, score)
+        else:
+            self._handle_expressive_chat_wake(model_name, score)
 
     def _handle_ha_assist_wake(self, model_name: str, score: float) -> None:
         """M64 STUB — the exact landing site for M65 (Home-Assistant assist).

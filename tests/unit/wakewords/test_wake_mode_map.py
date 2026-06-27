@@ -232,11 +232,14 @@ def test_mode_resolution_failure_degrades_to_chat(sleeping_guardian,
                                                   monkeypatch, caplog):
     """Belt-and-braces: if mode resolution somehow raises, the wake still
     lands on the historical expressive-chat path (a wake is never lost)."""
-    from reachy_subconscious_expression_app.guardian import orchestrator
-    monkeypatch.setattr(orchestrator.wake_mode_map, "mode_for",
+    # The mode-resolution fallback moved into the WakeRouter collaborator; patch
+    # the seam it resolves live + read its logger (behaviour is unchanged: a
+    # raising mode_for still lands the wake on the expressive-chat path).
+    from reachy_subconscious_expression_app.guardian import wake_router
+    monkeypatch.setattr(wake_router.wake_mode_map, "mode_for",
                         lambda *a, **k: 1 / 0)
     g = sleeping_guardian
-    with caplog.at_level(logging.ERROR, logger="guardian"):
+    with caplog.at_level(logging.ERROR, logger="wake_router"):
         g._on_wake_event("okay_nabu", 0.95)
     assert "defaulting to expressive_chat" in caplog.text
     assert g.state.current == State.LISTENING
