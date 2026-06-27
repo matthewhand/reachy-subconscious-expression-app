@@ -9,6 +9,9 @@ All diagrams are mermaid so they render in-place on GitHub / VS Code.
 
 - States + valid transitions: `subconscious/state_machine.py`
 - Lifecycle logic, control channel, wake handling: `guardian/orchestrator.py`
+- Guardian collaborators (decomposition of the orchestrator god-object):
+  `guardian/idle_controller.py` (`IdleController` — idle-mode sequencing),
+  `guardian/wake_router.py` (`WakeRouter` — the wake-dispatch decision)
 - Control verbs: `live_contracts.py`
 - Wake-word arm/disarm + detector reset: `wakewords/listener.py`
 - Conv-folding seams: `conscious/conv_manager.py`, `conv_tools.py`,
@@ -29,7 +32,7 @@ stateDiagram-v2
 
     IDLE --> LISTENING: conversation starts
     IDLE --> MUTED: mute
-    IDLE --> SLEEPING: sleep verb / idle timeout (300s)
+    IDLE --> SLEEPING: sleep verb / idle (idle-mode escalation)
 
     LISTENING --> THINKING: user finished speaking
     LISTENING --> IDLE: conv ends
@@ -59,6 +62,12 @@ stateDiagram-v2
   from anywhere in a conversation.
 - `IDLE` means *awake, ready to listen* — motors live, wake-word armed,
   subconscious running. It is the hub all paths route through.
+- The `IDLE → SLEEPING` drop is not immediate: once idle past `t_idle_sleep_s`
+  (300 s) the guardian enters **idle mode** (default ON) — staying in `IDLE`,
+  wake-word armed, playing a calm animation every ~45 s — and only escalates to
+  `SLEEPING` after a further ~15 min of continuous idling. A wake at any point
+  cancels it. See [`OPERATIONAL_MODES.md` §6](OPERATIONAL_MODES.md) and
+  `guardian/idle_controller.py`.
 
 ---
 

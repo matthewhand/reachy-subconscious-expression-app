@@ -57,7 +57,11 @@ user compliment / complaint) and biases which gesture the subconscious
 picks. The robot *feels* different in the morning vs. after a busy day.
 It also stays subtly alive *between* turns: while a conversation is live
 but quiet, a small "I'm listening" micro-expression (a tilt, a nod, a
-glance) fills the gaps roughly every ten seconds. And it isn't easily
+glance) fills the gaps roughly every ten seconds. And when a conversation
+fully lulls, instead of sitting awake forever it slips into **idle mode** —
+keeping an ear open (wake-word armed) while playing a calm "still alive"
+animation now and then, and only resting its motors after about fifteen
+minutes; a wake-word picks the conversation right back up. And it isn't easily
 false-woken — after you tell it to go to sleep, the wake-word goes deaf
 for a few seconds and then stays least-sensitive for about an hour before
 ramping back to normal over the day, so the TV or background chatter

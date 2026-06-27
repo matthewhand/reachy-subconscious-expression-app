@@ -165,7 +165,7 @@ sequenceDiagram
     else not guarding
         S->>M: emotion + speak (BASE+HEAD+ANTENNA)
     end
-    Note over S: quiet mode batches non-critical; critical always announces
+    Note over S: quiet mode batches non-critical;<br/>critical announces (bounded by a re-announce TTL + cap)
 ```
 
 ### Sleep
@@ -176,7 +176,7 @@ sequenceDiagram
     participant P as Patrol
     participant S as Subconscious
     participant M as Motors
-    G->>G: sleep verb / inactivity timeout
+    G->>G: sleep verb / inactivity (idle-mode escalation · §6)
     opt guard engaged
         G->>P: exit guard (stop patrol, clear pause)
     end
@@ -185,3 +185,59 @@ sequenceDiagram
     G->>G: re-arm wake-word, fade volume, → SLEEPING
     Note over G: only wake-word/verb leaves SLEEPING
 ```
+
+---
+
+## 6. Idle mode (awake → animate → rest)
+
+`behaviours/idle_mode.py` (policy) + `guardian/idle_controller.py`
+(`IdleController` sequencing). **Default ON.**
+
+When a conversation lulls and the robot sits in `IDLE` past the inactivity
+threshold (`t_idle_sleep_s`, 300 s) without entering CHAT/GUARD, the guardian
+enters **idle mode** rather than either sleeping immediately or idling forever:
+
+- keeps the **wake-word armed** — a wake resumes the conversation at any point;
+- every `animate_every_s` (45 s) enqueues one calm "still alive" animation
+  (a sway / head-tilt / occasional little dance) through the subconscious, so it
+  stays in the **IDLE** column of §3 (subconscious owns motors) — nothing new in
+  the ownership model;
+- after `sleep_after_s` (900 s) of continuous idling it escalates to a real
+  lifecycle **sleep** (§5).
+
+A genuine wake — or any returning activity — leaves idle mode, so a full fresh
+idle window must elapse before it animates or rests again. With idle mode **OFF**
+the historical behaviour is preserved: sleep when `autosleep` is on, else stay
+awake. The pure policy (timing predicates + animation picker) lives in
+`behaviours/idle_mode.py`; the per-tick decision in `IdleController`
+(`guardian/idle_controller.py`) drives four injected guardian actions
+(`sleep` / `touch` / `arm_wake_word` / `animate`) — both unit-tested offline
+(`tests/unit/behaviours/test_idle_mode.py`,
+`tests/unit/guardian/test_idle_controller.py`).
+
+---
+
+## 7. Operator toggles (read live — no restart)
+
+Persistent operator settings, all on `GET`/`POST`/`DELETE /config` (and the
+Settings page); each is re-read live so a change lands on the next utterance /
+tick. A change to a *file-backed* toggle takes effect without a restart; only
+the code paths that read them load on a guardian restart.
+
+| Toggle | Default | Effect |
+|--------|---------|--------|
+| `idle_mode` | ON | §6 — animate-then-rest when idle, vs. idle forever. |
+| `audio_normalize` | OFF | Peak-normalise every TTS clip (lifts quiet engines/voices, e.g. supertonic). |
+| `notify_expression` | ON | OFF = notifications are speech-only (drop the body gesture). |
+| `autosleep` | OFF | Rest motors after N seconds idle — the fallback path when idle mode is OFF. |
+| `antenna` | OFF | Antennas follow room-noise level. |
+
+### LLM-backend health
+
+The LLM-backed features (notification classify / interpret / batch summary, and
+the expression selector) **silently fall back to rules** on any backend failure.
+`llm/health.py` records each call's outcome (ok / failed + latency) and
+`GET /llm/health` + the Overview dashboard card surface whether the analysis LLM
+is configured and how each feature fared on its most recent call — so a degraded
+backend is visible instead of only showing up as "the robot stopped being
+clever".
