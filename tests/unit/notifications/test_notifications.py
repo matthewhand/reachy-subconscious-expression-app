@@ -1036,3 +1036,65 @@ def test_set_quiet_window_atomic_no_tmp_leftover(tmp_path, monkeypatch):
     until = quiet.set_quiet_window(60)
     assert float(p.read_text()) == until
     assert not p.with_suffix(p.suffix + ".tmp").exists()
+
+
+# ---- bounded critical re-announce (patch) --------------------------------
+# Critical notifications were exempt from MAX_REANNOUNCE_COUNT and never
+# age-pruned, so an unACK'd one re-fired forever and replayed on every reboot.
+# They now burn in after a generous play cap OR a wall-clock TTL — still
+# pending + ACKable, just no longer auto-re-firing.
+
+def test_critical_keeps_nagging_within_budget(q):
+    """Within the generous critical budget, a critical still re-announces."""
+    import time
+    a = q.enqueue(NotificationRequest(message="fire", urgency="critical"))
+    q.mark_delivered(a.id)
+    q.mark_delivered(a.id)  # a re-fire
+    row = json.loads(q.path.read_text().splitlines()[0])
+    assert row.get("burnedin") in (False, None)
+    assert any(d.id == a.id for d in q.peek_due_for_announce())
+
+
+def test_critical_burns_in_after_generous_cap(q, monkeypatch):
+    """A critical stops auto-re-firing once it exhausts the play cap; it stays
+    pending + unACK'd (still ACKable) and drops out of peek_due_for_announce."""
+    from reachy_subconscious_expression_app.notifications import models
+    monkeypatch.setattr(models, "CRITICAL_MAX_REANNOUNCE_COUNT", 3)
+    monkeypatch.setattr(models, "CRITICAL_REANNOUNCE_TTL_S", 10 ** 9)
+    a = q.enqueue(NotificationRequest(message="fire", urgency="critical"))
+    for _ in range(3):
+        q.mark_delivered(a.id)
+    row = json.loads(q.path.read_text().splitlines()[0])
+    assert row["announce_count"] == 3
+    assert row["burnedin"] is True
+    assert row["acknowledged"] is False           # still ACKable
+    assert not any(d.id == a.id for d in q.peek_due_for_announce())
+
+
+def test_critical_burns_in_after_ttl(q, monkeypatch):
+    """A critical that has been alive past the TTL burns in even though it is
+    nowhere near the play cap (the 'replays for days / on every boot' case)."""
+    import time
+    from reachy_subconscious_expression_app.notifications import models
+    monkeypatch.setattr(models, "CRITICAL_MAX_REANNOUNCE_COUNT", 9999)
+    monkeypatch.setattr(models, "CRITICAL_REANNOUNCE_TTL_S", 3600.0)
+    a = q.enqueue(NotificationRequest(message="leak", urgency="critical"))
+    # Age the row past the TTL (received 2h ago, TTL 1h).
+    rows = [json.loads(x) for x in q.path.read_text().splitlines() if x.strip()]
+    rows[0]["received_at"] = time.time() - 7200
+    q.path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    q.mark_delivered(a.id)
+    row = json.loads(q.path.read_text().splitlines()[0])
+    assert row["burnedin"] is True
+    assert row["acknowledged"] is False
+    assert not any(d.id == a.id for d in q.peek_due_for_announce())
+
+
+def test_high_still_burns_in_at_default_cap(q):
+    """Regression: non-critical (high) is unchanged — burns in at the small
+    MAX_REANNOUNCE_COUNT default (3)."""
+    a = q.enqueue(NotificationRequest(message="alert", urgency="high"))
+    for _ in range(3):
+        q.mark_delivered(a.id)
+    row = json.loads(q.path.read_text().splitlines()[0])
+    assert row["burnedin"] is True

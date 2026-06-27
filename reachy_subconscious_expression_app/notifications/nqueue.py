@@ -25,11 +25,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from .models import (
-    MAX_REANNOUNCE_COUNT,
     NotificationRequest,
     QueuedNotification,
     effective_urgency,
     log,
+    reannounce_exhausted,
 )
 from ..core.state_paths import persistent_path as _persistent_path
 
@@ -323,10 +323,14 @@ class NotificationQueue:
                                 d["acknowledged"] = True
                                 d["acknowledged_at"] = d["delivered_at"]
                             # M21 fix — first delivery may already hit the cap
-                            # if MAX_REANNOUNCE_COUNT is set to 1.
-                            # Carve-out: `critical` (fire/leak/safety) MUST
-                            # keep nagging until explicit ACK — never burns in.
-                            if urgency != "critical" and d["announce_count"] >= MAX_REANNOUNCE_COUNT:
+                            # if MAX_REANNOUNCE_COUNT is set to 1. `critical`
+                            # gets a far more generous bound (a high finite play
+                            # cap OR a wall-clock TTL) instead of the old
+                            # never-burns-in exemption, so an unACK'd emergency
+                            # nags hard but cannot repeat for days / across every
+                            # reboot. See models.reannounce_exhausted.
+                            if reannounce_exhausted(urgency, d["announce_count"],
+                                                    d.get("received_at"), d["delivered_at"]):
                                 d["burnedin"] = True
                             changed = True
                         elif not was_acked:
@@ -341,9 +345,13 @@ class NotificationQueue:
                             urgency = effective_urgency(
                                 (d.get("request") or {}).get("urgency"),
                                 (d.get("classified") or {}).get("urgency"))
-                            # Carve-out: `critical` (fire/leak/safety) MUST
-                            # keep nagging until explicit ACK — never burns in.
-                            if urgency != "critical" and d["announce_count"] >= MAX_REANNOUNCE_COUNT:
+                            # `critical` keeps nagging until ACK, but bounded:
+                            # it burns in once it exhausts the generous critical
+                            # play cap / TTL (models.reannounce_exhausted), so a
+                            # never-ACK'd emergency stops auto-re-firing instead
+                            # of replaying every 9 min forever (and on each boot).
+                            if reannounce_exhausted(urgency, d["announce_count"],
+                                                    d.get("received_at"), d["delivered_at"]):
                                 d["burnedin"] = True
                             changed = True
                         # else: delivered + already acked → no-op (idempotent).

@@ -48,6 +48,41 @@ MAX_REANNOUNCE_COUNT = int(os.environ.get("REACHY_MAX_REANNOUNCE", "3"))
 _REANNOUNCE_BACKOFF_S: tuple[float, ...] = (60.0, 180.0, 540.0)
 
 
+# A `critical` notification (fire/leak/safety) is deliberately exempt from the
+# small MAX_REANNOUNCE_COUNT cap above — it must keep nagging until ACKed. But
+# "until ACKed" was *unbounded*: an unACK'd critical re-fired every 540s forever
+# and, because announce_count/burnedin persist and burned-in-but-unACK'd rows
+# are never age-pruned, it replayed on every reboot (the "robot keeps repeating
+# this morning's message" report). Bound it: a critical stops auto-re-firing
+# once it has played CRITICAL_MAX_REANNOUNCE_COUNT times OR has been alive for
+# CRITICAL_REANNOUNCE_TTL_S — whichever comes first. It still stays in pending
+# and ACKable; only the auto-nag stops. Generous defaults (24 plays — hours of
+# nagging on the 540s backoff — or 6h wall-clock) so a genuine emergency is
+# never muted prematurely.
+CRITICAL_MAX_REANNOUNCE_COUNT = int(
+    os.environ.get("REACHY_CRITICAL_MAX_REANNOUNCE", "24"))
+CRITICAL_REANNOUNCE_TTL_S = float(
+    os.environ.get("REACHY_CRITICAL_REANNOUNCE_TTL_S", str(6 * 3600)))
+
+
+def reannounce_exhausted(urgency: str, announce_count: int,
+                         received_at: float | None, now: float) -> bool:
+    """True iff a notification has spent its auto-re-announce budget and should
+    burn in — stop auto-re-firing while staying in pending + ACKable.
+
+    Non-critical: the small ``MAX_REANNOUNCE_COUNT`` cap (unchanged). Critical:
+    a far more generous bound — a high finite play cap OR a wall-clock TTL from
+    receipt — so a never-ACK'd emergency nags hard but does not repeat for days
+    or replay across every reboot."""
+    if urgency == "critical":
+        if announce_count >= CRITICAL_MAX_REANNOUNCE_COUNT:
+            return True
+        if received_at is not None and (now - received_at) >= CRITICAL_REANNOUNCE_TTL_S:
+            return True
+        return False
+    return announce_count >= MAX_REANNOUNCE_COUNT
+
+
 def _next_reannounce_delay(announce_count: int) -> float:
     """Return the minimum delay (seconds) before the next re-fire of a
     notification that has been announced `announce_count` times.
