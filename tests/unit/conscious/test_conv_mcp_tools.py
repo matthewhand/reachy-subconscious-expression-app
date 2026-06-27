@@ -397,8 +397,12 @@ def test_remove_tears_down_every_bridge(fake_core):
     assert not thread.is_alive()
 
 
-def test_remove_safe_with_none():
-    remove_mcp_tools(None)  # must not raise
+def test_remove_with_none_token_leaves_registry_untouched(fake_core):
+    """remove(None) — nothing was installed — is a clean no-op: it must not
+    raise AND must not mutate the existing tool registry."""
+    before = dict(fake_core.ALL_TOOLS)
+    remove_mcp_tools(None)
+    assert fake_core.ALL_TOOLS == before
 
 
 def test_remove_tears_down_host_even_if_registry_restore_raises(fake_core):
