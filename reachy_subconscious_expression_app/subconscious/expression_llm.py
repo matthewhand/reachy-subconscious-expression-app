@@ -25,6 +25,7 @@ from typing import Callable, Optional
 
 from ..core.queue import DesiresQueue
 from ..core.schema import MotionDesire
+from ..llm import health as _llm_health
 from .state_machine import State, StateMachine
 
 log = logging.getLogger("expression-llm")
@@ -108,6 +109,7 @@ def hf_llm(
     return parse_llm_json_to_desire(payload)
 
 
+@_llm_health.tracked("expression")
 def instructor_llm(
     history: list[dict],
     prompt: str,

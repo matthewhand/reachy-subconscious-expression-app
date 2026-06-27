@@ -188,6 +188,54 @@
   </div>
 </section>
 
+<!-- LLM backend health — surfaces silent degradation of the analysis LLM
+     (notification classify/interpret/batch + the M78 expression selector),
+     which otherwise just falls back to rules with no visible signal. Polls the
+     read-only /llm/health snapshot; outcomes are recorded at the call sites.
+     Fully self-contained Alpine: any failure renders nothing, never breaks the
+     rest of the page. -->
+<section style="margin-top:24px" data-testid="ov-llm-health">
+  <h3>LLM backend</h3>
+  <div x-data="{
+        snap: null,
+        async load() {
+          try { this.snap = await (await fetch('/llm/health')).json(); }
+          catch (e) { this.snap = null; }
+        },
+        css(status) {
+          if (status === 'ok') return 'border-color:var(--accent);color:var(--accent)';
+          if (status === 'failing') return 'border-color:#e5534b;color:#e5534b';
+          return '';
+        },
+        overallLabel(o) {
+          return ({ok:'healthy', failing:'failing', unconfigured:'not configured',
+                   unknown:'no recent calls'})[o] || o;
+        }
+      }"
+      x-init="load(); this.poll = setInterval(() => load(), 5000)"
+      @beforeunload.window="clearInterval(this.poll)">
+    <template x-if="snap">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div>
+          <span class="chip" style="font-size:11px;margin:2px" :style="css(snap.overall)"
+                x-text="overallLabel(snap.overall)"></span>
+          <span class="muted" style="font-size:12px;margin-left:6px"
+                x-text="snap.backend + (snap.base_url ? ' · ' + snap.base_url : '')"></span>
+        </div>
+        <div>
+          <template x-for="f in snap.features" :key="f.feature">
+            <span class="chip" style="font-size:11px;margin:2px" :style="css(f.status)"
+                  x-text="f.feature + ': ' + f.status + (f.latency_ms ? ' (' + Math.round(f.latency_ms) + 'ms)' : '')"></span>
+          </template>
+        </div>
+      </div>
+    </template>
+    <template x-if="!snap">
+      <span class="muted" style="font-size:12px">LLM health unavailable</span>
+    </template>
+  </div>
+</section>
+
 <!-- Quick controls (M86+) — one place to enable/disable the live features the
      dashboard otherwise scatters across the Motors / Guard / Settings tabs.
      Every button SIGNALS the guardian/subconscious via the same HTTP contracts

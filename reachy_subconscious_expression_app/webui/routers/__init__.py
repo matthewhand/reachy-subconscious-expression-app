@@ -38,6 +38,7 @@ from . import (
     routing,
     express_page,
     integrations,
+    llm,
 )
 
 
@@ -72,3 +73,4 @@ def register_all(app) -> None:
     routing.register(app)
     express_page.register(app)
     integrations.register(app)
+    llm.register(app)

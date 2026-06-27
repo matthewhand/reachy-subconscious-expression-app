@@ -29,6 +29,7 @@ from .models import (
     log,
 )
 from ..core.state_paths import persistent_path as _persistent_path
+from ..llm import health as _llm_health
 
 
 def _pkg():
@@ -68,6 +69,7 @@ def _openai_compat_endpoint() -> "tuple[str, str, str] | None":
     return base, key, (_get("REACHY_EXPRESS_LLM_MODEL") or "large")
 
 
+@_llm_health.tracked("classify")
 def classify_notification(req: NotificationRequest, *,
                           model: str | None = None) -> NotificationClassification | None:
     """Use the expression LLM (gemma-4-26B-A4B-it by default, audited 6/6
@@ -219,6 +221,7 @@ def clear_batch_summary_llm() -> bool:
         return False
 
 
+@_llm_health.tracked("batch")
 def summarise_batch_with_llm(notifications: list,
                              *, model: str | None = None) -> str | None:
     """M20.9 — feed the queued notifications to the expression LLM and
@@ -364,6 +367,7 @@ def clear_interpret_mode() -> bool:
         return False
 
 
+@_llm_health.tracked("interpret")
 def interpret_notification_with_llm(
     req: NotificationRequest,
     classified: NotificationClassification | None,
