@@ -45,7 +45,8 @@ class FakeVolume:
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(nv, "STATE_FILE", tmp_path / "night-volume.json")
-    for var in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT):
+    for var in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT,
+                nv.ENV_QUIET_NOTIF):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -97,7 +98,8 @@ def test_is_night_simple_window_and_degenerates():
 
 def test_config_defaults():
     assert nv.config() == {"enabled": True, "start": "22:00",
-                           "end": "07:00", "volume_pct": 20}
+                           "end": "07:00", "volume_pct": 20,
+                           "quiet_notifications": False}
 
 
 def test_config_env_overrides(monkeypatch):
@@ -289,3 +291,58 @@ def test_post_night_volume_400_on_bad_time(client):
 def test_post_night_volume_rejects_unknown_field(client):
     r = client.post("/night_volume", json={"volume": 30})
     assert r.status_code == 422
+
+
+# --------------------------------------------------------------------------
+# notification-hold tie-in (quiet_notifications)
+# --------------------------------------------------------------------------
+
+def test_quiet_notifications_default_off_and_roundtrips():
+    assert nv.config()["quiet_notifications"] is False
+    nv.set_config(quiet_notifications=True)
+    assert nv.config()["quiet_notifications"] is True
+    nv.set_config(volume_pct=15)  # merge: flag survives an unrelated write
+    assert nv.config()["quiet_notifications"] is True
+
+
+def test_seconds_until_end_handles_wraparound():
+    # window ends 07:00; at 21:00 that's 10h away (next morning)
+    assert nv.NightVolumeScheduler._seconds_until_end(at("21:00"), "07:00") == 10 * 3600
+    # at 06:30 it's 30 min away (same morning)
+    assert nv.NightVolumeScheduler._seconds_until_end(at("06:30"), "07:00") == 30 * 60
+
+
+def test_tick_opens_quiet_window_while_night_when_enabled():
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
+    held = []
+    sched = nv.NightVolumeScheduler(controller=FakeVolume(),
+                                    quiet_fn=lambda secs: held.append(secs))
+    sched.tick(at("21:00"))  # in the night window
+    assert held and held[-1] == 10 * 3600  # quiet window opened until 07:00
+
+
+def test_tick_refreshes_quiet_window_every_night_tick():
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
+    held = []
+    sched = nv.NightVolumeScheduler(controller=FakeVolume(),
+                                    quiet_fn=lambda secs: held.append(secs))
+    sched.tick(at("21:00"))  # day->night (also dims)
+    sched.tick(at("23:00"))  # still night -> refresh (survives a restart)
+    assert held == [10 * 3600, 8 * 3600]
+
+
+def test_tick_does_not_hold_when_flag_off_or_daytime():
+    held = []
+    qfn = lambda secs: held.append(secs)
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=False)
+    nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("21:00"))
+    assert held == []  # flag off -> no hold
+    nv.set_config(quiet_notifications=True)
+    nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("12:00"))
+    assert held == []  # daytime -> no hold
+
+
+def test_tick_no_quiet_fn_is_safe():
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
+    # quiet_fn unset (None) -> night tick still dims, never raises
+    assert nv.NightVolumeScheduler(controller=FakeVolume()).tick(at("21:00")) == "dimmed"

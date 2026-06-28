@@ -78,6 +78,7 @@ class _NightVolumeBody(BaseModel):
     start: str | None = None        # "HH:MM"
     end: str | None = None          # "HH:MM"
     volume_pct: int | None = None   # 0..100
+    quiet_notifications: bool | None = None  # also hold notifications overnight
 
 
 def register(app) -> None:
@@ -154,7 +155,8 @@ def register(app) -> None:
         try:
             cfg = night_volume.set_config(
                 enabled=body.enabled, start=body.start,
-                end=body.end, volume_pct=body.volume_pct)
+                end=body.end, volume_pct=body.volume_pct,
+                quiet_notifications=body.quiet_notifications)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)

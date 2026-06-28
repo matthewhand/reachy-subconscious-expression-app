@@ -37,6 +37,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from ..core.state_paths import persistent_path as _persistent_path
 from .volume import VolumeController
@@ -49,10 +50,12 @@ ENV_ENABLED = "REACHY_NIGHT_VOLUME_ENABLED"   # "0" disables (default on)
 ENV_START = "REACHY_NIGHT_VOLUME_START"       # "HH:MM" (default 22:00)
 ENV_END = "REACHY_NIGHT_VOLUME_END"           # "HH:MM" (default 07:00)
 ENV_PCT = "REACHY_NIGHT_VOLUME_PCT"           # int percent (default 20)
+ENV_QUIET_NOTIF = "REACHY_NIGHT_QUIET_NOTIFICATIONS"  # "1" holds notifications overnight
 
 DEFAULT_START = "22:00"
 DEFAULT_END = "07:00"
 DEFAULT_PCT = 20
+DEFAULT_QUIET_NOTIF = False
 POLL_S = 60.0
 
 
@@ -127,11 +130,16 @@ def config() -> dict:
         start = DEFAULT_START
     if _parse_hhmm(end) is None:
         end = DEFAULT_END
-    return {"enabled": enabled, "start": start, "end": end, "volume_pct": pct}
+    quiet_raw = _pick("quiet_notifications", ENV_QUIET_NOTIF,
+                      "1" if DEFAULT_QUIET_NOTIF else "0")
+    quiet_notifications = str(quiet_raw).strip().lower() not in ("0", "false", "no", "off")
+    return {"enabled": enabled, "start": start, "end": end, "volume_pct": pct,
+            "quiet_notifications": quiet_notifications}
 
 
 def set_config(*, enabled: bool | None = None, start: str | None = None,
-               end: str | None = None, volume_pct: int | None = None) -> dict:
+               end: str | None = None, volume_pct: int | None = None,
+               quiet_notifications: bool | None = None) -> dict:
     """WebUI write path: merge the given fields into the file override.
 
     Validates HH:MM and clamps pct; raises ValueError on malformed times so
@@ -139,6 +147,8 @@ def set_config(*, enabled: bool | None = None, start: str | None = None,
     d = _read_state_file()
     if enabled is not None:
         d["enabled"] = bool(enabled)
+    if quiet_notifications is not None:
+        d["quiet_notifications"] = bool(quiet_notifications)
     if start is not None:
         if _parse_hhmm(start) is None:
             raise ValueError(f"start must be HH:MM, got {start!r}")
@@ -175,6 +185,10 @@ class NightVolumeScheduler:
 
     controller: VolumeController | None = None
     poll_s: float = POLL_S
+    # Injected so the audio module stays decoupled from notifications: called
+    # with the seconds until the window end to (re)open a notification quiet
+    # window while in the night phase. None => notification-hold is not wired.
+    quiet_fn: Callable[[float], None] | None = None
 
     def __post_init__(self) -> None:
         self._ctl = self.controller or VolumeController()
@@ -193,6 +207,18 @@ class NightVolumeScheduler:
         night = is_night(minutes, cfg["start"], cfg["end"])
         state = _read_state_file()
         applied = state.get("applied_phase")
+
+        # Notification hold: while in the night phase, (re)open a quiet window
+        # that expires at the window end — so non-critical notifications are
+        # batched overnight and delivered in one morning summary. Refreshed every
+        # tick so it survives a mid-night restart and never lapses early.
+        # Critical urgency always bypasses quiet mode. Best-effort.
+        if night and cfg.get("quiet_notifications") and self.quiet_fn is not None:
+            try:
+                self.quiet_fn(self._seconds_until_end(t, cfg["end"]))
+            except Exception:
+                log.debug("night-volume: quiet-notifications refresh failed",
+                          exc_info=True)
 
         if night and applied != "night":
             # day → night: remember the day level, then dim.
@@ -227,6 +253,20 @@ class NightVolumeScheduler:
             return "restored"
 
         return "noop"
+
+    @staticmethod
+    def _seconds_until_end(now: datetime, end: str) -> float:
+        """Seconds from ``now`` until the next occurrence of the HH:MM window
+        end — so the notification quiet window expires (and the morning batch is
+        delivered) right when the night window closes."""
+        end_min = _parse_hhmm(end)
+        if end_min is None:
+            return 0.0
+        now_min = now.hour * 60 + now.minute
+        delta_min = end_min - now_min
+        if delta_min <= 0:
+            delta_min += 24 * 60
+        return delta_min * 60.0
 
     # ---- thread plumbing ---------------------------------------------------
 
@@ -263,8 +303,18 @@ class NightVolumeScheduler:
             t.join(timeout=2.0)
 
 
+def _open_notification_quiet(seconds: float) -> None:
+    """Open/refresh a notification quiet window (lazy import keeps the audio
+    module decoupled from the notifications package)."""
+    from ..notifications import set_quiet_window
+    set_quiet_window(seconds)
+
+
 def spawn_default_scheduler() -> NightVolumeScheduler:
-    """Construct from env/file config + start the daemon thread."""
-    sched = NightVolumeScheduler()
+    """Construct from env/file config + start the daemon thread.
+
+    Wires the notification-hold seam so that, when ``quiet_notifications`` is on,
+    the night phase also batches notifications until morning."""
+    sched = NightVolumeScheduler(quiet_fn=_open_notification_quiet)
     sched.start()
     return sched
