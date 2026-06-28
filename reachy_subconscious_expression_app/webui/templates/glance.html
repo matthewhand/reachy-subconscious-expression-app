@@ -1,90 +1,185 @@
 {% extends "base.html" %}
 {% block content %}
 
-<section>
-  <h2>Glance</h2>
-  <p class="muted">The essentials — what the robot is doing right now, and the
-    last few things it did. The other tabs have the detail.</p>
-</section>
+<section data-testid="glance" x-data="glanceModes()"
+         x-init="load(); poll = setInterval(load, 4000)" @destroy="clearInterval(poll)">
 
-<section x-data="glance()" x-init="load(); poll = setInterval(load, 4000)"
-         @destroy="clearInterval(poll)" data-testid="glance">
+  <div class="mode-bar">
+    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='idle' }"
+            @click="view='idle'" data-testid="mode-idle">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+      <span>Idle</span>
+      <span class="mode-dot" x-show="mode==='idle'" :title="'current mode'"></span>
+    </button>
+    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='active' }"
+            @click="view='active'" data-testid="mode-active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" aria-hidden="true">
+        <line x1="5" y1="14" x2="5" y2="17"/><line x1="9.7" y1="10" x2="9.7" y2="17"/>
+        <line x1="14.3" y1="6" x2="14.3" y2="17"/><line x1="19" y1="12" x2="19" y2="17"/></svg>
+      <span>Active</span>
+      <span class="mode-dot" x-show="mode==='active'"></span>
+    </button>
+    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='guard' }"
+            @click="view='guard'" data-testid="mode-guard">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3l7 3v5c0 4-3 7-7 9-4-2-7-5-7-9V6z"/></svg>
+      <span>Guard</span>
+      <span class="mode-dot" x-show="mode==='guard'"></span>
+    </button>
+    <a class="mode-btn" href="/overview" data-testid="mode-custom">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+           stroke-linecap="round" aria-hidden="true">
+        <line x1="4" y1="8" x2="20" y2="8"/><circle cx="9" cy="8" r="2.2"/>
+        <line x1="4" y1="16" x2="20" y2="16"/><circle cx="15" cy="16" r="2.2"/></svg>
+      <span>Custom</span>
+    </a>
+  </div>
 
-  <div class="info-card" data-testid="glance-mode"
-       :style="'border-left:6px solid ' + mode.color">
+  <!-- IDLE -->
+  <div x-show="view==='idle'" class="info-card" data-testid="glance-mode"
+       :style="'border-left:6px solid ' + idleColor()">
     <div class="muted" style="font-size:12px">Right now</div>
     <div style="display:flex;align-items:center;gap:14px;margin-top:8px">
       <span style="width:16px;height:16px;border-radius:50%;flex:0 0 auto"
-            :style="'background:' + mode.color"></span>
-      <span style="font-size:32px;font-weight:500;color:var(--fg)"
-            x-text="mode.label" data-testid="glance-mode-label"></span>
+            :style="'background:' + idleColor()"></span>
+      <span style="font-size:30px;font-weight:500;color:var(--fg)"
+            x-text="idleLabel()" data-testid="glance-mode-label"></span>
     </div>
-    <div class="muted" style="font-size:15px;margin-top:8px"
-         x-text="mode.sub || '—'"></div>
+    <div class="muted" style="font-size:14px;margin-top:6px" x-text="idleSub() || '—'"></div>
+    <div style="margin-top:14px;display:flex;gap:8px">
+      <button class="btn" @click="wake()" x-show="(g.state||'')==='SLEEPING'">Wake</button>
+      <button class="btn" @click="sleep()" x-show="(g.state||'')!=='SLEEPING'">Sleep</button>
+    </div>
   </div>
 
-  <h3 style="margin-top:24px">Recent activity</h3>
-  <div x-show="entries.length === 0" class="muted" style="font-size:14px">
-    Nothing logged yet.</div>
-  <div style="display:flex;flex-direction:column;gap:6px" data-testid="glance-journal">
-    <template x-for="e in entries" :key="e.ts">
-      <div class="info-card"
-           style="padding:8px 14px;display:flex;align-items:baseline;gap:14px">
-        <span class="muted" style="font-size:12px;width:72px;flex:0 0 auto"
-              x-text="ago(e.ts)"></span>
-        <span style="font-size:15px;color:var(--fg)"
-              x-text="e.primitive || '—'"></span>
-        <span class="chip" style="margin-left:auto" x-text="e.mode"></span>
-      </div>
-    </template>
+  <div x-show="view==='idle'">
+    <h3 style="margin-top:22px">Recent activity</h3>
+    <div x-show="entries.length===0" class="muted" style="font-size:14px">Nothing logged yet.</div>
+    <div style="display:flex;flex-direction:column;gap:6px" data-testid="glance-journal">
+      <template x-for="e in entries" :key="e.ts">
+        <div class="info-card" style="padding:8px 14px;display:flex;align-items:baseline;gap:14px">
+          <span class="muted" style="font-size:12px;width:72px;flex:0 0 auto" x-text="ago(e.ts)"></span>
+          <span style="font-size:15px;color:var(--fg)" x-text="e.primitive || '—'"></span>
+          <span class="chip" style="margin-left:auto" x-text="e.mode"></span>
+        </div>
+      </template>
+    </div>
   </div>
-  <a href="/diary" class="muted"
-     style="font-size:12px;display:inline-block;margin-top:12px">full diary &rarr;</a>
+
+  <!-- ACTIVE -->
+  <div x-show="view==='active'" class="info-card"
+       :style="'border-left:6px solid ' + (active.enabled ? 'var(--accent)' : 'var(--muted)')">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+      <div>
+        <div style="font-size:22px;font-weight:500;color:var(--fg)">Active mode</div>
+        <div class="muted" style="font-size:13px;margin-top:4px"
+             x-text="active.enabled ? (amEngaged ? 'engaged — looking for a person' : 'listening for a noise breach') : 'off — only wakes on a wake-word'"></div>
+      </div>
+      <button class="btn" @click="setActive(!active.enabled)"
+              x-text="active.enabled ? 'Turn off' : 'Turn on'"
+              :style="active.enabled ? 'border-color:var(--accent);color:var(--accent)' : ''"></button>
+    </div>
+    <div class="stat-row" style="margin-top:14px"><span class="label">room noise</span>
+      <span class="value" x-text="noise || '—'"></span></div>
+    <div class="stat-row"><span class="label">triggers at</span>
+      <span class="value" x-text="active.min_level || '—'"></span></div>
+    <div class="stat-row"><span class="label">exits if no one seen for</span>
+      <span class="value" x-text="active.presence_grace_s ? Math.round(active.presence_grace_s/60)+' min' : '—'"></span></div>
+    <a href="/settings" class="muted" style="font-size:12px;display:inline-block;margin-top:10px">fine-tune in Settings &rarr;</a>
+  </div>
+
+  <!-- GUARD -->
+  <div x-show="view==='guard'" class="info-card"
+       :style="'border-left:6px solid ' + (guard.engaged ? 'var(--warn)' : 'var(--muted)')">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+      <div>
+        <div style="font-size:22px;font-weight:500;color:var(--fg)">Guard</div>
+        <div class="muted" style="font-size:13px;margin-top:4px"
+             x-text="guard.engaged ? (guard.locked_on && guard.tracked_label ? 'locked on '+guard.tracked_label : 'watching the room') : 'off — not on watch'"></div>
+      </div>
+      <button class="btn" @click="guard.engaged ? guardExit() : guardEnter()"
+              x-text="guard.engaged ? 'Stand down' : 'Enter guard'"
+              :style="guard.engaged ? 'border-color:var(--warn);color:var(--warn)' : ''"></button>
+    </div>
+    <div style="margin-top:14px" x-show="guard.engaged">
+      <img :src="'/guard/latest_capture?prefer_detection=1&t='+stamp" alt="latest guard capture"
+           style="max-width:100%;border-radius:var(--radius);border:1px solid var(--border)"
+           @error="$el.style.display='none'">
+    </div>
+  </div>
+
 </section>
 
+<style>
+.mode-bar { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:20px; }
+.mode-btn { position:relative; display:flex; flex-direction:column; align-items:center; gap:8px;
+  padding:16px 8px; border:1px solid var(--border); border-radius:12px; background:var(--bg-2);
+  color:var(--muted); cursor:pointer; text-decoration:none; font-size:14px; transition:all .12s; }
+.mode-btn:hover { border-color:var(--accent); color:var(--fg); }
+.mode-btn svg { width:30px; height:30px; }
+.mode-btn--sel { border-color:var(--accent); color:var(--accent); }
+.mode-btn--sel svg { color:var(--accent); }
+.mode-dot { position:absolute; top:8px; right:8px; width:8px; height:8px; border-radius:50%; background:var(--ok,#4ade80); }
+</style>
+
 <script>
-function glance() {
+function glanceModes() {
   return {
-    mode: { label: '…', sub: '', color: 'var(--state-sleeping)' },
-    entries: [],
-    poll: null,
+    view: 'idle', mode: 'idle', poll: null, stamp: Date.now(),
+    g: {}, guard: {}, active: {}, noise: '', entries: [], amEngaged: false,
     stateColor(s) {
-      const map = {
-        SLEEPING: 'var(--state-sleeping)', IDLE: 'var(--state-idle)',
-        LISTENING: 'var(--state-listening)', THINKING: 'var(--state-animating)',
-        SPEAKING: 'var(--state-conversing)', MUTED: 'var(--state-blocked)',
-      };
-      return map[s] || 'var(--state-sleeping)';
+      const m = { SLEEPING:'var(--state-sleeping)', IDLE:'var(--state-idle)',
+        LISTENING:'var(--state-listening)', THINKING:'var(--state-animating)',
+        SPEAKING:'var(--state-conversing)', MUTED:'var(--state-blocked)' };
+      return m[s] || 'var(--state-sleeping)';
+    },
+    idleColor() { return this.stateColor(this.g.state || 'IDLE'); },
+    idleLabel() {
+      const s = (this.g.state || 'UNKNOWN').toUpperCase();
+      return ({ SLEEPING:'Asleep', IDLE:'Idle, ready', LISTENING:'In conversation',
+        THINKING:'In conversation', SPEAKING:'In conversation', MUTED:'Muted' }[s]) || 'Offline';
+    },
+    idleSub() {
+      const s = (this.g.state || '').toUpperCase();
+      if (s === 'SLEEPING') return this.g.armed ? 'listening for a wake-word' : 'mic off — wake from here';
+      if (this.g.armed === false) return 'mic off';
+      return '';
+    },
+    currentMode() {
+      if (this.guard.engaged) return 'guard';
+      if (this.active.enabled) return 'active';
+      return 'idle';
     },
     async load() {
-      let state = null, guard = null;
-      try { state = await (await fetch('/state')).json(); } catch (e) {}
-      try { guard = await (await fetch('/guard/status')).json(); } catch (e) {}
-      this.mode = this.derive(state, guard);
-      try {
-        const d = await (await fetch('/diary/data?limit=8')).json();
-        this.entries = (d && Array.isArray(d.entries)) ? d.entries : [];
-      } catch (e) {}
+      try { const s = await (await fetch('/state')).json();
+        this.g = { state: s.guardian && s.guardian.state, armed: s.guardian && s.guardian.wake_word_armed };
+        this.noise = (s.ambient_noise && s.ambient_noise.classification) || ''; } catch (e) {}
+      try { this.guard = await (await fetch('/guard/status')).json(); } catch (e) { this.guard = {}; }
+      try { this.active = await (await fetch('/config/active_mode')).json(); } catch (e) { this.active = {}; }
+      try { const d = await (await fetch('/diary/data?limit=6')).json();
+        this.entries = (d && Array.isArray(d.entries)) ? d.entries : []; } catch (e) {}
+      this.mode = this.currentMode();
+      this.stamp = Date.now();
     },
-    derive(state, guard) {
-      const g = (state && state.guardian) || {};
-      const s = (g.state || 'UNKNOWN').toUpperCase();
-      const armed = g.wake_word_armed;
-      if (guard && guard.engaged) {
-        const who = (guard.locked_on && guard.tracked_label)
-          ? ('locked on ' + guard.tracked_label) : 'watching the room';
-        return { label: 'On guard', sub: who, color: 'var(--warn)' };
-      }
-      const labels = {
-        SLEEPING: 'Asleep', IDLE: 'Idle, ready', LISTENING: 'In conversation',
-        THINKING: 'In conversation', SPEAKING: 'In conversation', MUTED: 'Muted',
-      };
-      const label = labels[s] || 'Offline';
-      const sub = [];
-      if (s === 'SLEEPING')
-        sub.push(armed ? 'listening for a wake-word' : 'mic off — wake from the dashboard');
-      else if (armed === false) sub.push('mic off');
-      return { label: label, sub: sub.join(' · '), color: this.stateColor(s) };
+    async _post(url) { try { await fetch(url, { method: 'POST' }); } catch (e) {} this.load(); },
+    sleep() { this._post('/sleep'); },
+    wake() { this._post('/wake'); },
+    guardEnter() { this._post('/guard/enter'); },
+    guardExit() { this._post('/guard/exit'); },
+    async setActive(on) {
+      const cfg = Object.assign({ enabled: false, min_level: 'normal',
+        presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
+      cfg.enabled = on;
+      try {
+        await fetch('/config/active_mode', { method: 'PUT',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+        if (on) await fetch('/wake', { method: 'POST' });
+      } catch (e) {}
+      this.load();
     },
     ago(ts) {
       if (!ts) return '';
