@@ -227,6 +227,7 @@ the code paths that read them load on a guardian restart.
 | Toggle | Default | Effect |
 |--------|---------|--------|
 | `idle_mode` | ON | §6 — animate-then-rest when idle, vs. idle forever. |
+| `active_mode` | OFF | §8 — self-initiate a conversation on a noise breach (no wake word); exit if the webcam sees no one. |
 | `audio_normalize` | OFF | Peak-normalise every TTS clip (lifts quiet engines/voices, e.g. supertonic). |
 | `notify_expression` | ON | OFF = notifications are speech-only (drop the body gesture). |
 | `autosleep` | OFF | Rest motors after N seconds idle — the fallback path when idle mode is OFF. |
@@ -241,3 +242,72 @@ the expression selector) **silently fall back to rules** on any backend failure.
 is configured and how each feature fared on its most recent call — so a degraded
 backend is visible instead of only showing up as "the robot stopped being
 clever".
+
+---
+
+## 8. Active mode (self-initiate on noise, exit if no one is there)
+
+`behaviours/active_mode.py` (policy) + `guardian/active_controller.py`
+(`ActiveModeController`) + the guardian's `_active_mode_loop`. **DEFAULT OFF.**
+
+When on, while the robot is awake-but-idle the guardian watches the ambient-noise
+band; an **upward breach** into a higher band (someone spoke into a quiet room)
+plays a chime and starts a conversation through the synthetic-wake seam
+(`_on_wake_event` score=1.0) — **no wake word**. Only *after* that trigger does
+the webcam come on: every ~10 s it grabs a frame and runs the guard person
+detector. A sighting keeps the conversation alive (and re-arms the window); if no
+one is seen for `presence_grace_s` (default 15 min) the noise was spurious, so it
+terminates the conversation, turns the camera off, and holds a `cooldown_s`
+lockout before it will self-engage again.
+
+### Engage → presence → abort (sequence)
+
+```mermaid
+sequenceDiagram
+    participant Room
+    participant Pub as Ambient publisher
+    participant AC as Active loop (guardian)
+    participant Ctl as ActiveModeController
+    participant Conv as Conversation
+    participant Cam as Webcam + detector
+
+    Note over AC: active mode ON, robot IDLE
+    Pub->>AC: noise band (~every 5s)
+    Room->>Pub: someone speaks ("hello")
+    Pub->>AC: band breaches up (quiet -> normal)
+    AC->>Ctl: on_noise_sample(normal, idle=true)
+    Ctl->>Conv: chime + start conversation<br/>(synthetic wake, no wake word)
+    Ctl->>Cam: turn on
+    Note over Conv: IDLE -> LISTENING
+
+    loop ~every 10s while engaged
+        AC->>Cam: grab frame + detect person
+        alt person seen
+            Cam-->>Ctl: present — re-arm the window
+        else no one for presence_grace_s
+            Ctl->>Conv: terminate (spurious trigger)
+            Ctl->>Cam: turn off
+            Note over Ctl: arm cooldown -> back to IDLE
+        end
+    end
+```
+
+### Active-mode states
+
+```mermaid
+stateDiagram-v2
+    [*] --> Watching: active mode ON, robot IDLE
+    Watching --> Engaged: upward noise breach (chime + self-initiate)
+    Engaged --> Watching: conversation ends (person was there / natural end)
+    Engaged --> Cooldown: no person for presence_grace_s (terminate conv)
+    Cooldown --> Watching: cooldown_s elapsed
+    Watching --> [*]: active mode OFF
+    Engaged --> [*]: active mode OFF
+```
+
+Notes: the breach is the upward **edge** only (a continuously loud room does not
+re-fire); the camera is off in `Watching` (it comes on only in `Engaged`, after a
+trigger); and the loop self-heals — if the conversation ends by any path the next
+tick sees the robot idle again and returns to `Watching`. Config is live
+(no restart) via `GET`/`PUT /config/active_mode` or the Settings page:
+`{enabled, min_level, presence_grace_s, cooldown_s}`.
