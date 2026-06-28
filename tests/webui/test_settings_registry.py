@@ -472,6 +472,7 @@ def test_section_assignment_is_the_documented_mapping():
     assert by_section["behaviour"] == {
         "autosleep", "notify_batch_summary_llm", "notify_interpret_mode",
         "notify_intro_pool", "boot_announce", "notify_expression", "idle_mode",
+        "active_mode",
     }
     assert by_section["integrations"] == {"mcp_in_conversation"}
     assert by_section["display"] == {"hud_2d", "topbar_thumb"}

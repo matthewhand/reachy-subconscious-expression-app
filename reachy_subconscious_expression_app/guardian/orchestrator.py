@@ -11,6 +11,7 @@ re-exported from here so ``from .orchestrator import X`` paths are unchanged.
 from __future__ import annotations
 
 import logging
+import json
 import math
 import os
 import signal
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..behaviours import idle_mode
+from .active_controller import ActiveModeActions, ActiveModeController
 from .idle_controller import IdleActions, IdleController
 from .wake_router import (
     ROUTE_GUARD,
@@ -230,6 +232,15 @@ class Guardian:
         # this god-object); ``_idle_since`` / ``_idle_last_anim`` below stay as
         # thin properties onto it so existing call sites + tests are unchanged.
         self._idle = IdleController()
+
+        # Active mode (behaviours/active_mode, DEFAULT OFF): self-initiate a
+        # conversation on an upward ambient-noise band breach (no wake word), then
+        # exit if the webcam sees no person within the grace window. State +
+        # sequencing live in the ActiveModeController collaborator; the
+        # _active_mode_loop feeds it noise + presence ticks. _active_last_presence
+        # paces the (expensive) person-detection while engaged.
+        self._active = ActiveModeController()
+        self._active_last_presence: float = 0.0
 
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
@@ -791,6 +802,15 @@ class Guardian:
             name="guardian-agent-run-watcher", daemon=True,
         )
         self._agent_run_watcher_thread.start()
+
+        # Active mode — self-initiate a conversation on a noise breach (no wake
+        # word) + exit if the webcam sees no one. Inert unless the (default-OFF)
+        # toggle is on; the loop just reads noise + ticks the controller.
+        self._active_mode_thread = threading.Thread(
+            target=self._active_mode_loop,
+            name="guardian-active-mode", daemon=True,
+        )
+        self._active_mode_thread.start()
 
         # On-boot mode: the operator picks what the robot does on power-up —
         # 'awake' (default IDLE), 'guard' (vacation sentry — enter guard once the
@@ -2863,6 +2883,129 @@ class Guardian:
             log.info("idle-mode: enqueued idle animation %s", name)
         except Exception:
             log.debug("idle-mode enqueue failed (non-fatal)", exc_info=True)
+
+    # ---- active mode (behaviours/active_mode) -----------------------------
+
+    def _active_mode_loop(self) -> None:
+        """Self-initiate a conversation on an ambient-noise breach, then exit if
+        no person is seen. Inert while the (default-OFF) toggle is off — it just
+        reads the noise band and ticks the ActiveModeController, which decides.
+
+        Two cadences in one ~2.5 s loop: a noise sample every tick (to catch the
+        upward edge of a spoken word), and — while self-engaged — a person-
+        detection every ~10 s (expensive, so paced). Best-effort: a tick that
+        raises is logged and the loop continues."""
+        from ..behaviours import active_mode
+        log.info("active-mode loop started")
+        while not self._stop.is_set():
+            self._stop.wait(2.5)
+            if self._stop.is_set():
+                return
+            try:
+                if not active_mode.enabled():
+                    if self._active.active:
+                        self._active.reset()  # toggle flipped off mid-engage
+                    continue
+                actions = self._active_actions()
+                if self._active.active:
+                    # Self-engaged. If the conversation has since ended (robot is
+                    # idle again), leave active mode and resume watching noise;
+                    # otherwise run the paced presence check.
+                    engaged_for = time.monotonic() - (self._active.engaged_since or 0.0)
+                    if self._active_idle() and engaged_for > 5.0:
+                        self._active.reset()
+                    elif (time.monotonic() - self._active_last_presence) >= 10.0:
+                        self._active_last_presence = time.monotonic()
+                        seen = self._active_grab_and_detect_person()
+                        self._active.on_presence_tick(seen, time.monotonic(),
+                                                      actions=actions)
+                    continue
+                cur = self._read_noise_class()
+                if cur is not None:
+                    self._active.on_noise_sample(
+                        cur, time.monotonic(), idle=self._active_idle(),
+                        actions=actions)
+            except Exception:
+                log.exception("active-mode loop tick raised; continuing")
+
+    def _active_idle(self) -> bool:
+        """True iff awake-but-idle and so eligible to self-engage: state IDLE,
+        not guarding, not already mid-conversation."""
+        return (self.state.current == State.IDLE
+                and not self._guard_mode_active
+                and not self._chat_active())
+
+    def _active_actions(self) -> ActiveModeActions:
+        """The side effects the ActiveModeController drives."""
+        return ActiveModeActions(
+            chime=self._active_play_chime,
+            start_conversation=self._active_start_conversation,
+            start_detection=lambda: None,   # frames grabbed on demand per tick
+            stop_detection=lambda: None,
+            terminate_conversation=lambda: self.terminate_conv(
+                reason="active-mode-spurious"),
+        )
+
+    def _active_play_chime(self) -> None:
+        """Play the short 'entering active mode' chime (off-thread, best-effort)."""
+        try:
+            from ..behaviours import boot_chime
+            threading.Thread(target=boot_chime.play,
+                             name="active-mode-chime", daemon=True).start()
+        except Exception:
+            log.debug("active-mode chime failed (non-fatal)", exc_info=True)
+
+    def _active_start_conversation(self) -> None:
+        """Self-initiate a conversation with NO wake word — the simulate_wake
+        path (score=1.0), so the full conversation machinery starts exactly as a
+        mic detection would."""
+        try:
+            model = self.wake_models[0] if self.wake_models else DEFAULT_WAKE
+            log.info("active-mode: starting conversation via synthetic wake (%s)",
+                     model)
+            self._on_wake_event(model, score=1.0)
+        except Exception:
+            log.exception("active-mode start_conversation failed")
+
+    def _active_grab_and_detect_person(self) -> bool:
+        """Grab one camera frame off the shared connection and return True iff a
+        person is detected. Time-bounded on a daemon worker (reusing the M19
+        budget); any failure reads as 'no person' so a camera hiccup can never
+        pin a spurious conversation open."""
+        reachy = self._reachy
+        if reachy is None:
+            return False
+        result = {"present": False}
+
+        def _work() -> None:
+            try:
+                frame = reachy.media.get_frame()
+                if frame is None:
+                    return
+                detector = self._wake_person_detector or _get_guard_detector()
+                dets = detector.detect(frame, deep_scan=True)
+                result["present"] = _detections_have_person(dets)
+            except Exception:
+                log.debug("active-mode person-detect raised (non-fatal)",
+                          exc_info=True)
+
+        w = threading.Thread(target=_work, name="active-mode-person-detect",
+                             daemon=True)
+        w.start()
+        w.join(timeout=_wake_person_budget_s())
+        return result["present"]
+
+    def _read_noise_class(self) -> "str | None":
+        """The live ambient-noise band ('silent'..'very_loud'), or None if the
+        publisher snapshot is missing/garbled (active mode then just waits)."""
+        try:
+            from ..audio import ambient_noise
+            from ..behaviours import active_mode
+            d = json.loads(ambient_noise.ambient_noise_file().read_text())
+            c = d.get("classification")
+            return c if c in active_mode.NOISE_LEVELS else None
+        except Exception:
+            return None
 
     def _chat_active(self) -> bool:
         """True iff a conversation is in progress (M76).

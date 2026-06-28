@@ -1969,3 +1969,51 @@ def test_idle_step_off_stays_awake_when_autosleep_off(queue, monkeypatch):
     assert g._idle_step(now=10.0) == "stay"
     assert slept == []
     assert touched == [True]
+
+
+# ---- active mode wiring (loop seam) --------------------------------------
+
+def test_active_idle_gate(queue):
+    """_active_idle is True only when awake-but-idle (IDLE, not guard, not chat)."""
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    assert g._active_idle() is True
+    g._guard_mode_active = True
+    assert g._active_idle() is False
+    g._guard_mode_active = False
+    g2 = Guardian(state=StateMachine(initial=State.SLEEPING),
+                  queue=queue, conscious=RecordingHook())
+    assert g2._active_idle() is False
+
+
+def test_active_read_noise_class(queue, monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.audio import ambient_noise
+    f = tmp_path / "ambient.json"
+    monkeypatch.setattr(ambient_noise, "ambient_noise_file", lambda: f)
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    f.write_text('{"classification": "normal"}')
+    assert g._read_noise_class() == "normal"
+    f.write_text("garbage")        # malformed -> None (active mode just waits)
+    assert g._read_noise_class() is None
+    f.write_text('{"classification": "nonsense"}')  # unknown band -> None
+    assert g._read_noise_class() is None
+
+
+def test_active_breach_self_initiates_via_synthetic_wake(queue, monkeypatch):
+    """An upward noise breach drives the controller's start_conversation action,
+    which the guardian wires to a synthetic wake (score=1.0) + a chime."""
+    from reachy_subconscious_expression_app.behaviours import active_mode
+    monkeypatch.setattr(active_mode, "enabled", lambda: True)
+    monkeypatch.setattr(active_mode, "min_level", lambda: "normal")
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+    waked, chimed = [], []
+    g._on_wake_event = lambda model, score: waked.append((model, score))
+    monkeypatch.setattr(g, "_active_play_chime", lambda: chimed.append(True))
+    actions = g._active_actions()
+    g._active.on_noise_sample("quiet", 0.0, idle=True, actions=actions)   # baseline
+    g._active.on_noise_sample("normal", 5.0, idle=True, actions=actions)  # breach
+    assert g._active.active is True
+    assert waked and waked[0][1] == 1.0   # synthetic wake, full-confidence score
+    assert chimed == [True]

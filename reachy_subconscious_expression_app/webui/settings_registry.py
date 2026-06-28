@@ -468,6 +468,32 @@ def _notify_expression_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _active_mode_get() -> dict:
+    from ..behaviours import active_mode
+    enabled, min_level, presence_grace_s, cooldown_s = active_mode.config()
+    return {"enabled": enabled, "min_level": min_level,
+            "presence_grace_s": presence_grace_s, "cooldown_s": cooldown_s}
+
+
+def _active_mode_put(v: dict) -> tuple[bool, str]:
+    from ..behaviours import active_mode
+    try:
+        ok = active_mode.set_config(
+            enabled=bool(v["enabled"]), min_level=str(v["min_level"]),
+            presence_grace_s=float(v["presence_grace_s"]),
+            cooldown_s=float(v["cooldown_s"]))
+        return (ok, "" if ok
+                else "min_level must be a noise band; presence_grace_s>0; cooldown_s>=0")
+    except (KeyError, TypeError, ValueError):
+        return False, ("expected {enabled: bool, min_level: band, "
+                       "presence_grace_s: number>0, cooldown_s: number>=0}")
+
+
+def _active_mode_levels() -> list[str]:
+    from ..behaviours.active_mode import NOISE_LEVELS
+    return list(NOISE_LEVELS)
+
+
 def _idle_mode_get() -> dict:
     from ..behaviours import idle_mode
     enabled, sleep_after_s, animate_every_s = idle_mode.config()
@@ -737,6 +763,30 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "Notification gestures")],
         get=_notify_expression_get, put=_notify_expression_put,
         tier="family", auto_save=True, section="behaviour",
+    ),
+    Setting(
+        key="active_mode",
+        label="Active mode (self-initiate on noise)",
+        help=("When on, while the robot is awake-but-idle it starts a "
+              "conversation on its own — no wake word — the instant room noise "
+              "breaches up into a higher band (someone spoke), marking entry with "
+              "a chime. It then uses the webcam to look for a person: if it sees "
+              "no one for the grace window, the noise was spurious, so it ends the "
+              "conversation, turns the camera off, and waits out a cooldown before "
+              "re-engaging. OFF by default (it listens + talks unprompted, and the "
+              "camera comes on after a trigger). 'min_level' is the lowest band a "
+              "breach must reach to fire."),
+        fields=[
+            Field("enabled", "bool", "Self-initiate on noise"),
+            Field("min_level", "choice", "trigger at band",
+                  options=_active_mode_levels(), enabled_by="enabled"),
+            Field("presence_grace_s", "number", "exit if no one seen for (s)",
+                  min=1, step=30, enabled_by="enabled"),
+            Field("cooldown_s", "number", "cooldown after a false start (s)",
+                  min=0, step=5, enabled_by="enabled"),
+        ],
+        get=_active_mode_get, put=_active_mode_put,
+        tier="family", auto_save=False, section="behaviour",
     ),
     Setting(
         key="idle_mode",

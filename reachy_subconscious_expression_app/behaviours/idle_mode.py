@@ -39,7 +39,7 @@ DEFAULT_ENABLED = True
 # Seconds of continuous idling before escalating to a lifecycle sleep (15 min).
 DEFAULT_SLEEP_AFTER_S = 900.0
 # Seconds between idle "still alive" animations.
-DEFAULT_ANIMATE_EVERY_S = 45.0
+DEFAULT_ANIMATE_EVERY_S = 900.0
 
 # Calm, "alive but unengaged" primitives — no alarming/negative affect. The
 # caller intersects this with the live registry so an absent name is skipped.
