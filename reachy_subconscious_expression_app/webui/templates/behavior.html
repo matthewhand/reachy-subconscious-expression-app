@@ -1,0 +1,206 @@
+<div x-data="behaviorSettings()" x-init="init()" class="max-w-3xl mx-auto p-6 space-y-4">
+
+  <div class="flex items-center justify-between mb-6">
+    <h1 class="text-3xl font-semibold">Behavior</h1>
+    <div class="text-sm px-4 py-1.5 bg-gray-100 rounded-full text-gray-600" x-text="overallStatus"></div>
+  </div>
+
+  <!-- 1. Boot & Startup -->
+  <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+    <button @click="toggleSection('boot')" class="w-full flex justify-between items-center px-6 py-4 hover:bg-gray-50">
+      <div class="text-left">
+        <div class="font-semibold text-lg">Boot & Startup</div>
+        <div class="text-sm text-gray-500" x-text="bootSummary"></div>
+      </div>
+      <span class="text-2xl transition-transform" :class="{ 'rotate-180': openSections.boot }">⌄</span>
+    </button>
+    
+    <div x-show="openSections.boot" x-transition class="px-6 pb-6 pt-2 border-t space-y-5">
+      <div>
+        <label class="block text-sm font-medium mb-2">Default mode on power-on</label>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="cursor-pointer">
+            <input type="radio" x-model="settings.defaultMode" value="active" class="peer hidden">
+            <div class="border-2 peer-checked:border-blue-600 peer-checked:bg-blue-50 rounded-xl p-4 text-center">
+              <div class="font-semibold">Active (ready)</div>
+              <div class="text-xs text-gray-500 mt-1">Wake words + noise trigger work immediately</div>
+            </div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" x-model="settings.defaultMode" value="disabled" class="peer hidden">
+            <div class="border-2 peer-checked:border-blue-600 peer-checked:bg-blue-50 rounded-xl p-4 text-center">
+              <div class="font-semibold">Disabled (silent)</div>
+              <div class="text-xs text-gray-500 mt-1">+ boot chime, stays quiet until activated</div>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between">
+        <div><div class="font-medium">Play boot chime</div></div>
+        <input type="checkbox" x-model="settings.bootChime" class="toggle toggle-primary">
+      </div>
+
+      <div class="flex items-center justify-between">
+        <div><div class="font-medium">Wake words only work in sleep mode</div></div>
+        <input type="checkbox" x-model="settings.wakeWordsOnlyInSleep" class="toggle toggle-primary">
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. When nothing is happening -->
+  <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+    <button @click="toggleSection('idle')" class="w-full flex justify-between items-center px-6 py-4 hover:bg-gray-50">
+      <div class="text-left">
+        <div class="font-semibold text-lg">When nothing is happening</div>
+        <div class="text-sm text-gray-500" x-text="idleSummary"></div>
+      </div>
+      <span class="text-2xl transition-transform" :class="{ 'rotate-180': openSections.idle }">⌄</span>
+    </button>
+    
+    <div x-show="openSections.idle" x-transition class="px-6 pb-6 pt-2 border-t space-y-6">
+      <div class="flex items-center justify-between">
+        <div><div class="font-medium">Keep me calm and quiet when idle</div></div>
+        <input type="checkbox" x-model="settings.idleMaster" class="toggle toggle-primary">
+      </div>
+
+      <div :class="{ 'opacity-50 pointer-events-none': !settings.idleMaster }">
+        <label class="block text-sm font-medium mb-1">How long before I go to sleep if nothing happens</label>
+        <input type="range" x-model="settings.sleepAfterMinutes" min="5" max="30" step="1" class="range range-primary w-full">
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+          <div>5 min</div>
+          <div class="font-medium"><span x-text="settings.sleepAfterMinutes"></span> min</div>
+          <div>30 min</div>
+        </div>
+      </div>
+
+      <div :class="{ 'opacity-50 pointer-events-none': !settings.idleMaster }">
+        <label class="block text-sm font-medium mb-1">Small “I’m still here” movements</label>
+        <select x-model="settings.idleMovementFrequency" class="select select-bordered w-full">
+          <option value="rare">Rarely (every 15+ min)</option>
+          <option value="sometimes">Sometimes (every ~5–10 min)</option>
+          <option value="often">Often (every 1–2 min)</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. When someone might be around -->
+  <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+    <button @click="toggleSection('active')" class="w-full flex justify-between items-center px-6 py-4 hover:bg-gray-50">
+      <div class="text-left">
+        <div class="font-semibold text-lg">When someone might be around</div>
+        <div class="text-sm text-gray-500" x-text="activeSummary"></div>
+      </div>
+      <span class="text-2xl transition-transform" :class="{ 'rotate-180': openSections.active }">⌄</span>
+    </button>
+    
+    <div x-show="openSections.active" x-transition class="px-6 pb-6 pt-2 border-t space-y-6">
+      <!-- Active Mode Toggle -->
+      <div class="flex items-center justify-between pt-1 pb-3">
+        <div>
+          <div class="font-medium">Let noise trigger conversation automatically</div>
+          <div class="text-xs text-gray-500 mt-0.5">
+            Robot starts talking when it hears a clear sound (no wake word needed)
+          </div>
+        </div>
+        <input type="checkbox" x-model="settings.activeModeEnabled" class="toggle toggle-primary">
+      </div>
+
+      <div :class="{ 'opacity-50 pointer-events-none': !settings.activeModeEnabled }">
+        <label class="block text-sm font-medium mb-1">If noise increases, how long do I wait for the person to speak?</label>
+        <input type="range" x-model="settings.engageGraceSeconds" min="5" max="60" step="5" class="range range-primary w-full">
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+          <div>5s</div><div class="font-medium"><span x-text="settings.engageGraceSeconds"></span>s</div><div>60s</div>
+        </div>
+      </div>
+
+      <div :class="{ 'opacity-50 pointer-events-none': !settings.activeModeEnabled }">
+        <label class="block text-sm font-medium mb-1">If I start because of noise but no one is visible, how long until I give up?</label>
+        <input type="range" x-model="settings.personTimeoutMinutes" min="5" max="30" step="1" class="range range-primary w-full">
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+          <div>5 min</div><div class="font-medium"><span x-text="settings.personTimeoutMinutes"></span> min</div><div>30 min</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Safety nets & Audio -->
+  <div class="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
+    <button @click="toggleSection('safety')" class="w-full flex justify-between items-center px-6 py-4 hover:bg-gray-50">
+      <div class="font-semibold text-lg">Safety nets & Audio</div>
+      <span class="text-2xl transition-transform" :class="{ 'rotate-180': openSections.safety }">⌄</span>
+    </button>
+    
+    <div x-show="openSections.safety" x-transition class="px-6 pb-6 pt-2 border-t space-y-5">
+      <div class="flex items-center justify-between">
+        <div><div class="font-medium">“Goes to rest” spoken message</div></div>
+        <input type="checkbox" x-model="settings.goesToRestMessage" class="toggle toggle-primary">
+      </div>
+      
+      <div>
+        <label class="block text-sm font-medium mb-1">Volume after waking from sleep</label>
+        <select x-model="settings.volumeAfterSleep" class="select select-bordered w-full">
+          <option value="fade">Fade in gradually</option>
+          <option value="immediate">Immediate full volume</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="pt-4 flex justify-end">
+    <button @click="saveSettings()" class="btn btn-primary px-8">Save Behavior Settings</button>
+  </div>
+</div>
+
+<script>
+function behaviorSettings() {
+  return {
+    openSections: { boot: true, idle: false, active: false, safety: false },
+    
+    settings: {
+      defaultMode: 'active',
+      bootChime: true,
+      wakeWordsOnlyInSleep: true,
+      idleMaster: true,
+      sleepAfterMinutes: 15,
+      idleMovementFrequency: 'sometimes',
+      activeModeEnabled: true,
+      engageGraceSeconds: 15,
+      personTimeoutMinutes: 15,
+      noiseSensitivity: 'medium',
+      goesToRestMessage: false,
+      volumeAfterSleep: 'fade'
+    },
+
+    init() {
+      fetch('/api/behavior')
+        .then(res => res.json())
+        .then(data => {
+          if (data.activeModeEnabled !== undefined) {
+            this.settings.activeModeEnabled = data.activeModeEnabled;
+          }
+        })
+        .catch(() => {
+          console.log('Could not load current behavior settings');
+        });
+    },
+
+    get overallStatus() {
+      let status = this.settings.defaultMode === 'active' ? 'Active on boot' : 'Disabled on boot';
+      if (this.settings.activeModeEnabled) status += ' • Noise Trigger On';
+      return status;
+    },
+    get bootSummary() { return this.settings.defaultMode === 'active' ? 'Active (ready)' : 'Disabled (silent)'; },
+    get idleSummary() { return this.settings.idleMaster ? `Sleep after ${this.settings.sleepAfterMinutes} min` : 'Disabled'; },
+    get activeSummary() { return this.settings.activeModeEnabled ? `Noise trigger • ${this.settings.personTimeoutMinutes} min` : 'Off'; },
+
+    toggleSection(section) {
+      Object.keys(this.openSections).forEach(key => {
+        this.openSections[key] = key === section ? !this.openSections[key] : false;
+      });
+    },
+
+    saveSettings() {
+      fetch('/api/behavior', {
+  

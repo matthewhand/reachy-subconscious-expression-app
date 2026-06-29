@@ -1373,3 +1373,38 @@ from .routers.primitives import (  # noqa: E402,F401
     _primary_mood_category,
 )
 
+
+# ============================================================
+# Behavior Settings API (Active Mode, etc.)
+# ============================================================
+
+from pydantic import BaseModel
+
+class BehaviorSettings(BaseModel):
+    activeModeEnabled: bool = True
+
+
+@app.post("/api/behavior", tags=["behavior"])
+async def save_behavior_settings(settings: BehaviorSettings):
+    try:
+        from ..behaviours import active_mode
+
+        # Get current config to preserve other values
+        current = active_mode.config()
+        current_enabled, min_level, grace, cooldown = current
+
+        success = active_mode.set_config(
+            enabled=settings.activeModeEnabled,
+            min_level=min_level,
+            presence_grace_s=grace,
+            cooldown_s=cooldown,
+        )
+
+        if success:
+            return {"success": True, "message": "Active Mode setting updated"}
+        else:
+            return {"success": False, "error": "Failed to save active mode config"}
+
+    except Exception as e:
+        log.exception("Failed to save behavior settings")
+        return {"success": False, "error": str(e)}
