@@ -22,3 +22,9 @@ external_profiles/subconscious_expression/agent_state.json
 .env.*
 *.token
 *-credentials.json
+
+# Large binary model files
+*.tflite
+
+# 3D mesh files (sourced from original Reachy repo)
+*.stl
