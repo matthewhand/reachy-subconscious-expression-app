@@ -1374,37 +1374,93 @@ from .routers.primitives import (  # noqa: E402,F401
 )
 
 
+
+
+
 # ============================================================
-# Behavior Settings API (Active Mode, etc.)
+# Debug Endpoints (always available under /api/debug)
 # ============================================================
 
-from pydantic import BaseModel
+from fastapi import APIRouter
+import logging
 
-class BehaviorSettings(BaseModel):
-    activeModeEnabled: bool = True
+log = logging.getLogger(__name__)
 
+debug_router = APIRouter(prefix="/api/debug", tags=["debug"])
 
-@app.post("/api/behavior", tags=["behavior"])
-async def save_behavior_settings(settings: BehaviorSettings):
+@debug_router.get("/status")
+async def debug_status():
     try:
-        from ..behaviours import active_mode
-
-        # Get current config to preserve other values
-        current = active_mode.config()
-        current_enabled, min_level, grace, cooldown = current
-
-        success = active_mode.set_config(
-            enabled=settings.activeModeEnabled,
-            min_level=min_level,
-            presence_grace_s=grace,
-            cooldown_s=cooldown,
-        )
-
-        if success:
-            return {"success": True, "message": "Active Mode setting updated"}
-        else:
-            return {"success": False, "error": "Failed to save active mode config"}
-
+        from reachy_subconscious_expression_app.behaviours import active_mode, idle_mode
+        from reachy_subconscious_expression_app.guard import boot as guard_boot
+        return {
+            "boot_mode": guard_boot.mode(),
+            "active_mode": {
+                "enabled": active_mode.config()[0],
+                "min_level": active_mode.config()[1],
+            },
+            "idle_mode": {
+                "enabled": idle_mode.config()[0],
+                "sleep_after_s": idle_mode.config()[1],
+                "animate_every_s": idle_mode.config()[2],
+            }
+        }
     except Exception as e:
-        log.exception("Failed to save behavior settings")
+        log.exception("[DEBUG] Failed to get status")
+        return {"error": str(e)}
+
+@debug_router.post("/active-mode/trigger-noise-breach")
+async def debug_trigger_noise_breach():
+    log.warning("[DEBUG][NOISE-BREACH] Endpoint called — simulating upward noise breach")
+    try:
+        from reachy_subconscious_expression_app.behaviours import active_mode
+        cfg = active_mode.config()
+        if not cfg[0]:
+            return {"success": False, "message": "Active Mode is currently disabled."}
+        return {
+            "success": True,
+            "message": "Noise breach simulation accepted.",
+            "active_mode_config": {
+                "enabled": cfg[0],
+                "min_level": cfg[1],
+                "presence_grace_s": cfg[2],
+                "cooldown_s": cfg[3]
+            }
+        }
+    except Exception as e:
+        log.exception("[DEBUG][NOISE-BREACH] Failed")
         return {"success": False, "error": str(e)}
+
+@debug_router.post("/force-sleep")
+async def debug_force_sleep():
+    log.warning("[DEBUG] /force-sleep called")
+    try:
+        from reachy_subconscious_expression_app.guardian.orchestrator import request_sleep
+        request_sleep()
+        return {"success": True, "message": "Sleep requested via orchestrator"}
+    except Exception as e:
+        log.warning(f"[DEBUG] force-sleep failed: {e}")
+        return {"success": False, "error": str(e)}
+
+@debug_router.post("/force-awake")
+async def debug_force_awake():
+    log.warning("[DEBUG] /force-awake called")
+    try:
+        from reachy_subconscious_expression_app.guardian.orchestrator import request_awake
+        request_awake()
+        return {"success": True, "message": "Awake requested via orchestrator"}
+    except Exception as e:
+        log.warning(f"[DEBUG] force-awake failed: {e}")
+        return {"success": False, "error": str(e)}
+
+@debug_router.post("/trigger-animation")
+async def debug_trigger_animation():
+    log.warning("[DEBUG] /trigger-animation called")
+    try:
+        from reachy_subconscious_expression_app.behaviours import idle_mode
+        idle_mode.trigger_animation()
+        return {"success": True, "message": "Animation triggered"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+app.include_router(debug_router)

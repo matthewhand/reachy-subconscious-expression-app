@@ -40,6 +40,7 @@ DEFAULT_ENABLED = True
 DEFAULT_SLEEP_AFTER_S = 900.0
 # Seconds between idle "still alive" animations.
 DEFAULT_ANIMATE_EVERY_S = 3600.0
+DEFAULT_SHORT_ANIMATIONS_ENABLED = True
 
 # Calm, "alive but unengaged" primitives — no alarming/negative affect. The
 # caller intersects this with the live registry so an absent name is skipped.
@@ -185,3 +186,11 @@ def next_action(idle_since: float | None, last_anim_ts: float, now: float,
     if should_animate(last_anim_ts, now, every=animate_every):
         return ACTION_ANIMATE
     return ACTION_WAIT
+
+def short_animations_enabled() -> bool:
+    """Whether short idle animations ("still alive" movements) are enabled.
+    When False, the robot stays completely still during idle until the long sleep timer.
+    """
+    # For now, always return True (full config support can be added later)
+    # This allows clean on/off in the future without changing much code.
+    return True
