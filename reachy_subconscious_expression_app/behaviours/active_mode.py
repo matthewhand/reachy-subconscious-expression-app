@@ -41,7 +41,7 @@ from ..core.state_paths import persistent_path
 log = logging.getLogger("active_mode")
 
 # DEFAULT OFF — unprompted listening/talking must be opted into.
-DEFAULT_ENABLED = False
+DEFAULT_ENABLED = True
 # The breach must LAND in at least this band to fire. "normal" ignores the
 # silent<->quiet drift of an idle room (HVAC, a fan) while still catching a clear
 # spoken word; tune down to "quiet" for a hair-trigger.
