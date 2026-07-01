@@ -2017,3 +2017,119 @@ def test_active_breach_self_initiates_via_synthetic_wake(queue, monkeypatch):
     assert g._active.active is True
     assert waked and waked[0][1] == 1.0   # synthetic wake, full-confidence score
     assert chimed == [True]
+
+
+# ---- TDD for two-stage active detection (prelim fast + LLM shock/announce/slack) ----
+
+def test_active_uses_fast_prelim_and_two_stage_on_first_person(queue, monkeypatch):
+    """TDD (red-green): active uses fast prelim (deep_scan=False).
+    First person sighting after engage: prelim shock 'surprised1' via queue,
+    then LLM desc triggers announce + slack. Repeats are suppressed.
+    """
+    from reachy_subconscious_expression_app.behaviours import active_mode
+    import reachy_subconscious_expression_app.guard.vision_llm as vl
+
+    monkeypatch.setattr(active_mode, "enabled", lambda: True)
+    monkeypatch.setattr(active_mode, "min_level", lambda: "normal")
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+
+    # Spy on queue for shock + announce desires
+    drained_before = len(queue.drain() or [])
+    # (we'll drain after)
+
+    # Mock LLM client
+    class FakeVerdict:
+        labels = ["person", "glasses"]
+        description = "person wearing glasses and red shirt"
+    fake_client = vl.VisionLLMClient.__new__(vl.VisionLLMClient)
+    fake_client.verify = lambda b: FakeVerdict()
+    fake_client.is_configured = lambda: True
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator._get_guard_vision_llm",
+        lambda: fake_client
+    )
+
+    # Spy slack
+    slack_posts = []
+    g._try_post_active_slack = lambda jpeg, *, labels, desc: slack_posts.append((labels, desc))
+
+    # Setup engaged state (simulating after breach)
+    g._active.active = True
+    g._active.engaged_since = 100.0
+    g._active_had_prelim = False
+
+    # Clear any prior enqueues from Guardian construction
+    queue.drain()
+
+    fake_jpeg = b"\xff\xd8" + b"jpgdata" * 20
+
+    # Directly exercise the handler (the loop calls it after tick + grab)
+    g._handle_active_person_prelim_and_deep(fake_jpeg)
+
+    # Drain and inspect (TDD asserts on the behavior)
+    items = queue.drain() or []
+    prims = []
+    for it in items:
+        if hasattr(it, "primitives"):
+            prims.extend(it.primitives or [])
+        elif isinstance(it, dict):
+            prims.extend(it.get("primitives") or [])
+    assert "surprised1" in prims, "prelim should have enqueued surprised1 shock anim"
+
+    # LLM desc should have caused an announce desire
+    texts = [str(it) for it in items]
+    assert any("glasses" in t.lower() or "red shirt" in t.lower() for t in texts), \
+        "should have announced the LLM description"
+
+    # Slack called with image data
+    assert len(slack_posts) == 1
+    assert "person" in slack_posts[0][0]
+    assert "glasses" in slack_posts[0][1]
+
+    # Second call: no repeat of shock or extra slack
+    g._handle_active_person_prelim_and_deep(fake_jpeg)
+    items2 = queue.drain() or []
+    prims2 = [p for it in items2 if hasattr(it, "primitives") for p in (it.primitives or [])]
+    assert "surprised1" not in prims2
+    assert len(slack_posts) == 1
+
+
+def test_active_grab_uses_fast_prelim_pass(monkeypatch, tmp_path, queue):
+    """TDD: _active_grab_and_detect_person calls detect with deep_scan=False."""
+    from reachy_subconscious_expression_app.behaviours import active_mode
+    monkeypatch.setattr(active_mode, "enabled", lambda: True)
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=RecordingHook())
+
+    detect_calls = []
+
+    class FakeDet:
+        def detect(self, frame, *, deep_scan=False):
+            detect_calls.append(deep_scan)
+            # simulate person via face (counts in _detections_have_person)
+            class Det: 
+                label = "face"
+            return [Det()]
+
+    # Force use of our detector mock (clear any wake one)
+    g._wake_person_detector = None
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.guardian.orchestrator._get_guard_detector",
+        lambda: FakeDet()
+    )
+
+    # Provide fake reachy so get_frame succeeds
+    class FakeMedia:
+        def get_frame(self): return object()  # truthy triggers detect
+    class FakeReachy:
+        media = FakeMedia()
+    g._reachy = FakeReachy()
+
+    g._active.active = True
+
+    res = g._active_grab_and_detect_person()
+    assert res.get("present") is True, f"got {res}"
+    assert False in detect_calls, "prelim must use deep_scan=False for speed (Haar fast path)"

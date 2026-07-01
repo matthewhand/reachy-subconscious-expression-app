@@ -3104,7 +3104,7 @@ class Guardian:
         by config, default on). Uses amused/energetic to pick a dance primitive."""
         try:
             self.queue.enqueue(MotionDesire(
-                source="active",
+                source="reaction",
                 intent="amused",
                 prosody="energetic",
                 intensity=0.6,
@@ -3166,9 +3166,9 @@ class Guardian:
             # Stage 1: preliminary reaction (shock)
             try:
                 self.queue.enqueue(MotionDesire(
-                    source="active",
+                    source="reaction",
                     intent="alert",
-                    prosody="sharp",
+                    prosody="energetic",
                     intensity=0.8,
                     duration_hint_s=1.5,
                     interruptible=True,
