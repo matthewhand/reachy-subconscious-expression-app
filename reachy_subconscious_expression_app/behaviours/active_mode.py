@@ -22,9 +22,13 @@ person who is seen keeps the conversation alive (and the window re-arms from the
 last sighting, so it also exits ``presence_grace_s`` after a person leaves).
 
 This module owns the *policy* only — the persistent config + the pure breach /
-presence-abort / cooldown predicates. The guardian wiring (reading the live noise
-class, playing the chime, starting / terminating the conversation, running the
-person detection) lives in ``guardian/active_controller.py`` and calls these.
+presence-abort / cooldown predicates. The guardian wiring lives in
+``guardian/active_controller.py`` (and orchestrator).
+
+Detection is two-stage (Haar prelim for speed + optional LLM deep for
+description). On first person: shock/surprised animation (prelim), then LLM
+desc for TTS announce + Slack image post. Camera is enabled only after noise
+breach (privacy).
 
 Env override of the file path: ``REACHY_ACTIVE_MODE_FILE``.
 """
@@ -52,6 +56,7 @@ DEFAULT_MIN_LEVEL = "normal"
 DEFAULT_PRESENCE_GRACE_S = 900.0
 # Lockout after a spurious (no-person) self-trigger before it will fire again.
 DEFAULT_COOLDOWN_S = 30.0
+DANCE_ON_PERSON_DETECTION_DEFAULT = True
 
 # Ambient-noise bands, quietest -> loudest (mirrors audio.ambient_noise).
 NOISE_LEVELS: tuple[str, ...] = ("silent", "quiet", "normal", "loud", "very_loud")
@@ -78,20 +83,21 @@ def _read() -> tuple[bool, str, float, float]:
         min_level = str(d["min_level"])
         grace = float(d["presence_grace_s"])
         cooldown = float(d["cooldown_s"])
+        dance = bool(d.get("dance_on_person_detection", DANCE_ON_PERSON_DETECTION_DEFAULT))
     except (FileNotFoundError, OSError, ValueError, TypeError, KeyError):
         return (DEFAULT_ENABLED, DEFAULT_MIN_LEVEL,
-                DEFAULT_PRESENCE_GRACE_S, DEFAULT_COOLDOWN_S)
+                DEFAULT_PRESENCE_GRACE_S, DEFAULT_COOLDOWN_S, DANCE_ON_PERSON_DETECTION_DEFAULT)
     if min_level not in NOISE_LEVELS:
         min_level = DEFAULT_MIN_LEVEL
     if grace <= 0:
         grace = DEFAULT_PRESENCE_GRACE_S
     if cooldown < 0:
         cooldown = DEFAULT_COOLDOWN_S
-    return enabled, min_level, grace, cooldown
+    return enabled, min_level, grace, cooldown, dance
 
 
-def config() -> tuple[bool, str, float, float]:
-    """Return ``(enabled, min_level, presence_grace_s, cooldown_s)``."""
+def config() -> tuple[bool, str, float, float, bool]:
+    """Return ``(enabled, min_level, presence_grace_s, cooldown_s, dance_on_person_detection)``."""
     return _read()
 
 
@@ -115,8 +121,15 @@ def cooldown_s() -> float:
     return _read()[3]
 
 
+def dance_on_person_detection() -> bool:
+    """Whether to play dance animations when a person is detected after noise trigger in active mode.
+    Default ON. Can be toggled from the Glance active panel."""
+    return _read()[4]
+
+
 def set_config(*, enabled: bool, min_level: str,
-               presence_grace_s: float, cooldown_s: float) -> bool:
+               presence_grace_s: float, cooldown_s: float,
+               dance_on_person_detection: bool | None = None) -> bool:
     """Persist the active-mode config (atomic). Returns success.
 
     ``min_level`` must be a known band; ``presence_grace_s`` > 0; ``cooldown_s``
@@ -126,6 +139,7 @@ def set_config(*, enabled: bool, min_level: str,
         lvl = str(min_level)
         grace = float(presence_grace_s)
         cooldown = float(cooldown_s)
+        dance = bool(dance_on_person_detection) if dance_on_person_detection is not None else DANCE_ON_PERSON_DETECTION_DEFAULT
     except (TypeError, ValueError):
         return False
     if lvl not in NOISE_LEVELS or grace <= 0 or cooldown < 0:
@@ -137,12 +151,13 @@ def set_config(*, enabled: bool, min_level: str,
         with open(tmp, "w", encoding="utf-8") as _f:
             _f.write(json.dumps({
                 "enabled": en, "min_level": lvl,
-                "presence_grace_s": grace, "cooldown_s": cooldown}))
+                "presence_grace_s": grace, "cooldown_s": cooldown,
+                "dance_on_person_detection": dance}))
             _f.flush()
             os.fsync(_f.fileno())
         os.replace(tmp, p)
         log.info("active-mode config set: enabled=%s min_level=%s "
-                 "presence_grace_s=%s cooldown=%s", en, lvl, grace, cooldown)
+                 "presence_grace_s=%s cooldown=%s dance=%s", en, lvl, grace, cooldown, dance)
         return True
     except OSError:
         log.warning("active_mode set_config write to %s failed", p, exc_info=True)

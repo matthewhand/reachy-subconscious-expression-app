@@ -241,6 +241,7 @@ class Guardian:
         # paces the (expensive) person-detection while engaged.
         self._active = ActiveModeController()
         self._active_last_presence: float = 0.0
+        self._active_had_prelim: bool = False  # for two-stage prelim shock in active
 
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
@@ -1010,11 +1011,19 @@ class Guardian:
         M73: serialised under ``_lifecycle_lock``. The SLEEPING guard is now
         re-checked *inside* the lock so two wake events (or a wake racing a
         sleep) can't both pass the check and double-spawn the subconscious.
+
+        If already awake (e.g. UI mode switch while IDLE), we still play a
+        small wake-ack flick so clicking mode tabs always gives a visible
+        body animation as feedback.
         """
         with self._lifecycle_lock:
             if self.state.current != State.SLEEPING:
-                log.info("wake: not SLEEPING (current=%s); ignoring", self.state.current.value)
-                return False
+                log.info("wake: not SLEEPING (current=%s) — ack flick for mode switch", self.state.current.value)
+                try:
+                    self._enqueue_wake_ack_flick()
+                except Exception:
+                    log.debug("wake ack flick (non-sleep) failed (non-fatal)", exc_info=True)
+                return True
             log.info("wake: leaving SLEEPING (reason=%s)", reason)
             # M89 — a genuine wake is being accepted: clear the sleep→wake
             # sensitivity curve NOW so it can't suppress the session we're about
@@ -1357,10 +1366,11 @@ class Guardian:
           * From SLEEPING → wake just enough to watch: energise + go IDLE +
             spawn the subconscious (so TTS announces work). We do NOT call
             ``conscious.start()`` (no conversation) and do NOT switch persona.
-          * Then TOGGLE guard mode: ENTER announces "Entering guard mode…",
-            publishes ``guard_mode_engaged=True`` and starts the patrol thread;
-            EXIT announces "Leaving guard mode.", publishes False and stops the
-            patrol thread. Neither path touches persona or the conversation.
+          * Then TOGGLE guard mode: ENTER announces "Entering guard mode…" (with
+            a body gesture) , publishes ``guard_mode_engaged=True`` and starts
+            the patrol thread; EXIT announces "Leaving guard mode." (with gesture
+            + ack flick), publishes False and stops the patrol thread. Neither
+            path touches persona or the conversation.
         """
         with self._lifecycle_lock:
             cur = self.state.current
@@ -1395,11 +1405,15 @@ class Guardian:
         failure must not leave the flag half-set, so the flag flip + thread
         start come last and are the authoritative state."""
         log.info("ENTER guard mode (wake=%s)", model_name)
-        # TTS-only announce: no primitive, so the subconscious speaks but does
-        # NOT move motors (the patrol thread is the motor driver from here).
+        # Announce with primitive (gesture) so switching *to* guard plays a
+        # visible animation/ack (persona wake_emotion + speech). The desire is
+        # processed while the subconscious still owns motors briefly; the
+        # patrol's ENTER barrier waits for the busy event to clear before the
+        # first pan, so the entry gesture finishes cleanly then the patrol
+        # thread takes over as sole driver for sweeps.
         self._enqueue_announce_desire(
             "Entering guard mode. I'll keep watch.",
-            reason="guard", with_primitive=False,
+            reason="guard", with_primitive=True,
         )
         # Suppress the subconscious's own autonomous primitive motion while the
         # patrol thread owns the motors (see _guard_patrol_loop safety note).
@@ -1452,8 +1466,11 @@ class Guardian:
         subconscious-supervisor reconcile clears the pause + restores body-yaw +
         publishes engaged=False once the thread truly dies."""
         log.info("EXIT guard mode (wake=%s)", model_name)
+        # Announce (with gesture by default) + after we hand motors back,
+        # an explicit wake-ack flick so switching *away* from guard always
+        # produces a visible body animation (user expectation on tab click).
         self._enqueue_announce_desire(
-            "Leaving guard mode.", reason="guard", with_primitive=False,
+            "Leaving guard mode.", reason="guard", with_primitive=True,
         )
         stopped = self._stop_guard_patrol()
         # Always exit guard mode itself: the active flag is what the reconcile
@@ -1468,6 +1485,11 @@ class Guardian:
             # _wake_motors fires because motor_paused_fn now reads False).
             self._guard_motor_paused = False
             self._publish_guard_state(False)
+            # Visible ack so leaving guard via mode tab click plays animation.
+            try:
+                self._enqueue_wake_ack_flick()
+            except Exception:
+                log.debug("exit guard flick failed (non-fatal)", exc_info=True)
         else:
             # Wedged patrol: leave _guard_motor_paused TRUE so the subconscious
             # stays TTS-only (single owner preserved), and DO NOT publish
@@ -1695,6 +1717,22 @@ class Guardian:
     # the body yaw does the real looking; this is just a watchful nod cue.
     _HEAD_HINT_PITCH_DEG = {"up": 6.0, "down": -6.0, "level": 0.0}
 
+    def _guard_head_pose(self, pitch_deg: float = 0.0, yaw_deg: float = 0.0):
+        """Create a head pose with optional pitch (nod) and yaw (left/right twist).
+
+        Used both for the sweep's pitch hints and for the patrol head-yaw animation
+        sequence (pan base, head full one way, head full back, ...).
+        """
+        try:
+            from reachy_mini.utils import create_head_pose  # type: ignore
+            return create_head_pose(
+                pitch=float(pitch_deg), yaw=float(yaw_deg), degrees=True
+            )
+        except Exception:
+            log.debug("guard head pose derive failed; body-yaw only",
+                      exc_info=True)
+            return None
+
     def _guard_head_pose_for_hint(self, head_hint):
         """Translate a sweep head-hint into a 4x4 head pose.
 
@@ -1709,9 +1747,9 @@ class Guardian:
         unavailable, in which case the caller pans on body yaw alone. Never raises
         into the patrol loop."""
         if isinstance(head_hint, (int, float)) and not isinstance(head_hint, bool):
-            return self._guard_head_pose_up(float(head_hint))
+            return self._guard_head_pose(pitch_deg=float(head_hint))
         deg = self._HEAD_HINT_PITCH_DEG.get(head_hint or "level", 0.0)
-        return self._guard_head_pose_up(deg)
+        return self._guard_head_pose(pitch_deg=deg)
 
     def _guard_head_pose_up(self, pitch_deg: float):
         """A neutral head pose pitched UP by ``pitch_deg`` degrees (0 = level) —
@@ -1721,14 +1759,7 @@ class Guardian:
         pitch 0 returns the identity/neutral pose). Returns None only if the SDK
         helper isn't importable, in which case the caller pans on body yaw alone.
         Never raises into the patrol loop."""
-        try:
-            from reachy_mini.utils import create_head_pose  # type: ignore
-
-            return create_head_pose(pitch=float(pitch_deg), degrees=True)
-        except Exception:
-            log.debug("guard head-up pose derive failed; body-yaw only",
-                      exc_info=True)
-            return None
+        return self._guard_head_pose(pitch_deg=pitch_deg)
 
     def _guard_patrol_loop(self) -> None:
         """Daemon patrol loop — the SOLE motor driver while guard is engaged.
@@ -1817,12 +1848,17 @@ class Guardian:
         # a single fluke frame doesn't trigger a re-acquire, and a monotonic
         # timestamp so re-acquires are throttled.
         _gheal = {"black_run": 0, "last_t": 0.0}
+        # Last known camera frame width (px). Used to horizontally mirror the
+        # bbox center passed to look_at_image when body-yaw inversion is active,
+        # so head twists track in the *same* rotational sense as base yaws
+        # (avoids the "head inverse of base" symptom).
+        _gframe = {"w": 1280}
 
         def _pan_to(body_yaw: float, head_hint, dur: float) -> None:
             if reachy is None:
                 return
             try:
-                pose = self._guard_head_pose_for_hint(head_hint)
+                # head pose not set during torso phase (see below) — we only record the hint
                 # Apply the base-yaw correction gain (camera-calibrated when
                 # available; otherwise the invert-only default). The gain carries
                 # SIGN (a base that turns the wrong way -> negative gain) and
@@ -1833,9 +1869,8 @@ class Guardian:
                                min(_PAN_ANGLE_MAX_RAD, sent_yaw))
                 # INFO (not debug) so a live run is observable: this is the line
                 # that confirms the base is being commanded to pan each sweep.
-                log.info("guard pan -> body_yaw=%.2f (sent=%.2f, gain=%.2f) head=%s",
-                         body_yaw, sent_yaw, _ycal["gain"],
-                         "pose" if pose is not None else "none")
+                log.info("guard pan -> body_yaw=%.2f (sent=%.2f, gain=%.2f) [torso only, head held fixed]",
+                         body_yaw, sent_yaw, _ycal["gain"])
                 # Remember where we're looking so the next capture's gallery
                 # sidecar records the angle this frame was shot from (app-side).
                 _gpos["body_yaw"] = body_yaw
@@ -1854,7 +1889,56 @@ class Guardian:
                     except Exception:
                         log.debug("set_target_body_yaw failed (non-fatal)",
                                   exc_info=True)
-                reachy.goto_target(head=pose, body_yaw=sent_yaw, duration=dur)
+                # Use configured torso pan time for base movement (user-requested patrol param)
+                # IMPORTANT: move ONLY the torso here — do NOT pass head= so head remains completely still
+                # during the entire torso movement. Head sequence happens strictly after.
+                torso_dur = 90.0
+                try:
+                    from ..guard import settings as _gs
+                    torso_dur = _gs.torso_pan_time_s()
+                except Exception:
+                    pass
+                reachy.goto_target(body_yaw=sent_yaw, duration=torso_dur)
+
+                # === Patrol animation sequence (user-requested) ===
+                # - Pan base/torso (above, using torso_pan_time_s)
+                # - At position: perform N side-to-side head yaws (using head_sweep_time_s)
+                # - Rinse and repeat at next patrol stop.
+                # Default: 3 head sweeps taking 90s total, after 90s torso pan.
+                # This keeps regular movement of head or base in guard patrol.
+                # Head sweep is relative to current body_yaw.
+                try:
+                    from ..guard import settings as _gs
+                    pdeg = 0.0
+                    if isinstance(head_hint, (int, float)) and not isinstance(head_hint, bool):
+                        pdeg = float(head_hint)
+                    else:
+                        pdeg = self._HEAD_HINT_PITCH_DEG.get(head_hint or "level", 0.0)
+
+                    N = _gs.head_sweeps_per_stop()
+                    head_total = _gs.head_sweep_time_s()
+                    HEAD_YAW_EXT_DEG = 20.0  # visible full rotation without strain
+                    head_plus = self._guard_head_pose(pitch_deg=pdeg, yaw_deg=+HEAD_YAW_EXT_DEG)
+                    head_minus = self._guard_head_pose(pitch_deg=pdeg, yaw_deg=-HEAD_YAW_EXT_DEG)
+                    head_neutral = self._guard_head_pose(pitch_deg=pdeg, yaw_deg=0.0)
+
+                    if N > 0 and head_plus is not None and head_total > 0 and head_plus is not None:
+                        per_half = head_total / (N * 2.0)
+                        for i in range(N):
+                            log.info("guard patrol head sweep %d/%d -> +%.0f deg (torso at %.2f)",
+                                     i+1, N, HEAD_YAW_EXT_DEG, body_yaw)
+                            reachy.goto_target(head=head_plus, body_yaw=sent_yaw, duration=per_half)
+
+                            log.info("guard patrol head sweep %d/%d -> -%.0f deg (torso at %.2f)",
+                                     i+1, N, HEAD_YAW_EXT_DEG, body_yaw)
+                            reachy.goto_target(head=head_minus, body_yaw=sent_yaw, duration=per_half)
+
+                        # center head for settle/capture
+                        if head_neutral is not None:
+                            reachy.goto_target(head=head_neutral, body_yaw=sent_yaw, duration=min(1.0, per_half))
+                except Exception:
+                    log.debug("guard head sweep sequence failed (non-fatal)", exc_info=True)
+
                 # DIAGNOSTIC (panorama bug): after the move settles, read the
                 # robot back to see whether the base actually rotated. The SDK has
                 # NO get_current_body_yaw and get_current_joint_positions returns
@@ -1922,6 +2006,11 @@ class Guardian:
                 log.debug("guard get_frame failed (non-fatal)", exc_info=True)
                 return None
             _maybe_heal_black(frame)
+            if frame is not None:
+                try:
+                    _gframe["w"] = int(frame.shape[1])
+                except Exception:
+                    pass
             return frame
 
         def _capture_frame():
@@ -2065,7 +2154,15 @@ class Guardian:
                 return
             try:
                 x, y, w, h = det.bbox
-                reachy.look_at_image(x + w / 2.0, y + h / 2.0)
+                cx = x + w / 2.0
+                cy = y + h / 2.0
+                if _guard_body_yaw_inverted():
+                    # Mirror horizontal target so that look_at_image applies a
+                    # head-yaw delta in the SAME sense as our (inverted) body_yaw
+                    # numbers. Without this the head would twist opposite the base
+                    # pan direction during tracking/lock-on.
+                    cx = _gframe["w"] - cx
+                reachy.look_at_image(cx, cy)
             except Exception:
                 log.debug("guard track failed (non-fatal)", exc_info=True)
 
@@ -2136,13 +2233,31 @@ class Guardian:
             # stopping) — should_continue is polled before each flip so a guard
             # disengage / sleep / e-stop ends the strobe promptly, then restores.
             try:
+                from ..integrations import ha_client
                 from ..guard import light_alarm
+
+                # Capture the CURRENT light state from HA *before* we trigger
+                # any changes in the pulsating/strobe sequence. We snapshot
+                # exactly at detection/lock-on time and pass it through so
+                # restore (on timeout or guard end) puts lights back to the
+                # pre-alarm levels/state.
+                lights_snapshot = None
+                try:
+                    rsp = ha_client.get_states()
+                    if rsp.get("ok"):
+                        lights_snapshot = light_alarm.enumerate_lights(
+                            rsp.get("data") or [])
+                except Exception:
+                    log.debug("light alarm: pre-trigger state capture failed (will let alarm do its own)",
+                              exc_info=True)
+
                 light_alarm.trigger_alarm(
                     should_continue=lambda: (
                         self._guard_mode_active
                         and not self._guard_stop.is_set()
                         and not self._stop.is_set()
                     ),
+                    pre_captured_lights=lights_snapshot,
                 )
             except Exception:
                 log.debug("guard light alarm trigger failed (non-fatal)",
@@ -2287,12 +2402,16 @@ class Guardian:
                 _express_emotions = _gs.express_emotions()
                 _express_order = _gs.express_order()
                 _stand_straight = _gs.stand_up_straight()
+                _announce_on_det = _gs.announce_on_detection()
+                _announce_text = _gs.detection_announce_text()
             except Exception:
                 log.debug("guard settings read failed; using defaults",
                           exc_info=True)
                 _pan_interval, _pan_angle_deg, _express = 60.0, 34.0, True
                 _express_emotions, _express_order = list(DEFAULT_ALERT_EMOTIONS), "random"
                 _stand_straight = True
+                _announce_on_det = True
+                _announce_text = "Intruder detected, notifying owner of intrusion, uploading images"
             # The configured pause IS the patrol's base inter-move cadence; the
             # configured angle is the sweep's yaw extent each side of centre.
             base_delay = _pan_interval
@@ -2337,6 +2456,8 @@ class Guardian:
                     express_on_detection=_express,
                     express_order=_express_order,
                     stand_up_straight=_stand_straight,
+                    announce_on_detection=_announce_on_det,
+                    alert_text=_announce_text,
                     center_to_neutral=_center_to_neutral,
                     # M98 — intruder light alarm (flag-gated, default OFF; ships
                     # dark). Fired once per lock-on, in parallel with the alert
@@ -2747,6 +2868,8 @@ class Guardian:
             # the user is clearly active. We deliberately do NOT change state
             # here: IDLE already means "awake, ready to listen".
             log.info("re-greet from IDLE (wake=%s)", model_name)
+            # Full wake path for conversation engagement from IDLE
+            self.wake(reason=f"wakeword-idle:{model_name}")
             # Volume: a genuine wake-word fired while already awake (e.g. the
             # user had used the conv ``silence`` tool to mute). Restore to full
             # BEFORE the greet enqueue so the acknowledgement is audible — this
@@ -2905,6 +3028,7 @@ class Guardian:
                 if not active_mode.enabled():
                     if self._active.active:
                         self._active.reset()  # toggle flipped off mid-engage
+                        self._active_had_prelim = False
                     continue
                 actions = self._active_actions()
                 if self._active.active:
@@ -2914,17 +3038,24 @@ class Guardian:
                     engaged_for = time.monotonic() - (self._active.engaged_since or 0.0)
                     if self._active_idle() and engaged_for > 5.0:
                         self._active.reset()
+                        self._active_had_prelim = False
                     elif (time.monotonic() - self._active_last_presence) >= 10.0:
                         self._active_last_presence = time.monotonic()
-                        seen = self._active_grab_and_detect_person()
+                        res = self._active_grab_and_detect_person()
+                        seen = bool(res and res.get("present"))
+                        jpeg = res.get("jpeg") if isinstance(res, dict) else None
                         self._active.on_presence_tick(seen, time.monotonic(),
                                                       actions=actions)
+                        if seen:
+                            self._handle_active_person_prelim_and_deep(jpeg)
                     continue
                 cur = self._read_noise_class()
                 if cur is not None:
-                    self._active.on_noise_sample(
+                    action = self._active.on_noise_sample(
                         cur, time.monotonic(), idle=self._active_idle(),
                         actions=actions)
+                    if action == "engage":
+                        self._active_had_prelim = False
             except Exception:
                 log.exception("active-mode loop tick raised; continuing")
 
@@ -2944,6 +3075,7 @@ class Guardian:
             stop_detection=lambda: None,
             terminate_conversation=lambda: self.terminate_conv(
                 reason="active-mode-spurious"),
+            play_dance=self._active_play_dance,
         )
 
     def _active_play_chime(self) -> None:
@@ -2967,14 +3099,29 @@ class Guardian:
         except Exception:
             log.exception("active-mode start_conversation failed")
 
-    def _active_grab_and_detect_person(self) -> bool:
-        """Grab one camera frame off the shared connection and return True iff a
-        person is detected. Time-bounded on a daemon worker (reusing the M19
-        budget); any failure reads as 'no person' so a camera hiccup can never
-        pin a spurious conversation open."""
+    def _active_play_dance(self) -> None:
+        """Play a dance animation when person detected in active mode (toggled
+        by config, default on). Uses amused/energetic to pick a dance primitive."""
+        try:
+            self.queue.enqueue(MotionDesire(
+                source="active",
+                intent="amused",
+                prosody="energetic",
+                intensity=0.6,
+                duration_hint_s=5.0,
+            ))
+            log.info("active-mode: dance on person detection")
+        except Exception:
+            log.debug("active-mode play_dance failed (non-fatal)", exc_info=True)
+
+    def _active_grab_and_detect_person(self) -> dict:
+        """Grab one camera frame off the shared connection.
+        Returns {"present": bool, "jpeg": bytes|None } .
+        Uses fast prelim (Haar) pass. Time-bounded worker.
+        """
         reachy = self._reachy
         if reachy is None:
-            return False
+            return {"present": False}
         result = {"present": False}
 
         def _work() -> None:
@@ -2983,8 +3130,20 @@ class Guardian:
                 if frame is None:
                     return
                 detector = self._wake_person_detector or _get_guard_detector()
-                dets = detector.detect(frame, deep_scan=True)
+                # Prelim detection: use fast Haar pass (deep_scan=False) to
+                # quickly determine presence without paying full YOLO cost every tick.
+                # This speeds up preliminary reaction in active mode.
+                dets = detector.detect(frame, deep_scan=False)
                 result["present"] = _detections_have_person(dets)
+                # Stash a jpeg for potential second-stage LLM + slack if person seen.
+                if result.get("present"):
+                    try:
+                        import cv2
+                        ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                        if ok:
+                            result["jpeg"] = buf.tobytes()
+                    except Exception:
+                        pass
             except Exception:
                 log.debug("active-mode person-detect raised (non-fatal)",
                           exc_info=True)
@@ -2993,7 +3152,87 @@ class Guardian:
                              daemon=True)
         w.start()
         w.join(timeout=_wake_person_budget_s())
-        return result["present"]
+        return result  # dict with present + optional jpeg for stage 2
+
+    def _handle_active_person_prelim_and_deep(self, jpeg: bytes | None) -> None:
+        """Two-stage for active mode person detection (user request):
+        1. Prelim: on first person after noise breach, play shock/surprised animation immediately (fast path).
+        2. Deep: use Vision LLM (if configured) to analyze unique features of person(s), then TTS announce + Slack post with image.
+
+        Prelim is cheap Haar-based. LLM is best-effort and off the presence hot path.
+        """
+        if not getattr(self, '_active_had_prelim', False):
+            self._active_had_prelim = True
+            # Stage 1: preliminary reaction (shock)
+            try:
+                self.queue.enqueue(MotionDesire(
+                    source="active",
+                    intent="alert",
+                    prosody="sharp",
+                    intensity=0.8,
+                    duration_hint_s=1.5,
+                    interruptible=True,
+                    primitives=["surprised1"],  # shock / surprised for prelim detection
+                ))
+                log.info("active-mode: prelim shock animation on person detection")
+            except Exception:
+                log.debug("active-mode prelim anim failed (non-fatal)", exc_info=True)
+
+            # Also keep the dance if configured (can be second expressive stage)
+            try:
+                actions = self._active_actions()
+                from ..behaviours import active_mode as am
+                if am.dance_on_person_detection():
+                    actions.play_dance()
+            except Exception:
+                pass
+
+            # Stage 2: LLM analysis (once per engage) for unique features desc
+            # then TTS + Slack with image.
+            if jpeg:
+                try:
+                    client = _get_guard_vision_llm()
+                    if client is None or not client.is_configured():
+                        self._enqueue_announce_desire("I see someone here.", reason="active")
+                        self._try_post_active_slack(jpeg, labels=["person"], desc="someone detected in active mode")
+                    else:
+                        verdict = client.verify(jpeg)
+                        if verdict:
+                            desc = (verdict.description or "a person").strip()
+                            labels = verdict.labels or ["person"]
+                            text = f"I see {desc}."
+                            self._enqueue_announce_desire(text, reason="active-llm")
+                            self._try_post_active_slack(jpeg, labels=labels, desc=desc)
+                        else:
+                            self._enqueue_announce_desire("I see someone here.", reason="active")
+                            self._try_post_active_slack(jpeg, labels=["person"], desc="person detected")
+                except Exception:
+                    log.debug("active-mode deep LLM stage failed (non-fatal)", exc_info=True)
+
+    def _try_post_active_slack(self, jpeg: bytes, *, labels: list, desc: str) -> None:
+        """Post image + description to Slack for active detection (best effort).
+        Respects the post_detections config like guard.
+        """
+        try:
+            from .integrations.slack import config as slack_cfg, SlackClient, _secret, KEY_BOT_TOKEN
+            cfg = slack_cfg()
+            if not cfg.get("post_detections"):
+                return
+            channel = cfg.get("channel_id")
+            if not channel:
+                return
+            client = SlackClient(_secret(KEY_BOT_TOKEN))
+            caption = f"*Active mode detected:* {desc} ({', '.join(labels)})"
+            res = client.upload_file(
+                channel, data=jpeg,
+                filename="reachy-active-detection.jpg",
+                title="Active mode detection",
+                initial_comment=caption,
+            )
+            if not res.get("ok"):
+                log.debug("active slack upload not ok: %s", res.get("error"))
+        except Exception:
+            log.debug("active slack post failed (non-fatal)", exc_info=True)
 
     def _read_noise_class(self) -> "str | None":
         """The live ambient-noise band ('silent'..'very_loud'), or None if the
