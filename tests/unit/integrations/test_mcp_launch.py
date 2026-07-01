@@ -198,13 +198,9 @@ def test_missing_env_var_is_a_valueerror():
 
 # ---- shipped Home Assistant bridge config (authoritative spec) ------------
 #
-# Pins the real data/mcp_servers_seed.json HA bridge to the canonical
-# mcp-openapi-proxy config (user spec 2026-06-15). The proxy is pinned to
-# >=0.3.3 because pre-0.3.3 sends call_service path params in the BODY and
-# HA rejects them with HTTP 400 — a silent functional break the version
-# string is the only guard against. Also pins the matthewhand spec URL, the
-# bare SERVER_URL_OVERRIDE (that spec carries /api in its paths, so the base
-# must NOT append /api), and EXTRA_HEADERS bearer auth.
+# Pins the real data/mcp_servers_starter.json (the example/starter set) HA
+# bridge to the canonical mcp-openapi-proxy config. (The starter is used to
+# bootstrap user state if none found.) Same pinning notes as before.
 
 
 def _shipped_ha_bridge():

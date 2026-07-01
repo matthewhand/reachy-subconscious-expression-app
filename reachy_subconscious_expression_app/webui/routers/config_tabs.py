@@ -697,16 +697,18 @@ def register(app) -> None:
     async def personas(request: Request) -> HTMLResponse:
         from reachy_subconscious_expression_app.identity.personas import (
             list_personas, featured_personas, archived_personas,
-            default_persona, current_persona,
+            default_persona, current_persona, personas_config_file,
         )
+        pcfg = personas_config_file()
         return _render(
             request, "personas",
             personas=list_personas(),
             featured=featured_personas(),
             archived=archived_personas(),
-            default_id=default_persona().id,
+            default_id=default_persona().id if default_persona() else "",
             current_id=current_persona().id,
             tools_per_persona=src.tools_by_thread(),
+            personas_path=str(pcfg) if pcfg else None,
         )
 
     @app.get("/personas/current", tags=["expression"], dependencies=_FAMILY)
@@ -723,6 +725,23 @@ def register(app) -> None:
             "description": p.description,
             "source_file": str(pf),
             "is_default": not pf.exists(),
+        })
+
+    @app.get("/personas/list", tags=["webui"], dependencies=_FAMILY)
+    async def personas_list() -> JSONResponse:
+        """Lightweight list of all personas (for glance custom view etc)."""
+        from reachy_subconscious_expression_app.identity.personas import list_personas
+        ps = list_personas()
+        return JSONResponse({
+            "personas": [
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "description": p.description,
+                    "wake_emotion": p.wake_emotion,
+                }
+                for p in ps
+            ]
         })
 
     @app.post("/personas/select", tags=["expression"], dependencies=_FAMILY,

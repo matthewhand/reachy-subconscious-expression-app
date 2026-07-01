@@ -1,16 +1,18 @@
 """M29.1 — MCP server registry.
 
-Preloaded examples from `matthewhand/mcp-openapi-proxy` ship as **disabled**;
-the user toggles them on in the WebUI. Each server also carries a prompt
-fragment that's appended to the conv-app system prompt when enabled.
+The built-in list of MCP servers is a **starter / example** set (in
+`data/mcp_servers_starter.json`). It is used to bootstrap a user config
+**if none is found** on first load. After bootstrap the user state file
+controls enables, fragments and custom servers. Package can still supply
+updated starter definitions (commands, specs) on upgrades.
 
-Two server sources:
-  - `preloaded` — seeded from `data/mcp_servers_seed.json` (generated from
-                  the proxy's examples/). Toggle on/off, edit prompt fragment,
-                  but cannot remove.
+Server sources:
+  - `preloaded` — from the starter example (toggle on/off + edit fragments;
+                  the definitions come from starter but user state overrides
+                  runtime flags). Cannot remove.
   - `custom`    — added at runtime via `add_custom()`. Removable.
 
-State persisted to a single JSON file keyed by server id.
+State persisted to a single JSON file. The starter is only a loader seed.
 """
 
 from __future__ import annotations
@@ -24,7 +26,10 @@ from typing import Literal
 
 log = logging.getLogger("mcp_registry")
 
-SEED_FILE = Path(__file__).resolve().parent.parent / "data" / "mcp_servers_seed.json"
+STARTER_FILE = Path(__file__).resolve().parent.parent / "data" / "mcp_servers_starter.json"
+# Back-compat alias for tests and any direct importers
+SEED_FILE = STARTER_FILE
+
 DEFAULT_STATE_FILE = (
     Path.home() / "reachy-subconscious-expression-app"
     / "external_profiles" / "subconscious_expression"
@@ -98,19 +103,28 @@ class MCPServerConfig:
 class MCPRegistry:
     """Load preloaded seed + state overlay; provide toggle + prompt-fragment API."""
 
-    def __init__(self, state_path: Path | None = None, seed_path: Path | None = None) -> None:
+    def __init__(self, state_path: Path | None = None, starter_path: Path | None = None) -> None:
         self.state_path = state_path or DEFAULT_STATE_FILE
-        self.seed_path = seed_path or SEED_FILE
+        self.starter_path = starter_path or STARTER_FILE
+        # Back-compat
+        self.seed_path = self.starter_path
         self._servers: dict[str, MCPServerConfig] = {}
         self._load()
 
     # ---- I/O ------------------------------------------------------------
 
     def _load(self) -> None:
-        # 1. Load seed (preloaded servers)
-        if self.seed_path.exists():
-            seed = json.loads(self.seed_path.read_text())
-            for sid, data in (seed.get("servers") or {}).items():
+        # Bootstrap user state from the *starter example* if none found.
+        # This makes the package list "just an example / starter loader config".
+        if not self.state_path.exists():
+            self._bootstrap_starter_state()
+
+        # 1. Load definitions from starter (example). These provide the
+        #    command/args/env templates for "preloaded" entries. The actual
+        #    enabled state + overrides live in the (bootstrapped or user) state.
+        if self.starter_path.exists():
+            starter = json.loads(self.starter_path.read_text())
+            for sid, data in (starter.get("servers") or {}).items():
                 self._servers[sid] = MCPServerConfig(
                     id=sid,
                     display_name=data.get("display_name") or sid,
@@ -153,6 +167,35 @@ class MCPRegistry:
                     url_hint=c.get("url_hint") or "",
                 )
                 self._servers[cfg.id] = cfg
+
+    def _bootstrap_starter_state(self) -> None:
+        """If no user MCP state exists, seed it from the starter example.
+        This realizes "use the default list only as a starter loader config
+        if none found"."""
+        if not self.starter_path.exists():
+            return
+        try:
+            starter = json.loads(self.starter_path.read_text())
+            servers_state: dict = {}
+            for sid, data in (starter.get("servers") or {}).items():
+                # Preserve the conventional default (HA on, others off)
+                is_ha = sid == "home_assistant"
+                servers_state[sid] = {
+                    "enabled": bool(is_ha),
+                    "prompt_fragment": "",
+                    "tool_filter": {"mode": "none", "tools": []},
+                }
+            payload = {"version": 1, "servers": servers_state, "custom": []}
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            _tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                _f.write(json.dumps(payload, indent=2))
+                _f.flush()
+                os.fsync(_f.fileno())
+            _tmp.replace(self.state_path)
+            log.info("Bootstrapped starter MCP state to %s (from %s)", self.state_path, self.starter_path)
+        except Exception:
+            log.exception("Failed to bootstrap MCP starter state")
 
     def _save(self) -> None:
         servers_state = {

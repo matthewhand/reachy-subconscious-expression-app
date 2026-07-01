@@ -52,9 +52,9 @@
 <section>
   <h2>Personas</h2>
   <p class="muted" style="font-size:11px;margin-top:0">
-    Personas are read-only in v1 — edit <code>personas.toml</code>
-    {% if personas_path %}(<code>{{ personas_path }}</code>){% else %}(in your reachy-boot config directory){% endif %}
-    to add or modify.
+    The built-in list is a <strong>starter/example</strong>. If no user config exists we load the starter and write a copy to the config file below so you can edit it.
+    {% if personas_path %}<br>Effective config: <code>{{ personas_path }}</code>{% endif %}
+    (JSON; full replacement of the list when present.)
   </p>
   <p class="muted">
     One persona per bundled wake-word. Saying a wake-word summons the matching persona — it announces itself in its own voice ("Nabu here.") and starts listening, so you always know who you're talking to. Some personas are built for specific jobs (see Role). Mid-conversation switching via a future <code>switch_to_persona(name)</code> tool.

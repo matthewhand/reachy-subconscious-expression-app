@@ -1,17 +1,25 @@
 """M26 — Persona registry.
 
-Eight personas, one per bundled wake-word. Each summons a distinct voice,
-attitude, and wake gesture. Designed so the conscious thread can switch
-mid-conversation via a `switch_to_persona(name)` tool (future) and the
-guardian's `_on_wake_event(model)` looks up the persona to spawn with.
+The built-in list is a **starter / example** set. If no user personas config
+is found (personas.json), we load the starter and write a copy of it to the
+user config location so the operator can treat it as an editable starter
+loader config.
 
-Source of truth is hand-curated here. Mapping aligns with the proposal we
-agreed on for wake-word → persona.
+User config (if present) completely replaces the starter list.
+Supports the same dataclass fields. One persona per wake-word id.
+
+See also: current_persona.txt for the active selection.
 """
 
 from __future__ import annotations
 
+import json
+import logging
+import os
 from dataclasses import dataclass
+from pathlib import Path
+
+log = logging.getLogger("personas")
 
 
 @dataclass(frozen=True)
@@ -31,7 +39,10 @@ class Persona:
                               # overwhelmed. See ~/.local/reachy/personas-archive/.
 
 
-PERSONAS: list[Persona] = [
+# The package-shipped list is the STARTER / EXAMPLE only.
+# Loaded when no user config file is present; we then write a copy of the
+# starter to the user location so it acts as "starter loader config if none found".
+STARTER_PERSONAS: list[Persona] = [
     Persona(
         id="okay_nabu",
         name="Nabu",
@@ -117,7 +128,110 @@ PERSONAS: list[Persona] = [
     ),
 ]
 
-# Quick lookups
+
+def personas_config_file() -> Path:
+    """User-editable personas list (JSON). Takes precedence over starter.
+
+    Resolution (live, like current_persona_file):
+      1. REACHY_PERSONAS_FILE (full path)
+      2. ~/reachy-boot/personas.json   (if ~/reachy-boot exists — common layout)
+      3. ~/.config/reachy/personas.json
+    If the file does not exist we fall back to STARTER_PERSONAS and write a
+    copy of the starter so the user has an editable "starter loader config".
+    """
+    override = os.environ.get("REACHY_PERSONAS_FILE")
+    if override:
+        return Path(override)
+    boot_dir = Path.home() / "reachy-boot"
+    if boot_dir.exists():
+        return boot_dir / "personas.json"
+    return Path.home() / ".config" / "reachy" / "personas.json"
+
+
+def _write_starter_personas_config() -> Path | None:
+    """Write the starter list as a user-editable JSON starter config.
+    Idempotent / safe: only writes if target does not exist."""
+    target = personas_config_file()
+    if target.exists():
+        return None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": 1,
+            "note": "Starter / example personas config. Edit or replace to customize the list of personas (and their wake ids, voices, attitudes, etc). If this file exists it replaces the built-in starter.",
+            "personas": [
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "voice": p.voice,
+                    "attitude": p.attitude,
+                    "wake_emotion": p.wake_emotion,
+                    "description": p.description,
+                    "greeting": p.greeting,
+                    "role": p.role,
+                    "archived": p.archived,
+                }
+                for p in STARTER_PERSONAS
+            ],
+        }
+        _tmp = target.with_suffix(target.suffix + ".tmp")
+        with open(_tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        _tmp.replace(target)
+        log.info("Wrote starter personas config to %s", target)
+        return target
+    except Exception:
+        log.exception("Failed to write starter personas config to %s", target)
+        return None
+
+
+def _load_personas() -> list[Persona]:
+    """Return the effective personas list.
+
+    User config file (if present and readable) wins completely.
+    Otherwise use STARTER_PERSONAS (and ensure a copy was written for the user).
+    """
+    cfg = personas_config_file()
+    if cfg.exists():
+        try:
+            raw = json.loads(cfg.read_text(encoding="utf-8"))
+            items = raw.get("personas", raw) if isinstance(raw, dict) else raw
+            out: list[Persona] = []
+            for d in items or []:
+                if not isinstance(d, dict):
+                    continue
+                pid = d.get("id") or d.get("name", "").lower().replace(" ", "_")
+                if not pid:
+                    continue
+                out.append(
+                    Persona(
+                        id=str(pid),
+                        name=str(d.get("name", pid)),
+                        voice=str(d.get("voice", "en_US-lessac-low")),
+                        attitude=str(d.get("attitude", "")),
+                        wake_emotion=str(d.get("wake_emotion", "welcoming1")),
+                        description=str(d.get("description", "")),
+                        greeting=str(d.get("greeting", f"{d.get('name', pid)} here.")),
+                        role=str(d.get("role", "general")),
+                        archived=bool(d.get("archived", False)),
+                    )
+                )
+            if out:
+                return out
+            log.warning("personas config %s was empty/invalid; falling back to starter", cfg)
+        except Exception:
+            log.exception("Failed to load user personas config %s; using starter", cfg)
+
+    # No (valid) user config — use starter and write one for editing if possible
+    _write_starter_personas_config()
+    return list(STARTER_PERSONAS)
+
+# Effective list (computed from user config or starter bootstrap)
+PERSONAS: list[Persona] = _load_personas()
+
+# Quick lookups (rebuilt from effective list)
 WAKE_TO_PERSONA: dict[str, Persona] = {p.id: p for p in PERSONAS}
 NAME_TO_PERSONA: dict[str, Persona] = {p.name.lower(): p for p in PERSONAS}
 
@@ -134,10 +248,11 @@ def persona_by_name(name: str) -> Persona | None:
 
 def default_persona() -> Persona:
     """The persona summoned by the default wake-word."""
-    return WAKE_TO_PERSONA["okay_nabu"]
+    return WAKE_TO_PERSONA.get("okay_nabu") or (PERSONAS[0] if PERSONAS else None)  # type: ignore
 
 
 def list_personas() -> list[Persona]:
+    """All personas (from user config if present, else the bootstrapped starter)."""
     return list(PERSONAS)
 
 
@@ -155,9 +270,6 @@ def archived_personas() -> list[Persona]:
 # ---------- live persona selection ----------------------------------------
 # File-backed singleton so the WebUI process and the subconscious / conv
 # threads share the user's current pick across restarts.
-
-import os
-from pathlib import Path
 
 # Default location of the file-backed pick. The path is resolved *live* via
 # current_persona_file() (which re-reads REACHY_CURRENT_PERSONA_FILE on every

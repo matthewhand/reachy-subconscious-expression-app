@@ -4,17 +4,19 @@
 <section data-testid="glance" x-data="glanceModes()"
          x-init="load(); poll = setInterval(load, 4000)" @destroy="clearInterval(poll)">
 
+  <div class="muted" style="font-size:11px;margin-bottom:6px;letter-spacing:0.5px">MODES — click tab to switch + see its settings</div>
+  <div x-show="lastAction" class="muted" style="font-size:12px;color:var(--accent);margin-bottom:8px" x-text="lastAction"></div>
   <div class="mode-bar">
-    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='idle' }"
-            @click="view='idle'" data-testid="mode-idle">
+    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='idle', 'mode-btn--switching': switching==='idle' }"
+            @click="switchMode('idle')" data-testid="mode-idle">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
       <span>Idle</span>
       <span class="mode-dot" x-show="mode==='idle'" :title="'current mode'"></span>
     </button>
-    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='active' }"
-            @click="view='active'" data-testid="mode-active">
+    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='active', 'mode-btn--switching': switching==='active' }"
+            @click="switchMode('active')" data-testid="mode-active">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
            stroke-linecap="round" aria-hidden="true">
         <line x1="5" y1="14" x2="5" y2="17"/><line x1="9.7" y1="10" x2="9.7" y2="17"/>
@@ -22,25 +24,26 @@
       <span>Active</span>
       <span class="mode-dot" x-show="mode==='active'"></span>
     </button>
-    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='guard' }"
-            @click="view='guard'" data-testid="mode-guard">
+    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='guard', 'mode-btn--switching': switching==='guard' }"
+            @click="switchMode('guard')" data-testid="mode-guard">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 3l7 3v5c0 4-3 7-7 9-4-2-7-5-7-9V6z"/></svg>
       <span>Guard</span>
       <span class="mode-dot" x-show="mode==='guard'"></span>
     </button>
-    <a class="mode-btn" href="/overview" data-testid="mode-custom">
+    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='custom' }"
+            @click="switchMode('custom')" data-testid="mode-custom">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
            stroke-linecap="round" aria-hidden="true">
         <line x1="4" y1="8" x2="20" y2="8"/><circle cx="9" cy="8" r="2.2"/>
         <line x1="4" y1="16" x2="20" y2="16"/><circle cx="15" cy="16" r="2.2"/></svg>
       <span>Custom</span>
-    </a>
+    </button>
   </div>
 
   <!-- IDLE -->
-  <div x-show="view==='idle'" class="info-card" data-testid="glance-mode"
+  <div x-show="view==='idle'" x-transition.duration.180ms class="info-card" data-testid="glance-mode"
        :style="'border-left:6px solid ' + idleColor()">
     <div class="muted" style="font-size:12px">Right now</div>
     <div style="display:flex;align-items:center;gap:14px;margin-top:8px">
@@ -57,6 +60,29 @@
   </div>
 
   <div x-show="view==='idle'">
+    <!-- Noise detection controls + graph under idle tab -->
+    <div style="margin-bottom:12px">
+      <label style="font-size:12px;display:block;margin-bottom:4px">Noise detection mode:</label>
+      <select x-model="detectionMode" @change="setDetectionMode($event.target.value)" style="font-size:13px;width:100%;max-width:260px">
+        <option value="wakeword">Wakeword only</option>
+        <option value="noise">Noise detection (active)</option>
+        <option value="off">Off</option>
+      </select>
+    </div>
+
+    <div style="margin-top:8px">
+      <label style="font-size:12px;display:block;margin-bottom:4px">Animation / sound sequence:</label>
+      <select x-model="idleSequence" @change="saveIdleSequence($event.target.value)" style="font-size:13px;width:100%;max-width:260px">
+        <option value="default">Default (calm/idle pool)</option>
+        <option value="calm">Calm</option>
+        <option value="energetic">Energetic</option>
+        <option value="silent">Silence / no animation</option>
+      </select>
+    </div>
+
+    <h3 style="margin-top:8px">Noise over time</h3>
+    <div id="glance-idle-noise-chart" style="width:100%;height:140px;margin-bottom:8px;border:1px solid var(--border);border-radius:4px;background:#0f0f0f"></div>
+
     <h3 style="margin-top:22px">Recent activity</h3>
     <div x-show="entries.length===0" class="muted" style="font-size:14px">Nothing logged yet.</div>
     <div style="display:flex;flex-direction:column;gap:6px" data-testid="glance-journal">
@@ -71,17 +97,12 @@
   </div>
 
   <!-- ACTIVE -->
-  <div x-show="view==='active'" class="info-card"
+  <div x-show="view==='active'" x-transition.duration.180ms class="info-card"
        :style="'border-left:6px solid ' + (active.enabled ? 'var(--accent)' : 'var(--muted)')">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-      <div>
-        <div style="font-size:22px;font-weight:500;color:var(--fg)">Active mode</div>
-        <div class="muted" style="font-size:13px;margin-top:4px"
-             x-text="active.enabled ? (amEngaged ? 'engaged — looking for a person' : 'listening for a noise breach') : 'off — only wakes on a wake-word'"></div>
-      </div>
-      <button class="btn" @click="setActive(!active.enabled)"
-              x-text="active.enabled ? 'Turn off' : 'Turn on'"
-              :style="active.enabled ? 'border-color:var(--accent);color:var(--accent)' : ''"></button>
+    <div>
+      <div style="font-size:22px;font-weight:500;color:var(--fg)">Active mode</div>
+      <div class="muted" style="font-size:13px;margin-top:4px"
+           x-text="active.enabled ? (['LISTENING','THINKING','SPEAKING'].includes((g.state||'').toUpperCase()) ? 'engaged — in conversation (presence check active)' : 'listening for a noise breach') : 'off — only wakes on a wake-word'"></div>
     </div>
     <div class="stat-row" style="margin-top:14px"><span class="label">room noise</span>
       <span class="value" x-text="noise || '—'"></span></div>
@@ -90,25 +111,130 @@
     <div class="stat-row"><span class="label">exits if no one seen for</span>
       <span class="value" x-text="active.presence_grace_s ? Math.round(active.presence_grace_s/60)+' min' : '—'"></span></div>
     <a href="/settings" class="muted" style="font-size:12px;display:inline-block;margin-top:10px">fine-tune in Settings &rarr;</a>
+
+    <div style="margin-top:8px">
+      <label style="font-size:12px;display:block;margin-bottom:4px">Animation / sound sequence:</label>
+      <select x-model="activeSequence" @change="saveActiveSequence($event.target.value)" style="font-size:13px;width:100%;max-width:260px">
+        <option value="default">Default</option>
+        <option value="calm">Calm</option>
+        <option value="alert">Alert</option>
+        <option value="silent">Silence / no animation</option>
+      </select>
+    </div>
+
+    <div style="margin-top:6px">
+      <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" :checked="active.dance_on_person_detection !== false"
+               @change="toggleActiveDance($event.target.checked)">
+        <span>Dance animations on person detection (default on)</span>
+      </label>
+    </div>
   </div>
 
   <!-- GUARD -->
-  <div x-show="view==='guard'" class="info-card"
+  <div x-show="view==='guard'" x-transition.duration.180ms class="info-card"
        :style="'border-left:6px solid ' + (guard.engaged ? 'var(--warn)' : 'var(--muted)')">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-      <div>
-        <div style="font-size:22px;font-weight:500;color:var(--fg)">Guard</div>
-        <div class="muted" style="font-size:13px;margin-top:4px"
-             x-text="guard.engaged ? (guard.locked_on && guard.tracked_label ? 'locked on '+guard.tracked_label : 'watching the room') : 'off — not on watch'"></div>
+    <div>
+      <div style="font-size:22px;font-weight:500;color:var(--fg)">Guard</div>
+      <div class="muted" style="font-size:13px;margin-top:4px"
+           x-text="guard.engaged ? (guard.locked_on && guard.tracked_label ? 'locked on '+guard.tracked_label : 'watching the room') : 'off — not on watch'"></div>
+    </div>
+    <!-- Guard mode toggles on Glance (per user request) -->
+    <div style="margin-top:12px;padding-top:8px;border-top:1px solid var(--border);font-size:12px;line-height:1.35">
+      <label style="display:flex;align-items:center;gap:6px;margin-bottom:4px;cursor:pointer">
+        <input type="checkbox" :checked="guard_announce && guard_announce.enabled" @change="toggleGuardAnnounce($event.target.checked)">
+        <span>Announce on detect</span>
+      </label>
+      <input type="text" v-if="guard_announce && guard_announce.enabled" :value="guard_announce.text" @input="guard_announce.text = $event.target.value" @blur="saveGuardAnnounceText" style="width:100%;font-size:11px;padding:2px 4px;border:1px solid var(--border);border-radius:4px;background:var(--bg)" placeholder="Alert text...">
+      <div style="margin-top:6px">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" :checked="slackNotify" @change="toggleSlackNotify($event.target.checked)">
+          <span>Notify Slack on detect</span>
+        </label>
       </div>
-      <button class="btn" @click="guard.engaged ? guardExit() : guardEnter()"
-              x-text="guard.engaged ? 'Stand down' : 'Enter guard'"
-              :style="guard.engaged ? 'border-color:var(--warn);color:var(--warn)' : ''"></button>
+      <!-- FTP upload toggle, only if FTP details are set up -->
+      <div x-show="ftpConfigured" style="margin-top:6px">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" :checked="ftpUpload" @change="toggleFtpUpload($event.target.checked)">
+          <span>Upload images (FTP)</span>
+        </label>
+      </div>
+      <div x-show="!ftpConfigured" style="margin-top:4px;font-size:11px;color:var(--muted)">
+        FTP not configured (set host/user/password in Settings)
+      </div>
+      <!-- On-boot schedule (moved to guard panel per request) -->
+      <div style="margin-top:8px">
+        <label style="font-size:11px;display:block;margin-bottom:2px">On boot:</label>
+        <div style="display:flex;gap:6px;align-items:center">
+          <select :value="bootMode || 'awake'" @change="setBootMode($event.target.value)" :disabled="bootBusy"
+                  style="font-size:11px;flex:1">
+            <option value="disabled">Disabled (silent+mic off)</option>
+            <option value="sleep">Sleep</option>
+            <option value="awake">Awake</option>
+            <option value="guard">Guard</option>
+          </select>
+          <button @click="applyBootModeNow()" :disabled="bootBusy || !bootMode" style="font-size:10px;padding:2px 6px">Apply now</button>
+        </div>
+        <span x-show="bootMsg" style="font-size:10px;color:var(--accent)" x-text="bootMsg"></span>
+      </div>
+
+      <div style="margin-top:8px">
+        <label style="font-size:12px;display:block;margin-bottom:4px">Detection animation (on person detect, default shocked):</label>
+        <select x-model="guardDetectionAnim" @change="saveGuardDetectionAnim($event.target.value)" style="font-size:13px;width:100%;max-width:260px">
+          <option value="">Silence / no animation</option>
+          <template x-for="anim in guardAnimations" :key="anim">
+            <option :value="anim" x-text="anim"></option>
+          </template>
+        </select>
+      </div>
     </div>
     <div style="margin-top:14px" x-show="guard.engaged">
       <img :src="'/guard/latest_capture?prefer_detection=1&t='+stamp" alt="latest guard capture"
            style="max-width:100%;border-radius:var(--radius);border:1px solid var(--border)"
            @error="$el.style.display='none'">
+    </div>
+  </div>
+
+  <!-- CUSTOM: tiled personas with wakewords -->
+  <div x-show="view==='custom'" x-transition.duration.180ms class="info-card">
+    <div style="font-size:22px;font-weight:500;color:var(--fg);margin-bottom:8px">Personas</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Click tile to switch. Lists come from user config (starter example bootstraps if none found). "Edit connectors" shows/toggles the MCP servers.</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">
+      <template x-for="p in personas" :key="p.id">
+        <div class="info-card" style="padding:8px;cursor:pointer;border:1px solid var(--border);"
+             :style="currentPersona && (currentPersona.id === p.id || currentPersona.name === p.name) ? 'border-color:var(--accent);background:#1a2a1a' : ''"
+             @click="selectPersona(p)">
+          <div style="font-weight:600;font-size:14px" x-text="p.name"></div>
+          <div style="font-size:11px;color:var(--muted);margin:2px 0" x-text="p.wakeword"></div>
+          <div style="font-size:10px;color:#888;margin-bottom:6px" x-text="p.description"></div>
+          <button @click.stop="editConnectors(p)" class="btn" style="font-size:10px;padding:2px 8px;background:var(--bg-2);border:1px solid var(--border)">Edit connectors</button>
+        </div>
+      </template>
+    </div>
+    <div style="margin-top:10px;font-size:11px;color:var(--muted)">Current: <span x-text="currentPersona ? (currentPersona.name || currentPersona) : 'default'"></span></div>
+
+    <!-- Per-persona connectors editor: shows the MCP servers -->
+    <div x-show="editingPersona" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <div style="font-weight:600">Connectors for <span x-text="editingPersona ? editingPersona.name : ''"></span></div>
+        <div class="chip" style="font-size:10px" x-text="(mcpCount||14) + ' MCP servers'"></div>
+        <button @click="editingPersona=null" style="margin-left:auto;font-size:10px">Close</button>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:8px">MCP servers (global connectors — enabled ones are available to active conversations/personas). Click to toggle.</div>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <template x-for="s in mcpServers" :key="s.id">
+          <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:4px;background:var(--bg-2)">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;flex:1">
+              <input type="checkbox" :checked="s.enabled" @change="toggleMcp(s.id, $event.target.checked)">
+              <span style="font-size:12px;font-weight:500" x-text="s.display_name"></span>
+            </label>
+            <span class="chip" :style="s.enabled ? 'background:#1a3a1a;color:#8f8' : ''" x-text="s.enabled ? 'on' : 'off'"></span>
+            <span style="font-size:10px;color:#666" x-text="s.source"></span>
+            <span style="font-size:10px;color:#888;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="s.description" x-text="s.description"></span>
+          </div>
+        </template>
+      </div>
+      <div x-show="!mcpServers || mcpServers.length===0" style="font-size:11px;color:var(--muted)">No MCP servers loaded. (Starter example set of 14 is used to bootstrap if no user MCP state.)</div>
     </div>
   </div>
 
@@ -123,14 +249,53 @@
 .mode-btn svg { width:30px; height:30px; }
 .mode-btn--sel { border-color:var(--accent); color:var(--accent); }
 .mode-btn--sel svg { color:var(--accent); }
-.mode-dot { position:absolute; top:8px; right:8px; width:8px; height:8px; border-radius:50%; background:var(--ok,#4ade80); }
+
+/* Immediate visual feedback + animation when clicking a mode tab */
+.mode-btn--switching {
+  animation: mode-switch-pulse 900ms ease-in-out infinite;
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(125, 125, 255, 0.15);
+}
+.mode-btn--switching svg { color: var(--accent); }
+@keyframes mode-switch-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.985); opacity: 0.75; }
+}
+
+/* Gentle entrance for the mode info panels so change feels alive */
+.info-card {
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
 </style>
 
 <script>
 function glanceModes() {
   return {
     view: 'idle', mode: 'idle', poll: null, stamp: Date.now(),
-    g: {}, guard: {}, active: {}, noise: '', entries: [], amEngaged: false,
+    g: {}, guard: {}, active: {}, noise: '', entries: [],
+    lastAction: '',
+    switching: null,   // set during a mode switch for immediate visual feedback + animation
+    guard_announce: { enabled: true, text: 'Intruder detected, notifying owner of intrusion, uploading images' },
+    slackNotify: false,
+    ftpConfigured: false,
+    ftpUpload: false,
+    bootMode: null,   // on-boot schedule: disabled | sleep | awake | guard
+    bootBusy: false,
+    bootMsg: '',
+    listening: null,
+    detectionMode: 'wakeword',  // wakeword | noise | off
+    noiseChartMounted: false,
+    idleSequence: 'default',
+    activeSequence: 'default',
+    guardSequence: 'default',
+    guardDetectionAnim: 'surprised1',
+    guardAnimations: ['surprised1', 'surprised2', 'fear1', 'irritated1', 'attentive1'],
+    personas: [],
+    currentPersona: null,
+    mcpServers: [],
+    mcpCount: 14,
+    editingPersona: null,
     stateColor(s) {
       const m = { SLEEPING:'var(--state-sleeping)', IDLE:'var(--state-idle)',
         LISTENING:'var(--state-listening)', THINKING:'var(--state-animating)',
@@ -145,8 +310,26 @@ function glanceModes() {
     },
     idleSub() {
       const s = (this.g.state || '').toUpperCase();
-      if (s === 'SLEEPING') return this.g.armed ? 'listening for a wake-word' : 'mic off — wake from here';
-      if (this.g.armed === false) return 'mic off';
+      const armed = this.g.armed;
+
+      if (s === 'SLEEPING') {
+        return armed ? 'listening for a wake-word' : 'mic off — wake from here';
+      }
+
+      // During a live conversation (LISTENING/THINKING/SPEAKING) the wake-word
+      // listener is *deliberately disarmed* (M59.7). The conv backend uses its
+      // own VAD to hear you; leaving wake detection on would cause the robot's
+      // own TTS replies (and your speech) to false-trigger "okay nabu" etc.
+      // So armed===false is normal and expected here. The "mic" status shown
+      // elsewhere refers to wake-word detection, not conversation audio.
+      if (['LISTENING', 'THINKING', 'SPEAKING'].includes(s)) {
+        return armed
+          ? 'wake-word listening on'
+          : 'in chat (wake-word mic paused)';
+      }
+
+      if (armed === false) return 'mic off';
+      if (armed === true) return 'listening for a wake-word';
       return '';
     },
     currentMode() {
@@ -155,32 +338,481 @@ function glanceModes() {
       return 'idle';
     },
     async load() {
-      try { const s = await (await fetch('/state')).json();
+      try { const s = await (await this._fetch('/state')).json();
         this.g = { state: s.guardian && s.guardian.state, armed: s.guardian && s.guardian.wake_word_armed };
-        this.noise = (s.ambient_noise && s.ambient_noise.classification) || ''; } catch (e) {}
-      try { this.guard = await (await fetch('/guard/status')).json(); } catch (e) { this.guard = {}; }
-      try { this.active = await (await fetch('/config/active_mode')).json(); } catch (e) { this.active = {}; }
-      try { const d = await (await fetch('/diary/data?limit=6')).json();
+        this.noise = (s.ambient_noise && s.ambient_noise.classification) || '';
+        const cp = s.persona || s.current_persona;
+        if (cp) this.currentPersona = cp;
+      } catch (e) {}
+      try { this.guard = await (await this._fetch('/guard/status')).json(); } catch (e) { this.guard = {}; }
+      if (this.guard && typeof this.guard === 'object') {
+        this.guard.engaged = !!(this.guard.guard_mode_engaged || this.guard.engaged);
+      }
+      try {
+        const resp = await (await this._fetch('/config/active_mode')).json();
+        this.active = resp && resp.value ? resp.value : (resp || {});
+        if (this.active && this.active.dance_on_person_detection === undefined) {
+          this.active.dance_on_person_detection = true;
+        }
+      } catch (e) { this.active = {}; }
+      // Load guard announce + slack notify toggles (for Glance guard panel)
+      try {
+        const ra = await (await this._fetch('/config/guard_announce')).json();
+        const v = (ra && ra.value) ? ra.value : (ra || {});
+        this.guard_announce = {
+          enabled: v.enabled !== false,
+          text: (v.text && String(v.text).trim()) || this.guard_announce.text
+        };
+      } catch (e) {}
+      try {
+        const rs = await (await this._fetch('/integrations/config/slack')).json();
+        const sc = (rs && rs.config) || {};
+        this.slackNotify = !!sc.post_detections;
+      } catch (e) {}
+      try {
+        const rf = await (await this._fetch('/integrations/config/ftp')).json();
+        const fc = (rf && rf.config) || {};
+        this.ftpConfigured = !!(fc.host && fc.user && fc.password_set);
+        this.ftpUpload = !!fc.enabled;
+      } catch (e) {}
+      // Load on-boot schedule (moved to guard panel)
+      try {
+        const c = await (await this._fetch('/boot_mode')).json();
+        this.bootMode = c.mode || 'awake';
+      } catch (e) {}
+      try {
+        const l = await (await this._fetch('/listening')).json();
+        this.listening = !!l.enabled;
+      } catch (e) {}
+      this.syncDetectionMode();
+      // Load per-mode sequences
+      try {
+        const ri = await (await this._fetch('/config/idle_animation_sequence')).json();
+        this.idleSequence = (ri && ri.value && ri.value.sequence) || 'default';
+      } catch (e) {}
+      try {
+        const ra = await (await this._fetch('/config/active_animation_sequence')).json();
+        this.activeSequence = (ra && ra.value && ra.value.sequence) || 'default';
+      } catch (e) {}
+      try {
+        const rg = await (await this._fetch('/config/guard_animation_sequence')).json();
+        this.guardSequence = (rg && rg.value && rg.value.sequence) || 'default';
+      } catch (e) {}
+      try {
+        const rga = await (await this._fetch('/config/guard_detection_animation')).json();
+        this.guardDetectionAnim = (rga && rga.value && rga.value.animation) || 'surprised1';
+      } catch (e) {}
+      // load full list of animations for guard dropdown
+      try {
+        const pr = await (await this._fetch('/primitives')).json();
+        let anims = [];
+        if (pr && pr.emotions) {
+          anims = anims.concat(pr.emotions.map(e => e.name || e));
+        }
+        if (pr && pr.dances) {
+          anims = anims.concat(pr.dances.map(d => d.name || d));
+        } else if (pr && pr.primitives) {
+          anims = anims.concat(Object.keys(pr.primitives));
+        }
+        if (anims.length) this.guardAnimations = Array.from(new Set(anims)); // dedupe
+      } catch (e) {}
+      try { const d = await (await this._fetch('/diary/data?limit=6')).json();
         this.entries = (d && Array.isArray(d.entries)) ? d.entries : []; } catch (e) {}
+      // Load MCP servers list (for persona connector editing)
+      try {
+        const rm = await (await this._fetch('/mcp_bridges/list')).json();
+        this.mcpServers = (rm && rm.servers) || [];
+        this.mcpCount = (rm && rm.count) || this.mcpServers.length || 14;
+      } catch (e) { this.mcpServers = []; this.mcpCount = 14; }
       this.mode = this.currentMode();
       this.stamp = Date.now();
+      if (this.view === 'idle') this.initNoiseGraph();
+      if (!this.personas || this.personas.length === 0) this.loadPersonas();
     },
-    async _post(url) { try { await fetch(url, { method: 'POST' }); } catch (e) {} this.load(); },
+    async _post(url) { try { await this._fetch(url, { method: 'POST' }); } catch (e) {} this.load(); },
     sleep() { this._post('/sleep'); },
     wake() { this._post('/wake'); },
-    guardEnter() { this._post('/guard/enter'); },
-    guardExit() { this._post('/guard/exit'); },
-    async setActive(on) {
-      const cfg = Object.assign({ enabled: false, min_level: 'normal',
-        presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
-      cfg.enabled = on;
+
+    // Buttons act as tabs: select the view (shows mode-related status/settings panel)
+    // and apply the corresponding mode change on the robot.
+    async switchMode(target) {
+      if (target === 'custom') {
+        this.view = 'custom';
+        this.lastAction = 'personas';
+        if (!this.personas || this.personas.length === 0) this.loadPersonas();
+        if (!this.mcpServers || this.mcpServers.length === 0) this.loadMcpServers();
+        setTimeout(() => { if (this.lastAction) this.lastAction = ''; }, 1500);
+        return;
+      }
+      if (this.switching) return;   // ignore rapid clicks while a switch is in flight
+
+      // Optimistic UI: switch tab + panel *immediately* so the click feels instant.
+      // Backend work + robot animation happen in the background.
+      this.switching = target;
+      this.view = target;
+      this.lastAction = 'switching…';
+
+      let success = true;
       try {
-        await fetch('/config/active_mode', { method: 'PUT',
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
-        if (on) await fetch('/wake', { method: 'POST' });
-      } catch (e) {}
-      this.load();
+        if (target === 'idle') {
+          if (this.guard && this.guard.engaged) {
+            const r = await this._fetch('/guard/exit', { method: 'POST' });
+            if (!r.ok) success = false;
+          }
+          if (this.active && this.active.enabled) {
+            const cfg = Object.assign({ enabled: false, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
+            const r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+            if (!r.ok) success = false;
+          }
+          const st = ((this.g && this.g.state) || '').toUpperCase();
+          if (['LISTENING', 'THINKING', 'SPEAKING', 'MUTED'].includes(st)) {
+            const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
+            if (!r.ok) success = false;
+          }
+          // Always wake/ack so mode switch produces a visible animation (flick)
+          // even when already awake. The backend treats non-sleep as a no-op
+          // + ack gesture.
+          const rWake = await this._fetch('/wake', { method: 'POST' });
+          if (!rWake.ok) success = false;
+        } else if (target === 'active') {
+          if (this.guard && this.guard.engaged) {
+            const r = await this._fetch('/guard/exit', { method: 'POST' });
+            if (!r.ok) success = false;
+          }
+          const cfg = Object.assign({ enabled: true, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
+          const r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+          if (!r.ok) success = false;
+          // Always wake/ack so mode switch produces a visible animation (flick)
+          // even when already awake. The backend treats non-sleep as a no-op
+          // + ack gesture.
+          const rWake = await this._fetch('/wake', { method: 'POST' });
+          if (!rWake.ok) success = false;
+        } else if (target === 'guard') {
+          if (this.active && this.active.enabled) {
+            const cfg = Object.assign({ enabled: false, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
+            const r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+            if (!r.ok) success = false;
+          }
+          if (!(this.guard && this.guard.engaged)) {
+            const r = await this._fetch('/guard/enter', { method: 'POST' });
+            if (!r.ok) success = false;
+          }
+        }
+      } catch (e) { success = false; }
+
+      this.switching = null;
+      // view was already set optimistically above
+      this.lastAction = success ? (target + ' mode') : ('failed to switch to ' + target);
+      setTimeout(() => { if (this.lastAction) this.lastAction = ''; }, 2500);
+      setTimeout(() => this.load(), 300);  // reconcile actual mode dot + any status
+      if (target === 'idle') setTimeout(() => this.initNoiseGraph(), 50);
     },
+
+    async toggleGuardAnnounce(on) {
+      const body = { enabled: on };
+      if (this.guard_announce && this.guard_announce.text) body.text = this.guard_announce.text;
+      try {
+        const r = await this._fetch('/config/guard_announce', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const j = r.ok ? await r.json().catch(() => ({})) : {};
+        const v = (j && j.value) ? j.value : (j || {});
+        this.guard_announce = {
+          enabled: !!v.enabled,
+          text: (v.text && String(v.text).trim()) || (this.guard_announce && this.guard_announce.text) || 'Intruder detected, notifying owner of intrusion, uploading images'
+        };
+      } catch (e) {}
+      this.load().catch(() => {});
+    },
+    async saveGuardAnnounceText() {
+      if (!this.guard_announce) return;
+      const body = { enabled: this.guard_announce.enabled, text: this.guard_announce.text || '' };
+      try {
+        await this._fetch('/config/guard_announce', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+      } catch (e) {}
+    },
+    async toggleSlackNotify(on) {
+      const fd = new FormData();
+      fd.append('key', 'slack');
+      fd.append('post_detections', on ? '1' : '0');
+      try {
+        await this._fetch('/integrations/config', { method: 'POST', body: fd });
+        this.slackNotify = on;
+      } catch (e) {}
+      this.load().catch(() => {});
+    },
+    async toggleFtpUpload(on) {
+      const fd = new FormData();
+      fd.append('key', 'ftp');
+      fd.append('enabled', on ? '1' : '0');
+      try {
+        await this._fetch('/integrations/config', { method: 'POST', body: fd });
+        this.ftpUpload = on;
+      } catch (e) {}
+      this.load().catch(() => {});
+    },
+
+    async saveIdleSequence(seq) {
+      this.idleSequence = seq;
+      try {
+        await this._fetch('/config/idle_animation_sequence', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sequence: seq })
+        });
+      } catch (e) {}
+    },
+    async saveActiveSequence(seq) {
+      this.activeSequence = seq;
+      try {
+        await this._fetch('/config/active_animation_sequence', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sequence: seq })
+        });
+      } catch (e) {}
+    },
+    async saveGuardSequence(seq) {
+      this.guardSequence = seq;
+      try {
+        await this._fetch('/config/guard_animation_sequence', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sequence: seq })
+        });
+      } catch (e) {}
+    },
+    async saveGuardDetectionAnim(anim) {
+      this.guardDetectionAnim = anim;
+      try {
+        await this._fetch('/config/guard_detection_animation', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ animation: anim })
+        });
+      } catch (e) {}
+    },
+
+    async loadPersonas() {
+      try {
+        const r = await this._fetch('/personas/list');
+        if (r.ok) {
+          const j = await r.json();
+          const list = (j && j.personas) || [];
+          this.personas = list.map(p => ({
+            id: p.id,
+            name: p.name,
+            wakeword: (p.id || '').replace(/_/g, ' '),
+            description: p.description || ''
+          }));
+        } else {
+          // last-resort fallback (the real list comes from /personas/list
+          // which serves user config or the built-in starter example)
+          this.personas = [
+            {id: "okay_nabu", name: "Nabu", wakeword: "okay nabu", description: "Calm, helpful, professional default."},
+            {id: "alexa", name: "Lex", wakeword: "alexa", description: "Dry, deadpan, gently sarcastic."},
+            {id: "hey_mycroft", name: "Mycroft", wakeword: "hey mycroft", description: "Precise, scholarly, dry."},
+            {id: "okay_computer", name: "Computer", wakeword: "okay computer", description: "Terse, formal, deadpan-efficient."},
+            {id: "hey_home_assistant", name: "Casey", wakeword: "hey home assistant", description: "Warm, practical, household-helper."},
+            {id: "choo_choo_homie", name: "Homie", wakeword: "choo choo homie", description: "Hyped, casual, energetic."},
+            {id: "hey_luna", name: "Luna", wakeword: "hey luna", description: "Lyrical, observational, gentle."},
+            {id: "hey_monster", name: "Boris", wakeword: "hey monster", description: "Theatrical monster, growly and silly."},
+          ];
+        }
+        try {
+          const s = await (await this._fetch('/state')).json();
+          const cp = s.persona || s.current_persona;
+          if (cp) this.currentPersona = cp;
+        } catch(e){}
+      } catch (e) {
+        this.personas = [];
+      }
+    },
+
+    async selectPersona(p) {
+      try {
+        const fd = new FormData();
+        fd.append('name', p.id || p.name);
+        const r = await this._fetch('/personas/select', { method: 'POST', body: fd });
+        if (r.ok) {
+          this.currentPersona = p;
+          this.lastAction = 'switched to ' + p.name;
+          setTimeout(() => { if (this.lastAction) this.lastAction = ''; }, 2000);
+        }
+      } catch (e) {
+        this.lastAction = 'select failed';
+      }
+    },
+
+    async loadMcpServers() {
+      try {
+        const rm = await (await this._fetch('/mcp_bridges/list')).json();
+        this.mcpServers = (rm && rm.servers) || [];
+        this.mcpCount = (rm && rm.count) || this.mcpServers.length || 14;
+      } catch (e) {
+        if (!this.mcpServers || !this.mcpServers.length) this.mcpCount = 14;
+      }
+    },
+
+    editConnectors(p) {
+      this.editingPersona = p;
+      if (!this.mcpServers || this.mcpServers.length === 0) {
+        this.loadMcpServers();
+      }
+    },
+
+    async toggleMcp(serverId, wantEnabled) {
+      const fd = new FormData();
+      fd.append('server_id', serverId);
+      fd.append('enabled', wantEnabled ? '1' : '0');
+      try {
+        const r = await this._fetch('/mcp_bridges/toggle', { method: 'POST', body: fd });
+        if (r.ok) {
+          // refresh list (state updated)
+          await this.loadMcpServers();
+        } else {
+          // revert checkbox visually by reloading list; may be 403 if no admin token
+          await this.loadMcpServers();
+          this.lastAction = 'toggle needs admin token?';
+          setTimeout(() => { if (this.lastAction && this.lastAction.includes('admin')) this.lastAction = ''; }, 1800);
+        }
+      } catch (e) {
+        await this.loadMcpServers();
+      }
+    },
+
+    async toggleActiveDance(on) {
+      const cfg = Object.assign({}, this.active || {}, { dance_on_person_detection: on });
+      try {
+        await this._fetch('/config/active_mode', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg)
+        });
+        this.active.dance_on_person_detection = on;
+      } catch (e) {}
+      this.load().catch(() => {});
+    },
+
+    syncDetectionMode() {
+      if (this.listening === false) {
+        this.detectionMode = 'off';
+      } else if (this.active && this.active.enabled) {
+        this.detectionMode = 'noise';
+      } else {
+        this.detectionMode = 'wakeword';
+      }
+    },
+
+    async setDetectionMode(newMode) {
+      this.detectionMode = newMode;
+      let listenEnabled = true;
+      let activeEnabled = false;
+      if (newMode === 'off') {
+        listenEnabled = false;
+        activeEnabled = false;
+      } else if (newMode === 'wakeword') {
+        listenEnabled = true;
+        activeEnabled = false;
+      } else if (newMode === 'noise') {
+        listenEnabled = true;
+        activeEnabled = true;
+      }
+      try {
+        await this._fetch('/listening', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: listenEnabled })
+        });
+        const cfg = {
+          enabled: activeEnabled,
+          min_level: (this.active && this.active.min_level) || 'normal',
+          presence_grace_s: (this.active && this.active.presence_grace_s) || 900,
+          cooldown_s: (this.active && this.active.cooldown_s) || 30
+        };
+        await this._fetch('/config/active_mode', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfg)
+        });
+        this.listening = listenEnabled;
+        if (this.active) this.active.enabled = activeEnabled;
+      } catch (e) {}
+      setTimeout(() => this.load(), 300);
+    },
+
+    initNoiseGraph() {
+      if (this.noiseChartMounted) return;
+      const el = document.getElementById('glance-idle-noise-chart');
+      if (!el) return;
+      import('/static/ambient_chart.js').then(m => {
+        m.mount(el, { sinceS: 1800 });  // 30min window
+        this.noiseChartMounted = true;
+      }).catch(e => console.warn('glance noise chart failed to load', e));
+    },
+
+    // Boot schedule methods (moved to guard panel)
+    async setBootMode(m) {
+      const prev = this.bootMode;
+      this.bootMode = m;
+      this.bootBusy = true; this.bootMsg = '';
+      try {
+        const r = await this._fetch('/boot_mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: m })
+        });
+        const b = await r.json().catch(() => ({}));
+        if (r.ok && b.ok !== false) {
+          this.bootMsg = 'saved (next boot)';
+        } else {
+          this.bootMode = prev;
+          this.bootMsg = b.error || 'failed';
+        }
+      } catch (e) {
+        this.bootMode = prev;
+        this.bootMsg = 'save failed';
+      }
+      this.bootBusy = false;
+      setTimeout(() => { this.bootMsg = ''; }, 2000);
+    },
+    async applyBootModeNow() {
+      const m = this.bootMode;
+      if (!m) return;
+      this.bootBusy = true; this.bootMsg = 'applying...';
+      try {
+        if (m === 'guard') {
+          await this._fetch('/guard/enter', { method: 'POST' });
+          this.bootMsg = 'entering guard';
+        } else if (m === 'awake') {
+          await this._fetch('/wake', { method: 'POST' });
+          this.bootMsg = 'waking';
+        } else if (m === 'sleep') {
+          await this._fetch('/sleep', { method: 'POST' });
+          this.bootMsg = 'sleeping';
+        } else if (m === 'disabled') {
+          await this._fetch('/sleep', { method: 'POST' });
+          await this._fetch('/listening', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: false })
+          });
+          this.bootMsg = 'disabled (mic off)';
+        }
+      } catch (e) {
+        this.bootMsg = 'apply failed';
+      }
+      this.bootBusy = false;
+      setTimeout(() => this.load(), 300);
+      setTimeout(() => { this.bootMsg = ''; }, 2500);
+    },
+
     ago(ts) {
       if (!ts) return '';
       const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
@@ -190,6 +822,16 @@ function glanceModes() {
       if (s < 86400) return Math.round(s / 3600) + 'h ago';
       return Math.round(s / 86400) + 'd ago';
     },
+    // Helper so fetches work when the page was loaded with ?token=... (common for family-tier actions from LAN)
+    _url(p) {
+      try {
+        const u = new URL(p, location.origin);
+        const t = new URLSearchParams(location.search).get('token');
+        if (t && !u.searchParams.has('token')) u.searchParams.set('token', t);
+        return u.toString();
+      } catch (e) { return p; }
+    },
+    _fetch(p, init) { return fetch(this._url(p), init); },
   };
 }
 </script>
