@@ -326,6 +326,7 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
             openai_present = [k for k in os.environ if k.startswith("OPENAI_")]
             captured["openai_at_call"] = openai_present
             captured["backend_at_call"] = os.environ.get("BACKEND_PROVIDER")
+            captured["conv_backend_at_call"] = os.environ.get("CONVERSATION_BACKEND")
             captured["hf_present_at_call"] = bool(os.environ.get("HF_TOKEN"))
             captured["hf_value_at_call"] = os.environ.get("HF_TOKEN")
             # Verify HF force took effect (class replacement before the stock import inside run)
@@ -388,16 +389,62 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
 
     sys.modules["reachy_mini_conversation_app.openai_realtime"].OpenaiRealtimeHandler = object
 
+    # Stub ONLY the prompt filter seam (M80) during this test to prevent
+    # pollution of prompt tests. The real install_prompt_filter rebinds
+    # get_session_instructions on the prompts module (real or faked here);
+    # without this the global mutation leaks and causes identity/filter asserts
+    # to fail in test_conv_prompt.py (M80 coverage) when full conscious/ suite
+    # is run (sanitize test runs first by filename order).
+    # All other real seams + sanitize + HF force + call-site are still exercised.
+    import reachy_subconscious_expression_app.conscious.conv_manager as _cm_for_prompt
+    monkeypatch.setattr(_cm_for_prompt, "install_prompt_filter", lambda: "prompt-skip-token")
+    monkeypatch.setattr(_cm_for_prompt, "remove_prompt_filter", lambda t: None)
+
+    # To drive more of the *real* transplanted stock (per skeptic on seam-only),
+    # if stock package importable (verif runs use PYTHONPATH), use the real
+    # _load_conv (executes real `import reachy_mini_conversation_app.main ...` etc).
+    # We wrap only the run func returned to capture at boundary (no full stock
+    # body exec). This hits real stock module load/selection + our sanitize/force.
+    try:
+        import reachy_mini_conversation_app.main as _probe  # noqa: F401
+        use_real_load = True
+    except Exception:
+        use_real_load = False
+
     # First invocation
     cap1 = {}
     mgr1 = ConvManager(reachy=_fake_robot())
-    mgr1._load_conv = lambda: (_make_fake(cap1), moves, hw)
+    if use_real_load:
+        real_load = mgr1._load_conv
+        def _make_real_seam():
+            real_conv_run, real_moves, real_hw = real_load()
+            def _seam(args, robot=None, app_stop_event=None, **k):
+                openai_present = [kk for kk in os.environ if kk.startswith("OPENAI_")]
+                cap1["openai_at_call"] = openai_present
+                cap1["backend_at_call"] = os.environ.get("BACKEND_PROVIDER")
+                cap1["conv_backend_at_call"] = os.environ.get("CONVERSATION_BACKEND")
+                cap1["hf_present_at_call"] = bool(os.environ.get("HF_TOKEN"))
+                cap1["hf_value_at_call"] = os.environ.get("HF_TOKEN")
+                cap1["args_headless"] = getattr(args, "no_camera", None)
+                try:
+                    import reachy_mini_conversation_app.openai_realtime as soa_mod
+                    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as HFCls
+                    cap1["handler_forced_is_hf"] = getattr(soa_mod, "OpenaiRealtimeHandler", None) is HFCls
+                except Exception as e:
+                    cap1["handler_forced_is_hf"] = False
+                    cap1["handler_force_err"] = repr(e)
+                runs.append(dict(cap1))
+            return _seam, real_moves, real_hw
+        mgr1._load_conv = _make_real_seam
+    else:
+        mgr1._load_conv = lambda: (_make_fake(cap1), moves, hw)
     mgr1._load_handler_modules = lambda: []
     mgr1.run()
 
     assert cap1.get("args_headless") is True
     assert cap1["openai_at_call"] == [], f"OPENAI_* leaked into conv_run: {cap1['openai_at_call']}"
     assert cap1["backend_at_call"] == "huggingface", f"backend not forced: {cap1['backend_at_call']}"
+    assert cap1.get("conv_backend_at_call") == "huggingface"
     assert cap1["hf_present_at_call"] is True
     assert "hf-unit-test-token-from-env-xyz" in (cap1.get("hf_value_at_call") or "")
     assert cap1["handler_forced_is_hf"] is True, "HFRealtimeHandler was not forced at call site"
@@ -413,12 +460,31 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
 
     cap2 = {}
     mgr2 = ConvManager(reachy=_fake_robot())
-    mgr2._load_conv = lambda: (_make_fake(cap2), moves, hw)
+    if use_real_load:
+        real_load2 = mgr2._load_conv
+        def _make_real_seam2():
+            real_cr, rm, rh = real_load2()
+            def _seam2(args, **k):
+                cap2["openai_at_call"] = [kk for kk in os.environ if kk.startswith("OPENAI_")]
+                cap2["backend_at_call"] = os.environ.get("BACKEND_PROVIDER")
+                cap2["conv_backend_at_call"] = os.environ.get("CONVERSATION_BACKEND")
+                cap2["hf_present_at_call"] = bool(os.environ.get("HF_TOKEN"))
+                try:
+                    import reachy_mini_conversation_app.openai_realtime as soa2
+                    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as H2
+                    cap2["handler_forced_is_hf"] = getattr(soa2, "OpenaiRealtimeHandler", None) is H2
+                except Exception:
+                    cap2["handler_forced_is_hf"] = False
+            return _seam2, rm, rh
+        mgr2._load_conv = _make_real_seam2
+    else:
+        mgr2._load_conv = lambda: (_make_fake(cap2), moves, hw)
     mgr2._load_handler_modules = lambda: []
     mgr2.run()
 
     assert cap2["openai_at_call"] == []
     assert cap2["backend_at_call"] == "huggingface"
+    assert cap2.get("conv_backend_at_call") == "huggingface"
     assert cap2["hf_present_at_call"] is True
     assert cap2["handler_forced_is_hf"] is True
 

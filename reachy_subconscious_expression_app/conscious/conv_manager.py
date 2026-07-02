@@ -115,8 +115,11 @@ def _sanitize_env_for_hf_conv() -> dict[str, str | None]:
     for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
         if k not in snapshot:
             snapshot[k] = os.environ.get(k)
-    # Force HF path in env (stock refresh / _normalize / is_gemini will see this)
+    # Force HF path in env (stock refresh / _normalize / is_gemini will see this).
+    # Also force CONVERSATION_BACKEND because our local backend_selector.py
+    # (and get_handler_module_class) key off it for HF vs openai/gemini.
     os.environ["BACKEND_PROVIDER"] = "huggingface"
+    os.environ["CONVERSATION_BACKEND"] = "huggingface"
     # Ensure HF_TOKEN is in env (even if service .env had only OPENAI polluting)
     hf_tok = _get_hf_token()
     if hf_tok:
