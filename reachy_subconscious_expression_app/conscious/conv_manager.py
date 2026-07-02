@@ -31,6 +31,7 @@ import argparse
 import importlib
 import logging
 import threading
+from contextlib import contextmanager
 
 from ..core.queue import DesiresQueue
 from ..audio.volume import VolumeController
@@ -59,16 +60,10 @@ from .transcript_tap import install_transcript_tap, remove_transcript_tap
 
 log = logging.getLogger("conscious.conv")
 
-# Force our HF realtime handler at module import time so any subsequent
-# `from reachy_mini_conversation_app.openai_realtime import OpenaiRealtimeHandler`
-# (done inside stock conv_run / main) gets the HF version.
-try:
-    import reachy_mini_conversation_app.openai_realtime as _stock_oa
-    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as _HFHandler
-    _stock_oa.OpenaiRealtimeHandler = _HFHandler
-    log.info("module-level FORCED HuggingFaceRealtimeHandler")
-except Exception:
-    log.debug("module-level HF handler force (will retry in run)", exc_info=True)
+# NOTE: NO module-level env mutation or stock import here.
+# Per restructure, importing this module (e.g. in hook or tests) must not
+# touch os.environ or reachy_mini_conversation_app. All sanitization and
+# handler override happen inside the managed session when running conv.
 
 
 def _get_hf_token() -> str | None:
@@ -96,25 +91,31 @@ def _get_hf_token() -> str | None:
     return None
 
 
-def _sanitize_env_for_hf_conv() -> dict[str, str | None]:
-    """Snapshot relevant env, delete every OPENAI_* entry, force BACKEND_PROVIDER=huggingface.
+def prepare_hf_conv_environment() -> dict[str, str | None]:
+    """Top-level prepare: sanitize OPENAI_* env, force HF_TOKEN/BACKEND/CONVERSATION_BACKEND,
+    and bind our HuggingFaceRealtimeHandler into the stock openai_realtime module.
 
-    Also ensure HF_TOKEN is present in os.environ (from env or cache) so that
-    stock config load/refresh and our HF handler receive credentials for
-    credentialed realtime sessions. Side effects are limited to this launch;
-    caller is responsible for restore using the returned snapshot.
-    Returns snapshot of removed/preserved keys.
+    Must be called *before* any stock conv app imports (_load_conv / stock main) so that
+    the transplanted code path sees clean env and our HF handler. Returns snapshot for
+    later restore. This is the narrow "before the code path" contract for AC1/AC2.
     """
     import os
+    # Capture pre-state for everything we will touch. Snapshot BEFORE any mutation
+    # so that even if code after this point raises, caller can still restore from
+    # a complete pre image. (AC3 guarantee on prepare exceptions.)
     snapshot: dict[str, str | None] = {}
-    # Snapshot then remove all OPENAI_* (prevents stock selection/auth interference)
     for k in list(os.environ.keys()):
         if k.startswith("OPENAI_"):
-            snapshot[k] = os.environ.pop(k)
-    # Snapshot control keys we may override
+            snapshot[k] = os.environ.get(k)
     for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
         if k not in snapshot:
             snapshot[k] = os.environ.get(k)
+    # Now mutate: remove polluting OPENAI_* (if openai envvars cause grief for
+    # stock backend selection inside conv path, they are unset here before
+    # any further stock imports or run body).
+    for k in list(snapshot.keys()):
+        if k.startswith("OPENAI_"):
+            os.environ.pop(k, None)
     # Force HF path in env (stock refresh / _normalize / is_gemini will see this).
     # Also force CONVERSATION_BACKEND because our local backend_selector.py
     # (and get_handler_module_class) key off it for HF vs openai/gemini.
@@ -126,9 +127,71 @@ def _sanitize_env_for_hf_conv() -> dict[str, str | None]:
         os.environ["HF_TOKEN"] = hf_tok
         snapshot.setdefault("_hf_from_cache", hf_tok)
     else:
-        # ensure key absent or empty won't break handler
         snapshot.setdefault("HF_TOKEN", os.environ.get("HF_TOKEN"))
+
+    # Bind our HF handler class so stock's "from ...openai_realtime import OpenaiRealtimeHandler"
+    # (done inside stock conv_run / main after its own imports) gets the HF version.
+    try:
+        import reachy_mini_conversation_app.openai_realtime as stock_oa
+        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+        stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+        # also set a flag for inspection in tests
+        stock_oa._hf_prepared = True
+    except Exception:
+        # best effort; early/module forces also attempt
+        pass
+
     return snapshot
+
+
+def _restore_env_snapshot(snapshot: dict[str, str | None] | None) -> None:
+    """Restore OPENAI_* and control keys from a prepare snapshot. Safe if None."""
+    if not snapshot:
+        return
+    import os as _os
+    for k, v in list(snapshot.items()):
+        if k.startswith("_hf_"):
+            continue
+        if v is None:
+            _os.environ.pop(k, None)
+        else:
+            _os.environ[k] = v
+
+
+def _sanitize_env_for_hf_conv() -> dict[str, str | None]:
+    """Backward shim delegating to prepare (for any internal callers during transition)."""
+    return prepare_hf_conv_environment()
+
+
+@contextmanager
+def managed_hf_conv_session():
+    """Context manager that sanitizes env for HF conv, yields the snapshot,
+    and guarantees restore in finally. This is the single authoritative
+    envelope for AC2/AC3 env mutation.
+
+    Pre-captures relevant env state *before* calling prepare, so that any
+    exception inside prepare itself (or pre-_load shims) still results in
+    full restore on the way out (AC3). The prepare's returned snapshot is
+    yielded for the explicit load-guard and tests, but restore always uses
+    the pre-capture.
+    """
+    import os as _os
+    # Full pre-capture before prepare (covers prepare-raise, early shims,
+    # _load exceptions etc). OPENAI_* grief is removed only inside prepare.
+    pre_snapshot: dict[str, str | None] = {}
+    for k in list(_os.environ.keys()):
+        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+            pre_snapshot[k] = _os.environ.get(k)
+    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+        pre_snapshot.setdefault(k, None)
+
+    snapshot = None
+    try:
+        snapshot = prepare_hf_conv_environment()
+        yield snapshot
+    finally:
+        # Always restore the pre state captured before any mutation.
+        _restore_env_snapshot(pre_snapshot)
 
 
 class _NoopHeadWobbler:
@@ -239,6 +302,7 @@ class ConvManager:
         self._prompt_token = None
         self._sleep_tool_token = None
         self._agent_tool_token = None
+        self._submit_agent_tool_token = None
         self._camera_tool_token = None
         self._silence_tool_token = None
         self._introspection_tool_token = None
@@ -302,310 +366,320 @@ class ConvManager:
                 import huggingface_hub.errors as _hfe
                 _hfe.LocalEntryNotFoundError = LocalEntryNotFoundError
 
-        # Early safe force for HF backend selection (mutate existing config, don't replace)
-        # to make stock selection use HF, and early class replace so the handler is ours.
-        # Also robustly propagate HF_TOKEN (env or ~/.cache) and force BACKEND_PROVIDER.
-        try:
-            import reachy_mini_conversation_app.config as stock_config
-            import os
-            stock_config.HF_BACKEND = 'huggingface'
-            stock_config.BACKEND_PROVIDER = 'huggingface'
-            stock_config.HF_LOCAL_CONNECTION_MODE = os.getenv('HF_REALTIME_CONNECTION_MODE', 'deployed')
-            def _get_hf_direct_ws_url():
-                return os.getenv('HF_REALTIME_WS_URL')
-            stock_config.get_hf_direct_ws_url = _get_hf_direct_ws_url
-            def _parse_hf_realtime_url(url):
-                from urllib.parse import urlparse, parse_qs
-                p = urlparse(url)
-                scheme = p.scheme
-                netloc = p.netloc
-                base = f"{scheme}://{netloc}"
-                ws_scheme = 'wss' if scheme == 'https' else 'ws'
-                ws_base = f"{ws_scheme}://{netloc}"
-                return type('Parsed', (), {
-                    'base_url': base,
-                    'websocket_base_url': ws_base,
-                    'connect_query': parse_qs(p.query),
-                    'has_realtime_path': '/realtime' in (p.path or '')
-                })()
-            stock_config.parse_hf_realtime_url = _parse_hf_realtime_url
-            def _get_hf_connection_selection():
-                mode = stock_config.HF_LOCAL_CONNECTION_MODE
-                return type('Sel', (), {'mode': mode, 'session_url': None})()
-            stock_config.get_hf_connection_selection = _get_hf_connection_selection
-            # Robust HF_TOKEN: prefer env, else cache so handler + stock config have creds
-            hf_tok = _get_hf_token()
-            if hf_tok:
-                os.environ["HF_TOKEN"] = hf_tok
-            # mutate the loaded config instance (don't clobber with stub)
-            if hasattr(stock_config, 'config') and stock_config.config is not None:
-                cfg = stock_config.config
-                tok = hf_tok or os.getenv('HF_TOKEN')
-                if tok:
-                    cfg.HF_TOKEN = tok
-                for k, env_default in [('MODEL_NAME', 'my-org/private-Model-7B'), ('PROFILES_DIRECTORY', None), ('REACHY_MINI_CUSTOM_PROFILE', None)]:
-                    if not getattr(cfg, k, None):
-                        setattr(cfg, k, os.getenv(k) or env_default)
-            # also set top level module symbols used by imports
-            if hf_tok:
-                stock_config.HF_TOKEN = hf_tok
-        except Exception:
-            log.debug("early HF backend force (non-fatal)", exc_info=True)
+        with managed_hf_conv_session() as openai_env_snapshot:
 
-        # Early class replacement
-        try:
-            import reachy_mini_conversation_app.openai_realtime as stock_oa
-            from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-            stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-            log.info("EARLY FORCED local HuggingFaceRealtimeHandler for realtime chat")
-        except Exception:
-            log.debug("early HF handler class force (non-fatal)", exc_info=True)
-
-        # The stock conv app builds its realtime handler (main.py:153) in the
-        # *main* thread, where ``asyncio.get_event_loop()`` lazily creates a
-        # loop. We drive conv from a worker thread, where Python 3.12 raises
-        # "no current event loop" instead — crashing the handler ctor before a
-        # single word is exchanged. Give this thread its own loop up front; the
-        # conv loop's own ``asyncio.run()`` (console.launch) supersedes it.
-        import asyncio
-        try:
-            asyncio.get_event_loop()
-        except RuntimeError:
-            asyncio.set_event_loop(asyncio.new_event_loop())
-
-        conv_run, conv_moves, conv_hw = self._load_conv()
-
-        def _make_movement_manager(*args: object, **kwargs: object) -> ConvMovementBridge:
-            self.bridge = ConvMovementBridge(queue=self.queue)
-            return self.bridge
-
-        orig_mm = conv_moves.MovementManager
-        orig_hw = conv_hw.HeadWobbler
-        conv_moves.MovementManager = _make_movement_manager  # type: ignore[assignment]
-        conv_hw.HeadWobbler = _NoopHeadWobbler  # type: ignore[assignment]
-        proxy = _SharedRobotProxy(self.reachy)
-
-        # Env snapshot for OPENAI_* sanitization (and restore on exit). Declared
-        # outside try so finally can always restore even on install failure.
-        openai_env_snapshot: dict[str, str | None] | None = None
-
-        # One try/finally covers all installs + the run so that a failure mid-
-        # install still unwinds every handler that was already registered.
-        try:
-            # M78 — mirror conv's transcript into the chat-history file so the
-            # subconscious ExpressionLLM can choose ambient motion from what's being
-            # said. Installed for this conv session, removed in the finally.
-            self._transcript_tap = install_transcript_tap()
-
-            # M20 — start the conv-inject inbox consumer for this session. The
-            # completion handler (M34 agent inject-back) and the WebUI's
-            # /simulate/text (M71) write JSONL lines into CONV_INJECT_FILE; this
-            # reader tails the file from EOF, injects role:"system" lines as
-            # passive context items and role:"user" lines as user turns that
-            # trigger a model response, and stamps the conv-alive heartbeat the
-            # writers' routing keys off. The handler-class wrap must be installed
-            # BEFORE conv_run's lazy handler import resolves, hence here. Removed
-            # in the finally (LIFO with the other seams); every failure inside the
-            # reader is logged + swallowed so it can never disturb the conv loop.
-            self._inject_reader_token = install_inject_reader(
-                self._load_handler_modules())
-
-            # M79 — strip the conv model's body-motion tools (play_emotion / dance /
-            # move_head / …). With M62 those calls were already rerouted motor-free
-            # through ConvMovementBridge, but they flattened to a bland
-            # acknowledge/calm; the subconscious's transcript-driven chooser (M78) is
-            # now the sole source of conversational body language. Removed from both
-            # the spec advertised to the realtime model and the dispatch registry,
-            # for this session only; restored in the finally.
-            self._tools_token = strip_motion_tools()
-
-            # M81 — give the conv model a way to END the conversation. Sleep/wake is
-            # the guardian's job, not the realtime model's, so without this the model
-            # can't honour "goodbye, go to sleep" and the paid session runs until
-            # something external sleeps it (which, folded, nothing does on its own).
-            # We ADD one tool, go_to_sleep, whose handler writes the guardian's sleep
-            # verb to the shared control channel — the same path the WebUI sleep
-            # control uses. Installed after the strip so the LIFO restore in finally
-            # (remove_sleep_tool before restore_motion_tools) unwinds cleanly.
-            self._sleep_tool_token = install_sleep_tool()
-
-            # M83 — give the conv model a delegate_to_agent tool so it can hand a
-            # self-contained task to the background agent (Hermes) and relay the
-            # answer. The handler awaits the run to completion and RETURNS the
-            # result as its tool output, which the realtime tool-call protocol feeds
-            # back to the model — so the round-trip works without the (currently
-            # dead in folded mode) async heartbeat/inject-file path. Installed after
-            # the sleep tool so the LIFO restore in finally unwinds cleanly.
-            self._agent_tool_token = install_agent_tool()
-            # M84 — fire-and-forget variant: submit and return immediately;
-            # guardian watcher delivers the result as a notification.
-            self._submit_agent_tool_token = install_submit_agent_tool()
-
-            # M88 — give the conv model a WORKING camera/"look" tool. The vendor
-            # camera tool reads from deps.camera_worker, which is None when we run
-            # conv folded/headless (no_camera=True), so it always answers "Camera
-            # worker not available" — the model truthfully says it can't see. We
-            # REPLACE conv's "camera" entry with one that grabs a frame from the
-            # SHARED robot's media (proxy.media.get_frame() -> the one real source
-            # the guardian owns) and returns {"b64_im": …}; we keep the name "camera"
-            # so the realtime backend's input_image injection fires and the model
-            # actually sees the frame. The conv "look" is kept off the guard camera
-            # contract (privacy). Installed after the agent tool so the LIFO restore
-            # in finally (remove_camera_tool before remove_agent_tool) unwinds
-            # cleanly; the shared proxy is the same one handed to conv_run below.
-            self._camera_tool_token = install_camera_tool(proxy)
-
-            # silence tool — give the conv model a "go quiet" tool that mutes the
-            # ALSA volume (volume.py / PCM mixer) WITHOUT ending the conversation.
-            # Sleep (M81) is too blunt when the user just wants it to hush but keep
-            # listening. The handler calls set_percent(0) on a SHARED VolumeController;
-            # volume returns on the next genuine wake-word, where the guardian calls
-            # restore_full(). This touches only the system mixer — no motors, no robot
-            # connection. Installed after the camera tool so the LIFO restore in
-            # finally unwinds cleanly; uses its own VolumeController (the guardian owns
-            # a separate one for the sleep fade — both just shell out to the same
-            # amixer PCM control, so there's no shared in-process state to coordinate).
-            self._silence_tool_token = install_silence_tool(VolumeController())
-
-            # M60 — give the conv model READ-ONLY introspection over its own body.
-            # Since M79 all body language comes from the subconscious in a separate
-            # process, so the model can't answer "what was that dance?" / "how are
-            # you feeling?" except by guessing. describe_current_expression reads
-            # the already-published contracts (guardian state, motor_state, M66
-            # recency, M27 mood, transcript categorisation feed — the same read-
-            # side the Signals tab uses) and returns a compact snapshot the model
-            # narrates. No motors, no writes. Installed after the silence tool so
-            # the LIFO restore in finally (remove_introspection before
-            # remove_silence) unwinds cleanly.
-            self._introspection_tool_token = install_introspection_tool()
-
-            # M43 — give the DEFAULT persona (Nabu, the concierge) a
-            # query_user_guide tool so it can answer "what can you do?" / "how do I
-            # turn on guard mode?" from the robot's real USER_GUIDE.md. The handler
-            # searches the guide on-device with an in-memory BM25 index (the
-            # entity_search Haystack pattern) and returns the best section(s) for
-            # the model to relay in its own voice. The guide is read live from
-            # REACHY_USER_GUIDE_PATH (default ~/reachy-boot/USER_GUIDE.md) and
-            # degrades gracefully when absent (tool answers "unavailable"). Gated to
-            # the default persona — themed personas aren't feature-guides — so
-            # install is a no-op (returns None) under any other persona. Installed
-            # after the introspection tool so the LIFO restore in finally
-            # (remove_guide_tool before remove_introspection_tool) unwinds cleanly.
-            self._guide_tool_token = install_guide_tool()
-
-            # M97 — surface the ENABLED MCP bridges (Home Assistant and friends) to
-            # the live realtime conversation, so the voice model can actuate the
-            # home mid-conversation: read state AND call services (lights / climate /
-            # locks). The user has explicitly authorised real write actuation by the
-            # voice model. For each enabled registry bridge we open it (reusing the
-            # llm_harness MCP plumbing) on a DEDICATED host thread+loop — entirely
-            # off the conv loop so a slow HA call can't stall audio — list+filter its
-            # tools (M29.3 whitelist), and add each as a namespaced conv tool
-            # (home_assistant_get_states, …) to conv's two registry globals. Gated on
-            # the default-ON master toggle (conv_mcp_settings); a bridge that fails to
-            # launch is skipped with a WARN, never killing the conv. Installed LAST so
-            # its teardown (heaviest — sessions + uvx subprocesses) unwinds FIRST in
-            # the finally below (LIFO).
-            self._mcp_tools_token = install_mcp_tools()
-
-            # M80 — strip the now-stale movement/expression guidance from the conv
-            # model's session prompt. M79 removed the body-motion tools, but the
-            # vendor prompt still tells the model "the head can move" / "enable head
-            # tracking", inviting it to narrate gestures it can no longer perform.
-            # We wrap conv's get_session_instructions to drop those lines and append
-            # an authoritative "your body is animated automatically; don't move or
-            # narrate movement" clause. Restored in the finally.
-            self._prompt_token = install_prompt_filter()
-
-            # === IMMEDIATELY BEFORE stock conv_run: sanitize env + force HF ===
-            # Per goal: all OPENAI_* removed so they cannot select non-HF or interfere.
-            # HF_TOKEN (env or ~/.cache) and BACKEND_PROVIDER=huggingface ensured.
-            # This is inside the try; finally will restore seams + env.
-            openai_env_snapshot = _sanitize_env_for_hf_conv()
-            # Re-apply to stock config (in case any refresh from load_dotenv inside run()
-            # or prior state had polluted; sanitize already put correct in os.environ)
+            # Early config shims (additional reachy_mini config wiring for HF direct/ws etc).
+            # Handler bind is already done by prepare; this is for the extra helpers.
             try:
                 import reachy_mini_conversation_app.config as stock_config
-                import os as _os_for_tok
-                stock_config.BACKEND_PROVIDER = "huggingface"
-                stock_config.HF_BACKEND = "huggingface"
-                hf_tok = _os_for_tok.environ.get("HF_TOKEN") or _get_hf_token()
+                import os
+                stock_config.HF_BACKEND = 'huggingface'
+                stock_config.BACKEND_PROVIDER = 'huggingface'
+                stock_config.HF_LOCAL_CONNECTION_MODE = os.getenv('HF_REALTIME_CONNECTION_MODE', 'deployed')
+                def _get_hf_direct_ws_url():
+                    return os.getenv('HF_REALTIME_WS_URL')
+                stock_config.get_hf_direct_ws_url = _get_hf_direct_ws_url
+                def _parse_hf_realtime_url(url):
+                    from urllib.parse import urlparse, parse_qs
+                    p = urlparse(url)
+                    scheme = p.scheme
+                    netloc = p.netloc
+                    base = f"{scheme}://{netloc}"
+                    ws_scheme = 'wss' if scheme == 'https' else 'ws'
+                    ws_base = f"{ws_scheme}://{netloc}"
+                    return type('Parsed', (), {
+                        'base_url': base,
+                        'websocket_base_url': ws_base,
+                        'connect_query': parse_qs(p.query),
+                        'has_realtime_path': '/realtime' in (p.path or '')
+                    })()
+                stock_config.parse_hf_realtime_url = _parse_hf_realtime_url
+                def _get_hf_connection_selection():
+                    mode = stock_config.HF_LOCAL_CONNECTION_MODE
+                    return type('Sel', (), {'mode': mode, 'session_url': None})()
+                stock_config.get_hf_connection_selection = _get_hf_connection_selection
+                hf_tok = _get_hf_token()
+                if hf_tok:
+                    os.environ["HF_TOKEN"] = hf_tok
+                if hasattr(stock_config, 'config') and stock_config.config is not None:
+                    cfg = stock_config.config
+                    tok = hf_tok or os.getenv('HF_TOKEN')
+                    if tok:
+                        cfg.HF_TOKEN = tok
+                    for k, env_default in [('MODEL_NAME', 'my-org/private-Model-7B'), ('PROFILES_DIRECTORY', None), ('REACHY_MINI_CUSTOM_PROFILE', None)]:
+                        if not getattr(cfg, k, None):
+                            setattr(cfg, k, os.getenv(k) or env_default)
                 if hf_tok:
                     stock_config.HF_TOKEN = hf_tok
-                    if hasattr(stock_config, "config") and stock_config.config is not None:
-                        stock_config.config.HF_TOKEN = hf_tok
             except Exception:
-                log.debug("pre-conv-run HF config re-force (non-fatal)", exc_info=True)
+                log.debug("early HF backend force (non-fatal)", exc_info=True)
 
-            # Force the HF realtime handler (bypassing stock selection and our conditional patch)
-            # so the conv uses the wired HuggingFace realtime for chat.
-            # This is best-effort (multiple early forces + module level also try); sanitize
-            # + config force already happened and are the primary for env/OPENAI_* grief.
-            forced = False
+            # Defensive class re-bind (prepare already did it).
             try:
                 import reachy_mini_conversation_app.openai_realtime as stock_oa
                 from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
                 stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-                log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
-                forced = True
+                log.info("EARLY FORCED local HuggingFaceRealtimeHandler for realtime chat")
             except Exception:
-                log.debug("late HF realtime handler force (non-fatal; early/module forces + sanitize already applied)", exc_info=True)
+                log.debug("early HF handler class force (non-fatal)", exc_info=True)
 
-            # Guarantee: if the module became importable, ensure our handler is the one bound
-            # (covers partial failure cases in harnesses).
-            if not forced:
+            # The stock conv app builds its realtime handler (main.py:153) in the
+            # *main* thread, where ``asyncio.get_event_loop()`` lazily creates a
+            # loop. We drive conv from a worker thread, where Python 3.12 raises
+            # "no current event loop" instead — crashing the handler ctor before a
+            # single word is exchanged. Give this thread its own loop up front; the
+            # conv loop's own ``asyncio.run()`` (console.launch) supersedes it.
+            import asyncio
+            try:
+                asyncio.get_event_loop()
+            except RuntimeError:
+                asyncio.set_event_loop(asyncio.new_event_loop())
+
+            # Guard _load so that even if it raises (before seams try/finally), we
+            # restore env from the prepare snapshot. This prevents permanent strip
+            # of OPENAI_* on load errors.
+            try:
+                conv_run, conv_moves, conv_hw = self._load_conv()
+            except Exception:
+                _restore_env_snapshot(openai_env_snapshot)
+                raise
+
+            def _make_movement_manager(*args: object, **kwargs: object) -> ConvMovementBridge:
+                self.bridge = ConvMovementBridge(queue=self.queue)
+                return self.bridge
+
+            orig_mm = conv_moves.MovementManager
+            orig_hw = conv_hw.HeadWobbler
+            conv_moves.MovementManager = _make_movement_manager  # type: ignore[assignment]
+            conv_hw.HeadWobbler = _NoopHeadWobbler  # type: ignore[assignment]
+            proxy = _SharedRobotProxy(self.reachy)
+
+            # openai_env_snapshot captured by the early prepare_hf_conv_environment()
+            # (before any stock imports). It is used in finally to restore the original
+            # polluting values. (Re-clean happens immediately before conv_run below
+            # to ensure clean state at the entry point even if stock body did .env load.)
+
+            # One try/finally covers all installs + the run so that a failure mid-
+            # install still unwinds every handler that was already registered.
+            try:
+                # M78 — mirror conv's transcript into the chat-history file so the
+                # subconscious ExpressionLLM can choose ambient motion from what's being
+                # said. Installed for this conv session, removed in the finally.
+                self._transcript_tap = install_transcript_tap()
+
+                # M20 — start the conv-inject inbox consumer for this session. The
+                # completion handler (M34 agent inject-back) and the WebUI's
+                # /simulate/text (M71) write JSONL lines into CONV_INJECT_FILE; this
+                # reader tails the file from EOF, injects role:"system" lines as
+                # passive context items and role:"user" lines as user turns that
+                # trigger a model response, and stamps the conv-alive heartbeat the
+                # writers' routing keys off. The handler-class wrap must be installed
+                # BEFORE conv_run's lazy handler import resolves, hence here. Removed
+                # in the finally (LIFO with the other seams); every failure inside the
+                # reader is logged + swallowed so it can never disturb the conv loop.
+                self._inject_reader_token = install_inject_reader(
+                    self._load_handler_modules())
+
+                # M79 — strip the conv model's body-motion tools (play_emotion / dance /
+                # move_head / …). With M62 those calls were already rerouted motor-free
+                # through ConvMovementBridge, but they flattened to a bland
+                # acknowledge/calm; the subconscious's transcript-driven chooser (M78) is
+                # now the sole source of conversational body language. Removed from both
+                # the spec advertised to the realtime model and the dispatch registry,
+                # for this session only; restored in the finally.
+                self._tools_token = strip_motion_tools()
+
+                # M81 — give the conv model a way to END the conversation. Sleep/wake is
+                # the guardian's job, not the realtime model's, so without this the model
+                # can't honour "goodbye, go to sleep" and the paid session runs until
+                # something external sleeps it (which, folded, nothing does on its own).
+                # We ADD one tool, go_to_sleep, whose handler writes the guardian's sleep
+                # verb to the shared control channel — the same path the WebUI sleep
+                # control uses. Installed after the strip so the LIFO restore in finally
+                # (remove_sleep_tool before restore_motion_tools) unwinds cleanly.
+                self._sleep_tool_token = install_sleep_tool()
+
+                # M83 — give the conv model a delegate_to_agent tool so it can hand a
+                # self-contained task to the background agent (Hermes) and relay the
+                # answer. The handler awaits the run to completion and RETURNS the
+                # result as its tool output, which the realtime tool-call protocol feeds
+                # back to the model — so the round-trip works without the (currently
+                # dead in folded mode) async heartbeat/inject-file path. Installed after
+                # the sleep tool so the LIFO restore in finally unwinds cleanly.
+                self._agent_tool_token = install_agent_tool()
+                # M84 — fire-and-forget variant: submit and return immediately;
+                # guardian watcher delivers the result as a notification.
+                self._submit_agent_tool_token = install_submit_agent_tool()
+
+                # M88 — give the conv model a WORKING camera/"look" tool. The vendor
+                # camera tool reads from deps.camera_worker, which is None when we run
+                # conv folded/headless (no_camera=True), so it always answers "Camera
+                # worker not available" — the model truthfully says it can't see. We
+                # REPLACE conv's "camera" entry with one that grabs a frame from the
+                # SHARED robot's media (proxy.media.get_frame() -> the one real source
+                # the guardian owns) and returns {"b64_im": …}; we keep the name "camera"
+                # so the realtime backend's input_image injection fires and the model
+                # actually sees the frame. The conv "look" is kept off the guard camera
+                # contract (privacy). Installed after the agent tool so the LIFO restore
+                # in finally (remove_camera_tool before remove_agent_tool) unwinds
+                # cleanly; the shared proxy is the same one handed to conv_run below.
+                self._camera_tool_token = install_camera_tool(proxy)
+
+                # silence tool — give the conv model a "go quiet" tool that mutes the
+                # ALSA volume (volume.py / PCM mixer) WITHOUT ending the conversation.
+                # Sleep (M81) is too blunt when the user just wants it to hush but keep
+                # listening. The handler calls set_percent(0) on a SHARED VolumeController;
+                # volume returns on the next genuine wake-word, where the guardian calls
+                # restore_full(). This touches only the system mixer — no motors, no robot
+                # connection. Installed after the camera tool so the LIFO restore in
+                # finally unwinds cleanly; uses its own VolumeController (the guardian owns
+                # a separate one for the sleep fade — both just shell out to the same
+                # amixer PCM control, so there's no shared in-process state to coordinate).
+                self._silence_tool_token = install_silence_tool(VolumeController())
+
+                # M60 — give the conv model READ-ONLY introspection over its own body.
+                # Since M79 all body language comes from the subconscious in a separate
+                # process, so the model can't answer "what was that dance?" / "how are
+                # you feeling?" except by guessing. describe_current_expression reads
+                # the already-published contracts (guardian state, motor_state, M66
+                # recency, M27 mood, transcript categorisation feed — the same read-
+                # side the Signals tab uses) and returns a compact snapshot the model
+                # narrates. No motors, no writes. Installed after the silence tool so
+                # the LIFO restore in finally (remove_introspection before
+                # remove_silence) unwinds cleanly.
+                self._introspection_tool_token = install_introspection_tool()
+
+                # M43 — give the DEFAULT persona (Nabu, the concierge) a
+                # query_user_guide tool so it can answer "what can you do?" / "how do I
+                # turn on guard mode?" from the robot's real USER_GUIDE.md. The handler
+                # searches the guide on-device with an in-memory BM25 index (the
+                # entity_search Haystack pattern) and returns the best section(s) for
+                # the model to relay in its own voice. The guide is read live from
+                # REACHY_USER_GUIDE_PATH (default ~/reachy-boot/USER_GUIDE.md) and
+                # degrades gracefully when absent (tool answers "unavailable"). Gated to
+                # the default persona — themed personas aren't feature-guides — so
+                # install is a no-op (returns None) under any other persona. Installed
+                # after the introspection tool so the LIFO restore in finally
+                # (remove_guide_tool before remove_introspection_tool) unwinds cleanly.
+                self._guide_tool_token = install_guide_tool()
+
+                # M97 — surface the ENABLED MCP bridges (Home Assistant and friends) to
+                # the live realtime conversation, so the voice model can actuate the
+                # home mid-conversation: read state AND call services (lights / climate /
+                # locks). The user has explicitly authorised real write actuation by the
+                # voice model. For each enabled registry bridge we open it (reusing the
+                # llm_harness MCP plumbing) on a DEDICATED host thread+loop — entirely
+                # off the conv loop so a slow HA call can't stall audio — list+filter its
+                # tools (M29.3 whitelist), and add each as a namespaced conv tool
+                # (home_assistant_get_states, …) to conv's two registry globals. Gated on
+                # the default-ON master toggle (conv_mcp_settings); a bridge that fails to
+                # launch is skipped with a WARN, never killing the conv. Installed LAST so
+                # its teardown (heaviest — sessions + uvx subprocesses) unwinds FIRST in
+                # the finally below (LIFO).
+                self._mcp_tools_token = install_mcp_tools()
+
+                # M80 — strip the now-stale movement/expression guidance from the conv
+                # model's session prompt. M79 removed the body-motion tools, but the
+                # vendor prompt still tells the model "the head can move" / "enable head
+                # tracking", inviting it to narrate gestures it can no longer perform.
+                # We wrap conv's get_session_instructions to drop those lines and append
+                # an authoritative "your body is animated automatically; don't move or
+                # narrate movement" clause. Restored in the finally.
+                self._prompt_token = install_prompt_filter()
+
+                # Re-apply to stock config (in case any refresh from load_dotenv inside run()
+                # or prior state had polluted; sanitize/prepare was done early before _load).
+                # We intentionally do NOT re-assign openai_env_snapshot here so the original
+                # snapshot (with pre-call polluters) is used for restore in finally.
                 try:
-                    import reachy_mini_conversation_app.openai_realtime as stock_oa2
+                    import reachy_mini_conversation_app.config as stock_config
+                    import os as _os_for_tok
+                    stock_config.BACKEND_PROVIDER = "huggingface"
+                    stock_config.HF_BACKEND = "huggingface"
+                    hf_tok = _os_for_tok.environ.get("HF_TOKEN") or _get_hf_token()
+                    if hf_tok:
+                        stock_config.HF_TOKEN = hf_tok
+                        if hasattr(stock_config, "config") and stock_config.config is not None:
+                            stock_config.config.HF_TOKEN = hf_tok
+                except Exception:
+                    log.debug("pre-conv-run HF config re-force (non-fatal)", exc_info=True)
+
+                # Force the HF realtime handler (bypassing stock selection and our conditional patch)
+                # so the conv uses the wired HuggingFace realtime for chat.
+                # This is best-effort (multiple early forces + module level also try); sanitize
+                # + config force already happened and are the primary for env/OPENAI_* grief.
+                forced = False
+                try:
+                    import reachy_mini_conversation_app.openai_realtime as stock_oa
                     from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                    if getattr(stock_oa2, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
-                        stock_oa2.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                    stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                    log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
+                    forced = True
+                except Exception:
+                    log.debug("late HF realtime handler force (non-fatal; early/module forces + sanitize already applied)", exc_info=True)
+
+                # Guarantee: if the module became importable, ensure our handler is the one bound
+                # (covers partial failure cases in harnesses).
+                if not forced:
+                    try:
+                        import reachy_mini_conversation_app.openai_realtime as stock_oa2
+                        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                        if getattr(stock_oa2, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
+                            stock_oa2.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                    except Exception:
+                        pass
+
+                # final guarantee immediately before the stock conv_run() call (fix for
+                # cases where early/late force excepted; ensures HF handler for the
+                # transplanted path per AC1).
+                try:
+                    import reachy_mini_conversation_app.openai_realtime as _final
+                    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                    if getattr(_final, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
+                        _final.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
                 except Exception:
                     pass
 
-            log.info("conv loop starting in-process (motor-free, shared connection)")
-            conv_run(
-                self._args(),
-                robot=proxy,
-                app_stop_event=self.stop_event,
-                settings_app=self.settings_app,
-                instance_path=self.instance_path,
-            )
-        finally:
-            # M97 — tear the MCP host down FIRST: it owns the heaviest, most
-            # leak-prone resources (live stdio sessions + uvx subprocesses + a
-            # background loop/thread), so we close them before anything else
-            # unwinds — no zombie subprocess can outlive the conv session.
-            remove_mcp_tools(getattr(self, "_mcp_tools_token", None))
-            remove_prompt_filter(getattr(self, "_prompt_token", None))
-            remove_guide_tool(getattr(self, "_guide_tool_token", None))
-            remove_introspection_tool(
-                getattr(self, "_introspection_tool_token", None))
-            remove_silence_tool(getattr(self, "_silence_tool_token", None))
-            remove_camera_tool(getattr(self, "_camera_tool_token", None))
-            remove_submit_agent_tool(getattr(self, "_submit_agent_tool_token", None))
-            remove_agent_tool(getattr(self, "_agent_tool_token", None))
-            remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
-            restore_motion_tools(getattr(self, "_tools_token", None))
-            remove_inject_reader(getattr(self, "_inject_reader_token", None))
-            remove_transcript_tap(getattr(self, "_transcript_tap", None))
-            conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
-            conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]
+                # Re-clean *immediately before* invoking the stock conv_run entry point
+                # (counters any load_dotenv/refresh inside stock main.run). We do not
+                # overwrite openai_env_snapshot; the one from the very first prepare is
+                # used in finally to restore the caller's original polluting values.
+                prepare_hf_conv_environment()
 
-            # Restore any OPENAI_* (and backed-up BACKEND/HF) so the rest of the
-            # process (other backends, credentials, etc) is unaffected post-conv.
-            # This keeps the env mutation local to the conv_run boundary.
-            if openai_env_snapshot:
-                import os as _os_restore
-                for k, v in list(openai_env_snapshot.items()):
-                    if k.startswith("_hf_"):
-                        continue
-                    if v is None:
-                        _os_restore.environ.pop(k, None)
-                    else:
-                        _os_restore.environ[k] = v
+                log.info("conv loop starting in-process (motor-free, shared connection)")
+                conv_run(
+                    self._args(),
+                    robot=proxy,
+                    app_stop_event=self.stop_event,
+                    settings_app=self.settings_app,
+                    instance_path=self.instance_path,
+                )
+            finally:
+                # M97 — tear the MCP host down FIRST: it owns the heaviest, most
+                # leak-prone resources (live stdio sessions + uvx subprocesses + a
+                # background loop/thread), so we close them before anything else
+                # unwinds — no zombie subprocess can outlive the conv session.
+                remove_mcp_tools(getattr(self, "_mcp_tools_token", None))
+                remove_prompt_filter(getattr(self, "_prompt_token", None))
+                remove_guide_tool(getattr(self, "_guide_tool_token", None))
+                remove_introspection_tool(
+                    getattr(self, "_introspection_tool_token", None))
+                remove_silence_tool(getattr(self, "_silence_tool_token", None))
+                remove_camera_tool(getattr(self, "_camera_tool_token", None))
+                remove_submit_agent_tool(getattr(self, "_submit_agent_tool_token", None))
+                remove_agent_tool(getattr(self, "_agent_tool_token", None))
+                remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
+                restore_motion_tools(getattr(self, "_tools_token", None))
+                remove_inject_reader(getattr(self, "_inject_reader_token", None))
+                remove_transcript_tap(getattr(self, "_transcript_tap", None))
+                conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
+                conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]
 
-            counters = (
-                "n/a" if self.bridge is None
-                else f"bridged={self.bridge.bridged} dropped={self.bridge.dropped}"
-            )
-            log.info("conv loop exited (%s)", counters)
+                # Env restore is done exclusively by the managed_hf_conv_session context manager.
+                # (inner finally only does seam restores)
+
+                counters = (
+                    "n/a" if self.bridge is None
+                    else f"bridged={self.bridge.bridged} dropped={self.bridge.dropped}"
+                )
+                log.info("conv loop exited (%s)", counters)

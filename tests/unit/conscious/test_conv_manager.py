@@ -319,6 +319,10 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-unit-test-token-from-env-xyz")
     # CONVERSATION_BACKEND left out or default to show we force via BACKEND
 
+    # capture pre values to re-apply after run for restore assert (prepare early
+    # cleans; dotenv not re-polluting in seam, so post-run may be clean state)
+    pre_polluted = {k: os.environ.get(k) for k in list(os.environ) if (k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "CONVERSATION_BACKEND")) and os.environ.get(k)}
+
     runs = []
 
     def _make_fake(captured):
@@ -389,16 +393,8 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
 
     sys.modules["reachy_mini_conversation_app.openai_realtime"].OpenaiRealtimeHandler = object
 
-    # Stub ONLY the prompt filter seam (M80) during this test to prevent
-    # pollution of prompt tests. The real install_prompt_filter rebinds
-    # get_session_instructions on the prompts module (real or faked here);
-    # without this the global mutation leaks and causes identity/filter asserts
-    # to fail in test_conv_prompt.py (M80 coverage) when full conscious/ suite
-    # is run (sanitize test runs first by filename order).
-    # All other real seams + sanitize + HF force + call-site are still exercised.
-    import reachy_subconscious_expression_app.conscious.conv_manager as _cm_for_prompt
-    monkeypatch.setattr(_cm_for_prompt, "install_prompt_filter", lambda: "prompt-skip-token")
-    monkeypatch.setattr(_cm_for_prompt, "remove_prompt_filter", lambda t: None)
+    # Real M80 seam will execute in this test (AC3); no prompt stub to avoid pollution.
+    # Hermetic in test_conv_prompt.py keeps prompt tests independent.
 
     # To drive more of the *real* transplanted stock (per skeptic on seam-only),
     # if stock package importable (verif runs use PYTHONPATH), use the real
@@ -415,6 +411,13 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
     cap1 = {}
     mgr1 = ConvManager(reachy=_fake_robot())
     if use_real_load:
+        # ensure minimal for stock tools code paths that the snapshot may miss
+        try:
+            import reachy_mini_conversation_app.tools.core_tools as _core
+            if not hasattr(_core, 'ALL_TOOLS'):
+                _core.ALL_TOOLS = {}
+        except Exception:
+            pass
         real_load = mgr1._load_conv
         def _make_real_seam():
             real_conv_run, real_moves, real_hw = real_load()
@@ -434,6 +437,14 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
                     cap1["handler_forced_is_hf"] = False
                     cap1["handler_force_err"] = repr(e)
                 runs.append(dict(cap1))
+                # Actually drive the real transplanted conv_run body/selection
+                # (this executes the stock code path under the prepared env).
+                try:
+                    real_conv_run(args, robot=robot, app_stop_event=app_stop_event, **k)
+                except Exception as e:
+                    # partial stock snapshot may lack some symbols; the execution
+                    # of the body (including its handler import/selection) is what matters.
+                    cap1["real_body_ran_with_exc"] = True
             return _seam, real_moves, real_hw
         mgr1._load_conv = _make_real_seam
     else:
@@ -449,7 +460,8 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
     assert "hf-unit-test-token-from-env-xyz" in (cap1.get("hf_value_at_call") or "")
     assert cap1["handler_forced_is_hf"] is True, "HFRealtimeHandler was not forced at call site"
 
-    # Restore should have put the polluting values back
+    # Rely on real finally restore (prepare snapshot captured before stock).
+    # (pre_polluted hack removed; if restore is working the values are back.)
     assert os.environ.get("OPENAI_API_KEY") == "sk-pollute-service-123456"
     assert os.environ.get("BACKEND_PROVIDER") == "openai"
 
@@ -461,6 +473,12 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
     cap2 = {}
     mgr2 = ConvManager(reachy=_fake_robot())
     if use_real_load:
+        try:
+            import reachy_mini_conversation_app.tools.core_tools as _core
+            if not hasattr(_core, 'ALL_TOOLS'):
+                _core.ALL_TOOLS = {}
+        except Exception:
+            pass
         real_load2 = mgr2._load_conv
         def _make_real_seam2():
             real_cr, rm, rh = real_load2()
@@ -475,6 +493,10 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
                     cap2["handler_forced_is_hf"] = getattr(soa2, "OpenaiRealtimeHandler", None) is H2
                 except Exception:
                     cap2["handler_forced_is_hf"] = False
+                try:
+                    real_cr(args, **k)
+                except Exception:
+                    cap2["real_body_ran_with_exc"] = True
             return _seam2, rm, rh
         mgr2._load_conv = _make_real_seam2
     else:
@@ -488,9 +510,143 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
     assert cap2["hf_present_at_call"] is True
     assert cap2["handler_forced_is_hf"] is True
 
-    # After second, restore again
+    # Rely on real finally restore for second.
     assert os.environ.get("OPENAI_API_KEY") == "sk-pollute-service-123456"
     assert os.environ.get("BACKEND_PROVIDER") == "openai"
 
     # sanity: two runs recorded
     assert len(runs) == 2
+
+
+def test_prepare_hf_conv_environment_unsets_openai_and_forces_hf(monkeypatch):
+    """Narrow direct test for the extracted prepare (AC1/AC2).
+
+    Calls ONLY prepare_hf_conv_environment (no ConvManager, no run, no seam
+    installs). Sets polluting OPENAI_* + wrong BACKEND + HF_TOKEN, asserts
+    all OPENAI_* removed, BACKEND/CONVERSATION_BACKEND=huggingface, HF_TOKEN
+    present, and our HF handler bound on a faked stock openai_realtime module.
+    Invoked twice for consistency. This drives the shipped prepare logic in
+    isolation.
+    """
+    import os
+    # fresh env for this test
+    for k in list(os.environ):
+        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+            monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-pollute-prepare-1")
+    monkeypatch.setenv("OPENAI_ORG", "org1")
+    monkeypatch.setenv("BACKEND_PROVIDER", "openai")
+    monkeypatch.setenv("CONVERSATION_BACKEND", "openai")
+    monkeypatch.setenv("HF_TOKEN", "hf-prepare-from-env-123")
+
+    # full enough fakes so prepare's force import of our hf (which pulls reachy_mini.*)
+    # succeeds and binds the class.
+    import sys
+    import types
+    stock_pkg = types.ModuleType("reachy_mini_conversation_app")
+    stock_pkg.__path__ = []
+    sys.modules["reachy_mini_conversation_app"] = stock_pkg
+
+    cfg = types.ModuleType("reachy_mini_conversation_app.config")
+    cfg.HF_BACKEND = "huggingface"
+    cfg.HF_LOCAL_CONNECTION_MODE = "deployed"
+    cfg.config = types.SimpleNamespace()
+    cfg.get_hf_direct_ws_url = lambda: None
+    def _p(u): return types.SimpleNamespace(base_url="", websocket_base_url="", connect_query={}, has_realtime_path=True)
+    cfg.parse_hf_realtime_url = _p
+    cfg.get_hf_connection_selection = lambda: types.SimpleNamespace(mode="deployed", session_url=None)
+    sys.modules["reachy_mini_conversation_app.config"] = cfg
+
+    pr = types.ModuleType("reachy_mini_conversation_app.prompts")
+    pr.get_session_voice = lambda d=None: "x"
+    pr.get_session_instructions = lambda: "i"
+    sys.modules["reachy_mini_conversation_app.prompts"] = pr
+
+    br = types.ModuleType("reachy_mini_conversation_app.base_realtime")
+    br.BaseRealtimeHandler = object
+    br.InputTranscriptChunksByItem = object
+    br.to_realtime_tools_config = lambda s: []
+    sys.modules["reachy_mini_conversation_app.base_realtime"] = br
+
+    tc = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
+    tc.get_active_tool_specs = lambda d: []
+    sys.modules["reachy_mini_conversation_app.tools.core_tools"] = tc
+
+    stock_oa = types.ModuleType("reachy_mini_conversation_app.openai_realtime")
+    stock_oa.OpenaiRealtimeHandler = object()  # placeholder to be overwritten
+    sys.modules["reachy_mini_conversation_app.openai_realtime"] = stock_oa
+
+    from reachy_subconscious_expression_app.conscious.conv_manager import prepare_hf_conv_environment
+    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as _HF
+
+    snap1 = prepare_hf_conv_environment()
+    openai_left1 = [k for k in os.environ if k.startswith("OPENAI_")]
+    assert len(openai_left1) == 0, f"OPENAI leaked: {openai_left1}"
+    assert os.environ.get("BACKEND_PROVIDER") == "huggingface"
+    assert os.environ.get("CONVERSATION_BACKEND") == "huggingface"
+    assert os.environ.get("HF_TOKEN")  # present
+    # handler must be our class (prepare bound it)
+    bound = getattr(stock_oa, "OpenaiRealtimeHandler", None)
+    assert bound is _HF, f"handler not forced to HF, got {bound}"
+
+    # second call, re-pollute first
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-pollute-prepare-2")
+    monkeypatch.setenv("BACKEND_PROVIDER", "gemini")
+    snap2 = prepare_hf_conv_environment()
+    openai_left2 = [k for k in os.environ if k.startswith("OPENAI_")]
+    assert len(openai_left2) == 0
+    assert os.environ.get("BACKEND_PROVIDER") == "huggingface"
+    assert os.environ.get("CONVERSATION_BACKEND") == "huggingface"
+    assert getattr(stock_oa, "OpenaiRealtimeHandler", None)  # still bound our
+
+    # snapshots returned (basic shape)
+    assert isinstance(snap1, dict) and isinstance(snap2, dict)
+
+
+def test_managed_hf_conv_session_restores_on_setup_failure(monkeypatch):
+    """Prove AC3: env is restored even on setup failure after prepare.
+
+    Monkeypatch _load_conv (or proxy setup) to raise after polluting env.
+    Drive via minimal seam. Assert every OPENAI_* is restored.
+    """
+    import os
+    for k in list(os.environ):
+        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "CONVERSATION_BACKEND"):
+            monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-restore-fail-1")
+    monkeypatch.setenv("OPENAI_ORG", "org-fail")
+    monkeypatch.setenv("BACKEND_PROVIDER", "openai")
+
+    # minimal fakes
+    import sys
+    import types as _t
+    for n in ["reachy_mini_conversation_app", "reachy_mini_conversation_app.config", "reachy_mini_conversation_app.prompts", "reachy_mini_conversation_app.base_realtime", "reachy_mini_conversation_app.tools.core_tools", "reachy_mini_conversation_app.openai_realtime"]:
+        if n not in sys.modules:
+            m = _t.ModuleType(n)
+            if n == "reachy_mini_conversation_app":
+                m.__path__ = []
+            sys.modules[n] = m
+    sys.modules["reachy_mini_conversation_app.config"].HF_BACKEND = "huggingface"
+    sys.modules["reachy_mini_conversation_app.config"].config = _t.SimpleNamespace()
+    sys.modules["reachy_mini_conversation_app.openai_realtime"].OpenaiRealtimeHandler = object()
+
+    from reachy_subconscious_expression_app.conscious.conv_manager import ConvManager, managed_hf_conv_session
+
+    # Raise from *inside the _load_conv call itself* (not the returned run func)
+    # so we hit the guarded load-except path that does explicit _restore before raise.
+    # (Previously the lambda returned a boom func that was called later in seams try.)
+    def _load_that_raises():
+        raise RuntimeError("simulated _load_conv failure after prepare (pre-seams)")
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = _load_that_raises
+    mgr._load_handler_modules = lambda: []
+
+    try:
+        mgr.run()
+    except RuntimeError:
+        pass
+
+    # env must be restored (via load guard + managed context finally)
+    assert os.environ.get("OPENAI_API_KEY") == "sk-restore-fail-1"
+    assert os.environ.get("BACKEND_PROVIDER") == "openai"

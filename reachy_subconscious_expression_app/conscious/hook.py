@@ -18,7 +18,7 @@ import time
 
 from ..guardian.orchestrator import ConsciousHook
 from ..core.queue import DesiresQueue
-from .conv_manager import ConvManager
+from .conv_manager import ConvManager, prepare_hf_conv_environment, _restore_env_snapshot
 
 log = logging.getLogger("conscious.hook")
 
@@ -51,6 +51,24 @@ class InProcessConsciousHook(ConsciousHook):
         self._manager: ConvManager | None = None
         self._thread: threading.Thread | None = None
 
+        # Sanitize (unset OPENAI_* etc) then force HF handler class replacement
+        # *before* the first stock import of openai_realtime in this process.
+        # This ensures module-level backend selection inside stock sees only HF
+        # (no openai envvar grief) when the transplanted conv path is used.
+        # We restore immediately (single-use envelope) so the rest of the app
+        # is unaffected until an actual conv session starts its managed context.
+        try:
+            snap = prepare_hf_conv_environment()
+            try:
+                import reachy_mini_conversation_app.openai_realtime as stock_oa
+                from ..conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                logging.getLogger("conscious.hook").info("HOOK-LEVEL FORCED (sanitized) HuggingFaceRealtimeHandler")
+            finally:
+                _restore_env_snapshot(snap)
+        except Exception:
+            logging.getLogger("conscious.hook").debug("hook-level HF force failed", exc_info=True)
+
     def start(self) -> None:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
@@ -73,11 +91,18 @@ class InProcessConsciousHook(ConsciousHook):
             log.info("conv loop thread started")
 
     def _run_guarded(self, mgr: ConvManager) -> None:
-        try:
-            self._wait_for_awake_posture(mgr)
-            mgr.run()
-        except Exception:
-            log.exception("conv loop crashed")
+        while not mgr.stop_event.is_set():
+            try:
+                self._wait_for_awake_posture(mgr)
+                mgr.run()
+                break  # normal exit
+            except Exception:
+                log.exception("conv loop crashed; will retry in 5s if not stopped")
+                import time
+                time.sleep(5)  # backoff before retry, to avoid tight loop on persistent error like 403
+                # recreate a fresh manager for retry? but for simplicity, just loop; the stop will exit
+                # Note: the outer thread will keep 'alive' so conscious reports as running
+
 
     def _wait_for_awake_posture(
         self, mgr: ConvManager, timeout_s: float | None = None

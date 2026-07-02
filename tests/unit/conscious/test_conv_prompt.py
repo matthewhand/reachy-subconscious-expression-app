@@ -47,7 +47,14 @@ def _hermetic_prompt_filter():
     """
     vendor, subs = "reachy_mini_conversation_app", ("prompts", "openai_realtime", "gemini_live")
 
+    def _ensure_parent():
+        if vendor not in sys.modules:
+            p = types.ModuleType(vendor)
+            p.__path__ = []
+            sys.modules[vendor] = p
+
     def _strip():
+        _ensure_parent()
         for sub in subs:
             sys.modules.pop(f"{vendor}.{sub}", None)
         pkg = sys.modules.get(vendor)
@@ -57,6 +64,16 @@ def _hermetic_prompt_filter():
                     delattr(pkg, sub)
                 except AttributeError:
                     pass
+        # Also strip our HF module so prepare / force in other tests (e.g. sanitize)
+        # cannot leak cached attributes into these prompt tests.
+        hf_mod = "reachy_subconscious_expression_app.conversation.huggingface_realtime"
+        sys.modules.pop(hf_mod, None)
+        conv_pkg = sys.modules.get("reachy_subconscious_expression_app.conversation")
+        if conv_pkg is not None:
+            try:
+                delattr(conv_pkg, "huggingface_realtime")
+            except AttributeError:
+                pass
 
     _strip()
     yield
@@ -85,6 +102,13 @@ def test_filter_is_idempotent_on_movement_removal():
 @pytest.fixture
 def fake_conv(monkeypatch):
     """Install fake prompts + two handler modules binding the function by name."""
+    # Ensure parent package so `import reachy_mini...prompts` inside install
+    # resolves to our fakes even in bare (no external stock on path) runs.
+    if "reachy_mini_conversation_app" not in sys.modules:
+        p = types.ModuleType("reachy_mini_conversation_app")
+        p.__path__ = []
+        sys.modules["reachy_mini_conversation_app"] = p
+
     prompts = types.ModuleType("reachy_mini_conversation_app.prompts")
 
     def _original() -> str:
