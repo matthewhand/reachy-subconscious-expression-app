@@ -94,11 +94,13 @@ def test_crash_in_run_is_swallowed(monkeypatch):
     monkeypatch.setattr(hook_mod, "ConvManager", _Boom)
     h = InProcessConsciousHook(reachy=MagicMock(), queue=MagicMock())
     h.start()
-    # thread should die on its own; give it a moment, then is_active False.
-    for _ in range(100):
-        if not h.is_active():
-            break
-        time.sleep(0.01)
+    # With guarded retry loop (keeps conscious thread alive on transient crash),
+    # the thread stays active after crash (so is_active stays True to callers).
+    # Give a moment for the except+retry sleep path to run, assert still active.
+    time.sleep(0.2)
+    assert h.is_active() is True
+    # stop() must cleanly stop it
+    h.stop()
     assert h.is_active() is False
 
 

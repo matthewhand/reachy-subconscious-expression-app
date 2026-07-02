@@ -294,3 +294,131 @@ def test_install_failure_triggers_full_teardown(monkeypatch):
     assert "transcript_tap" in removed
     assert "inject_reader" in removed
     assert "motion_strip" in removed
+
+
+def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
+    """Drive real ConvManager.run() entry (via _load seam) with polluting
+    OPENAI_* + BACKEND + HF_TOKEN setup. Assert sanitization removes all
+    OPENAI_*, forces BACKEND_PROVIDER=huggingface, HF_TOKEN present from
+    the provided, and that HF handler class is forced on the stock module
+    at the conv_run call site. Run twice for consistency. Also verify
+    restore puts env back.
+    """
+    import os
+
+    # Start clean for the keys we care about (monkeypatch will restore)
+    for k in list(os.environ):
+        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+            monkeypatch.delenv(k, raising=False)
+
+    # Simulate the grief scenario: service .env / process has OPENAI keys + wrong backend
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-pollute-service-123456")
+    monkeypatch.setenv("OPENAI_ORGANIZATION", "org-pollute")
+    monkeypatch.setenv("OPENAI_FOO_EXTRA", "extra")
+    monkeypatch.setenv("BACKEND_PROVIDER", "openai")
+    monkeypatch.setenv("HF_TOKEN", "hf-unit-test-token-from-env-xyz")
+    # CONVERSATION_BACKEND left out or default to show we force via BACKEND
+
+    runs = []
+
+    def _make_fake(captured):
+        def fake_conv_run(args, robot=None, app_stop_event=None, **kwargs):
+            openai_present = [k for k in os.environ if k.startswith("OPENAI_")]
+            captured["openai_at_call"] = openai_present
+            captured["backend_at_call"] = os.environ.get("BACKEND_PROVIDER")
+            captured["hf_present_at_call"] = bool(os.environ.get("HF_TOKEN"))
+            captured["hf_value_at_call"] = os.environ.get("HF_TOKEN")
+            # Verify HF force took effect (class replacement before the stock import inside run)
+            try:
+                import reachy_mini_conversation_app.openai_realtime as stock_oa_mod
+                from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as _HFCls
+                captured["handler_forced_is_hf"] = (getattr(stock_oa_mod, "OpenaiRealtimeHandler", None) is _HFCls)
+            except Exception as e:
+                captured["handler_forced_is_hf"] = False
+                captured["handler_force_err"] = repr(e)
+            captured["args_headless"] = getattr(args, "no_camera", None)
+            runs.append(dict(captured))  # record
+        return fake_conv_run
+
+    moves, hw = _conv_doubles()
+
+    # Provide fakes for reachy_mini_conversation_app.* submodules so that the
+    # late 'from ...huggingface_realtime import' (and its config/prompts imports)
+    # + openai_realtime import succeed in this test env (stock not on sys.path).
+    # This allows the force logic to execute and the handler_is_hf assert to pass.
+    import sys
+    import types
+    rm_pkg = types.ModuleType("reachy_mini_conversation_app")
+    rm_pkg.__path__ = []
+    sys.modules["reachy_mini_conversation_app"] = rm_pkg
+
+    cfg = types.ModuleType("reachy_mini_conversation_app.config")
+    cfg.HF_BACKEND = "huggingface"
+    cfg.HF_LOCAL_CONNECTION_MODE = "deployed"
+    cfg.config = types.SimpleNamespace()
+    cfg.get_hf_direct_ws_url = lambda: None
+    def _p(u): return type("P", (), {"base_url": "", "websocket_base_url": "", "connect_query": {}, "has_realtime_path": True})()
+    cfg.parse_hf_realtime_url = _p
+    cfg.get_hf_connection_selection = lambda: type("S", (), {"mode": "deployed", "session_url": None})()
+    sys.modules["reachy_mini_conversation_app.config"] = cfg
+
+    pr = types.ModuleType("reachy_mini_conversation_app.prompts")
+    pr.get_session_voice = lambda d=None: "cedar"
+    pr.get_session_instructions = lambda: "instructions"
+    sys.modules["reachy_mini_conversation_app.prompts"] = pr
+
+    br = types.ModuleType("reachy_mini_conversation_app.base_realtime")
+    class _Base: pass
+    br.BaseRealtimeHandler = _Base
+    br.InputTranscriptChunksByItem = type("InputTranscriptChunksByItem", (), {})
+    br.to_realtime_tools_config = lambda s: []
+    sys.modules["reachy_mini_conversation_app.base_realtime"] = br
+
+    tc = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
+    tc.get_active_tool_specs = lambda d: []
+    sys.modules["reachy_mini_conversation_app.tools.core_tools"] = tc
+
+    oa_mod = types.ModuleType("reachy_mini_conversation_app.openai_realtime")
+    oa_mod.OpenaiRealtimeHandler = object()
+    sys.modules["reachy_mini_conversation_app.openai_realtime"] = oa_mod
+
+    # First invocation
+    cap1 = {}
+    mgr1 = ConvManager(reachy=_fake_robot())
+    mgr1._load_conv = lambda: (_make_fake(cap1), moves, hw)
+    mgr1._load_handler_modules = lambda: []
+    mgr1.run()
+
+    assert cap1.get("args_headless") is True
+    assert cap1["openai_at_call"] == [], f"OPENAI_* leaked into conv_run: {cap1['openai_at_call']}"
+    assert cap1["backend_at_call"] == "huggingface", f"backend not forced: {cap1['backend_at_call']}"
+    assert cap1["hf_present_at_call"] is True
+    assert "hf-unit-test-token-from-env-xyz" in (cap1.get("hf_value_at_call") or "")
+    assert cap1["handler_forced_is_hf"] is True, "HFRealtimeHandler was not forced at call site"
+
+    # Restore should have put the polluting values back
+    assert os.environ.get("OPENAI_API_KEY") == "sk-pollute-service-123456"
+    assert os.environ.get("BACKEND_PROVIDER") == "openai"
+
+    # Second invocation (fresh mgr, re-pollute to simulate, prove consistent)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-pollute-service-123456")
+    monkeypatch.setenv("BACKEND_PROVIDER", "openai")
+    monkeypatch.setenv("HF_TOKEN", "hf-unit-test-token-from-env-xyz")
+
+    cap2 = {}
+    mgr2 = ConvManager(reachy=_fake_robot())
+    mgr2._load_conv = lambda: (_make_fake(cap2), moves, hw)
+    mgr2._load_handler_modules = lambda: []
+    mgr2.run()
+
+    assert cap2["openai_at_call"] == []
+    assert cap2["backend_at_call"] == "huggingface"
+    assert cap2["hf_present_at_call"] is True
+    assert cap2["handler_forced_is_hf"] is True
+
+    # After second, restore again
+    assert os.environ.get("OPENAI_API_KEY") == "sk-pollute-service-123456"
+    assert os.environ.get("BACKEND_PROVIDER") == "openai"
+
+    # sanity: two runs recorded
+    assert len(runs) == 2

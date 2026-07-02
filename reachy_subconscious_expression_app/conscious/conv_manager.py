@@ -59,6 +59,74 @@ from .transcript_tap import install_transcript_tap, remove_transcript_tap
 
 log = logging.getLogger("conscious.conv")
 
+# Force our HF realtime handler at module import time so any subsequent
+# `from reachy_mini_conversation_app.openai_realtime import OpenaiRealtimeHandler`
+# (done inside stock conv_run / main) gets the HF version.
+try:
+    import reachy_mini_conversation_app.openai_realtime as _stock_oa
+    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as _HFHandler
+    _stock_oa.OpenaiRealtimeHandler = _HFHandler
+    log.info("module-level FORCED HuggingFaceRealtimeHandler")
+except Exception:
+    log.debug("module-level HF handler force (will retry in run)", exc_info=True)
+
+
+def _get_hf_token() -> str | None:
+    """Return HF_TOKEN from env, or fall back to ~/.cache/huggingface/token or huggingface_hub."""
+    import os
+    from pathlib import Path
+    tok = os.getenv("HF_TOKEN")
+    if tok and tok.strip():
+        return tok.strip()
+    tok_file = Path.home() / ".cache" / "huggingface" / "token"
+    if tok_file.is_file():
+        try:
+            val = tok_file.read_text().strip()
+            if val:
+                return val
+        except Exception:
+            pass
+    try:
+        from huggingface_hub import get_token
+        tok = get_token()
+        if tok and str(tok).strip():
+            return str(tok).strip()
+    except Exception:
+        pass
+    return None
+
+
+def _sanitize_env_for_hf_conv() -> dict[str, str | None]:
+    """Snapshot relevant env, delete every OPENAI_* entry, force BACKEND_PROVIDER=huggingface.
+
+    Also ensure HF_TOKEN is present in os.environ (from env or cache) so that
+    stock config load/refresh and our HF handler receive credentials for
+    credentialed realtime sessions. Side effects are limited to this launch;
+    caller is responsible for restore using the returned snapshot.
+    Returns snapshot of removed/preserved keys.
+    """
+    import os
+    snapshot: dict[str, str | None] = {}
+    # Snapshot then remove all OPENAI_* (prevents stock selection/auth interference)
+    for k in list(os.environ.keys()):
+        if k.startswith("OPENAI_"):
+            snapshot[k] = os.environ.pop(k)
+    # Snapshot control keys we may override
+    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+        if k not in snapshot:
+            snapshot[k] = os.environ.get(k)
+    # Force HF path in env (stock refresh / _normalize / is_gemini will see this)
+    os.environ["BACKEND_PROVIDER"] = "huggingface"
+    # Ensure HF_TOKEN is in env (even if service .env had only OPENAI polluting)
+    hf_tok = _get_hf_token()
+    if hf_tok:
+        os.environ["HF_TOKEN"] = hf_tok
+        snapshot.setdefault("_hf_from_cache", hf_tok)
+    else:
+        # ensure key absent or empty won't break handler
+        snapshot.setdefault("HF_TOKEN", os.environ.get("HF_TOKEN"))
+    return snapshot
+
 
 class _NoopHeadWobbler:
     """Stand-in for conv's ``HeadWobbler`` — commands no motors.
@@ -217,6 +285,79 @@ class ConvManager:
 
     def run(self) -> None:
         """Blocking: drive the conv loop until ``stop_event`` is set."""
+        # Compatibility shim for stock conv code / reachy_mini that import from
+        # huggingface_hub.errors.LocalEntryNotFoundError (name moved in newer hf_hub).
+        try:
+            from huggingface_hub.errors import LocalEntryNotFoundError
+        except ImportError:
+            try:
+                from huggingface_hub.utils import LocalEntryNotFoundError as _Local
+                import huggingface_hub.errors as _hfe
+                _hfe.LocalEntryNotFoundError = _Local
+            except Exception:
+                class LocalEntryNotFoundError(Exception): pass
+                import huggingface_hub.errors as _hfe
+                _hfe.LocalEntryNotFoundError = LocalEntryNotFoundError
+
+        # Early safe force for HF backend selection (mutate existing config, don't replace)
+        # to make stock selection use HF, and early class replace so the handler is ours.
+        # Also robustly propagate HF_TOKEN (env or ~/.cache) and force BACKEND_PROVIDER.
+        try:
+            import reachy_mini_conversation_app.config as stock_config
+            import os
+            stock_config.HF_BACKEND = 'huggingface'
+            stock_config.BACKEND_PROVIDER = 'huggingface'
+            stock_config.HF_LOCAL_CONNECTION_MODE = os.getenv('HF_REALTIME_CONNECTION_MODE', 'deployed')
+            def _get_hf_direct_ws_url():
+                return os.getenv('HF_REALTIME_WS_URL')
+            stock_config.get_hf_direct_ws_url = _get_hf_direct_ws_url
+            def _parse_hf_realtime_url(url):
+                from urllib.parse import urlparse, parse_qs
+                p = urlparse(url)
+                scheme = p.scheme
+                netloc = p.netloc
+                base = f"{scheme}://{netloc}"
+                ws_scheme = 'wss' if scheme == 'https' else 'ws'
+                ws_base = f"{ws_scheme}://{netloc}"
+                return type('Parsed', (), {
+                    'base_url': base,
+                    'websocket_base_url': ws_base,
+                    'connect_query': parse_qs(p.query),
+                    'has_realtime_path': '/realtime' in (p.path or '')
+                })()
+            stock_config.parse_hf_realtime_url = _parse_hf_realtime_url
+            def _get_hf_connection_selection():
+                mode = stock_config.HF_LOCAL_CONNECTION_MODE
+                return type('Sel', (), {'mode': mode, 'session_url': None})()
+            stock_config.get_hf_connection_selection = _get_hf_connection_selection
+            # Robust HF_TOKEN: prefer env, else cache so handler + stock config have creds
+            hf_tok = _get_hf_token()
+            if hf_tok:
+                os.environ["HF_TOKEN"] = hf_tok
+            # mutate the loaded config instance (don't clobber with stub)
+            if hasattr(stock_config, 'config') and stock_config.config is not None:
+                cfg = stock_config.config
+                tok = hf_tok or os.getenv('HF_TOKEN')
+                if tok:
+                    cfg.HF_TOKEN = tok
+                for k, env_default in [('MODEL_NAME', 'my-org/private-Model-7B'), ('PROFILES_DIRECTORY', None), ('REACHY_MINI_CUSTOM_PROFILE', None)]:
+                    if not getattr(cfg, k, None):
+                        setattr(cfg, k, os.getenv(k) or env_default)
+            # also set top level module symbols used by imports
+            if hf_tok:
+                stock_config.HF_TOKEN = hf_tok
+        except Exception:
+            log.debug("early HF backend force (non-fatal)", exc_info=True)
+
+        # Early class replacement
+        try:
+            import reachy_mini_conversation_app.openai_realtime as stock_oa
+            from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+            stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+            log.info("EARLY FORCED local HuggingFaceRealtimeHandler for realtime chat")
+        except Exception:
+            log.debug("early HF handler class force (non-fatal)", exc_info=True)
+
         # The stock conv app builds its realtime handler (main.py:153) in the
         # *main* thread, where ``asyncio.get_event_loop()`` lazily creates a
         # loop. We drive conv from a worker thread, where Python 3.12 raises
@@ -240,6 +381,10 @@ class ConvManager:
         conv_moves.MovementManager = _make_movement_manager  # type: ignore[assignment]
         conv_hw.HeadWobbler = _NoopHeadWobbler  # type: ignore[assignment]
         proxy = _SharedRobotProxy(self.reachy)
+
+        # Env snapshot for OPENAI_* sanitization (and restore on exit). Declared
+        # outside try so finally can always restore even on install failure.
+        openai_env_snapshot: dict[str, str | None] | None = None
 
         # One try/finally covers all installs + the run so that a failure mid-
         # install still unwinds every handler that was already registered.
@@ -369,6 +514,36 @@ class ConvManager:
             # narrate movement" clause. Restored in the finally.
             self._prompt_token = install_prompt_filter()
 
+            # === IMMEDIATELY BEFORE stock conv_run: sanitize env + force HF ===
+            # Per goal: all OPENAI_* removed so they cannot select non-HF or interfere.
+            # HF_TOKEN (env or ~/.cache) and BACKEND_PROVIDER=huggingface ensured.
+            # This is inside the try; finally will restore seams + env.
+            openai_env_snapshot = _sanitize_env_for_hf_conv()
+            # Re-apply to stock config (in case any refresh from load_dotenv inside run()
+            # or prior state had polluted; sanitize already put correct in os.environ)
+            try:
+                import reachy_mini_conversation_app.config as stock_config
+                import os as _os_for_tok
+                stock_config.BACKEND_PROVIDER = "huggingface"
+                stock_config.HF_BACKEND = "huggingface"
+                hf_tok = _os_for_tok.environ.get("HF_TOKEN") or _get_hf_token()
+                if hf_tok:
+                    stock_config.HF_TOKEN = hf_tok
+                    if hasattr(stock_config, "config") and stock_config.config is not None:
+                        stock_config.config.HF_TOKEN = hf_tok
+            except Exception:
+                log.debug("pre-conv-run HF config re-force (non-fatal)", exc_info=True)
+
+            # Force the HF realtime handler (bypassing stock selection and our conditional patch)
+            # so the conv uses the wired HuggingFace realtime for chat.
+            try:
+                import reachy_mini_conversation_app.openai_realtime as stock_oa
+                from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
+            except Exception:
+                log.exception("failed to force HF realtime handler")
+
             log.info("conv loop starting in-process (motor-free, shared connection)")
             conv_run(
                 self._args(),
@@ -397,6 +572,20 @@ class ConvManager:
             remove_transcript_tap(getattr(self, "_transcript_tap", None))
             conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
             conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]
+
+            # Restore any OPENAI_* (and backed-up BACKEND/HF) so the rest of the
+            # process (other backends, credentials, etc) is unaffected post-conv.
+            # This keeps the env mutation local to the conv_run boundary.
+            if openai_env_snapshot:
+                import os as _os_restore
+                for k, v in list(openai_env_snapshot.items()):
+                    if k.startswith("_hf_"):
+                        continue
+                    if v is None:
+                        _os_restore.environ.pop(k, None)
+                    else:
+                        _os_restore.environ[k] = v
+
             counters = (
                 "n/a" if self.bridge is None
                 else f"bridged={self.bridge.bridged} dropped={self.bridge.dropped}"
