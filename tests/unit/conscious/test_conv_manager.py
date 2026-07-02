@@ -342,45 +342,51 @@ def test_conv_run_sanitizes_all_openai_env_forces_hf_and_token(monkeypatch):
 
     moves, hw = _conv_doubles()
 
-    # Provide fakes for reachy_mini_conversation_app.* submodules so that the
-    # late 'from ...huggingface_realtime import' (and its config/prompts imports)
-    # + openai_realtime import succeed in this test env (stock not on sys.path).
-    # This allows the force logic to execute and the handler_is_hf assert to pass.
+    # Use monkeypatch for fake reachy_mini_* submodules (pytest auto-restores
+    # original sys.modules state after test, preventing pollution of later
+    # tests like test_desire_tools that do `from reachy_mini...core_tools import Tool`).
+    # This allows the late HF force (the from our hf + assign) to succeed in
+    # harnesses without the stock on default sys.path, while still driving
+    # real ConvManager.run + sanitize.
     import sys
-    import types
-    rm_pkg = types.ModuleType("reachy_mini_conversation_app")
-    rm_pkg.__path__ = []
-    sys.modules["reachy_mini_conversation_app"] = rm_pkg
+    import types as _types
+    def _mkmod(name):
+        m = _types.ModuleType(name)
+        if name == "reachy_mini_conversation_app":
+            m.__path__ = []
+        return m
 
-    cfg = types.ModuleType("reachy_mini_conversation_app.config")
-    cfg.HF_BACKEND = "huggingface"
-    cfg.HF_LOCAL_CONNECTION_MODE = "deployed"
-    cfg.config = types.SimpleNamespace()
-    cfg.get_hf_direct_ws_url = lambda: None
-    def _p(u): return type("P", (), {"base_url": "", "websocket_base_url": "", "connect_query": {}, "has_realtime_path": True})()
-    cfg.parse_hf_realtime_url = _p
-    cfg.get_hf_connection_selection = lambda: type("S", (), {"mode": "deployed", "session_url": None})()
-    sys.modules["reachy_mini_conversation_app.config"] = cfg
+    # originals remembered by monkeypatch
+    for full, short in [
+        ("reachy_mini_conversation_app", "rm_pkg"),
+        ("reachy_mini_conversation_app.config", "cfg"),
+        ("reachy_mini_conversation_app.prompts", "pr"),
+        ("reachy_mini_conversation_app.base_realtime", "br"),
+        ("reachy_mini_conversation_app.tools.core_tools", "tc"),
+        ("reachy_mini_conversation_app.openai_realtime", "oa"),
+    ]:
+        monkeypatch.setitem(sys.modules, full, _mkmod(full))
 
-    pr = types.ModuleType("reachy_mini_conversation_app.prompts")
-    pr.get_session_voice = lambda d=None: "cedar"
-    pr.get_session_instructions = lambda: "instructions"
-    sys.modules["reachy_mini_conversation_app.prompts"] = pr
+    # populate the fakes with minimal attrs needed by hf_realtime + force + sanitize path
+    sys.modules["reachy_mini_conversation_app"].config = sys.modules["reachy_mini_conversation_app.config"]
+    sys.modules["reachy_mini_conversation_app.config"].HF_BACKEND = "huggingface"
+    sys.modules["reachy_mini_conversation_app.config"].HF_LOCAL_CONNECTION_MODE = "deployed"
+    sys.modules["reachy_mini_conversation_app.config"].config = _types.SimpleNamespace()
+    sys.modules["reachy_mini_conversation_app.config"].get_hf_direct_ws_url = lambda: None
+    def _p(u): return _types.SimpleNamespace(base_url="", websocket_base_url="", connect_query={}, has_realtime_path=True)
+    sys.modules["reachy_mini_conversation_app.config"].parse_hf_realtime_url = _p
+    sys.modules["reachy_mini_conversation_app.config"].get_hf_connection_selection = lambda: _types.SimpleNamespace(mode="deployed", session_url=None)
 
-    br = types.ModuleType("reachy_mini_conversation_app.base_realtime")
-    class _Base: pass
-    br.BaseRealtimeHandler = _Base
-    br.InputTranscriptChunksByItem = type("InputTranscriptChunksByItem", (), {})
-    br.to_realtime_tools_config = lambda s: []
-    sys.modules["reachy_mini_conversation_app.base_realtime"] = br
+    sys.modules["reachy_mini_conversation_app.prompts"].get_session_voice = lambda d=None: "cedar"
+    sys.modules["reachy_mini_conversation_app.prompts"].get_session_instructions = lambda: "instructions"
 
-    tc = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
-    tc.get_active_tool_specs = lambda d: []
-    sys.modules["reachy_mini_conversation_app.tools.core_tools"] = tc
+    sys.modules["reachy_mini_conversation_app.base_realtime"].BaseRealtimeHandler = object
+    sys.modules["reachy_mini_conversation_app.base_realtime"].InputTranscriptChunksByItem = _types.SimpleNamespace
+    sys.modules["reachy_mini_conversation_app.base_realtime"].to_realtime_tools_config = lambda s: []
 
-    oa_mod = types.ModuleType("reachy_mini_conversation_app.openai_realtime")
-    oa_mod.OpenaiRealtimeHandler = object()
-    sys.modules["reachy_mini_conversation_app.openai_realtime"] = oa_mod
+    sys.modules["reachy_mini_conversation_app.tools.core_tools"].get_active_tool_specs = lambda d: []
+
+    sys.modules["reachy_mini_conversation_app.openai_realtime"].OpenaiRealtimeHandler = object
 
     # First invocation
     cap1 = {}

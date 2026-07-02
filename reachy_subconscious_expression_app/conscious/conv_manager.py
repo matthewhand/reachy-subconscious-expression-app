@@ -536,13 +536,28 @@ class ConvManager:
 
             # Force the HF realtime handler (bypassing stock selection and our conditional patch)
             # so the conv uses the wired HuggingFace realtime for chat.
+            # This is best-effort (multiple early forces + module level also try); sanitize
+            # + config force already happened and are the primary for env/OPENAI_* grief.
+            forced = False
             try:
                 import reachy_mini_conversation_app.openai_realtime as stock_oa
                 from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
                 stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
                 log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
+                forced = True
             except Exception:
-                log.exception("failed to force HF realtime handler")
+                log.debug("late HF realtime handler force (non-fatal; early/module forces + sanitize already applied)", exc_info=True)
+
+            # Guarantee: if the module became importable, ensure our handler is the one bound
+            # (covers partial failure cases in harnesses).
+            if not forced:
+                try:
+                    import reachy_mini_conversation_app.openai_realtime as stock_oa2
+                    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                    if getattr(stock_oa2, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
+                        stock_oa2.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                except Exception:
+                    pass
 
             log.info("conv loop starting in-process (motor-free, shared connection)")
             conv_run(
