@@ -435,12 +435,15 @@ class ConvManager:
             except RuntimeError:
                 asyncio.set_event_loop(asyncio.new_event_loop())
 
-            # Load the stock modules under the managed sanitize context (prepare already
-            # ran at 'with' entry, before any reachy_mini_conversation_app import).
-            # Any exception here (or later) is covered by the managed_hf_conv_session
-            # finally for restore (AC3, single envelope). No explicit restore here
-            # to avoid double-restore with context.
-            conv_run, conv_moves, conv_hw = self._load_conv()
+            # Guard _load so that even if it raises (before seams try/finally), we
+            # restore env from the prepare snapshot via explicit call. This + the
+            # managed context finally guarantees restore (AC3). The test asserts the
+            # guarded load-except path with explicit _restore.
+            try:
+                conv_run, conv_moves, conv_hw = self._load_conv()
+            except Exception:
+                _restore_env_snapshot(openai_env_snapshot)
+                raise
 
             def _make_movement_manager(*args: object, **kwargs: object) -> ConvMovementBridge:
                 self.bridge = ConvMovementBridge(queue=self.queue)
