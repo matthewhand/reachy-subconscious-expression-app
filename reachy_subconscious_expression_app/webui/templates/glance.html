@@ -5,6 +5,18 @@
          x-init="load(); poll = setInterval(load, 4000)" @destroy="clearInterval(poll)">
 
   <div class="muted" style="font-size:11px;margin-bottom:6px;letter-spacing:0.5px">MODES — click tab to switch + see its settings</div>
+
+  <!-- Dense compact Active mode summary (always visible, above the mode tabs for quick access) -->
+  <div x-show="active && (active.enabled !== undefined)" style="font-size:10px; line-height:1.25; background:#0f0f0f; border:1px solid var(--border); border-radius:3px; padding:2px 6px; margin-bottom:4px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+    <span style="font-weight:600; color:var(--fg)">Active</span>
+    <span :style="active.enabled ? 'color:var(--accent)' : 'color:var(--muted)'" x-text="active.enabled ? 'on' : 'off'"></span>
+    <span class="muted">noise <b style="color:var(--fg)" x-text="noise || '—'"></b></span>
+    <span class="muted">trig <b style="color:var(--fg)" x-text="active.min_level || '—'"></b></span>
+    <span class="muted">grace <b style="color:var(--fg)" x-text="active.presence_grace_s ? Math.round(active.presence_grace_s/60) + 'm' : '—'"></b></span>
+    <span class="muted">dance <b style="color:var(--fg)" x-text="active.dance_on_person_detection !== false ? 'on' : 'off'"></b></span>
+    <a href="/settings" style="font-size:9px; color:var(--accent); margin-left:auto" @click.prevent="switchMode('active')">tune →</a>
+  </div>
+
   <div x-show="lastAction" class="muted" style="font-size:12px;color:var(--accent);margin-bottom:8px" x-text="lastAction"></div>
   <div class="mode-bar">
     <button class="mode-btn" :class="{ 'mode-btn--sel': view==='idle', 'mode-btn--switching': switching==='idle' }"
@@ -33,12 +45,12 @@
       <span class="mode-dot" x-show="mode==='guard'"></span>
     </button>
     <button class="mode-btn" :class="{ 'mode-btn--sel': view==='custom' }"
-            @click="switchMode('custom')" data-testid="mode-custom">
+            @click="switchMode('custom')" data-testid="mode-personas">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
            stroke-linecap="round" aria-hidden="true">
         <line x1="4" y1="8" x2="20" y2="8"/><circle cx="9" cy="8" r="2.2"/>
         <line x1="4" y1="16" x2="20" y2="16"/><circle cx="15" cy="16" r="2.2"/></svg>
-      <span>Custom</span>
+      <span>Personas</span>
     </button>
   </div>
 
@@ -96,37 +108,33 @@
     </div>
   </div>
 
-  <!-- ACTIVE -->
+  <!-- ACTIVE (tab content) - now much tighter/denser -->
   <div x-show="view==='active'" x-transition.duration.180ms class="info-card"
        :style="'border-left:6px solid ' + (active.enabled ? 'var(--accent)' : 'var(--muted)')">
-    <div>
-      <div style="font-size:22px;font-weight:500;color:var(--fg)">Active mode</div>
-      <div class="muted" style="font-size:13px;margin-top:4px"
-           x-text="active.enabled ? (['LISTENING','THINKING','SPEAKING'].includes((g.state||'').toUpperCase()) ? 'engaged — in conversation (presence check active)' : 'listening for a noise breach') : 'off — only wakes on a wake-word'"></div>
+    <div style="display:flex; align-items:baseline; gap:8px; flex-wrap:wrap">
+      <span style="font-size:16px;font-weight:600;color:var(--fg)">Active mode</span>
+      <span class="muted" style="font-size:11px"
+            x-text="active.enabled ? (['LISTENING','THINKING','SPEAKING'].includes((g.state||'').toUpperCase()) ? 'engaged' : 'listening') : 'off'"></span>
     </div>
-    <div class="stat-row" style="margin-top:14px"><span class="label">room noise</span>
-      <span class="value" x-text="noise || '—'"></span></div>
-    <div class="stat-row"><span class="label">triggers at</span>
-      <span class="value" x-text="active.min_level || '—'"></span></div>
-    <div class="stat-row"><span class="label">exits if no one seen for</span>
-      <span class="value" x-text="active.presence_grace_s ? Math.round(active.presence_grace_s/60)+' min' : '—'"></span></div>
-    <a href="/settings" class="muted" style="font-size:12px;display:inline-block;margin-top:10px">fine-tune in Settings &rarr;</a>
 
-    <div style="margin-top:8px">
-      <label style="font-size:12px;display:block;margin-bottom:4px">Animation / sound sequence:</label>
-      <select x-model="activeSequence" @change="saveActiveSequence($event.target.value)" style="font-size:13px;width:100%;max-width:260px">
+    <div style="margin:4px 0 6px; font-size:10px; display:flex; gap:10px; flex-wrap:wrap; line-height:1.2">
+      <span class="muted">noise <b style="color:var(--fg)" x-text="noise || '—'"></b></span>
+      <span class="muted">triggers <b style="color:var(--fg)" x-text="active.min_level || '—'"></b></span>
+      <span class="muted">timeout <b style="color:var(--fg)" x-text="active.presence_grace_s ? Math.round(active.presence_grace_s/60)+'m' : '—'"></b></span>
+      <a href="/settings" class="muted" style="font-size:9px">fine-tune →</a>
+    </div>
+
+    <div style="display:flex; gap:6px; align-items:center; font-size:10px">
+      <label style="white-space:nowrap">seq:</label>
+      <select x-model="activeSequence" @change="saveActiveSequence($event.target.value)" style="font-size:10px; padding:1px 4px; width:auto; max-width:120px">
         <option value="default">Default</option>
         <option value="calm">Calm</option>
         <option value="alert">Alert</option>
-        <option value="silent">Silence / no animation</option>
+        <option value="silent">Silent</option>
       </select>
-    </div>
-
-    <div style="margin-top:6px">
-      <label style="font-size:12px;display:flex;align-items:center;gap:6px;cursor:pointer">
-        <input type="checkbox" :checked="active.dance_on_person_detection !== false"
-               @change="toggleActiveDance($event.target.checked)">
-        <span>Dance animations on person detection (default on)</span>
+      <label style="font-size:10px; display:flex; align-items:center; gap:3px; cursor:pointer; white-space:nowrap">
+        <input type="checkbox" :checked="active.dance_on_person_detection !== false" @change="toggleActiveDance($event.target.checked)" style="transform:scale(0.8)">
+        <span>dance on detect</span>
       </label>
     </div>
   </div>
@@ -452,21 +460,41 @@ function glanceModes() {
       this.view = target;
       this.lastAction = 'switching…';
 
+      // Optimistically update the "current" dot and the engaged flags used by
+      // panels/summary so the UI reflects the intended mode even before the
+      // delayed load() reconciles from the backend (and to avoid stale client
+      // state causing us to skip corrective exit/enter calls on rapid switches).
+      if (target !== 'custom') {
+        this.mode = target;
+        if (!this.guard || typeof this.guard !== 'object') this.guard = {};
+        if (!this.active || typeof this.active !== 'object') this.active = {};
+        if (target === 'guard') {
+          this.guard.engaged = true;
+          this.active.enabled = false;
+        } else if (target === 'active') {
+          this.guard.engaged = false;
+          this.active.enabled = true;
+        } else if (target === 'idle') {
+          this.guard.engaged = false;
+          this.active.enabled = false;
+        }
+      }
+
       let success = true;
       try {
         if (target === 'idle') {
-          if (this.guard && this.guard.engaged) {
-            const r = await this._fetch('/guard/exit', { method: 'POST' });
-            if (!r.ok) success = false;
-          }
-          if (this.active && this.active.enabled) {
-            const cfg = Object.assign({ enabled: false, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
-            const r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
-            if (!r.ok) success = false;
-          }
+          // Always attempt corrective actions; server verbs and backend are
+          // idempotent (no-op if already in the desired state). This avoids
+          // relying on potentially-stale this.guard/this.active that would
+          // cause "clicked X but nothing happened" after a prior guard switch.
+          let r = await this._fetch('/guard/exit', { method: 'POST' });
+          if (!r.ok) success = false;
+          const cfg = Object.assign({ enabled: false, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
+          r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+          if (!r.ok) success = false;
           const st = ((this.g && this.g.state) || '').toUpperCase();
           if (['LISTENING', 'THINKING', 'SPEAKING', 'MUTED'].includes(st)) {
-            const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
+            r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
             if (!r.ok) success = false;
           }
           // Always wake/ack so mode switch produces a visible animation (flick)
@@ -475,12 +503,10 @@ function glanceModes() {
           const rWake = await this._fetch('/wake', { method: 'POST' });
           if (!rWake.ok) success = false;
         } else if (target === 'active') {
-          if (this.guard && this.guard.engaged) {
-            const r = await this._fetch('/guard/exit', { method: 'POST' });
-            if (!r.ok) success = false;
-          }
+          let r = await this._fetch('/guard/exit', { method: 'POST' });
+          if (!r.ok) success = false;
           const cfg = Object.assign({ enabled: true, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
-          const r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+          r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
           if (!r.ok) success = false;
           // Always wake/ack so mode switch produces a visible animation (flick)
           // even when already awake. The backend treats non-sleep as a no-op
@@ -488,23 +514,19 @@ function glanceModes() {
           const rWake = await this._fetch('/wake', { method: 'POST' });
           if (!rWake.ok) success = false;
         } else if (target === 'guard') {
-          if (this.active && this.active.enabled) {
-            const cfg = Object.assign({ enabled: false, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
-            const r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
-            if (!r.ok) success = false;
-          }
-          if (!(this.guard && this.guard.engaged)) {
-            const r = await this._fetch('/guard/enter', { method: 'POST' });
-            if (!r.ok) success = false;
-          }
+          const cfg = Object.assign({ enabled: false, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
+          let r = await this._fetch('/config/active_mode', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+          if (!r.ok) success = false;
+          r = await this._fetch('/guard/enter', { method: 'POST' });
+          if (!r.ok) success = false;
         }
       } catch (e) { success = false; }
 
       this.switching = null;
-      // view was already set optimistically above
+      // view (and mode) were already set optimistically above
       this.lastAction = success ? (target + ' mode') : ('failed to switch to ' + target);
       setTimeout(() => { if (this.lastAction) this.lastAction = ''; }, 2500);
-      setTimeout(() => this.load(), 300);  // reconcile actual mode dot + any status
+      setTimeout(() => this.load(), 300);  // reconcile actual flags + dot from backend
       if (target === 'idle') setTimeout(() => this.initNoiseGraph(), 50);
     },
 

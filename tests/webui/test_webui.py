@@ -1244,9 +1244,10 @@ def test_glance_appears_in_nav(client):
 
 
 def test_glance_has_four_mode_switcher_buttons(client):
-    """The redesigned Glance is a 4-mode switcher: idle / active / guard view
-    buttons plus a custom button that links to the full dashboard."""
+    """The redesigned Glance is a 4-mode switcher: idle / active / guard / personas
+    (formerly labeled 'custom' internally). The button must read 'Personas'."""
     t = client.get("/glance").text
-    for tid in ("mode-idle", "mode-active", "mode-guard", "mode-custom"):
+    for tid in ("mode-idle", "mode-active", "mode-guard", "mode-personas"):
         assert f'data-testid="{tid}"' in t
-    assert 'href="/overview"' in t  # Custom -> full tabbed dashboard
+    assert 'Personas' in t  # visible button label, not 'Custom'
+    assert 'href="/overview"' in t
