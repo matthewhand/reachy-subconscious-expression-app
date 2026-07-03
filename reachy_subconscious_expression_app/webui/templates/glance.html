@@ -44,14 +44,32 @@
       <span>Guard</span>
       <span class="mode-dot" x-show="mode==='guard'"></span>
     </button>
-    <button class="mode-btn" :class="{ 'mode-btn--sel': view==='custom' }"
-            @click="switchMode('custom')" data-testid="mode-personas">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-           stroke-linecap="round" aria-hidden="true">
-        <line x1="4" y1="8" x2="20" y2="8"/><circle cx="9" cy="8" r="2.2"/>
-        <line x1="4" y1="16" x2="20" y2="16"/><circle cx="15" cy="16" r="2.2"/></svg>
-      <span>Personas</span>
-    </button>
+    <!-- Personas area: main "Personas" (left) split vertically from 3 most-recent
+         quick-select buttons (right, stacked vertically). Clicking recents selects
+         immediately; main opens the full personas grid. -->
+    <div class="personas-split" :class="{ 'personas-split--sel': view==='custom' }"
+         data-testid="mode-personas">
+      <button class="personas-main"
+              @click="switchMode('custom')"
+              :class="{ 'personas-main--sel': view==='custom' }">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="8" x2="20" y2="8"/><circle cx="9" cy="8" r="2.2"/>
+          <line x1="4" y1="16" x2="20" y2="16"/><circle cx="15" cy="16" r="2.2"/></svg>
+        <span>Personas</span>
+      </button>
+      <div class="recent-stack">
+        <template x-for="(p, idx) in recentSlots" :key="idx">
+          <button x-show="p" class="recent-persona-btn"
+                  @click="selectPersona(p)"
+                  :title="p.name || p.id"
+                  :class="{ 'recent--current': currentPersona && (currentPersona.id === p.id || currentPersona.name === p.name) }">
+            <span x-text="shortName(p)"></span>
+          </button>
+          <div x-show="!p" class="recent-placeholder"></div>
+        </template>
+      </div>
+    </div>
   </div>
 
   <!-- IDLE -->
@@ -249,7 +267,7 @@
 </section>
 
 <style>
-.mode-bar { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:20px; }
+.mode-bar { display:grid; grid-template-columns:repeat(3,1fr) 1.3fr; gap:10px; margin-bottom:20px; }
 .mode-btn { position:relative; display:flex; flex-direction:column; align-items:center; gap:8px;
   padding:16px 8px; border:1px solid var(--border); border-radius:12px; background:var(--bg-2);
   color:var(--muted); cursor:pointer; text-decoration:none; font-size:14px; transition:all .12s; }
@@ -274,6 +292,72 @@
 /* Gentle entrance for the mode info panels so change feels alive */
 .info-card {
   transition: border-color .2s ease, box-shadow .2s ease;
+}
+
+/* Split Personas cell: left main button + right vertical stack of 3 recent */
+.personas-split {
+  display: flex;
+  gap: 3px;
+  align-items: stretch;
+}
+.personas-main {
+  flex: 1 1 52%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 10px;
+  transition: all .12s;
+  min-height: 0;
+}
+.personas-main:hover { border-color: var(--accent); color: var(--fg); }
+.personas-main svg { width: 18px; height: 18px; }
+.personas-main--sel { border-color: var(--accent); color: var(--accent); }
+.personas-main--sel svg { color: var(--accent); }
+
+.recent-stack {
+  flex: 0 0 42%;
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  gap: 2px;
+  min-width: 0;
+}
+.recent-placeholder {
+  border: 1px dashed var(--border);
+  border-radius: 3px;
+  opacity: 0.25;
+}
+.recent-persona-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  padding: 0 2px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: all .1s;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-height: 0;
+}
+.recent-persona-btn:hover { border-color: var(--accent); color: var(--fg); }
+.recent-persona-btn.recent--current { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+.personas-split--sel {
+  box-shadow: 0 0 0 2px var(--accent);
+  border-radius: 8px;
 }
 </style>
 
@@ -301,6 +385,7 @@ function glanceModes() {
     guardAnimations: ['surprised1', 'surprised2', 'fear1', 'irritated1', 'attentive1'],
     personas: [],
     currentPersona: null,
+    recentPersonas: [],
     mcpServers: [],
     mcpCount: 14,
     editingPersona: null,
@@ -434,6 +519,8 @@ function glanceModes() {
       } catch (e) { this.mcpServers = []; this.mcpCount = 14; }
       this.mode = this.currentMode();
       this.stamp = Date.now();
+      this.restoreRecent();
+      if (this.currentPersona) this.addToRecent(this.currentPersona);
       if (this.view === 'idle') this.initNoiseGraph();
       if (!this.personas || this.personas.length === 0) this.loadPersonas();
     },
@@ -650,7 +737,10 @@ function glanceModes() {
         try {
           const s = await (await this._fetch('/state')).json();
           const cp = s.persona || s.current_persona;
-          if (cp) this.currentPersona = cp;
+          if (cp) {
+            this.currentPersona = cp;
+            this.addToRecent(cp);
+          }
         } catch(e){}
       } catch (e) {
         this.personas = [];
@@ -664,12 +754,37 @@ function glanceModes() {
         const r = await this._fetch('/personas/select', { method: 'POST', body: fd });
         if (r.ok) {
           this.currentPersona = p;
+          this.addToRecent(p);
           this.lastAction = 'switched to ' + p.name;
           setTimeout(() => { if (this.lastAction) this.lastAction = ''; }, 2000);
         }
       } catch (e) {
         this.lastAction = 'select failed';
       }
+    },
+
+    shortName(p) {
+      if (!p) return '';
+      const n = p.name || p.id || '';
+      return n.length > 9 ? n.slice(0, 8) + '…' : n;
+    },
+    get recentSlots() {
+      const slots = [...(this.recentPersonas || [])];
+      while (slots.length < 3) slots.push(null);
+      return slots;
+    },
+    addToRecent(p) {
+      if (!p || !p.id) return;
+      let list = (this.recentPersonas || []).filter(r => r.id !== p.id);
+      list.unshift({ id: p.id, name: p.name || p.id });
+      this.recentPersonas = list.slice(0, 3);
+      try { localStorage.setItem('glance-recent-personas', JSON.stringify(this.recentPersonas)); } catch (e) {}
+    },
+    restoreRecent() {
+      try {
+        const saved = localStorage.getItem('glance-recent-personas');
+        if (saved) this.recentPersonas = JSON.parse(saved);
+      } catch (e) {}
     },
 
     async loadMcpServers() {
