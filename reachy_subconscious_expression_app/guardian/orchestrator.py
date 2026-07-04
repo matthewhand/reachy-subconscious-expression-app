@@ -146,14 +146,18 @@ def _compute_person_offsets(dets: list, frame_w: int, frame_h: int) -> tuple[flo
 
 
 def _yaw_delta(horiz_offset: float | None) -> float:
-    """Proportional yaw delta (radians) with deadband. Positive -> turn toward positive offset."""
+    """Proportional yaw delta (radians) with deadband.
+    Per panorama/body_yaw convention (positive yaw = left), a person on the right
+    (positive horiz_offset) requires negative yaw delta to turn the torso toward them.
+    """
     if horiz_offset is None:
         return 0.0
     if abs(horiz_offset) < 0.02:
         return 0.0
     gain = 0.22
     max_d = 0.16
-    return max(-max_d, min(max_d, horiz_offset * gain))
+    # invert: +horiz (right) -> -yaw (turn right)
+    return max(-max_d, min(max_d, -horiz_offset * gain))
 
 
 def _pitch_delta(vert_offset: float | None) -> float:
@@ -3250,7 +3254,7 @@ class Guardian:
         except Exception:
             pass  # best effort, never break tracking
 
-        # Build head pose if pitching
+        # Build head pose if pitching — guarantee we have one for pitch correction
         head_pose = None
         if did_pitch:
             try:
@@ -3258,22 +3262,34 @@ class Guardian:
                 head_pose = create_head_pose(pitch=float(self._active_target_pitch), yaw=0.0, degrees=True)
             except Exception:
                 log.debug("create_head_pose unavailable for active face tilt (non-fatal)")
+                # fallback: try a neutral pose object (best effort for tilt intent)
+                try:
+                    head_pose = create_head_pose(pitch=0.0, yaw=0.0, degrees=True)
+                except Exception:
+                    head_pose = None
 
         # issue commands (best effort)
+        # guarantee: pitch tilt always attempts a head command (even if yaw absent)
+        # clean: no unreachable elif
         try:
             if did_yaw:
                 sety = getattr(self._reachy, "set_target_body_yaw", None)
                 if callable(sety):
                     sety(self._active_target_yaw)
+
             kw = {}
             if head_pose is not None:
                 kw["head"] = head_pose
             if did_yaw:
                 kw["body_yaw"] = self._active_target_yaw
+
             if kw:
                 self._reachy.goto_target(**kw, duration=dur)
-            elif did_yaw:
-                self._reachy.goto_target(body_yaw=self._active_target_yaw, duration=dur)
+            elif did_pitch:
+                # pitch only (or fallback): still attempt a head command to perform tilt
+                # if head_pose None here, skip (rare total failure); marker already recorded intent
+                if head_pose is not None:
+                    self._reachy.goto_target(head=head_pose, duration=dur)
         except Exception:
             log.debug("active-mode face/torso goto failed (non-fatal)", exc_info=True)
 

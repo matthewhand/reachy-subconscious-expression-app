@@ -149,13 +149,88 @@ def test_compute_person_offsets_horiz_and_face_preferring_vert():
 
 
 def test_yaw_delta_and_pitch_delta_proportional_with_deadband():
-    """Delta math directly on shipped functions (TDD against production)."""
+    """Delta math directly on shipped functions (TDD against production).
+    Sign: positive horiz (person right) must produce negative yaw (turn toward per convention).
+    """
     from reachy_subconscious_expression_app.guardian.orchestrator import _yaw_delta, _pitch_delta
     # small offset under deadband -> 0
     assert _yaw_delta(0.01) == 0.0
     assert _pitch_delta(0.01) == 0.0
-    # meaningful
+    # meaningful + sign/direction
     dy = _yaw_delta(0.5)
+    assert dy < 0, "positive horiz (right) must yield negative yaw delta to turn right toward person"
     assert 0.05 < abs(dy) < 0.2
     dp = _pitch_delta(-0.4)  # face high -> positive pitch (look up)
     assert dp > 0
+
+
+def test_grab_populates_offsets_from_compute_using_patched_detector():
+    """Grab path populates center/vertical_offset (from _compute) when dets present.
+    Drives real grab logic (not reimpl) with fakes.
+    """
+    from unittest.mock import MagicMock, patch
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    g = object.__new__(Guardian)
+    fake_frame = MagicMock()
+    fake_frame.shape = (480, 640, 3)
+    fake_reachy = MagicMock()
+    fake_reachy.media.get_frame.return_value = fake_frame
+    g._reachy = fake_reachy
+
+    class _FakeDet:
+        def detect(self, frame, *, deep_scan=False):
+            # representative: one person + face
+            return [
+                type('D', (), {'label': 'person', 'bbox': (100, 200, 80, 120), 'confidence': 0.8})(),
+                type('D', (), {'label': 'face', 'bbox': (120, 180, 40, 50), 'confidence': 0.9})(),
+            ]
+
+    g._wake_person_detector = _FakeDet()
+    # also patch the global getter if used
+    with patch('reachy_subconscious_expression_app.guardian.orchestrator._get_guard_detector', return_value=_FakeDet()):
+        res = g._active_grab_and_detect_person()
+    assert res.get("present") is True
+    assert res.get("center_offset") is not None
+    assert -1.0 <= res["center_offset"] <= 1.0
+    assert res.get("vertical_offset") is not None
+    assert -1.0 <= res["vertical_offset"] <= 1.0
+
+
+def test_grab_to_track_produces_marker_and_calls():
+    """Drive real grab dets -> _compute offsets -> _active_track_to_center -> marker + reachy calls.
+    Uses fakes; asserts shipped path (not reimpl) produces audit marker.
+    """
+    from unittest.mock import MagicMock
+    from pathlib import Path
+    import time as _time
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    g = object.__new__(Guardian)
+    fake_frame = MagicMock()
+    fake_frame.shape = (480, 640, 3)
+    g._reachy = MagicMock()
+    g._reachy.media.get_frame.return_value = fake_frame
+    g._active_target_yaw = 0.0
+    g._active_target_pitch = 0.0
+
+    class _FakeD:
+        def __init__(self, **kw): self.__dict__.update(kw)
+    class _FakeDet:
+        def detect(self, f, *, deep_scan=False):
+            return [_FakeD(label="person", bbox=(100,200,80,120), confidence=0.8),
+                    _FakeD(label="face", bbox=(300,150,50,60), confidence=0.9)]
+
+    g._wake_person_detector = _FakeDet()
+
+    # fresh marker
+    mpath = Path("/tmp/announce/last.ts")
+    try: mpath.unlink(missing_ok=True)
+    except: pass
+
+    res = g._active_grab_and_detect_person()
+    g._active_track_to_center(res.get("center_offset"), res.get("vertical_offset"))
+    _time.sleep(0.05)
+
+    marker = mpath.read_text() if mpath.exists() else ""
+    assert "centering" in marker or "yaw" in marker or "pitch" in marker
+    # reachy called for head or body
+    assert g._reachy.goto_target.called or g._reachy.set_target_body_yaw.called

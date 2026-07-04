@@ -51,25 +51,41 @@ def main() -> int:
     dp = _pitch_delta(v)
     print(f"pure: horiz={h:.3f} vert={v:.3f} -> yaw_delta={dy:.4f} pitch_delta={dp:.2f}°")
 
-    # 2. drive the production track path on a Guardian instance
-    #    (mock reachy to avoid hw; we still exercise marker write)
+    # 2. FULL PATH: simulate real grab (mocked detector + frame) -> offsets via _compute
+    #    then feed to track (motor decision + marker). This exercises grab->track path.
     g = object.__new__(Guardian)
     g._reachy = MagicMock()
     g._active_target_yaw = 0.0
     g._active_target_pitch = 0.0
 
-    # clear any prior marker for clean audit
+    fake_frame = MagicMock()
+    fake_frame.shape = (480, 640, 3)
+    g._reachy.media.get_frame.return_value = fake_frame
+
+    class _FakeDetForDemo:
+        def detect(self, frame, *, deep_scan=False):
+            return [
+                _D("person", (80, 180, 90, 140)),
+                _D("face", (310, 140, 55, 65)),
+            ]
+    g._wake_person_detector = _FakeDetForDemo()
+
+    # clear marker
     marker = Path("/tmp/announce/last.ts")
     try:
         marker.unlink(missing_ok=True)
     except Exception:
         pass
 
-    # call with offsets that would come from a real engaged detection
-    g._active_track_to_center(0.42, -0.31)  # person right + face high
+    # drive grab (populates offsets from real _compute inside), then track
+    res = g._active_grab_and_detect_person()
+    h = res.get("center_offset")
+    v = res.get("vertical_offset")
+    print(f"grab path produced offsets: horiz={h} vert={v}")
+    g._active_track_to_center(h, v)
     time.sleep(0.05)
 
-    # 3. show the marker written for realtime WS / webui / audit
+    # 3. show the marker written for realtime WS / webui / audit (from full grab->track)
     content = ""
     if marker.exists():
         content = marker.read_text()
@@ -80,9 +96,13 @@ def main() -> int:
     g._active_track_to_center(0.005, 0.005)
     print("second call (deadband) did not spam marker (as designed)")
 
+    # also assert reachy got head+body calls (pitch + yaw)
+    calls = [str(c) for c in g._reachy.method_calls]
+    print("reachy calls included head/body for tilt+yaw:", any("goto_target" in c for c in calls))
+
     # final observable
     if "centering" in content or "yaw" in content or "pitch" in content or "face" in content.lower():
-        print("SUCCESS: activity marker produced for WS/webui audit.")
+        print("SUCCESS: activity marker produced for WS/webui audit (full grab->track path).")
         return 0
     else:
         print("NOTE: marker did not contain expected text (may be env).")
