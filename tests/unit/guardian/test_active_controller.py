@@ -31,6 +31,7 @@ class _Rec:
             start_detection=lambda: setattr(self, "det_on", self.det_on + 1),
             stop_detection=lambda: setattr(self, "det_off", self.det_off + 1),
             terminate_conversation=lambda: setattr(self, "term", self.term + 1),
+            play_dance=lambda: None,
         )
 
 

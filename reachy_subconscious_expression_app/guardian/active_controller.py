@@ -14,7 +14,7 @@ guardian's side effects. Two decision points:
 
 Holds only the small mutable state (the previous noise band, whether we are
 self-engaged, the last sighting, the cooldown stamp); all motor/camera/lifecycle
-coupling is the four injected :class:`ActiveModeActions` callables, so it unit-
+coupling is the five injected :class:`ActiveModeActions` callables, so it unit-
 tests with no guardian, no camera, no motors. Times are ``time.monotonic()``
 seconds, supplied by the caller.
 """
@@ -39,6 +39,7 @@ class ActiveModeActions:
     start_detection: Callable[[], object]         # webcam on; begin person detection
     stop_detection: Callable[[], object]          # webcam off
     terminate_conversation: Callable[[], object]  # end the spurious conv -> idle
+    play_dance: Callable[[], object]              # play dance (when person detected in active)
 
 
 class ActiveModeController:

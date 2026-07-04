@@ -35,16 +35,6 @@ from pydantic import BaseModel, ConfigDict
 # test route never imports cv2 or touches the live camera contract.
 import base64 as _b64
 _TINY_JPEG = _b64.b64decode(
-
-
-def _write_activity_marker(message: str) -> None:
-    """Write activity marker so it shows in top navbar via WS (same as control routes)."""
-    try:
-        p = Path("/tmp/announce/last.ts")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(f"{time.time()}\n{message}\n")
-    except Exception:
-        pass
     "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
     "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEB"
     "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAAR"
@@ -58,6 +48,16 @@ def _write_activity_marker(message: str) -> None:
     "hYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk"
     "5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD+/iiiigD/2Q=="
 )
+
+
+def _write_activity_marker(message: str) -> None:
+    """Write activity marker so it shows in top navbar via WS (same as control routes)."""
+    try:
+        p = Path("/tmp/announce/last.ts")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{time.time()}\n{message}\n")
+    except Exception:
+        pass
 
 
 
