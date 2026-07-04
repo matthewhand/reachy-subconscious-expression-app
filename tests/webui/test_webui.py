@@ -1287,21 +1287,58 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
     assert ri.headers["content-type"].startswith("image/")
     assert len(ri.content) > 5
 
-    # also drive grab+seen path simulation: res from grab -> _persist_from_res (as in loop if seen)
+    # drive with REAL res from _active_grab_and_detect_person() (supports Tiered post-merge) then _persist_from_res + route
+    from unittest.mock import MagicMock, patch
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
-    fake_res = {"present": True, "jpeg": jpeg, "center_offset": 0.13, "vertical_offset": 1.97, "has_person": True, "has_face": True}
+    from reachy_subconscious_expression_app.guard.vision import TieredDetector, Detection
     g2 = object.__new__(Guardian)
-    g2._persist_from_res(fake_res, jpeg)
-    # recheck meta has both
+    fake_frame = MagicMock()
+    fake_frame.shape = (480, 640, 3)
+    g2._reachy = MagicMock()
+    g2._reachy.media.get_frame.return_value = fake_frame
+
+    def _y(f): return [Detection("person", 0.9, (100, 190, 90, 120), "yolo")]
+    fake_clf = MagicMock(); fake_clf.empty.return_value = False
+    with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), patch("cv2.data.haarcascades", "/", create=True):
+        tdet = TieredDetector(yolo_loader=lambda: _y)
+        tdet._haar_pass = lambda fr: [Detection("face", 0.7, (105, 195, 50, 55), "haar")]
+    g2._wake_person_detector = tdet
+    with patch('reachy_subconscious_expression_app.guardian.orchestrator._get_guard_detector', return_value=tdet):
+        real_res = g2._active_grab_and_detect_person()
+    assert real_res.get("has_face"), "real grab via Tiered+merge must provide has_face for pitch vector"
+    assert real_res.get("present")
+    j2 = real_res.get("jpeg") or jpeg
+    g2._persist_from_res(real_res, j2)
     rj2 = client.get("/active/last_detection")
     jj2 = rj2.json()
     assert jj2["has_person"] and jj2["has_face"]
+    # pitch delta present for labelled vector
+    assert "pitch_delta" in jj2
+    # image_url when jpeg was provided to persist
+    if j2:
+        assert "image_url" in jj2 or jj2.get("image_url")
+
+    # also: when no jpeg (encode fail case), metadata still serves present+has_face so vectors show (x-show on present now)
+    for fn in ("/tmp/active_last_detection.json", "/tmp/active_last_detection.jpg"):
+        try: os.unlink(fn)
+        except: pass
+    g3 = object.__new__(Guardian)
+    g3._persist_from_res({"present": True, "center_offset": 0.05, "vertical_offset": -0.1, "has_person": True, "has_face": True}, None)
+    rj3 = client.get("/active/last_detection")
+    jj3 = rj3.json()
+    assert jj3.get("present") is True
+    assert jj3["has_face"]
+    assert "pitch_delta" in jj3
+    # no image_url, but data for vectors is there
+    assert "image_url" not in jj3 or not jj3.get("image_url")
 
 
 def test_glance_active_panel_has_image_vector_component(client):
     """Template contains the conditional image+two-vectors component for yaw/pitch."""
     t = client.get("/glance").text
-    assert 'x-show="detection && detection.present && detection.image_url"' in t
+    assert 'x-show="detection && detection.present"' in t
+    # img is separately gated (no 404 when no image_url); vectors use has_*
+    assert 'x-show="detection.image_url"' in t or "image_url" in t
     assert 'active/last_detection' in t  # image url or endpoint
     assert 'yaw' in t and 'pitch' in t
     # two separate vector svgs

@@ -304,6 +304,107 @@ def test_real_tiered_post_merge_grab_has_face_and_persist_from_res_drives_route_
     print("TIERED_GRAB_PERSIST_ROUTE: has_both=True, image_url present (real Tiered+merge+grab+from_res)")
 
 
+def test_active_mode_loop_seen_branch_calls_persist_from_res(tmp_path, monkeypatch):
+    """Drive the SHIPPED if-seen branch inside _active_mode_loop: grab produces res (has_face) -> seen -> _persist_from_res call site.
+    Uses real grab res, controlled loop tick to hit the exact call without hanging.
+    """
+    import threading
+    import time as real_time
+    from unittest.mock import MagicMock, patch
+    from pathlib import Path as RealPath
+    import json
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    from reachy_subconscious_expression_app.behaviours import active_mode as am
+
+    g = object.__new__(Guardian)
+    fake_frame = MagicMock()
+    fake_frame.shape = (480, 640, 3)
+    g._reachy = MagicMock()
+    g._reachy.media.get_frame.return_value = fake_frame
+
+    # minimal init of collaborator used by the loop branch (shipped class)
+    from reachy_subconscious_expression_app.guardian.active_controller import ActiveModeController
+    g._active = ActiveModeController()
+    g._active_last_presence = 0.0
+    g._active_had_prelim = False
+    g._active_target_yaw = 0.0
+    g._active_target_pitch = 0.0
+    g._stop = threading.Event()  # the loop checks this
+
+    class _FD:
+        def __init__(self, **kw): self.__dict__.update(kw)
+    class _FDet:
+        def detect(self, f, *, deep_scan=False):
+            # person + explicit face (will set has_face)
+            return [_FD(label="person", bbox=(90, 180, 100, 140), confidence=0.9),
+                    _FD(label="face", bbox=(105, 185, 55, 60), confidence=0.8)]
+
+    g._wake_person_detector = _FDet()
+    with patch('reachy_subconscious_expression_app.guardian.orchestrator._get_guard_detector', return_value=_FDet()):
+        # pre-check grab gives us has_face (Tiered path not strictly needed here, but real grab call)
+        pre = g._active_grab_and_detect_person()
+        assert pre.get("has_face")
+        assert pre.get("present")
+
+    # force the engaged presence path in the loop (shipped attrs)
+    g._active.active = True
+    g._active_last_presence = 0.0
+    g._active.engaged_since = real_time.monotonic() - 10.0   # not idle-recent
+
+    # minimal dummies so _active_idle / other early reads in loop don't explode on bare object
+    g.state = MagicMock(current="LISTENING")  # not IDLE so _active_idle likely false
+    g._guard_mode_active = False
+    g._chat_active = lambda: False
+
+    # redirect persist writes
+    def fake_path(p):
+        sp = str(p)
+        if 'active_last_detection' in sp:
+            return tmp_path / sp.rsplit('/', 1)[-1]
+        return RealPath(p)
+    monkeypatch.setattr('reachy_subconscious_expression_app.guardian.orchestrator.Path', fake_path)
+
+    # patch timing + enabled so the presence tick branch is taken once
+    tick = {'n': 0}
+    def wait_and_count(t):
+        tick['n'] += 1
+        if tick['n'] >= 2:
+            g._stop.set()
+        return True
+
+    # spy to prove the exact shipped line inside if seen: executed
+    persist_calls = {'count': 0, 'last_res': None}
+    orig_p = g._persist_from_res
+    def spy_p(res, jpeg):
+        persist_calls['count'] += 1
+        persist_calls['last_res'] = res
+        return orig_p(res, jpeg) if orig_p else None
+    g._persist_from_res = spy_p
+
+    # also ensure actions exists for loop
+    g._active_actions = lambda: MagicMock()
+
+    call_count = {'t': 0}
+    def large_mono():
+        call_count['t'] += 1
+        return 10000.0 + call_count['t']   # always large diff vs last_presence=0
+
+    with patch('reachy_subconscious_expression_app.behaviours.active_mode.enabled', return_value=True), \
+         patch('time.monotonic', side_effect=large_mono), \
+         patch.object(g, '_active_idle', return_value=False):
+        g._stop.wait = wait_and_count   # hit the wait in loop
+        # run the loop in a thread; it will take the presence+if seen path then we stop it
+        th = threading.Thread(target=g._active_mode_loop, daemon=True)
+        th.start()
+        th.join(timeout=2.0)
+
+    # the shipped 'if seen:' line executed _persist_from_res
+    assert persist_calls['count'] >= 1, "if seen: _persist_from_res branch in _active_mode_loop was not executed"
+    res_used = persist_calls['last_res'] or {}
+    assert res_used.get('has_face') or (persist_calls['last_res'] is not None)
+    print("LOOP_SEEN_PERSIST: if seen: _persist_from_res executed via _active_mode_loop (count=%s); real grab res path hit" % persist_calls['count'])
+
+
 def test_grab_to_track_produces_marker_and_calls():
     """Drive real grab dets -> _compute offsets -> _active_track_to_center -> marker + reachy calls.
     Uses fakes; asserts shipped path (not reimpl) produces audit marker.

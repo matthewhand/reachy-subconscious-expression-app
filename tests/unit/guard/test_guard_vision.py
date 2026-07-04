@@ -94,34 +94,51 @@ def test_haar_bbox_scaled_back_to_original_resolution(monkeypatch):
 
 
 def test_deep_scan_triggers_on_haar_hit(monkeypatch):
+    from unittest.mock import MagicMock, patch
     yolo_box = Detection("person", 0.9, (100, 100, 50, 120), "yolo")
-    det = TieredDetector(yolo_loader=_fake_yolo([yolo_box]))
+    fake_clf = MagicMock()
+    fake_clf.empty.return_value = False
+    with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), \
+         patch("cv2.data.haarcascades", "/nonexistent/", create=True):
+        det = TieredDetector(yolo_loader=_fake_yolo([yolo_box]))
 
-    # Force a Haar hit that overlaps the YOLO person box.
-    monkeypatch.setattr(
-        det,
-        "_haar_pass",
-        lambda frame: [Detection("face", 0.5, (105, 100, 45, 110), "haar")],
-    )
+        # Force a Haar hit that overlaps the YOLO person box.
+        monkeypatch.setattr(
+            det,
+            "_haar_pass",
+            lambda frame: [Detection("face", 0.5, (105, 100, 45, 110), "haar")],
+        )
 
-    out = det.detect(_blank_frame())
-    # YOLO ran because Haar found a candidate; the overlapping coarse Haar hit
-    # is deduped in favour of the precise YOLO 'person'.
-    assert [d.source for d in out] == ["yolo"]
-    assert out[0].label == "person"
+        out = det.detect(_blank_frame())
+    # YOLO ran because Haar found a candidate. For 'face' label we keep the
+    # haar hit (special case in _merge) so has_face/pitch vector can be shown;
+    # non-face overlapping haar are dropped.
+    sources = [d.source for d in out]
+    labels = [d.label for d in out]
+    assert "yolo" in sources
+    assert "person" in labels
+    # face kept on overlap (for webui person/face vectors)
+    assert "haar" in sources
+    assert "face" in labels
 
 
 def test_deep_scan_forced_by_cadence_without_haar_hit():
+    from unittest.mock import MagicMock, patch
     yolo_box = Detection("dog", 0.8, (10, 10, 40, 40), "yolo")
-    det = TieredDetector(yolo_loader=_fake_yolo([yolo_box]))
-    # No Haar hit on a blank frame, but caller asks for a deep scan.
-    out = det.detect(_blank_frame(), deep_scan=True)
+    fake_clf = MagicMock()
+    fake_clf.empty.return_value = False
+    with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), \
+         patch("cv2.data.haarcascades", "/nonexistent/", create=True):
+        det = TieredDetector(yolo_loader=_fake_yolo([yolo_box]))
+        # No Haar hit on a blank frame, but caller asks for a deep scan.
+        out = det.detect(_blank_frame(), deep_scan=True)
     assert len(out) == 1
     assert out[0].label == "dog"
     assert out[0].source == "yolo"
 
 
 def test_no_deep_scan_when_no_haar_hit_and_no_cadence():
+    from unittest.mock import MagicMock, patch
     # The fake yolo would return a box, but it must NOT be called: no Haar hit
     # and deep_scan=False -> Haar-only result (empty here).
     called = {"n": 0}
@@ -133,16 +150,25 @@ def test_no_deep_scan_when_no_haar_hit_and_no_cadence():
 
         return infer
 
-    det = TieredDetector(yolo_loader=loader)
-    out = det.detect(_blank_frame(), deep_scan=False)
+    fake_clf = MagicMock()
+    fake_clf.empty.return_value = False
+    with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), \
+         patch("cv2.data.haarcascades", "/nonexistent/", create=True):
+        det = TieredDetector(yolo_loader=loader)
+        out = det.detect(_blank_frame(), deep_scan=False)
     assert out == []
     assert called["n"] == 0
 
 
 def test_dedupe_keeps_yolo_drops_overlapping_haar():
+    from unittest.mock import MagicMock, patch
     yolo = [Detection("person", 0.9, (100, 100, 50, 100), "yolo")]
-    det = TieredDetector(yolo_loader=_fake_yolo(yolo))
-    # haar overlaps the yolo box heavily
+    fake_clf = MagicMock()
+    fake_clf.empty.return_value = False
+    with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), \
+         patch("cv2.data.haarcascades", "/nonexistent/", create=True):
+        det = TieredDetector(yolo_loader=_fake_yolo(yolo))
+    # haar overlaps the yolo box heavily (body, not face -> dropped)
     det_haar = [Detection("body", 0.5, (102, 100, 48, 98), "haar")]
     merged = vision._merge(det_haar, yolo)
     assert len(merged) == 1
