@@ -252,11 +252,11 @@ DEFAULT_WAKE_MODELS: list[str] = [
     # (mirrors how okay_computer is excluded as the help word).
     GUARD_WAKE_MODEL,      # alexa -> Guard mode (action, not a persona)
     # NOTE: `hey_monster` (-> Boris) is intentionally NOT armed. Its bundled
-    # .tflite is incompatible with the pymicro_wakeword runtime — every audio
-    # chunk raises `ValueError: can only convert an array of size 1 to a Python
-    # scalar` (output tensor size != 1), so it can never fire and floods the
-    # log. Boris stays selectable manually on the Personas tab; re-arm once a
-    # working model ships (tracked in STATUS M67 notes).
+    # .tflite is incompatible with the microWakeWord runtime (pymicro_wakeword)
+    # — every audio chunk raises `ValueError: can only convert an array of size
+    # 1 to a Python scalar` (output tensor size != 1), so it can never fire and
+    # floods the log. Boris stays selectable manually on the Personas tab;
+    # re-arm once a working model ships (tracked in STATUS M67 notes).
 ]
 
 
@@ -270,6 +270,9 @@ def resolve_wake_models(
           > ``REACHY_WAKE_MODELS`` env (CSV)
           > ``DEFAULT_WAKE_MODELS``
 
+    Respects the chosen "library" (micro/open) from armed-set: only models
+    for the current library are returned (via filtered list_models).
+
     The file override is validated + default-first ordered by
     ``armed_set.armed_override``; an unusable file (absent / corrupt / no
     valid names) falls through to the historical env chain. Env parsing:
@@ -279,6 +282,7 @@ def resolve_wake_models(
     explicit ``env_value`` (tests) skips the file override — it asks
     specifically for the env-parse behaviour.
     """
+    lib = wake_armed_set.effective_library()
     if env_value is None:
         # M67 — the operator's file-backed armed-set wins over everything.
         try:
@@ -291,10 +295,12 @@ def resolve_wake_models(
         env_value = os.environ.get("REACHY_WAKE_MODELS", "")
     raw = [tok.strip() for tok in env_value.split(",") if tok.strip()]
     if not raw:
-        return list(DEFAULT_WAKE_MODELS)
+        # default also filtered by library
+        avail = available or wakeword_registry.list_models(library=lib)
+        return [n for n in DEFAULT_WAKE_MODELS if n in set(avail.keys())] or [DEFAULT_WAKE]
     if available is None:
         try:
-            available = wakeword_registry.list_models()
+            available = wakeword_registry.list_models(library=lib)
         except Exception:
             log.exception("could not list wake models for validation; "
                           "using requested set as-is")
@@ -307,7 +313,7 @@ def resolve_wake_models(
         else:
             log.warning(
                 "REACHY_WAKE_MODELS: unknown wake model %r — skipping "
-                "(have %s)", name, sorted(known),
+                "(have %s for lib=%s)", name, sorted(known), lib,
             )
     if not valid:
         log.warning(

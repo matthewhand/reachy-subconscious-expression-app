@@ -19,6 +19,9 @@ are byte-identical (see ``routers/mcp_bridges.py`` for the pattern).
 
 from __future__ import annotations
 
+import time
+from pathlib import Path
+
 from fastapi import Form
 from fastapi.responses import JSONResponse
 
@@ -27,6 +30,18 @@ from fastapi.responses import JSONResponse
 # server.py imports as ``from ..core import live_contracts``. Routers live one
 # package deeper (webui.routers), hence ``...``.
 from ...core import live_contracts
+
+
+def _write_activity_marker(message: str) -> None:
+    """Write a short activity message so it appears in the top navbar via
+    /ws/state signals.last_announce (and can be followed by animation
+    messages from the subconscious)."""
+    try:
+        p = Path("/tmp/announce/last.ts")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{time.time()}\n{message}\n")
+    except Exception:
+        pass  # best effort, never break UI actions
 
 
 def register(app) -> None:
@@ -57,6 +72,7 @@ def register(app) -> None:
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")
             log.info("sleep request written (reason=%s)", reason)
+            _write_activity_marker(f"UI: requested sleep ({reason})")
             return JSONResponse({"ok": True, "action": "sleep", "reason": reason})
         except Exception as e:
             log.exception("sleep request failed")
@@ -108,6 +124,7 @@ def register(app) -> None:
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")
             log.info("control: terminate_conversation verb written")
+            _write_activity_marker("UI: terminated conversation")
             return JSONResponse({"ok": True, "verb": live_contracts.VERB_TERMINATE_CONV})
         except Exception as e:
             log.exception("terminate_conversation request failed")
@@ -135,6 +152,7 @@ def register(app) -> None:
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")
             log.info("control: enter_guard verb written")
+            _write_activity_marker("UI: requested guard mode")
             return JSONResponse({"ok": True, "verb": live_contracts.VERB_ENTER_GUARD})
         except Exception as e:
             log.exception("guard_enter request failed")
@@ -152,6 +170,7 @@ def register(app) -> None:
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")
             log.info("control: exit_guard verb written")
+            _write_activity_marker("UI: exited guard mode")
             return JSONResponse({"ok": True, "verb": live_contracts.VERB_EXIT_GUARD})
         except Exception as e:
             log.exception("guard_exit request failed")
@@ -227,6 +246,7 @@ def register(app) -> None:
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")
             log.info("wake request written (reason=%s)", reason)
+            _write_activity_marker(f"UI: requested wake ({reason})")
             return JSONResponse({"ok": True, "action": "wake", "reason": reason})
         except Exception as e:
             log.exception("wake request failed")

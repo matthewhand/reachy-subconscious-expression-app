@@ -118,7 +118,17 @@
   <script>
   (function () {
     document.querySelectorAll('details.collapsible[data-collapsible]').forEach(function (d) {
-      var key = 'collapsible-open:' + d.getAttribute('data-collapsible');
+      var sid = d.getAttribute('data-collapsible');
+      var key = 'collapsible-open:' + sid;
+      // Archived personas are hidden by default (unless server set open via ?debug).
+      // Do not restore from localStorage for it, to avoid "showing by default" after past use.
+      if (sid === 'personas-archived') {
+        // still allow saving toggle if user opens during this session, but next loads reset to default
+        d.addEventListener('toggle', function () {
+          localStorage.setItem(key, d.open ? 'true' : 'false');
+        });
+        return;
+      }
       var saved = localStorage.getItem(key);
       if (saved === 'true') d.open = true;
       else if (saved === 'false') d.open = false;

@@ -81,8 +81,9 @@
 
 {% if archived %}
 <div style="margin-top:14px">
-{% call collapsible('Archived personas', 'personas-archived', count=archived|length, open=False,
-        hint='still respond to their wake-word — hidden to keep the default set simple') %}
+{% set open_archived = debug if debug is defined else False %}
+{% call collapsible('Archived personas', 'personas-archived', count=archived|length, open=open_archived,
+        hint='still respond to their wake-word — hidden to keep the default set simple (open with ?debug=1)') %}
   <p class="muted" style="font-size:11px;margin:0 0 8px">
     These are fully functional (their wake-word still summons them); they're tucked away so new
     users aren't overwhelmed. Scores &amp; rationale live in

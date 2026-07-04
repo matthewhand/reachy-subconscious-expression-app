@@ -3438,14 +3438,20 @@ class Guardian:
                     return
                 self._on_wake_event(model, score=1.0)
             elif action == live_contracts.VERB_ENTER_GUARD:
-                # Idempotent enter: only call _handle_guard_wake (which wakes
-                # from SLEEPING if needed, then enters guard) when guard is not
-                # already active. Using "webui" as the model_name since this
-                # comes from a dashboard request rather than a wake-word.
+                # Idempotent for state, but for explicit UI clicks on the Guard
+                # tab we still want to re-trigger the entry animation/gesture
+                # even if already in guard mode.
                 if not self._guard_mode_active:
                     self._handle_guard_wake("webui")
                 else:
-                    log.info("enter_guard verb: guard already active, no-op")
+                    log.info("enter_guard verb: guard already active — re-triggering entry animation for UI click")
+                    try:
+                        self._enqueue_announce_desire(
+                            "Entering guard mode. I'll keep watch.",
+                            reason="guard", with_primitive=True,
+                        )
+                    except Exception:
+                        log.debug("replay guard entry announce failed (non-fatal)", exc_info=True)
             elif action == live_contracts.VERB_EXIT_GUARD:
                 # Idempotent exit: mirror enter_guard — only toggle if active.
                 if self._guard_mode_active:

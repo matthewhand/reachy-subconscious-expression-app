@@ -145,10 +145,13 @@ def _wakeword_library(json_path: Path) -> str:
 
 def wake_words(selected_name: str = "okay_nabu",
                armed_names: set[str] | None = None,
-               default_name: str | None = None) -> list[WakeWord]:
+               default_name: str | None = None,
+               library: str | None = None) -> list[WakeWord]:
     """List bundled wake words discovered in WAKEWORDS_DIR.
 
     Each is a .json + .tflite pair. Names ending in 'stop' are stop-words.
+
+    If library given, only those matching the (configurable) engine pref.
 
     M67 — when ``armed_names`` is given (the interactive tab), each row also
     carries armed / is_default / broken(+reason) / mode; ``selected`` then
@@ -162,11 +165,16 @@ def wake_words(selected_name: str = "okay_nabu",
     if not WAKEWORDS_DIR.exists():
         return []
     items: list[WakeWord] = []
-    for json_path in sorted(WAKEWORDS_DIR.glob("*.json")):
+    json_paths = list(WAKEWORDS_DIR.glob("*.json"))
+    if library == "openWakeWord":
+        json_paths += list((WAKEWORDS_DIR / "openWakeWord").glob("*.json"))
+    for json_path in sorted(json_paths):
         name = json_path.stem
         if name == "openWakeWord":
             continue
         lib = _wakeword_library(json_path)
+        if library is not None and lib != library:
+            continue
         armed = (name in armed_names) if armed_names is not None else False
         items.append(WakeWord(
             name=name,

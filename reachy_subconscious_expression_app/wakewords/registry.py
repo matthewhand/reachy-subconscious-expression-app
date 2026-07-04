@@ -11,7 +11,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 
 log = logging.getLogger("wakewords")
 
@@ -67,21 +67,36 @@ def _classify_library(json_path: Path) -> Library:
     return "microWakeWord"
 
 
-def list_models(models_dir: Path = MODELS_DIR) -> dict[str, WakeModel]:
-    """Discover all bundled models keyed by name."""
+def list_models(models_dir: Path = MODELS_DIR, library: Optional[str] = None) -> dict[str, WakeModel]:
+    """Discover all bundled models keyed by name.
+
+    If library given (from effective_library()), only return models whose
+    declared library matches the configurable preference.
+    """
     if not models_dir.exists():
         log.warning("models dir %s does not exist", models_dir)
         return {}
     out: dict[str, WakeModel] = {}
-    for json_path in sorted(models_dir.glob("*.json")):
+    json_paths = list(models_dir.glob("*.json"))
+    if library == "openWakeWord":
+        json_paths += list((models_dir / "openWakeWord").glob("*.json"))
+    for json_path in sorted(json_paths):
         name = json_path.stem
+        if name == "openWakeWord":
+            continue  # subdir data, not a model name
         weights = models_dir / f"{name}.tflite"
         if not weights.exists():
-            log.warning("model %s missing .tflite weights; skipping", name)
+            # for open sub, weights may be in sub too
+            weights = json_path.with_suffix(".tflite")
+            if not weights.exists():
+                log.warning("model %s missing .tflite weights; skipping", name)
+                continue
+        lib = _classify_library(json_path)
+        if library is not None and lib != library:
             continue
         out[name] = WakeModel(
             name=name,
-            library=_classify_library(json_path),
+            library=lib,
             config_path=json_path,
             weights_path=weights,
             is_stop_word=(name == STOP_WORD_NAME),
@@ -94,6 +109,8 @@ def load(name: str, models_dir: Path = MODELS_DIR):
 
     For microWakeWord: returns a MicroWakeWord with .process_streaming(features).
     For openWakeWord:  returns an OpenWakeWord with similar streaming API.
+    The global library pref (from armed_set) is used to filter which names
+    are resolved/armed; per-model type still determines the exact loader.
     Raises ValueError if name is unknown.
     """
     models = list_models(models_dir)
@@ -104,4 +121,6 @@ def load(name: str, models_dir: Path = MODELS_DIR):
         from pymicro_wakeword import MicroWakeWord
         return MicroWakeWord.from_config(m.config_path)
     from pyopen_wakeword import OpenWakeWord
-    return OpenWakeWord.from_model(m.weights_path)
+    # weights may be in subdir for open models
+    wpath = m.weights_path if m.weights_path.exists() else m.config_path.with_suffix(".tflite")
+    return OpenWakeWord.from_model(wpath)

@@ -283,7 +283,7 @@ def test_wakeword_default_source_is_on_device():
     row = _row(routing_mod.build_routing_board(), "wakeword_stt")
     assert row["kind"] == "local"
     assert row["source"] == "default"
-    assert row["active_backend"] == "on-device (pymicro/pyopen)"
+    assert row["active_backend"] == "on-device (microWakeWord)"
     assert "armed" in row["detail"]
     assert "no network STT override" in row["detail"]
 
@@ -299,7 +299,7 @@ def test_wakeword_env_source(monkeypatch):
 def test_wakeword_file_source_beats_env(monkeypatch):
     from reachy_subconscious_expression_app.wakewords import armed_set
     monkeypatch.setenv("REACHY_WAKE_MODELS", "okay_nabu,hey_luna")
-    armed_set.set_armed(["hey_mycroft"], default="hey_mycroft")
+    armed_set.set_armed(["hey_mycroft"], default="hey_mycroft", library="microWakeWord")
     row = _row(routing_mod.build_routing_board(), "wakeword_stt")
     assert row["source"] == "file"
     assert "1 wake-word(s) armed" in row["detail"]

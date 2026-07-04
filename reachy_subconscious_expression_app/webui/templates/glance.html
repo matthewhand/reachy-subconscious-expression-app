@@ -60,13 +60,15 @@
       </button>
       <div class="recent-stack">
         <template x-for="(p, idx) in recentSlots" :key="idx">
-          <button x-show="p" class="recent-persona-btn"
-                  @click="selectPersona(p)"
-                  :title="p.name || p.id"
-                  :class="{ 'recent--current': currentPersona && (currentPersona.id === p.id || currentPersona.name === p.name) }">
-            <span x-text="shortName(p)"></span>
-          </button>
-          <div x-show="!p" class="recent-placeholder"></div>
+          <div class="recent-slot">
+            <button x-show="p" class="recent-persona-btn"
+                    @click="selectPersona(p)"
+                    :title="p.name || p.id"
+                    :class="{ 'recent--current': currentPersona && (currentPersona.id === p.id || currentPersona.name === p.name) }">
+              <span x-text="shortName(p)"></span>
+            </button>
+            <div x-show="!p" class="recent-placeholder"></div>
+          </div>
         </template>
       </div>
     </div>
@@ -329,13 +331,22 @@
   gap: 2px;
   min-width: 0;
 }
+.recent-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
 .recent-placeholder {
+  width: 100%;
+  height: 100%;
   border: 1px dashed var(--border);
   border-radius: 3px;
   opacity: 0.25;
 }
 .recent-persona-btn {
-  flex: 1;
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -351,6 +362,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-height: 0;
+  box-sizing: border-box;
 }
 .recent-persona-btn:hover { border-color: var(--accent); color: var(--fg); }
 .recent-persona-btn.recent--current { border-color: var(--accent); color: var(--accent); font-weight: 600; }
@@ -389,6 +401,26 @@ function glanceModes() {
     mcpServers: [],
     mcpCount: 14,
     editingPersona: null,
+
+    init() {
+      // React to /ws/state pushes for near-realtime updates (e.g. when the
+      // conversation agent calls go_to_sleep, the guardian transitions to
+      // SLEEPING and publishes; WS delivers it, this updates g/mode without
+      // waiting for the 4s poll or post-action load()).
+      window.addEventListener('ws-state-update', (e) => {
+        const s = e.detail;
+        if (s && s.guardian) {
+          this.g = {
+            state: s.guardian.state,
+            armed: s.guardian.wake_word_armed
+          };
+          this.mode = this.currentMode();
+        }
+        if (s && s.ambient_noise && s.ambient_noise.classification) {
+          this.noise = s.ambient_noise.classification;
+        }
+      });
+    },
     stateColor(s) {
       const m = { SLEEPING:'var(--state-sleeping)', IDLE:'var(--state-idle)',
         LISTENING:'var(--state-listening)', THINKING:'var(--state-animating)',
@@ -586,8 +618,10 @@ function glanceModes() {
           }
           // Always wake/ack so mode switch produces a visible animation (flick)
           // even when already awake. The backend treats non-sleep as a no-op
-          // + ack gesture.
-          const rWake = await this._fetch('/wake', { method: 'POST' });
+          // + ack gesture. Send reason so backend can write a nice activity marker
+          // that appears in top navbar via WS.
+          const fd = new FormData(); fd.append('reason', 'mode-switch:idle');
+          const rWake = await this._fetch('/wake', { method: 'POST', body: fd });
           if (!rWake.ok) success = false;
         } else if (target === 'active') {
           let r = await this._fetch('/guard/exit', { method: 'POST' });
@@ -598,7 +632,8 @@ function glanceModes() {
           // Always wake/ack so mode switch produces a visible animation (flick)
           // even when already awake. The backend treats non-sleep as a no-op
           // + ack gesture.
-          const rWake = await this._fetch('/wake', { method: 'POST' });
+          const fd = new FormData(); fd.append('reason', 'mode-switch:active');
+          const rWake = await this._fetch('/wake', { method: 'POST', body: fd });
           if (!rWake.ok) success = false;
         } else if (target === 'guard') {
           const cfg = Object.assign({ enabled: false, min_level: 'normal', presence_grace_s: 900, cooldown_s: 30 }, this.active || {});
@@ -838,10 +873,14 @@ function glanceModes() {
     },
 
     syncDetectionMode() {
-      if (this.listening === false) {
-        this.detectionMode = 'off';
-      } else if (this.active && this.active.enabled) {
+      // Active (noise-driven self-conversation) can be enabled independently of
+      // wakeword listening (which is optional). Prioritize active.enabled so
+      // switching into active mode enables conversation even if wakeword/mic
+      // was explicitly disabled.
+      if (this.active && this.active.enabled) {
         this.detectionMode = 'noise';
+      } else if (this.listening === false) {
+        this.detectionMode = 'off';
       } else {
         this.detectionMode = 'wakeword';
       }
@@ -849,7 +888,9 @@ function glanceModes() {
 
     async setDetectionMode(newMode) {
       this.detectionMode = newMode;
-      let listenEnabled = true;
+      // Wakeword listening is optional and independent of active (noise) mode.
+      // "noise" enables conversation via active without forcing wakeword on.
+      let listenEnabled = this.listening;
       let activeEnabled = false;
       if (newMode === 'off') {
         listenEnabled = false;
@@ -858,7 +899,7 @@ function glanceModes() {
         listenEnabled = true;
         activeEnabled = false;
       } else if (newMode === 'noise') {
-        listenEnabled = true;
+        // preserve current listening setting; just enable active conv
         activeEnabled = true;
       }
       try {

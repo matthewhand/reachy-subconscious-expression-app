@@ -193,8 +193,9 @@ def _probe_wakeword_stt() -> dict:
         source = "env"
     else:
         source = "default"
+    lib = armed_set.effective_library()
     return {"engine": "wakeword_stt",
-            "active_backend": "on-device (pymicro/pyopen)",
+            "active_backend": f"on-device ({lib})",
             "kind": "local",
             "detail": f"{len(resolved)} wake-word(s) armed; "
                       f"default '{default}'; no network STT override",

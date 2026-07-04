@@ -25,6 +25,9 @@ Lifecycle:
 The listener also tracks the stop-word in parallel so the conversation can
 be ended by voice during M8+. For now it only invokes the wake callback;
 the stop hook is wired in M8.
+
+The two libraries (configurable global pref + per-model type) are pymicro
+(TFLite) and pyopen (ONNX); see wakewords/registry and armed_set.
 """
 
 from __future__ import annotations
@@ -345,11 +348,25 @@ class WakeWordListener:
             "wake detectors active: %s", [name for name, _, _ in detectors],
         )
 
+        # Classify which models are open so we can feed them raw PCM instead of
+        # micro features (open models expect different input from the pyopen
+        # loader).
+        open_names = set()
+        try:
+            avail = wakeword_registry.list_models(self.models_dir)
+            for name, _, _ in detectors:
+                m = avail.get(name)
+                if m and m.library == "openWakeWord":
+                    open_names.add(name)
+        except Exception:
+            log.debug("could not classify open models for input dispatch", exc_info=True)
+
         # MicroWakeWordFeatures internally owns the 10ms-chunk buffer + the
         # MicroFrontend. process_streaming(audio_bytes) is a generator that
         # yields properly-shaped (1, 1, N) numpy frames whenever enough audio
-        # has accumulated. Zero or more per audio block; we pass each to every
-        # loaded detector.
+        # has accumulated. Zero or more per audio block; we pass the features
+        # to micro detectors and raw PCM bytes to openWakeWord detectors (they
+        # expect different input).
         features_gen = MicroWakeWordFeatures()
 
         # Pick the audio input device. Default to sounddevice's default (None)
@@ -449,11 +466,12 @@ class WakeWordListener:
                     # handles 10ms-chunk buffering + samples_read accounting,
                     # which is what we were doing wrong by hand before.
                     pcm = audio.flatten().tobytes()
-                    for detector_input in features_gen.process_streaming(pcm):
-                        # Fan the SAME features out to every loaded detector.
-                        # First one that fires wins; the global cooldown blocks
-                        # sibling hits on the same utterance.
-                        for name, detector, base_cutoff in detectors:
+                    micro_frames = list(features_gen.process_streaming(pcm))
+                    for name, detector, base_cutoff in detectors:
+                        # Dispatch input by library: micro gets the feature frames
+                        # (0..N per block), open gets the raw PCM block bytes.
+                        inputs = [pcm] if name in open_names else micro_frames
+                        for detector_input in inputs:
                             # M89 — sleep→wake sensitivity curve. When engaged we
                             # RAISE the detector's own probability_cutoff (the
                             # cleanest seam: MicroWakeWord fires on

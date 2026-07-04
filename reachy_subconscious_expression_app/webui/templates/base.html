@@ -30,11 +30,50 @@
     noiseColor(c) {
       return ({ silent: '#6b7280', quiet: '#84d68a', normal: '#f9c66b', loud: '#ff6b7a' })[c] || '#6b7280';
     },
+    /* Notification indicator + modal. Uses wsState.queue.pending for the live
+       sticker count (updated over /ws/state) and fetches /notify/pending for
+       the detail list on click. */
+    showNotifModal: false,
+    notifItems: [],
+    _url(p) {
+      try {
+        const u = new URL(p, location.origin);
+        const t = new URLSearchParams(location.search).get('token');
+        if (t && !u.searchParams.has('token')) u.searchParams.set('token', t);
+        return u.toString();
+      } catch (e) { return p; }
+    },
+    _fetch(p, init) { return fetch(this._url(p), init); },
+    async showNotifs() {
+      this.showNotifModal = true;
+      try {
+        const r = await this._fetch('/notify/pending');
+        const j = await r.json();
+        this.notifItems = (j && j.items) || [];
+      } catch (e) { this.notifItems = []; }
+    },
+    closeNotifs() { this.showNotifModal = false; },
+    async ackNotif(id) {
+      try {
+        const fd = new FormData();
+        fd.append('id', id);
+        await this._fetch('/notify/ack', { method: 'POST', body: fd });
+        const r = await this._fetch('/notify/pending');
+        const j = await r.json();
+        this.notifItems = (j && j.items) || [];
+      } catch (e) {}
+    },
   }" x-init="
   const connectWS = () => {
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     const ws = new WebSocket(`${proto}${location.host}/ws/state`);
-    ws.onmessage = e => { this.wsState = JSON.parse(e.data); };
+    ws.onmessage = e => {
+      this.wsState = JSON.parse(e.data);
+      // Dispatch as event so components like glance can react in realtime
+      // to state changes (sleep, idle, guard, active, etc.) without waiting
+      // for their own poll interval.
+      window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
+    };
     ws.onerror = () => console.warn('ws error');
     ws.onclose = () => {
       this.wsState = null;
@@ -83,6 +122,19 @@
           <span class="noise-rms" x-text="Math.round((wsState.ambient_noise.rms_now||0) * 1000)"></span>
         </span>
       </template>
+      <!-- Notification bell with pending count sticker. Click opens list of
+           recent/pending (upcoming) notifications from /notify/pending.
+           Badge driven live from wsState.queue (which includes pending + urgent_pending). -->
+      <button type="button" @click="showNotifs()" class="btn notif-btn"
+              data-testid="topbar-notifications"
+              title="Notifications — click for pending / upcoming"
+              style="position:relative; padding: 3px 7px; font-size:15px; line-height:1">
+        🔔
+        <span x-show="wsState && wsState.queue && wsState.queue.pending > 0"
+              class="notif-badge"
+              x-text="wsState.queue.pending"
+              :title="'pending: ' + (wsState.queue.pending||0) + ' (urgent: ' + (wsState.queue.urgent_pending||0) + ')'"></span>
+      </button>
       <a href="/settings" class="btn" data-testid="topbar-settings"
          title="All configuration in one place">⚙ Settings</a>
       <button type="button" class="btn-estop"
@@ -115,6 +167,14 @@
       <template x-if="wsState && wsState.current_milestone">
         <span class="chip chip--milestone"
               x-text="wsState.current_milestone.id + ' — ' + wsState.current_milestone.title"></span>
+      </template>
+      <!-- Most recent activity / announce from backend (via /ws/state signals.last_announce).
+           Updated when UI requests mode changes (writes marker) and when animations/
+           greets are spoken (motion executor writes the announce_text). -->
+      <template x-if="wsState && wsState.signals && wsState.signals.last_announce">
+        <span class="chip" style="font-size:9px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+              :title="wsState.signals.last_announce.message"
+              x-text="wsState.signals.last_announce.message"></span>
       </template>
     </div>
   </header>
@@ -151,14 +211,39 @@
     <span class="muted">design: ~/reachy-boot/DESIGN.md</span>
   </footer>
 
-  <!-- Alpine loads LAST so page-specific component factories (registered by
-       defer scripts inside the content block, e.g. express_picker.js, and the
-       topbar_thumb.js above) are defined on window before Alpine auto-starts.
-       Alpine's bundle ends with queueMicrotask(() => Alpine.start()), which
-       fires as soon as its own script runs; loaded in <head> it walked the DOM
-       and evaluated every x-data BEFORE those factories existed, permanently
-       killing those components ("expressPicker is not defined"). defer
-       preserves document order, so placing it here runs it after them. -->
+  <!-- Global notifications modal (driven from topbar bell). Shows pending/upcoming
+       from /notify/pending. Supports Ack for urgent items (stops re-announce). -->
+  <div x-show="showNotifModal" class="notif-modal" @click="closeNotifs()"
+       style="position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; display:flex; align-items:center; justify-content:center; padding:12px">
+    <div @click.stop class="notif-panel"
+         style="background:var(--bg); border:1px solid var(--border); border-radius:8px; width:100%; max-width:480px; max-height:70vh; overflow:auto; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,0.4)">
+      <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px">
+        <strong style="font-size:15px">Notifications</strong>
+        <span class="chip" x-text="notifItems.length + ' pending'"></span>
+        <button @click="closeNotifs()" style="margin-left:auto; font-size:11px; padding:2px 8px">Close</button>
+      </div>
+      <div x-show="!notifItems || notifItems.length === 0" class="muted" style="font-size:13px">No pending notifications right now.</div>
+      <template x-for="n in notifItems" :key="n.id">
+        <div style="margin-bottom:8px; padding:8px; border:1px solid var(--border); border-radius:6px; background:var(--bg-2); font-size:13px">
+          <div>
+            <strong x-text="n.title || (n.message ? n.message.substring(0,80) : 'Notification')"></strong>
+            <span x-show="n.urgency" class="chip" style="font-size:10px; margin-left:6px" x-text="n.urgency"></span>
+          </div>
+          <div x-show="n.message && n.title" class="muted" style="font-size:12px; margin:2px 0" x-text="n.message"></div>
+          <div style="font-size:10px; color:#888; display:flex; gap:8px; align-items:center; margin-top:4px">
+            <span x-text="n.source || ''"></span>
+            <span x-text="n.received_at ? new Date(n.received_at*1000).toLocaleTimeString() : ''"></span>
+            <button @click="ackNotif(n.id)" style="font-size:10px; padding:1px 6px; margin-left:auto">Ack</button>
+          </div>
+        </div>
+      </template>
+      <div style="margin-top:8px; font-size:10px; color:var(--muted)">
+        Pending = not yet delivered. Urgent ones re-announce until Ack'd. Recent delivered appear in the diary/activations.
+      </div>
+    </div>
+  </div>
+
+  <!-- Alpine loads LAST ... -->
   <script defer src="/static/vendor/alpine.min.js"></script>
 </body>
 </html>

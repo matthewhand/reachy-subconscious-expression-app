@@ -1014,9 +1014,18 @@ def _notify_watchdog_if_attached(reachy: ReachyLike) -> None:
 
 def _speak(text: str, *, engine: str | None = None, voice: str | None = None,
            instructions: str | None = None) -> None:
-    """Speak via the configured TTS engine (M22). Best-effort; never raises."""
+    """Speak via the configured TTS engine (M22). Best-effort; never raises.
+    Also updates the last_announce marker so the top navbar (and WS clients)
+    see the activity message in realtime."""
     try:
         from ..tts import speak
         speak(text, engine=engine, voice=voice, instructions=instructions)
     except Exception:
         log.exception("TTS failed (text=%r)", text[:50])
+    # Update marker for UI activity feed (mode changes, animations, greets, etc.)
+    try:
+        p = Path("/tmp/announce/last.ts")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{time.time()}\n{text}\n")
+    except Exception:
+        pass  # never break playback for the marker

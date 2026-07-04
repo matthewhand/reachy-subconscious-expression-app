@@ -21,7 +21,7 @@ personas-file lesson, conftest 2026-06-05).
 
 File shape (hand-editable):
 
-    {"armed": ["okay_nabu", "hey_luna", ...], "default": "okay_nabu"}
+    {"armed": ["okay_nabu", "hey_luna", ...], "default": "okay_nabu", "library": "microWakeWord"}
 
 Writes are atomic (tmp + ``os.replace``, the motor_state/night_volume
 pattern) so the guardian's change-detection poll can never read a torn
@@ -67,8 +67,8 @@ BASENAME = "wake-armed.json"
 # badge + the 400 body). Do NOT try to load these; arming is refused.
 BROKEN_MODELS: dict[str, str] = {
     "hey_monster": (
-        "bundled .tflite is incompatible with the pymicro_wakeword runtime "
-        "(result.item() raises 'can only convert an array of size 1 to a "
+        "bundled .tflite is incompatible with the microWakeWord (pymicro_wakeword) "
+        "runtime (result.item() raises 'can only convert an array of size 1 to a "
         "Python scalar' on every chunk) — needs a replacement model before "
         "Boris is wake-summonable"
     ),
@@ -80,11 +80,11 @@ def armed_file() -> Path:
     return _persistent_path(ENV_FILE, BASENAME)
 
 
-def _available_names(available: dict | None = None) -> set[str]:
+def _available_names(available: dict | None = None, library: str | None = None) -> set[str]:
     """Names of actually-present model files (the validation universe)."""
     if available is None:
         try:
-            available = wakeword_registry.list_models()
+            available = wakeword_registry.list_models(library=library)
         except Exception:
             log.exception("could not list wake models for validation")
             return set()
@@ -103,6 +103,15 @@ def read() -> dict | None:
     except Exception:
         log.warning("%s unreadable — ignoring", p, exc_info=True)
     return None
+
+
+# Wakeword library / backend choice. Stored in the same armed file under
+# "library". "microWakeWord" (TFLite via pymicro_wakeword — default, Pi/embedded
+# friendly) vs "openWakeWord" (ONNX via pyopen_wakeword — higher accuracy but
+# more CPU). The listener/registry picks the loader per armed model, but a
+# global preference lets the UI filter available models and guide the user.
+SUPPORTED_LIBRARIES = ("microWakeWord", "openWakeWord")
+DEFAULT_LIBRARY = "microWakeWord"
 
 
 def _write(d: dict) -> None:
@@ -125,6 +134,9 @@ def armed_override(available: dict | None = None) -> list[str] | None:
     the caller falls through to the env/defaults chain. Unknown, broken and
     stop-word names in a hand-edited file are dropped with a WARN.
 
+    Respects the stored "library" (effective_library()) by only considering
+    models of that library (via filtered available).
+
     Ordering: the stored ``default`` (when armed) is moved to the FRONT —
     the listener exposes ``model_names[0]`` as its back-compat
     ``.model_name`` and the guardian mirrors it as ``.wake_model``, so
@@ -139,7 +151,8 @@ def armed_override(available: dict | None = None) -> list[str] | None:
             log.warning("%s: 'armed' must be a non-empty list — ignoring "
                         "override, falling back to env/defaults", armed_file())
         return None
-    known = _available_names(available)
+    lib = effective_library()
+    known = _available_names(available, library=lib)
     valid: list[str] = []
     for name in raw:
         name = str(name).strip()
@@ -155,7 +168,7 @@ def armed_override(available: dict | None = None) -> list[str] | None:
             continue
         if known and name not in known:
             log.warning("armed-set file lists unknown model %r — dropping "
-                        "(have %s)", name, sorted(known))
+                        "(have %s for library=%s)", name, sorted(known), lib)
             continue
         valid.append(name)
     if not valid:
@@ -178,6 +191,22 @@ def default_override() -> str | None:
     return default if isinstance(default, str) and default.strip() else None
 
 
+def library_override() -> str | None:
+    """The stored preferred wakeword library, or None if absent/invalid."""
+    d = read()
+    if d is None:
+        return None
+    lib = d.get("library")
+    if isinstance(lib, str) and lib.strip() in SUPPORTED_LIBRARIES:
+        return lib.strip()
+    return None
+
+
+def effective_library() -> str:
+    """Effective library to use for filtering / UI (stored > default)."""
+    return library_override() or DEFAULT_LIBRARY
+
+
 def effective_default(resolved: list[str]) -> str:
     """The default model given the RESOLVED armed list: the stored choice
     when it is actually armed, else the list head (matches the listener's
@@ -189,12 +218,15 @@ def effective_default(resolved: list[str]) -> str:
 
 
 def set_armed(armed: list[str], default: str | None = None,
+              library: str | None = None,
               available: dict | None = None) -> dict:
-    """WebUI write path: validate + persist the armed set (+ default).
+    """WebUI write path: validate + persist the armed set (+ default + library).
 
     Raises ValueError (the route 400s with the message) on: empty list,
     unknown name, the stop-word, a known-broken model (hey_monster — with
     the incompatibility explanation), or a default outside the armed set.
+    `library` if given must be one of SUPPORTED_LIBRARIES.
+    The armed list is filtered to the (target) library.
     Returns the persisted document.
     """
     cleaned: list[str] = []
@@ -206,8 +238,9 @@ def set_armed(armed: list[str], default: str | None = None,
         raise ValueError(
             "refusing to disarm ALL wake models — at least one must stay "
             "armed or the robot cannot be woken by voice")
-    known = _available_names(available)
-    for name in cleaned:
+    target_lib = library or effective_library()
+    known = _available_names(available, library=target_lib)
+    for name in list(cleaned):
         if name in BROKEN_MODELS:
             raise ValueError(
                 f"{name!r} cannot be armed: {BROKEN_MODELS[name]}")
@@ -216,19 +249,31 @@ def set_armed(armed: list[str], default: str | None = None,
                 f"{STOP_WORD_NAME!r} is the always-on stop-word, not an "
                 "armable wake model")
         if known and name not in known:
-            raise ValueError(
-                f"unknown wake model {name!r}; available: {sorted(known)}")
+            log.warning("dropping %r from armed (not in library=%s)", name, target_lib)
+            cleaned.remove(name)
+    if not cleaned:
+        raise ValueError(
+            f"after filtering for library={target_lib}, no armed models left")
     if default is not None:
         default = default.strip()
         if default not in cleaned:
             raise ValueError(
                 f"default {default!r} must be one of the armed models "
                 f"{cleaned}")
-    doc = {"armed": cleaned}
-    if default:
+    # Start from current (to preserve library when only updating armed/default)
+    doc = read() or {}
+    doc["armed"] = cleaned
+    if default is not None:
         doc["default"] = default
+    if library is not None:
+        library = library.strip()
+        if library not in SUPPORTED_LIBRARIES:
+            raise ValueError(
+                f"unknown library {library!r}; supported: {SUPPORTED_LIBRARIES}")
+        doc["library"] = library
     _write(doc)
-    log.info("armed-set persisted: armed=%s default=%s", cleaned, default)
+    log.info("armed-set persisted: armed=%s default=%s library=%s",
+             cleaned, doc.get("default"), doc.get("library"))
     return doc
 
 

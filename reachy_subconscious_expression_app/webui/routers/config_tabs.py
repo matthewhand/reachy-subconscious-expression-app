@@ -17,6 +17,8 @@ are captured from the live ``server`` module inside ``register(app)`` — see
 from __future__ import annotations
 
 import os
+import time
+from pathlib import Path
 
 # `Request` must be importable from THIS module's globals: FastAPI resolves a
 # handler's `request: Request` annotation via the handler's __globals__ (this
@@ -33,6 +35,16 @@ from pydantic import BaseModel, ConfigDict
 # test route never imports cv2 or touches the live camera contract.
 import base64 as _b64
 _TINY_JPEG = _b64.b64decode(
+
+
+def _write_activity_marker(message: str) -> None:
+    """Write activity marker so it shows in top navbar via WS (same as control routes)."""
+    try:
+        p = Path("/tmp/announce/last.ts")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f"{time.time()}\n{message}\n")
+    except Exception:
+        pass
     "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
     "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEB"
     "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAAR"
@@ -50,11 +62,12 @@ _TINY_JPEG = _b64.b64decode(
 
 
 class _WakeArmedBody(BaseModel):
-    """POST /wake_words/armed body (M67). ``default`` optional — omitted
-    keeps/derives the head of the armed list as the default."""
+    """POST /wake_words/armed body (M67). ``default`` and ``library``
+    optional — omitted keeps prior value (library defaults to microWakeWord)."""
     model_config = ConfigDict(extra="forbid")
     armed: list[str]
     default: str | None = None
+    library: str | None = None
 
 
 class _WakeModeBody(BaseModel):
@@ -173,10 +186,14 @@ def register(app) -> None:
             source = "env"
         else:
             source = "defaults"
-        names = sorted(list_models().keys())
+        lib = armed_set.effective_library()
+        lib_source = "file" if armed_set.library_override() is not None else "default"
+        names = sorted(list_models(library=lib).keys())
         return {
             "armed": resolved,
             "default": default,
+            "library": lib,
+            "library_source": lib_source,
             "source": source,
             "available": names,
             "broken": dict(armed_set.BROKEN_MODELS),
@@ -197,9 +214,11 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.identity.personas import (
             persona_for_wake,
         )
+        from reachy_subconscious_expression_app.wakewords import armed_set
         payload = _wake_armed_payload()
         words = src.wake_words(armed_names=set(payload["armed"]),
-                               default_name=payload["default"])
+                               default_name=payload["default"],
+                               library=payload["library"])
         # Map each wake-word id → its summoned persona (None if unmapped) so
         # the tab can show who answers each word, next to where they're armed.
         wake_to_persona = {w.name: persona_for_wake(w.name) for w in words}
@@ -214,12 +233,16 @@ def register(app) -> None:
             default_name=payload["default"],
             armed_source=payload["source"],
             modes=payload["modes"],
+            current_library=payload["library"],
+            library_source=payload.get("library_source", "default"),
+            supported_libraries=armed_set.SUPPORTED_LIBRARIES,
         )
 
     @app.get("/wake_words/armed", tags=["control"], dependencies=_FAMILY)
     async def get_wake_armed() -> dict:
         """M67 — the effective armed-set (resolved through the file > env >
-        defaults precedence chain) + which layer won + the broken map."""
+        defaults precedence chain) + which layer won + the broken map +
+        current library preference."""
         return _wake_armed_payload()
 
     @app.post("/wake_words/armed", tags=["control"], dependencies=_FAMILY,
@@ -234,7 +257,7 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.wakewords import armed_set
 
         try:
-            armed_set.set_armed(body.armed, default=body.default)
+            armed_set.set_armed(body.armed, default=body.default, library=body.library)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)
@@ -700,6 +723,8 @@ def register(app) -> None:
             default_persona, current_persona, personas_config_file,
         )
         pcfg = personas_config_file()
+        # Archived hidden by default; show expanded only in ?debug=1 (or similar)
+        show_archived = bool(request.query_params.get("debug"))
         return _render(
             request, "personas",
             personas=list_personas(),
@@ -709,6 +734,7 @@ def register(app) -> None:
             current_id=current_persona().id,
             tools_per_persona=src.tools_by_thread(),
             personas_path=str(pcfg) if pcfg else None,
+            debug=show_archived,
         )
 
     @app.get("/personas/current", tags=["expression"], dependencies=_FAMILY)
@@ -755,6 +781,7 @@ def register(app) -> None:
             p = set_current_persona(name)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        _write_activity_marker(f"UI: selected persona {p.name}")
         return JSONResponse({"ok": True, "id": p.id, "name": p.name})
 
     @app.delete("/personas/current", tags=["expression"], dependencies=_FAMILY)
