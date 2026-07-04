@@ -510,6 +510,9 @@ def _merge(
     merged: list[Detection] = list(yolo)
     for h in haar:
         if any(_iou(h.bbox, y.bbox) >= iou_threshold for y in yolo):
+            # special case: keep haar 'face' even if overlaps yolo 'person' so vertical face pitch vector can be shown
+            if getattr(h, 'label', '').lower() == 'face':
+                merged.append(h)
             continue
         merged.append(h)
     return merged

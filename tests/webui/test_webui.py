@@ -1287,11 +1287,21 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
     assert ri.headers["content-type"].startswith("image/")
     assert len(ri.content) > 5
 
+    # also drive grab+seen path simulation: res from grab -> _persist_from_res (as in loop if seen)
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    fake_res = {"present": True, "jpeg": jpeg, "center_offset": 0.13, "vertical_offset": 1.97, "has_person": True, "has_face": True}
+    g2 = object.__new__(Guardian)
+    g2._persist_from_res(fake_res, jpeg)
+    # recheck meta has both
+    rj2 = client.get("/active/last_detection")
+    jj2 = rj2.json()
+    assert jj2["has_person"] and jj2["has_face"]
+
 
 def test_glance_active_panel_has_image_vector_component(client):
     """Template contains the conditional image+two-vectors component for yaw/pitch."""
     t = client.get("/glance").text
-    assert 'x-show="detection && detection.present"' in t
+    assert 'x-show="detection && detection.present && detection.image_url"' in t
     assert 'active/last_detection' in t  # image url or endpoint
     assert 'yaw' in t and 'pitch' in t
     # two separate vector svgs

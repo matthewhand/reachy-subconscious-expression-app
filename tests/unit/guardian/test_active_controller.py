@@ -199,6 +199,47 @@ def test_grab_populates_offsets_from_compute_using_patched_detector():
     assert res.get("has_face")  # this test provides face
 
 
+def test_grab_only_person_has_face_false_and_persist_roundtrip(tmp_path, monkeypatch):
+    """grab with only-person dets -> has_face=False, has_person=True; then _persist_from_res drives files with only yaw."""
+    from unittest.mock import MagicMock, patch
+    from pathlib import Path as RealPath
+    import json
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    g = object.__new__(Guardian)
+    fake_frame = MagicMock()
+    fake_frame.shape = (480, 640, 3)
+    g._reachy = MagicMock()
+    g._reachy.media.get_frame.return_value = fake_frame
+    # only person label, no face
+    class _FakeDet:
+        def detect(self, frame, *, deep_scan=False):
+            return [type('D', (), {'label': 'person', 'bbox': (100, 200, 80, 120), 'confidence': 0.8})()]
+    g._wake_person_detector = _FakeDet()
+    with patch('reachy_subconscious_expression_app.guardian.orchestrator._get_guard_detector', return_value=_FakeDet()):
+        res = g._active_grab_and_detect_person()
+    assert res.get("present")
+    assert res.get("has_person")
+    assert not res.get("has_face")  # only person
+    assert res.get("center_offset") is not None
+    assert res.get("vertical_offset") is not None  # fallback v
+    # now drive persist_from_res (as loop does on seen)
+    # redirect Path for persist
+    def fake_path(p):
+        sp = str(p)
+        if 'active_last_detection' in sp:
+            return tmp_path / sp.rsplit('/',1)[-1]
+        return RealPath(p)
+    monkeypatch.setattr('reachy_subconscious_expression_app.guardian.orchestrator.Path', fake_path)
+    jpeg = res.get("jpeg") or b"fake"
+    g._persist_from_res(res, jpeg)
+    jpp = tmp_path / 'active_last_detection.json'
+    assert jpp.exists()
+    m = json.loads(jpp.read_text())
+    assert m['has_person'] and not m['has_face']
+    # pitch_d may be computed from v, but has_f=False so UI won't show pitch vector
+    print('grab only-person: has_face=False, persist_from_res wrote has_face=False')
+
+
 def test_grab_to_track_produces_marker_and_calls():
     """Drive real grab dets -> _compute offsets -> _active_track_to_center -> marker + reachy calls.
     Uses fakes; asserts shipped path (not reimpl) produces audit marker.

@@ -3129,13 +3129,9 @@ class Guardian:
                         self._active.on_presence_tick(seen, time.monotonic(),
                                                       actions=actions)
                         if seen:
-                            # persist for UI component: jpeg + deltas + flags (checklist 1)
+                            # persist for UI component using helper (exercises grab -> seen -> persist)
                             try:
-                                yaw_d = _yaw_delta(horiz_offset) if horiz_offset is not None else 0.0
-                                pitch_d = _pitch_delta(vert_offset) if vert_offset is not None else 0.0
-                                has_p = bool(res.get("has_person")) if isinstance(res, dict) else (horiz_offset is not None)
-                                has_f = bool(res.get("has_face")) if isinstance(res, dict) else (vert_offset is not None)
-                                self._persist_active_detection(jpeg, yaw_d, pitch_d, has_p, has_f)
+                                self._persist_from_res(res, jpeg)
                             except Exception:
                                 log.debug("active persist failed (non-fatal)", exc_info=True)
                             self._handle_active_person_prelim_and_deep(jpeg)
@@ -3319,6 +3315,18 @@ class Guardian:
         except Exception:
             log.debug("persist active detection failed (non-fatal)", exc_info=True)
 
+    def _persist_from_res(self, res: dict, jpeg: bytes | None) -> None:
+        """Extract offsets/has/deltas from grab res and persist. Called from active loop on seen."""
+        if not res or not res.get("present"):
+            return
+        horiz = res.get("center_offset")
+        vert = res.get("vertical_offset")
+        yaw_d = _yaw_delta(horiz) if horiz is not None else 0.0
+        pitch_d = _pitch_delta(vert) if vert is not None else 0.0
+        has_p = bool(res.get("has_person")) if isinstance(res, dict) else (horiz is not None)
+        has_f = bool(res.get("has_face")) if isinstance(res, dict) else (vert is not None)
+        self._persist_active_detection(jpeg, yaw_d, pitch_d, has_p, has_f)
+
     def _active_grab_and_detect_person(self) -> dict:
         """Grab one camera frame off the shared connection.
         Returns dict with present, jpeg, center_offset (horiz for torso yaw), vertical_offset (face y for head pitch),
@@ -3366,11 +3374,6 @@ class Guardian:
                             fx, fy, fbw, fbh = getattr(bestf, "bbox", (0, 0, 1, 1))
                             result["face_bbox"] = (int(fx), int(fy), int(fbw), int(fbh))
                             result["has_face"] = True
-                            # also set vertical if not already from compute (for face explicit)
-                            if result.get("vertical_offset") is None:
-                                fh = frame.shape[0] if hasattr(frame, "shape") and len(getattr(frame, "shape", [])) > 0 else 480
-                                cy = fy + fbh / 2.0
-                                result["vertical_offset"] = (cy - fh / 2.0) / (fh / 2.0)
                 except Exception:
                     pass
                 # Stash a jpeg for potential second-stage LLM + slack if person seen.
