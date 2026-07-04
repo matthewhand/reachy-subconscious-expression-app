@@ -17,7 +17,7 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 # ensure we run from repo root
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -82,7 +82,13 @@ def main() -> int:
     h = res.get("center_offset")
     v = res.get("vertical_offset")
     print(f"grab path produced offsets: horiz={h} vert={v}")
-    g._active_track_to_center(h, v)
+    # force create_head_pose success (the real util may not be in plain `python`; we drive the shipped tilt command path)
+    fake_pose = object()
+    import sys as _sys
+    _mock_rm = MagicMock()
+    _mock_rm.utils.create_head_pose.return_value = fake_pose
+    with patch.dict('sys.modules', {'reachy_mini': _mock_rm, 'reachy_mini.utils': _mock_rm.utils}):
+        g._active_track_to_center(h, v)
     time.sleep(0.05)
 
     # 3. show the marker written for realtime WS / webui / audit (from full grab->track)
@@ -96,9 +102,11 @@ def main() -> int:
     g._active_track_to_center(0.005, 0.005)
     print("second call (deadband) did not spam marker (as designed)")
 
-    # also assert reachy got head+body calls (pitch + yaw)
-    calls = [str(c) for c in g._reachy.method_calls]
-    print("reachy calls included head/body for tilt+yaw:", any("goto_target" in c for c in calls))
+    # also assert reachy got head=pose specifically for the tilt (when vert from grab)
+    calls = g._reachy.mock_calls
+    had_head = any('goto_target' in str(c) and 'head' in str(c) for c in calls)
+    print("reachy calls included head=pose for tilt:", had_head)
+    assert had_head, "demo must verify head pose command issued for face tilt"
 
     # final observable
     if "centering" in content or "yaw" in content or "pitch" in content or "face" in content.lower():

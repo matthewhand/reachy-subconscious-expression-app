@@ -200,7 +200,7 @@ def test_grab_to_track_produces_marker_and_calls():
     """Drive real grab dets -> _compute offsets -> _active_track_to_center -> marker + reachy calls.
     Uses fakes; asserts shipped path (not reimpl) produces audit marker.
     """
-    from unittest.mock import MagicMock
+    from unittest.mock import MagicMock, patch
     from pathlib import Path
     import time as _time
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
@@ -227,10 +227,57 @@ def test_grab_to_track_produces_marker_and_calls():
     except: pass
 
     res = g._active_grab_and_detect_person()
-    g._active_track_to_center(res.get("center_offset"), res.get("vertical_offset"))
+    # force create_head_pose to succeed (even if reachy_mini not installed in test python) so shipped tilt head path runs
+    fake_pose = object()
+    import sys
+    mock_rm = MagicMock()
+    mock_rm.utils.create_head_pose.return_value = fake_pose
+    with patch.dict('sys.modules', {'reachy_mini': mock_rm, 'reachy_mini.utils': mock_rm.utils}):
+        g._active_track_to_center(res.get("center_offset"), res.get("vertical_offset"))
     _time.sleep(0.05)
 
     marker = mpath.read_text() if mpath.exists() else ""
     assert "centering" in marker or "yaw" in marker or "pitch" in marker
-    # reachy called for head or body
-    assert g._reachy.goto_target.called or g._reachy.set_target_body_yaw.called
+    # reachy called for head (tilt) and/or body
+    goto_calls = [c for c in g._reachy.mock_calls if 'goto_target' in str(c)]
+    has_head = any('head' in str(c) for c in goto_calls)
+    has_body = g._reachy.set_target_body_yaw.called or any('body_yaw' in str(c) for c in goto_calls)
+    assert has_head or has_body
+    # Since vert_offset present from face, we expect head pose command for tilt
+    assert has_head, "expected head= pose passed for face tilt when vertical offset present"
+
+
+def test_pure_pitch_issues_head_pose_command():
+    """Pure pitch (no yaw offset) must still issue head=pose command with the tilt, not drop it.
+    Even if create_head_pose is exercised, the call must happen for did_pitch.
+    """
+    from unittest.mock import MagicMock, patch
+    from pathlib import Path
+    import time as _time
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    g = object.__new__(Guardian)
+    g._reachy = MagicMock()
+    g._active_target_yaw = 0.0
+    g._active_target_pitch = 0.0
+
+    mpath = Path("/tmp/announce/last.ts")
+    try: mpath.unlink(missing_ok=True)
+    except: pass
+
+    # only vertical, horiz deadband -> pure pitch
+    fake_pose = object()
+    import sys
+    mock_rm = MagicMock()
+    mock_rm.utils.create_head_pose.return_value = fake_pose
+    with patch.dict('sys.modules', {'reachy_mini': mock_rm, 'reachy_mini.utils': mock_rm.utils}):
+        g._active_track_to_center(0.001, -0.4)  # vert non zero -> did_pitch
+    _time.sleep(0.05)
+
+    # must have called goto with head (for tilt)
+    goto_called_with_head = False
+    for call in g._reachy.mock_calls:
+        if 'goto_target' in str(call) and 'head' in str(call):
+            goto_called_with_head = True
+    assert goto_called_with_head, "pure pitch must issue goto_target(head=...) for tilt"
+    marker = mpath.read_text() if mpath.exists() else ""
+    assert "pitch=" in marker, "marker must reflect pitch when head command issued"

@@ -3231,30 +3231,7 @@ class Guardian:
         if did_pitch:
             self._active_target_pitch = max(-12.0, min(12.0, self._active_target_pitch + target_pitch))
 
-        log_parts = []
-        if did_yaw:
-            log_parts.append(f"yaw={self._active_target_yaw:.2f}")
-        if did_pitch:
-            log_parts.append(f"pitch={self._active_target_pitch:.1f}°")
-        log.info("active-mode: centering on person/face (horiz=%.2f vert=%.2f) -> %s",
-                 horiz_offset or 0.0, vert_offset or 0.0, ", ".join(log_parts))
-
-        # write audit marker for WS / webui (same as other mode/conv activity)
-        # lookup at runtime so tests can patch webui.state_source.SIGNALS_FILE
-        try:
-            import reachy_subconscious_expression_app.webui.state_source as _ss
-            p = getattr(_ss, "SIGNALS_FILE", Path("/tmp/announce/last.ts"))
-            msg = f"active-mode: centering person (horiz={horiz_offset or 0:.2f} vert={vert_offset or 0:.2f})"
-            if did_yaw:
-                msg += f" yaw={self._active_target_yaw:.2f}"
-            if did_pitch:
-                msg += f" pitch={self._active_target_pitch:.1f}°"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(f"{time.time()}\n{msg}\n")
-        except Exception:
-            pass  # best effort, never break tracking
-
-        # Build head pose if pitching — guarantee we have one for pitch correction
+        # Build head pose *first* (with correct pitch) so we only claim+command what we can perform
         head_pose = None
         if did_pitch:
             try:
@@ -3262,15 +3239,32 @@ class Guardian:
                 head_pose = create_head_pose(pitch=float(self._active_target_pitch), yaw=0.0, degrees=True)
             except Exception:
                 log.debug("create_head_pose unavailable for active face tilt (non-fatal)")
-                # fallback: try a neutral pose object (best effort for tilt intent)
-                try:
-                    head_pose = create_head_pose(pitch=0.0, yaw=0.0, degrees=True)
-                except Exception:
-                    head_pose = None
+                head_pose = None   # NO wrong 0-pitch fallback; only correct pitch or None
+
+        log_parts = []
+        if did_yaw:
+            log_parts.append(f"yaw={self._active_target_yaw:.2f}")
+        if did_pitch and head_pose is not None:
+            log_parts.append(f"pitch={self._active_target_pitch:.1f}°")
+        log.info("active-mode: centering on person/face (horiz=%.2f vert=%.2f) -> %s",
+                 horiz_offset or 0.0, vert_offset or 0.0, ", ".join(log_parts))
+
+        # write audit marker ONLY for commands we will actually issue (so pure-pitch + no module does not claim pitch)
+        try:
+            import reachy_subconscious_expression_app.webui.state_source as _ss
+            p = getattr(_ss, "SIGNALS_FILE", Path("/tmp/announce/last.ts"))
+            msg = f"active-mode: centering person (horiz={horiz_offset or 0:.2f} vert={vert_offset or 0:.2f})"
+            if did_yaw:
+                msg += f" yaw={self._active_target_yaw:.2f}"
+            if did_pitch and head_pose is not None:
+                msg += f" pitch={self._active_target_pitch:.1f}°"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"{time.time()}\n{msg}\n")
+        except Exception:
+            pass  # best effort, never break tracking
 
         # issue commands (best effort)
-        # guarantee: pitch tilt always attempts a head command (even if yaw absent)
-        # clean: no unreachable elif
+        # Pure pitch case will issue head=pose if we built it; no silent drop
         try:
             if did_yaw:
                 sety = getattr(self._reachy, "set_target_body_yaw", None)
@@ -3285,11 +3279,8 @@ class Guardian:
 
             if kw:
                 self._reachy.goto_target(**kw, duration=dur)
-            elif did_pitch:
-                # pitch only (or fallback): still attempt a head command to perform tilt
-                # if head_pose None here, skip (rare total failure); marker already recorded intent
-                if head_pose is not None:
-                    self._reachy.goto_target(head=head_pose, duration=dur)
+            elif did_pitch and head_pose is not None:
+                self._reachy.goto_target(head=head_pose, duration=dur)
         except Exception:
             log.debug("active-mode face/torso goto failed (non-fatal)", exc_info=True)
 
