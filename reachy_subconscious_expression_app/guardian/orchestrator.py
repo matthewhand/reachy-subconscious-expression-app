@@ -104,6 +104,70 @@ from .wake_models import (  # noqa: F401
 log = logging.getLogger("guardian")
 
 
+# ---- pure helpers for active-mode person yaw + face tilt (TDD-exercised) ----
+# These compute offsets from Detection-like objects and delta values.
+# Separated so unit tests can drive them directly with plain objects (no camera/reachy).
+
+def _compute_person_offsets(dets: list, frame_w: int, frame_h: int) -> tuple[float | None, float | None]:
+    """Return (horiz_offset, vert_offset) or (None, None).
+    horiz: -1 left ... +1 right from best person-like bbox.
+    vert: -1 top ... +1 bottom, preferring explicit label=="face" .
+    Uses duck-typed .label / .bbox .
+    """
+    if not dets:
+        return None, None
+    try:
+        person_like = [d for d in dets if getattr(d, "label", "").lower() in ("person", "face", "body")] or list(dets)
+        h = None
+        if person_like:
+            best = max(person_like, key=lambda d: (getattr(d, "bbox", (0,0,0,0))[2] or 0) * (getattr(d, "bbox", (0,0,0,0))[3] or 0))
+            x, y, bw, bh = getattr(best, "bbox", (0, 0, 1, 1))
+            fw = max(1, frame_w or 640)
+            cx = x + bw / 2.0
+            h = (cx - fw / 2.0) / (fw / 2.0)
+
+        v = None
+        faces = [d for d in dets if getattr(d, "label", "").lower() == "face"]
+        if faces:
+            bestf = max(faces, key=lambda d: (getattr(d, "bbox", (0,0,0,0))[2] or 0) * (getattr(d, "bbox", (0,0,0,0))[3] or 0))
+            fx, fy, fbw, fbh = getattr(bestf, "bbox", (0, 0, 1, 1))
+            fh = max(1, frame_h or 480)
+            cy = fy + fbh / 2.0
+            v = (cy - fh / 2.0) / (fh / 2.0)
+        elif person_like and h is not None:
+            # fallback vertical from the horiz best
+            x, y, bw, bh = getattr(best, "bbox", (0, 0, 1, 1))  # type: ignore
+            fh = max(1, frame_h or 480)
+            cy = y + bh / 2.0
+            v = (cy - fh / 2.0) / (fh / 2.0)
+        return h, v
+    except Exception:
+        return None, None
+
+
+def _yaw_delta(horiz_offset: float | None) -> float:
+    """Proportional yaw delta (radians) with deadband. Positive -> turn toward positive offset."""
+    if horiz_offset is None:
+        return 0.0
+    if abs(horiz_offset) < 0.02:
+        return 0.0
+    gain = 0.22
+    max_d = 0.16
+    return max(-max_d, min(max_d, horiz_offset * gain))
+
+
+def _pitch_delta(vert_offset: float | None) -> float:
+    """Proportional pitch delta (degrees). Negative vert (face high) -> positive pitch (look up)."""
+    if vert_offset is None:
+        return 0.0
+    if abs(vert_offset) < 0.02:
+        return 0.0
+    gain = 7.0
+    max_d = 3.5
+    # sign: vert<0 -> pitch >0 (matches "up" positive in guard helpers)
+    return max(-max_d, min(max_d, -vert_offset * gain))
+
+
 # M86 — module-level singleton TieredDetector for the guard patrol. Lazily
 # constructed on first use (the import pulls in cv2 + builds the Haar cascades),
 # so importing the orchestrator stays cheap and offline. The first real
@@ -242,6 +306,8 @@ class Guardian:
         self._active = ActiveModeController()
         self._active_last_presence: float = 0.0
         self._active_had_prelim: bool = False  # for two-stage prelim shock in active
+        self._active_target_yaw: float = 0.0   # maintained torso yaw estimate for person centering in active mode
+        self._active_target_pitch: float = 0.0 # head pitch (deg) estimate to keep face vertically centered in active mode
 
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
@@ -3021,7 +3087,9 @@ class Guardian:
         from ..behaviours import active_mode
         log.info("active-mode loop started")
         while not self._stop.is_set():
-            self._stop.wait(2.5)
+            # Faster ticks when self-engaged for near-constant webcam person detection + torso tracking
+            wait_s = 0.7 if (getattr(self, "_active", None) and self._active.active) else 2.0
+            self._stop.wait(wait_s)
             if self._stop.is_set():
                 return
             try:
@@ -3029,6 +3097,8 @@ class Guardian:
                     if self._active.active:
                         self._active.reset()  # toggle flipped off mid-engage
                         self._active_had_prelim = False
+                        self._active_target_yaw = 0.0
+                        self._active_target_pitch = 0.0
                     continue
                 actions = self._active_actions()
                 if self._active.active:
@@ -3039,15 +3109,20 @@ class Guardian:
                     if self._active_idle() and engaged_for > 5.0:
                         self._active.reset()
                         self._active_had_prelim = False
-                    elif (time.monotonic() - self._active_last_presence) >= 10.0:
+                        self._active_target_yaw = 0.0
+                        self._active_target_pitch = 0.0
+                    elif (time.monotonic() - self._active_last_presence) >= 1.0:
                         self._active_last_presence = time.monotonic()
                         res = self._active_grab_and_detect_person()
                         seen = bool(res and res.get("present"))
                         jpeg = res.get("jpeg") if isinstance(res, dict) else None
+                        horiz_offset = res.get("center_offset") if isinstance(res, dict) else None
+                        vert_offset = res.get("vertical_offset") if isinstance(res, dict) else None
                         self._active.on_presence_tick(seen, time.monotonic(),
                                                       actions=actions)
                         if seen:
                             self._handle_active_person_prelim_and_deep(jpeg)
+                            self._active_track_to_center(horiz_offset, vert_offset)
                     continue
                 cur = self._read_noise_class()
                 if cur is not None:
@@ -3056,6 +3131,8 @@ class Guardian:
                         actions=actions)
                     if action == "engage":
                         self._active_had_prelim = False
+                        self._active_target_yaw = 0.0
+                        self._active_target_pitch = 0.0
             except Exception:
                 log.exception("active-mode loop tick raised; continuing")
 
@@ -3114,15 +3191,104 @@ class Guardian:
         except Exception:
             log.debug("active-mode play_dance failed (non-fatal)", exc_info=True)
 
+    def _active_track_to_center(self, horiz_offset: float | None, vert_offset: float | None = None) -> None:
+        """When a person/face is seen off-center (from active-mode webcam detection),
+        issue small proportional body/torso yaw (to center horizontally) + head pitch
+        tilt (to match face vertically) using the pure helpers.
+
+        horiz_offset: -1 left ... +1 right  → body_yaw
+        vert_offset:  -1 top  ... +1 bottom → head pitch (prefers 'face' label)
+
+        Writes activity marker to /tmp/announce/last.ts on meaningful correction
+        so realtime WS + webui topbar/audit can show it.
+        """
+        if self._reachy is None:
+            return
+        if horiz_offset is None and vert_offset is None:
+            return
+
+        dur = 0.35
+        target_yaw = _yaw_delta(horiz_offset)
+        target_pitch = _pitch_delta(vert_offset)
+
+        # only act on real deltas (deadband already in helpers)
+        did_yaw = abs(target_yaw) > 0.001
+        did_pitch = abs(target_pitch) > 0.1
+        if not did_yaw and not did_pitch:
+            return
+
+        # update our running targets (for incremental)
+        if getattr(self, "_active_target_yaw", None) is None:
+            self._active_target_yaw = 0.0
+        if getattr(self, "_active_target_pitch", None) is None:
+            self._active_target_pitch = 0.0
+        if did_yaw:
+            self._active_target_yaw = max(-0.85, min(0.85, self._active_target_yaw + target_yaw))
+        if did_pitch:
+            self._active_target_pitch = max(-12.0, min(12.0, self._active_target_pitch + target_pitch))
+
+        log_parts = []
+        if did_yaw:
+            log_parts.append(f"yaw={self._active_target_yaw:.2f}")
+        if did_pitch:
+            log_parts.append(f"pitch={self._active_target_pitch:.1f}°")
+        log.info("active-mode: centering on person/face (horiz=%.2f vert=%.2f) -> %s",
+                 horiz_offset or 0.0, vert_offset or 0.0, ", ".join(log_parts))
+
+        # write audit marker for WS / webui (same as other mode/conv activity)
+        # lookup at runtime so tests can patch webui.state_source.SIGNALS_FILE
+        try:
+            import reachy_subconscious_expression_app.webui.state_source as _ss
+            p = getattr(_ss, "SIGNALS_FILE", Path("/tmp/announce/last.ts"))
+            msg = f"active-mode: centering person (horiz={horiz_offset or 0:.2f} vert={vert_offset or 0:.2f})"
+            if did_yaw:
+                msg += f" yaw={self._active_target_yaw:.2f}"
+            if did_pitch:
+                msg += f" pitch={self._active_target_pitch:.1f}°"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"{time.time()}\n{msg}\n")
+        except Exception:
+            pass  # best effort, never break tracking
+
+        # Build head pose if pitching
+        head_pose = None
+        if did_pitch:
+            try:
+                from reachy_mini.utils import create_head_pose  # type: ignore
+                head_pose = create_head_pose(pitch=float(self._active_target_pitch), yaw=0.0, degrees=True)
+            except Exception:
+                log.debug("create_head_pose unavailable for active face tilt (non-fatal)")
+
+        # issue commands (best effort)
+        try:
+            if did_yaw:
+                sety = getattr(self._reachy, "set_target_body_yaw", None)
+                if callable(sety):
+                    sety(self._active_target_yaw)
+            kw = {}
+            if head_pose is not None:
+                kw["head"] = head_pose
+            if did_yaw:
+                kw["body_yaw"] = self._active_target_yaw
+            if kw:
+                self._reachy.goto_target(**kw, duration=dur)
+            elif did_yaw:
+                self._reachy.goto_target(body_yaw=self._active_target_yaw, duration=dur)
+        except Exception:
+            log.debug("active-mode face/torso goto failed (non-fatal)", exc_info=True)
+
     def _active_grab_and_detect_person(self) -> dict:
         """Grab one camera frame off the shared connection.
-        Returns {"present": bool, "jpeg": bytes|None } .
+        Returns dict with present, jpeg, center_offset (horiz for torso), vertical_offset (face y for head tilt),
+        bbox, face_bbox etc.
         Uses fast prelim (Haar) pass. Time-bounded worker.
+        center_offset: normalized (-1 left ... +1 right)
+        vertical_offset: normalized (-1 top ... +1 bottom); prefers explicit "face" label.
         """
         reachy = self._reachy
         if reachy is None:
-            return {"present": False}
-        result = {"present": False}
+            return {"present": False, "center_offset": None, "vertical_offset": None}
+        result = {"present": False, "center_offset": None, "bbox": None, "vertical_offset": None}
 
         def _work() -> None:
             try:
@@ -3135,6 +3301,29 @@ class Guardian:
                 # This speeds up preliminary reaction in active mode.
                 dets = detector.detect(frame, deep_scan=False)
                 result["present"] = _detections_have_person(dets)
+                # Use pure helper (TDD-shipped) for horiz + face-preferring vert offsets.
+                try:
+                    fw = frame.shape[1] if hasattr(frame, "shape") and len(getattr(frame, "shape", [])) > 1 else 640
+                    fh = frame.shape[0] if hasattr(frame, "shape") and len(getattr(frame, "shape", [])) > 0 else 480
+                    h, v = _compute_person_offsets(dets, fw, fh)
+                    if h is not None:
+                        result["center_offset"] = h
+                    if v is not None:
+                        result["vertical_offset"] = v
+                    # keep bbox for jpeg/deep pass consumers (best effort)
+                    if result["present"] and dets:
+                        person_like = [d for d in dets if getattr(d, "label", "").lower() in ("person", "face", "body")] or list(dets)
+                        if person_like:
+                            best = max(person_like, key=lambda d: (getattr(d, "bbox", (0,0,0,0))[2] or 0) * (getattr(d, "bbox", (0,0,0,0))[3] or 0))
+                            x, y, bw, bh = getattr(best, "bbox", (0, 0, 1, 1))
+                            result["bbox"] = (int(x), int(y), int(bw), int(bh))
+                        faces = [d for d in dets if getattr(d, "label", "").lower() == "face"]
+                        if faces:
+                            bestf = max(faces, key=lambda d: (getattr(d, "bbox", (0,0,0,0))[2] or 0) * (getattr(d, "bbox", (0,0,0,0))[3] or 0))
+                            fx, fy, fbw, fbh = getattr(bestf, "bbox", (0, 0, 1, 1))
+                            result["face_bbox"] = (int(fx), int(fy), int(fbw), int(fbh))
+                except Exception:
+                    pass
                 # Stash a jpeg for potential second-stage LLM + slack if person seen.
                 if result.get("present"):
                     try:

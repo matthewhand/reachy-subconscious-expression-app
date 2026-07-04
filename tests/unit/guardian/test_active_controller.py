@@ -120,3 +120,42 @@ def test_presence_tick_is_noop_when_not_engaged():
     c, rec = ActiveModeController(), _Rec()
     assert c.on_presence_tick(False, 1000.0, actions=rec.actions()) == "idle"
     assert rec.term == 0
+
+
+# ---- TDD for active person yaw + face tilt pure logic (per goal plan) ----
+
+class _D:
+    """Minimal duck for Detection used in offset extraction (no vision dep in this unit test)."""
+    def __init__(self, label: str, bbox: tuple[int, int, int, int]):
+        self.label = label
+        self.bbox = bbox
+        self.confidence = 0.9
+
+
+def test_compute_person_offsets_horiz_and_face_preferring_vert():
+    """Pure offset extraction: horiz from best person-like, vert preferring explicit 'face'."""
+    from reachy_subconscious_expression_app.guardian.orchestrator import _compute_person_offsets
+    dets = [
+        _D("person", (100, 200, 80, 120)),   # cx=140 -> leftish on 640
+        _D("face", (300, 150, 50, 60)),      # cx=325 ~center, cy=180 high on 480 -> negative vert
+    ]
+    h, v = _compute_person_offsets(dets, 640, 480)
+    assert h is not None
+    assert -1.0 <= h <= 1.0
+    assert v is not None
+    assert -1.0 <= v <= 1.0
+    # face vert should be used (top half -> negative)
+    assert v < 0, "face at top should produce negative vertical offset"
+
+
+def test_yaw_delta_and_pitch_delta_proportional_with_deadband():
+    """Delta math directly on shipped functions (TDD against production)."""
+    from reachy_subconscious_expression_app.guardian.orchestrator import _yaw_delta, _pitch_delta
+    # small offset under deadband -> 0
+    assert _yaw_delta(0.01) == 0.0
+    assert _pitch_delta(0.01) == 0.0
+    # meaningful
+    dy = _yaw_delta(0.5)
+    assert 0.05 < abs(dy) < 0.2
+    dp = _pitch_delta(-0.4)  # face high -> positive pitch (look up)
+    assert dp > 0
