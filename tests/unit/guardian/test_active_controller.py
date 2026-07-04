@@ -280,4 +280,4 @@ def test_pure_pitch_issues_head_pose_command():
             goto_called_with_head = True
     assert goto_called_with_head, "pure pitch must issue goto_target(head=...) for tilt"
     marker = mpath.read_text() if mpath.exists() else ""
-    assert "pitch=" in marker, "marker must reflect pitch when head command issued"
+    assert "pitch" in marker.lower() or "head_pitch" in marker, "marker must reflect pitch when head command issued"

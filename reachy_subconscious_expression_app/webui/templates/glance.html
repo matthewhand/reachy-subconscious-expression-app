@@ -157,6 +157,34 @@
         <span>dance on detect</span>
       </label>
     </div>
+
+    <!-- person/face image + vector component for yaw/pitch deltas (only when relevant) -->
+    <div x-show="detection && detection.present" style="margin-top:6px; font-size:10px; border-top:1px solid var(--border); padding-top:4px;">
+      <div style="display:flex; gap:8px; align-items:flex-start;">
+        <img :src="detection.image_url || ''" alt="active detection" style="max-width:96px; max-height:72px; border:1px solid var(--border); border-radius:2px; background:#111;" x-show="detection.image_url">
+        <div style="flex:1; display:flex; flex-direction:column; gap:4px;">
+          <!-- yaw vector (person horiz) -->
+          <div x-show="detection.has_person" style="display:flex; align-items:center; gap:4px;">
+            <span class="muted" style="width:28px;">yaw</span>
+            <svg width="64" height="16" style="overflow:visible;">
+              <line x1="8" y1="8" x2="56" y2="8" stroke="var(--accent)" stroke-width="1.5"/>
+              <polygon :points="detection.yaw_delta >= 0 ? '56,4 62,8 56,12' : '8,4 2,8 8,12'" fill="var(--accent)"/>
+            </svg>
+            <span style="font-family:monospace;" x-text="(detection.yaw_delta||0).toFixed(2) + ' rad'"></span>
+          </div>
+          <!-- pitch vector (face vert, forward/back tilt) -->
+          <div x-show="detection.has_face" style="display:flex; align-items:center; gap:4px;">
+            <span class="muted" style="width:28px;">pitch</span>
+            <svg width="16" height="48" style="overflow:visible;">
+              <line x1="8" y1="8" x2="8" y2="40" stroke="var(--accent)" stroke-width="1.5"/>
+              <polygon :points="detection.pitch_delta >= 0 ? '4,40 8,46 12,40' : '4,8 8,2 12,8'" fill="var(--accent)"/>
+            </svg>
+            <span style="font-family:monospace;" x-text="(detection.pitch_delta||0).toFixed(1) + ' °'"></span>
+          </div>
+        </div>
+      </div>
+      <div style="font-size:9px; color:var(--muted); margin-top:2px;">last active detection (yaw=torso, pitch=head fwd/back)</div>
+    </div>
   </div>
 
   <!-- GUARD -->
@@ -377,7 +405,7 @@
 function glanceModes() {
   return {
     view: 'idle', mode: 'idle', poll: null, stamp: Date.now(),
-    g: {}, guard: {}, active: {}, noise: '', entries: [],
+    g: {}, guard: {}, active: {}, noise: '', entries: [], detection: null,
     lastAction: '',
     switching: null,   // set during a mode switch for immediate visual feedback + animation
     guard_announce: { enabled: true, text: 'Intruder detected, notifying owner of intrusion, uploading images' },
@@ -418,6 +446,9 @@ function glanceModes() {
         }
         if (s && s.ambient_noise && s.ambient_noise.classification) {
           this.noise = s.ambient_noise.classification;
+        }
+        if (this.view === 'active' || (this.active && this.active.enabled)) {
+          this.loadActiveDetection();
         }
       });
     },
@@ -549,12 +580,23 @@ function glanceModes() {
         this.mcpServers = (rm && rm.servers) || [];
         this.mcpCount = (rm && rm.count) || this.mcpServers.length || 14;
       } catch (e) { this.mcpServers = []; this.mcpCount = 14; }
+      this.loadActiveDetection();
       this.mode = this.currentMode();
       this.stamp = Date.now();
       this.restoreRecent();
       if (this.currentPersona) this.addToRecent(this.currentPersona);
       if (this.view === 'idle') this.initNoiseGraph();
       if (!this.personas || this.personas.length === 0) this.loadPersonas();
+    },
+    async loadActiveDetection() {
+      try {
+        const r = await this._fetch('/active/last_detection');
+        if (!r.ok) { this.detection = {present: false}; return; }
+        const d = await r.json();
+        this.detection = d;
+      } catch (e) {
+        this.detection = {present: false};
+      }
     },
     async _post(url) { try { await this._fetch(url, { method: 'POST' }); } catch (e) {} this.load(); },
     sleep() { this._post('/sleep'); },
@@ -578,6 +620,7 @@ function glanceModes() {
       this.switching = target;
       this.view = target;
       this.lastAction = 'switching…';
+      if (target === 'active') setTimeout(() => this.loadActiveDetection(), 120);
 
       // Optimistically update the "current" dot and the engaged flags used by
       // panels/summary so the UI reflects the intended mode even before the

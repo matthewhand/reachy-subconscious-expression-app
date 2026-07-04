@@ -1251,3 +1251,51 @@ def test_glance_has_four_mode_switcher_buttons(client):
         assert f'data-testid="{tid}"' in t
     assert 'Personas' in t  # visible button label, not 'Custom'
     assert 'href="/overview"' in t
+
+
+def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch):
+    """New endpoints for active image+vector component return data when persisted, 404/empty otherwise."""
+    import os
+    for fn in ("/tmp/active_last_detection.json", "/tmp/active_last_detection.jpg"):
+        try: os.unlink(fn)
+        except: pass
+    # no data
+    r = client.get("/active/last_detection")
+    assert r.status_code == 200
+    j = r.json()
+    assert j.get("present") is False
+
+    # persist fake
+    import json, time
+    from pathlib import Path
+    jpeg = b"\xff\xd8\xff" + b"fakejpeg" + b"\xff\xd9"
+    d = {"ts": time.time(), "yaw_delta": 0.13, "pitch_delta": 1.97, "has_person": True, "has_face": True}
+    (Path("/tmp/active_last_detection.jpg")).write_bytes(jpeg)
+    (Path("/tmp/active_last_detection.json")).write_text(json.dumps(d))
+
+    rj = client.get("/active/last_detection")
+    assert rj.status_code == 200
+    jj = rj.json()
+    assert jj["present"] is True
+    assert abs(jj["yaw_delta"] - 0.13) < 0.001
+    assert abs(jj["pitch_delta"] - 1.97) < 0.01
+    assert jj["has_person"] and jj["has_face"]
+    assert "/active/last_detection.jpg" in jj.get("image_url", "")
+
+    ri = client.get("/active/last_detection.jpg")
+    assert ri.status_code == 200
+    assert ri.headers["content-type"].startswith("image/")
+    assert len(ri.content) > 5
+
+
+def test_glance_active_panel_has_image_vector_component(client):
+    """Template contains the conditional image+two-vectors component for yaw/pitch."""
+    t = client.get("/glance").text
+    assert 'x-show="detection && detection.present"' in t
+    assert 'active/last_detection' in t  # image url or endpoint
+    assert 'yaw' in t and 'pitch' in t
+    # two separate vector svgs
+    assert t.count('<svg') >= 2
+    assert 'yaw_delta' in t or 'yaw' in t.lower()
+    assert 'pitch_delta' in t or 'pitch' in t.lower()
+    assert 'rad' in t or '°' in t  # units labelled

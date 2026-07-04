@@ -104,8 +104,10 @@ from .wake_models import (  # noqa: F401
 log = logging.getLogger("guardian")
 
 
-# ---- pure helpers for active-mode person yaw + face tilt (TDD-exercised) ----
+# ---- pure helpers for active-mode person yaw + face pitch (TDD-exercised) ----
 # These compute offsets from Detection-like objects and delta values.
+# "Face pitch" = head pitch (forward/backward nod/tilt) to keep the face centered vertically
+# in the camera frame (changes camera elevation angle). Not roll (sideways).
 # Separated so unit tests can drive them directly with plain objects (no camera/reachy).
 
 def _compute_person_offsets(dets: list, frame_w: int, frame_h: int) -> tuple[float | None, float | None]:
@@ -161,7 +163,9 @@ def _yaw_delta(horiz_offset: float | None) -> float:
 
 
 def _pitch_delta(vert_offset: float | None) -> float:
-    """Proportional pitch delta (degrees). Negative vert (face high) -> positive pitch (look up)."""
+    """Proportional head pitch delta (degrees, forward/backward tilt/nod).
+    Negative vert (face high in frame) -> positive pitch (tilt head back to look up).
+    This adjusts the camera's vertical aim to center the face. (Not head roll/side tilt.)"""
     if vert_offset is None:
         return 0.0
     if abs(vert_offset) < 0.02:
@@ -311,7 +315,7 @@ class Guardian:
         self._active_last_presence: float = 0.0
         self._active_had_prelim: bool = False  # for two-stage prelim shock in active
         self._active_target_yaw: float = 0.0   # maintained torso yaw estimate for person centering in active mode
-        self._active_target_pitch: float = 0.0 # head pitch (deg) estimate to keep face vertically centered in active mode
+        self._active_target_pitch: float = 0.0 # head pitch (forward/back tilt deg) to keep face vertically centered (camera elevation) in active mode
 
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
@@ -3125,6 +3129,15 @@ class Guardian:
                         self._active.on_presence_tick(seen, time.monotonic(),
                                                       actions=actions)
                         if seen:
+                            # persist for UI component: jpeg + deltas + flags (checklist 1)
+                            try:
+                                yaw_d = _yaw_delta(horiz_offset) if horiz_offset is not None else 0.0
+                                pitch_d = _pitch_delta(vert_offset) if vert_offset is not None else 0.0
+                                has_p = bool(res.get("has_person")) if isinstance(res, dict) else (horiz_offset is not None)
+                                has_f = bool(res.get("has_face")) if isinstance(res, dict) else (vert_offset is not None)
+                                self._persist_active_detection(jpeg, yaw_d, pitch_d, has_p, has_f)
+                            except Exception:
+                                log.debug("active persist failed (non-fatal)", exc_info=True)
                             self._handle_active_person_prelim_and_deep(jpeg)
                             self._active_track_to_center(horiz_offset, vert_offset)
                     continue
@@ -3198,10 +3211,12 @@ class Guardian:
     def _active_track_to_center(self, horiz_offset: float | None, vert_offset: float | None = None) -> None:
         """When a person/face is seen off-center (from active-mode webcam detection),
         issue small proportional body/torso yaw (to center horizontally) + head pitch
-        tilt (to match face vertically) using the pure helpers.
+        (forward/backward tilt/nod to match face vertically in frame) using the pure helpers.
 
-        horiz_offset: -1 left ... +1 right  → body_yaw
-        vert_offset:  -1 top  ... +1 bottom → head pitch (prefers 'face' label)
+        horiz_offset: -1 left ... +1 right  → body_yaw (torso pan)
+        vert_offset:  -1 top  ... +1 bottom → head pitch (prefers 'face' label for vertical face centering)
+
+        This is forward/back pitch (nod to look up/down at face height), **not** side-to-side roll or head yaw.
 
         Writes activity marker to /tmp/announce/last.ts on meaningful correction
         so realtime WS + webui topbar/audit can show it.
@@ -3246,7 +3261,7 @@ class Guardian:
             log_parts.append(f"yaw={self._active_target_yaw:.2f}")
         if did_pitch and head_pose is not None:
             log_parts.append(f"pitch={self._active_target_pitch:.1f}°")
-        log.info("active-mode: centering on person/face (horiz=%.2f vert=%.2f) -> %s",
+        log.info("active-mode: centering on person/face (horiz=%.2f vert=%.2f) -> %s  # head_pitch = forward/back tilt",
                  horiz_offset or 0.0, vert_offset or 0.0, ", ".join(log_parts))
 
         # write audit marker ONLY for commands we will actually issue (so pure-pitch + no module does not claim pitch)
@@ -3257,7 +3272,7 @@ class Guardian:
             if did_yaw:
                 msg += f" yaw={self._active_target_yaw:.2f}"
             if did_pitch and head_pose is not None:
-                msg += f" pitch={self._active_target_pitch:.1f}°"
+                msg += f" head_pitch(forward/back)={self._active_target_pitch:.1f}°"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"{time.time()}\n{msg}\n")
         except Exception:
@@ -3284,18 +3299,38 @@ class Guardian:
         except Exception:
             log.debug("active-mode face/torso goto failed (non-fatal)", exc_info=True)
 
+    def _persist_active_detection(self, jpeg: bytes | None, yaw_delta: float, pitch_delta: float, has_person: bool, has_face: bool) -> None:
+        """Persist last relevant active detection image + deltas for webui vector component.
+        Best-effort; never affect tracking.
+        """
+        try:
+            img_p = Path("/tmp/active_last_detection.jpg")
+            meta_p = Path("/tmp/active_last_detection.json")
+            if jpeg:
+                img_p.write_bytes(jpeg)
+            d = {
+                "ts": time.time(),
+                "yaw_delta": float(yaw_delta or 0.0),
+                "pitch_delta": float(pitch_delta or 0.0),
+                "has_person": bool(has_person),
+                "has_face": bool(has_face),
+            }
+            meta_p.write_text(json.dumps(d))
+        except Exception:
+            log.debug("persist active detection failed (non-fatal)", exc_info=True)
+
     def _active_grab_and_detect_person(self) -> dict:
         """Grab one camera frame off the shared connection.
-        Returns dict with present, jpeg, center_offset (horiz for torso), vertical_offset (face y for head tilt),
+        Returns dict with present, jpeg, center_offset (horiz for torso yaw), vertical_offset (face y for head pitch),
         bbox, face_bbox etc.
         Uses fast prelim (Haar) pass. Time-bounded worker.
-        center_offset: normalized (-1 left ... +1 right)
-        vertical_offset: normalized (-1 top ... +1 bottom); prefers explicit "face" label.
+        center_offset: normalized (-1 left ... +1 right) for base/torso pan
+        vertical_offset: normalized (-1 top ... +1 bottom); prefers explicit "face" label for head pitch (forward/back tilt)
         """
         reachy = self._reachy
         if reachy is None:
-            return {"present": False, "center_offset": None, "vertical_offset": None}
-        result = {"present": False, "center_offset": None, "bbox": None, "vertical_offset": None}
+            return {"present": False, "center_offset": None, "vertical_offset": None, "has_person": False, "has_face": False}
+        result = {"present": False, "center_offset": None, "bbox": None, "vertical_offset": None, "has_person": False, "has_face": False}
 
         def _work() -> None:
             try:
@@ -3315,8 +3350,10 @@ class Guardian:
                     h, v = _compute_person_offsets(dets, fw, fh)
                     if h is not None:
                         result["center_offset"] = h
+                        result["has_person"] = True
                     if v is not None:
                         result["vertical_offset"] = v
+                        result["has_face"] = True
                     # keep bbox for jpeg/deep pass consumers (best effort)
                     if result["present"] and dets:
                         person_like = [d for d in dets if getattr(d, "label", "").lower() in ("person", "face", "body")] or list(dets)
@@ -3329,6 +3366,7 @@ class Guardian:
                             bestf = max(faces, key=lambda d: (getattr(d, "bbox", (0,0,0,0))[2] or 0) * (getattr(d, "bbox", (0,0,0,0))[3] or 0))
                             fx, fy, fbw, fbh = getattr(bestf, "bbox", (0, 0, 1, 1))
                             result["face_bbox"] = (int(fx), int(fy), int(fbw), int(fbh))
+                            result["has_face"] = True
                 except Exception:
                     pass
                 # Stash a jpeg for potential second-stage LLM + slack if person seen.
