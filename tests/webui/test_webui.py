@@ -1265,13 +1265,13 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
     j = r.json()
     assert j.get("present") is False
 
-    # persist fake
-    import json, time
+    # persist fake via SHIPPED _persist_active_detection (drives real path, not direct write)
+    import time
     from pathlib import Path
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
     jpeg = b"\xff\xd8\xff" + b"fakejpeg" + b"\xff\xd9"
-    d = {"ts": time.time(), "yaw_delta": 0.13, "pitch_delta": 1.97, "has_person": True, "has_face": True}
-    (Path("/tmp/active_last_detection.jpg")).write_bytes(jpeg)
-    (Path("/tmp/active_last_detection.json")).write_text(json.dumps(d))
+    g = object.__new__(Guardian)
+    g._persist_active_detection(jpeg, 0.13, 1.97, True, True)
 
     rj = client.get("/active/last_detection")
     assert rj.status_code == 200

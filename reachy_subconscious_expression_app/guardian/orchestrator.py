@@ -3353,7 +3353,6 @@ class Guardian:
                         result["has_person"] = True
                     if v is not None:
                         result["vertical_offset"] = v
-                        result["has_face"] = True
                     # keep bbox for jpeg/deep pass consumers (best effort)
                     if result["present"] and dets:
                         person_like = [d for d in dets if getattr(d, "label", "").lower() in ("person", "face", "body")] or list(dets)
@@ -3367,6 +3366,11 @@ class Guardian:
                             fx, fy, fbw, fbh = getattr(bestf, "bbox", (0, 0, 1, 1))
                             result["face_bbox"] = (int(fx), int(fy), int(fbw), int(fbh))
                             result["has_face"] = True
+                            # also set vertical if not already from compute (for face explicit)
+                            if result.get("vertical_offset") is None:
+                                fh = frame.shape[0] if hasattr(frame, "shape") and len(getattr(frame, "shape", [])) > 0 else 480
+                                cy = fy + fbh / 2.0
+                                result["vertical_offset"] = (cy - fh / 2.0) / (fh / 2.0)
                 except Exception:
                     pass
                 # Stash a jpeg for potential second-stage LLM + slack if person seen.

@@ -194,6 +194,9 @@ def test_grab_populates_offsets_from_compute_using_patched_detector():
     assert -1.0 <= res["center_offset"] <= 1.0
     assert res.get("vertical_offset") is not None
     assert -1.0 <= res["vertical_offset"] <= 1.0
+    # also check flags: has_face only when face label contributed
+    assert res.get("has_person")
+    assert res.get("has_face")  # this test provides face
 
 
 def test_grab_to_track_produces_marker_and_calls():
@@ -281,3 +284,30 @@ def test_pure_pitch_issues_head_pose_command():
     assert goto_called_with_head, "pure pitch must issue goto_target(head=...) for tilt"
     marker = mpath.read_text() if mpath.exists() else ""
     assert "pitch" in marker.lower() or "head_pitch" in marker, "marker must reflect pitch when head command issued"
+
+
+def test_persist_active_detection_drives_files(tmp_path, monkeypatch):
+    """Direct call to shipped _persist_active_detection writes jpg (if provided) + json with deltas+flags."""
+    import os, json, time
+    from pathlib import Path
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    # redirect to temp to not pollute /tmp
+    # patch to redirect /tmp/active* writes into test's tmp_path (drive shipped code)
+    rp = Path
+    def _fp(p):
+        s = str(p)
+        if 'active_last_detection' in s:
+            return tmp_path / s.rsplit('/',1)[-1]
+        return rp(p)
+    monkeypatch.setattr('reachy_subconscious_expression_app.guardian.orchestrator.Path', _fp)
+    g = object.__new__(Guardian)
+    jpeg = b"\xff\xd8fake"
+    g._persist_active_detection(jpeg, 0.12, 2.5, True, False)
+    jpgp = tmp_path / 'active_last_detection.jpg'
+    jpp = tmp_path / 'active_last_detection.json'
+    assert jpgp.exists() and jpp.exists()
+    m = json.loads(jpp.read_text())
+    assert abs(m['yaw_delta']-0.12)<0.001 and abs(m['pitch_delta']-2.5)<0.01
+    assert m['has_person'] and not m.get('has_face')
+    assert jpgp.read_bytes() == jpeg
+    print('shipped _persist driven and produced correct jpg+json')

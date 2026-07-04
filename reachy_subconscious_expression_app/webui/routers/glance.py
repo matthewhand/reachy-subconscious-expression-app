@@ -35,7 +35,10 @@ def register(app) -> None:
         try:
             d = json.loads(p.read_text())
             d["present"] = True
-            d.setdefault("image_url", "/active/last_detection.jpg")
+            jpg_p = Path("/tmp/active_last_detection.jpg")
+            if jpg_p.exists():
+                d.setdefault("image_url", "/active/last_detection.jpg")
+            # else: no image_url, UI should not render <img> or handle 404
             return JSONResponse(d)
         except Exception:
             return JSONResponse({"present": False})
