@@ -157,6 +157,17 @@ def test_dedupe_keeps_nonoverlapping_haar():
     assert labels == ["cat", "person"]
 
 
+def test_merge_keeps_haar_face_on_yolo_person_overlap():
+    """Post-merge keeps explicit haar 'face' even on overlap with yolo 'person' (for has_face + pitch vector)."""
+    yolo = [Detection("person", 0.9, (100, 100, 80, 120), "yolo")]
+    haar = [Detection("face", 0.6, (105, 105, 40, 50), "haar")]
+    merged = vision._merge(haar, yolo)
+    labels = [d.label for d in merged]
+    assert "person" in labels
+    assert "face" in labels  # kept special case
+    assert len(merged) == 2
+
+
 def test_yolo_filters_uninteresting_coco_classes():
     yolo = [
         Detection("person", 0.9, (0, 0, 10, 10), "yolo"),

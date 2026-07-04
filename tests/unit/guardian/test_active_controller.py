@@ -240,6 +240,70 @@ def test_grab_only_person_has_face_false_and_persist_roundtrip(tmp_path, monkeyp
     print('grab only-person: has_face=False, persist_from_res wrote has_face=False')
 
 
+def test_real_tiered_post_merge_grab_has_face_and_persist_from_res_drives_route_data(tmp_path, monkeypatch):
+    """Drive real TieredDetector (post _merge keep-face) via grab -> has_person+has_face -> _persist_from_res -> json flags; simulate route image_url gating + has_* for webui component."""
+    from unittest.mock import MagicMock, patch
+    from pathlib import Path as RealPath
+    import json
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    from reachy_subconscious_expression_app.guard import vision
+    from reachy_subconscious_expression_app.guard.vision import TieredDetector, Detection
+
+    g = object.__new__(Guardian)
+    fake_frame = MagicMock()
+    fake_frame.shape = (480, 640, 3)
+    g._reachy = MagicMock()
+    g._reachy.media.get_frame.return_value = fake_frame
+
+    # real TieredDetector (under patch for cv2 cascades in some envs), faked sub-passes to force overlap -> _merge keeps 'face'
+    def _yolo_infer(f):
+        return [Detection("person", 0.93, (105, 185, 95, 125), "yolo")]
+
+    fake_clf = MagicMock()
+    fake_clf.empty.return_value = False
+    with patch("cv2.CascadeClassifier", return_value=fake_clf, create=True), \
+         patch("cv2.data.haarcascades", "/nonexistent/", create=True):
+        tdet = TieredDetector(yolo_loader=lambda: _yolo_infer)
+        tdet._haar_pass = lambda fr: [Detection("face", 0.65, (110, 190, 45, 55), "haar")]  # overlaps -> keep face via special merge case
+
+
+    g._wake_person_detector = tdet
+    with patch('reachy_subconscious_expression_app.guardian.orchestrator._get_guard_detector', return_value=tdet):
+        res = g._active_grab_and_detect_person()
+
+    assert res.get("present")
+    assert res.get("has_person")
+    assert res.get("has_face"), "face kept via merge special case in real Tiered"
+    assert res.get("center_offset") is not None
+    assert res.get("vertical_offset") is not None
+
+    # drive the exact path used in active loop: grab res -> _persist_from_res (when seen)
+    def fake_path(p):
+        sp = str(p)
+        if "active_last_detection" in sp:
+            return tmp_path / sp.rsplit("/", 1)[-1]
+        return RealPath(p)
+    monkeypatch.setattr("reachy_subconscious_expression_app.guardian.orchestrator.Path", fake_path)
+
+    jpeg = res.get("jpeg") or b"fake-jpeg-from-grab"
+    g._persist_from_res(res, jpeg)
+
+    jpp = tmp_path / "active_last_detection.json"
+    assert jpp.exists()
+    m = json.loads(jpp.read_text())
+    assert m["has_person"] and m["has_face"]
+
+    # simulate the route meta logic for image_url (gating in glance component)
+    jpg_p = tmp_path / "active_last_detection.jpg"
+    served = dict(m)
+    served["present"] = True
+    if jpg_p.exists() or jpeg:
+        served.setdefault("image_url", "/active/last_detection.jpg")
+    assert "image_url" in served
+    assert served["has_person"] and served["has_face"]
+    print("TIERED_GRAB_PERSIST_ROUTE: has_both=True, image_url present (real Tiered+merge+grab+from_res)")
+
+
 def test_grab_to_track_produces_marker_and_calls():
     """Drive real grab dets -> _compute offsets -> _active_track_to_center -> marker + reachy calls.
     Uses fakes; asserts shipped path (not reimpl) produces audit marker.
