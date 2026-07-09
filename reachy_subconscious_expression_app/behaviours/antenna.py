@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from ..core.ephemeral_paths import path_for
 from ..core.state_paths import persistent_path
 
 log = logging.getLogger("antenna")
@@ -89,9 +90,7 @@ def set_enabled(value: bool) -> None:
 # ---- noise -> angle mapping ---------------------------------------------
 
 # Ambient-noise file (M50.1). Stays on /tmp by design (re-published often).
-AMBIENT_NOISE_FILE: Path = Path(
-    os.environ.get("REACHY_AMBIENT_NOISE_FILE", "/tmp/reachy-ambient-noise.json")
-)
+AMBIENT_NOISE_FILE: Path = path_for("ambient_noise")
 
 # RMS window mapped onto the antenna's travel. rms is 0.0-1.0 but a room
 # rarely exceeds ~0.3, so by default we map [0, 0.3] -> [rest, max].

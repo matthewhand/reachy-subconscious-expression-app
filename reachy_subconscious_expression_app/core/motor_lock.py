@@ -37,13 +37,13 @@ import time
 from pathlib import Path
 from typing import Iterator
 
+from .ephemeral_paths import path_for
+
 log = logging.getLogger("motor_lock")
 
 
-LOCK_FILE = Path(os.environ.get("REACHY_MOTOR_LOCK", "/tmp/reachy-motor.lock"))
-HEARTBEAT_FILE = Path(os.environ.get(
-    "REACHY_MOTOR_HEARTBEAT", "/tmp/reachy-motor-heartbeat.json"
-))
+LOCK_FILE = path_for("motor_lock")
+HEARTBEAT_FILE = path_for("motor_heartbeat")
 HEARTBEAT_FRESH_S = 5.0  # peer is "fresh" if heartbeat < this old
 HEARTBEAT_INTERVAL_S = 2.0
 DAEMON_LOCK_URL = "http://localhost:8000/api/daemon/robot-app-lock-status"

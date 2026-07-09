@@ -38,19 +38,18 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..core.ephemeral_paths import default_for, path_for
+
 log = logging.getLogger("motor_state")
 
 
 # Default contract path. Override via REACHY_MOTOR_STATE_FILE env (used by tests).
-DEFAULT_STATE_FILE = Path("/tmp/reachy-motor-state.json")
+DEFAULT_STATE_FILE = default_for("motor_state")
 
 
 def state_file() -> Path:
     """Resolve the active state-file path. Env-overridable for tests."""
-    override = os.environ.get("REACHY_MOTOR_STATE_FILE")
-    if override:
-        return Path(override)
-    return DEFAULT_STATE_FILE
+    return path_for("motor_state")
 
 
 def _empty_state() -> dict[str, Any]:
@@ -214,15 +213,12 @@ def write_motors_resting(*, path: Path | None = None) -> bool:
 # state above. Best-effort: WebUI gracefully shows the neutral pose when
 # the file is absent (watchdog not running, motor service off, etc.).
 
-DEFAULT_JOINTS_FILE = Path("/tmp/reachy-joint-positions.json")
+DEFAULT_JOINTS_FILE = default_for("joint_positions")
 
 
 def joints_file() -> Path:
     """Resolve the active joint-positions file path. Env-overridable for tests."""
-    override = os.environ.get("REACHY_JOINT_POSITIONS_FILE")
-    if override:
-        return Path(override)
-    return DEFAULT_JOINTS_FILE
+    return path_for("joint_positions")
 
 
 def write_joint_positions(

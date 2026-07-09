@@ -16,15 +16,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from pathlib import Path
 
+from ..core.ephemeral_paths import path_for
+
 log = logging.getLogger("tts_latency")
 
-LATENCY_FILE = Path(os.environ.get(
-    "REACHY_TTS_LATENCY_FILE", "/tmp/reachy-tts-latency.json"
-))
+LATENCY_FILE = path_for("tts_latency")
 ALPHA = 0.3        # EMA smoothing — higher = more reactive
 DEFAULT_S = 1.5    # initial guess for an unknown voice
 MIN_SAMPLES_FOR_EMA = 2  # use default until we've seen at least this many

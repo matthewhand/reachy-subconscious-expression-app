@@ -42,6 +42,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from ..core.ephemeral_paths import path_for
 from ..core.state_paths import persistent_path as _persistent_path
 
 log = logging.getLogger("auto_quiet")
@@ -72,9 +73,7 @@ DEFAULT_STALE_S = 60.0         # ambient file mtime older than this → ignore
 # Module-level paths so tests can monkeypatch them between calls.
 # AMBIENT_NOISE_FILE stays on /tmp by design — M50.1 re-publishes it every
 # 5 s, no value in persisting a stale snapshot across reboots.
-AMBIENT_NOISE_FILE = Path(
-    os.environ.get("REACHY_AMBIENT_NOISE_FILE", "/tmp/reachy-ambient-noise.json")
-)
+AMBIENT_NOISE_FILE = path_for("ambient_noise")
 # M51 — these two carry state that should survive a Pi reboot:
 #   QUIET_SOURCE_FILE         drives the manual-vs-auto cooldown decision
 #   AUTO_QUIET_HISTORY_FILE   feeds the Signals-tab history widget

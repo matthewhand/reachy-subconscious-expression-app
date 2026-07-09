@@ -23,6 +23,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from ..core.ephemeral_paths import path_for
 from ..core.queue import DesiresQueue
 from ..core.schema import MotionDesire
 
@@ -38,9 +39,7 @@ def _state_file() -> Path:
         )
         return guardian_state_file()
     except Exception:
-        return Path(os.environ.get(
-            "REACHY_GUARDIAN_STATE_FILE", "/tmp/reachy-guardian-state.json",
-        ))
+        return path_for("guardian_state")
 
 
 mcp = FastMCP("reachy-subconscious-expression")

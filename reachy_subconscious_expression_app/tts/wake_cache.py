@@ -33,12 +33,12 @@ import threading
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from ..core.ephemeral_paths import path_for
+
 log = logging.getLogger("tts.wake_cache")
 
 
-CACHE_DIR = Path(os.environ.get(
-    "REACHY_WAKE_CACHE_DIR", "/tmp/reachy-wake-greetings",
-))
+CACHE_DIR = path_for("wake_cache_dir")
 
 
 # ``key = (text, voice)``. Voice is part of the key because the same text in

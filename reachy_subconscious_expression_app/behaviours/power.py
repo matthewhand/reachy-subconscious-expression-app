@@ -39,6 +39,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Optional, Protocol
 
+from ..core.ephemeral_paths import path_for
 from ..core.state_paths import persistent_path
 
 log = logging.getLogger("power")
@@ -227,9 +228,7 @@ def default_detector() -> CompositePowerDetector:
 
 
 # Ephemeral runtime contract for the WebUI / other processes (tmpfs).
-POWER_STATE_FILE: Path = Path(
-    os.environ.get("REACHY_POWER_STATE_FILE", "/tmp/reachy-power-state.json")
-)
+POWER_STATE_FILE: Path = path_for("power_state")
 
 DEFAULT_POLL_S = float(os.environ.get("REACHY_POWER_POLL_S", "10"))
 
