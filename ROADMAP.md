@@ -11,7 +11,7 @@
 6. Optional: secondary active-mode persona (D5 full product) only if operators still want it
 
 ## Later
-7. Mass call-site rewrite to `ephemeral_paths.path_for()` (after registry soak)
+7. ~~Mass call-site rewrite to `ephemeral_paths.path_for()`~~ — **done** for registered IPC (2026-07-10); mop remaining unregistered hardcodes only if needed
 8. Hermes webhook path if Hermes adds push (D4)
 9. Remove Voice WIP banner when Phase 3 criteria in `VOICE_UNIFICATION.md` are met
 

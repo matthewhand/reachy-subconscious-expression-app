@@ -16,8 +16,8 @@ one-shot control channels.
 
 Defaults stay under `/tmp/reachy-*` (or the long-standing `/tmp/announce/last.ts`)
 for IPC compatibility. Every env-overridable path resolves **env first, then
-default**. Live call sites keep using their existing modules; the registry does
-not replace them.
+default**. Canonical modules call ``path_for("…")`` (or expose helpers that do);
+do not re-hardcode the same default string in new code.
 
 ---
 

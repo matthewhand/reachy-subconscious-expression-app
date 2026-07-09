@@ -1,6 +1,6 @@
 # STATUS
 
-Last updated: 2026-07-09
+Last updated: 2026-07-10
 
 ## Live deploy
 | Service | Role |
@@ -10,13 +10,14 @@ Last updated: 2026-07-09
 
 Push to GitHub may require credentials (`github` remote; no `origin` configured).
 
-## Recent milestones (2026-07-09)
+## Recent milestones (2026-07-09 / 10)
 
 ### Audio stacks
 - Announcement TTS **master gate default OFF** (WIP) — Settings + `tts/gate.py`
 - Optional **piper / supertonic** install-uninstall from Voice tab
 - **Animation audio** policy: per-primitive SFX, silent/sound pick filter, Settings page
 - Dual-audio chips + `/state.audio` for operator visibility
+- **WebUI hang fix**: `/state` no longer builds full animation catalog; disk-first has_sound + prewarm thread
 
 ### Expression / catalog
 - HF hub `LocalEntryNotFoundError` compat — emotion library loads again
@@ -24,7 +25,7 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 
 ### Hygiene
 - Centralized announce marker (`REACHY_ANNOUNCE_MARKER_FILE`)
-- Ephemeral path registry (`docs/EPHEMERAL_PATHS.md`, `core/ephemeral_paths.py`)
+- Ephemeral path registry + **call-site rewrite** to `ephemeral_paths.path_for()` (core IPC, motors, ambient, tts, recency, …)
 - Debt inventory (`docs/DEBT.md`); D1/D2 flock+prune fixed; D3 usage logging
 - Live page slim contracts; hermetic test imports
 
@@ -34,7 +35,7 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 
 ## In progress
 - Voice unification with conversation agent — `docs/VOICE_UNIFICATION.md` Phase 1
-- Remote push when auth available
+- Remaining unregistered `/tmp` stragglers (if any) → registry or leave documented
 
 ## Blocked
 - `git push github master` — no interactive credentials / SSH key on this host

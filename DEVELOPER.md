@@ -20,10 +20,11 @@ Live IPC defaults live under `/tmp/reachy-*` (tmpfs). Do **not** invent new hard
 
 - Catalog: `docs/EPHEMERAL_PATHS.md`
 - Registry helper: `core/ephemeral_paths.path_for(name)` (env then default)
+- Call sites should resolve via `path_for("…")` or canonical helpers that already do (`live_contracts.*_file()`, `announce_marker_path()`, `motor_lock`, …)
 - Activity chip marker: `core/announce_marker` / `REACHY_ANNOUNCE_MARKER_FILE`
 - Persistent state: `core/state_paths.persistent_path` → XDG `~/.local/state/reachy/`
 
-Prefer env overrides in tests (`monkeypatch.setenv`) rather than writing the live `/tmp` defaults.
+Prefer env overrides in tests (`monkeypatch.setenv` **before** first resolve, or `monkeypatch.setattr` on module path constants) rather than writing the live `/tmp` defaults.
 
 ## Audio layers (do not conflate)
 1. Conversation realtime voice — chat backend  
