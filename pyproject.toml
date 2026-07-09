@@ -23,6 +23,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# On-device neural TTS engines are OPTIONAL — they cost tens of MB (package)
+# plus large model caches under ~/.cache. Install from the Voice tab or:
+#   pip install 'reachy_subconscious_expression_app[tts-piper]'
+#   pip install 'reachy_subconscious_expression_app[tts-supertonic]'
+#   pip install 'reachy_subconscious_expression_app[tts]'   # both
+# Uninstall from the Voice tab (or `pip uninstall piper-tts` / `supertonic`)
+# to reclaim disk. Shared deps like onnxruntime are left alone.
+tts-piper = ["piper-tts>=1.2", "huggingface-hub"]
+tts-supertonic = ["supertonic>=1.0", "huggingface-hub", "soundfile"]
+tts = [
+    "piper-tts>=1.2",
+    "supertonic>=1.0",
+    "huggingface-hub",
+    "soundfile",
+]
 dev = ["pytest", "pytest-asyncio", "httpx"]
 
 [project.scripts]

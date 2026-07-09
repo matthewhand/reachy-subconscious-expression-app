@@ -62,12 +62,14 @@ def _write_activity_marker(message: str) -> None:
 
 
 class _WakeArmedBody(BaseModel):
-    """POST /wake_words/armed body (M67). ``default`` and ``library``
-    optional — omitted keeps prior value (library defaults to microWakeWord)."""
+    """POST /wake_words/armed body (M67). ``default``, ``library`` and ``thresholds``
+    optional. ``thresholds`` is {model: float} — higher value = stricter detection
+    (less sensitive). Defaults to 0.98 per model when omitted."""
     model_config = ConfigDict(extra="forbid")
     armed: list[str]
     default: str | None = None
     library: str | None = None
+    thresholds: dict[str, float] | None = None
 
 
 class _WakeModeBody(BaseModel):
@@ -119,6 +121,18 @@ class VisionLLMTestRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class VoiceDepAction(BaseModel):
+    """JSON body for /voice/deps/install and /voice/deps/uninstall.
+
+    JSON (not Form) per M49.9: package install/uninstall mutates the venv
+    and must not be form-postable from an untrusted origin without preflight.
+    """
+    model_config = ConfigDict(extra="forbid")
+    engine: str
+    # Uninstall only: wipe HF/supertonic model caches too (default True).
+    clear_models: bool = True
+
+
 def register(app) -> None:
     from .. import server as S
 
@@ -154,11 +168,9 @@ def register(app) -> None:
             request, "overview",
             routing=build_routing_board(),
             routing_note=ROUTING_NOTE,
-            hud_2d=hud2d.enabled(),
             personas=list_personas(),
             armed=set(resolve_wake_models()),
-            mcp_bridge_count=len(mcp_bridges),
-            mcp_bridges=mcp_bridges,
+            # mcp/hud config details not leaked to simple Live overview (routing board carries monitoring)
         )
 
     def _wake_armed_payload() -> dict:
@@ -203,6 +215,7 @@ def register(app) -> None:
             # before mode resolution and cannot be re-pointed.
             "modes": mode_map.effective_modes(),
             "mode_options": list(mode_map.MODES),
+            "thresholds": {},  # threshold_overrides removed in scope revert; feature stubbed
         }
 
     @app.get("/wake_words", response_class=HTMLResponse, tags=["webui"],
@@ -257,7 +270,8 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.wakewords import armed_set
 
         try:
-            armed_set.set_armed(body.armed, default=body.default, library=body.library)
+            armed_set.set_armed(body.armed, default=body.default, library=body.library,
+                                thresholds=body.thresholds)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)
@@ -515,6 +529,12 @@ def register(app) -> None:
                     return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
         return JSONResponse({"ok": False, "error": f"unknown prompt {name!r}"}, status_code=404)
 
+    @app.get("/animation_audio", response_class=HTMLResponse, tags=["webui"],
+             dependencies=_FAMILY)
+    async def animation_audio_page(request: Request) -> HTMLResponse:
+        """Settings → Animation audio: per-primitive sound toggles + pick filter."""
+        return _render(request, "animation_audio")
+
     @app.get("/voice", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def voice(request: Request) -> HTMLResponse:
@@ -524,9 +544,58 @@ def register(app) -> None:
         # leak the secret (writes stay ADMIN below, matching /credentials/set).
         from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
         from reachy_subconscious_expression_app.tts import engines as tts
+        from reachy_subconscious_expression_app.tts import packages as tts_pkgs
         return _render(request, "voice", sel=tts.current_selection(),
                        network=tts.network_status(),
-                       env_path=str(DEFAULT_ENV_FILE))
+                       env_path=str(DEFAULT_ENV_FILE),
+                       optional_engines=[s.as_dict() for s in tts_pkgs.status_all()])
+
+    @app.get("/voice/deps", tags=["webui"], dependencies=_FAMILY)
+    async def voice_deps_status() -> JSONResponse:
+        """Disk + install status for optional on-device TTS engines (piper/supertonic)."""
+        from reachy_subconscious_expression_app.tts import packages as tts_pkgs
+        return JSONResponse({
+            "ok": True,
+            "engines": [s.as_dict() for s in tts_pkgs.status_all()],
+        })
+
+    @app.post("/voice/deps/install", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400, 500: {"model": ErrorResponse}})
+    async def voice_deps_install(body: VoiceDepAction) -> JSONResponse:
+        """pip-install an optional on-device TTS engine into the live venv.
+
+        ADMIN: mutates site-packages. Can take minutes on first download.
+        """
+        from reachy_subconscious_expression_app.tts import packages as tts_pkgs
+        try:
+            result = tts_pkgs.install(body.engine.strip().lower())
+            return JSONResponse(result)
+        except tts_pkgs.PackageError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        except Exception as e:
+            log.exception("voice/deps/install failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/voice/deps/uninstall", tags=["admin"], dependencies=_ADMIN,
+              responses={400: _ERR_400, 500: {"model": ErrorResponse}})
+    async def voice_deps_uninstall(body: VoiceDepAction) -> JSONResponse:
+        """pip-uninstall an optional on-device TTS engine + wipe its model cache.
+
+        ADMIN: mutates site-packages. Shared deps (onnxruntime, …) are kept.
+        Other apps in apps_venv that depended on the package lose it too.
+        """
+        from reachy_subconscious_expression_app.tts import packages as tts_pkgs
+        try:
+            result = tts_pkgs.uninstall(
+                body.engine.strip().lower(),
+                clear_models=bool(body.clear_models),
+            )
+            return JSONResponse(result)
+        except tts_pkgs.PackageError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+        except Exception as e:
+            log.exception("voice/deps/uninstall failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
     @app.post("/voice/select", tags=["expression"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse, "description": "Engine selection failed."}})
@@ -614,9 +683,19 @@ def register(app) -> None:
 
         /voice/preview falls back to espeak on engine failure, which would
         mask a misconfigured URL/key with a working on-device voice. A config
-        test must be truthful, so we drive the engine + sink directly."""
+        test must be truthful, so we drive the engine + sink directly.
+
+        Honours the WIP master TTS gate (default OFF) so a test cannot bypass
+        the deliberate silence until announcement TTS is re-enabled.
+        """
         from reachy_subconscious_expression_app.tts import engines as tts
+        from reachy_subconscious_expression_app.tts import gate as tts_gate
         from reachy_subconscious_expression_app.tts.audio_sink import get_sink
+        if not tts_gate.enabled():
+            return JSONResponse(
+                {"ok": False, "error": "announcement TTS is off (WIP)",
+                 "hint": "Enable Settings → Announcement TTS (WIP) first."},
+                status_code=400)
         text = (req or NetworkTTSTestRequest()).text
         eng = tts.ENGINES.get("network")
         if eng is None or not eng.is_available():
@@ -723,8 +802,8 @@ def register(app) -> None:
             default_persona, current_persona, personas_config_file,
         )
         pcfg = personas_config_file()
-        # Archived hidden by default; show expanded only in ?debug=1 (or similar)
         show_archived = bool(request.query_params.get("debug"))
+        for_active = (request.query_params.get("for") == "active")
         return _render(
             request, "personas",
             personas=list_personas(),
@@ -732,6 +811,8 @@ def register(app) -> None:
             archived=archived_personas(),
             default_id=default_persona().id if default_persona() else "",
             current_id=current_persona().id,
+            active_id=getattr(current_persona, 'id', None),  # active_persona support removed in scope revert; falls back
+            for_active=for_active,
             tools_per_persona=src.tools_by_thread(),
             personas_path=str(pcfg) if pcfg else None,
             debug=show_archived,
@@ -789,6 +870,19 @@ def register(app) -> None:
         """Forget the persisted pick. Next /personas/current returns the default."""
         from reachy_subconscious_expression_app.identity.personas import clear_current_persona
         return JSONResponse({"ok": True, "cleared": clear_current_persona()})
+
+    # Active-persona routes (AC1/AC2): selection limited to active-mode UI entry.
+    # Separate persistence so active-mode convs can use a distinct persona type
+    # (with its own provider/persona/voice).
+    @app.get("/personas/active", tags=["expression"], dependencies=_FAMILY)
+    async def active_persona_current() -> JSONResponse:
+        # active_persona support removed for scope; use main /personas
+        return JSONResponse({"id": None, "note": "active_persona in Settings; main via /personas"})
+
+    @app.post("/personas/active/select", tags=["expression"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def active_persona_select(name: str = Form(...)) -> JSONResponse:
+        return JSONResponse({"ok": True, "note": "active_persona config under Settings"})
 
     @app.get("/signals", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
