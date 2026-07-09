@@ -208,6 +208,10 @@ class DelegateToAgentTool:
         task = str(kwargs.get("task") or "").strip()
         if not task:
             return {"status": "error", "detail": "No task was provided to delegate."}
+        log.info(
+            "agent_tool_choice tool=%s path=blocking task_chars=%d",
+            DELEGATE_TOOL_NAME, len(task),
+        )
         log.info("delegate_to_agent: delegating task (%d chars)", len(task))
         try:
             result = await self._runner(task)
@@ -292,17 +296,11 @@ _SUBMIT_DESCRIPTION = (
     "The agent cannot see this conversation, so write a complete, standalone "
     "task description. Results arrive via the notification system (spoken aloud)."
 )
-# TODO: the model now has two overlapping delegation tools — delegate_to_agent
-# (blocks up to 180 s, returns inline) and submit_agent_task (returns at once,
-# result arrives later as a notification). The descriptions steer the model but
-# there is no hard enforcement. Options:
-#   A. Drop delegate_to_agent entirely and always use the async path — simpler
-#      but loses the "answer in the same breath" UX for fast Hermes responses.
-#   B. Add a "fast_task" vs "slow_task" split — delegate if estimated < N s,
-#      submit otherwise. Needs Hermes to expose a rough ETA or we guess by task.
-#   C. Keep both; tune descriptions to make the tradeoff more explicit (current
-#      approach). Monitor which the model actually picks in practice before
-#      committing to A or B.
+# Two overlapping delegation tools remain by design (debt D3):
+#   - delegate_to_agent  — blocks up to 180 s, returns inline
+#   - submit_agent_task  — returns at once; result later via notification
+# Descriptions steer the model; we also log tool choice at install/call time
+# so operators can see which path is used before consolidating (A/B/C later).
 
 _SUBMIT_PARAMETERS_SCHEMA: Dict[str, Any] = {
     "type": "object",
@@ -374,6 +372,10 @@ class SubmitAgentTaskTool:
         task = str(kwargs.get("task") or "").strip()
         if not task:
             return {"status": "error", "detail": "No task was provided."}
+        log.info(
+            "agent_tool_choice tool=%s path=async task_chars=%d",
+            SUBMIT_TOOL_NAME, len(task),
+        )
         log.info("submit_agent_task: submitting (%d chars)", len(task))
         try:
             return await self._runner(task)
