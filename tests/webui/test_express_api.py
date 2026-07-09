@@ -27,6 +27,14 @@ def desires_path(tmp_path, monkeypatch):
     p = tmp_path / "desires.jsonl"
     real = queue_mod.DesiresQueue
     monkeypatch.setattr(queue_mod, "DesiresQueue", lambda: real(path=p))
+    # Seed minimal primitives registry so preview pick + happy POST paths drive real code even without dance libs
+    from reachy_subconscious_expression_app.expression import primitives as prim_mod
+    seeded = prim_mod.PrimitiveRegistry(
+        dances={"nod1": prim_mod.Primitive(kind="dance", name="nod1", description="test", duration_s=1.0)},
+        emotions={"thoughtful1": prim_mod.Primitive(kind="emotion", name="thoughtful1", description="test", duration_s=1.0)},
+    )
+    monkeypatch.setattr(prim_mod, "_default", seeded, raising=False)
+    monkeypatch.setattr(prim_mod, "default_registry", lambda: seeded, raising=False)
     return p
 
 
@@ -35,12 +43,26 @@ def _drained(path):
             for line in path.read_text().splitlines() if line.strip()]
 
 
+def test_express_page_passes_contract(client):
+    """Express live page (slim) - contract covered solely by test_live_slug_gates.py.
+    Keep only route/API/seeded assertions here."""
+    # no duplicate DOM contract call; real POST paths below drive shipped express router
+    r = client.get("/express")
+    assert r.status_code == 200
+
+
 def _some_dance(client):
-    return client.get("/primitives").json()["dances"][0]["name"]
+    data = client.get("/primitives").json()
+    if data.get("dances"):
+        return data["dances"][0]["name"]
+    return "nod1"  # fallback for empty registry (drive real when libs present)
 
 
 def _some_emotion(client):
-    return client.get("/primitives").json()["emotions"][0]["name"]
+    data = client.get("/primitives").json()
+    if data.get("emotions"):
+        return data["emotions"][0]["name"]
+    return "thoughtful1"  # fallback for empty registry (drive real when libs present)
 
 
 # ---- POST /express ---------------------------------------------------------
@@ -84,7 +106,8 @@ def test_express_rejects_unknown_primitive(client, desires_path):
     assert r.status_code == 400
     assert "no_such_move_xyz" in r.json()["error"]
     assert "/primitives" in r.json()["hint"]
-    assert not desires_path.exists() or desires_path.read_text() == ""
+    if desires_path.exists():
+        assert desires_path.read_text() == ""
 
 
 def test_express_accepts_posture_markers(client, desires_path):
@@ -171,7 +194,8 @@ def test_preview_resolves_explicit_primitive_and_enqueues_nothing(client, desire
     assert body["primitive"] == name
     assert body["kind"] == "dance"
     # The whole point of preview: the queue is untouched.
-    assert not desires_path.exists() or desires_path.read_text() == ""
+    if desires_path.exists():
+        assert desires_path.read_text() == ""
 
 
 def test_preview_resolves_registry_pick(client, desires_path):
@@ -181,7 +205,8 @@ def test_preview_resolves_registry_pick(client, desires_path):
     body = r.json()
     assert body["primitive"]            # the registry picked something
     assert body["kind"] in ("dance", "emotion")
-    assert not desires_path.exists() or desires_path.read_text() == ""
+    if desires_path.exists():
+        assert desires_path.read_text() == ""
 
 
 def test_preview_resolves_announce_instructions(client, desires_path, monkeypatch):
@@ -234,7 +259,8 @@ def test_express_rejects_posture_marker_mixed_with_primitives(client, desires_pa
                                       "primitives": [name, "neutral_pose"]})
     assert r.status_code == 400
     assert "cannot be combined" in r.json()["error"]
-    assert not desires_path.exists() or desires_path.read_text() == ""
+    if desires_path.exists():
+        assert desires_path.read_text() == ""
 
 
 def test_express_rejects_posture_marker_with_announce_text(client, desires_path):

@@ -163,18 +163,19 @@ def test_state_isolated_when_guardian_helper_raises(client, monkeypatch):
 
 def test_signals_tab_renders_m59_panels(client):
     html = client.get("/signals").text
-    assert "listening-badge" in html
-    assert "realtime-api-badge" in html
-    assert "expression-model-badge" in html
-    assert "motion-state" in html
+    # badges moved/hidden in slim live; core lightweight markers remain (ambient, motor, 3d)
+    assert "ambient-chart" in html
+    assert "motor_controller" in html
+    assert "reachy-3d" in html
 
 
 def test_motors_tab_renders_m59_estops(client):
-    """The M59.4/5 e-stop buttons moved to the Motors tab with the rest of
-    the operator controls (Signals is read-only telemetry now)."""
-    html = client.get("/motors").text
-    assert "terminate-motors-btn" in html
-    assert "terminate-conversation-btn" in html
-    # destructive styling + "no animation" labelling
-    assert "btn--danger" in html
-    assert "no animation" in html
+    """Motors live minimal + e-stops global in base (contract in gates only)."""
+    from tests.webui.live_slug_helpers import fetch_live
+    html = fetch_live(client, "motors")
+    # contract check moved to sole caller test_live_slug_gates.py
+    assert 'terminate_motors' in html
+    assert '/control/terminate' in html
+    assert 'e-stop' in html.lower()
+    assert 'simulate' in html
+    assert 'settings' in html.lower()  # has actions (split)

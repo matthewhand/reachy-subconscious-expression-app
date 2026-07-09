@@ -88,7 +88,9 @@ def test_each_dance_has_the_three_documented_fields(client):
         assert isinstance(entry["name"], str) and entry["name"]
         assert isinstance(entry["description"], str)  # may be ""
         # mood_category is either a string from CATEGORIES or null
-        assert entry["mood_category"] is None or entry["mood_category"] in CATEGORIES
+        cat = entry["mood_category"]
+        if cat is not None:
+            assert cat in CATEGORIES
 
 
 def test_each_emotion_has_the_three_documented_fields(client):
@@ -101,7 +103,9 @@ def test_each_emotion_has_the_three_documented_fields(client):
         assert set(entry.keys()) == {"name", "description", "mood_category"}
         assert isinstance(entry["name"], str) and entry["name"]
         assert isinstance(entry["description"], str)  # may be ""
-        assert entry["mood_category"] is None or entry["mood_category"] in CATEGORIES
+        cat = entry["mood_category"]
+        if cat is not None:
+            assert cat in CATEGORIES
 
 
 def test_primitives_are_sorted_by_name(client):

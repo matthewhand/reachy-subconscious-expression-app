@@ -7,6 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.webui import server
+from reachy_subconscious_expression_app.webui import live_template_policy as policy
+from reachy_subconscious_expression_app.webui import live_page_contract as contract
 
 
 @pytest.fixture
@@ -145,10 +147,10 @@ def test_subnav_present_on_config_sections_only(client):
 
 def test_top_nav_is_six_tabs(client):
     """Live tabs + the single Settings tab; the old Configure/Extend tab
-    rows are gone from the top nav."""
+    rows are gone from the top nav. Updated for completed high-level Live/Configure buckets (now 7 live + settings)."""
     r = client.get("/overview")
     assert r.status_code == 200
-    for slug in ("overview", "signals", "guard", "motors", "diary", "settings"):
+    for slug in ("glance", "overview", "signals", "guard", "motors", "diary", "express", "settings"):
         assert f'href="/{slug}"' in r.text, slug
     # old top-level config tabs no longer in the main nav (no sub-nav here)
     assert 'data-testid="settings-subnav"' not in r.text
@@ -184,6 +186,40 @@ def test_config_sections_still_work(client):
                  "/credentials", "/prompts", "/tools", "/skills",
                  "/agents", "/mcp_bridges"):
         assert client.get(path).status_code == 200, path
+
+
+def test_nav_buckets_separate_simple_from_settings(monkeypatch):
+    """VERIF: high-level buckets + in_settings enforce simple pages vs config.
+    Drives the shipped NAV_GROUPS / SETTINGS_SLUGS / _render logic.
+    Strict policy: violations==[] for ALL SIMPLE_LIVE_SLUGS including guard."""
+    import reachy_subconscious_expression_app.webui.server as srv
+    from reachy_subconscious_expression_app.webui import live_template_policy as policy
+    import os
+    live = {s for s, _ in srv.NAV_GROUPS[0][1]}
+    cfg = {s for s, _ in srv.NAV_GROUPS[1][1]}
+    assert "Live" in [g for g,_ in srv.NAV_GROUPS]
+    assert "Configure" in [g for g,_ in srv.NAV_GROUPS]
+    assert "settings" in cfg
+    assert len(srv.SETTINGS_SLUGS) >= 10
+    for s in ["glance", "overview", "signals", "motors", "diary", "express"]:
+        assert s in live and s not in srv.SETTINGS_SLUGS
+    # gating test: use contract via policy for every simple live + behavior
+    tmpl_dir = "reachy_subconscious_expression_app/webui/templates"
+    for slug in sorted(list(policy.SIMPLE_LIVE_SLUGS) + ["behavior"]):
+        path = os.path.join(tmpl_dir, slug + ".html")
+        if os.path.exists(path):
+            text = open(path).read()
+            # per strategy: only contract.check (which now folds remnants + empty anchors + script policy)
+            cviols = contract.check(slug, text)
+            assert cviols == [], f"{slug} contract violations: {cviols}"
+            # additionally per verif plan step2
+            for bad in ("<form", "<select", "x-model", "personas-split", "Edit connectors", "config deleted"):
+                assert bad not in text.lower(), f"{slug} has remnant {bad}"
+    # drive the real gate: importing server must succeed
+    import reachy_subconscious_expression_app.webui.server as _srv
+    assert hasattr(_srv, "NAV_GROUPS")
+    print("nav + policy test: separation and zero violations for shipped simple pages; contract enforced; gate passes")
+
 
 
 # --------------------------------------------------------------------------

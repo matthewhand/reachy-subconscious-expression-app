@@ -6,9 +6,9 @@
   <h2>Wake words</h2>
   <p class="muted">Bundled on-device wake-word models (engine configurable via selector above: pymicro_wakeword TFLite or pyopen_wakeword ONNX). The guardian's listener loads every armed model simultaneously and any of them can wake the robot.</p>
   <p class="muted">
-    Arm/disarm models, pick default, and choose engine — saves persist to the file-backed armed-set
-    (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian re-arms the
-    listener live (typically &lt;2&nbsp;s, no restart). Precedence for armed: this page's saved set
+    Arm/disarm models, pick default, choose engine, and tune per-model detection threshold (higher = stricter/less sensitive; default 0.98 very high bar).
+    Saves persist to the file-backed armed-set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian re-arms the
+    listener live (typically &lt;2&nbsp;s, no restart). Thresholds are the new base the sleep curve raises from. Precedence for armed: this page's saved set
     &gt; the <code>REACHY_WAKE_MODELS</code> env var &gt; the built-in default set.
     Library pref saved with it. Current armed source: <code data-testid="wake-armed-source">{{ armed_source }}</code>.
     <code>stop</code> is always loaded as the stop-word, never armable.
@@ -25,6 +25,9 @@
     def: '{{ default_name }}',
     library: '{{ current_library }}',
     library_source: '{{ library_source }}',
+    thresholds: {
+      {% for w in words %}{% if not w.is_stop %}'{{ w.name }}': {{ w.threshold }},{% endif %}{% endfor %}
+    },
     msg: '',
     ok: null,
     isArmed(n) { return this.armed.includes(n) },
@@ -42,7 +45,7 @@
       try {
         const r = await fetch('/wake_words/armed', { method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ armed: this.armed, default: this.def || null, library: this.library || null }) });
+          body: JSON.stringify({ armed: this.armed, default: this.def || null, library: this.library || null, thresholds: this.thresholds }) });
         const b = await r.json();
         this.ok = r.ok && b.ok;
         this.msg = this.ok ? 'saved ✓ — listener re-arms within ~2 s'
@@ -51,6 +54,7 @@
         if (this.ok && b.armed) this.armed = b.armed;
         if (this.ok && b.default) this.def = b.default;
         if (this.ok && b.library_source) this.library_source = b.library_source;
+        if (this.ok && b.thresholds) this.thresholds = b.thresholds;
         if (this.ok && b.library && b.library !== '{{ current_library }}') {
           // lib changed, re-render table for new lib's models
           window.location.reload();
@@ -91,7 +95,7 @@
   <div class="scroll-x">
   <table class="wake-words">
     <thead>
-      <tr><th>Armed</th><th>Default</th><th>Wake word</th><th>Persona</th><th>Mode</th><th>Library</th><th>Status</th></tr>
+      <tr><th>Armed</th><th>Default</th><th>Wake word</th><th>Persona</th><th>Mode</th><th>Library</th><th>Threshold</th><th>Status</th></tr>
     </thead>
     <tbody>
       {% for w in words %}
@@ -165,6 +169,14 @@
           </td>
           <td>{{ w.library }}</td>
           <td>
+            <input type="number" step="0.01" min="0" max="0.999" style="width:5.2em;font-family:monospace"
+                   :value="thresholds['{{ w.name }}'] || 0.98"
+                   @input="thresholds['{{ w.name }}'] = parseFloat($event.target.value) || 0.98"
+                   :disabled="!isArmed('{{ w.name }}')"
+                   data-testid="wake-threshold-{{ w.name }}"
+                   title="Base detection threshold (probability/score). Higher = much harder to wake (less sensitive). Default is 0.98 (very strict). Sensitivity schedule raises it further after sleep.">
+          </td>
+          <td>
             {% if w.broken %}
               {{ state_badge('error', 'broken — not armable', testid='wake-broken-badge') }}
             {% elif w.is_stop %}
@@ -176,7 +188,7 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="7" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
+        <tr><td colspan="8" class="muted">No wake-word models found in <code>reachy_subconscious_expression_app/wakewords/models/</code>. Check that the bundle shipped with the install.</td></tr>
       {% endfor %}
     </tbody>
   </table>

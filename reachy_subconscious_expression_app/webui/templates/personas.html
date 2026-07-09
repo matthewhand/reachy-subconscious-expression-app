@@ -2,10 +2,11 @@
 {% from "_macros.html" import tabs, collapsible, collapsible_persist_script, voice_label %}
 {% block content %}
 
-{% macro persona_row(p, current_id, default_id) %}
+{% macro persona_row(p, current_id, default_id, active_id=None, for_active=False) %}
   <tr class="{{ 'selected' if p.id == current_id else '' }}"
       {% if p.id == current_id %}style="background:var(--bg-3);outline:2px solid var(--accent,#4a9eff)"
-      {%- elif p.id == default_id %} style="background:var(--bg-2)"{% endif %}>
+      {%- elif p.id == default_id %} style="background:var(--bg-2)"{% endif %}
+      {%- if active_id and p.id == active_id %} style="outline:1px dashed var(--accent)"{% endif %}>
     <td><code>{{ p.id }}</code></td>
     <td>
       <strong>{{ p.name }}</strong>
@@ -67,6 +68,7 @@
   <span class="badge on-device t-ok" style="font-size:10px">● active now</span> = the persona Reachy is using right now ·
   <span class="badge muted" style="font-size:10px">default</span> = used at boot &amp; as fallback (change it on the
   <a href="/wake_words">Wake words</a> tab).
+  {% if for_active %}<br><span class="badge" style="font-size:10px">Choosing for <strong>active mode</strong> (noise-triggered convs). This may use a secondary persona type with its own provider/voice.</span>{% endif %}
 </p>
 <div class="scroll-x">
 <table class="personas">
@@ -74,10 +76,41 @@
     <tr><th>Wake-word</th><th>Persona</th><th>Role</th><th>Voice</th><th>Says on wake</th><th>Gesture</th><th>Attitude</th></tr>
   </thead>
   <tbody>
-    {% for p in featured %}{{ persona_row(p, current_id, default_id) }}{% endfor %}
+    {% for p in featured %}{{ persona_row(p, current_id, default_id, active_id, for_active) }}{% endfor %}
   </tbody>
 </table>
 </div>
+{% if for_active %}
+<script>
+  // When arriving via active-mode "Go to list", make rows clickable to set as active persona
+  // (posts to the active/select endpoint so active_persona is set separately)
+  (function(){
+    const params = new URLSearchParams(location.search);
+    if (params.get('for') !== 'active') return;
+    // Target only the primary (featured) personas table to avoid archived rows.
+    // Archived personas are functional but the active selector focuses the main list.
+    const mainTable = document.querySelector('table.personas');
+    const rows = mainTable ? mainTable.querySelectorAll('tbody tr') : [];
+    rows.forEach(tr => {
+      tr.style.cursor='pointer';
+      tr.title = 'Click to use this as active persona for noise-triggered convs';
+      tr.addEventListener('click', async (e) => {
+        const idEl = tr.querySelector('code');
+        if (!idEl) return;
+        const name = idEl.textContent.trim();
+        const fd = new FormData(); fd.append('name', name);
+        const r = await fetch('/personas/active/select', {method:'POST', body: fd});
+        if (r.ok) {
+          alert('Active persona set to ' + name + '. Active-mode convs will use it (incl. its conv_provider if configured).');
+          location.href = '/personas?for=active';
+        } else {
+          alert('Failed to set active persona');
+        }
+      });
+    });
+  })();
+</script>
+{% endif %}
 
 {% if archived %}
 <div style="margin-top:14px">
@@ -95,7 +128,7 @@
       <tr><th>Wake-word</th><th>Persona</th><th>Role</th><th>Voice</th><th>Says on wake</th><th>Gesture</th><th>Attitude</th></tr>
     </thead>
     <tbody>
-      {% for p in archived %}{{ persona_row(p, current_id, default_id) }}{% endfor %}
+      {% for p in archived %}{{ persona_row(p, current_id, default_id, active_id, for_active) }}{% endfor %}
     </tbody>
   </table>
   </div>

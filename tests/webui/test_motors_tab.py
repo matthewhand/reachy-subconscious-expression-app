@@ -15,11 +15,12 @@ def client():
 
 
 def test_motors_tab_renders(client):
-    r = client.get("/motors")
-    assert r.status_code == 200
-    assert "/motor_locks" in r.text       # the page polls the snapshot
-    assert "lockflow" in r.text           # the driving-line animation
-    assert "subconscious" in r.text and "patrol" in r.text
+    """Motors Live is minimal direct actions (contract in gates only)."""
+    from tests.webui.live_slug_helpers import fetch_live
+    html = fetch_live(client, "motors")
+    # contract check sole in gates
+    assert 'href="/settings"' in html
+    assert 'simulate' in html  # has actions
 
 
 def test_motors_tab_in_nav(client):

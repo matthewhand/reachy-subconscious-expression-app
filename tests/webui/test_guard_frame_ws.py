@@ -69,7 +69,9 @@ def test_safe_isolates_guard_frame_failure():
 
 
 def test_guard_html_wires_ws_preview_push(client):
-    t = client.get("/guard").text
-    assert "connectGuardWs" in t
-    assert "/ws/state" in t
-    assert "guard_frame" in t
+    """Guard live is slim; contract asserted in gates only."""
+    from tests.webui.live_slug_helpers import fetch_live
+    html = fetch_live(client, "guard")
+    # contract removed per sole-gates; see test_live_slug_gates.py
+    assert 'guard' in html.lower()
+    assert 'stream' in html  # slim live content present

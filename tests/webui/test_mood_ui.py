@@ -116,41 +116,32 @@ def _signals_html(client) -> str:
 
 
 def test_signals_page_ships_mood_seed_bootstrap(client):
-    """The mood card's Alpine scope must fetch GET /state on init and stash
-    it as moodSeed — this is the bootstrap that paints the card before the
-    first WS tick. Pin the seed function + its x-init wiring + the fetch."""
-    html = _signals_html(client)
-    # the seed routine + the field it populates
-    assert "seedMood" in html
-    assert "moodSeed" in html
-    # x-init kicks the seed on load, and it reads the /state mood block
-    assert "x-init=\"seedMood()\"" in html
-    assert "body.mood" in html
+    """No mood card in live signals (moved to Settings); ambient + contract remain."""
+    from tests.webui.live_slug_helpers import fetch_live, assert_live_contract
+    html = fetch_live(client, "signals")
+    assert_live_contract("signals", html)
+    assert 'mood' not in html.lower()  # mood UI exclusively in Settings per separation
+    assert 'ambient' in html.lower()
 
 
 def test_signals_mood_card_renders_from_effective_mood_not_only_ws(client):
-    """The card body + placeholder must key off the effective `mood`
-    (WS push OR seed), not `wsState.signals.mood` directly. Specifically the
-    placeholder is now gated on `!mood`, so it can't show merely because no
-    WS push has arrived yet."""
-    html = _signals_html(client)
-    # effective-mood getter prefers the live WS block, falls back to the seed
-    assert "wsState?.signals?.mood) || this.moodSeed" in html
-    # placeholder gated on genuinely-absent mood, NOT on "!wsState"
-    assert 'x-show="!mood"' in html
-    # the headline rows bind to the effective mood (no lingering direct
-    # wsState.signals.mood.<axis> binds in the card body)
-    assert 'x-text="mood.valence"' in html
-    assert 'x-text="mood.arousal"' in html
-    assert 'x-text="mood.engagement"' in html
-    assert "wsState.signals.mood.valence" not in html
+    """No mood card in live signals html (complex moved to Settings); state/ambient live."""
+    from tests.webui.live_slug_helpers import fetch_live
+    html = fetch_live(client, "signals")
+    assert 'mood' not in html.lower()  # mood UI in Settings only
+    assert 'ambient' in html.lower()
+    assert 'motor_controller' in html
+    assert 'Auto-quiet' in html
 
 
 def test_signals_mood_placeholder_copy_preserved(client):
-    """The genuine-no-data placeholder copy is unchanged; it's just gated
-    correctly now."""
-    html = _signals_html(client)
-    assert "Mood not yet wired this tick." in html
+    """No mood placeholder in live signals (moved to Settings); ambient + motor live markers."""
+    from tests.webui.live_slug_helpers import fetch_live
+    html = fetch_live(client, "signals")
+    assert 'mood' not in html.lower()  # mood exclusively Settings
+    assert 'ambient' in html.lower()
+    assert 'motor_controller' in html
+    assert 'Auto-quiet' in html
 
 
 # ---- the live WS takeover path still works -------------------------------

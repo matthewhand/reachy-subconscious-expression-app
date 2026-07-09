@@ -501,7 +501,8 @@ def test_main_respects_custom_conv_service(monkeypatch):
 # ---- wake-model defaults + env override ----------------------------------
 
 def test_guardian_default_wake_models_arms_personas_plus_guard_action(queue, monkeypatch):
-    """Guardian with no env + no constructor arg arms every persona wake-word
+    """Guardian with no env + no constructor arg arms the default persona
+    wake-words (hey_luna excluded by default because of frequent false triggers)
     PLUS `alexa` (the M85 Guard-mode ACTION word — toggles the watchful patrol,
     not a persona summon). `stop` is the stop-word, not a wake model, so it's
     excluded. `okay_nabu` stays first (the default persona)."""
@@ -514,7 +515,7 @@ def test_guardian_default_wake_models_arms_personas_plus_guard_action(queue, mon
                  queue=queue, conscious=RecordingHook())
     assert g.wake_models == list(DEFAULT_WAKE_MODELS)
     expected = {
-        "okay_nabu", "okay_computer", "hey_luna", "hey_mycroft",
+        "okay_nabu", "okay_computer", "hey_mycroft",
         "hey_home_assistant", "choo_choo_homie",
         # M85 — the guard action word is now armed so it can fire.
         GUARD_WAKE_MODEL,  # "alexa"
