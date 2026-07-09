@@ -20,9 +20,9 @@ Actions: **fix** (implement), **delete** (remove residue), **leave** (intentiona
 
 | ID | Location | Severity | Summary | Action |
 |----|----------|----------|---------|--------|
-| D1 | `agents/pending_runs.py:41` | medium | `append`/`remove` lack `flock` around RMW; concurrent conv submit + guardian remove can drop an entry | **leave** (this sweep); implement later when races observed |
-| D2 | `agents/pending_runs.py:65` | medium | No max-age prune of stuck Hermes run IDs | **leave**; pair with watcher GC when touching pending_runs |
-| D3 | `conscious/conv_agent_tool.py:295` | medium | Two overlapping delegation tools: `delegate_to_agent` (blocking) vs `submit_agent_task` (async notify). No hard split; descriptions only | **leave** until usage data; options A/B/C already in comment |
+| D1 | `agents/pending_runs.py` | medium | `append`/`remove` lack `flock` around RMW; concurrent conv submit + guardian remove can drop an entry | **fixed** 2026-07-09: exclusive flock on sibling `.lock` for all RMW |
+| D2 | `agents/pending_runs.py` | medium | No max-age prune of stuck Hermes run IDs | **fixed** 2026-07-09: prune on read/append/remove; `REACHY_PENDING_AGENT_RUNS_MAX_AGE_S` (default 2h, `0` disables) |
+| D3 | `conscious/conv_agent_tool.py` | medium | Two overlapping delegation tools: `delegate_to_agent` (blocking) vs `submit_agent_task` (async notify). No hard split; descriptions only | **partial** 2026-07-09: log `agent_tool_choice tool=… path=blocking|async` on each call; keep both tools until usage data |
 | D4 | `guardian/orchestrator.py:3519` | low | Agent-run watcher polls Hermes every 15s; TODO for webhook/SSE if Hermes gains push | **leave** — do not build Hermes webhooks in this sweep |
 
 ---
@@ -74,14 +74,14 @@ Actions: **fix** (implement), **delete** (remove residue), **leave** (intentiona
 
 ---
 
-## Recommended follow-ups (not this sweep)
+## Recommended follow-ups
 
-1. **D1+D2** — when next editing agent completion path: flock `pending_agent_runs.json` + age prune in watcher.
-2. **D3** — log which of `delegate_to_agent` / `submit_agent_task` the model picks in real sessions before consolidating.
+1. ~~**D1+D2** flock + age prune~~ — **done** 2026-07-09.
+2. **D3** — after real sessions, grep logs for `agent_tool_choice` then consolidate tools (options A/B/C).
 3. **D5 full product** — if secondary active-mode persona is still desired, re-implement persistence + Settings wire-up; until then keep stubs honest (done).
 4. **D8 M65** — real HA assist pipeline behind `_handle_ha_assist_wake`.
 5. **D4** — only if Hermes adds webhooks; polling is fine for now.
-6. **D12** — announcement TTS vs conversation voice alignment (separate UX workstream).
+6. **D12** — announcement TTS vs conversation voice alignment — see `docs/VOICE_UNIFICATION.md`.
 
 ---
 
