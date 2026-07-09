@@ -32,6 +32,7 @@ from pydantic import BaseModel
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from ..core import live_contracts
+from ..core.ephemeral_paths import path_for
 from . import rate_limit as _rl
 from . import state_source as src
 from .auth import require_tier
@@ -576,9 +577,8 @@ _CONV_ALIVE_FRESH_S = 30.0
 
 # M50.3 — ambient-noise + auto-quiet history file paths. Both are produced
 # by other agents (M50.1 = ambient sensor, M50.2 = auto-quiet controller);
-# this aggregator only reads them. Paths env-overridable so the producers
-# can adopt the same default without code coupling.
-_AMBIENT_NOISE_FILE_DEFAULT = "/tmp/reachy-ambient-noise.json"
+# this aggregator only reads them. Ambient noise via path_for (ephemeral
+# registry); auto-quiet history is XDG-persistent (not in registry).
 _AUTO_QUIET_HISTORY_FILE_DEFAULT = "/tmp/reachy-auto-quiet-history.jsonl"
 _AUTO_QUIET_HISTORY_TAIL = 10  # /state surfaces only the last N entries
 
@@ -1030,9 +1030,7 @@ def _state_model_id() -> str | None:
 def _ambient_noise_file() -> Path:
     """Env-overridable for tests and for keeping the M50.1 producer + this
     reader in lockstep. Default mirrors the spec'd /tmp path."""
-    return Path(os.environ.get(
-        "REACHY_AMBIENT_NOISE_FILE", _AMBIENT_NOISE_FILE_DEFAULT,
-    ))
+    return path_for("ambient_noise")
 
 
 def _auto_quiet_history_file() -> Path:
@@ -1369,9 +1367,32 @@ _integrations_detection_feed = None  # M96 — detection feed daemon, same lifec
 _slack_monitor = None  # inbound Slack channel-monitor daemon, same lifecycle
 
 
+def _warm_animation_audio_cache() -> None:
+    """Background: build has_sound map so first /state chip is not a cold hit."""
+    try:
+        from ..expression.animation_audio import counts_summary
+        c = counts_summary()
+        log.info(
+            "animation-audio: prewarmed counts total=%s with_sound=%s",
+            c.get("total"), c.get("with_sound"),
+        )
+    except Exception:
+        log.debug("animation-audio: prewarm failed (non-fatal)", exc_info=True)
+
+
 @app.on_event("startup")
 async def _start_integrations_dispatcher() -> None:
     global _integrations_dispatcher
+    # Prewarm animation-audio map off the event loop (disk scan ~seconds).
+    try:
+        import threading
+        threading.Thread(
+            target=_warm_animation_audio_cache,
+            name="anim-audio-prewarm",
+            daemon=True,
+        ).start()
+    except Exception:
+        log.debug("animation-audio: could not start prewarm thread", exc_info=True)
     if os.environ.get("REACHY_INTEGRATIONS_DISABLED", "").strip().lower() in (
         "1", "true", "yes", "on",
     ):
