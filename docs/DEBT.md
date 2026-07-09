@@ -93,4 +93,4 @@ Actions: **fix** (implement), **delete** (remove residue), **leave** (intentiona
 - Clarified narrator mood comments vs live M27.
 - Clarified `persona_by_name` / `switch_to_persona` docs.
 
-Out of scope (not touched): Hermes webhooks, pending_runs flock, ephemeral path registry, Express/Animation audio UX mass-edits.
+Out of scope for the initial inventory pass: Hermes webhooks, ephemeral path registry, Express/Animation audio UX mass-edits. (D1/D2 pending_runs flock + prune done later — see table.)
