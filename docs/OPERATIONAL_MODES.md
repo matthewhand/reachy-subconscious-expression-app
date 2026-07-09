@@ -228,7 +228,13 @@ the code paths that read them load on a guardian restart.
 |--------|---------|--------|
 | `idle_mode` | ON | §6 — animate-then-rest when idle, vs. idle forever. |
 | `active_mode` | OFF | §8 — self-initiate a conversation on a noise breach (no wake word); exit if the webcam sees no one. |
-| `audio_normalize` | OFF | Peak-normalise every TTS clip (lifts quiet engines/voices, e.g. supertonic). |
+| `tts_enabled` | OFF (WIP) | Master gate for subconscious announcement TTS. Off because those voices do not match the conversation agent. |
+| `audio_normalize` | OFF | Peak-normalise every TTS clip (lifts quiet engines/voices, e.g. supertonic). Only applies when `tts_enabled` is on. |
+
+On-device **piper** / **supertonic** packages are optional extras (`tts-piper`,
+`tts-supertonic`, or `tts` for both). Install or uninstall them from the Voice
+tab (admin) to free package + model-cache disk; shared deps like
+`onnxruntime` are never removed.
 | `notify_expression` | ON | OFF = notifications are speech-only (drop the body gesture). |
 | `autosleep` | OFF | Rest motors after N seconds idle — the fallback path when idle mode is OFF. |
 | `antenna` | OFF | Antennas follow room-noise level. |

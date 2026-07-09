@@ -217,9 +217,10 @@ def test_voice_preview_speaks_and_reports_resolved_engine(client, monkeypatch):
     import reachy_subconscious_expression_app.tts as tts_pkg
     from reachy_subconscious_expression_app.tts import engines as tts
     spoken = []
-    monkeypatch.setattr(tts_pkg, "speak",
-                        lambda text, engine=None, voice=None, instructions=None:
-                        spoken.append((text, engine)) or True)
+    def _fake_speak(text, engine=None, voice=None, instructions=None):
+        spoken.append((text, engine))
+        return True
+    monkeypatch.setattr(tts_pkg, "speak", _fake_speak)
     monkeypatch.setattr(tts, "get_engine",
                         lambda override=None: ("espeak", MagicMock()))
     r = client.post("/voice/preview", data={"text": "test line", "engine": ""})

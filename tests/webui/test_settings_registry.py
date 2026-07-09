@@ -457,12 +457,14 @@ def test_sections_list_is_ordered_and_unique():
 
 
 def test_section_assignment_is_the_documented_mapping():
-    """The M106 section -> setting-keys mapping (the design's bucketing)."""
+    """The M106 section -> setting-keys mapping (the design's bucketing). Updated for complete high-level logical buckets matching SETTINGS_NAV groups (no unassigned/misplaced)."""
     by_section: dict[str, set[str]] = {}
     for v in reg.snapshot():
         by_section.setdefault(v["section"], set()).add(v["key"])
 
-    assert by_section["audio"] == {"antenna", "micro_expr_mood", "audio_normalize"}
+    assert by_section["audio"] == {
+        "antenna", "micro_expr_mood", "audio_normalize", "tts_enabled",
+    }
     assert by_section["vision"] == {
         "guard_on_boot", "guard_pan_interval", "guard_pan_angle",
         "guard_express", "guard_stand_up_straight",

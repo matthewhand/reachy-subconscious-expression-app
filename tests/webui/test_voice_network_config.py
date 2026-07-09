@@ -44,6 +44,16 @@ def client():
     return TestClient(server.app)
 
 
+@pytest.fixture(autouse=True)
+def _enable_tts_for_voice_tests(tmp_path, monkeypatch):
+    """Announcement TTS is OFF by default (WIP). These tests exercise the
+    network speak path, so flip the gate on and isolate the file."""
+    import reachy_subconscious_expression_app.tts.gate as tts_gate
+    p = tmp_path / "tts-enabled"
+    p.write_text("on")
+    monkeypatch.setattr(tts_gate, "ENABLED_FILE", p)
+
+
 @pytest.fixture
 def clean_family(monkeypatch):
     for k in FAMILY:
@@ -350,6 +360,15 @@ class _FakeNetworkEngine:
     def synthesize_to_wav(self, text, voice=None, instructions=None):
         self.calls.append(text)
         return self._wav
+
+
+def test_network_test_400_when_tts_gate_off(client, clean_family, env_file, monkeypatch, tmp_path):
+    import reachy_subconscious_expression_app.tts.gate as tts_gate
+    monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-off-missing")
+    r = client.post("/voice/network/test", json={})
+    assert r.status_code == 400
+    assert r.json()["ok"] is False
+    assert "WIP" in r.json()["error"]
 
 
 def test_network_test_400_when_not_configured(client, clean_family, env_file, monkeypatch):

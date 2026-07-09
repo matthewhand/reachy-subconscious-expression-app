@@ -620,8 +620,22 @@ def get_engine(engine_override: str | None = None) -> tuple[str, TTSEngine]:
 
 def speak(text: str, *, engine: str | None = None, voice: str | None = None,
           instructions: str | None = None) -> bool:
-    """Synthesize + play. Returns True on success."""
+    """Synthesize + play. Returns True on success.
+
+    Gated by the master TTS toggle (:mod:`tts.gate`, DEFAULT OFF / WIP):
+    when disabled this is a silent no-op so announcements never talk over /
+    mismatch the conversation agent's own voice.
+    """
     if not text:
+        return False
+    try:
+        from .gate import enabled as tts_enabled
+        if not tts_enabled():
+            log.info("speak suppressed (tts master gate OFF/WIP) text=%r", text[:60])
+            return False
+    except Exception:
+        # Fail closed — WIP default is silent if the gate can't be read.
+        log.debug("tts enabled() check failed; suppressing speak", exc_info=True)
         return False
     engine_id, eng = get_engine(engine)
     log.info("speak engine=%s voice=%r text=%r", engine_id, voice, text[:60])

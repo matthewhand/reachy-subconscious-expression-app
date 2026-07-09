@@ -3,12 +3,18 @@
 {% block content %}
 
 <section>
-  <h2>Voice (TTS)</h2>
+  <h2>Voice (TTS) <span class="badge badge--idle" data-testid="voice-wip-badge">WIP</span></h2>
   <p class="muted">
     Pick the engine + voice the robot uses for spoken announcements.
     Failover chain at speak-time: <strong>network</strong> (off-device, configurable) →
     <strong>piper</strong> (on-device, neural) → <strong>espeak</strong> (fallback).
     Supertonic is also on-device neural — alternate to piper.
+  </p>
+  <p class="t-danger" data-testid="voice-wip-notice" style="margin-top:8px">
+    <strong>WIP — default OFF.</strong> Announcement TTS does not match the conversation
+    agent’s realtime voice, so it is disabled by default (Settings → Announcement TTS).
+    Turn it on only for deliberate testing; the conversation agent’s own speech is
+    unaffected either way.
   </p>
 </section>
 
@@ -136,7 +142,7 @@
         busy = false;
         if (o.ok && o.body.ok) {
           saved = true; savedAt = new Date().toLocaleTimeString(); saveErr = '';
-          currentEngine = o.body.engine_id || currentEngine;
+          currentEngine = o.body.engine || o.body.engine_id || currentEngine;
         } else { saved = false; saveErr = o.body.error || 'save failed'; }
       })
       .catch(e => { busy = false; saveErr = 'request failed'; })
@@ -147,15 +153,19 @@
         {% for e in sel.available_engines %}
           <tr class="{{ 'selected' if e.id == sel.engine_id else '' }}">
             <td>
-              <input type="radio" name="engine" value="{{ e.id }}" {% if e.id == sel.engine_id %}checked{% endif %}>
+              <input type="radio" name="engine" value="{{ e.id }}" {% if e.id == sel.engine_id %}checked{% endif %}
+                     {% if not e.available and e.id in ('piper', 'supertonic') %}disabled title="Install the optional package below first"{% endif %}>
             </td>
             <td>
               <code>{{ e.id }}</code>
               {% if e.id == 'espeak' %}<span class="muted">— fallback only</span>{% endif %}
+              {% if e.id in ('piper', 'supertonic') %}<span class="muted">— optional</span>{% endif %}
             </td>
             <td>
               {% if e.available %}
                 <span class="badge on-device">🤖 on-device</span>
+              {% elif e.id in ('piper', 'supertonic') %}
+                <span class="muted">not installed (optional)</span>
               {% else %}
                 <span class="muted">not installed</span>
               {% endif %}
@@ -171,6 +181,124 @@
       <span class="t-danger" x-show="saveErr" x-text="saveErr" aria-live="polite"></span>
     </div>
   </form>
+</section>
+
+<!-- Optional on-device TTS packages: install to try voices, uninstall to free disk -->
+<section class="prompt-card"
+         data-testid="voice-optional-deps"
+         x-data="{
+           engines: {{ optional_engines|tojson }},
+           busy: null,
+           msg: null,
+           err: null,
+           async refresh() {
+             try {
+               const r = await fetch('/voice/deps');
+               const d = await r.json();
+               if (d.ok) this.engines = d.engines || [];
+             } catch (e) { /* keep last */ }
+           },
+           async install(id) {
+             this.busy = 'install:' + id; this.msg = null; this.err = null;
+             try {
+               const r = await fetch('/voice/deps/install', {
+                 method: 'POST',
+                 headers: { 'Content-Type': 'application/json' },
+                 body: JSON.stringify({ engine: id }),
+               });
+               const d = await r.json();
+               if (r.ok && d.ok) {
+                 this.msg = 'Installed ' + id + ' (' + (d.status && d.status.total_human || '?') + '). Reload the page to refresh the engine list.';
+                 await this.refresh();
+               } else {
+                 this.err = (d && d.error) || ('install failed (' + r.status + ')');
+               }
+             } catch (e) { this.err = 'request failed'; }
+             finally { this.busy = null; }
+           },
+           async uninstall(id) {
+             if (!confirm('Uninstall ' + id + ' and delete its downloaded voice models?\\n\\nFrees disk. Other Reachy apps in apps_venv that use this package will lose it too until reinstalled.')) return;
+             this.busy = 'uninstall:' + id; this.msg = null; this.err = null;
+             try {
+               const r = await fetch('/voice/deps/uninstall', {
+                 method: 'POST',
+                 headers: { 'Content-Type': 'application/json' },
+                 body: JSON.stringify({ engine: id, clear_models: true }),
+               });
+               const d = await r.json();
+               if (r.ok && d.ok) {
+                 const freed = d.models_freed_human || '0 B';
+                 this.msg = 'Uninstalled ' + id + ' (models freed ' + freed + '). Reload the page to refresh the engine list.';
+                 await this.refresh();
+               } else {
+                 this.err = (d && d.error) || ('uninstall failed (' + r.status + ')');
+               }
+             } catch (e) { this.err = 'request failed'; }
+             finally { this.busy = null; }
+           },
+         }">
+  <h3>Optional on-device engines <span class="badge badge--idle">disk</span></h3>
+  <p class="muted" style="font-size:12px">
+    Piper and Supertonic are <strong>optional</strong> — the app runs without them (espeak fallback
+    + off-device network TTS). Install one to try its voices; uninstall afterwards to reclaim
+    disk (package + model cache). Shared libraries like <code>onnxruntime</code> are never removed.
+    Install/uninstall require the <strong>admin</strong> token when auth is enforced.
+  </p>
+  <table class="backends" data-testid="voice-deps-table">
+    <thead>
+      <tr>
+        <th>Engine</th>
+        <th>Status</th>
+        <th>Disk</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <template x-for="e in engines" :key="e.engine_id">
+        <tr :data-engine="e.engine_id">
+          <td>
+            <code x-text="e.engine_id"></code>
+            <div class="muted" style="font-size:11px;max-width:28em" x-text="e.description"></div>
+          </td>
+          <td>
+            <span class="badge on-device" x-show="e.installed" x-cloak>installed</span>
+            <span class="muted" x-show="!e.installed" x-cloak>not installed</span>
+            <div class="muted" style="font-size:11px" x-text="'hint: ' + e.size_hint"></div>
+          </td>
+          <td style="white-space:nowrap;font-size:12px">
+            <template x-if="e.installed || e.model_cache_bytes > 0">
+              <span>
+                pkg <strong x-text="e.package_human"></strong>
+                · models <strong x-text="e.model_cache_human"></strong>
+                · Σ <strong x-text="e.total_human"></strong>
+              </span>
+            </template>
+            <template x-if="!e.installed && e.model_cache_bytes === 0">
+              <span class="muted">—</span>
+            </template>
+          </td>
+          <td style="white-space:nowrap">
+            <button type="button" class="btn btn--primary"
+                    data-testid="voice-dep-install"
+                    x-show="!e.installed"
+                    :disabled="busy !== null"
+                    @click="install(e.engine_id)"
+                    x-text="busy === ('install:' + e.engine_id) ? 'installing…' : 'Install'"></button>
+            <button type="button" class="btn"
+                    data-testid="voice-dep-uninstall"
+                    x-show="e.installed || e.model_cache_bytes > 0"
+                    :disabled="busy !== null"
+                    @click="uninstall(e.engine_id)"
+                    x-text="busy === ('uninstall:' + e.engine_id) ? 'removing…' : 'Uninstall'"></button>
+          </td>
+        </tr>
+      </template>
+    </tbody>
+  </table>
+  <div class="actions" style="margin-top:8px">
+    <span class="saved-flash" x-show="msg" x-text="msg" aria-live="polite"></span>
+    <span class="t-danger" style="font-size:12px" x-show="err" x-text="err" aria-live="polite"></span>
+  </div>
 </section>
 
 <section class="prompt-card" x-data="{ previewing: false, previewResult: null }">

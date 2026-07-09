@@ -51,6 +51,8 @@ class Field:
 # ---- domain sections (M106) -----------------------------------------------
 # Each setting belongs to one collapsible domain section on the Settings page.
 # The id is the localStorage key + the ``settings-section-<id>`` testid stem;
+# Sections provide complete logical high-level bucketing aligned with nav groups;
+# every registry entry is assigned (no unassigned, defaults only for new).
 # ``order`` fixes the on-page order (lower first); ``label`` is the header.
 # Bespoke panels (quiet/night-volume/power/vision-llm) carry the SAME ids in
 # the template so they group alongside the registry cards.
@@ -454,6 +456,20 @@ def _audio_normalize_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool, target: number in (0, 1]}"
 
 
+def _tts_master_get() -> dict:
+    from ..tts import gate as tts_gate
+    return {"enabled": tts_gate.enabled()}
+
+
+def _tts_master_put(v: dict) -> tuple[bool, str]:
+    from ..tts import gate as tts_gate
+    try:
+        tts_gate.set_enabled(bool(v["enabled"]))
+        return True, ""
+    except (KeyError, TypeError):
+        return False, "expected {enabled: bool}"
+
+
 def _notify_expression_get() -> dict:
     from ..notifications import notify_expression
     return {"enabled": notify_expression.enabled()}
@@ -470,9 +486,13 @@ def _notify_expression_put(v: dict) -> tuple[bool, str]:
 
 def _active_mode_get() -> dict:
     from ..behaviours import active_mode
-    enabled, min_level, presence_grace_s, cooldown_s = active_mode.config()
-    return {"enabled": enabled, "min_level": min_level,
-            "presence_grace_s": presence_grace_s, "cooldown_s": cooldown_s}
+    cfg = active_mode.config()
+    enabled, min_level, presence_grace_s, cooldown_s = cfg[:4]
+    dance = cfg[4] if len(cfg) > 4 else True
+    d = {"enabled": enabled, "min_level": min_level,
+         "presence_grace_s": presence_grace_s, "cooldown_s": cooldown_s}
+    d["dance_on_person_detection"] = dance
+    return d
 
 
 def _active_mode_put(v: dict) -> tuple[bool, str]:
@@ -481,7 +501,8 @@ def _active_mode_put(v: dict) -> tuple[bool, str]:
         ok = active_mode.set_config(
             enabled=bool(v["enabled"]), min_level=str(v["min_level"]),
             presence_grace_s=float(v["presence_grace_s"]),
-            cooldown_s=float(v["cooldown_s"]))
+            cooldown_s=float(v["cooldown_s"]),
+            dance_on_person_detection=bool(v.get("dance_on_person_detection", True)))
         return (ok, "" if ok
                 else "min_level must be a noise band; presence_grace_s>0; cooldown_s>=0")
     except (KeyError, TypeError, ValueError):
@@ -736,6 +757,19 @@ REGISTRY: list[Setting] = [
         section="behaviour",
     ),
     Setting(
+        key="tts_enabled",
+        label="Announcement TTS (WIP)",
+        help=("Master switch for subconscious announcement speech (notifications, "
+              "guard enter/exit, boot lines, voice preview). OFF by default — "
+              "WIP: these engines/voices do not match the conversation agent's "
+              "realtime voice, so enabling them makes the robot sound like two "
+              "different characters. Conversation-agent speech is unaffected. "
+              "Takes effect on the next utterance, no restart."),
+        fields=[Field("enabled", "bool", "Announcement TTS (WIP)")],
+        get=_tts_master_get, put=_tts_master_put,
+        tier="family", auto_save=True, section="audio",
+    ),
+    Setting(
         key="audio_normalize",
         label="Normalize TTS loudness",
         help=("When on, every spoken clip is peak-normalized just before "
@@ -743,7 +777,8 @@ REGISTRY: list[Setting] = [
               "out a quarter as loud as piper) are brought up to a consistent "
               "level. Off by default — playback loudness is unchanged. Target "
               "is the peak as a fraction of full-scale (0.95 leaves headroom). "
-              "Takes effect on the next utterance, no restart."),
+              "Takes effect on the next utterance, no restart. Only applies "
+              "when Announcement TTS is on."),
         fields=[
             Field("enabled", "bool", "Normalize TTS loudness"),
             Field("target", "number", "peak target (0–1)", min=0, step=0.05,
