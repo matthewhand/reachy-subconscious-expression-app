@@ -88,6 +88,9 @@ DEFAULT_SAMPLE_INTERVAL_S = 5.0
 # Lowered 2026-06-06 (operator: "make it more sensitive") — roughly half the
 # previous edges (was 0.01/0.05/0.15/0.30), so a given room sound now registers
 # as a louder class (e.g. an rms of 0.10 reads "loud" instead of "normal").
+# This can increase "random" antenna movements / auto-quiet triggers if the
+# room has steady background (fans, HVAC, distant speech). Use the Signals
+# editor or REACHY_AMBIENT_NOISE_THRESHOLDS to raise them if noisy.
 # Each value is the rms at/above which we LEAVE that band for the next one up.
 # Operator-overridable live via the Signals noise-classification editor (a
 # persisted file or env still take precedence over these defaults).
@@ -313,6 +316,15 @@ def classify(rms: Optional[float], th: Optional[dict[str, float]] = None) -> str
 
     Boundaries are exclusive-below (``rms < silent`` → ``"silent"``).
     None / NaN → ``"silent"`` (we don't have data; conservative default).
+
+    NOTE on "false positives" / jitter: this fn is deliberately memoryless.
+    Anti-flip hysteresis lives in consumers:
+      - AntennaListener._commit() + band_debounce() (default now 3)
+      - auto-quiet uses rms_5min_avg (smoothed)
+      - motion_executor uses relative + stale checks
+    Raising the published thresholds (via Signals UI or
+    REACHY_AMBIENT_NOISE_THRESHOLDS) is the direct way to make the
+    room sound "quieter" to the whole system.
     """
     if th is None:
         th = DEFAULT_THRESHOLDS
