@@ -262,6 +262,7 @@ def register(app) -> None:
             # yield null / [] rather than 500.
             conv_backend=S._safe(S._state_conv_backend),
             transcript=S._safe(S._state_transcript, default=[]) or [],
+            audio=S._safe(S._state_audio),
         )
 
     # ---------- M59.2 — transcript + categorisation feed ---------------------

@@ -1,0 +1,121 @@
+"""UX improve: dual-audio chrome/status + Express live catalog markers."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from reachy_subconscious_expression_app.expression import animation_audio as aa
+from reachy_subconscious_expression_app.expression.primitives import (
+    Primitive,
+    PrimitiveRegistry,
+)
+from reachy_subconscious_expression_app.tts import gate as tts_gate
+import reachy_subconscious_expression_app.webui.server as server
+from reachy_subconscious_expression_app.webui.routers import express_page
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-enabled")
+    monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
+    aa.invalidate_policy_cache()
+    aa.invalidate_sound_cache()
+    dances = {
+        "yeah_nod": Primitive("dance", "yeah_nod", "nod", 1.0),
+        "simple_nod": Primitive("dance", "simple_nod", "nod2", 1.0),
+    }
+    emotions = {
+        "laughing1": Primitive("emotion", "laughing1", "laugh", 1.0),
+        "waiting": Primitive("emotion", "waiting", "wait", 1.0),
+        "thoughtful1": Primitive("emotion", "thoughtful1", "think", 1.0),
+    }
+    reg = PrimitiveRegistry(dances=dances, emotions=emotions)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.expression.primitives.default_registry",
+        lambda: reg,
+    )
+    monkeypatch.setattr(
+        aa, "detect_has_sound",
+        lambda name, kind=None: name in ("laughing1", "thoughtful1"),
+    )
+    aa.invalidate_sound_cache()
+    return TestClient(server.app)
+
+
+def test_state_exposes_audio_status(client):
+    r = client.get("/state")
+    assert r.status_code == 200
+    body = r.json()
+    assert "audio" in body
+    audio = body["audio"]
+    assert audio is not None
+    assert "announce_tts_enabled" in audio
+    assert "animation_pick_filter" in audio
+    assert audio["animation_pick_filter"] in ("all", "silent", "sound")
+    assert "announce_tts_label" in audio
+    assert "animation_pick_label" in audio
+
+
+def test_base_chrome_has_audio_chip_markers(client):
+    html = client.get("/overview").text
+    assert 'data-testid="chip-announce-tts"' in html
+    assert 'data-testid="chip-anim-filter"' in html
+    assert 'data-testid="overview-audio-status"' in html
+
+
+def test_express_lists_live_catalog_not_hardcoded_only(client):
+    html = client.get("/express").text
+    assert 'data-testid="express-catalog"' in html
+    assert 'data-testid="express-empty"' in html
+    assert 'data-testid="express-fire-btn"' in html
+    assert "Quick expressions" in html
+    # Server-baked catalog entries appear as data-name (live names, not only thoughtful1)
+    assert "laughing1" in html or "yeah_nod" in html
+    assert "has_sound" in html or "plays_sound" in html or "♪" in html
+    # Still links to settings + animation audio policy
+    assert 'href="/settings"' in html
+    assert 'href="/animation_audio"' in html
+
+
+def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):
+    aa.set_pick_filter("silent")
+    snap = express_page.catalog_snapshot()
+    assert snap["audio_pick_filter"] == "silent"
+    assert snap["degraded"] is False
+    # With-sound enabled emotions excluded when pick_filter=silent
+    emo_names = {e["name"] for e in snap["emotions"]}
+    assert "waiting" in emo_names  # silent emotion
+    assert "laughing1" not in emo_names  # has sound + allowed
+    assert all(not e["plays_sound"] for e in snap["emotions"] + snap["dances"])
+
+
+def test_express_degraded_when_catalog_empty(monkeypatch):
+    empty = PrimitiveRegistry(dances={}, emotions={})
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.expression.primitives.default_registry",
+        lambda: empty,
+    )
+    snap = express_page.catalog_snapshot()
+    assert snap["degraded"] is True
+    assert snap["counts"]["total"] == 0
+    client = TestClient(server.app)
+    html = client.get("/express").text
+    assert 'data-testid="express-empty"' in html
+    assert "degraded" in html.lower() or "empty" in html.lower()
+
+
+def test_express_fire_uses_real_route(client, tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.core import queue as queue_mod
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
+    import json
+
+    p = tmp_path / "desires.jsonl"
+    real = queue_mod.DesiresQueue
+    monkeypatch.setattr(queue_mod, "DesiresQueue", lambda: real(path=p))
+    r = client.post("/express/emotion/laughing1", json={"prosody": "calm", "intensity": 0.5})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    assert r.json()["primitives"] == ["laughing1"]
+    lines = [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
+    assert lines[0]["primitives"] == ["laughing1"]

@@ -1,510 +1,72 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge, empty_state %}
-{% from "_macros.html" import collapsible, collapsible_persist_script, collapsible_controls %}
 {% block content %}
-
 <section>
-  <h3>Live</h3>
-
-  <div x-data="{
-        guardian: null,
-        persona: null,
-        diaryEntries: [],
-        wsOk: false,
-        _ws: null,
-        stateColor(s) {
-          const map = {
-            SLEEPING: 'var(--state-sleeping)', IDLE: 'var(--state-idle)',
-            LISTENING: 'var(--state-listening)', THINKING: 'var(--state-animating)',
-            SPEAKING: 'var(--state-conversing)', MUTED: 'var(--state-blocked)',
-          };
-          return map[s] || 'var(--state-sleeping)';
-        },
-        timeAgo(ts) {
-          const s = Math.floor(Date.now() / 1000 - ts);
-          if (s < 5)   return 'just now';
-          if (s < 60)  return s + 's ago';
-          if (s < 3600) return Math.floor(s / 60) + 'm ago';
-          return Math.floor(s / 3600) + 'h ago';
-        },
-        connect() {
-          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-          this._ws = new WebSocket(proto + '//' + location.host + '/ws/state');
-          this._ws.onmessage = (e) => {
-            try {
-              const d = JSON.parse(e.data);
-              this.guardian = d.guardian ?? null;
-              this.persona = d.current_persona ?? null;
-              this.diaryEntries = d.diary_recent ?? [];
-              this.wsOk = true;
-            } catch (_) {}
-          };
-          this._ws.onclose = () => { this.wsOk = false; setTimeout(() => this.connect(), 3000); };
-          this._ws.onerror = () => { this.wsOk = false; };
-        },
-      }"
-      x-init="connect()"
-      @destroy="_ws?.close()">
-
-    <!-- Status row -->
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
-      <span data-testid="overview-freshness"
-            :title="wsOk ? 'Live /ws/state connected' : 'WebSocket reconnecting…'"
-            :style="wsOk ? 'color:#86efac;font-size:12px' : 'color:#ffb38a;font-size:12px'"
-            x-text="wsOk ? '● live' : '○ reconnecting'"></span>
-      <span style="font-size:11px;color:#888">state:</span>
-      <span :style="'background:' + stateColor(guardian ? guardian.state : 'unknown') +
-                    ';color:#fff;padding:3px 14px;border-radius:12px;' +
-                    'font-size:14px;font-weight:700;letter-spacing:0.5px;'"
-            x-text="guardian ? guardian.state : 'offline'"
-            data-testid="overview-state-badge"></span>
-      <span x-show="guardian && guardian.wake_word_armed === true"
-            class="t-ok" style="font-size:11px;font-weight:600">wake word ARMED</span>
-      <span x-show="guardian && guardian.wake_word_armed === false"
-            class="t-danger" style="font-size:11px;font-weight:600">wake word disarmed</span>
-      <span x-show="!guardian || guardian.wake_word_armed === null"
-            style="font-size:11px;color:#888">wake word: unknown</span>
-      <span style="margin-left:auto;font-size:11px;color:#888">persona:</span>
-      <span x-show="persona"
-            style="background:#1f3a5f;color:#cde;padding:3px 12px;border-radius:12px;font-size:13px;font-weight:700"
-            data-testid="overview-persona-badge"
-            x-text="persona ? persona.name : ''"></span>
-      <span x-show="!persona" style="font-size:11px;color:#666">none</span>
-    </div>
-
-    <!-- 3D render -->
-    <div class="r3d-panel" data-testid="r3d-panel" style="min-height:260px">
-      <canvas id="reachy-3d" width="640" height="260"></canvas>
-      <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
-    </div>
-    <p class="muted" style="font-size:11px">Live URDF render over <code>/ws/state</code>. Drag to orbit.</p>
-    <script type="importmap">
-    {
-      "imports": {
-        "three": "/static/vendor/three/three.module.min.js",
-        "three/": "/static/vendor/three/",
-        "three/addons/": "/static/vendor/three/examples/jsm/",
-        "three/examples/jsm/": "/static/vendor/three/examples/jsm/"
-      }
-    }
-    </script>
-    <script type="module" src="/static/vendor/three.min.js"></script>
-    <script type="module" src="/static/vendor/STLLoader.js"></script>
-    <script type="module" src="/static/vendor/urdf-loader.js"></script>
-    <script type="module" src="/static/robot_3d.js"></script>
-
-    <!-- 2D HUD schematic — SVG extracted to _hud2d_svg.html for reuse -->
-    {% if hud_2d %}
-    <div class="hud2d" data-testid="hud-2d-section" style="margin-top:12px">
-      <style>
-        .hud2d svg { width: 100%; max-width: 760px; height: auto; display: block; }
-        .hud2d .hud-outline { stroke: var(--muted); fill: none; stroke-width: 1.5; }
-        .hud2d .hud-outline-fill { fill: var(--muted); stroke: none; }
-        .hud2d .hud-box .hud-frame {
-          fill: var(--bg-2); stroke: var(--border);
-          transition: stroke 1.8s ease, fill 1.8s ease, filter 1.8s ease;
-        }
-        .hud2d .hud-box text {
-          fill: var(--muted); font-family: var(--mono); font-size: 11px;
-          transition: fill 1.8s ease;
-        }
-        .hud2d .hud-box .hud-lead { stroke: var(--border); stroke-width: 1; transition: stroke 1.8s ease; }
-        .hud2d .hud-box .hud-dot { fill: var(--bg-3); transition: fill 1.8s ease; }
-        .hud2d .hud-box.hud-on .hud-frame {
-          stroke: var(--accent); fill: var(--accent-dim);
-          filter: drop-shadow(0 0 5px var(--accent));
-          transition: stroke .15s ease, fill .15s ease, filter .15s ease;
-        }
-        .hud2d .hud-box.hud-on text { fill: var(--fg); transition: fill .15s ease; }
-        .hud2d .hud-box.hud-on .hud-lead { stroke: var(--accent); transition: stroke .15s ease; }
-        .hud2d .hud-box.hud-on .hud-dot { fill: var(--accent); transition: fill .15s ease; }
-      </style>
-      <div id="hud-2d">{% include "_hud2d_svg.html" %}</div>
-      <script type="module">
-        import('/static/hud_2d.js')
-          .then(m => m.mount(document.getElementById('hud-2d')))
-          .catch(e => console.warn('hud_2d load failed', e));
-      </script>
-    </div>
-    {% endif %}
-
-    <!-- Recent activity diary — last 5 entries from WS feed, fading oldest -->
-    <div x-show="diaryEntries.length > 0" style="margin-top:14px">
-      <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px">
-        <span style="font-size:12px;font-weight:600;color:var(--muted)">Recent activity</span>
-        <a href="/diary" style="font-size:11px;color:var(--accent);text-decoration:none">full diary →</a>
-      </div>
-      <template x-for="(e, i) in diaryEntries" :key="e.ts">
-        <a href="/diary" style="display:flex;align-items:center;gap:8px;
-                                padding:4px 0;text-decoration:none;
-                                border-bottom:1px solid var(--border);"
-           :style="'opacity:' + [1, 0.75, 0.55, 0.38, 0.22][i]">
-          <code style="font-size:12px;color:var(--fg)" x-text="e.primitive || '—'"></code>
-          <span style="font-size:11px;color:var(--muted)" x-text="timeAgo(e.ts)"></span>
-          <span x-show="e.facing_down || e.tilted"
-                style="font-size:11px;color:#f59e0b" title="head ended off-neutral">⚠</span>
-        </a>
-      </template>
-    </div>
-
-  </div>
-</section>
-
-<section style="margin-top:24px" data-testid="ov-capabilities">
-  <h3>Capabilities</h3>
-  <div style="display:flex;flex-direction:column;gap:10px">
-    <div>
-      <span class="muted" style="font-size:12px;margin-right:8px">Chat tools:</span>
-      {% set chat_tools = [
-        ("dance", "robot dance"),
-        ("play_emotion", "facial expression"),
-        ("move_head", "head movement"),
-        ("head_tracking", "gaze tracking"),
-        ("camera", "take photo"),
-        ("go_to_sleep", "sleep command"),
-        ("delegate_to_agent", "delegate task"),
-        ("submit_agent_task", "background task"),
-      ] %}
-      {% for name, _ in chat_tools %}
-        <span class="chip" style="font-size:11px;margin:2px">{{ name }}</span>
-      {% endfor %}
-      {% if mcp_bridge_count %}
-        <a href="/integrations" style="font-size:11px;margin:2px;text-decoration:none">
-          <span class="chip" style="font-size:11px;border-color:var(--accent);color:var(--accent)">
-            +{{ mcp_bridge_count }} via MCP bridge{{ 's' if mcp_bridge_count != 1 else '' }}
-          </span>
-        </a>
-      {% endif %}
-    </div>
-    <div>
-      <span class="muted" style="font-size:12px;margin-right:8px">Wake-word modes:</span>
-      {% for p in personas %}
-        <span class="chip" style="font-size:11px;margin:2px;{% if p.id in armed %}border-color:var(--accent);color:var(--accent){% endif %}">
-          {{ p.name }}{% if p.id in armed %} ●{% else %} ○{% endif %}
-        </span>
-      {% endfor %}
-      <a href="/wake_words" class="muted" style="font-size:11px;margin-left:6px">manage →</a>
-    </div>
-  </div>
-</section>
-
-<!-- LLM backend health — surfaces silent degradation of the analysis LLM
-     (notification classify/interpret/batch + the M78 expression selector),
-     which otherwise just falls back to rules with no visible signal. Polls the
-     read-only /llm/health snapshot; outcomes are recorded at the call sites.
-     Fully self-contained Alpine: any failure renders nothing, never breaks the
-     rest of the page. -->
-<section style="margin-top:24px" data-testid="ov-llm-health">
-  <h3>LLM backend</h3>
-  <div x-data="{
-        snap: null,
-        async load() {
-          try { this.snap = await (await fetch('/llm/health')).json(); }
-          catch (e) { this.snap = null; }
-        },
-        css(status) {
-          if (status === 'ok') return 'border-color:var(--accent);color:var(--accent)';
-          if (status === 'failing') return 'border-color:#e5534b;color:#e5534b';
-          return '';
-        },
-        overallLabel(o) {
-          return ({ok:'healthy', failing:'failing', unconfigured:'not configured',
-                   unknown:'no recent calls'})[o] || o;
-        }
-      }"
-      x-init="load(); this.poll = setInterval(() => load(), 5000)"
-      @beforeunload.window="clearInterval(this.poll)">
-    <template x-if="snap">
-      <div style="display:flex;flex-direction:column;gap:8px">
-        <div>
-          <span class="chip" style="font-size:11px;margin:2px" :style="css(snap.overall)"
-                x-text="overallLabel(snap.overall)"></span>
-          <span class="muted" style="font-size:12px;margin-left:6px"
-                x-text="snap.backend + (snap.base_url ? ' · ' + snap.base_url : '')"></span>
-        </div>
-        <div>
-          <template x-for="f in snap.features" :key="f.feature">
-            <span class="chip" style="font-size:11px;margin:2px" :style="css(f.status)"
-                  x-text="f.feature + ': ' + f.status + (f.latency_ms ? ' (' + Math.round(f.latency_ms) + 'ms)' : '')"></span>
-          </template>
-        </div>
-      </div>
-    </template>
-    <template x-if="!snap">
-      <span class="muted" style="font-size:12px">LLM health unavailable</span>
-    </template>
-  </div>
-</section>
-
-<!-- Quick controls (M86+) — one place to enable/disable the live features the
-     dashboard otherwise scatters across the Motors / Guard / Settings tabs.
-     Every button SIGNALS the guardian/subconscious via the same HTTP contracts
-     those tabs use (the WebUI is a sidecar; it never drives motors/mic here).
-     Toggles reflect live state: guard/patrol poll GET /guard/status, the
-     wake-word + lifecycle state come from /state, and the persistent behaviour
-     toggles (antenna / auto-sleep / guard-on-boot) load their stored value. -->
-<section style="margin-top:24px" data-testid="quick-controls">
-  <h3>Quick controls</h3>
-  <p class="muted" style="font-size:12px;margin-top:0">
-    Enable/disable the live features in one place. Changes apply within a second
-    or two (no restart) — the guardian + subconscious re-read each contract live.
-    Use <strong>Apply now</strong> next to On boot to switch mode immediately.
-  </p>
-
-  <div x-data="{
-        // live (polled)
-        guardEngaged: null, patrolEnabled: null, wakeArmed: null, guardianState: null,
-        // persistent toggles (loaded once + reconciled on change)
-        antenna: null, autosleepOn: null, autosleepIdle: 30, bootMode: null,
-        listening: null, bootChime: null,
-        // ui
-        busyKey: null, result: '', poll: null,
-        onLabel(v) { return v === null ? '…' : (v ? 'ON' : 'off'); },
-        cls(v) { return v ? 'btn btn--primary' : 'btn'; },
-        async loadStatus() {
-          try { const s = await (await fetch('/state')).json();
-                this.guardianState = s.guardian ? s.guardian.state : null;
-                this.wakeArmed = s.guardian ? s.guardian.wake_word_armed : null;
-          } catch (e) { /* keep last-known */ }
-          try { const g = await (await fetch('/guard/status')).json();
-                this.guardEngaged = !!g.guard_mode_engaged;
-                this.patrolEnabled = !!g.patrol_enabled;
-          } catch (e) { /* keep last-known */ }
-        },
-        async loadToggles() {
-          try { this.antenna = !!(await (await fetch('/antenna')).json()).enabled; } catch (e) {}
-          try { const a = await (await fetch('/autosleep')).json();
-                this.autosleepOn = !!a.enabled;
-                if (a.idle_s > 0) this.autosleepIdle = a.idle_s;
-          } catch (e) {}
-          try { const c = await (await fetch('/boot_mode')).json();
-                this.bootMode = c.mode || 'awake';
-          } catch (e) {}
-          try { this.listening = !!(await (await fetch('/listening')).json()).enabled; } catch (e) {}
-          try { this.bootChime = !!(await (await fetch('/boot_chime')).json()).enabled; } catch (e) {}
-        },
-        _json(obj) { return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) }; },
-        _jsonPut(obj) { return { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) }; },
-        async _run(key, url, opts, okMsg) {
-          this.busyKey = key;
-          try {
-            const r = await fetch(url, opts || { method: 'POST' });
-            const b = await r.json().catch(() => ({}));
-            this.result = (r.ok && b.ok !== false) ? okMsg : ('failed: ' + (b.error || r.status));
-            return r.ok && b.ok !== false;
-          } catch (e) { this.result = 'failed: ' + e; return false; }
-          finally { this.busyKey = null; }
-        },
-        async toggleGuard() {
-          const next = !this.guardEngaged;
-          if (await this._run('guard', next ? '/guard/enter' : '/guard/exit', { method: 'POST' },
-                              'guard mode ' + (next ? 'on' : 'off'))) this.guardEngaged = next;
-        },
-        async togglePatrol() {
-          const next = !this.patrolEnabled;
-          if (await this._run('patrol', '/guard/patrol', this._json({ enabled: next }),
-                              'patrol ' + (next ? 'on' : 'off'))) this.patrolEnabled = next;
-        },
-        async toggleAntenna() {
-          const next = !this.antenna;
-          if (await this._run('antenna', '/antenna', this._json({ enabled: next }),
-                              'antenna ' + (next ? 'on' : 'off'))) this.antenna = next;
-        },
-        async toggleListening() {
-          const next = !this.listening;
-          if (await this._run('listening', '/listening', this._json({ enabled: next }),
-                              'listening ' + (next ? 'on' : 'off'))) this.listening = next;
-        },
-        async toggleAutosleep() {
-          const next = !this.autosleepOn;
-          const idle = this.autosleepIdle > 0 ? this.autosleepIdle : 30;
-          if (await this._run('autosleep', '/autosleep', this._json({ enabled: next, idle_s: idle }),
-                              'auto-sleep ' + (next ? 'on' : 'off'))) this.autosleepOn = next;
-        },
-        async setBootMode(m) {
-          const prev = this.bootMode;
-          this.bootMode = m;  // optimistic — the <select> reflects it immediately
-          if (!await this._run('bootmode', '/boot_mode', this._json({ mode: m }),
-                               'on boot = ' + m)) this.bootMode = prev;
-        },
-        async applyBootModeNow() {
-          const m = this.bootMode;
-          if (m === 'guard') {
-            await this._run('applyboot', '/guard/enter', { method: 'POST' }, 'entering guard now');
-          } else if (m === 'awake') {
-            await this._run('applyboot', '/wake', { method: 'POST' }, 'waking now');
-          } else if (m === 'sleep') {
-            await this._run('applyboot', '/sleep', { method: 'POST' }, 'sleeping now');
-          } else if (m === 'disabled') {
-            await this._run('applyboot', '/sleep', { method: 'POST' }, 'sleeping + mic off');
-            await fetch('/listening', this._json({ enabled: false }));
-            this.listening = false;
-          }
-          await this.loadStatus();
-        },
-        async toggleBootChime() {
-          const next = !this.bootChime;
-          if (await this._run('bootchime', '/boot_chime', this._json({ enabled: next }),
-                              'boot chime ' + (next ? 'on' : 'off'))) this.bootChime = next;
-        },
-        doSleep() { return this._run('sleep', '/sleep', { method: 'POST' }, 'sleep requested'); },
-        doWake() { return this._run('wake', '/wake', { method: 'POST' }, 'wake requested'); },
-        doResetHead() { return this._run('resethead', '/control/reset_head', { method: 'POST' }, 'reset head queued'); },
-        doStand() { return this._run('stand', '/control/stand_up_straight', { method: 'POST' }, 'stand-up-straight queued'); },
-      }"
-      x-init="loadStatus(); loadToggles(); this.poll = setInterval(() => loadStatus(), 3000)"
-      @destroy="clearInterval(poll)">
-
-    <!-- Modes -->
-    <div style="margin-bottom:14px">
-      <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Modes</h4>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" :class="cls(listening)" data-testid="qc-listening-toggle"
-                :disabled="busyKey==='listening'" @click="toggleListening()"
-                title="Master wake-word mic switch. Off = the robot stops responding to wake-words entirely (your configured words are kept; wake it with Sleep/Wake or the dashboard). Applies within ~1-2s, no restart.">
-          Listening (wake-word mic): <strong x-text="onLabel(listening)"></strong>
-        </button>
-        <button type="button" :class="cls(guardEngaged)" data-testid="qc-guard-toggle"
-                :disabled="busyKey==='guard'" @click="toggleGuard()"
-                title="Enter/exit the watchful guard patrol (camera watch mode)">
-          Guard mode: <strong x-text="onLabel(guardEngaged)"></strong>
-        </button>
-        <button type="button" :class="cls(patrolEnabled)" data-testid="qc-patrol-toggle"
-                :disabled="busyKey==='patrol'" @click="togglePatrol()"
-                title="Guard auto-pan: when off the patrol holds position but still watches. Only effective while guard is engaged.">
-          Patrol auto-pan: <strong x-text="onLabel(patrolEnabled)"></strong>
-        </button>
-        <button type="button" :class="cls(antenna)" data-testid="qc-antenna-toggle"
-                :disabled="busyKey==='antenna'" @click="toggleAntenna()"
-                title="Antennas follow the room's noise level">
-          Antenna follow-noise: <strong x-text="onLabel(antenna)"></strong>
-        </button>
-        <button type="button" :class="cls(autosleepOn)" data-testid="qc-autosleep-toggle"
-                :disabled="busyKey==='autosleep'" @click="toggleAutosleep()"
-                :title="'Auto-sleep on idle (after ' + autosleepIdle + 's)'">
-          Auto-sleep: <strong x-text="onLabel(autosleepOn)"></strong>
-        </button>
-        <label data-testid="qc-bootmode"
-               title="What the robot does on power-up. Use 'Apply now' to switch immediately without rebooting."
-               style="display:inline-flex;align-items:center;gap:6px;font-size:13px;
-                      border:1px solid var(--border,#333);border-radius:8px;padding:5px 10px">
-          On boot:
-          <select :value="bootMode === null ? 'awake' : bootMode"
-                  @change="setBootMode($event.target.value)"
-                  :disabled="busyKey==='bootmode'"
-                  style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:13px">
-            <option value="disabled">Disabled — silent &amp; deaf (no wake-word)</option>
-            <option value="sleep">Sleep — rest until a wake-word</option>
-            <option value="awake">Awake — energised &amp; listening</option>
-            <option value="guard">Guard — enter the patrol</option>
-          </select>
-          <button type="button" class="btn btn--small" data-testid="qc-bootmode-apply"
-                  :disabled="busyKey==='applyboot' || bootMode === null"
-                  @click.stop="applyBootModeNow()"
-                  title="Switch the running robot to this mode right now (no reboot needed)">
-            Apply now
-          </button>
-        </label>
-        <button type="button" :class="cls(bootChime)" data-testid="qc-bootchime-toggle"
-                :disabled="busyKey==='bootchime'" @click="toggleBootChime()"
-                title="Play a short 'I'm up' chime on startup — fires even on a silent disabled/sleep boot so you know it came online">
-          Chime on boot: <strong x-text="onLabel(bootChime)"></strong>
-        </button>
-      </div>
-      <p class="muted" style="font-size:11px;margin:6px 0 0">
-        Live mic: wake words are
-        <strong x-show="wakeArmed === true" class="t-ok">ARMED</strong>
-        <strong x-show="wakeArmed === false" class="t-danger">disarmed</strong>
-        <span x-show="wakeArmed === null">unknown</span>
-        — follows the Listening toggle within ~1-2s. The toggle is the master
-        on/off; pick <em>which</em> words respond on the
-        <a href="/wake_words">Wake Words</a> tab. While listening is off, wake the
-        robot with <strong>Sleep/Wake</strong> below rather than by voice.
-      </p>
-    </div>
-
-    <!-- Lifecycle -->
-    <div style="margin-bottom:14px">
-      <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Lifecycle</h4>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <button type="button" class="btn" data-testid="qc-sleep-btn"
-                :disabled="busyKey==='sleep'" @click="doSleep()"
-                title="Rest the motors (graceful goto-sleep)">Sleep</button>
-        <button type="button" class="btn btn--primary" data-testid="qc-wake-btn"
-                :disabled="busyKey==='wake'" @click="doWake()"
-                title="Wake the robot (re-energise + idle)">Wake</button>
-        <span class="muted" style="font-size:11px">current state:
-          <strong x-text="guardianState || 'offline'"></strong></span>
-      </div>
-    </div>
-
-    <!-- Motors -->
-    <div>
-      <h4 style="margin:0 0 6px 0;font-size:13px;font-weight:600">Motors</h4>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn" data-testid="qc-reset-head-btn"
-                :disabled="busyKey==='resethead'" @click="doResetHead()"
-                title="Level + centre the head (no-op while guard owns the motors)">
-          Reset head
-        </button>
-        <button type="button" class="btn" data-testid="qc-stand-straight-btn"
-                :disabled="busyKey==='stand'" @click="doStand()"
-                title="Square to neutral posture — head up, antennas raised, facing forward">
-          Stand up straight
-        </button>
-      </div>
-    </div>
-
-    <p class="muted" style="font-size:11px;margin-top:10px" x-show="result"
-       data-testid="qc-result" x-text="'last action — ' + result"></p>
-  </div>
-</section>
-
-{{ collapsible_controls() }}
-
-<section style="margin-top:24px">
-  {% call collapsible('Service routing', 'ov-routing', testid='routing-board') %}
-  <p class="muted" style="font-size:12px" data-testid="routing-note">
-    {{ routing_note }} &mdash; per engine, which backend the next request would use
-    (local fallback vs network-endpoint override) and which config layer picked it.
-    Nothing here pings the backend.
-  </p>
-  <div class="scroll-x">
-  <table class="personas">
-    <thead>
-      <tr><th>Engine</th><th>Active backend</th><th>Kind</th><th>Source</th><th>Detail</th></tr>
-    </thead>
-    <tbody>
-      {% for r in routing %}
-        <tr data-testid="routing-row-{{ r.engine }}">
-          <td><code>{{ r.engine }}</code></td>
-          <td><strong>{{ r.active_backend }}</strong></td>
-          <td>
-            {# M108: map the M61 kind+severity onto the unified badge vocabulary.
-               The M61 row contract (kind/severity) is unchanged — only the
-               rendering is re-skinned. Labels keep their existing wording so
-               the route stays scannable; data-state carries the mapped state. #}
-            {% set _tid = 'routing-badge-' ~ r.engine %}
-            {% if r.kind == 'local' %}{{ state_badge('active', 'local', testid=_tid) }}
-            {% elif r.kind == 'network' %}{{ state_badge('active', 'network', testid=_tid) }}
-            {% elif r.kind == 'noop' and r.severity == 'warn' %}{{ state_badge('error', 'noop', testid=_tid) }}
-            {% elif r.kind == 'noop' %}{{ state_badge('off', 'noop', testid=_tid) }}
-            {% elif r.kind == 'unavailable' and r.severity == 'warn' %}{{ state_badge('error', 'unavailable', testid=_tid) }}
-            {% elif r.kind == 'unavailable' %}{{ state_badge('unconfigured', 'not configured', testid=_tid) }}
-            {% else %}{{ state_badge('error', 'unknown', testid=_tid) }}
-            {% endif %}
-          </td>
-          <td><code>{{ r.source }}</code></td>
-          <td class="muted" style="font-size:12px">{{ r.detail }}</td>
-        </tr>
-      {% else %}
-        <tr><td colspan="5">{{ empty_state('No service routes configured.', 'Add backend endpoints to see routing here.', testid='routing-empty') }}</td></tr>
-      {% endfor %}
-    </tbody>
+  <h3>Overview</h3>
+  <div class="muted" style="font-size:11px">Basic live state. Nabu default. Detailed monitoring, 3D, health, routing and controls are in <a href="/signals">Signals</a>, <a href="/guard">Guard</a> or <a href="/settings">Settings</a>.</div>
+  <table id="routing-board" data-testid="routing-board">
+    {% for row in routing %}
+    <tr data-testid="routing-row-{{ row.engine }}">
+      <td>{{ row.engine }} <span>{{ row.active_backend or 'unknown' }}</span>
+        {% if row.severity %}<span data-state="{{ 'active' if row.severity=='info' and row.kind in ('local','network') else ('unconfigured' if row.severity=='info' else 'error') }}"></span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
   </table>
-  </div>
-  {% endcall %}
-</section>
+  <div >{{ routing_note or 'configured route; not a health check' }}</div>
+  {% for row in routing %}
+    {% if row.engine == 'wakeword_stt' %}
+    <span id="routing-badge-{{ row.engine }}" class="badge" data-testid="routing-badge-{{ row.engine }}" data-state="{{ 'active' if row.kind == 'local' else 'unconfigured' }}">{{ row.engine }} {{ row.kind }}</span>
+    {% endif %}
+    {% if row.engine == 'mcp_bridges' %}
+    <span id="routing-badge-{{ row.engine }}" class="badge" data-testid="routing-badge-{{ row.engine }}" data-state="unconfigured">{{ row.engine }} {{ row.active_backend }}</span>
+    {% endif %}
+    {% if row.engine == 'agents' %}
+    <span id="routing-badge-{{ row.engine }}" class="badge" data-testid="routing-badge-{{ row.engine }}" data-state="{{ 'error' if row.kind == 'unavailable' else 'active' }}">{{ row.engine }} {{ row.kind }}</span>
+    {% endif %}
+  {% endfor %}
+  
 
-{{ collapsible_persist_script() }}
+  <div x-data="overview()" x-init="load(); poll=setInterval(load,3000)" @destroy="clearInterval(poll)">
+    <div style="margin:12px 0" data-testid="overview-state-badge">
+      <span x-text="st && st.guardian ? st.guardian.state : '…'"></span>
+      <span x-show="st && st.persona" style="margin-left:8px" x-text="st.persona.name || st.persona"></span>
+    </div>
+
+    <div style="font-size:11px;margin:6px 0" data-testid="overview-audio-status"
+         x-show="st && st.audio" x-cloak>
+      <span data-testid="overview-tts-label"
+            x-text="st.audio.announce_tts_label"></span>
+      ·
+      <span data-testid="overview-anim-filter-label"
+            x-text="st.audio.animation_pick_label"></span>
+      <span class="muted" x-show="st.audio.animation_counts"
+            x-text="' · ' + (st.audio.animation_counts.with_sound||0) + ' sfx / ' + (st.audio.animation_counts.silent||0) + ' silent'"></span>
+      — <a href="/animation_audio">Animation audio</a>
+      · <a href="/voice">Voice</a>
+    </div>
+
+    <div style="font-size:11px;margin:6px 0">
+      {% for p in personas %}
+        {% if p.id in armed %}<span>{{ p.name }} ({{ p.id }})</span> {% endif %}
+      {% endfor %}
+    </div>
+
+    <div style="display:flex;gap:6px">
+      <button class="btn" @click="doWake()">Wake</button>
+      <button class="btn" @click="doSleep()">Sleep</button>
+      <a class="btn" href="/guard">Guard</a>
+      <a class="btn" href="/settings">Settings</a>
+    </div>
+  </div>
+</section>
+<script>
+function overview() {
+  return {
+    st: null,
+    async load(){ try{ this.st = await (await fetch('/state')).json(); }catch(e){} },
+    async doWake(){ await fetch('/wake',{method:'POST'}); this.load(); },
+    async doSleep(){ await fetch('/sleep',{method:'POST'}); this.load(); },
+  };
+}
+</script>
 {% endblock %}

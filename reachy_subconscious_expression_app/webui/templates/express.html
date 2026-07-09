@@ -1,363 +1,137 @@
 {% extends "base.html" %}
 {% block content %}
-
-<style>
-  /* M44 — Express tab scoped styles. Kept inline here (not in the shared
-     style.css) so the picker can own its layout. The button labels are
-     STATIC text inside each <button>; Alpine's x-text on a child <span>
-     only swaps the *dynamic* status suffix, so the label is always legible
-     even before Alpine hydrates or in the disabled state. */
-  .express-grid {
-    display: grid;
-    grid-template-columns: minmax(320px, 2fr) minmax(220px, 1fr);
-    gap: 16px;
-    align-items: start;
-  }
-  @media (max-width: 760px) { .express-grid { grid-template-columns: 1fr; } }
-
-  .express-card {
-    border: 1px solid #2a2a2a;
-    border-radius: 8px;
-    padding: 14px 16px;
-    background: #161616;
-  }
-  .express-card > h3 { margin: 0 0 10px 0; font-size: 14px; }
-
-  /* The action buttons keep a readable minimum size and never let the
-     label collapse — text stays visible whatever Alpine's state. */
-  .express-actions .btn { min-width: 132px; padding: 7px 14px; }
-  .express-actions .btn:disabled { opacity: 0.55; }
-  .express-actions .btn .btn-label { font-weight: inherit; }
-  .express-actions .btn .btn-status { opacity: 0.85; }
-
-  .express-help { font-size: 12px; line-height: 1.5; color: var(--muted); }
-  .express-help li { margin-bottom: 6px; }
-  .express-help code { font-size: 11px; }
-
-  /* Browse-catalog: filterable grid of every primitive in the active kind.
-     Scoped here (not in the shared style.css) per the same convention as
-     the picker layout above. */
-  .express-catalog { margin-top: 16px; }
-  .express-catalog-toolbar {
-    display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
-    margin-bottom: 12px;
-  }
-  /* Filter input + its clear (×) affordance share a relative wrapper so the
-     button sits inside the field's right edge. */
-  .express-catalog-filter-wrap {
-    position: relative; flex: 1 1 220px; min-width: 180px;
-    display: flex; align-items: center;
-  }
-  .express-catalog-filter {
-    flex: 1 1 auto; width: 100%;
-    background: #1a1a1a; color: #eee; border: 1px solid #333;
-    border-radius: 4px; padding: 6px 28px 6px 9px; font-size: 13px;
-  }
-  .express-catalog-filter::placeholder { color: var(--muted); }
-  .express-catalog-clear {
-    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
-    width: 20px; height: 20px; line-height: 18px; text-align: center;
-    padding: 0; border: 0; border-radius: 4px; cursor: pointer;
-    background: transparent; color: var(--muted); font-size: 16px;
-  }
-  .express-catalog-clear:hover { color: #eee; background: #2a2a2a; }
-  .express-catalog-clear:focus-visible { outline: 2px solid #f9c66b; outline-offset: 1px; }
-  .express-catalog-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
-
-  .express-catalog-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 10px;
-  }
-  .express-catalog-card {
-    text-align: left; cursor: pointer;
-    border: 1px solid #2a2a2a; border-radius: 8px;
-    padding: 10px 12px; background: #161616; color: #eee;
-    transition: border-color .12s ease, background .12s ease;
-    display: flex; flex-direction: column; gap: 4px;
-    font: inherit;
-  }
-  .express-catalog-card:hover { border-color: #3d3d3d; background: #1c1c1c; }
-  .express-catalog-card:focus-visible { outline: 2px solid #f9c66b; outline-offset: 1px; }
-  .express-catalog-card.is-selected {
-    border-color: #f9c66b; background: #241f12;
-  }
-  .express-catalog-card .cc-name {
-    font-size: 13px; font-weight: 600; word-break: break-word;
-  }
-  .express-catalog-card .cc-mood { font-size: 11px; color: var(--muted); }
-  .express-catalog-empty { font-size: 12px; color: var(--muted); padding: 8px 2px; }
-
-  /* Fire-from-card: a compact primary button that appears only on the
-     selected card so the operator can fire without scrolling up. */
-  .express-card-fire {
-    margin-top: 6px; align-self: flex-start;
-    font-size: 12px; padding: 3px 12px; min-width: 0;
-  }
-  .express-card-fire:disabled { opacity: 0.55; cursor: default; }
-</style>
-
 <section>
-  <h2>Express</h2>
-  <p class="muted">
-    Operator picker over the <code>/express/*</code> family: choose a dance or
-    emotion primitive from the live catalog, <em>preview</em> what would play
-    (dry-run, nothing enqueued), then <em>fire</em> it — the request is only
-    ENQUEUED here; the subconscious motor-owner plays it on its next tick.
-    Catalog source: <code>GET /primitives</code>
-    ({{ catalog.dances | length }} dances · {{ catalog.emotions | length }} emotions).
-  </p>
-</section>
-
-<!-- M36 busy indicator — same read path as the Signals tab: the 1 Hz
-     /ws/state feed's signals.motor_controller block (current primitive +
-     derived remaining_s). wsState comes from the base.html Alpine scope. -->
-<section style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
-  <div class="prompt-card">
-    <div class="meta">
-      <div>
-        <strong>Motor state</strong> —
-        <span data-testid="express-busy"
-              :style="(wsState && wsState.signals && wsState.signals.motor_controller && wsState.signals.motor_controller.current_primitive) ? 'color:#f9c66b' : ''"
-              x-text="(wsState && wsState.signals && wsState.signals.motor_controller)
-                ? (wsState.signals.motor_controller.current_primitive
-                    ? ('playing: ' + wsState.signals.motor_controller.current_primitive
-                       + (wsState.signals.motor_controller.kind ? (' (' + wsState.signals.motor_controller.kind + ')') : '')
-                       + ' · remaining ' + ((wsState.signals.motor_controller.remaining_s !== null && wsState.signals.motor_controller.remaining_s !== undefined) ? (wsState.signals.motor_controller.remaining_s.toFixed(1) + ' s') : '—')
-                       + ' · queue ' + wsState.signals.motor_controller.queue_depth)
-                    : 'idle — ready to fire')
-                : 'motor controller offline — state unknown'"></span>
-      </div>
-    </div>
+  <h3>Express</h3>
+  <div class="muted" style="font-size:11px">
+    Quick expressions from the live catalog.
+    Sound markers honour Settings →
+    <a href="/animation_audio">Animation audio</a>
+    (muted sidecars stay silent). Full tuning in
+    <a href="/settings">Settings</a>.
   </div>
-</section>
 
-<!-- the picker itself -->
-<section x-data='expressPicker({{ catalog | tojson }})'
-         style="border-top:1px solid #2a2a2a;padding-top:12px;margin-top:12px">
-  <div class="express-grid">
+  <div x-data="expressLive({{ catalog|tojson }})" data-testid="express-panel">
+    <div class="meta" style="font-size:11px;margin:6px 0" data-testid="express-audio-meta">
+      filter <strong x-text="pickFilter"></strong>
+      · <span x-text="visible().length + ' shown'"></span>
+      · <span class="muted" x-text="(catalog.counts && catalog.counts.total) ? (catalog.counts.total + ' total') : ''"></span>
+    </div>
 
-    <!-- LEFT column: the picker form + actions + results -->
-    <div class="express-card">
-      <h3>Pick a primitive</h3>
+    <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger" style="font-size:12px;margin:8px 0">
+      Catalog empty or degraded — emotion/dance libraries failed to load.
+      Check guardian logs; retry after restart.
+      <a href="/animation_audio">Animation audio</a>
+    </div>
 
-      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
-        <div style="display:flex;flex-direction:column;gap:4px">
-          <label style="font-size:12px;color:var(--muted)" for="express-kind">Kind</label>
-          <select id="express-kind" x-model="kind" @change="kindChanged()"
-                  data-testid="express-kind-select"
-                  style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
-            <option value="dance">dance ({{ catalog.dances | length }})</option>
-            <option value="emotion">emotion ({{ catalog.emotions | length }})</option>
-          </select>
-        </div>
+    <div x-show="!degraded" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
+      <button type="button" class="btn" data-testid="express-kind-emotion"
+              :class="kind==='emotion' ? 'btn--primary' : ''"
+              @click="kind='emotion'">Emotions</button>
+      <button type="button" class="btn" data-testid="express-kind-dance"
+              :class="kind==='dance' ? 'btn--primary' : ''"
+              @click="kind='dance'">Dances</button>
+      <button type="button" class="btn" data-testid="express-filter-all"
+              :class="listFilter==='all' ? 'btn--primary' : ''"
+              @click="listFilter='all'">All</button>
+      <button type="button" class="btn" data-testid="express-filter-silent"
+              :class="listFilter==='silent' ? 'btn--primary' : ''"
+              @click="listFilter='silent'">Silent</button>
+      <button type="button" class="btn" data-testid="express-filter-sound"
+              :class="listFilter==='sound' ? 'btn--primary' : ''"
+              @click="listFilter='sound'">With sound</button>
+    </div>
 
-        <!-- Primitive dropdown — DEMOTED to a compact secondary control now
-             that the "Browse catalog" grid below is the primary picker. Kept
-             in the DOM (and still two-way bound to `name`) so it stays in
-             sync with the grid and so contract tests can target it. -->
-        <div style="display:flex;flex-direction:column;gap:4px" class="express-primitive-compact">
-          <label style="font-size:11px;color:var(--muted)" for="express-primitive">
-            Primitive <span class="muted" style="font-size:10px">(or use the grid below)</span>
-          </label>
-          <select id="express-primitive" x-model="name"
-                  data-testid="express-primitive-select"
-                  title="Quick-pick — the catalog grid below is the primary picker"
-                  style="min-width:180px;background:#1a1a1a;color:#aaa;border:1px solid #2a2a2a;border-radius:4px;padding:2px 5px;font-size:11px">
-            <template x-for="e in list()" :key="e.name">
-              <option :value="e.name"
-                      x-text="e.name + (e.mood_category ? (' · ' + e.mood_category) : '')"></option>
-            </template>
-          </select>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:4px">
-          <label style="font-size:12px;color:var(--muted)" for="express-prosody">Prosody</label>
-          <select id="express-prosody" x-model="prosody"
-                  data-testid="express-prosody-select"
-                  style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
-            <option value="calm">calm</option>
-            <option value="energetic">energetic</option>
-            <option value="terse">terse</option>
-            <option value="warm">warm</option>
-            <option value="serious">serious</option>
-          </select>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:4px">
-          <label style="font-size:12px;color:var(--muted)" for="express-intensity">
-            Intensity <span class="muted" style="font-size:12px" x-text="Number(intensity).toFixed(2)">0.50</span>
-          </label>
-          <input id="express-intensity" type="range" min="0" max="1" step="0.05"
-                 aria-label="Intensity (0–1)"
-                 x-model="intensity" data-testid="express-intensity">
-        </div>
-      </div>
-
-      <p class="muted" style="font-size:11px;margin:0 0 12px 0"
-         data-testid="express-primitive-description"
-         x-text="selected() ? (selected().description || '(no description)') : '(no primitive selected)'">(no primitive selected)</p>
-
-      <!-- ACTIONS — each button carries a STATIC label so it is always
-           legible (before Alpine hydrates and in the disabled state); the
-           x-text child <span> only swaps in the transient status word. -->
-      <div class="express-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <div x-show="!degraded" style="max-height:220px;overflow:auto;display:flex;flex-wrap:wrap;gap:4px;margin:8px 0"
+         data-testid="express-catalog">
+      <template x-for="e in visible()" :key="e.name">
         <button type="button" class="btn"
-                data-testid="express-preview-btn"
-                :disabled="previewBusy || !name"
-                @click="doPreview()">
-          <span class="btn-label">Preview (dry-run)</span><span
-                class="btn-status" x-show="previewBusy" x-text="' · previewing…'" x-cloak></span>
-        </button>
-        <!-- disable-fire-while-playing: isPlaying(wsState) reads the M36
-             motor-state block off the shared WS feed. UX30: when the WS feed
-             is stale (no message in >10 s) the lock is lifted so operators
-             are not permanently blocked. -->
-        <button type="button" class="btn btn--primary"
-                data-testid="express-fire-btn"
-                :disabled="fireBusy || !name || (isPlaying(wsState) && !wsStale)"
-                :title="(isPlaying(wsState) && !wsStale) ? 'a primitive is playing — wait for it to finish' : 'enqueue this primitive'"
-                @click="doFire(wsState)">
-          <span class="btn-label"
-                x-show="!fireBusy && !(isPlaying(wsState) && !wsStale)">Fire</span>
-          <span class="btn-label" x-show="fireBusy" x-cloak>Enqueuing…</span>
-          <span class="btn-label" x-show="isPlaying(wsState) && !wsStale" x-cloak>Playing…</span>
-        </button>
-        <span class="muted" style="font-size:12px"
-              x-show="isPlaying(wsState) && !wsStale" x-cloak
-              x-text="'playing: ' + ((wsState && wsState.signals && wsState.signals.motor_controller && wsState.signals.motor_controller.current_primitive) ? wsState.signals.motor_controller.current_primitive : '…')"></span>
-        <span class="t-warn" style="font-size:12px"
-              x-show="wsStale && isPlaying(wsState)" x-cloak>
-          WS offline — motor state unknown. Fire may be unsafe.
-        </span>
-        <span class="t-warn" style="font-size:12px"
-              x-show="wsStale && wsState === null" x-cloak>
-          WS not connected — motor state unknown
-        </span>
-        <span :class="fireOk === null ? 'muted' : (fireOk ? 't-ok' : 't-danger')"
-              style="font-size:11px"
-              data-testid="express-fire-result"
-              x-show="fireMsg" x-cloak x-text="fireMsg"></span>
-      </div>
-
-      <!-- preview result: the resolved sequence the executor would play -->
-      <div class="prompt-card" style="margin-top:12px"
-           data-testid="express-preview-result" x-show="preview" x-cloak>
-        <div class="meta">
-          <div><strong>Preview</strong> — nothing enqueued</div>
-          <div>sequence:
-            <span style="font-family:monospace" data-testid="express-preview-sequence"
-                  x-text="preview ? preview.sequence.join(' → ') : ''"></span>
-          </div>
-          <div>kind: <span x-text="preview ? (preview.kind || '—') : ''"></span>
-            · mood: <span x-text="preview ? (preview.mood_category || '—') : ''"></span></div>
-          <div x-show="preview && preview.description">
-            description: <span x-text="preview ? preview.description : ''"></span></div>
-        </div>
-      </div>
-      <p class="muted" style="font-size:11px;margin-top:6px;color:#ff6b7a"
-         data-testid="express-preview-error"
-         x-show="previewErr" x-cloak x-text="'preview failed: ' + previewErr"></p>
-    </div>
-
-    <!-- RIGHT column: fills the space with an at-a-glance how-it-works
-         panel so the page no longer reads as empty/unfinished. -->
-    <aside class="express-card express-help">
-      <h3>How this works</h3>
-      <ol style="margin:0 0 10px 0;padding-left:18px">
-        <li><strong>Pick</strong> a dance or emotion from the live catalog.</li>
-        <li><strong>Preview</strong> resolves the sequence as a dry-run — nothing is enqueued.</li>
-        <li><strong>Fire</strong> enqueues exactly one desire; the subconscious motor-owner plays it on its next tick.</li>
-      </ol>
-      <p style="margin:0 0 10px 0">
-        Fire is locked while a primitive is already playing (per the live
-        motor state). If the state feed drops, the lock lifts after ~10 s so
-        you are never permanently blocked.
-      </p>
-      <p style="margin:0">
-        Catalog: <strong>{{ catalog.dances | length }}</strong> dances ·
-        <strong>{{ catalog.emotions | length }}</strong> emotions.<br>
-        Routes: <code>/express/preview</code>, <code>/express/{kind}/{name}</code>.
-      </p>
-    </aside>
-
-  </div>
-
-  <!-- Browse catalog — a filterable grid over every primitive in the
-       ACTIVE kind (shares the same `kind` selector + `name` selection as
-       the dropdown above). Clicking a card selects it so Preview/Fire
-       reflect it; the dropdown stays in sync. Fills the formerly-empty
-       lower half of the page with a scannable catalog. -->
-  <div class="express-catalog">
-    <h3 style="margin:0 0 8px 0;font-size:14px">
-      Browse catalog
-      <span class="muted" style="font-weight:400;font-size:12px"
-            x-text="'· ' + (kind === 'dance' ? 'dances' : 'emotions')"></span>
-    </h3>
-
-    <div class="express-catalog-toolbar">
-      <!-- QoL #3 — filter input with a clear affordance: a × button (shown
-           only when non-empty) and the ESC key, both empty `catalogQuery`. -->
-      <div class="express-catalog-filter-wrap">
-        <input type="text" class="express-catalog-filter"
-               data-testid="express-catalog-filter"
-               x-model="catalogQuery"
-               @keydown.escape.stop.prevent="clearCatalogQuery()"
-               placeholder="Filter by name, mood, or description…"
-               aria-label="Filter catalog">
-        <button type="button" class="express-catalog-clear"
-                data-testid="express-catalog-clear"
-                x-show="catalogQuery" x-cloak
-                @click="clearCatalogQuery()"
-                title="Clear filter (Esc)" aria-label="Clear filter">×</button>
-      </div>
-      <span class="express-catalog-count" data-testid="express-catalog-count"
-            x-text="filteredCatalog().length + ' / ' + list().length"></span>
-    </div>
-
-    <!-- QoL #4 — the grid is the PRIMARY picker. Cards are focusable via a
-         roving tabindex (only the focused/selected card is in the tab order);
-         arrow keys move the focus ring and Enter/Space commit a selection
-         (see onCardKey). The selected card grows an inline Fire affordance so
-         the operator can act without scrolling back to the top actions. -->
-    <div class="express-catalog-grid" data-testid="express-catalog-grid"
-         x-ref="catalogGrid" role="listbox" aria-label="Primitive catalog">
-      <template x-for="(e, i) in filteredCatalog()" :key="e.name">
-        <div class="express-catalog-card"
-             data-testid="express-catalog-card"
-             role="option"
-             :class="e.name === name ? 'is-selected' : ''"
-             :aria-selected="e.name === name ? 'true' : 'false'"
-             :tabindex="(focusedIndex < 0 ? (e.name === name ? 0 : (i === 0 ? 0 : -1)) : (i === focusedIndex ? 0 : -1))"
-             :title="e.description || e.name"
-             @click="pickCard(e)"
-             @focus="focusedIndex = i"
-             @keydown="onCardKey($event, e)">
-          <span class="cc-name" x-text="e.name"></span>
-          <span class="cc-mood" x-text="e.mood_category || '—'"></span>
-          <!-- Fire-from-card: only on the SELECTED card. Mirrors the top
-               Fire button's gate + endpoint exactly (fireFromCard → doFire);
-               click is stopped so it does not also re-trigger card select. -->
-          <button type="button" class="express-card-fire btn btn--primary"
-                  data-testid="express-card-fire-btn"
-                  x-show="e.name === name" x-cloak
-                  :disabled="fireBusy || (isPlaying(wsState) && !wsStale)"
-                  :title="(isPlaying(wsState) && !wsStale) ? 'a primitive is playing — wait for it to finish' : 'enqueue this primitive'"
-                  @click.stop="fireFromCard(e, wsState)"
-                  @keydown.stop>
-            <span x-show="!fireBusy && !(isPlaying(wsState) && !wsStale)">Fire</span>
-            <span x-show="fireBusy" x-cloak>Enqueuing…</span>
-            <span x-show="isPlaying(wsState) && !wsStale" x-cloak>Playing…</span>
-          </button>
-        </div>
+                data-testid="express-catalog-card"
+                :data-name="e.name"
+                :data-has-sound="e.has_sound ? '1' : '0'"
+                :data-plays-sound="e.plays_sound ? '1' : '0'"
+                :class="name===e.name ? 'btn--primary' : ''"
+                @click="pick(e)"
+                x-text="e.name + (e.plays_sound ? ' ♪' : (e.has_sound ? ' (sfx off)' : ''))"></button>
       </template>
+      <span class="muted" style="font-size:11px" x-show="!visible().length && !degraded"
+            data-testid="express-filter-empty">No primitives match this filter.</span>
     </div>
-    <p class="express-catalog-empty" x-show="filteredCatalog().length === 0" x-cloak
-       data-testid="express-catalog-empty"
-       x-text="'No ' + (kind === 'dance' ? 'dances' : 'emotions') + ' match “' + catalogQuery + '”.'"></p>
+
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="btn btn--primary" data-testid="express-fire-btn"
+              :disabled="!name || fireBusy" @click="play('fire')">Fire</button>
+      <button type="button" class="btn" data-testid="express-preview-btn"
+              :disabled="!name || previewBusy" @click="play('preview')">Preview</button>
+      <span class="muted" style="font-size:11px" data-testid="express-selected"
+            x-text="name ? ('selected: ' + name) : 'pick a move'"></span>
+      <span :class="fireOk===false ? 't-danger' : 'muted'" style="font-size:11px"
+            x-text="res" data-testid="express-result"></span>
+    </div>
+    <p class="muted" style="font-size:11px;margin-top:6px">Quick expressions · ♪ = plays animation sound</p>
   </div>
 </section>
-
-<script defer src="/static/express_picker.js"></script>
-
+<script>
+function expressLive(cat) {
+  cat = cat || { dances: [], emotions: [], audio_pick_filter: 'all', degraded: true, counts: {} };
+  return {
+    catalog: cat,
+    kind: (cat.emotions && cat.emotions.length) ? 'emotion' : 'dance',
+    name: '',
+    listFilter: 'all',
+    pickFilter: cat.audio_pick_filter || 'all',
+    degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length)),
+    fireBusy: false,
+    previewBusy: false,
+    fireOk: null,
+    res: '',
+    pool() {
+      return (this.kind === 'dance' ? this.catalog.dances : this.catalog.emotions) || [];
+    },
+    visible() {
+      const all = this.pool();
+      if (this.listFilter === 'silent') return all.filter(e => !e.plays_sound);
+      if (this.listFilter === 'sound') return all.filter(e => e.plays_sound);
+      return all;
+    },
+    pick(e) { this.name = e.name; this.res = ''; this.fireOk = null; },
+    async play(mode) {
+      if (!this.name) return;
+      const isPreview = mode === 'preview';
+      if (isPreview) this.previewBusy = true; else this.fireBusy = true;
+      this.res = ''; this.fireOk = null;
+      try {
+        let r, b;
+        if (isPreview) {
+          r = await fetch('/express/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              intent: 'acknowledge', prosody: 'calm',
+              primitives: [this.name], intensity: 0.5,
+            }),
+          });
+          b = await r.json();
+          this.fireOk = !!(r.ok && b.ok);
+          this.res = this.fireOk ? ('preview: ' + (b.sequence || [this.name]).join(' → ')) : (b.error || 'preview failed');
+        } else {
+          r = await fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prosody: 'calm', intensity: 0.5 }),
+          });
+          b = await r.json();
+          this.fireOk = !!(r.ok && b.ok);
+          this.res = this.fireOk ? 'queued ✓' : (b.error || 'fire failed');
+        }
+      } catch (e) {
+        this.fireOk = false;
+        this.res = 'err';
+      } finally {
+        this.fireBusy = false;
+        this.previewBusy = false;
+      }
+    },
+  };
+}
+</script>
 {% endblock %}

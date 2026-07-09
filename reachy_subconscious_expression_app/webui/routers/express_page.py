@@ -29,35 +29,69 @@ from fastapi.responses import HTMLResponse
 
 
 def catalog_snapshot() -> dict:
-    """Server-rendered copy of the ``GET /primitives`` catalog.
+    """Server-rendered copy of the live primitive catalog for Express.
 
-    Same per-entry shape (``name`` / ``description`` / primary
-    ``mood_category``), sorted by name. Best-effort: a registry failure
-    renders the page with empty lists instead of a 500 — the operator
-    still gets the busy indicator and a visible "(0)" count.
+    Per-entry: name, description, mood_category, has_sound, sound_allowed,
+    plays_sound. When the ambient pick_filter is ``silent`` / ``sound``, the
+    lists are pre-narrowed (UI can still filter further). Best-effort: a
+    registry failure yields ``degraded=True`` + empty lists (never 500).
     """
+    empty = {
+        "dances": [], "emotions": [], "audio_pick_filter": "all",
+        "degraded": True, "counts": {"dances": 0, "emotions": 0, "total": 0},
+    }
     try:
         from ...expression.primitives import default_registry
         from ...expression.primitive_tags import categories_for
 
         reg = default_registry()
 
+        try:
+            from ...expression import animation_audio as aa
+        except Exception:
+            aa = None
+
+        pick = aa.pick_filter() if aa else "all"
+
         def _entry(p) -> dict:
             cats = categories_for(p.name)
+            has = aa.has_sound(p.name) if aa else False
+            allowed = aa.sound_allowed(p.name) if aa else True
             return {
                 "name": p.name,
                 "description": p.description or "",
                 "mood_category": cats[0] if cats else None,
+                "has_sound": has,
+                "sound_allowed": allowed,
+                "plays_sound": bool(has and allowed),
             }
 
+        dances = [_entry(p) for p in
+                  sorted(reg.dances().values(), key=lambda p: p.name)]
+        emotions = [_entry(p) for p in
+                    sorted(reg.emotions().values(), key=lambda p: p.name)]
+
+        # Honour ambient pick filter for the default list (random-pool policy).
+        if aa and pick in ("silent", "sound"):
+            def _ok(e: dict) -> bool:
+                return (not e["plays_sound"]) if pick == "silent" else bool(e["plays_sound"])
+            dances = [e for e in dances if _ok(e)]
+            emotions = [e for e in emotions if _ok(e)]
+
+        total = len(dances) + len(emotions)
         return {
-            "dances": [_entry(p) for p in
-                       sorted(reg.dances().values(), key=lambda p: p.name)],
-            "emotions": [_entry(p) for p in
-                         sorted(reg.emotions().values(), key=lambda p: p.name)],
+            "dances": dances,
+            "emotions": emotions,
+            "audio_pick_filter": pick,
+            "degraded": total == 0,
+            "counts": {
+                "dances": len(dances),
+                "emotions": len(emotions),
+                "total": total,
+            },
         }
     except Exception:
-        return {"dances": [], "emotions": []}
+        return empty
 
 
 def register(app) -> None:

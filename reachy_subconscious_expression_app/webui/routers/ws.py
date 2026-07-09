@@ -62,6 +62,7 @@ def register(app) -> None:
                         "persona": S._safe(S._state_persona),
                         "voice_engine": S._safe(S._state_voice_engine),
                         "quiet_mode": S._safe(S._state_quiet),
+                        "audio": S._safe(S._state_audio),
                     },
                     # M75 — global top-bar noise ticker reads this off the same
                     # 1 Hz socket (no second polling loop). `_safe` so a missing

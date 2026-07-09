@@ -53,6 +53,7 @@ EXPECTED_TOP_LEVEL_KEYS = {
     # M59 — conversation-pipeline sub-blocks.
     "conv_backend",
     "transcript",
+    "audio",
 }
 
 
