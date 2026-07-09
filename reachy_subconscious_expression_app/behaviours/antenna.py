@@ -191,12 +191,13 @@ def band_fractions() -> dict[str, float]:
 def band_debounce() -> int:
     """Consecutive reads a NEW class must persist before the antenna follows.
 
-    >=2 means a single stray reading can't twitch the antenna. Env:
-    ``REACHY_ANTENNA_BAND_DEBOUNCE`` (default 2)."""
+    >=3 (raised) means stray readings / borderline false-positive classifications
+    are less likely to twitch the antennas (servo noise). Env override still works.
+    """
     try:
-        return max(1, int(os.environ.get("REACHY_ANTENNA_BAND_DEBOUNCE", "2")))
+        return max(1, int(os.environ.get("REACHY_ANTENNA_BAND_DEBOUNCE", "3")))
     except (TypeError, ValueError):
-        return 2
+        return 3
 
 
 def band_angle(band: str) -> float:
