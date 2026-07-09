@@ -21,7 +21,7 @@ personas-file lesson, conftest 2026-06-05).
 
 File shape (hand-editable):
 
-    {"armed": ["okay_nabu", "hey_luna", ...], "default": "okay_nabu", "library": "microWakeWord"}
+    {"armed": ["okay_nabu", "hey_mycroft", ...], "default": "okay_nabu", "library": "microWakeWord"}
 
 Writes are atomic (tmp + ``os.replace``, the motor_state/night_volume
 pattern) so the guardian's change-detection poll can never read a torn

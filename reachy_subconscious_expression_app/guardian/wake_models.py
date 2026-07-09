@@ -232,16 +232,16 @@ def _detections_have_person(detections) -> bool:
         return False
 
 
-# Default armed wake-word set. Per user direction (2026-05-29) we arm every
-# persona wake-word EXCEPT `alexa` — each phrase summons a distinct persona
-# (see personas.WAKE_TO_PERSONA) with its own voice + self-announcing greeting.
+# Default armed wake-word set. We arm the primary personas by default.
+# `hey_luna` is disabled by default (triggers too many false alarms).
+# `alexa` is the special Guard-mode ACTION wake-word (not a persona summon).
 # `stop` is the stop-word (not a persona summon) and is excluded here.
-# Override via the REACHY_WAKE_MODELS env var (CSV); unknown names warn + skip,
+# Override via the REACHY_WAKE_MODELS env var (CSV) or the Wake Words tab in
+# the WebUI (persisted to wake-armed.json); unknown names warn + skip,
 # all-unknown falls back to [DEFAULT_WAKE] so the listener always starts.
 DEFAULT_WAKE_MODELS: list[str] = [
     DEFAULT_WAKE,           # okay_nabu  -> Nabu   (default)
     "okay_computer",       # okay_computer -> Computer
-    "hey_luna",            # -> Luna
     "hey_mycroft",         # -> Mycroft
     "hey_home_assistant",  # -> Casey
     "choo_choo_homie",     # -> Homie
