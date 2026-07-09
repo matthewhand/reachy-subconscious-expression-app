@@ -33,13 +33,13 @@ def build_audio_status() -> dict[str, Any]:
     try:
         from ..expression import animation_audio as aa
         pick_filter = aa.pick_filter()
-        # Prefer light has_sound_map counts without full catalog rebuild when possible
+        # Never call aa.catalog() here — it builds full entry lists and used to
+        # hit SDK move.get() per emotion, pegging the webui event loop so
+        # /state and /ws/state stop answering. counts_summary is disk-cached.
         try:
-            cat = aa.catalog()
-            counts = dict(cat.get("counts") or counts)
-            pick_filter = cat.get("pick_filter") or pick_filter
+            counts = dict(aa.counts_summary() or counts)
         except Exception:
-            pick_filter = aa.pick_filter()
+            pass
     except Exception:
         pass
 

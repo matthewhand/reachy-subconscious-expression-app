@@ -33,6 +33,7 @@ import json
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Iterable, Literal, Sequence
 
@@ -56,6 +57,8 @@ _lock = threading.RLock()
 # name -> has sidecar (cached; rebuild on catalog refresh)
 _has_sound_cache: dict[str, bool] | None = None
 _policy_cache: dict | None = None
+# Cached HF emotions-library snapshot roots (glob ranking is expensive).
+_dataset_roots_cache: list[Path] | None = None
 
 
 # ---------- persistence ----------------------------------------------------
@@ -120,16 +123,25 @@ def invalidate_policy_cache() -> None:
 
 def invalidate_sound_cache() -> None:
     """Drop has-sound detections (e.g. after library update)."""
-    global _has_sound_cache
+    global _has_sound_cache, _dataset_roots_cache
     with _lock:
         _has_sound_cache = None
+        _dataset_roots_cache = None
 
 
 # ---------- has-sound detection --------------------------------------------
 
 
 def _emotions_dataset_roots() -> list[Path]:
-    """Candidate roots for the HF emotions library (cached snapshots)."""
+    """Candidate roots for the HF emotions library (cached snapshots).
+
+    Ranking snapshots by JSON count is O(files) — cache so per-name probes
+    do not re-walk the hub tree on every call.
+    """
+    global _dataset_roots_cache
+    with _lock:
+        if _dataset_roots_cache is not None:
+            return list(_dataset_roots_cache)
     roots: list[Path] = []
     hub = Path.home() / ".cache" / "huggingface" / "hub"
     base = hub / "datasets--pollen-robotics--reachy-mini-emotions-library"
@@ -158,10 +170,19 @@ def _emotions_dataset_roots() -> list[Path]:
             for r in ranked:
                 if r not in roots:
                     roots.append(r)
+    with _lock:
+        _dataset_roots_cache = list(roots)
     return roots
 
 
-def _sidecar_on_disk(name: str) -> bool:
+def _local_emotion_presence(name: str) -> bool | None:
+    """Disk probe for emotion sound without loading move JSON.
+
+    Returns:
+      True  — ``name.json`` found and a sidecar (``.ogg``/…) sits beside it
+      False — ``name.json`` found but no sidecar
+      None  — name not present under any local emotions-library root
+    """
     for root in _emotions_dataset_roots():
         for base in (root, root / "data"):
             j = base / f"{name}.json"
@@ -170,15 +191,45 @@ def _sidecar_on_disk(name: str) -> bool:
             for ext in SOUND_EXTENSIONS:
                 if j.with_suffix(ext).exists():
                     return True
-            return False  # JSON present, no sidecar in this root
-    return False
+            return False
+    return None
+
+
+def _sidecar_on_disk(name: str) -> bool:
+    return _local_emotion_presence(name) is True
+
+
+# Reuse one RecordedMoves handle if SDK fallback is ever needed (never per-name).
+_sdk_moves = None
+_sdk_moves_lock = threading.Lock()
+
+
+def _sdk_recorded_moves():
+    global _sdk_moves
+    with _sdk_moves_lock:
+        if _sdk_moves is False:
+            return None
+        if _sdk_moves is not None:
+            return _sdk_moves
+        try:
+            from reachy_mini.motion.recorded_move import RecordedMoves
+            _sdk_moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
+            return _sdk_moves
+        except Exception:
+            _sdk_moves = False
+            return None
 
 
 def _sidecar_via_sdk(name: str) -> bool | None:
-    """Try SDK RecordedMoves.sound_path. None = SDK unavailable / failed."""
+    """Try SDK RecordedMoves.sound_path. None = SDK unavailable / failed.
+
+    Prefer :func:`_local_emotion_presence` first — ``moves.get`` loads the full
+    move JSON and will peg the webui event loop if done for every primitive.
+    """
+    moves = _sdk_recorded_moves()
+    if moves is None:
+        return None
     try:
-        from reachy_mini.motion.recorded_move import RecordedMoves
-        moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
         if name not in moves.list_moves():
             return False
         rec = moves.get(name)
@@ -190,7 +241,8 @@ def _sidecar_via_sdk(name: str) -> bool | None:
 def detect_has_sound(name: str, *, kind: str | None = None) -> bool:
     """True if this primitive ships a playable animation sound sidecar.
 
-    Dances (procedural) → False. Emotions → SDK sound_path or on-disk sidecar.
+    Dances (procedural) → False. Emotions → **disk first** (O(exists)), then
+    optional SDK fallback only when the name is not present locally.
     """
     if kind == "dance":
         return False
@@ -203,20 +255,29 @@ def detect_has_sound(name: str, *, kind: str | None = None) -> bool:
                 return False
         except Exception:
             pass
+    local = _local_emotion_presence(name)
+    if local is not None:
+        return local
     sdk = _sidecar_via_sdk(name)
     if sdk is not None:
         return bool(sdk)
-    return _sidecar_on_disk(name)
+    return False
 
 
 def _build_has_sound_map() -> dict[str, bool]:
+    """Build name→has_sound using disk-first detect (fast). Avoids SDK JSON loads.
+
+    Always goes through :func:`detect_has_sound` so unit tests can monkeypatch it.
+    """
     out: dict[str, bool] = {}
     try:
         from .primitives import default_registry
         reg = default_registry()
-        for name, p in reg.dances().items():
+        # Warm roots once before N probes (avoid re-ranking snapshots per name).
+        _emotions_dataset_roots()
+        for name in reg.dances():
             out[name] = False
-        for name, p in reg.emotions().items():
+        for name in reg.emotions():
             out[name] = detect_has_sound(name, kind="emotion")
     except Exception:
         log.warning("animation-audio: registry load failed; empty has-sound map",
@@ -229,8 +290,40 @@ def has_sound_map(*, refresh: bool = False) -> dict[str, bool]:
     global _has_sound_cache
     with _lock:
         if _has_sound_cache is None or refresh:
+            t0 = time.monotonic()
             _has_sound_cache = _build_has_sound_map()
+            log.info(
+                "animation-audio: has_sound map built (%d names, %.2fs)",
+                len(_has_sound_cache),
+                time.monotonic() - t0,
+            )
         return dict(_has_sound_cache)
+
+
+def counts_summary(*, refresh: bool = False) -> dict[str, int]:
+    """Lightweight counts for ``/state`` / chips — no full catalog lists.
+
+    Safe to call on every WS tick once the map is warm; first call builds the
+    disk-backed has_sound cache (~1s on Pi, not minutes).
+    """
+    hmap = has_sound_map(refresh=refresh)
+    disabled = set(_read_policy().get("disabled_sound") or [])
+    with_sound = 0
+    silent = 0
+    sound_disabled = 0
+    for name, has in hmap.items():
+        if has:
+            with_sound += 1
+            if name in disabled:
+                sound_disabled += 1
+        else:
+            silent += 1
+    return {
+        "with_sound": with_sound,
+        "silent": silent,
+        "sound_disabled": sound_disabled,
+        "total": len(hmap),
+    }
 
 
 def has_sound(name: str) -> bool:

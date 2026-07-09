@@ -14,13 +14,11 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-enabled")
     monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
     aa.invalidate_policy_cache()
-    # Avoid full catalog load cost
+    # Avoid has_sound map cost; status must not call catalog()
     monkeypatch.setattr(
-        aa, "catalog",
+        aa, "counts_summary",
         lambda **k: {
-            "pick_filter": aa.pick_filter(),
-            "counts": {"with_sound": 84, "silent": 21, "sound_disabled": 0, "total": 105},
-            "with_sound": [], "silent": [],
+            "with_sound": 84, "silent": 21, "sound_disabled": 0, "total": 105,
         },
     )
 

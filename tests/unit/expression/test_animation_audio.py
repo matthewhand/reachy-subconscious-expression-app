@@ -57,6 +57,15 @@ def test_grouping_with_sound_vs_silent():
     assert all(e["kind"] == "emotion" for e in cat["with_sound"])
 
 
+def test_counts_summary_matches_catalog_without_entry_lists():
+    aa.invalidate_sound_cache()
+    summary = aa.counts_summary(refresh=True)
+    cat = aa.catalog()
+    assert summary == cat["counts"]
+    assert summary["total"] == 4
+    assert summary["with_sound"] == 2
+
+
 def test_toggle_persists_and_play_sound_for():
     assert aa.play_sound_for("laughing1") is True  # default allowed
     aa.set_sound_allowed("laughing1", False)
