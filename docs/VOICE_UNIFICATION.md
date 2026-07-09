@@ -1,0 +1,56 @@
+# Voice unification (started 2026-07-09)
+
+## Problem
+Reachy currently has **two speech stacks**:
+
+1. **Conversation-agent realtime voice** (e.g. Hugging Face / OpenAI realtime session voice) — the “who you’re talking to” voice.
+2. **Announcement TTS** (piper / supertonic / espeak / network) — notifications, greets, guard lines, motion `announce_text`.
+
+Mismatch makes the robot sound like two characters. Announcement TTS is therefore **default OFF (WIP)** (`tts/gate.py`, Settings → Announcement TTS).
+
+## Goals
+1. One **persona-facing voice** for chat + high-visibility announces when possible.
+2. Keep offline/on-device engines as **optional** fallbacks (disk + latency tradeoffs).
+3. Clear operator UI: when stacks still differ, surface that honestly (chips, Voice tab).
+
+## Current building blocks
+| Piece | Role |
+|-------|------|
+| Personas | Session voice / attitude / greeting |
+| Conversation backend | Realtime audio out |
+| `tts/*` engines + gate | Announcement stack; optional extras |
+| Animation audio | Separate **motion SFX**, not speech |
+| Dual-audio chips | Show TTS gate + anim pick filter live |
+
+## Phased plan
+### Phase 0 — shipped
+- Master TTS gate OFF by default
+- Optional piper/supertonic install/uninstall
+- WIP Voice banner + dual-audio chrome
+
+### Phase 1 — alignment (next)
+- [ ] Map each persona to an announcement voice id (piper voice or network voice) in one config surface
+- [ ] Prefer **network TTS** with persona-aligned voice when URL+key set (same provider family as conv when possible)
+- [ ] Document “chat voice vs announce voice” matrix on Voice tab (read-only until parity)
+- [ ] Keep gate OFF until matrix shows match for active persona
+
+### Phase 2 — runtime
+- [ ] On persona switch, set announcement engine/voice defaults from persona config
+- [ ] Route high-urgency notifies through persona voice when gate ON
+- [ ] Boot/guard self-announce optional and uses same mapping
+
+### Phase 3 — WIP banner removal criteria
+Remove Voice WIP banner only when **all** are true:
+1. Active persona’s chat voice and announcement voice are the same provider family **or** gate stays OFF by default with clear copy.
+2. Live chip can show a single “voice: &lt;persona&gt;” without lying about two stacks.
+3. E2E: toggle gate ON, play announce, operator confirms match in a checklist.
+
+## Non-goals (for now)
+- Replacing conversation realtime with piper for the full dialogue
+- Deleting espeak fallback
+- Unifying **animation** `.ogg` SFX with speech (different layer)
+
+## Related
+- `docs/UI_UX_BEHAVIOUR_REPORT.md` § TTS / audio
+- `docs/DEBT.md` D12
+- Settings: Announcement TTS, Voice (WIP), Animation audio
