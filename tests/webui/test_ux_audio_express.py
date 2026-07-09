@@ -62,6 +62,22 @@ def test_base_chrome_has_audio_chip_markers(client):
     assert 'data-testid="chip-announce-tts"' in html
     assert 'data-testid="chip-anim-filter"' in html
     assert 'data-testid="overview-audio-status"' in html
+    # Chip deep links (always in base chrome)
+    assert 'data-testid="chip-announce-tts"' in html and 'href="/voice"' in html
+    assert 'data-testid="chip-anim-filter"' in html and 'href="/animation_audio"' in html
+
+
+def test_overview_audio_block_has_deeplinks(client):
+    """Overview dual-audio block: live labels + always-visible deep links."""
+    html = client.get("/overview").text
+    assert 'data-testid="overview-audio-status"' in html
+    assert 'data-testid="overview-tts-label"' in html
+    assert 'data-testid="overview-anim-filter-label"' in html
+    assert 'data-testid="overview-link-animation-audio"' in html
+    assert 'data-testid="overview-link-voice"' in html
+    assert 'data-testid="overview-audio-pending"' in html
+    assert 'href="/animation_audio"' in html
+    assert 'href="/voice"' in html
 
 
 def test_express_lists_live_catalog_not_hardcoded_only(client):
@@ -73,9 +89,13 @@ def test_express_lists_live_catalog_not_hardcoded_only(client):
     # Server-baked catalog entries appear as data-name (live names, not only thoughtful1)
     assert "laughing1" in html or "yeah_nod" in html
     assert "has_sound" in html or "plays_sound" in html or "♪" in html
-    # Still links to settings + animation audio policy
+    # Deep links: animation audio + voice + settings
+    assert 'data-testid="express-deeplinks"' in html
     assert 'href="/settings"' in html
     assert 'href="/animation_audio"' in html
+    assert 'href="/voice"' in html
+    assert 'data-testid="express-link-animation-audio"' in html
+    assert 'data-testid="express-link-voice"' in html
 
 
 def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):
@@ -88,6 +108,7 @@ def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):
     assert "waiting" in emo_names  # silent emotion
     assert "laughing1" not in emo_names  # has sound + allowed
     assert all(not e["plays_sound"] for e in snap["emotions"] + snap["dances"])
+    assert snap["counts"]["library_total"] >= snap["counts"]["total"]
 
 
 def test_express_degraded_when_catalog_empty(monkeypatch):
@@ -99,15 +120,39 @@ def test_express_degraded_when_catalog_empty(monkeypatch):
     snap = express_page.catalog_snapshot()
     assert snap["degraded"] is True
     assert snap["counts"]["total"] == 0
+    assert snap["counts"]["library_total"] == 0
     client = TestClient(server.app)
     html = client.get("/express").text
     assert 'data-testid="express-empty"' in html
     assert "degraded" in html.lower() or "empty" in html.lower()
+    # Empty state still deep-links to both audio settings surfaces
+    assert 'data-testid="express-empty-link-animation-audio"' in html
+    assert 'data-testid="express-empty-link-voice"' in html
+    assert 'href="/animation_audio"' in html
+    assert 'href="/voice"' in html
+
+
+def test_express_not_degraded_when_pick_filter_empties_list(client, monkeypatch):
+    """Pick filter that excludes everything is filter-empty, not library-degraded."""
+    # Only silent primitives; force sound filter → listed total 0, library > 0
+    monkeypatch.setattr(
+        aa, "detect_has_sound",
+        lambda name, kind=None: False,
+    )
+    aa.invalidate_sound_cache()
+    aa.set_pick_filter("sound")
+    snap = express_page.catalog_snapshot()
+    assert snap["degraded"] is False
+    assert snap["counts"]["library_total"] > 0
+    assert snap["counts"]["total"] == 0
+    html = client.get("/express").text
+    # Not the library-failed banner wiring alone; pick-filter empty marker present
+    assert 'data-testid="express-pick-filter-empty"' in html
+    assert 'data-testid="express-filter-empty"' in html
 
 
 def test_express_fire_uses_real_route(client, tmp_path, monkeypatch):
     from reachy_subconscious_expression_app.core import queue as queue_mod
-    from reachy_subconscious_expression_app.core.schema import MotionDesire
     import json
 
     p = tmp_path / "desires.jsonl"

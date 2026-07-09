@@ -2,25 +2,31 @@
 {% block content %}
 <section>
   <h3>Express</h3>
-  <div class="muted" style="font-size:11px">
+  <div class="muted" style="font-size:11px;line-height:1.45" data-testid="express-deeplinks">
     Quick expressions from the live catalog.
-    Sound markers honour Settings →
-    <a href="/animation_audio">Animation audio</a>
-    (muted sidecars stay silent). Full tuning in
+    Animation SFX:
+    <a href="/animation_audio" data-testid="express-link-animation-audio">Animation audio</a>
+    · Announcement TTS:
+    <a href="/voice" data-testid="express-link-voice">Voice</a>
+    · Full tuning in
     <a href="/settings">Settings</a>.
   </div>
 
   <div x-data="expressLive({{ catalog|tojson }})" data-testid="express-panel">
     <div class="meta" style="font-size:11px;margin:6px 0" data-testid="express-audio-meta">
-      filter <strong x-text="pickFilter"></strong>
+      ambient filter <strong x-text="pickFilter"></strong>
       · <span x-text="visible().length + ' shown'"></span>
-      · <span class="muted" x-text="(catalog.counts && catalog.counts.total) ? (catalog.counts.total + ' total') : ''"></span>
+      · <span class="muted"
+              x-text="(catalog.counts && (catalog.counts.library_total || catalog.counts.total))
+                ? ((catalog.counts.total || 0) + ' in list / ' + (catalog.counts.library_total || catalog.counts.total) + ' in library')
+                : ''"></span>
     </div>
 
-    <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger" style="font-size:12px;margin:8px 0">
+    <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger" style="font-size:12px;margin:8px 0;line-height:1.45">
       Catalog empty or degraded — emotion/dance libraries failed to load.
       Check guardian logs; retry after restart.
-      <a href="/animation_audio">Animation audio</a>
+      <a href="/animation_audio" data-testid="express-empty-link-animation-audio">Animation audio</a>
+      · <a href="/voice" data-testid="express-empty-link-voice">Voice</a>
     </div>
 
     <div x-show="!degraded" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
@@ -53,8 +59,14 @@
                 @click="pick(e)"
                 x-text="e.name + (e.plays_sound ? ' ♪' : (e.has_sound ? ' (sfx off)' : ''))"></button>
       </template>
-      <span class="muted" style="font-size:11px" x-show="!visible().length && !degraded"
-            data-testid="express-filter-empty">No primitives match this filter.</span>
+      <span class="muted" style="font-size:11px;line-height:1.45" x-show="!visible().length && !degraded"
+            data-testid="express-filter-empty">
+        No primitives match this filter.
+        <span x-show="libraryEmptyAfterPick()" data-testid="express-pick-filter-empty">
+          Ambient pick filter is <strong x-text="pickFilter"></strong> —
+          <a href="/animation_audio">change in Animation audio</a>.
+        </span>
+      </span>
     </div>
 
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -79,7 +91,7 @@ function expressLive(cat) {
     name: '',
     listFilter: 'all',
     pickFilter: cat.audio_pick_filter || 'all',
-    degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length)),
+    degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length && !(cat.counts && cat.counts.library_total))),
     fireBusy: false,
     previewBusy: false,
     fireOk: null,
@@ -92,6 +104,11 @@ function expressLive(cat) {
       if (this.listFilter === 'silent') return all.filter(e => !e.plays_sound);
       if (this.listFilter === 'sound') return all.filter(e => e.plays_sound);
       return all;
+    },
+    libraryEmptyAfterPick() {
+      const lib = (this.catalog.counts && this.catalog.counts.library_total) || 0;
+      const listed = ((this.catalog.dances||[]).length + (this.catalog.emotions||[]).length);
+      return lib > 0 && listed === 0;
     },
     pick(e) { this.name = e.name; this.res = ''; this.fireOk = null; },
     async play(mode) {

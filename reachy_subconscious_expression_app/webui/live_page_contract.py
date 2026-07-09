@@ -67,6 +67,7 @@ SLUG_SIBLING_TESTS: Dict[str, List[str]] = {
         "tests/webui/test_primitives_endpoint.py",
         "tests/webui/test_routing_board.py",
         "tests/webui/test_settings_registry.py",
+        "tests/webui/test_ux_audio_express.py",
     ],
     "behavior": [],
 }
@@ -116,6 +117,9 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="routing-row-',
             r'\{%\s*for\s+\w+\s+in\s+personas',  # uses passed personas/armed
             r'data-testid="overview-state-badge"',
+            r'data-testid="overview-audio-status"',
+            r'href="/animation_audio"',
+            r'href="/voice"',
         ],
     },
     "signals": {
@@ -144,8 +148,11 @@ CONTRACTS: Dict[str, dict] = {
             r'Quick expressions',
             r'@click="play',
             r'href="/settings"',
+            r'href="/animation_audio"',
+            r'href="/voice"',
             r'data-testid="express-catalog"',
             r'data-testid="express-empty"',
+            r'data-testid="express-deeplinks"',
             r'has_sound|plays_sound|♪',
         ],
     },

@@ -35,10 +35,16 @@ def catalog_snapshot() -> dict:
     plays_sound. When the ambient pick_filter is ``silent`` / ``sound``, the
     lists are pre-narrowed (UI can still filter further). Best-effort: a
     registry failure yields ``degraded=True`` + empty lists (never 500).
+
+    ``degraded`` is True only when the library itself is empty or failed —
+    not when the ambient pick filter merely empties the visible list.
     """
     empty = {
         "dances": [], "emotions": [], "audio_pick_filter": "all",
-        "degraded": True, "counts": {"dances": 0, "emotions": 0, "total": 0},
+        "degraded": True,
+        "counts": {
+            "dances": 0, "emotions": 0, "total": 0, "library_total": 0,
+        },
     }
     try:
         from ...expression.primitives import default_registry
@@ -70,6 +76,7 @@ def catalog_snapshot() -> dict:
                   sorted(reg.dances().values(), key=lambda p: p.name)]
         emotions = [_entry(p) for p in
                     sorted(reg.emotions().values(), key=lambda p: p.name)]
+        library_total = len(dances) + len(emotions)
 
         # Honour ambient pick filter for the default list (random-pool policy).
         if aa and pick in ("silent", "sound"):
@@ -83,11 +90,13 @@ def catalog_snapshot() -> dict:
             "dances": dances,
             "emotions": emotions,
             "audio_pick_filter": pick,
-            "degraded": total == 0,
+            # Library empty/fail only — pick-filter empties are not degraded.
+            "degraded": library_total == 0,
             "counts": {
                 "dances": len(dances),
                 "emotions": len(emotions),
                 "total": total,
+                "library_total": library_total,
             },
         }
     except Exception:

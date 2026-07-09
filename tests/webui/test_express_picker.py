@@ -198,15 +198,18 @@ def test_busy_state_from_tmp_motor_state_file(monkeypatch, tmp_path):
 
 
 def test_idle_state_from_absent_motor_state_file(monkeypatch, tmp_path):
-    """No contract file → motor_controller is None; the page renders its
-    'offline' fallback rather than crashing."""
+    """No contract file → motor_controller is None; Express still renders
+    (live page no longer shows a motor offline banner — busy lock was
+    dropped with the simple catalog UI)."""
     monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "absent.json"))
     client = TestClient(server.app)
     with client.websocket_connect("/ws/state") as ws:
         msg = ws.receive_json()
     assert msg["signals"]["motor_controller"] is None
     r = client.get("/express")
-    assert "motor controller offline" in r.text
+    assert r.status_code == 200
+    assert 'data-testid="express-catalog"' in r.text
+    assert "Quick expressions" in r.text
 
 
 # ---- auth tier ----------------------------------------------------------------
