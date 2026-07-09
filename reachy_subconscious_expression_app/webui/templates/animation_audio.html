@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div data-testid="animation-audio-panel"
+     x-data="animationAudio()"
+     x-init="load()">
+
+<section>
+  <h2 data-testid="animation-audio-title">Animation audio</h2>
+  <p class="muted" style="font-size:12px;max-width:52em">
+    Many <strong>emotion</strong> moves ship a short sound effect (sidecar
+    <code>.ogg</code>) played with the motion. <strong>Dances</strong> are
+    procedural and usually silent. Toggle per-move whether that sound may play
+    (motion still runs). Use the ambient pick filter so random / intent picks
+    can prefer <em>silent-only</em> animations across the app.
+  </p>
+</section>
+
+<section class="prompt-card">
+  <h3>Ambient pick filter</h3>
+  <p class="muted" style="font-size:12px">
+    Applied when the subconscious (and pick APIs) choose a primitive at random
+    for an intent. Explicit names (Express by-name, notifications with a fixed
+    gesture) are unchanged — only the <em>pool</em> for randomisation shrinks.
+  </p>
+  <div class="actions" style="gap:12px;flex-wrap:wrap">
+    <label style="font-size:12px">
+      <input type="radio" name="pick_filter" value="all"
+             :checked="pickFilter === 'all'"
+             @change="setPickFilter('all')"
+             data-testid="pick-filter-all"> All animations
+    </label>
+    <label style="font-size:12px">
+      <input type="radio" name="pick_filter" value="silent"
+             :checked="pickFilter === 'silent'"
+             @change="setPickFilter('silent')"
+             data-testid="pick-filter-silent"> Silent only
+      <span class="muted">(no sidecar, or sound toggled off)</span>
+    </label>
+    <label style="font-size:12px">
+      <input type="radio" name="pick_filter" value="sound"
+             :checked="pickFilter === 'sound'"
+             @change="setPickFilter('sound')"
+             data-testid="pick-filter-sound"> Sound-allowed only
+    </label>
+    <span class="saved-flash" x-show="pickMsg" x-text="pickMsg" x-transition></span>
+    <span class="t-danger" style="font-size:12px" x-show="err" x-text="err"></span>
+  </div>
+  <div class="meta" style="margin-top:8px;font-size:12px" data-testid="animation-audio-counts">
+    <span x-text="counts.with_sound + ' with sound'"></span>
+    · <span x-text="counts.silent + ' silent'"></span>
+    · <span x-text="counts.sound_disabled + ' sound disabled'"></span>
+    · total <span x-text="counts.total"></span>
+  </div>
+</section>
+
+<section class="prompt-card" data-testid="animation-audio-with-sound">
+  <h3>With sound <span class="muted" style="font-size:12px" x-text="'(' + withSound.length + ')'"></span></h3>
+  <p class="muted" style="font-size:11px">Has a sidecar audio file. Uncheck to play motion without the effect.</p>
+  <div style="max-height:420px;overflow:auto">
+    <table class="backends" data-testid="with-sound-table">
+      <thead>
+        <tr><th>Sound on</th><th>Name</th><th>Kind</th><th>Description</th></tr>
+      </thead>
+      <tbody>
+        <template x-for="e in withSound" :key="e.name">
+          <tr :data-name="e.name">
+            <td>
+              <input type="checkbox"
+                     data-testid="sound-toggle"
+                     :checked="e.sound_allowed"
+                     @change="toggle(e, $event.target.checked)">
+            </td>
+            <td><code x-text="e.name"></code></td>
+            <td x-text="e.kind"></td>
+            <td class="muted" style="font-size:11px" x-text="e.description"></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="prompt-card" data-testid="animation-audio-silent">
+  <h3>Silent <span class="muted" style="font-size:12px" x-text="'(' + silent.length + ')'"></span></h3>
+  <p class="muted" style="font-size:11px">
+    No sidecar in the library (most dances). Always silent when played — no toggle.
+  </p>
+  <div style="max-height:320px;overflow:auto">
+    <table class="backends" data-testid="silent-table">
+      <thead>
+        <tr><th>Name</th><th>Kind</th><th>Description</th></tr>
+      </thead>
+      <tbody>
+        <template x-for="e in silent" :key="e.name">
+          <tr :data-name="e.name">
+            <td><code x-text="e.name"></code></td>
+            <td x-text="e.kind"></td>
+            <td class="muted" style="font-size:11px" x-text="e.description"></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</div>
+
+<script>
+function animationAudio() {
+  return {
+    withSound: [],
+    silent: [],
+    pickFilter: 'all',
+    counts: { with_sound: 0, silent: 0, sound_disabled: 0, total: 0 },
+    pickMsg: null,
+    err: null,
+    async load() {
+      try {
+        const r = await fetch('/primitives/animation_audio');
+        const d = await r.json();
+        if (!d.ok && d.error) { this.err = d.error; return; }
+        this.withSound = d.with_sound || [];
+        this.silent = d.silent || [];
+        this.pickFilter = d.pick_filter || 'all';
+        this.counts = d.counts || this.counts;
+      } catch (e) { this.err = 'load failed'; }
+    },
+    async toggle(e, allowed) {
+      this.err = null;
+      try {
+        const r = await fetch('/primitives/animation_audio', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: e.name, sound_allowed: allowed }),
+        });
+        const d = await r.json();
+        if (!r.ok || d.ok === false) {
+          this.err = (d && d.error) || 'save failed';
+          e.sound_allowed = !allowed;
+          return;
+        }
+        e.sound_allowed = allowed;
+        if (d.counts) this.counts = d.counts;
+        if (d.with_sound) this.withSound = d.with_sound;
+        if (d.silent) this.silent = d.silent;
+      } catch (err) {
+        this.err = 'request failed';
+        e.sound_allowed = !allowed;
+      }
+    },
+    async setPickFilter(mode) {
+      this.err = null; this.pickMsg = null;
+      try {
+        const r = await fetch('/primitives/animation_audio', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pick_filter: mode }),
+        });
+        const d = await r.json();
+        if (!r.ok || d.ok === false) {
+          this.err = (d && d.error) || 'save failed';
+          return;
+        }
+        this.pickFilter = mode;
+        this.pickMsg = 'pick filter → ' + mode;
+        setTimeout(() => { this.pickMsg = null; }, 2500);
+      } catch (e) { this.err = 'request failed'; }
+    },
+  };
+}
+</script>
+
+{% endblock %}

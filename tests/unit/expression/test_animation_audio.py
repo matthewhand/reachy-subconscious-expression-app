@@ -1,0 +1,144 @@
+"""Animation-audio policy: grouping, toggles, filters, play_sound_for gate."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from reachy_subconscious_expression_app.expression import animation_audio as aa
+from reachy_subconscious_expression_app.expression.primitives import (
+    Primitive,
+    PrimitiveRegistry,
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate(tmp_path, monkeypatch):
+    monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
+    aa.invalidate_policy_cache()
+    aa.invalidate_sound_cache()
+    # Inject a tiny live-like registry: emotions with/without sound + a dance.
+    dances = {
+        "yeah_nod": Primitive("dance", "yeah_nod", "nod", 1.0),
+    }
+    emotions = {
+        "laughing1": Primitive("emotion", "laughing1", "laugh", 1.0),
+        "waiting": Primitive("emotion", "waiting", "wait", 1.0),
+        "yes1": Primitive("emotion", "yes1", "yes", 1.0),
+    }
+    reg = PrimitiveRegistry(dances=dances, emotions=emotions)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.expression.primitives.default_registry",
+        lambda: reg,
+    )
+    # has_sound: mock detection — laughing1/yes1 with sound, waiting/yeah_nod silent
+    def _det(name, kind=None):
+        return name in ("laughing1", "yes1")
+
+    monkeypatch.setattr(aa, "detect_has_sound", _det)
+    aa.invalidate_sound_cache()
+    yield
+    aa.invalidate_policy_cache()
+    aa.invalidate_sound_cache()
+
+
+def test_grouping_with_sound_vs_silent():
+    cat = aa.catalog(refresh_has_sound=True)
+    with_names = {e["name"] for e in cat["with_sound"]}
+    silent_names = {e["name"] for e in cat["silent"]}
+    assert "laughing1" in with_names
+    assert "yes1" in with_names
+    assert "waiting" in silent_names
+    assert "yeah_nod" in silent_names
+    assert cat["counts"]["with_sound"] == 2
+    assert cat["counts"]["silent"] == 2
+    # Directional: with-sound group is emotions that have sidecars; dances silent
+    assert all(e["kind"] == "emotion" for e in cat["with_sound"])
+
+
+def test_toggle_persists_and_play_sound_for():
+    assert aa.play_sound_for("laughing1") is True  # default allowed
+    aa.set_sound_allowed("laughing1", False)
+    aa.invalidate_policy_cache()
+    assert aa.sound_allowed("laughing1") is False
+    assert aa.play_sound_for("laughing1") is False
+    # Silent primitive never "plays sound"
+    assert aa.play_sound_for("waiting") is False
+    assert aa.play_sound_for("yeah_nod") is False
+    # Re-enable
+    aa.set_sound_allowed("laughing1", True)
+    assert aa.play_sound_for("laughing1") is True
+    # File on disk
+    assert aa.POLICY_FILE.exists()
+    text = aa.POLICY_FILE.read_text()
+    assert "disabled_sound" in text
+
+
+def test_filter_silent_excludes_enabled_with_sound():
+    aa.set_sound_allowed("laughing1", True)
+    aa.set_sound_allowed("yes1", True)
+    names = ["laughing1", "waiting", "yeah_nod", "yes1"]
+    silent = aa.filter_names(names, "silent")
+    assert "laughing1" not in silent
+    assert "yes1" not in silent
+    assert "waiting" in silent
+    assert "yeah_nod" in silent
+    # Disable laughing1 → becomes silent-when-played
+    aa.set_sound_allowed("laughing1", False)
+    silent2 = aa.filter_names(names, "silent")
+    assert "laughing1" in silent2
+    sound_only = aa.filter_names(names, "sound")
+    assert sound_only == ["yes1"]
+
+
+def test_pick_filter_persists():
+    assert aa.pick_filter() == "all"
+    aa.set_pick_filter("silent")
+    aa.invalidate_policy_cache()
+    assert aa.pick_filter() == "silent"
+    with pytest.raises(ValueError):
+        aa.set_pick_filter("loud")
+
+
+def test_play_move_gate_honors_sound_off(monkeypatch):
+    """Shipped motion_executor path passes sound= to play_move."""
+    from reachy_subconscious_expression_app.subconscious import motion_executor as me
+    from reachy_subconscious_expression_app.core.schema import MotionDesire
+
+    aa.set_sound_allowed("laughing1", False)
+
+    calls = []
+
+    class FakeReachy:
+        def play_move(self, move, sound=True):
+            calls.append({"move": move, "sound": sound})
+
+    monkeypatch.setattr(me, "build_move", lambda name, kind: f"MOVE:{name}")
+    monkeypatch.setattr(me, "_notify_watchdog_if_attached", lambda r: None)
+    monkeypatch.setattr(me, "_safe_write", lambda *a, **k: None)
+    monkeypatch.setattr(me, "_wait_for_quiet_before_announce", lambda *a, **k: None)
+    monkeypatch.setattr(me, "_tts_master_on", lambda: False)
+
+    # Minimal desire that plays one emotion stage
+    desire = MotionDesire(
+        source="ambient",
+        intent="amused",
+        primitives=["laughing1"],
+        intensity=0.5,
+    )
+    reg = PrimitiveRegistry(
+        dances={},
+        emotions={
+            "laughing1": Primitive("emotion", "laughing1", "laugh", 0.1),
+        },
+    )
+    me.execute_desire(desire, FakeReachy(), reg)
+    assert calls, "play_move should have been called"
+    assert calls[0]["sound"] is False
+
+    # Re-enable → sound True
+    calls.clear()
+    aa.set_sound_allowed("laughing1", True)
+    me.execute_desire(desire, FakeReachy(), reg)
+    assert calls[0]["sound"] is True

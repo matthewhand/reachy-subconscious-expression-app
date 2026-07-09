@@ -409,6 +409,12 @@ def build_move(name: str, kind: PrimitiveKind):
         from reachy_mini_conversation_app.dance_emotion_moves import DanceQueueMove
         return DanceQueueMove(name)
     if kind == "emotion":
+        # Compat: reachy_mini 1.8 needs LocalEntryNotFoundError on older hubs.
+        try:
+            from ..expression.hf_hub_compat import ensure_local_entry_not_found
+            ensure_local_entry_not_found()
+        except Exception:
+            pass
         from reachy_mini.motion.recorded_move import RecordedMoves
         moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
         return moves.get(name)
@@ -440,6 +446,15 @@ def _instructions_for(desire: MotionDesire) -> str | None:
         return None
 
 
+def _tts_master_on() -> bool:
+    """Whether the WIP subconscious TTS gate allows speech (default OFF)."""
+    try:
+        from ..tts.gate import enabled as tts_enabled
+        return bool(tts_enabled())
+    except Exception:
+        return False  # fail closed — WIP default is silent
+
+
 def _speak_only(desire: MotionDesire) -> MotionPlan | None:
     """M86.2 — speak ``announce_text`` with ZERO motor work (guard-paused path).
 
@@ -457,6 +472,10 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
     if not desire.announce_text:
         log.debug("tts_only desire %s has no announce_text — skipping (no motion)",
                   desire.id)
+        return None
+    if not _tts_master_on():
+        log.info("tts_only desire %s suppressed (tts master gate OFF/WIP)",
+                 desire.id)
         return None
 
     wav: Path | str | None = None
@@ -642,13 +661,20 @@ def execute_desire(
     # M55.3 — notification-source desires want synth-then-motion ordering
     # instead of M22.7's parallel-headstart. Decided up-front so the
     # downstream branches stay readable.
+    # WIP master gate: when TTS is off, strip announce so motion still plays
+    # but no synth/playback runs (voices don't match the conversation agent).
+    announce_text = desire.announce_text if _tts_master_on() else None
+    if desire.announce_text and announce_text is None:
+        log.info("desire %s announce suppressed (tts master gate OFF/WIP)",
+                 desire.id)
+
     notif_synth_first = (
-        bool(desire.announce_text)
+        bool(announce_text)
         and _notif_tts_first_enabled()
         and _desire_is_notification(desire)
     )
 
-    if desire.announce_text:
+    if announce_text:
         try:
             from ..tts.engines import get_engine
             engine_id, eng = get_engine(desire.announce_engine)
@@ -759,7 +785,7 @@ def execute_desire(
     log.info(
         "executing desire %s -> %s/%s intensity=%.2f duration~%.1fs%s%s",
         desire.id, kind, primitive_name, plan.intensity, plan.duration_s,
-        " (+TTS)" if desire.announce_text else "",
+        " (+TTS)" if announce_text else "",
         f" (+{len(sequence) - 1} more stage{'s' if len(sequence) > 2 else ''})"
             if len(sequence) > 1 else "",
     )
@@ -819,7 +845,19 @@ def execute_desire(
         try:
             move = build_move(stage_name, stage_kind)
             _notify_watchdog_if_attached(reachy)
-            reachy.play_move(move)
+            # Per-primitive animation-sound policy (Settings → Animation audio).
+            # SDK defaults sound=True; we pass False when the operator muted
+            # this name's sidecar (or the move has no sidecar).
+            try:
+                from ..expression.animation_audio import play_sound_for
+                _sound = play_sound_for(stage_name)
+            except Exception:
+                _sound = True  # fail open: historical default
+            try:
+                reachy.play_move(move, sound=_sound)
+            except TypeError:
+                # Test doubles / older stubs may not accept sound=
+                reachy.play_move(move)
         except Exception as e:
             motion_failed = True
             log.exception(
@@ -935,12 +973,12 @@ def execute_desire(
                     get_sink().play_blocking(wav)
                 except Exception:
                     log.exception("audio play_blocking failed")
-            elif desire.announce_text:
+            elif announce_text:
                 log.warning(
                     "no wav produced for desire %s; falling back to inline speak",
                     desire.id,
                 )
-                _speak(desire.announce_text,
+                _speak(announce_text,
                        engine=desire.announce_engine,
                        voice=desire.announce_voice,
                        instructions=_instructions_for(desire))
@@ -960,7 +998,7 @@ def execute_desire(
                     log.debug("aplay kill cleanup failed (non-fatal)", exc_info=True)
             except Exception:
                 log.exception("aplay wait raised")
-        elif synth_future is not None and not aplay_started and desire.announce_text:
+        elif synth_future is not None and not aplay_started and announce_text:
             # Multi-stage but we never managed to spawn aplay (wav missing
             # or Popen failed). Fall back to inline _speak so the user
             # still hears the message — degraded but not silent.
@@ -968,7 +1006,7 @@ def execute_desire(
                 "no wav produced for desire %s (multi-stage); falling back to inline speak",
                 desire.id,
             )
-            _speak(desire.announce_text,
+            _speak(announce_text,
                    engine=desire.announce_engine,
                    voice=desire.announce_voice,
                    instructions=_instructions_for(desire))

@@ -1,0 +1,418 @@
+"""Per-primitive animation sound policy + silent/sound pick filters.
+
+Emotions in ``pollen-robotics/reachy-mini-emotions-library`` often ship a
+sidecar audio file (``.ogg`` / ``.wav`` / …) next to the move JSON. The SDK
+``play_move(..., sound=True)`` plays it by default. Dances are procedural and
+have no sidecars.
+
+This module is the **single policy** operators and other UI surfaces share:
+
+* Detect whether a primitive **has** a sound sidecar (``has_sound``).
+* Persist which with-sound primitives are **allowed** to play that sound
+  (default: allowed). Silent primitives are never forced to make sound.
+* Group the live catalog into **with-sound** vs **silent** for Settings.
+* Filter name lists for pick/random UIs: ``all`` | ``silent`` | ``sound``.
+
+Playback consults :func:`play_sound_for` at ``play_move`` time so a disabled
+sidecar stays quiet without stripping the motion.
+
+Persistence (XDG state, survives reboot)::
+
+    ~/.local/state/reachy/animation-audio.json
+    {
+      "disabled_sound": ["laughing1", ...],  # has_sound names muted by operator
+      "pick_filter": "all"                   # all | silent | sound — ambient picks
+    }
+
+Env override of the file path: ``REACHY_ANIMATION_AUDIO_FILE``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from pathlib import Path
+from typing import Iterable, Literal, Sequence
+
+from ..core.state_paths import persistent_path
+
+log = logging.getLogger("animation_audio")
+
+POLICY_FILE: Path = persistent_path(
+    "REACHY_ANIMATION_AUDIO_FILE", "animation-audio"
+)
+
+# Same order as reachy_mini.motion.recorded_move.SOUND_EXTENSIONS
+SOUND_EXTENSIONS: tuple[str, ...] = (
+    ".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac",
+)
+
+PickFilter = Literal["all", "silent", "sound"]
+VALID_PICK_FILTERS: frozenset[str] = frozenset({"all", "silent", "sound"})
+
+_lock = threading.RLock()
+# name -> has sidecar (cached; rebuild on catalog refresh)
+_has_sound_cache: dict[str, bool] | None = None
+_policy_cache: dict | None = None
+
+
+# ---------- persistence ----------------------------------------------------
+
+
+def _empty_policy() -> dict:
+    return {"disabled_sound": [], "pick_filter": "all"}
+
+
+def _read_policy() -> dict:
+    global _policy_cache
+    with _lock:
+        if _policy_cache is not None:
+            return dict(_policy_cache)
+        p = POLICY_FILE
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("not a dict")
+            disabled = raw.get("disabled_sound") or []
+            if not isinstance(disabled, list):
+                disabled = []
+            disabled = [str(x) for x in disabled if str(x).strip()]
+            pf = str(raw.get("pick_filter") or "all").strip().lower()
+            if pf not in VALID_PICK_FILTERS:
+                pf = "all"
+            _policy_cache = {"disabled_sound": disabled, "pick_filter": pf}
+        except FileNotFoundError:
+            _policy_cache = _empty_policy()
+        except Exception:
+            log.debug("animation-audio policy read failed; defaults", exc_info=True)
+            _policy_cache = _empty_policy()
+        return dict(_policy_cache)
+
+
+def _write_policy(policy: dict) -> None:
+    global _policy_cache
+    p = POLICY_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "disabled_sound": sorted(set(policy.get("disabled_sound") or [])),
+        "pick_filter": policy.get("pick_filter") or "all",
+    }
+    if payload["pick_filter"] not in VALID_PICK_FILTERS:
+        payload["pick_filter"] = "all"
+    tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+    with _lock:
+        _policy_cache = payload
+
+
+def invalidate_policy_cache() -> None:
+    """Test helper / after external file rewrite."""
+    global _policy_cache
+    with _lock:
+        _policy_cache = None
+
+
+def invalidate_sound_cache() -> None:
+    """Drop has-sound detections (e.g. after library update)."""
+    global _has_sound_cache
+    with _lock:
+        _has_sound_cache = None
+
+
+# ---------- has-sound detection --------------------------------------------
+
+
+def _emotions_dataset_roots() -> list[Path]:
+    """Candidate roots for the HF emotions library (cached snapshots)."""
+    roots: list[Path] = []
+    hub = Path.home() / ".cache" / "huggingface" / "hub"
+    base = hub / "datasets--pollen-robotics--reachy-mini-emotions-library"
+    snaps = base / "snapshots"
+    if snaps.is_dir():
+        # Prefer snapshot with the most JSON moves.
+        ranked = sorted(
+            (p for p in snaps.iterdir() if p.is_dir()),
+            key=lambda p: sum(1 for _ in p.glob("*.json")),
+            reverse=True,
+        )
+        roots.extend(ranked)
+    # HF_HOME override
+    hf = os.environ.get("HF_HOME") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+    if hf:
+        alt = Path(hf)
+        if alt.name != "hub":
+            alt = alt / "hub"
+        snaps2 = alt / "datasets--pollen-robotics--reachy-mini-emotions-library" / "snapshots"
+        if snaps2.is_dir():
+            ranked = sorted(
+                (p for p in snaps2.iterdir() if p.is_dir()),
+                key=lambda p: sum(1 for _ in p.glob("*.json")),
+                reverse=True,
+            )
+            for r in ranked:
+                if r not in roots:
+                    roots.append(r)
+    return roots
+
+
+def _sidecar_on_disk(name: str) -> bool:
+    for root in _emotions_dataset_roots():
+        for base in (root, root / "data"):
+            j = base / f"{name}.json"
+            if not j.exists():
+                continue
+            for ext in SOUND_EXTENSIONS:
+                if j.with_suffix(ext).exists():
+                    return True
+            return False  # JSON present, no sidecar in this root
+    return False
+
+
+def _sidecar_via_sdk(name: str) -> bool | None:
+    """Try SDK RecordedMoves.sound_path. None = SDK unavailable / failed."""
+    try:
+        from reachy_mini.motion.recorded_move import RecordedMoves
+        moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
+        if name not in moves.list_moves():
+            return False
+        rec = moves.get(name)
+        return getattr(rec, "sound_path", None) is not None
+    except Exception:
+        return None
+
+
+def detect_has_sound(name: str, *, kind: str | None = None) -> bool:
+    """True if this primitive ships a playable animation sound sidecar.
+
+    Dances (procedural) → False. Emotions → SDK sound_path or on-disk sidecar.
+    """
+    if kind == "dance":
+        return False
+    if kind is None:
+        # Infer from registry when available
+        try:
+            from .primitives import default_registry
+            prim = default_registry().get(name)
+            if prim is not None and prim.kind == "dance":
+                return False
+        except Exception:
+            pass
+    sdk = _sidecar_via_sdk(name)
+    if sdk is not None:
+        return bool(sdk)
+    return _sidecar_on_disk(name)
+
+
+def _build_has_sound_map() -> dict[str, bool]:
+    out: dict[str, bool] = {}
+    try:
+        from .primitives import default_registry
+        reg = default_registry()
+        for name, p in reg.dances().items():
+            out[name] = False
+        for name, p in reg.emotions().items():
+            out[name] = detect_has_sound(name, kind="emotion")
+    except Exception:
+        log.warning("animation-audio: registry load failed; empty has-sound map",
+                    exc_info=True)
+    return out
+
+
+def has_sound_map(*, refresh: bool = False) -> dict[str, bool]:
+    """Cached ``name -> has_sidecar`` for the live catalog."""
+    global _has_sound_cache
+    with _lock:
+        if _has_sound_cache is None or refresh:
+            _has_sound_cache = _build_has_sound_map()
+        return dict(_has_sound_cache)
+
+
+def has_sound(name: str) -> bool:
+    m = has_sound_map()
+    if name in m:
+        return m[name]
+    return detect_has_sound(name)
+
+
+# ---------- allow / deny sound ---------------------------------------------
+
+
+def sound_allowed(name: str) -> bool:
+    """Operator policy: may this primitive's sidecar play?
+
+    Silent (no sidecar) names return True (nothing to mute). Default for
+    with-sound names is allowed until listed in ``disabled_sound``.
+    """
+    pol = _read_policy()
+    disabled = set(pol.get("disabled_sound") or [])
+    return name not in disabled
+
+
+def set_sound_allowed(name: str, allowed: bool) -> None:
+    """Persist per-primitive allow/deny for animation sound."""
+    name = str(name).strip()
+    if not name:
+        raise ValueError("empty primitive name")
+    pol = _read_policy()
+    disabled = set(pol.get("disabled_sound") or [])
+    if allowed:
+        disabled.discard(name)
+    else:
+        disabled.add(name)
+    pol["disabled_sound"] = sorted(disabled)
+    _write_policy(pol)
+    log.info("animation sound %s for %r", "allowed" if allowed else "disabled", name)
+
+
+def set_sound_allowed_bulk(updates: dict[str, bool]) -> int:
+    """Apply many toggles. Returns number of names touched."""
+    if not updates:
+        return 0
+    pol = _read_policy()
+    disabled = set(pol.get("disabled_sound") or [])
+    n = 0
+    for name, allowed in updates.items():
+        name = str(name).strip()
+        if not name:
+            continue
+        n += 1
+        if allowed:
+            disabled.discard(name)
+        else:
+            disabled.add(name)
+    pol["disabled_sound"] = sorted(disabled)
+    _write_policy(pol)
+    return n
+
+
+def play_sound_for(name: str) -> bool:
+    """Whether ``play_move(..., sound=…)`` should pass True for this name.
+
+    True only when the move **has** a sidecar **and** the operator has not
+    disabled it. Silent moves always return False (SDK no-ops either way).
+    """
+    if not has_sound(name):
+        return False
+    return sound_allowed(name)
+
+
+# ---------- pick filter (reusable for random / UI) -------------------------
+
+
+def pick_filter() -> PickFilter:
+    pf = str(_read_policy().get("pick_filter") or "all")
+    return pf if pf in VALID_PICK_FILTERS else "all"  # type: ignore[return-value]
+
+
+def set_pick_filter(mode: str) -> None:
+    mode = str(mode).strip().lower()
+    if mode not in VALID_PICK_FILTERS:
+        raise ValueError(f"pick_filter must be one of {sorted(VALID_PICK_FILTERS)}")
+    pol = _read_policy()
+    pol["pick_filter"] = mode
+    _write_policy(pol)
+    log.info("animation pick_filter set to %s", mode)
+
+
+def is_silent_when_played(name: str) -> bool:
+    """True if playing this primitive will not emit animation audio."""
+    return not play_sound_for(name)
+
+
+def filter_names(
+    names: Sequence[str],
+    mode: str | None = None,
+) -> list[str]:
+    """Filter primitive names by audio behaviour.
+
+    * ``all`` — unchanged order, all names kept
+    * ``silent`` — only names that play **without** animation sound
+      (no sidecar, or sidecar disabled)
+    * ``sound`` — only names that **would** play a sidecar (has_sound + allowed)
+
+    ``mode=None`` uses the persisted :func:`pick_filter`.
+    """
+    m = (mode if mode is not None else pick_filter()).strip().lower()
+    if m not in VALID_PICK_FILTERS:
+        m = "all"
+    if m == "all":
+        return list(names)
+    if m == "silent":
+        return [n for n in names if is_silent_when_played(n)]
+    # sound
+    return [n for n in names if play_sound_for(n)]
+
+
+def filter_registry_names(
+    mode: str | None = None,
+    *,
+    kind: str | None = None,
+) -> list[str]:
+    """All live registry names (optionally kind-filtered) after audio filter."""
+    from .primitives import default_registry
+    reg = default_registry()
+    if kind == "dance":
+        names = sorted(reg.dances())
+    elif kind == "emotion":
+        names = sorted(reg.emotions())
+    else:
+        names = sorted(reg.all())
+    return filter_names(names, mode)
+
+
+# ---------- catalog for Settings UI ----------------------------------------
+
+
+def catalog(*, refresh_has_sound: bool = False) -> dict:
+    """Full Animation-audio catalog for the Settings page + APIs.
+
+    Returns::
+
+        {
+          "pick_filter": "all"|"silent"|"sound",
+          "counts": {"with_sound": N, "silent": M, "sound_disabled": K},
+          "with_sound": [ {name, kind, description, has_sound, sound_allowed}, ... ],
+          "silent":     [ ... ],
+        }
+    """
+    from .primitives import default_registry
+
+    reg = default_registry()
+    hmap = has_sound_map(refresh=refresh_has_sound)
+    pol = _read_policy()
+    disabled = set(pol.get("disabled_sound") or [])
+
+    with_sound: list[dict] = []
+    silent: list[dict] = []
+    for name, prim in sorted(reg.all().items(), key=lambda kv: kv[0]):
+        has = hmap.get(name, detect_has_sound(name, kind=prim.kind))
+        entry = {
+            "name": name,
+            "kind": prim.kind,
+            "description": prim.description or "",
+            "has_sound": has,
+            "sound_allowed": name not in disabled,
+            "plays_sound": has and name not in disabled,
+        }
+        if has:
+            with_sound.append(entry)
+        else:
+            silent.append(entry)
+
+    return {
+        "pick_filter": pol.get("pick_filter") or "all",
+        "counts": {
+            "with_sound": len(with_sound),
+            "silent": len(silent),
+            "sound_disabled": sum(1 for e in with_sound if not e["sound_allowed"]),
+            "total": len(with_sound) + len(silent),
+        },
+        "with_sound": with_sound,
+        "silent": silent,
+    }

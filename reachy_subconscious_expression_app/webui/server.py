@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -185,6 +186,7 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/voice/select",
     "/voice/preview",
     "/personas/select",
+    "/personas/active/select",  # active persona limited to active mode (M??) — Form POST from personas.html ?for=active rows
     "/mcp_bridges/toggle",
     "/mcp_bridges/prompt_fragment",
     "/mcp_bridges/tool_filter",
@@ -354,11 +356,11 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 
 # ---------- helpers -------------------------------------------------------
 
-# Top nav: five Live tabs for operating the robot, plus the single Settings
-# tab. Everything configurable lives under Settings; its sections are a
-# second nav row (SETTINGS_NAV below) rendered by base.html while inside the
-# area. `NAV` (flat) is kept as a derived list so any older callers / tests
-# that still reference the flat shape continue to work.
+# Top nav: high-level buckets. "Live" groups only simple operational pages
+# (lightweight monitoring, live views, direct actions). All configuration
+# complexity lives exclusively under the "Configure" -> Settings area (with
+# its SETTINGS_NAV sub-buckets). This is the single source of truth for
+# separation. `NAV` is derived for back-compat.
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Live", [
         ("glance", "Glance"),
@@ -373,6 +375,36 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("settings", "Settings"),
     ]),
 ]
+# Explicit set of simple live pages for enforcement in rendering and tests.
+# Derived from NAV_GROUPS[0]; policy module validates template content.
+from . import live_template_policy as _ltp
+SIMPLE_LIVE_SLUGS = {slug for slug, _ in NAV_GROUPS[0][1]}
+_ltp.SIMPLE_LIVE_SLUGS = SIMPLE_LIVE_SLUGS  # populate to avoid circular in policy
+
+# Import-time structural gate: delegate entirely to contract (via policy.violations)
+_tmpl_dir = HERE / "templates"
+for _slug in sorted(list(SIMPLE_LIVE_SLUGS) + ["behavior"]):
+    _p = _tmpl_dir / f"{_slug}.html"
+    if _p.exists():
+        _txt = _p.read_text(encoding="utf-8")
+        _viols = _ltp.violations(_slug, _txt)
+        if _viols:
+            raise RuntimeError(f"live_template_policy violation in {_slug}.html: {_viols}")
+
+# _enforce_simple_page: membership + dev-time re-validation using the policy.
+# The import-time gate is the hard guarantee; this provides belt-and-braces + sets the ctx flag (used in base.html).
+def _enforce_simple_page(page: str):
+    if page in SIMPLE_LIVE_SLUGS:
+        # runtime re-check (non-fatal in prod but surfaces during tests/dev)
+        try:
+            _p = HERE / "templates" / f"{page}.html"
+            if _p.exists():
+                _v = _ltp.violations(page, _p.read_text(encoding="utf-8"))
+                if _v:
+                    log.warning("live page %s has policy violations at render: %s", page, _v)
+        except Exception:
+            pass
+    return page in SIMPLE_LIVE_SLUGS
 NAV = [item for _, items in NAV_GROUPS for item in items]
 
 # Settings-area sections. `/settings` itself is the Behaviour section
@@ -380,20 +412,19 @@ NAV = [item for _, items in NAV_GROUPS for item in items]
 # their existing routes and templates — they just render under the Settings
 # tab with this sub-nav instead of owning top-level tabs.
 SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
-    ("General", [
-        ("settings", "Behaviour"),
+    ("Behaviour", [
+        ("settings", "Core & behaviour"),
     ]),
-    ("Models & voice", [
-        ("backends", "Backends"),
-        ("voice", "Voice"),
-        ("prompts", "Prompts"),
-    ]),
-    ("Identity", [
+    ("Identity & models", [
         ("personas", "Personas"),
         ("wake_words", "Wake words"),
         ("credentials", "Credentials"),
+        ("backends", "Backends"),
+        ("voice", "Voice (WIP)"),
+        ("animation_audio", "Animation audio"),
+        ("prompts", "Prompts"),
     ]),
-    ("Extend", [
+    ("Extend & integrations", [
         ("tools", "Tools"),
         ("skills", "Skills"),
         ("agents", "Agents"),
@@ -410,6 +441,7 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("page", template)
     ctx.setdefault("settings_nav", SETTINGS_NAV)
     ctx.setdefault("in_settings", ctx["page"] in SETTINGS_SLUGS)
+    ctx.setdefault("is_simple_live", _enforce_simple_page(template))
     # M94 — the top-bar capture thumbnail lives in base.html (every page), so
     # its registry toggles ride along with every render. Read at request time
     # (two tiny file reads) so a Settings flip shows up on the next page load
@@ -709,6 +741,8 @@ class StateResponse(BaseModel):
     # Both degrade to None / [] when their producer file is missing.
     conv_backend: _StateConvBackend | None
     transcript: list[_StateTranscriptEvent]
+    # Dual-audio status (announcement TTS gate + animation pick filter).
+    audio: dict | None
 
 
 # M59.2 — how many recent transcript rows /state inlines. The full feed
@@ -980,6 +1014,12 @@ def _state_voice_engine() -> str | None:
     if isinstance(sel, dict):
         return sel.get("engine_id") or sel.get("engine") or sel.get("id")
     return None
+
+
+def _state_audio() -> dict:
+    """Announcement TTS + animation pick-filter for Live chrome / Overview."""
+    from .audio_status import build_audio_status
+    return build_audio_status()
 
 
 def _state_model_id() -> str | None:
@@ -1424,7 +1464,8 @@ async def debug_trigger_noise_breach():
                 "enabled": cfg[0],
                 "min_level": cfg[1],
                 "presence_grace_s": cfg[2],
-                "cooldown_s": cfg[3]
+                "cooldown_s": cfg[3],
+                "dance_on_person_detection": cfg[4] if len(cfg) > 4 else True,
             }
         }
     except Exception as e:
