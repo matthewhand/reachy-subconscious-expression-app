@@ -37,9 +37,8 @@ def _write_activity_marker(message: str) -> None:
     /ws/state signals.last_announce (and can be followed by animation
     messages from the subconscious)."""
     try:
-        p = Path("/tmp/announce/last.ts")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(f"{time.time()}\n{message}\n")
+        from ...core.announce_marker import write_announce_marker
+        write_announce_marker(message)
     except Exception:
         pass  # best effort, never break UI actions
 

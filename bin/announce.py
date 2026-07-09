@@ -30,8 +30,18 @@ log = logging.getLogger("announce")
 
 REPO = Path(__file__).resolve().parent.parent
 STATUS = REPO / "STATUS.md"
-MARKER_DIR = Path("/tmp/announce")
-MARKER = MARKER_DIR / "last.ts"
+# Prefer the shared announce_marker module when the package is importable.
+try:
+    from reachy_subconscious_expression_app.core.announce_marker import (
+        announce_marker_path as _announce_marker_path,
+        write_announce_marker as _write_announce_marker,
+    )
+    MARKER = _announce_marker_path()
+except Exception:  # pragma: no cover — bare script without package install
+    MARKER = Path(os.environ.get(
+        "REACHY_ANNOUNCE_MARKER_FILE", "/tmp/announce/last.ts",
+    ))
+    _write_announce_marker = None
 
 
 def current_milestone_from_status() -> str:
@@ -88,8 +98,11 @@ def run(message: str) -> int:
     queue.enqueue(d_dance)
     log.info("announce: enqueued 2 desires (text on the first)")
 
-    MARKER_DIR.mkdir(parents=True, exist_ok=True)
-    MARKER.write_text(f"{time.time()}\n{message}\n")
+    if _write_announce_marker is not None:
+        _write_announce_marker(message)
+    else:
+        MARKER.parent.mkdir(parents=True, exist_ok=True)
+        MARKER.write_text(f"{time.time()}\n{message}\n")
     log.info("announce: marker written")
     return 0
 

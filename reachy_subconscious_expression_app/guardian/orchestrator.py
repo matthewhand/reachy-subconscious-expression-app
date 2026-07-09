@@ -3214,7 +3214,7 @@ class Guardian:
 
         This is forward/back pitch (nod to look up/down at face height), **not** side-to-side roll or head yaw.
 
-        Writes activity marker to /tmp/announce/last.ts on meaningful correction
+        Writes activity marker (announce_marker module) on meaningful correction
         so realtime WS + webui topbar/audit can show it.
         """
         if self._reachy is None:
@@ -3262,15 +3262,13 @@ class Guardian:
 
         # write audit marker ONLY for commands we will actually issue (so pure-pitch + no module does not claim pitch)
         try:
-            import reachy_subconscious_expression_app.webui.state_source as _ss
-            p = getattr(_ss, "SIGNALS_FILE", Path("/tmp/announce/last.ts"))
+            from ..core.announce_marker import write_announce_marker
             msg = f"active-mode: centering person (horiz={horiz_offset or 0:.2f} vert={vert_offset or 0:.2f})"
             if did_yaw:
                 msg += f" yaw={self._active_target_yaw:.2f}"
             if did_pitch and head_pose is not None:
                 msg += f" head_pitch(forward/back)={self._active_target_pitch:.1f}°"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(f"{time.time()}\n{msg}\n")
+            write_announce_marker(msg)
         except Exception:
             pass  # best effort, never break tracking
 

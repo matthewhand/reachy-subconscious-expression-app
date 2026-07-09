@@ -53,9 +53,8 @@ _TINY_JPEG = _b64.b64decode(
 def _write_activity_marker(message: str) -> None:
     """Write activity marker so it shows in top navbar via WS (same as control routes)."""
     try:
-        p = Path("/tmp/announce/last.ts")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(f"{time.time()}\n{message}\n")
+        from ...core.announce_marker import write_announce_marker
+        write_announce_marker(message)
     except Exception:
         pass
 
@@ -215,7 +214,7 @@ def register(app) -> None:
             # before mode resolution and cannot be re-pointed.
             "modes": mode_map.effective_modes(),
             "mode_options": list(mode_map.MODES),
-            "thresholds": {},  # threshold_overrides removed in scope revert; feature stubbed
+            "thresholds": {},
         }
 
     @app.get("/wake_words", response_class=HTMLResponse, tags=["webui"],

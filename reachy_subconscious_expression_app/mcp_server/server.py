@@ -30,8 +30,17 @@ log = logging.getLogger("mcp-server")
 
 # State file is updated by the WebUI's sources too; if the guardian is
 # running in the same install, we can read its live state file as well.
-STATE_FILE = Path("/tmp/reachy-state.json")
-MARKER_FILE = Path("/tmp/announce/last.ts")
+# Live guardian state is the real contract (not a one-off /tmp/reachy-state.json).
+def _state_file() -> Path:
+    try:
+        from reachy_subconscious_expression_app.core.live_contracts import (
+            guardian_state_file,
+        )
+        return guardian_state_file()
+    except Exception:
+        return Path(os.environ.get(
+            "REACHY_GUARDIAN_STATE_FILE", "/tmp/reachy-guardian-state.json",
+        ))
 
 
 mcp = FastMCP("reachy-subconscious-expression")
@@ -41,20 +50,29 @@ mcp = FastMCP("reachy-subconscious-expression")
 def get_state() -> dict:
     """Return current robot state, last announce, and current backend."""
     state = "UNKNOWN"
-    if STATE_FILE.exists():
+    sf = _state_file()
+    if sf.exists():
         try:
-            state = json.loads(STATE_FILE.read_text()).get("state", state)
+            state = json.loads(sf.read_text()).get("state", state)
         except Exception:
             pass
 
     last_announce = None
-    if MARKER_FILE.exists():
-        try:
-            text = MARKER_FILE.read_text().strip().splitlines()
-            if len(text) >= 2:
-                last_announce = {"timestamp": float(text[0]), "message": text[1]}
-        except Exception:
-            pass
+    try:
+        from reachy_subconscious_expression_app.core.announce_marker import (
+            read_announce_marker,
+        )
+        last_announce = read_announce_marker()
+        if last_announce and "timestamp" in last_announce:
+            try:
+                last_announce = {
+                    "timestamp": float(last_announce["timestamp"]),
+                    "message": last_announce["message"],
+                }
+            except (TypeError, ValueError):
+                pass
+    except Exception:
+        last_announce = None
 
     return {
         "state": state,

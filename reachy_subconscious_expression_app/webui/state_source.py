@@ -357,9 +357,23 @@ def prompts() -> list[Prompt]:
     ]
 
 
-# ---------- live signals (placeholder until M5/M6/M8) ---------------------
+# ---------- live signals --------------------------------------------------
+# Activity marker path is centralized (env-overridable). Keep SIGNALS_FILE as
+# a call-time property so tests can monkeypatch announce_marker_path / env.
 
-SIGNALS_FILE = Path("/tmp/announce/last.ts")
+
+def _signals_file() -> Path:
+    from reachy_subconscious_expression_app.core.announce_marker import (
+        announce_marker_path,
+    )
+    return announce_marker_path()
+
+
+# Back-compat alias: some callers may read ``state_source.SIGNALS_FILE``.
+# Prefer ``_signals_file()`` / announce_marker so env overrides apply.
+from reachy_subconscious_expression_app.core.announce_marker import (
+    DEFAULT_ANNOUNCE_MARKER as SIGNALS_FILE,
+)
 
 
 def _recency_weights(names: list[str]) -> list[float]:
@@ -375,12 +389,27 @@ def _recency_weights(names: list[str]) -> list[float]:
 
 
 def signals_snapshot() -> dict:
-    """Best-effort live view; M5+ will replace this with the desires-queue tail."""
+    """Best-effort live view for /ws/state ``signals`` block."""
     last_announce = None
-    if SIGNALS_FILE.exists():
-        text = SIGNALS_FILE.read_text().strip().splitlines()
-        if len(text) >= 2:
-            last_announce = {"timestamp": text[0], "message": text[1]}
+    try:
+        from reachy_subconscious_expression_app.core.announce_marker import (
+            read_announce_marker,
+        )
+        last_announce = read_announce_marker(path=_signals_file())
+    except Exception:
+        last_announce = None
+
+    # Live guardian lifecycle (replaces the old "M5+ not yet wired" placeholder).
+    current_state: str | None = None
+    try:
+        from reachy_subconscious_expression_app.core.live_contracts import (
+            read_guardian_state,
+        )
+        gs = read_guardian_state()
+        if isinstance(gs, dict) and gs.get("state"):
+            current_state = str(gs["state"])
+    except Exception:
+        current_state = None
 
     # M27 v2 — live mood (valence/arousal/engagement) + top categories
     mood_block: dict | None = None
@@ -416,6 +445,7 @@ def signals_snapshot() -> dict:
     # Best-effort read; gracefully None if the service is off or the file
     # hasn't been created yet.
     motor_controller: dict | None = None
+    current_motion: str | None = None
     try:
         from reachy_subconscious_expression_app.subconscious.motor_state import (
             read_state as _read_motor_state,
@@ -432,6 +462,9 @@ def signals_snapshot() -> dict:
                 motor_controller["remaining_s"] = round(remaining, 2)
             else:
                 motor_controller["remaining_s"] = None
+            prim = motor_controller.get("current_primitive")
+            if prim:
+                current_motion = str(prim)
     except Exception:
         # Never let the motor-state read crash signals.
         motor_controller = None
@@ -450,8 +483,8 @@ def signals_snapshot() -> dict:
         joint_positions = None
 
     return {
-        "current_state": "(M5+) not yet wired",
-        "current_motion": "(M6+) not yet wired",
+        "current_state": current_state,
+        "current_motion": current_motion,
         "recent_desires": [],
         "recent_transitions": [],
         "last_announce": last_announce,

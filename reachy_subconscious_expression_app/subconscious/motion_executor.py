@@ -1062,8 +1062,7 @@ def _speak(text: str, *, engine: str | None = None, voice: str | None = None,
         log.exception("TTS failed (text=%r)", text[:50])
     # Update marker for UI activity feed (mode changes, animations, greets, etc.)
     try:
-        p = Path("/tmp/announce/last.ts")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(f"{time.time()}\n{text}\n")
+        from ..core.announce_marker import write_announce_marker
+        write_announce_marker(text)
     except Exception:
         pass  # never break playback for the marker

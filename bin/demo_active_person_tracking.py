@@ -7,8 +7,8 @@ Exercises the *shipped* production code:
 - _yaw_delta / _pitch_delta (pure)
 - Guardian._active_track_to_center (with marker write + motor decision)
 
-Produces observable /tmp/announce/last.ts content so realtime WS/webui audit
-can confirm behaviour.
+Produces an announce-marker write (REACHY_ANNOUNCE_MARKER_FILE or default)
+so realtime WS/webui audit can confirm behaviour.
 
 Runs without hardware (mocks reachy). Safe to invoke in any env.
 """
@@ -71,9 +71,11 @@ def main() -> int:
     g._wake_person_detector = _FakeDetForDemo()
 
     # clear marker
-    marker = Path("/tmp/announce/last.ts")
     try:
-        marker.unlink(missing_ok=True)
+        from reachy_subconscious_expression_app.core.announce_marker import (
+            announce_marker_path,
+        )
+        announce_marker_path().unlink(missing_ok=True)
     except Exception:
         pass
 

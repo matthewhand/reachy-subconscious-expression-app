@@ -151,7 +151,7 @@
 
     <div class="live-state" x-cloak x-show="wsState">
       <span class="ws-dot"></span>
-      <template x-if="wsState && wsState.signals && wsState.signals.current_state && wsState.signals.current_state !== '(M5+) not yet wired'">
+      <template x-if="wsState && wsState.signals && wsState.signals.current_state">
         <span class="chip"
               :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
               x-text="wsState.signals.current_state.toLowerCase()"></span>

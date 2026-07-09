@@ -321,7 +321,7 @@ Two writer threads exist: **subconscious** and **patrol**. (`OPERATIONAL_MODES.m
 
 Cross-process / cross-thread mutex after historical dual-owner incidents:
 
-- **L2** `fcntl.flock` on `/tmp/reachy-motor.lock`
+- **L2** `fcntl.flock` on motor lock file (default `/tmp/reachy-motor.lock`, env-overridable)
 - **L3** optional daemon lock probe
 - **L5** heartbeat file (pid/name/freshness)
 - **L1** systemd Conflicts= (unit files)
