@@ -242,7 +242,11 @@ def persona_for_wake(wake_id: str) -> Persona | None:
 
 
 def persona_by_name(name: str) -> Persona | None:
-    """Find a persona by its display name (case-insensitive). For switch_to_persona()."""
+    """Find a persona by its display name (case-insensitive).
+
+    Lookup helper for handoff / future mid-conversation switch; there is no
+    ``switch_to_persona`` tool yet (skills mention it as aspirational).
+    """
     return NAME_TO_PERSONA.get(name.strip().lower())
 
 

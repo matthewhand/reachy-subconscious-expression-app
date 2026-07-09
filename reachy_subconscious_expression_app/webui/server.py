@@ -186,7 +186,7 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/voice/select",
     "/voice/preview",
     "/personas/select",
-    "/personas/active/select",  # active persona limited to active mode (M??) — Form POST from personas.html ?for=active rows
+    "/personas/active/select",  # stub after scope-revert; Form POST from personas.html ?for=active
     "/mcp_bridges/toggle",
     "/mcp_bridges/prompt_fragment",
     "/mcp_bridges/tool_filter",

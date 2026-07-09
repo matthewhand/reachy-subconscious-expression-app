@@ -50,7 +50,9 @@ import random
 
 from ..expression.primitive_tags import MoodAxes, pool_for_mood
 
-# Discrete-mood → mood-axes vectors (placeholder until M27 ships a live model).
+# Discrete-mood → mood-axes vectors for narrator broadcasts.
+# Narrator still infers a discrete mood from STATUS.md (not the live M27
+# singleton); this table is the intentional mapping for that path.
 MOOD_TO_AXES: dict[str, MoodAxes] = {
     "focused":    MoodAxes(valence=+0.2, arousal=-0.1, engagement=0.7),
     "energized":  MoodAxes(valence=+0.6, arousal=+0.7, engagement=0.9),

@@ -1,0 +1,96 @@
+# Code debt inventory
+
+Sweep date: 2026-07-09  
+Scope: production package + docs (not vendor, not test stubs).  
+Policy: inventory everything; only **low-risk** comment/stub honesty cleanups applied in this pass. No product features.
+
+Severity:
+
+| Level | Meaning |
+|-------|---------|
+| **high** | Misleading user-facing behaviour or correctness risk |
+| **medium** | Design debt that will bite under load or growth |
+| **low** | Stale comment, intentional stub, or documented WIP |
+
+Actions: **fix** (implement), **delete** (remove residue), **leave** (intentional / out of scope).
+
+---
+
+## Explicit `TODO:` markers (4)
+
+| ID | Location | Severity | Summary | Action |
+|----|----------|----------|---------|--------|
+| D1 | `agents/pending_runs.py:41` | medium | `append`/`remove` lack `flock` around RMW; concurrent conv submit + guardian remove can drop an entry | **leave** (this sweep); implement later when races observed |
+| D2 | `agents/pending_runs.py:65` | medium | No max-age prune of stuck Hermes run IDs | **leave**; pair with watcher GC when touching pending_runs |
+| D3 | `conscious/conv_agent_tool.py:295` | medium | Two overlapping delegation tools: `delegate_to_agent` (blocking) vs `submit_agent_task` (async notify). No hard split; descriptions only | **leave** until usage data; options A/B/C already in comment |
+| D4 | `guardian/orchestrator.py:3519` | low | Agent-run watcher polls Hermes every 15s; TODO for webhook/SSE if Hermes gains push | **leave** — do not build Hermes webhooks in this sweep |
+
+---
+
+## Half-reverted / stub-after-revert
+
+| ID | Location | Severity | Summary | Action |
+|----|----------|----------|---------|--------|
+| D5 | `webui/routers/config_tabs.py` `/personas/active*` + `personas` `active_id` | high (was) | Separate active-mode persona store started then **scope-reverted**. Stubs claimed “in Settings”; UI `?for=active` click path reported success while nothing persisted; `active_id` used `getattr` on the **function** `current_persona` | **fixed** this pass: honest 400 stub, `active_id=None`, dead click JS removed, banner explains unavailable |
+| D6 | `webui/templates/personas.html` `?for=active` | high (was) | Click-to-set secondary persona lied to operators | **fixed** this pass (banner only; no fake select) |
+| D7 | `webui/server.py` `_FORM_EXEMPT_PATHS` `/personas/active/select` | low | Form-CSRF exempt still needed for any residual client; comment said `M??` | **fixed** comment; keep path in exempt set |
+
+---
+
+## Intentional product stubs (not bugs)
+
+| ID | Location | Severity | Summary | Action |
+|----|----------|----------|---------|--------|
+| D8 | `guardian/orchestrator.py` `_handle_ha_assist_wake` | low | M64/M65: `ha_assist` mode selectable; stub WARNs + falls back to expressive_chat | **leave** until M65 |
+| D9 | `guardian/wake_router.py` `ROUTE_HA_ASSIST` | low | Router constant for stub mode | **leave** |
+| D10 | `webui/routers/config_tabs.py` wake mode docs; `wake_words.html` option text | low | UI correctly labels ha_assist as not available | **leave** |
+| D11 | `core/capabilities.py` `HA_ASSIST_MODE_LABEL`, temp `HELP_WAKE_MODEL` / `GUARD_WAKE_MODEL` | low | Display + temporary ONNX bindings (`okay_computer`, `alexa`) until dedicated models | **leave** |
+| D12 | Announcement TTS master gate (`tts/gate.py`, Voice tab WIP) | low | Default OFF; voices mismatch conversation agent | **leave** — Voice/Express audio UX owned elsewhere |
+| D13 | `integrations/slack.py` `SLACK_APP_TOKEN` | low | Stored for future inbound/socket mode; unused for posting | **leave** (documented) |
+| D14 | `subconscious/expression_llm.py` `noop_llm` | low | Injectable default stub — real HF path exists | **leave** |
+| D15 | `conscious/movement_bridge.py` | low | Intentional MovementManager-shaped no-op bridge (single motor owner) | **leave** — not debt |
+
+---
+
+## Stale / misleading comments (cleaned or noted)
+
+| ID | Location | Severity | Summary | Action |
+|----|----------|----------|---------|--------|
+| D16 | `narrator/broadcast.py`, `narrator/__main__.py` | low | Said “placeholder until M27 lands” after M27 live mood shipped | **fixed** this pass — narrator still uses STATUS.md discrete mood by design |
+| D17 | `identity/personas.py` `persona_by_name` | low | Docstring implied `switch_to_persona()` exists | **fixed** this pass — aspirational tool called out |
+| D18 | `webui/templates/personas.html` + skills (`handoff_to_persona.md`, `switch_persona_by_context.md`) | low | Mentions future `switch_to_persona` tool | **leave** skills; UI already says “future” |
+
+---
+
+## Legacy / back-compat (not cleanup targets)
+
+| ID | Location | Severity | Summary | Action |
+|----|----------|----------|---------|--------|
+| D19 | `core/state_paths.py` `/tmp/reachy-*` migrate | low | One-shot legacy path copy | **leave** — do not touch path registry (other agent) |
+| D20 | `guard/boot.py` legacy on/off tokens | low | Pre-tri-state boot files still parse | **leave** |
+| D21 | `notifications/*` `REACHY_NOTIFY_ANIM_OFF`, single-desire returns | low | Operator escape hatches / test compat | **leave** |
+| D22 | `behaviours/antenna.py` unused `rng` param | low | Signature back-compat | **leave** |
+| D23 | `expression/primitives.py` `recent_history` unused | low | Reserved API surface | **leave** |
+
+---
+
+## Recommended follow-ups (not this sweep)
+
+1. **D1+D2** — when next editing agent completion path: flock `pending_agent_runs.json` + age prune in watcher.
+2. **D3** — log which of `delegate_to_agent` / `submit_agent_task` the model picks in real sessions before consolidating.
+3. **D5 full product** — if secondary active-mode persona is still desired, re-implement persistence + Settings wire-up; until then keep stubs honest (done).
+4. **D8 M65** — real HA assist pipeline behind `_handle_ha_assist_wake`.
+5. **D4** — only if Hermes adds webhooks; polling is fine for now.
+6. **D12** — announcement TTS vs conversation voice alignment (separate UX workstream).
+
+---
+
+## This-pass cleanups (applied)
+
+- Honest `/personas/active` stubs; no fake Settings claim; select returns 400.
+- Removed lying `?for=active` row-click JS; banner states feature unavailable.
+- `active_id=None` (no getattr-on-function residue).
+- Clarified narrator mood comments vs live M27.
+- Clarified `persona_by_name` / `switch_to_persona` docs.
+
+Out of scope (not touched): Hermes webhooks, pending_runs flock, ephemeral path registry, Express/Animation audio UX mass-edits.

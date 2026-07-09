@@ -10,7 +10,8 @@ Each tick produces three sequential desires (queued, played by subconscious):
 Voice rotation: each role draws from its own pool so the broadcasts feel
 like distinct narrators.
 
-Mood (placeholder until M27 lands): inferred from STATUS.md.
+Mood for broadcasts: inferred from STATUS.md (deliberately not the live M27
+singleton — narrator is offline/dev storytelling, not robot affect).
   - any 🚧 BLOCKED → "reflective"
   - any 🔥 priority pending → "energized"
   - otherwise → "focused"

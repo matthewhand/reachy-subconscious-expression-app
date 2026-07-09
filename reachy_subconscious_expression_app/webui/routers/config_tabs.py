@@ -810,7 +810,8 @@ def register(app) -> None:
             archived=archived_personas(),
             default_id=default_persona().id if default_persona() else "",
             current_id=current_persona().id,
-            active_id=getattr(current_persona, 'id', None),  # active_persona support removed in scope revert; falls back
+            # Separate active-mode persona store was scope-reverted; no second highlight.
+            active_id=None,
             for_active=for_active,
             tools_per_persona=src.tools_by_thread(),
             personas_path=str(pcfg) if pcfg else None,
@@ -870,18 +871,33 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.identity.personas import clear_current_persona
         return JSONResponse({"ok": True, "cleared": clear_current_persona()})
 
-    # Active-persona routes (AC1/AC2): selection limited to active-mode UI entry.
-    # Separate persistence so active-mode convs can use a distinct persona type
-    # (with its own provider/persona/voice).
+    # Active-persona routes — stubs after scope revert.
+    # A separate active-mode persona store (noise-triggered convs with their own
+    # provider/voice) was started then withdrawn. Keep the endpoints so old
+    # bookmarks / ?for=active UI do not 404; they do not persist anything.
     @app.get("/personas/active", tags=["expression"], dependencies=_FAMILY)
     async def active_persona_current() -> JSONResponse:
-        # active_persona support removed for scope; use main /personas
-        return JSONResponse({"id": None, "note": "active_persona in Settings; main via /personas"})
+        """Stub: no separate active_persona store (scope-reverted)."""
+        return JSONResponse({
+            "id": None,
+            "note": (
+                "separate active_persona store was scope-reverted; "
+                "use GET /personas/current for the live persona"
+            ),
+        })
 
     @app.post("/personas/active/select", tags=["expression"], dependencies=_FAMILY,
               responses={400: _ERR_400})
     async def active_persona_select(name: str = Form(...)) -> JSONResponse:
-        return JSONResponse({"ok": True, "note": "active_persona config under Settings"})
+        """Stub: does not persist a secondary persona (scope-reverted)."""
+        return JSONResponse({
+            "ok": False,
+            "error": (
+                "separate active_persona selection was scope-reverted; "
+                "use POST /personas/select to set the live persona"
+            ),
+            "requested": name,
+        }, status_code=400)
 
     @app.get("/signals", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)

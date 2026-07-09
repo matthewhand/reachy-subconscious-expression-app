@@ -68,7 +68,7 @@
   <span class="badge on-device t-ok" style="font-size:10px">● active now</span> = the persona Reachy is using right now ·
   <span class="badge muted" style="font-size:10px">default</span> = used at boot &amp; as fallback (change it on the
   <a href="/wake_words">Wake words</a> tab).
-  {% if for_active %}<br><span class="badge" style="font-size:10px">Choosing for <strong>active mode</strong> (noise-triggered convs). This may use a secondary persona type with its own provider/voice.</span>{% endif %}
+  {% if for_active %}<br><span class="badge badge--idle" style="font-size:10px" data-testid="active-persona-unavailable">Active-mode secondary persona was scope-reverted — there is no separate pick. Use the main persona (wake-word / select) for all convs, including noise-triggered.</span>{% endif %}
 </p>
 <div class="scroll-x">
 <table class="personas">
@@ -80,37 +80,8 @@
   </tbody>
 </table>
 </div>
-{% if for_active %}
-<script>
-  // When arriving via active-mode "Go to list", make rows clickable to set as active persona
-  // (posts to the active/select endpoint so active_persona is set separately)
-  (function(){
-    const params = new URLSearchParams(location.search);
-    if (params.get('for') !== 'active') return;
-    // Target only the primary (featured) personas table to avoid archived rows.
-    // Archived personas are functional but the active selector focuses the main list.
-    const mainTable = document.querySelector('table.personas');
-    const rows = mainTable ? mainTable.querySelectorAll('tbody tr') : [];
-    rows.forEach(tr => {
-      tr.style.cursor='pointer';
-      tr.title = 'Click to use this as active persona for noise-triggered convs';
-      tr.addEventListener('click', async (e) => {
-        const idEl = tr.querySelector('code');
-        if (!idEl) return;
-        const name = idEl.textContent.trim();
-        const fd = new FormData(); fd.append('name', name);
-        const r = await fetch('/personas/active/select', {method:'POST', body: fd});
-        if (r.ok) {
-          alert('Active persona set to ' + name + '. Active-mode convs will use it (incl. its conv_provider if configured).');
-          location.href = '/personas?for=active';
-        } else {
-          alert('Failed to set active persona');
-        }
-      });
-    });
-  })();
-</script>
-{% endif %}
+{# ?for=active used to make rows set a secondary active_persona; that store was
+   scope-reverted. Banner above explains; no click-to-set UI (would lie). #}
 
 {% if archived %}
 <div style="margin-top:14px">
