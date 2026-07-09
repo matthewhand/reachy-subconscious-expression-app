@@ -888,12 +888,12 @@ def test_compaction_preserves_queue_api_and_stats(q, monkeypatch):
     assert _read_ids(q) == ["term-5", a.id]
 
 
-def test_compact_terminal_bounds_narrator_history(monkeypatch):
+def test_compact_terminal_bounds_narrator_history(monkeypatch, tmp_path):
     """Wave-2 QA fix: POST /notify/narrator rows (id-less, never delivered+acked,
     so never 'terminal') are bounded as their OWN class so notifications.jsonl
     can't grow without limit (the bug11 fix's own contract named this writer)."""
     monkeypatch.setenv("REACHY_NOTIFY_HISTORY_MAX", "2")
-    q = NotificationQueue(path=Path("/tmp/reachy-test-unused-narrator.jsonl"))
+    q = NotificationQueue(path=tmp_path / "unused-narrator.jsonl")
     narrator = [{"ts": 1.0 + i, "title": "n%d" % i, "aphorism": "a", "desire_ids": []}
                 for i in range(4)]
     rewritten = [json.dumps(d) for d in narrator]

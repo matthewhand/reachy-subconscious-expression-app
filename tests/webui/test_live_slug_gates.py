@@ -10,10 +10,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 import reachy_subconscious_expression_app.webui.server as server_mod
-from tests.webui.live_slug_helpers import fetch_live, assert_live_contract
+from tests.webui.live_slug_helpers import (
+    assert_live_contract,
+    fetch_live,
+    install_fast_primitive_registry,
+)
 
 
 SIMPLE_LIVE_SLUGS = sorted(list(server_mod.SIMPLE_LIVE_SLUGS)) + ["behavior"]
+
+
+@pytest.fixture(autouse=True)
+def _fast_primitives(monkeypatch):
+    """Avoid real dance/emotion library I/O while rendering Live HTML."""
+    install_fast_primitive_registry(monkeypatch)
 
 
 @pytest.mark.parametrize("slug", SIMPLE_LIVE_SLUGS)
@@ -21,7 +31,6 @@ def test_live_page_passes_contract(slug):
     client = TestClient(server_mod.app)
     if slug == "behavior":
         # remnant stub not directly routable as 200 html (redirects via /behaviours)
-        from pathlib import Path
         html = (server_mod.HERE / "templates/behavior.html").read_text()
     else:
         html = fetch_live(client, slug)

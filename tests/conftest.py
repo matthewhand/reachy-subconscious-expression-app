@@ -11,7 +11,18 @@ enforcement opt in by monkeypatching the env vars.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
+
+# Belt-and-braces for `from tests.*` imports: some pytest invocations (cwd
+# outside the repo, empty PYTHONPATH, absolute test paths) never put the
+# project root on sys.path. pyproject `pythonpath = ["."]` is the primary
+# fix; this keeps conftest itself and early imports reliable.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +42,22 @@ def _disable_security_middleware_by_default(monkeypatch):
     """
     monkeypatch.setenv("REACHY_RATE_LIMIT_MODE", "off")
     monkeypatch.setenv("REACHY_CORS_ORIGINS", "")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_announce_marker(monkeypatch, tmp_path):
+    """Redirect the activity announce marker into the test's tmp dir.
+
+    Writers (guardian track, motion executor, WebUI control routes) resolve
+    ``REACHY_ANNOUNCE_MARKER_FILE`` at call time and default to the live
+    ``/tmp/announce/last.ts`` contract. Without this, any test that triggers
+    ``write_announce_marker`` would clobber the robot's activity chip and
+    leak state across tests. Tests that need a specific path still override
+    the env var (or pass ``path=``) in their own body.
+    """
+    monkeypatch.setenv(
+        "REACHY_ANNOUNCE_MARKER_FILE", str(tmp_path / "announce-last.ts")
+    )
 
 
 @pytest.fixture(autouse=True)

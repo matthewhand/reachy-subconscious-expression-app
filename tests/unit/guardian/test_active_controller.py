@@ -405,14 +405,18 @@ def test_active_mode_loop_seen_branch_calls_persist_from_res(tmp_path, monkeypat
     print("LOOP_SEEN_PERSIST: if seen: _persist_from_res executed via _active_mode_loop (count=%s); real grab res path hit" % persist_calls['count'])
 
 
-def test_grab_to_track_produces_marker_and_calls():
+def test_grab_to_track_produces_marker_and_calls(tmp_path, monkeypatch):
     """Drive real grab dets -> _compute offsets -> _active_track_to_center -> marker + reachy calls.
     Uses fakes; asserts shipped path (not reimpl) produces audit marker.
     """
     from unittest.mock import MagicMock, patch
-    from pathlib import Path
     import time as _time
+    from reachy_subconscious_expression_app.core import announce_marker as am
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+
+    mpath = tmp_path / "announce-last.ts"
+    monkeypatch.setenv(am.ENV_ANNOUNCE_MARKER, str(mpath))
+
     g = object.__new__(Guardian)
     fake_frame = MagicMock()
     fake_frame.shape = (480, 640, 3)
@@ -430,15 +434,9 @@ def test_grab_to_track_produces_marker_and_calls():
 
     g._wake_person_detector = _FakeDet()
 
-    # fresh marker
-    mpath = Path("/tmp/announce/last.ts")
-    try: mpath.unlink(missing_ok=True)
-    except: pass
-
     res = g._active_grab_and_detect_person()
     # force create_head_pose to succeed (even if reachy_mini not installed in test python) so shipped tilt head path runs
     fake_pose = object()
-    import sys
     mock_rm = MagicMock()
     mock_rm.utils.create_head_pose.return_value = fake_pose
     with patch.dict('sys.modules', {'reachy_mini': mock_rm, 'reachy_mini.utils': mock_rm.utils}):
@@ -456,26 +454,25 @@ def test_grab_to_track_produces_marker_and_calls():
     assert has_head, "expected head= pose passed for face tilt when vertical offset present"
 
 
-def test_pure_pitch_issues_head_pose_command():
+def test_pure_pitch_issues_head_pose_command(tmp_path, monkeypatch):
     """Pure pitch (no yaw offset) must still issue head=pose command with the tilt, not drop it.
     Even if create_head_pose is exercised, the call must happen for did_pitch.
     """
     from unittest.mock import MagicMock, patch
-    from pathlib import Path
     import time as _time
+    from reachy_subconscious_expression_app.core import announce_marker as am
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+
+    mpath = tmp_path / "announce-last.ts"
+    monkeypatch.setenv(am.ENV_ANNOUNCE_MARKER, str(mpath))
+
     g = object.__new__(Guardian)
     g._reachy = MagicMock()
     g._active_target_yaw = 0.0
     g._active_target_pitch = 0.0
 
-    mpath = Path("/tmp/announce/last.ts")
-    try: mpath.unlink(missing_ok=True)
-    except: pass
-
     # only vertical, horiz deadband -> pure pitch
     fake_pose = object()
-    import sys
     mock_rm = MagicMock()
     mock_rm.utils.create_head_pose.return_value = fake_pose
     with patch.dict('sys.modules', {'reachy_mini': mock_rm, 'reachy_mini.utils': mock_rm.utils}):

@@ -6,11 +6,44 @@ Drives the shipped templates + contract for real-path testing (no archaeology).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.webui import live_page_contract as contract
+
+# tests/webui/ → repo root (two levels up)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_TMPL_DIR = (
+    _REPO_ROOT / "reachy_subconscious_expression_app" / "webui" / "templates"
+)
+
+
+def install_fast_primitive_registry(monkeypatch) -> None:
+    """Seed a tiny in-memory primitive catalog (no HF/SDK emotion load).
+
+    Live pages such as ``/express`` call ``default_registry()`` while rendering.
+    On hosts with the real libraries that can be slow or hang on network I/O;
+    contract/DOM tests only need a non-empty catalog shape.
+    """
+    from reachy_subconscious_expression_app.expression import primitives as prim_mod
+
+    seeded = prim_mod.PrimitiveRegistry(
+        dances={
+            "nod1": prim_mod.Primitive(
+                kind="dance", name="nod1", description="test", duration_s=1.0
+            ),
+        },
+        emotions={
+            "thoughtful1": prim_mod.Primitive(
+                kind="emotion",
+                name="thoughtful1",
+                description="test",
+                duration_s=1.0,
+            ),
+        },
+    )
+    monkeypatch.setattr(prim_mod, "_default", seeded, raising=False)
+    monkeypatch.setattr(prim_mod, "default_registry", lambda: seeded, raising=False)
 
 
 def fetch_live(client: TestClient, slug: str) -> str:
@@ -18,9 +51,6 @@ def fetch_live(client: TestClient, slug: str) -> str:
     r = client.get(f"/{slug}")
     assert r.status_code == 200, f"live page {slug} returned {r.status_code}"
     return r.text
-
-
-_TMPL_DIR = Path(__file__).parent.parent / "reachy_subconscious_expression_app/webui/templates"
 
 
 def assert_live_contract(slug: str, html: str, *, require_patterns: bool = True) -> None:
