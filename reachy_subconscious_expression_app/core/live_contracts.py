@@ -47,6 +47,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from .ephemeral_paths import default_for, path_for
+
 log = logging.getLogger("live_contracts")
 
 # Advisory lock for read-modify-write JSONL appends.  Uses fcntl.flock (POSIX
@@ -80,14 +82,15 @@ except ImportError:  # pragma: no cover — non-POSIX; best-effort
         yield
 
 # --- paths (all env-overridable for tests + advanced ops) ---------------
+# Defaults + env resolution live in ephemeral_paths.EPHEMERAL_PATHS / path_for().
 
-GUARDIAN_STATE_FILE_DEFAULT = Path("/tmp/reachy-guardian-state.json")
-TRANSCRIPT_FILE_DEFAULT = Path("/tmp/reachy-transcript.jsonl")
-CONV_BACKEND_FILE_DEFAULT = Path("/tmp/reachy-conv-backend.json")
-CONV_PIDFILE_DEFAULT = Path("/tmp/reachy-conv.pid")
-GUARDIAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guardian-request.txt")
+GUARDIAN_STATE_FILE_DEFAULT = default_for("guardian_state")
+TRANSCRIPT_FILE_DEFAULT = default_for("transcript")
+CONV_BACKEND_FILE_DEFAULT = default_for("conv_backend")
+CONV_PIDFILE_DEFAULT = default_for("conv_pid")
+GUARDIAN_REQUEST_FILE_DEFAULT = default_for("guardian_request")
 # M86 (Guard mode) — latest camera JPEG the guardian publishes for the WebUI.
-CAMERA_FRAME_FILE_DEFAULT = Path("/tmp/reachy-camera-frame.jpg")
+CAMERA_FRAME_FILE_DEFAULT = default_for("camera_frame")
 # M102 (Guard mode) — manual pan request. The WebUI WRITES one direction
 # token (left/right/center); the guard PatrolController READS + CONSUMES it
 # on its next sweep step and nudges its sweep target to the matching sweep
@@ -97,7 +100,7 @@ CAMERA_FRAME_FILE_DEFAULT = Path("/tmp/reachy-camera-frame.jpg")
 # write; the patrol clears the file when it applies the request. tmpfs
 # (RAM-backed on the Pi -> zero SD-card wear, wiped on reboot which is
 # correct for a live, transient control request).
-PAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guard-pan-request")
+PAN_REQUEST_FILE_DEFAULT = default_for("guard_pan_request")
 
 # Head-pitch override — the WebUI head-pitch slider WRITES a sticky absolute
 # pitch (degrees, 0 = level, + = look up); the guard PatrolController READS it
@@ -106,7 +109,7 @@ PAN_REQUEST_FILE_DEFAULT = Path("/tmp/reachy-guard-pan-request")
 # absent => no override (the sweep controls the head as before). Open-loop: this
 # is the COMMANDED pitch, not a measured readback. tmpfs (transient, reset on
 # reboot). Bounded so a junk/huge value never reaches create_head_pose.
-HEAD_PITCH_FILE_DEFAULT = Path("/tmp/reachy-guard-head-pitch")
+HEAD_PITCH_FILE_DEFAULT = default_for("guard_head_pitch")
 HEAD_PITCH_MAX_DEG = 30.0
 
 # Patrol toggle — the WebUI WRITES a sticky on/off flag; the guard
@@ -118,7 +121,7 @@ HEAD_PITCH_MAX_DEG = 30.0
 # live mode, not a queued command. Absent file => ON (patrol active), so the
 # default behaviour is byte-for-byte unchanged. tmpfs: a reboot restores the ON
 # default, matching guard mode's own transient nature.
-PATROL_ENABLED_FILE_DEFAULT = Path("/tmp/reachy-guard-patrol-enabled")
+PATROL_ENABLED_FILE_DEFAULT = default_for("guard_patrol_enabled")
 
 # Bound the transcript ring so a long session can't grow /tmp unbounded.
 MAX_TRANSCRIPT_LINES = 500
@@ -177,45 +180,40 @@ PAN_ANGLE_PREFIX = "angle:"
 PAN_ANGLE_MAX_RAD = math.pi  # |yaw| beyond this is rejected outright
 
 
-def _resolve(env: str, default: Path) -> Path:
-    override = os.environ.get(env)
-    return Path(override) if override else default
-
-
 def guardian_state_file() -> Path:
-    return _resolve("REACHY_GUARDIAN_STATE_FILE", GUARDIAN_STATE_FILE_DEFAULT)
+    return path_for("guardian_state")
 
 
 def transcript_file() -> Path:
-    return _resolve("REACHY_TRANSCRIPT_FILE", TRANSCRIPT_FILE_DEFAULT)
+    return path_for("transcript")
 
 
 def conv_backend_file() -> Path:
-    return _resolve("REACHY_CONV_BACKEND_FILE", CONV_BACKEND_FILE_DEFAULT)
+    return path_for("conv_backend")
 
 
 def conv_pidfile() -> Path:
-    return _resolve("REACHY_CONV_PIDFILE", CONV_PIDFILE_DEFAULT)
+    return path_for("conv_pid")
 
 
 def guardian_request_file() -> Path:
-    return _resolve("REACHY_GUARDIAN_REQUEST_FILE", GUARDIAN_REQUEST_FILE_DEFAULT)
+    return path_for("guardian_request")
 
 
 def camera_frame_file() -> Path:
-    return _resolve("REACHY_CAMERA_FRAME_FILE", CAMERA_FRAME_FILE_DEFAULT)
+    return path_for("camera_frame")
 
 
 def pan_request_file() -> Path:
-    return _resolve("REACHY_GUARD_PAN_REQUEST_FILE", PAN_REQUEST_FILE_DEFAULT)
+    return path_for("guard_pan_request")
 
 
 def patrol_enabled_file() -> Path:
-    return _resolve("REACHY_GUARD_PATROL_ENABLED_FILE", PATROL_ENABLED_FILE_DEFAULT)
+    return path_for("guard_patrol_enabled")
 
 
 def head_pitch_file() -> Path:
-    return _resolve("REACHY_GUARD_HEAD_PITCH_FILE", HEAD_PITCH_FILE_DEFAULT)
+    return path_for("guard_head_pitch")
 
 
 def guardian_state_history_file() -> Path:
@@ -247,9 +245,7 @@ def wake_event_history_file() -> Path:
 # Module-level constant resolved at import for callers that prefer the bare
 # name (mirrors the env-override accessor above; tests that set the env before
 # import — or use the accessor at call time — stay isolated either way).
-CAMERA_FRAME_FILE = Path(
-    os.environ.get("REACHY_CAMERA_FRAME_FILE", str(CAMERA_FRAME_FILE_DEFAULT))
-)
+CAMERA_FRAME_FILE = path_for("camera_frame")
 
 
 # --- atomic write helper ------------------------------------------------

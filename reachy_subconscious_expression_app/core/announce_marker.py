@@ -15,21 +15,21 @@ File shape (two lines)::
 
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 from typing import Any
 
+from .ephemeral_paths import default_for, env_for, path_for
+
 # Default remains the long-standing live contract so existing deployments
 # and operator greps keep working without env changes.
-DEFAULT_ANNOUNCE_MARKER = Path("/tmp/announce/last.ts")
-ENV_ANNOUNCE_MARKER = "REACHY_ANNOUNCE_MARKER_FILE"
+DEFAULT_ANNOUNCE_MARKER = default_for("announce_marker")
+ENV_ANNOUNCE_MARKER = env_for("announce_marker")
 
 
 def announce_marker_path() -> Path:
     """Resolved marker path (env override or default)."""
-    raw = os.environ.get(ENV_ANNOUNCE_MARKER, "").strip()
-    return Path(raw) if raw else DEFAULT_ANNOUNCE_MARKER
+    return path_for("announce_marker")
 
 
 def write_announce_marker(message: str, *, path: Path | None = None) -> bool:

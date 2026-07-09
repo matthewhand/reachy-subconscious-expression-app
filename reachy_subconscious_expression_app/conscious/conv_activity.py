@@ -30,15 +30,15 @@ trivially observable (``stat``) for debugging.
 from __future__ import annotations
 
 import logging
-import os
 import time
 from pathlib import Path
 
+from ..core.ephemeral_paths import path_for
+
 log = logging.getLogger("conscious.conv_activity")
 
-CONV_ACTIVITY_FILE = Path(
-    os.environ.get("REACHY_CONV_ACTIVITY_FILE", "/tmp/reachy-conv-activity.ts")
-)
+# Import-time resolve (env at import wins); tests monkeypatch this attribute.
+CONV_ACTIVITY_FILE = path_for("conv_activity")
 
 
 def mark_conversation_activity() -> None:

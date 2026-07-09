@@ -30,13 +30,13 @@ import threading
 import time
 from pathlib import Path
 
+from ..core.ephemeral_paths import path_for
+
 log = logging.getLogger("conscious.transcript_tap")
 
 # Must match subconscious.expression_llm.CHAT_HISTORY_FILE (same env + default)
 # so the tap writes exactly where the chooser reads.
-CHAT_HISTORY_FILE = Path(os.environ.get(
-    "REACHY_CHAT_HISTORY_FILE", "/tmp/reachy-chat-history.jsonl"
-))
+CHAT_HISTORY_FILE = path_for("chat_history")
 
 # The conv console logger we listen on, and the exact format string it uses for
 # a transcript line — we match on it so we don't capture unrelated records.

@@ -41,13 +41,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+from .ephemeral_paths import path_for
 from .schema import MotionDesire
 
 log = logging.getLogger("queue")
@@ -61,9 +61,7 @@ except ImportError:  # pragma: no cover - non-Linux only
 _warned_no_fcntl = False
 
 
-DEFAULT_PATH = Path(
-    os.environ.get("REACHY_DESIRES_PATH", "/tmp/reachy-desires.jsonl")
-)
+DEFAULT_PATH = path_for("desires")
 
 
 @dataclass

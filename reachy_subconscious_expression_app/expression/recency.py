@@ -49,13 +49,15 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
+from ..core.ephemeral_paths import default_for, env_for, path_for
+
 log = logging.getLogger("recency")
 
 
 # Default contract path. tmpfs by design (see module docstring).
-DEFAULT_RECENCY_FILE = Path("/tmp/reachy-primitive-recency.json")
+DEFAULT_RECENCY_FILE = default_for("primitive_recency")
 
-ENV_FILE = "REACHY_RECENCY_FILE"          # full path override (tests)
+ENV_FILE = env_for("primitive_recency")  # full path override (tests)
 ENV_WINDOW = "REACHY_RECENCY_WINDOW_S"    # half-life seconds (default 600)
 ENV_PENALTY = "REACHY_RECENCY_PENALTY"    # weight multiplier per unit load
 ENV_ENABLED = "REACHY_RECENCY_ENABLED"    # "0"/"false"/... disables
@@ -81,10 +83,7 @@ KINDS = ("dance", "emotion")
 
 def recency_file() -> Path:
     """Resolve the active store path. Env-overridable for tests."""
-    override = os.environ.get(ENV_FILE)
-    if override:
-        return Path(override)
-    return DEFAULT_RECENCY_FILE
+    return path_for("primitive_recency")
 
 
 def window_s() -> float:
