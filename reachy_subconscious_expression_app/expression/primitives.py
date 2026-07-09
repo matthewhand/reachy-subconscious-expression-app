@@ -93,6 +93,53 @@ ULTIMATE_FALLBACK = "yeah_nod"
 _DEFAULT_DANCE_DURATION_S = 3.0
 
 
+def _load_emotions_from_hf_cache() -> dict[str, Primitive]:
+    """Filesystem fallback when ``RecordedMoves`` cannot import/load.
+
+    Scans the HuggingFace hub cache for ``*.json`` move files in the
+    reachy-mini-emotions-library snapshots (same layout the SDK uses).
+    """
+    import json
+    from pathlib import Path
+
+    try:
+        from .animation_audio import _emotions_dataset_roots
+        roots = _emotions_dataset_roots()
+    except Exception:
+        roots = []
+    result: dict[str, Primitive] = {}
+    for root in roots:
+        for base in (root, root / "data"):
+            if not base.is_dir():
+                continue
+            for j in base.glob("*.json"):
+                name = j.stem
+                if name in result:
+                    continue
+                desc, dur = "", 2.0
+                try:
+                    data = json.loads(j.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        desc = str(data.get("description") or data.get("name") or "")
+                        # Common shapes: duration seconds, or frames/list length
+                        if "duration" in data:
+                            dur = float(data["duration"])
+                        elif isinstance(data.get("frames"), list):
+                            dur = max(0.5, len(data["frames"]) / 30.0)
+                except Exception:
+                    pass
+                result[name] = Primitive(
+                    kind="emotion", name=name, description=desc, duration_s=dur,
+                )
+        if result:
+            break  # first non-empty snapshot wins
+    if result:
+        log.info("loaded %d emotions from HF cache filesystem fallback", len(result))
+    else:
+        log.warning("emotion filesystem fallback found no moves")
+    return result
+
+
 def _recency_choice(candidates: list[str], rng) -> str:
     """M66 — one recency-weighted draw from ``candidates``.
 
@@ -150,18 +197,25 @@ class PrimitiveRegistry:
     def _load_emotions(self) -> dict[str, Primitive]:
         if self._emotions is not None:
             return self._emotions
+        # reachy_mini 1.8 + huggingface_hub 0.24: RecordedMoves import needs a
+        # missing error symbol — install the compat shim first.
+        try:
+            from .hf_hub_compat import ensure_local_entry_not_found
+            ensure_local_entry_not_found()
+        except Exception:
+            log.debug("hf_hub_compat shim skipped", exc_info=True)
         try:
             from reachy_mini.motion.recorded_move import RecordedMoves
         except ImportError as e:
-            log.warning("emotion library import failed: %s; registry will be empty", e)
-            self._emotions = {}
+            log.warning("emotion library import failed: %s; trying filesystem cache", e)
+            self._emotions = _load_emotions_from_hf_cache()
             return self._emotions
         try:
             moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
             names = moves.list_moves()
         except Exception as e:
-            log.warning("emotion library load failed: %s; registry will be empty", e)
-            self._emotions = {}
+            log.warning("emotion library load failed: %s; trying filesystem cache", e)
+            self._emotions = _load_emotions_from_hf_cache()
             return self._emotions
         result: dict[str, Primitive] = {}
         for n in names:
@@ -206,10 +260,14 @@ class PrimitiveRegistry:
         prosody: str | None = None,
         recent_history: object | None = None,  # unused in v1; M9 may use it
         rng: random.Random | None = None,
+        audio_filter: str | None = None,
     ) -> str:
         """Return one primitive name for (intent, prosody).
 
         Rule table over INTENT_TO_PRIMITIVES, filtered by live registry.
+        Optional ``audio_filter`` (``all`` / ``silent`` / ``sound``) or the
+        operator's Settings → Animation audio pick-filter further narrows
+        candidates so ambient randomisation can stay silent-only.
         M66: chosen by recency-WEIGHTED random draw (recently/frequently
         played candidates are deprioritised, never excluded) instead of the
         v1 uniform pick. Always returns a name that exists in the registry —
@@ -218,11 +276,25 @@ class PrimitiveRegistry:
         rng = rng or random
         all_names = set(self.all())
 
+        def _audio_narrow(cands: list[str]) -> list[str]:
+            """Apply Settings (or explicit) silent/sound pick filter."""
+            try:
+                from .animation_audio import filter_names
+                narrowed = filter_names(cands, audio_filter)
+            except Exception:
+                log.debug("audio filter failed; keeping full candidate pool",
+                          exc_info=True)
+                return cands
+            # Never empty a non-empty pool — fall back to unfiltered so a
+            # strict silent filter still produces *some* motion.
+            return narrowed if narrowed else cands
+
         # Try (intent, specific prosody) first, then (intent, None).
         candidate_keys = [(intent, prosody), (intent, None)] if prosody else [(intent, None)]
 
         for key in candidate_keys:
             candidates = [c for c in INTENT_TO_PRIMITIVES.get(key, []) if c in all_names]
+            candidates = _audio_narrow(candidates)
             if candidates:
                 # M66 — recency-weighted draw (was uniform rng.choice).
                 pick = _recency_choice(candidates, rng)
@@ -239,8 +311,9 @@ class PrimitiveRegistry:
             log.warning("pick_for_intent: no rule for (%r, %r); falling back to %r",
                         intent, prosody, ULTIMATE_FALLBACK)
             return ULTIMATE_FALLBACK
-        if all_names:
-            pick = rng.choice(sorted(all_names))
+        pool = _audio_narrow(sorted(all_names)) or sorted(all_names)
+        if pool:
+            pick = rng.choice(pool)
             log.warning("pick_for_intent: no rule or fallback; random pick %r", pick)
             return pick
         raise RuntimeError("primitive registry is empty")
