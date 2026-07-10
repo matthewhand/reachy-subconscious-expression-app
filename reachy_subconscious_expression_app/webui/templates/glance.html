@@ -2,9 +2,7 @@
 {% block content %}
 <section>
   <h3>Glance</h3>
-  <div style="margin:8px 0; font-size:12px">
-    <span style="padding:2px 8px;border:1px solid #333;border-radius:4px">{{ g.state if g else '…' }}</span>
-  </div>
+  {# State lives in the top-bar chips (/ws/state). No placeholder badge. #}
   {# Sleep/Active are POST /sleep and /wake (not GET — that is 405). Guard is a page. #}
   <div data-testid="glance-mode"
        style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px"
