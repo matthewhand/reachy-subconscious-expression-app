@@ -489,6 +489,14 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     # on every page, not only the retired /overview tab.
     for k, v in _overview_chrome_defaults().items():
         ctx.setdefault(k, v)
+    # Glance Operating Mode: avoid Jinja tojson TypeError if a route omits these.
+    if template == "glance":
+        ctx.setdefault("initial_mode", "active")
+        ctx.setdefault("mode_pinned", False)
+        ctx.setdefault("catalog", {
+            "dances": [], "emotions": [], "audio_pick_filter": "all",
+            "degraded": True, "counts": {},
+        })
     return TEMPLATES.TemplateResponse(request, f"{template}.html", ctx)
 
 

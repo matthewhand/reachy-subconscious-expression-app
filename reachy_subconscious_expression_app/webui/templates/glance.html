@@ -3,7 +3,7 @@
 <section data-testid="operating-mode-page">
   {# Mode tabs (select view) + attached specifics panel for the selected mode. #}
   <div class="mode-shell" data-testid="glance-mode"
-       x-data="operatingMode({{ catalog|tojson }}, {{ initial_mode|tojson }}, {{ mode_pinned|tojson }})"
+       x-data="operatingMode({{ catalog|tojson }}, {{ (initial_mode or 'active')|tojson }}, {{ (mode_pinned if mode_pinned is defined else false)|tojson }})"
        x-init="init()"
        @destroy="stopGuardPoll()"
        @ws-state-update.window="onWs($event.detail)">
