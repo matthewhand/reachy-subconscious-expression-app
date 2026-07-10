@@ -1089,13 +1089,14 @@ def test_glance_appears_in_nav(client):
     assert 'href="/glance"' in client.get("/overview").text
 
 
-def test_glance_has_four_mode_switcher_buttons(client):
-    """Glance 4-mode buttons present, contract clean."""
+def test_glance_has_mode_switcher_buttons(client):
+    """Glance mode pad: Sleep / Active / Guard (exit-guard removed — use Guard page)."""
     t = client.get("/glance").text
-    for tid in ("mode-sleep", "mode-wake", "mode-guard", "mode-exit-guard"):
+    for tid in ("mode-sleep", "mode-wake", "mode-guard"):
         assert f'data-testid="{tid}"' in t
     assert 'Sleep' in t and 'Active' in t
-    assert 'Exit Guard' in t
+    assert 'data-testid="mode-exit-guard"' not in t
+    assert 'Exit Guard' not in t
     assert 'href="/overview"' in t
     # contract checked solely in test_live_slug_gates.py
 
