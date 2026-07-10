@@ -87,13 +87,68 @@
         </header>
         <ul class="mode-panel__facts muted">
           <li>Lifecycle: <strong x-text="robotState || '…'"></strong></li>
-          <li>Persona: <strong x-text="personaName || '—'"></strong></li>
           <li>Ambient desires + chat when someone engages</li>
         </ul>
-        <button type="button" class="btn btn--primary" :disabled="busy"
-                @click="postVerb('/wake','Active')" data-testid="active-panel-wake">
-          Wake / stay active
-        </button>
+
+        <div class="mode-panel__persona" data-testid="active-persona">
+          <div class="muted" style="font-size:11px;margin-bottom:4px">Persona</div>
+          <button type="button" class="btn"
+                  data-testid="active-persona-current"
+                  :disabled="personaBusy"
+                  @click="openPersonaPicker()"
+                  title="Change persona">
+            <span x-text="personaName || '…'"></span>
+            <span class="muted" style="font-size:11px;margin-left:6px">change ▾</span>
+          </button>
+          <span class="muted" style="font-size:11px;margin-left:8px" x-show="personaMsg"
+                x-text="personaMsg" x-cloak></span>
+        </div>
+
+        <div style="margin-top:12px">
+          <button type="button" class="btn btn--primary" :disabled="busy"
+                  @click="postVerb('/wake','Active')" data-testid="active-panel-wake">
+            Wake / stay active
+          </button>
+        </div>
+
+        {# Persona picker popup #}
+        <div x-show="personaPickerOpen" x-cloak
+             data-testid="persona-picker-modal"
+             class="persona-picker-overlay"
+             @click.self="closePersonaPicker()"
+             @keydown.escape.window="closePersonaPicker()">
+          <div class="persona-picker-card" @click.stop>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+              <strong style="font-size:14px">Choose persona</strong>
+              <button type="button" class="btn btn--small" style="margin-left:auto"
+                      data-testid="persona-picker-close"
+                      @click="closePersonaPicker()">Close</button>
+            </div>
+            <p class="muted" style="font-size:11px;margin:0 0 10px">
+              Sets the live persona (persists). Full editor in
+              <a href="/personas">Settings → Personas</a>.
+            </p>
+            <div x-show="personaListErr" class="t-danger" style="font-size:12px"
+                 x-text="personaListErr"></div>
+            <div x-show="!personaList.length && !personaListErr" class="muted" style="font-size:12px">
+              Loading personas…
+            </div>
+            <div class="persona-picker-list" data-testid="persona-picker-list">
+              <template x-for="p in personaList" :key="p.id">
+                <button type="button" class="persona-picker-item"
+                        :class="(p.name === personaName || p.id === personaId) ? 'persona-picker-item--current' : ''"
+                        :data-testid="'persona-pick-' + p.id"
+                        :disabled="personaBusy"
+                        @click="selectPersona(p)">
+                  <strong x-text="p.name"></strong>
+                  <span class="muted" style="font-size:11px" x-text="p.id"></span>
+                  <span class="muted" style="font-size:11px;display:block"
+                        x-show="p.description" x-text="p.description"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
       </div>
 
       {# ---- Guard ---- #}
@@ -341,6 +396,12 @@ function operatingMode(cat, initialMode, modePinned) {
     msg: null,
     robotState: null,
     personaName: null,
+    personaId: null,
+    personaBusy: false,
+    personaMsg: null,
+    personaPickerOpen: false,
+    personaList: [],
+    personaListErr: null,
     guardEngaged: false,
     guardRecent: [],
     guardPoll: null,
@@ -349,6 +410,7 @@ function operatingMode(cat, initialMode, modePinned) {
       this.startGuardPollIfNeeded();
       // If WS has not fired yet, resolve live mode from /state once.
       if (!window.__lastWsState) this.refreshFromState();
+      this.loadCurrentPersona();
     },
     hydrateFromWs() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
@@ -374,7 +436,10 @@ function operatingMode(cat, initialMode, modePinned) {
       const sig = st.signals || {};
       this.robotState = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase() || null;
       const p = (st.header && st.header.persona) || st.persona;
-      this.personaName = (p && (p.name || p.id || p)) || null;
+      if (p) {
+        this.personaName = p.name || p.id || p;
+        this.personaId = p.id || null;
+      }
       this.guardEngaged = !!(sig.guard_mode_engaged || (st.guard && st.guard.engaged));
       const live = this.modeFromLive(st);
       if (live) {
@@ -386,10 +451,61 @@ function operatingMode(cat, initialMode, modePinned) {
     onWs(st) {
       this.applyLiveFromPayload(st);
     },
+    async loadCurrentPersona() {
+      try {
+        const j = await (await fetch('/personas/current')).json();
+        if (j && (j.name || j.id)) {
+          this.personaName = j.name || j.id;
+          this.personaId = j.id || null;
+        }
+      } catch (e) {}
+    },
+    async openPersonaPicker() {
+      this.personaPickerOpen = true;
+      this.personaListErr = null;
+      this.personaMsg = null;
+      if (!this.personaList.length) {
+        try {
+          const j = await (await fetch('/personas/list')).json();
+          this.personaList = j.personas || [];
+          if (!this.personaList.length) this.personaListErr = 'No personas found';
+        } catch (e) {
+          this.personaListErr = 'Could not load personas';
+        }
+      }
+    },
+    closePersonaPicker() {
+      this.personaPickerOpen = false;
+    },
+    async selectPersona(p) {
+      if (!p || this.personaBusy) return;
+      this.personaBusy = true;
+      this.personaMsg = null;
+      try {
+        const fd = new FormData();
+        fd.append('name', p.name || p.id);
+        const r = await fetch('/personas/select', { method: 'POST', body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.personaMsg = j.error || 'Select failed';
+        } else {
+          this.personaName = j.name || p.name;
+          this.personaId = j.id || p.id;
+          this.personaMsg = 'Persona → ' + this.personaName;
+          this.closePersonaPicker();
+          setTimeout(() => { if (this.personaMsg && this.personaMsg.indexOf('Persona') === 0) this.personaMsg = null; }, 2500);
+        }
+      } catch (e) {
+        this.personaMsg = String(e);
+      } finally {
+        this.personaBusy = false;
+      }
+    },
     applyMode(m, pin) {
       this.mode = m;
       if (pin) this.modePinned = true;
       this.msg = null;
+      if (m !== 'active') this.closePersonaPicker();
       if (m === 'guard') this.startGuardPoll();
       else this.stopGuardPoll();
     },

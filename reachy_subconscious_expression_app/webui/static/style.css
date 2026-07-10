@@ -496,6 +496,36 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 }
 .mode-panel__facts li { margin: 2px 0; }
 .mode-panel__facts strong { color: var(--fg); font-weight: 600; }
+.mode-panel__persona { margin: 12px 0 4px; }
+/* Persona picker modal (Active mode) */
+.persona-picker-overlay {
+  position: fixed; inset: 0; z-index: 10000;
+  background: rgba(0,0,0,0.55);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+}
+.persona-picker-card {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+  width: 100%; max-width: 420px; max-height: 70vh; overflow: auto;
+  padding: 14px 16px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+}
+.persona-picker-list {
+  display: flex; flex-direction: column; gap: 6px;
+}
+.persona-picker-item {
+  display: block; width: 100%; text-align: left;
+  padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg-2);
+  color: var(--fg); cursor: pointer; font: inherit;
+}
+.persona-picker-item:hover:not(:disabled) {
+  border-color: var(--accent); background: var(--bg-3);
+}
+.persona-picker-item--current {
+  border-color: var(--accent); outline: 1px solid var(--accent-dim);
+}
+.persona-picker-item:disabled { opacity: 0.55; cursor: not-allowed; }
 @media (max-width: 480px) {
   .mode-tab { padding: 6px 4px 8px; font-size: 11px; }
   .mode-tab__pose { width: 24px; height: 24px; }

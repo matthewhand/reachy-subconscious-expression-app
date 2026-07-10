@@ -171,9 +171,7 @@
               :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
               x-text="wsState.signals.current_state.toLowerCase()"></span>
       </template>
-      <template x-if="wsState && wsState.header && wsState.header.persona">
-        <span class="chip chip--persona" x-text="wsState.header.persona.name || wsState.header.persona.id"></span>
-      </template>
+      {# Current persona is shown under Operating Mode → Active (not global chips). #}
       <template x-if="wsState && wsState.header && wsState.header.voice_engine">
         <span class="chip chip--voice" x-text="wsState.header.voice_engine"></span>
       </template>

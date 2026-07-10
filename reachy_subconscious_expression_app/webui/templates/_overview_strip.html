@@ -12,19 +12,7 @@
       <span class="chip"
             :class="stateChipClass()"
             x-text="stateLabel()"></span>
-      <span class="chip chip--persona" x-show="personaLabel()" x-cloak
-            x-text="personaLabel()"></span>
-      {% if armed is defined and personas is defined %}
-      <span class="overview-strip__armed muted" data-testid="overview-armed">
-        {% set ns = namespace(any=false) %}
-        {%- for p in personas if p.id in armed -%}
-          {%- if ns.any %} · {% endif -%}
-          {{ p.name }}
-          {%- set ns.any = true -%}
-        {%- endfor -%}
-        {%- if not ns.any -%}<span class="muted">no armed wake</span>{%- endif -%}
-      </span>
-      {% endif %}
+      {# Persona picker lives under Operating Mode → Active (not global chrome). #}
     </div>
   </div>
 

@@ -1152,6 +1152,20 @@ def test_glance_query_mode_pins_panel(client):
     assert "modePinned" in t
 
 
+def test_active_panel_has_persona_picker(client):
+    """Persona is Active-mode only: current chip + picker modal wiring."""
+    t = client.get("/glance?mode=active").text
+    assert 'data-testid="panel-active"' in t
+    assert 'data-testid="active-persona"' in t
+    assert 'data-testid="active-persona-current"' in t
+    assert 'data-testid="persona-picker-modal"' in t
+    assert "openPersonaPicker" in t
+    assert "/personas/select" in t
+    assert "/personas/list" in t
+    # Not a global multi-persona list in overview chrome
+    assert 'data-testid="overview-armed"' not in t
+
+
 def test_sleep_and_wake_reject_get_accept_post(client):
     """Regression: Glance must not link GET to these control verbs."""
     assert client.get("/sleep").status_code == 405
