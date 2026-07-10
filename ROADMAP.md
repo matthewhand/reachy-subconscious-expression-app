@@ -1,8 +1,8 @@
 # ROADMAP
 
 ## Now
-1. **D3 usage data** — collect `agent_tool_choice` logs before consolidating Hermes tools
-2. **Remote push / CI** — restore `git push` auth for `github` remote
+1. **Remote push / CI** — restore `git push` auth for `github` remote
+2. **D3 consolidate** — after live counts accumulate in `agent-tool-usage.json`, pick A/B/C for Hermes tools
 3. Voice Phase 3 only when chat/announce parity criteria are met (WIP banner stays until then)
 
 ## Next
@@ -10,9 +10,8 @@
 5. Optional: secondary active-mode persona (D5 full product) only if operators still want it
 
 ## Later
-6. Optional mop of unregistered `/tmp` hardcodes (conv-alive, glance detection)
-7. Hermes webhook path if Hermes adds push (D4)
-8. Remove Voice WIP banner when Phase 3 criteria in `VOICE_UNIFICATION.md` are met
+6. Hermes webhook path if Hermes adds push (D4)
+7. Remove Voice WIP banner when Phase 3 criteria in `VOICE_UNIFICATION.md` are met
 
 ## Done (selected)
 - Split conscious / subconscious / guardian

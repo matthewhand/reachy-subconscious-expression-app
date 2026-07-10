@@ -28,7 +28,7 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 
 ### Hygiene
 - Centralized announce marker (`REACHY_ANNOUNCE_MARKER_FILE`)
-- Ephemeral path registry + **path_for rewrite for registered IPC** (core live_contracts, motors, ambient, tts, recency, …). Stragglers remain: e.g. `/tmp/reachy-conv-alive`, glance active-detection paths
+- Ephemeral path registry + **path_for rewrite for registered IPC** (incl. conv-alive + active detection, 2026-07-10). Residual: TTS synth cache dir auto-select only
 - Debt inventory (`docs/DEBT.md`); D1/D2 flock+prune fixed; D3 usage logging
 - Live page slim contracts; hermetic test imports
 
@@ -38,7 +38,7 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 
 ## In progress
 - Voice Phase 3 criteria only when chat/announce parity is real (WIP banner stays)
-- Optional: register remaining `/tmp` stragglers
+- D3: collect `agent-tool-usage.json` counts before consolidating Hermes tools
 
 ## Blocked
 - `git push github master` — no interactive credentials / SSH key on this host
