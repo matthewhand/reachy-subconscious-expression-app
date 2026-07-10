@@ -125,7 +125,8 @@ CONTRACTS: Dict[str, dict] = {
         "max_lines": 150,
         "max_xdata": 1,
         "required_template_patterns": [
-            r'Lightweight ambient',
+            r'data-testid="signals-page"',
+            r'Ambient noise|ambient',
             r'snap.*motor_controller|motor_controller',  # real snap binding for motor
             r'Auto-quiet history',
         ],

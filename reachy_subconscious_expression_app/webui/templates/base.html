@@ -211,23 +211,11 @@
   {# Persistent overview strip — routing + state + sound on every page. #}
   {% include "_overview_strip.html" %}
 
-  {# Operational tabs only when not in Settings. Settings is gear-only (no tab). #}
-  {% if not in_settings %}
-  <nav data-testid="top-nav">
-    {% for group_label, group_items in nav_groups %}
-      {% if group_label %}<span class="nav-group-label">{{ group_label }}</span>{% endif %}
-      {% for slug, label in group_items %}
-        <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}">{{ label }}</a>
-      {% endfor %}
-      {% if not loop.last %}<span class="nav-sep">|</span>{% endif %}
-    {% endfor %}
-  </nav>
-  {% endif %}
-
+  {# Tabless home: no operational top-nav. Settings gear opens SETTINGS_NAV. #}
   {% if in_settings %}
   <nav class="subnav" data-testid="settings-subnav">
     <a href="/glance" data-testid="settings-back-live" class="nav-back"
-       title="Back to live dashboard">← Live</a>
+       title="Back to Operating Mode">← Home</a>
     <span class="nav-sep">|</span>
     {% for group_label, group_items in settings_nav %}
       <span class="nav-group-label">{{ group_label }}</span>

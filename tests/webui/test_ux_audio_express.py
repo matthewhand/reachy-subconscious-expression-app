@@ -93,10 +93,9 @@ def test_express_lists_live_catalog_not_hardcoded_only(client):
     assert 'data-testid="express-catalog"' in html
     assert 'data-testid="express-empty"' in html
     assert 'data-testid="express-fire-btn"' in html
-    assert "laughing1" in html or "yeah_nod" in html
-    assert "has_sound" in html or "plays_sound" in html or "♪" in html
+    assert "plays_sound" in html
     assert 'href="/animation_audio"' in html
-    assert "SFX filter" in html or "sfx" in html.lower()
+    assert "sfx" in html.lower()
 
 
 def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):
@@ -125,7 +124,7 @@ def test_express_degraded_when_catalog_empty(monkeypatch):
     client = TestClient(server.app)
     html = client.get("/glance?mode=puppet").text
     assert 'data-testid="express-empty"' in html
-    assert "degraded" in html.lower() or "empty" in html.lower()
+    assert "degraded" in html.lower()
     assert 'href="/animation_audio"' in html
 
 

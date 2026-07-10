@@ -41,23 +41,19 @@ def test_report_has_required_major_sections(report_text: str):
 def test_report_inventories_every_nav_tab(report_text: str):
     """Every major NAV / SETTINGS_NAV label from server.py appears in the report."""
     server = SERVER.read_text(encoding="utf-8")
-    # Live group (Overview is global chrome; Guard/Motors/Diary/Puppet not tabs)
-    for label in (
-        "Operating Mode", "Signals",
-    ):
-        assert label in report_text, f"Live tab {label!r} missing from report"
-    assert "Overview" in report_text  # documented as persistent chrome
+    # Tabless shell: home is Operating Mode; Signals is under Settings
+    assert "Operating Mode" in report_text
+    assert "Overview" in report_text  # persistent chrome
     assert "Guard" in report_text
-    for slug in (
-        "glance", "signals",
-    ):
-        assert f'("{slug}"' in server, f"nav slug {slug!r} missing from server.py"
-    assert '("glance", "Operating Mode")' in server
+    assert "Signals" in report_text
+    assert "HOME_SLUG" in server and "glance" in server
+    assert '("signals", "Signals")' in server  # SETTINGS_NAV
     nav_block = server.split("NAV_GROUPS")[1].split("SETTINGS_NAV")[0]
     assert '("diary"' not in nav_block
     assert '("motors"' not in nav_block
     assert '("guard"' not in nav_block
     assert '("overview"' not in nav_block
+    assert '("signals"' not in nav_block  # no longer a main tab
     # Settings-area pages (Voice labeled WIP in nav)
     for label in (
         "Personas", "Wake words", "Credentials", "Backends",
@@ -66,7 +62,6 @@ def test_report_inventories_every_nav_tab(report_text: str):
         assert label in report_text, f"Settings tab {label!r} missing from report"
     assert "Voice (WIP)" in report_text or "Voice" in report_text
     assert "Voice (WIP)" in server
-    # Template files for each operational/settings slug exist
     for slug in (
         "glance", "signals", "diary",
         "settings", "personas", "wake_words", "credentials", "backends", "voice",

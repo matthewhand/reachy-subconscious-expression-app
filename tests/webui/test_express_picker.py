@@ -73,7 +73,7 @@ def test_express_page_renders_with_both_catalogs(client):
     """Puppet panel (via /express redirect or /glance?mode=puppet)."""
     html = client.get("/glance?mode=puppet").text
     assert 'data-testid="panel-puppet"' in html
-    assert '@click="play' in html or 'play(' in html
+    assert "play(" in html
     assert 'data-testid="express-catalog"' in html
     assert 'data-testid="express-fire-btn"' in html
 

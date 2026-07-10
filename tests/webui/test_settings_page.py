@@ -134,38 +134,42 @@ def test_settings_subnav_lists_every_section(client):
 
 
 def test_subnav_present_on_config_sections_only(client):
-    """Config sections render the sub-nav and highlight the Settings tab;
-    Live tabs don't carry the sub-nav."""
-    r = client.get("/voice")
-    assert r.status_code == 200
-    assert 'data-testid="settings-subnav"' in r.text
-    for path in ("/glance", "/signals", "/diary"):
+    """Settings sections (incl. Signals) render sub-nav; home/diary do not."""
+    for path in ("/voice", "/signals", "/settings"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert 'data-testid="settings-subnav"' in r.text, path
+    for path in ("/glance", "/diary"):
         r = client.get(path)
         assert r.status_code == 200
         assert 'data-testid="settings-subnav"' not in r.text, path
 
 
-def test_top_nav_is_operational_tabs_only(client):
-    """Top nav is operational pages only; Settings is the gear, not a tab."""
+def test_tabless_shell_home_is_operating_mode(client):
+    """No operational top-nav tabs; home is /glance with topbar chrome only."""
     r = client.get("/glance")
     assert r.status_code == 200
-    for slug in ("glance", "signals"):
-        assert f'href="/{slug}"' in r.text, slug
+    assert 'data-testid="top-nav"' not in r.text
     assert 'href="/motors"' not in r.text
     assert 'href="/guard"' not in r.text
     assert 'href="/overview"' not in r.text
-    # Settings gear + diary icon in topbar, not main-nav tabs
     assert 'data-testid="topbar-settings"' in r.text
     assert 'data-testid="topbar-diary"' in r.text
     assert "Configure" not in r.text
-    assert 'data-testid="top-nav"' in r.text
-    nav = r.text.split('data-testid="top-nav"', 1)[1].split("</nav>", 1)[0]
-    assert 'href="/diary"' not in nav
     assert 'data-testid="settings-subnav"' not in r.text
-    assert 'href="/behaviours"' not in r.text
-    assert 'href="/backends"' not in r.text
-    # Overview is persistent chrome, not a tab
     assert 'data-testid="overview-strip"' in r.text
+    assert 'data-testid="operating-mode-page"' in r.text
+    # Signals lives under Settings, not a home tab
+    assert 'data-testid="settings-link-signals"' not in r.text
+
+
+def test_signals_is_settings_section(client):
+    """Signals moved into Settings sub-nav (Behaviour)."""
+    r = client.get("/signals")
+    assert r.status_code == 200
+    assert 'data-testid="settings-subnav"' in r.text
+    assert 'data-testid="settings-link-signals"' in r.text
+    assert 'data-testid="signals-page"' in r.text
 
 
 def test_settings_button_present_on_every_page(client):
@@ -199,38 +203,29 @@ def test_config_sections_still_work(client):
 
 
 def test_nav_buckets_separate_simple_from_settings(monkeypatch):
-    """VERIF: high-level buckets + in_settings enforce simple pages vs config.
-    Drives the shipped NAV_GROUPS / SETTINGS_SLUGS / _render logic.
-    Strict policy: violations==[] for ALL SIMPLE_LIVE_SLUGS including guard."""
+    """Tabless home: SIMPLE_LIVE is glance only; Signals is SETTINGS_SLUGS."""
     import reachy_subconscious_expression_app.webui.server as srv
     from reachy_subconscious_expression_app.webui import live_template_policy as policy
     import os
-    live = {s for _, items in srv.NAV_GROUPS for s, _ in items}
-    # Settings is not a top-nav tab — only SETTINGS_SLUGS / gear
-    assert "settings" not in live
-    assert "Configure" not in [g for g, _ in srv.NAV_GROUPS]
-    assert "Live" not in [g for g, _ in srv.NAV_GROUPS]
+    live_nav = {s for _, items in srv.NAV_GROUPS for s, _ in items}
+    assert live_nav == set()  # no operational top-nav tabs
+    assert srv.SIMPLE_LIVE_SLUGS == {srv.HOME_SLUG} == {"glance"}
     assert "settings" in srv.SETTINGS_SLUGS
+    assert "signals" in srv.SETTINGS_SLUGS
     assert len(srv.SETTINGS_SLUGS) >= 10
-    for s in ["glance", "signals"]:
-        assert s in live and s not in srv.SETTINGS_SLUGS
-    assert "diary" not in live
-    assert "motors" not in live
-    assert "guard" not in live
-    assert "overview" not in live
-    # gating test: use contract via policy for every simple live + behavior
+    assert "diary" not in live_nav
+    assert "motors" not in live_nav
+    assert "guard" not in live_nav
+    assert "overview" not in live_nav
     tmpl_dir = "reachy_subconscious_expression_app/webui/templates"
     for slug in sorted(list(policy.SIMPLE_LIVE_SLUGS) + ["behavior"]):
         path = os.path.join(tmpl_dir, slug + ".html")
         if os.path.exists(path):
             text = open(path).read()
-            # per strategy: only contract.check (which now folds remnants + empty anchors + script policy)
             cviols = contract.check(slug, text)
             assert cviols == [], f"{slug} contract violations: {cviols}"
-            # additionally per verif plan step2
             for bad in ("<form", "<select", "x-model", "personas-split", "Edit connectors", "config deleted"):
                 assert bad not in text.lower(), f"{slug} has remnant {bad}"
-    # drive the real gate: importing server must succeed
     import reachy_subconscious_expression_app.webui.server as _srv
     assert hasattr(_srv, "NAV_GROUPS")
     print("nav + policy test: separation and zero violations for shipped simple pages; contract enforced; gate passes")
@@ -321,8 +316,9 @@ def test_settings_is_gear_not_tab(client):
     # operational top-nav hidden on settings pages
     assert 'data-testid="top-nav"' not in t
     # settings still has section links
-    assert 'data-testid="settings-link-voice"' in t or 'href="/voice"' in t
+    assert 'href="/voice"' in t
 
     live = client.get("/glance").text
-    assert 'data-testid="top-nav"' in live
+    assert 'data-testid="top-nav"' not in live  # tabless home
     assert 'data-testid="settings-subnav"' not in live
+    assert 'data-testid="operating-mode-page"' in live

@@ -62,9 +62,9 @@ def test_all_six_tabs_render_html(client, path):
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
     assert "<html" in r.text
-    # overview strip is global chrome; operational nav still present on live pages
+    # overview strip + settings gear on every page
     assert 'data-testid="overview-strip"' in r.text
-    assert 'href="/glance"' in r.text or 'href="/settings"' in r.text
+    assert 'data-testid="topbar-settings"' in r.text
 
 
 def test_overview_url_redirects_to_operating_mode(client):
@@ -88,20 +88,19 @@ def test_overview_strip_on_every_page(client):
 
 
 def test_overview_shows_state_badge_routing_and_persona_map(client):
-    """Persistent overview strip: routing board + state."""
+    """Persistent overview strip: routing board + state (no top-nav tabs)."""
     html = client.get("/glance").text
     assert 'data-testid="overview-state-badge"' in html
     assert 'data-testid="routing-board"' in html
     assert 'data-testid="routing-row-tts"' in html
-    assert 'data-testid="top-nav"' in html
-    assert 'href="/signals"' in html  # tab bar, not overview jump
+    assert 'data-testid="top-nav"' not in html
 
 
 def test_overview_shows_live_state_badge(client):
     """Overview strip carries basic state badge on every page."""
-    html = client.get("/signals").text
+    html = client.get("/glance").text
     assert 'data-testid="overview-state-badge"' in html
-    assert "Settings" in html
+    assert 'data-testid="topbar-settings"' in html
 
 
 def test_wake_words_lists_at_least_the_default(client):
@@ -267,7 +266,7 @@ def test_guard_browse_all_is_paginated_not_load_everything(client):
 def test_guard_pager_controls_and_testids(client):
     """Guard lightweight (pager / full gallery in Settings)."""
     html = _guard_html_text(client)
-    assert "recent" in html.lower() or "guard-recent" in html
+    assert "guard-recent" in html
     assert "pan" in html
 
 
@@ -1098,11 +1097,15 @@ def test_glance_tab_renders_mode_pad_only(client):
     # contract checked solely in test_live_slug_gates.py
 
 
-def test_glance_appears_in_nav(client):
-    """Operating Mode (/glance) is wired into the Live nav group on every page."""
-    t = client.get("/signals").text
-    assert 'href="/glance"' in t
-    assert "Operating Mode" in t
+def test_glance_is_home_not_a_tab(client):
+    """Operating Mode is the default page; no main-nav tab bar."""
+    t = client.get("/glance").text
+    assert 'data-testid="operating-mode-page"' in t
+    assert 'data-testid="top-nav"' not in t
+    # Settings → Home still links back
+    s = client.get("/settings").text
+    assert 'href="/glance"' in s
+    assert 'data-testid="settings-back-live"' in s
 
 
 def test_glance_has_mode_switcher_buttons(client):
@@ -1112,17 +1115,19 @@ def test_glance_has_mode_switcher_buttons(client):
     assert 'role="tablist"' in t
     for tid in ("mode-sleep", "mode-wake", "mode-guard", "mode-puppet"):
         assert f'data-testid="{tid}"' in t
-    assert 'class="mode-tab"' in t or "mode-tab" in t
+    assert "mode-tab" in t
     assert "mode-tab--active" in t
     assert "mode-panel__blurb" in t
-    assert 'Sleep' in t and 'Active' in t and 'Puppet' in t
+    assert "Sleep" in t
+    assert "Active" in t
+    assert "Puppet" in t
     assert 'data-testid="mode-specifics"' in t
     assert 'data-testid="panel-puppet"' in t
     assert "selectMode('sleep')" in t
     assert "selectMode('puppet')" in t
-    # Tabs only switch panel — lifecycle verbs stay on panel buttons
+    # Mode tabs only switch panel — lifecycle verbs stay on panel buttons
     assert "selectMode" in t
-    assert "postVerb('/sleep'" in t or 'postVerb("/sleep"' in t
+    assert "postVerb('/sleep'" in t
     assert '/static/mode-poses/sleep.jpg' in t
     assert '/static/mode-poses/puppet.jpg' in t
 

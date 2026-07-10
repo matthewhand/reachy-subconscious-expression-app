@@ -57,10 +57,9 @@ pytestmark = [
 # — order matters for the user guide layout. Live tabs first, then the
 # Settings area sections in their sub-nav order.
 TABS = [
-    # Live (overview is persistent chrome; guard/motors in mode panels)
-    "glance", "signals",
-    # Settings — General / Models & voice / Identity / Extend
-    "settings",
+    # Home (tabless) + Settings sections (signals under Behaviour)
+    "glance",
+    "settings", "signals",
     "backends", "voice", "prompts",
     "personas", "wake_words", "credentials",
     "tools", "skills", "agents", "mcp_bridges", "integrations",

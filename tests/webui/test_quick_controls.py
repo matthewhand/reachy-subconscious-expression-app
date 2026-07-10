@@ -14,16 +14,12 @@ client = TestClient(server.app)
 
 
 def test_overview_strip_and_modes_cover_quick_actions():
-    """Global strip + Operating Mode replace the old Overview quick panel."""
-    strip = client.get("/signals").text
-    assert 'data-testid="overview-strip"' in strip
-    assert 'href="/settings"' in strip
-    assert 'href="/glance"' in strip
-
-    modes = client.get("/glance").text
-    assert 'data-testid="mode-sleep"' in modes
-    assert 'data-testid="mode-wake"' in modes
-    assert 'href="/settings"' in modes
+    """Global strip + Operating Mode home replace the old Overview quick panel."""
+    home = client.get("/glance").text
+    assert 'data-testid="overview-strip"' in home
+    assert 'data-testid="topbar-settings"' in home
+    assert 'data-testid="mode-sleep"' in home
+    assert 'data-testid="mode-wake"' in home
 
 
 def test_estop_is_destructive_global():
@@ -35,5 +31,5 @@ def test_estop_is_destructive_global():
 
 def test_listening_points_to_settings_area():
     """Listening complexity stays in Settings / Wake words."""
-    html = client.get("/signals").text
-    assert 'href="/settings"' in html
+    html = client.get("/settings").text
+    assert 'data-testid="topbar-settings"' in html

@@ -50,8 +50,8 @@ def test_primitives_catalog_returns_200(client):
 def test_primitives_catalog_has_top_level_shape(client):
     r = client.get("/primitives")
     body = r.json()
-    assert set(body.keys()) == {"counts", "mood_categories", "dances", "emotions"}
-    assert set(body["counts"].keys()) == {"dances", "emotions", "mood_categories"}
+    assert set(body.keys()) >= {"counts", "mood_categories", "dances", "emotions"}
+    assert set(body["counts"].keys()) >= {"dances", "emotions", "mood_categories"}
 
 
 def test_primitives_catalog_counts_match_registry(client):

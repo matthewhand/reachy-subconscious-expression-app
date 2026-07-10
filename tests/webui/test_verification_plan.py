@@ -24,24 +24,21 @@ def test_verification_plan_import_and_nav():
     assert hasattr(server_mod, "SIMPLE_LIVE_SLUGS")
     assert hasattr(server_mod, "NAV_GROUPS")
     assert hasattr(server_mod, "SETTINGS_NAV")
-    nav_live = [g for g in server_mod.NAV_GROUPS if g[0] == "Live"]
-    assert nav_live, "Live bucket missing"
-    nav_groups = server_mod.NAV_GROUPS
+    # Tabless shell: no operational top-nav items
+    live_items = [item for _, items in server_mod.NAV_GROUPS for item in items]
+    assert live_items == []
+    assert server_mod.SIMPLE_LIVE_SLUGS == {"glance"}
     settings_nav = server_mod.SETTINGS_NAV
-    # split to explicit loops (no 'or' expr near assert, per critical review)
-    has_configure = False
-    for g in nav_groups:
-        if "Configure" in str(g):
-            has_configure = True
-            break
     has_settings = False
+    has_signals = False
     for s in settings_nav:
         if "settings" in str(s).lower():
             has_settings = True
-            break
-    assert has_configure
+        if "signals" in str(s).lower():
+            has_signals = True
     assert has_settings
-    print("NAV/SETTINGS buckets present:", len(server_mod.NAV_GROUPS), "groups")
+    assert has_signals
+    print("SETTINGS buckets present:", len(server_mod.SETTINGS_NAV), "groups")
 
 
 SIMPLE_LIVE = sorted(list(server_mod.SIMPLE_LIVE_SLUGS)) + ["behavior"]

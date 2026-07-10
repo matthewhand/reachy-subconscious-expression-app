@@ -28,11 +28,11 @@ is tiered (`webui/auth.py`): **public** / **family** / **admin**, modes
 
 **Top-level nav** is two groups only (`webui/server.py` → `NAV_GROUPS`):
 
-| Group | Slugs (label) | Intent |
-|-------|---------------|--------|
-| **Live** | Operating Mode, Signals | Mode control + ambient monitoring |
-| **Settings** | via header gear only | Configuration surface (not a top tab) |
-| **Chrome** | Overview strip (every page, above tabs) | Routing board, state, sound layers |
+| Surface | How to open | Intent |
+|--------|-------------|--------|
+| **Home** | `/` → `/glance` (Operating Mode) | Mode tabs + specifics (default page) |
+| **Chrome** | always on | Overview strip, noise ticker, notif 🔔, diary 📓, settings ⚙, e-stop |
+| **Settings** | header ⚙ | Behaviour (incl. Signals), identity, integrations |
 
 **Settings sub-nav** (`SETTINGS_NAV`) appears only when `page ∈ SETTINGS_SLUGS`:
 
@@ -81,11 +81,10 @@ Always-on strip above the tab bar (`_overview_strip.html` via `base.html`):
 sound layers with deep links to Voice / Animation audio. Answer: “what is this
 robot wired to right now?” without leaving the page you’re on.
 
-#### Signals (`/signals`)
-Lightweight ambient + history: current noise class/RMS (poll `/state` ~3 s),
-auto-quiet history snippet, motor primitive name, optional 3D canvas. Tuning
-and full charts deferred to Settings. Optional **2D HUD** (M92) gated by
-`hud_2d` setting.
+#### Signals (`/signals` — under Settings)
+Ambient + history (noise class/RMS, auto-quiet history, motor primitive,
+optional 3D). Opened from Settings sub-nav (Behaviour → Signals), not a main
+tab. Optional **2D HUD** (M92) gated by `hud_2d` setting.
 
 #### Guard / Motors / Express (retired top-level tabs)
 **Guard**, **Motors**, and **Express** are no longer top-nav tabs.

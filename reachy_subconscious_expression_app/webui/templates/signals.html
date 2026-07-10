@@ -1,8 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
-<section>
+<section data-testid="signals-page">
   <h3>Signals</h3>
-  <div class="muted" style="font-size:11px">Lightweight ambient + history. Tuning, thresholds and full charts live in <a href="/settings">Settings</a>.</div>
+  <div class="muted" style="font-size:11px">
+    Ambient noise, auto-quiet history, motor primitive, optional 3D.
+    Thresholds and advanced tuning are under
+    <a href="/settings">Core &amp; behaviour</a>.
+  </div>
 
   <div x-data="signals()" x-init="load(); poll=setInterval(load,3000)" @destroy="clearInterval(poll)">
     <div x-show="amb">

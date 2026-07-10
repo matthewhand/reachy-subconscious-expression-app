@@ -357,24 +357,18 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 
 # ---------- helpers -------------------------------------------------------
 
-# Top nav: operational pages only. Configuration is NOT a tab — it opens via
-# the header gear (⚙ → /settings) and uses SETTINGS_NAV as an in-settings
-# sub-nav. `NAV` is derived for back-compat.
+# Tabless shell: no operational top-nav tabs. Home is Operating Mode (/glance).
+# Everything else is overview strip (always-on), mode specifics, topbar icons
+# (diary / settings), or SETTINGS_NAV sections. NAV_GROUPS kept empty for
+# back-compat with templates/tests that iterate it.
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
-    ("", [
-        ("glance", "Operating Mode"),
-        ("signals", "Signals"),
-        # Overview is persistent chrome (above the tab bar on every page).
-        # Guard / Puppet (+ motors) live under Operating Mode.
-        # Diary is topbar 📓 → /diary (not a main tab).
-    ]),
+    ("", []),
 ]
-# Explicit set of simple live pages for enforcement in rendering and tests.
-# Derived from NAV_GROUPS; policy module validates template content.
+HOME_SLUG = "glance"
+HOME_LABEL = "Operating Mode"
+# Explicit simple-live pages (not derived from empty NAV_GROUPS).
 from . import live_template_policy as _ltp
-SIMPLE_LIVE_SLUGS = {
-    slug for _, items in NAV_GROUPS for slug, _ in items
-}
+SIMPLE_LIVE_SLUGS = {HOME_SLUG}
 _ltp.SIMPLE_LIVE_SLUGS = SIMPLE_LIVE_SLUGS  # populate to avoid circular in policy
 
 # Import-time structural gate: delegate entirely to contract (via policy.violations)
@@ -403,13 +397,11 @@ def _enforce_simple_page(page: str):
     return page in SIMPLE_LIVE_SLUGS
 NAV = [item for _, items in NAV_GROUPS for item in items]
 
-# Settings-area sections. `/settings` itself is the Behaviour section
-# (registry toggles + quiet/notification controls); the other sections keep
-# their existing routes and templates — they just render under the Settings
-# tab with this sub-nav instead of owning top-level tabs.
+# Settings-area sections (gear ⚙). Includes ambient Signals (was a live tab).
 SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
     ("Behaviour", [
         ("settings", "Core & behaviour"),
+        ("signals", "Signals"),
     ]),
     ("Identity & models", [
         ("personas", "Personas"),
@@ -432,7 +424,9 @@ SETTINGS_SLUGS = {slug for _, items in SETTINGS_NAV for slug, _ in items}
 
 
 def _page_label(slug: str) -> str:
-    """Human nav label for a page slug (e.g. glance → Operating Mode)."""
+    """Human label for a page slug (e.g. glance → Operating Mode)."""
+    if slug == HOME_SLUG:
+        return HOME_LABEL
     for _, items in NAV_GROUPS:
         for s, lab in items:
             if s == slug:
