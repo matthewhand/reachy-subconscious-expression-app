@@ -35,10 +35,19 @@ Mismatch makes the robot sound like two characters. Announcement TTS is therefor
 - [x] Keep gate OFF by default (no auto-enable on “match”)
 - Residual: many notify/narrator paths still pin `announce_engine="piper"` — not flipped in Phase 1
 
-### Phase 2 — runtime
+### Phase 2 — runtime (production)
 - [x] On persona switch, sync announce **voice file** to `Persona.voice` (piper id) via `set_current_persona` → `set_voice_selection` — **does not** touch gate or engine file
-- [x] High-urgency notifies: already use persona via `announce_voice=None` + `resolve_announce_voice` when gate ON (no drainer pin; intro stays espeak)
-- [ ] Boot/guard self-announce optional and uses same mapping (boot still uses default persona by design)
+- [x] High-urgency / loud notifies: `announce_voice=None` on content desire → `resolve_announce_voice` maps current persona when gate ON; gate OFF suppresses speak (intro stays espeak)
+- [x] **System capability policy** (boot spiel, help wake-word, guard enter/exit): always **default persona** voice via `tts.announce_policy.system_capability_announce_voice` — Reachy-as-system, not the active character. Greets remain **current persona**.
+
+Policy table:
+
+| Path | Voice source |
+|------|----------------|
+| Persona wake greet | `current_persona().voice` |
+| Loud notify (no sender voice) | resolve → current persona / voice file |
+| Boot / help / guard mode lines | `default_persona().voice` (system) |
+| Master gate | default **OFF** (unchanged) |
 
 ### Phase 3 — WIP banner removal criteria
 Remove Voice WIP banner only when **all** are true:

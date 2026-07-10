@@ -117,5 +117,5 @@ def build_voice_matrix() -> dict[str, Any]:
         },
         "parity": parity,
         "parity_label": parity_label,
-        "phase": "2-persona-switch-voice-defaults",
+        "phase": "2-production",
     }

@@ -1306,24 +1306,28 @@ class Guardian:
 
     def _enqueue_announce_desire(self, text: str, *, reason: str,
                                  with_primitive: bool = True) -> None:
-        """Enqueue a spoken-announcement desire (gesture + TTS), in the default
-        persona's neutral voice — used for the boot announce and the help word.
+        """Enqueue a spoken system-capability announcement (gesture + TTS).
 
-        Distinct from ``_enqueue_greet_desire`` (a persona self-announcing on
-        wake): this is *Reachy itself* listing what it can do, so it always
-        uses the default persona's voice + welcoming gesture regardless of
-        which character is current.
+        Phase 2 policy (``tts.announce_policy``): boot, help wake-word, and
+        guard enter/exit always use the **default persona** voice/gesture —
+        Reachy-as-system — never the currently selected character.
+
+        Distinct from ``_enqueue_greet_desire`` (persona self-announce on wake
+        in *current* persona voice).
 
         M86: ``with_primitive=False`` makes the desire TTS-ONLY (no body
         primitive). Guard-mode announcements use this so the subconscious speaks
         but does NOT move motors while the patrol thread is the motor driver.
         """
         try:
-            p = default_persona()
-            voice = p.voice
-            gesture = p.wake_emotion
+            from ..tts.announce_policy import (
+                system_capability_announce_voice,
+                system_capability_wake_gesture,
+            )
+            voice = system_capability_announce_voice()
+            gesture = system_capability_wake_gesture()
         except Exception:
-            log.exception("default_persona() failed; announcing without voice/gesture")
+            log.exception("system capability voice lookup failed; announcing bare")
             voice = None
             gesture = None
         log.info("enqueue announce desire (reason=%s, %d chars, primitive=%s)",
