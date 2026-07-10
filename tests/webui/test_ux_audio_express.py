@@ -55,6 +55,10 @@ def test_state_exposes_audio_status(client):
     assert audio["animation_pick_filter"] in ("all", "silent", "sound")
     assert "announce_tts_label" in audio
     assert "animation_pick_label" in audio
+    assert "layers" in audio
+    assert "conversation" in audio["layers"]
+    assert audio["announce_tts_label"].startswith("announce:")
+    assert audio["animation_pick_label"].startswith("sfx:")
 
 
 def test_base_chrome_has_audio_chip_markers(client):
@@ -68,9 +72,12 @@ def test_base_chrome_has_audio_chip_markers(client):
 
 
 def test_overview_audio_block_has_deeplinks(client):
-    """Overview dual-audio block: live labels + always-visible deep links."""
+    """Overview sound-at-a-glance strip: three layers + deep links."""
     html = client.get("/overview").text
     assert 'data-testid="overview-audio-status"' in html
+    assert 'data-testid="overview-sound-chat"' in html
+    assert 'data-testid="overview-sound-announce"' in html
+    assert 'data-testid="overview-sound-sfx"' in html
     assert 'data-testid="overview-tts-label"' in html
     assert 'data-testid="overview-anim-filter-label"' in html
     assert 'data-testid="overview-link-animation-audio"' in html
@@ -78,6 +85,7 @@ def test_overview_audio_block_has_deeplinks(client):
     assert 'data-testid="overview-audio-pending"' in html
     assert 'href="/animation_audio"' in html
     assert 'href="/voice"' in html
+    assert "Sound layers" in html
 
 
 def test_express_lists_live_catalog_not_hardcoded_only(client):
@@ -85,17 +93,17 @@ def test_express_lists_live_catalog_not_hardcoded_only(client):
     assert 'data-testid="express-catalog"' in html
     assert 'data-testid="express-empty"' in html
     assert 'data-testid="express-fire-btn"' in html
-    assert "Quick expressions" in html
     # Server-baked catalog entries appear as data-name (live names, not only thoughtful1)
     assert "laughing1" in html or "yeah_nod" in html
     assert "has_sound" in html or "plays_sound" in html or "♪" in html
-    # Deep links: animation audio + voice + settings
+    # Sound-at-a-glance deep links: animation audio + voice + settings
     assert 'data-testid="express-deeplinks"' in html
     assert 'href="/settings"' in html
     assert 'href="/animation_audio"' in html
     assert 'href="/voice"' in html
     assert 'data-testid="express-link-animation-audio"' in html
     assert 'data-testid="express-link-voice"' in html
+    assert "SFX filter" in html or "sfx" in html.lower()
 
 
 def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):

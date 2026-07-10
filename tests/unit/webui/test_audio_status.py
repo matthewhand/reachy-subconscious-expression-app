@@ -26,11 +26,15 @@ def _isolate(tmp_path, monkeypatch):
 def test_build_audio_status_tts_off_default():
     st = audio_status.build_audio_status()
     assert st["announce_tts_enabled"] is False
-    assert "off" in st["announce_tts_label"].lower()
+    assert "announce: off" in st["announce_tts_label"].lower()
     assert st["animation_pick_filter"] == "all"
-    assert "anim:" in st["animation_pick_label"]
+    assert st["animation_pick_label"].startswith("sfx:")
     assert st["animation_counts"]["total"] == 105
-    assert "tts" in st["summary"]
+    assert "announce:" in st["summary"] and "sfx:" in st["summary"]
+    # Three-layer model for Sound-at-a-glance UX
+    assert set(st["layers"]) >= {"conversation", "announce", "animation"}
+    assert st["layers"]["announce"]["state"] == "off"
+    assert st["layers"]["conversation"]["state"] == "realtime"
 
 
 def test_build_audio_status_reflects_toggles(tmp_path, monkeypatch):
@@ -38,6 +42,8 @@ def test_build_audio_status_reflects_toggles(tmp_path, monkeypatch):
     aa.set_pick_filter("silent")
     st = audio_status.build_audio_status()
     assert st["announce_tts_enabled"] is True
-    assert "on" in st["announce_tts_label"].lower()
+    assert "announce: on" in st["announce_tts_label"].lower()
     assert st["animation_pick_filter"] == "silent"
-    assert "silent" in st["animation_pick_label"]
+    assert "sfx: silent" in st["animation_pick_label"]
+    assert st["layers"]["announce"]["state"] == "on"
+    assert st["layers"]["animation"]["state"] == "silent"

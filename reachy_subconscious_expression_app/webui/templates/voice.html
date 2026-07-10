@@ -2,32 +2,56 @@
 {% from "_macros.html" import state_badge, voice_label %}
 {% block content %}
 
-<section>
-  <h2>Voice (TTS) <span class="badge badge--idle" data-testid="voice-wip-badge">WIP</span></h2>
-  <p class="muted">
-    Pick the engine + voice the robot uses for spoken announcements.
-    Failover chain at speak-time: <strong>network</strong> (off-device, configurable) →
-    <strong>piper</strong> (on-device, neural) → <strong>espeak</strong> (fallback).
-    Supertonic is also on-device neural — alternate to piper.
+<section data-testid="voice-status-hero">
+  <h2>Announcement voice <span class="badge badge--idle" data-testid="voice-wip-badge">WIP</span></h2>
+  <p class="muted" style="font-size:12px;line-height:1.45;margin:4px 0 8px">
+    This page configures <strong>announcement TTS</strong> only (notifies, greets, motion speak).
+    <strong>Chat</strong> realtime voice is the conversation backend.
+    Motion <strong>SFX</strong> is on
+    <a href="/animation_audio">Animation audio</a>.
   </p>
-  <p class="t-danger" data-testid="voice-wip-notice" style="margin-top:8px">
-    <strong>WIP — default OFF.</strong> Announcement TTS does not match the conversation
-    agent’s realtime voice, so it is disabled by default (Settings → Announcement TTS).
-    Turn it on only for deliberate testing; the conversation agent’s own speech is
-    unaffected either way. Unification plan: <code>docs/VOICE_UNIFICATION.md</code>
-    (Phase 1: persona ↔ announce voice map).
+  {% if voice_matrix %}
+  <div class="sound-strip" style="font-size:12px;line-height:1.55;margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-2, transparent)"
+       data-testid="voice-status-strip">
+    <div data-testid="voice-status-gate">
+      Gate
+      <strong class="{{ 't-ok' if voice_matrix.announcement_tts.gate_enabled else 't-danger' }}">
+        {{ 'ON' if voice_matrix.announcement_tts.gate_enabled else 'OFF' }}
+      </strong>
+      {% if not voice_matrix.announcement_tts.gate_enabled %}
+      <span class="muted">— default; enable under Settings → Announcement TTS</span>
+      {% endif %}
+    </div>
+    <div class="muted">
+      Engine <code>{{ voice_matrix.announcement_tts.engine_id or '—' }}</code>
+      · voice <code>{{ voice_matrix.announcement_tts.voice or '—' }}</code>
+      · persona <strong>{{ voice_matrix.persona.name or '—' }}</strong>
+      (<code>{{ voice_matrix.persona.announce_voice_id or '—' }}</code>)
+    </div>
+    <div class="muted" style="font-size:11px" data-testid="voice-status-parity">
+      {{ voice_matrix.parity_label }}
+    </div>
+  </div>
+  {% endif %}
+  <p class="t-danger" data-testid="voice-wip-notice" style="margin-top:8px;font-size:12px;line-height:1.45">
+    <strong>Gate default OFF</strong> until chat and announce voices match.
+    Conversation speech is unaffected either way.
+    Plan: <code>docs/VOICE_UNIFICATION.md</code>.
   </p>
 </section>
 
 <section class="prompt-card" data-testid="voice-matrix">
-  <h3>Voice matrix <span class="badge badge--idle">read-only</span></h3>
-  <p class="muted" style="margin-bottom:8px">
-    Phase 1 snapshot: persona announce id vs announcement TTS selection vs conversation
-    realtime stack. JSON: <code>GET /voice/matrix</code>.
+  <h3>Status matrix <span class="badge badge--idle">read-only</span></h3>
+  <p class="muted" style="margin-bottom:8px;font-size:12px">
+    Chat vs announce vs selected TTS. API: <code>GET /voice/matrix</code>.
   </p>
   {% if voice_matrix %}
   <table class="backends" data-testid="voice-matrix-table">
     <tbody>
+      <tr>
+        <th scope="row">Chat voice</th>
+        <td data-testid="voice-matrix-conversation" class="muted">{{ voice_matrix.conversation.note }}</td>
+      </tr>
       <tr>
         <th scope="row">Active persona</th>
         <td data-testid="voice-matrix-persona">
@@ -36,7 +60,7 @@
         </td>
       </tr>
       <tr>
-        <th scope="row">Persona announce voice id</th>
+        <th scope="row">Persona announce id</th>
         <td data-testid="voice-matrix-persona-voice"><code>{{ voice_matrix.persona.announce_voice_id or '—' }}</code></td>
       </tr>
       <tr>
@@ -46,10 +70,6 @@
           · engine <code>{{ voice_matrix.announcement_tts.engine_id or '—' }}</code>
           · voice <code>{{ voice_matrix.announcement_tts.voice or '—' }}</code>
         </td>
-      </tr>
-      <tr>
-        <th scope="row">Conversation</th>
-        <td data-testid="voice-matrix-conversation" class="muted">{{ voice_matrix.conversation.note }}</td>
       </tr>
       <tr>
         <th scope="row">Parity</th>
@@ -62,6 +82,16 @@
   {% else %}
   <p class="muted" data-testid="voice-matrix-missing">Matrix unavailable.</p>
   {% endif %}
+</section>
+
+<section class="prompt-card" data-testid="voice-engines-intro">
+  <h3>Engines &amp; preview</h3>
+  <p class="muted" style="font-size:12px;line-height:1.45">
+    Failover at speak-time:
+    <strong>network</strong> → <strong>piper</strong> → <strong>espeak</strong>
+    (supertonic is an on-device alternate to piper).
+    Changes apply to the next announcement when the gate is ON.
+  </p>
 </section>
 
 <!-- M93 — structured network-TTS config panel (replaces the static env-var docs) -->

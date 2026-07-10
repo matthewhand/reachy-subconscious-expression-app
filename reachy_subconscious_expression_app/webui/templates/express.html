@@ -2,19 +2,19 @@
 {% block content %}
 <section>
   <h3>Express</h3>
-  <div class="muted" style="font-size:11px;line-height:1.45" data-testid="express-deeplinks">
-    Quick expressions from the live catalog.
-    Animation SFX:
-    <a href="/animation_audio" data-testid="express-link-animation-audio">Animation audio</a>
-    · Announcement TTS:
-    <a href="/voice" data-testid="express-link-voice">Voice</a>
-    · Full tuning in
-    <a href="/settings">Settings</a>.
+  <div class="sound-strip" style="font-size:11px;line-height:1.5;margin:6px 0" data-testid="express-deeplinks">
+    <div>Quick expressions — fire a one-shot move. Markers: <strong>♪</strong> plays SFX · <span class="muted">(sfx off)</span> has audio but muted.</div>
+    <div class="muted">
+      <strong>Chat</strong> voice is separate ·
+      <strong>Announce</strong> TTS → <a href="/voice" data-testid="express-link-voice">Voice</a> ·
+      <strong>SFX</strong> filter → <a href="/animation_audio" data-testid="express-link-animation-audio">Animation audio</a> ·
+      <a href="/settings">Settings</a>
+    </div>
   </div>
 
   <div x-data="expressLive({{ catalog|tojson }})" data-testid="express-panel">
     <div class="meta" style="font-size:11px;margin:6px 0" data-testid="express-audio-meta">
-      ambient filter <strong x-text="pickFilter"></strong>
+      SFX filter <strong x-text="pickFilter"></strong>
       · <span x-text="visible().length + ' shown'"></span>
       · <span class="muted"
               x-text="(catalog.counts && (catalog.counts.library_total || catalog.counts.total))

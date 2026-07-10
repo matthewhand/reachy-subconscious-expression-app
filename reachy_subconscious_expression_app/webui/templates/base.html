@@ -165,18 +165,22 @@
       <template x-if="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
         <span class="chip chip--quiet" title="Quiet mode active">quiet</span>
       </template>
-      <!-- Dual-audio visibility: announcement TTS gate + animation pick filter -->
+      <!-- Sound layers (not chat voice): announce TTS gate + animation SFX filter -->
       <template x-if="wsState && wsState.header && wsState.header.audio">
         <a href="/voice" class="chip"
            data-testid="chip-announce-tts"
            :class="wsState.header.audio.announce_tts_enabled ? 'chip--awake' : 'chip--sleeping'"
-           :title="'Announcement TTS ' + (wsState.header.audio.announce_tts_enabled ? 'ON' : 'OFF (WIP default)') + ' — Settings → Voice / Announcement TTS'"
+           :title="(wsState.header.audio.layers && wsState.header.audio.layers.announce
+             ? wsState.header.audio.layers.announce.note
+             : 'Announcement TTS') + ' — open Voice'"
            x-text="wsState.header.audio.announce_tts_label"></a>
       </template>
       <template x-if="wsState && wsState.header && wsState.header.audio">
         <a href="/animation_audio" class="chip chip--voice"
            data-testid="chip-anim-filter"
-           :title="'Animation pick filter: ' + (wsState.header.audio.animation_pick_filter || 'all') + ' — Settings → Animation audio'"
+           :title="(wsState.header.audio.layers && wsState.header.audio.layers.animation
+             ? wsState.header.audio.layers.animation.note
+             : 'Animation SFX filter') + ' — open Animation audio'"
            x-text="wsState.header.audio.animation_pick_label"></a>
       </template>
       <template x-if="wsState && wsState.current_milestone">

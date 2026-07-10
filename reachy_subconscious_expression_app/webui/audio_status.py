@@ -1,13 +1,17 @@
 """Operator-facing dual-audio status for Live chrome / Overview / Express.
 
-Two independent sound stacks confuse operators when invisible:
+Three independent sound layers confuse operators when invisible:
 
-1. **Announcement TTS** (subconscious speak / notify) — master gate, default OFF.
-2. **Animation sidecars** — per-primitive SFX + ambient pick filter
+1. **Conversation realtime** — chat backend voice (not this TTS stack).
+2. **Announcement TTS** — subconscious speak / notify; master gate, default OFF.
+3. **Animation sidecars** — per-primitive SFX + ambient pick filter
    (all / silent / sound).
 
 This module builds a small JSON payload for ``/state``, ``/ws/state`` header
 chips, and any other consumer. Pure functions — unit-testable without HTTP.
+
+Labels use **announce:** / **sfx:** wording so chips are not read as the
+conversation voice.
 """
 
 from __future__ import annotations
@@ -43,15 +47,46 @@ def build_audio_status() -> dict[str, Any]:
     except Exception:
         pass
 
-    # Short labels for chips
-    tts_label = "tts on" if announce_on else "tts off"
+    # Chip labels — distinct from conversation "voice" chip (engine id).
+    tts_label = "announce: on" if announce_on else "announce: off"
     filt = str(pick_filter or "all")
     if filt == "silent":
-        pick_label = "anim: silent"
+        pick_label = "sfx: silent"
     elif filt == "sound":
-        pick_label = "anim: sound"
+        pick_label = "sfx: sound"
     else:
-        pick_label = "anim: all"
+        pick_label = "sfx: all"
+
+    layers = {
+        "conversation": {
+            "id": "conversation",
+            "title": "Chat voice",
+            "state": "realtime",
+            "label": "chat · realtime",
+            "note": "Conversation-agent session voice — not announcement TTS.",
+            "href": None,
+        },
+        "announce": {
+            "id": "announce",
+            "title": "Announcement TTS",
+            "state": "on" if announce_on else "off",
+            "label": tts_label,
+            "note": (
+                "Notifications, greets, motion announce_text. "
+                "Master gate default OFF (WIP)."
+            ),
+            "href": "/voice",
+        },
+        "animation": {
+            "id": "animation",
+            "title": "Animation SFX",
+            "state": filt,
+            "label": pick_label,
+            "note": "Motion sidecar .ogg/.wav; ambient pick filter.",
+            "href": "/animation_audio",
+            "counts": counts,
+        },
+    }
 
     return {
         "announce_tts_enabled": announce_on,
@@ -59,6 +94,7 @@ def build_audio_status() -> dict[str, Any]:
         "animation_pick_filter": filt,
         "animation_pick_label": pick_label,
         "animation_counts": counts,
+        "layers": layers,
         # Convenience for Overview one-liner
         "summary": f"{tts_label} · {pick_label}",
     }
