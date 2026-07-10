@@ -1,4 +1,4 @@
-"""Tests for the Motors lock-diagram tab + /motor_locks snapshot."""
+"""Motors controls folded under Operating Mode Puppet + /motor_locks snapshot."""
 
 from __future__ import annotations
 
@@ -14,18 +14,29 @@ def client():
     return TestClient(server.app)
 
 
-def test_motors_tab_renders(client):
-    """Motors Live is minimal direct actions (contract in gates only)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "motors")
-    # contract check sole in gates
-    assert 'href="/settings"' in html
-    assert 'simulate' in html  # has actions
+def test_motors_url_redirects_to_puppet(client):
+    """Legacy /motors bookmarks land on Operating Mode Puppet."""
+    r = client.get("/motors", follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == "/glance?mode=puppet"
 
 
-def test_motors_tab_in_nav(client):
+def test_motors_not_in_top_nav(client):
+    """Top nav must not link the retired Motors tab."""
     r = client.get("/overview")
-    assert 'href="/motors"' in r.text
+    assert 'href="/motors"' not in r.text
+
+
+def test_puppet_panel_has_motor_controls(client):
+    """Motor direct actions live under Puppet specifics."""
+    html = client.get("/glance?mode=puppet").text
+    assert 'data-testid="panel-puppet"' in html
+    assert 'data-testid="puppet-motors"' in html
+    assert 'data-testid="simulate-wake-btn"' in html
+    assert 'data-testid="simulate-text-btn"' in html
+    assert 'data-testid="puppet-reset-head"' in html
+    assert 'data-testid="puppet-stand"' in html
+    assert 'href="/settings"' in html
 
 
 def test_motor_locks_endpoint_shape(client):

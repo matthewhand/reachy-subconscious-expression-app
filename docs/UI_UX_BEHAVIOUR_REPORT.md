@@ -30,8 +30,8 @@ is tiered (`webui/auth.py`): **public** / **family** / **admin**, modes
 
 | Group | Slugs (label) | Intent |
 |-------|---------------|--------|
-| **Live** | Glance, Overview, Signals, Guard, Motors, Diary, Express | Lightweight monitoring, live views, direct actions |
-| **Configure** | Settings | Single entry into the configuration surface |
+| **Live** | Operating Mode, Overview, Signals, Guard | Lightweight monitoring, live views, direct actions |
+| **Settings** | via header gear only | Configuration surface (not a top tab) |
 
 **Settings sub-nav** (`SETTINGS_NAV`) appears only when `page ∈ SETTINGS_SLUGS`:
 
@@ -64,8 +64,10 @@ buried in a single tab.
 ### 1.3 Live pages (purpose + major controls)
 
 #### Operating Mode (`/glance`)
-Phone-friendly **mode pad**: Sleep · Active (wake) · Guard. Sleep/Active POST
-to control routes; Guard opens the Guard page. State is in the top-bar chips.
+Phone-friendly **mode pad**: Sleep · Active · Guard · **Puppet**. Sleep/Active
+POST to control routes; Guard has enter/exit + link to full Guard page; Puppet
+holds expression fire/preview and motor direct-actions (reset head, stand,
+simulate wake/text). State is in the top-bar chips.
 
 #### Overview (`/overview`)
 Landing-style dashboard: **routing board** (which engines/backends are local /
@@ -89,17 +91,15 @@ Sentry operator surface:
 - Guard-on-boot and express-on-detection live in Settings registry (also
   reachable from behaviour/vision settings).
 
-#### Motors (`/motors`)
-Motor-oriented diagnostics / simulation: e.g. **Simulate wake**, **Send text**
-for testing the control path without the mic.
+#### Motors / Express (retired top-level tabs)
+**Motors** and **Express** are no longer top-nav tabs. Both redirect to
+Operating Mode Puppet (`/glance?mode=puppet`). Motor pose helpers and
+simulate wake/text live under the Puppet panel; expression catalog + Fire /
+Preview live there too. `/motor_locks` JSON remains for lock diagnostics.
 
 #### Diary (`/diary`)
-Activity diary of recent primitives / head pose outcomes (curation of what left
-the head level vs down). Read-oriented log for operators.
-
-#### Express (`/express`)
-Fire a one-shot emotion/primitive (e.g. Thoughtful, Nod) through the express
-API → desires queue. Disabled messaging when motor controller offline.
+Activity diary of recent primitives / head pose outcomes (still at `/diary`,
+not a top-level tab).
 
 ### 1.4 Configure / Settings pages
 

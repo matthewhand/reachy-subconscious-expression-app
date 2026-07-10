@@ -170,12 +170,10 @@ def test_signals_tab_renders_m59_panels(client):
 
 
 def test_motors_tab_renders_m59_estops(client):
-    """Motors live minimal + e-stops global in base (contract in gates only)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "motors")
-    # contract check moved to sole caller test_live_slug_gates.py
+    """E-stops stay global in base; motor sim lives under Puppet."""
+    html = client.get("/glance?mode=puppet").text
     assert 'terminate_motors' in html
     assert '/control/terminate' in html
     assert 'e-stop' in html.lower()
-    assert 'simulate' in html
-    assert 'settings' in html.lower()  # has actions (split)
+    assert 'data-testid="simulate-wake-btn"' in html
+    assert 'settings' in html.lower()

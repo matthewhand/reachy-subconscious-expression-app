@@ -54,7 +54,7 @@ def test_ws_state_payload_includes_ambient_noise():
 @pytest.mark.parametrize("path", [
     "/overview", "/wake_words", "/backends", "/tools",
     "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges", "/skills",
-    "/guard", "/motors", "/diary", "/settings",
+    "/guard", "/diary", "/settings",
     "/behaviours",  # redirects to /settings (folded into the Settings area)
 ])
 def test_all_six_tabs_render_html(client, path):
@@ -930,13 +930,15 @@ def _sim_inject_isolation(tmp_path, monkeypatch):
 
 
 def test_motors_renders_simulation_panel(client):
-    """The Motors tab carries simulation direct action buttons (simplified for Live structure)."""
-    r = client.get("/motors")
+    """Simulation buttons live under Puppet; /motors redirects there."""
+    r = client.get("/motors", follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == "/glance?mode=puppet"
+    r = client.get("/glance?mode=puppet")
     assert r.status_code == 200
     assert 'data-testid="simulate-wake-btn"' in r.text
     assert 'data-testid="simulate-text-btn"' in r.text
-    # text input may be simplified away in lightweight version
-    # ...and Signals no longer embeds them
+    # Signals still does not embed them
     r = client.get("/signals")
     assert 'data-testid="simulate-wake-btn"' not in r.text
 

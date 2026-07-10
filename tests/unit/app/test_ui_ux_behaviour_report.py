@@ -41,18 +41,20 @@ def test_report_has_required_major_sections(report_text: str):
 def test_report_inventories_every_nav_tab(report_text: str):
     """Every major NAV / SETTINGS_NAV label from server.py appears in the report."""
     server = SERVER.read_text(encoding="utf-8")
-    # Live group
+    # Live group (Motors/Diary/Express are not top-level tabs)
     for label in (
-        "Operating Mode", "Overview", "Signals", "Guard", "Motors",
+        "Operating Mode", "Overview", "Signals", "Guard",
     ):
         assert label in report_text, f"Live tab {label!r} missing from report"
     # Slug may differ from label (Operating Mode → /glance; Diary/Puppet not tabs)
     for slug in (
-        "glance", "overview", "signals", "guard", "motors",
+        "glance", "overview", "signals", "guard",
     ):
         assert f'("{slug}"' in server, f"nav slug {slug!r} missing from server.py"
     assert '("glance", "Operating Mode")' in server
-    assert '("diary"' not in server.split("NAV_GROUPS")[1].split("SETTINGS_NAV")[0]
+    nav_block = server.split("NAV_GROUPS")[1].split("SETTINGS_NAV")[0]
+    assert '("diary"' not in nav_block
+    assert '("motors"' not in nav_block
     # Settings-area pages (Voice labeled WIP in nav)
     for label in (
         "Personas", "Wake words", "Credentials", "Backends",
@@ -63,7 +65,7 @@ def test_report_inventories_every_nav_tab(report_text: str):
     assert "Voice (WIP)" in server
     # Template files for each operational/settings slug exist
     for slug in (
-        "glance", "overview", "signals", "guard", "motors", "diary",
+        "glance", "overview", "signals", "guard", "diary",
         "settings", "personas", "wake_words", "credentials", "backends", "voice",
         "prompts", "tools", "skills", "agents", "mcp_bridges", "integrations",
     ):

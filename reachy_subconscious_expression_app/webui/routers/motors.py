@@ -1,21 +1,15 @@
-"""Motor-lock diagram tab — a live SVG of which process holds each motor group.
+"""Motor locks API + legacy /motors redirect.
 
-Shows the three motor groups (antenna / head / base) and draws a dotted line
-from each to the process currently holding it (subconscious or guard patrol),
-animated while that group is actively driving. Makes the single-owner locking
-visible: e.g. in guard mode the base is locked to the patrol the whole time,
-while head/antenna light up during an expression / head-track / reset.
-
-The live snapshot is computed server-side in :func:`motor_locks_snapshot` from
-the guardian state + the motor-state file, via the canonical model in
-``motor_groups.py`` (so the diagram and the exclusivity tests share one source
-of truth). ``register(app)`` follows the M53 pattern.
+``GET /motors`` redirects to Operating Mode Puppet (motor direct-actions live
+there). ``GET /motor_locks`` still serves the live per-group lock snapshot
+computed server-side from guardian state + motor-state via
+``motor_groups.py``.
 """
 
 from __future__ import annotations
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
 
 def motor_locks_snapshot() -> dict:
@@ -49,25 +43,13 @@ def motor_locks_snapshot() -> dict:
 def register(app) -> None:
     from .. import server as S
 
-    _render = S._render
     _FAMILY = S._FAMILY
 
-    @app.get("/motors", response_class=HTMLResponse, tags=["webui"],
-             dependencies=_FAMILY)
-    async def motors(request: Request) -> HTMLResponse:
-        """Render the Motors tab: the lock diagram (data via /motor_locks)
-        plus the operator controls (reset head, M71 simulation, e-stops) that
-        moved here from Signals. The armed wake models feed the
-        "simulate wake" picker."""
-        try:
-            from reachy_subconscious_expression_app.guardian.orchestrator import (
-                resolve_wake_models,
-            )
-            wake_models = list(resolve_wake_models())
-        except Exception:
-            S.log.debug("resolve_wake_models failed for motors page", exc_info=True)
-            wake_models = []
-        return _render(request, "motors", wake_models=wake_models)
+    @app.get("/motors", tags=["webui"], dependencies=_FAMILY)
+    async def motors(request: Request):
+        """Legacy Motors URL → Operating Mode Puppet panel (motor controls)."""
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url="/glance?mode=puppet", status_code=307)
 
     @app.get("/motor_locks", tags=["webui"], dependencies=_FAMILY)
     async def motor_locks() -> JSONResponse:

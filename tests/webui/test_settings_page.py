@@ -139,7 +139,7 @@ def test_subnav_present_on_config_sections_only(client):
     r = client.get("/voice")
     assert r.status_code == 200
     assert 'data-testid="settings-subnav"' in r.text
-    for path in ("/overview", "/signals", "/motors", "/diary"):
+    for path in ("/overview", "/signals", "/diary"):
         r = client.get(path)
         assert r.status_code == 200
         assert 'data-testid="settings-subnav"' not in r.text, path
@@ -149,9 +149,10 @@ def test_top_nav_is_operational_tabs_only(client):
     """Top nav is operational pages only; Settings is the gear, not a tab."""
     r = client.get("/overview")
     assert r.status_code == 200
-    for slug in ("glance", "overview", "signals", "guard", "motors"):
+    for slug in ("glance", "overview", "signals", "guard"):
         assert f'href="/{slug}"' in r.text, slug
     assert 'href="/diary"' not in r.text
+    assert 'href="/motors"' not in r.text
     # Settings still reachable via gear, not as a main-nav tab label
     assert 'data-testid="topbar-settings"' in r.text
     assert "Configure" not in r.text
@@ -206,9 +207,10 @@ def test_nav_buckets_separate_simple_from_settings(monkeypatch):
     assert "Live" not in [g for g, _ in srv.NAV_GROUPS]
     assert "settings" in srv.SETTINGS_SLUGS
     assert len(srv.SETTINGS_SLUGS) >= 10
-    for s in ["glance", "overview", "signals", "motors"]:
+    for s in ["glance", "overview", "signals", "guard"]:
         assert s in live and s not in srv.SETTINGS_SLUGS
     assert "diary" not in live
+    assert "motors" not in live
     # gating test: use contract via policy for every simple live + behavior
     tmpl_dir = "reachy_subconscious_expression_app/webui/templates"
     for slug in sorted(list(policy.SIMPLE_LIVE_SLUGS) + ["behavior"]):

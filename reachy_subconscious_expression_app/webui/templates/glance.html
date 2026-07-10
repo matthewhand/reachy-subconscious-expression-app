@@ -102,10 +102,10 @@
         </div>
       </div>
 
-      {# ---- Puppet (was Express) ---- #}
+      {# ---- Puppet (was Express + Motors) ---- #}
       <div x-show="mode==='puppet'" data-testid="panel-puppet" x-cloak>
         <div style="font-size:13px;margin-bottom:6px"><strong>Puppet</strong>
-          <span class="muted" style="font-size:11px"> — direct expression control</span>
+          <span class="muted" style="font-size:11px"> — direct expression + motor control</span>
         </div>
         <p class="muted" style="font-size:11px;line-height:1.4;margin:0 0 8px">
           Fire one-shot moves. ♪ = SFX plays · (sfx off) = muted sidecar.
@@ -167,6 +167,29 @@
           <span :class="fireOk===false ? 't-danger' : 'muted'" style="font-size:11px"
                 x-text="res" data-testid="express-result"></span>
         </div>
+
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border,#333)"
+             data-testid="puppet-motors">
+          <div style="font-size:12px;margin-bottom:6px"><strong>Motors</strong>
+            <span class="muted" style="font-size:11px"> — direct pose / sim</span>
+          </div>
+          <p class="muted" style="font-size:11px;line-height:1.4;margin:0 0 8px">
+            Pose helpers and control-path simulation. E-stop stays in the header.
+            Advanced tuning in <a href="/settings">Settings</a>.
+          </p>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
+            <button type="button" class="btn" data-testid="puppet-reset-head"
+                    @click="resetHead()">Reset head</button>
+            <button type="button" class="btn" data-testid="puppet-stand"
+                    @click="stand()">Stand straight</button>
+            <button type="button" class="btn" data-testid="simulate-wake-btn"
+                    @click="simulateWake()">Simulate wake</button>
+            <button type="button" class="btn" data-testid="simulate-text-btn"
+                    @click="simulateText()">Send text</button>
+          </div>
+          <div class="muted" style="font-size:11px" x-text="motorRes"
+               data-testid="puppet-motors-result"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -185,6 +208,7 @@ function expressLive(cat) {
     previewBusy: false,
     fireOk: null,
     res: '',
+    motorRes: '',
     pool() {
       return (this.kind === 'dance' ? this.catalog.dances : this.catalog.emotions) || [];
     },
@@ -231,6 +255,27 @@ function expressLive(cat) {
         this.fireBusy = false;
         this.previewBusy = false;
       }
+    },
+    async resetHead() {
+      const r = await fetch('/control/reset_head', { method: 'POST' });
+      this.motorRes = (await r.json()).ok ? 'reset head ok' : 'reset head err';
+    },
+    async stand() {
+      const r = await fetch('/control/stand_up_straight', { method: 'POST' });
+      this.motorRes = (await r.json()).ok ? 'stand ok' : 'stand err';
+    },
+    async simulateWake() {
+      const fd = new FormData(); fd.append('model', 'okay_nabu');
+      const r = await fetch('/simulate/wake', { method: 'POST', body: fd });
+      const b = await r.json().catch(() => ({}));
+      this.motorRes = (r.ok && b.ok) ? 'sim wake ok' : 'sim wake fail';
+    },
+    async simulateText() {
+      const fd = new FormData();
+      fd.append('text', 'hello from puppet'); fd.append('role', 'user');
+      const r = await fetch('/simulate/text', { method: 'POST', body: fd });
+      const b = await r.json().catch(() => ({}));
+      this.motorRes = (r.ok && b.ok) ? 'sim text ok' : 'sim text fail';
     },
   };
 }

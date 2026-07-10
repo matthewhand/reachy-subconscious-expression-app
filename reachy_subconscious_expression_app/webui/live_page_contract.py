@@ -52,12 +52,9 @@ SLUG_SIBLING_TESTS: Dict[str, List[str]] = {
         "tests/webui/test_topbar_thumb.py",
         "tests/webui/test_webui.py",
     ],
+    # Motors tab retired — motor controls live under Operating Mode Puppet.
     "motors": [
-        "tests/webui/test_live_panel.py",
         "tests/webui/test_motors_tab.py",
-        "tests/webui/test_settings_page.py",
-        "tests/webui/test_template_xdata_integrity.py",
-        "tests/webui/test_webui.py",
     ],
     "diary": ["tests/webui/test_settings_page.py", "tests/webui/test_webui.py"],
     "express": [
@@ -98,7 +95,7 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        "max_lines": 320,
+        "max_lines": 380,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',
@@ -109,6 +106,9 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="mode-specifics"',
             r'data-testid="panel-puppet"',
             r'data-testid="express-catalog"',
+            r'data-testid="puppet-motors"',
+            r'data-testid="simulate-wake-btn"',
+            r'data-testid="simulate-text-btn"',
             r"selectMode\('sleep'\)",
             r"selectMode\('puppet'\)",
         ],
@@ -139,13 +139,12 @@ CONTRACTS: Dict[str, dict] = {
         # per strategy: if reachy-3d id present, must load the live 3d script (functional monitoring, not dead placeholder)
         "required_script_if_id": {"reachy-3d": "robot_3d.js"},
     },
+    # Motors page retired (redirects to Puppet). Keep stub contract so legacy
+    # template file, if present, is not gated as a live page.
     "motors": {
         "max_lines": 150,
         "max_xdata": 1,
-        "required_template_patterns": [
-            r'data-testid="simulate-wake-btn"',
-            r'data-testid="simulate-text-btn"',
-        ],
+        "required_template_patterns": [],
     },
     "express": {
         "max_lines": 160,
