@@ -1074,13 +1074,16 @@ def test_control_stand_up_straight_queues_desire(client, _isolated_desires_queue
     assert obj["intent"] == "calm"
 
 
-def test_glance_tab_renders_mode_and_journal(client):
-    """Glance contract compliant: mode + journal markers + no config."""
+def test_glance_tab_renders_mode_pad_only(client):
+    """Glance is mode pad + state badge — no journal/detection filler."""
     r = client.get("/glance")
     assert r.status_code == 200
     t = r.text
     assert 'data-testid="glance-mode"' in t
-    assert 'data-testid="glance-journal"' in t
+    assert 'data-testid="glance-journal"' not in t
+    assert 'data-testid="glance-detection"' not in t
+    assert 'Recent activity logged' not in t
+    assert 'Detection present' not in t
     # contract checked solely in test_live_slug_gates.py
 
 
@@ -1101,7 +1104,6 @@ def test_glance_has_mode_switcher_buttons(client):
     assert "postMode('/sleep'" in t or 'postMode("/sleep"' in t
     assert "postMode('/wake'" in t or 'postMode("/wake"' in t
     assert 'method: \'POST\'' in t or 'method: "POST"' in t
-    assert 'href="/overview"' in t
     # contract checked solely in test_live_slug_gates.py
 
 
@@ -1198,13 +1200,9 @@ def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch
     assert not u
 
 
-def test_glance_active_panel_has_image_vector_component(client):
-    """Glance has monitoring detection markers (read-only)."""
+def test_glance_has_no_detection_filler_panel(client):
+    """Detection endpoints remain; Glance UI no longer shows the filler block."""
     t = client.get("/glance").text
-    assert 'data-testid="glance-detection"' in t
-    assert 'active/last_detection' in t
-    assert 'yaw' in t and 'pitch' in t
-    # contract checked solely in test_live_slug_gates.py
-    assert 'yaw_delta' in t
-    assert 'pitch' in t
-    # note: static monitoring (no x-show, simple live)
+    assert 'data-testid="glance-detection"' not in t
+    assert 'Detection present' not in t
+    assert 'See full in Signals' not in t

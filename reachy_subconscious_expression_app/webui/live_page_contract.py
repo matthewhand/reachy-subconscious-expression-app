@@ -104,9 +104,9 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="glance-mode"',
             r'data-testid="mode-sleep"',
             r'data-testid="mode-wake"',
-            r'data-testid="glance-journal"',
-            r'data-testid="glance-detection"',
-            r'href="/settings"',
+            r'data-testid="mode-guard"',
+            r"postMode\('/sleep'",
+            r"postMode\('/wake'",
         ],
     },
     "overview": {
