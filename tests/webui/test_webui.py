@@ -1088,22 +1088,29 @@ def test_glance_tab_renders_mode_pad_only(client):
 
 
 def test_glance_appears_in_nav(client):
-    """Glance is wired into the Live nav group on every page."""
-    assert 'href="/glance"' in client.get("/overview").text
+    """Operating Mode (/glance) is wired into the Live nav group on every page."""
+    t = client.get("/overview").text
+    assert 'href="/glance"' in t
+    assert "Operating Mode" in t
 
 
 def test_glance_has_mode_switcher_buttons(client):
-    """Glance mode pad: Sleep / Active / Guard (exit-guard removed — use Guard page)."""
+    """Operating Mode pad: Sleep / Active / Guard with pose assets."""
     t = client.get("/glance").text
     for tid in ("mode-sleep", "mode-wake", "mode-guard"):
         assert f'data-testid="{tid}"' in t
     assert 'Sleep' in t and 'Active' in t
+    assert 'Operating Mode' in t
     assert 'data-testid="mode-exit-guard"' not in t
     assert 'Exit Guard' not in t
     # Sleep/Active must POST (GET /sleep|/wake is 405 Method Not Allowed)
     assert "postMode('/sleep'" in t or 'postMode("/sleep"' in t
     assert "postMode('/wake'" in t or 'postMode("/wake"' in t
     assert 'method: \'POST\'' in t or 'method: "POST"' in t
+    # Sample pose icons for the three modes
+    assert '/static/mode-poses/sleep.jpg' in t
+    assert '/static/mode-poses/active.jpg' in t
+    assert '/static/mode-poses/guard.jpg' in t
     # contract checked solely in test_live_slug_gates.py
 
 

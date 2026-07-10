@@ -1,11 +1,7 @@
-"""Glance tab — a stripped-down at-a-glance view.
+"""Operating Mode tab (URL ``/glance``) — Sleep / Active / Guard pad.
 
-For when the full dashboard is more than you need: just the current mode
-(asleep / idle / in conversation / on guard) and the last few diary entries.
-Render-only — it reuses the existing ``/state``, ``/guard/status`` and
-``/diary/data`` endpoints client-side, so there is no new data plumbing here.
-
-Added: active last detection serving for image+vector component (person yaw / face pitch).
+Minimal live control surface. Detection image routes for Glance-era UI still
+live here; the pad itself is mode-only.
 """
 
 from __future__ import annotations

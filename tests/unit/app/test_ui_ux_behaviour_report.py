@@ -43,14 +43,15 @@ def test_report_inventories_every_nav_tab(report_text: str):
     server = SERVER.read_text(encoding="utf-8")
     # Live group
     for label in (
-        "Glance", "Overview", "Signals", "Guard", "Motors", "Diary", "Express",
+        "Operating Mode", "Overview", "Signals", "Guard", "Motors", "Diary", "Express",
     ):
         assert label in report_text, f"Live tab {label!r} missing from report"
-        assert f'("{label.lower() if label != "Express" else "express"}"' in server.replace(
-            "Express", "express"
-        ) or label.lower() in {
-            "glance", "overview", "signals", "guard", "motors", "diary", "express",
-        }
+    # Slug may differ from label (Operating Mode → /glance)
+    for slug in (
+        "glance", "overview", "signals", "guard", "motors", "diary", "express",
+    ):
+        assert f'("{slug}"' in server, f"nav slug {slug!r} missing from server.py"
+    assert '("glance", "Operating Mode")' in server
     # Settings-area pages (Voice labeled WIP in nav)
     for label in (
         "Personas", "Wake words", "Credentials", "Backends",

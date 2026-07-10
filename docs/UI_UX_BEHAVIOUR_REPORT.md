@@ -63,10 +63,9 @@ buried in a single tab.
 
 ### 1.3 Live pages (purpose + major controls)
 
-#### Glance (`/glance`)
-Phone-friendly **mode pad**: Sleep · Active (wake) · Guard · Exit Guard — each
-is a link to the control routes. Shows coarse state + last active detection
-thumb. Minimal; points to Settings for tuning.
+#### Operating Mode (`/glance`)
+Phone-friendly **mode pad**: Sleep · Active (wake) · Guard. Sleep/Active POST
+to control routes; Guard opens the Guard page. State is in the top-bar chips.
 
 #### Overview (`/overview`)
 Landing-style dashboard: **routing board** (which engines/backends are local /

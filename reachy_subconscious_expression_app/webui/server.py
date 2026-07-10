@@ -364,7 +364,7 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 # separation. `NAV` is derived for back-compat.
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("Live", [
-        ("glance", "Glance"),
+        ("glance", "Operating Mode"),
         ("overview", "Overview"),
         ("signals", "Signals"),
         ("guard", "Guard"),
@@ -436,10 +436,24 @@ SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
 SETTINGS_SLUGS = {slug for _, items in SETTINGS_NAV for slug, _ in items}
 
 
+def _page_label(slug: str) -> str:
+    """Human nav label for a page slug (e.g. glance → Operating Mode)."""
+    for _, items in NAV_GROUPS:
+        for s, lab in items:
+            if s == slug:
+                return lab
+    for _, items in SETTINGS_NAV:
+        for s, lab in items:
+            if s == slug:
+                return lab
+    return slug.replace("_", " ").title()
+
+
 def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("nav", NAV)
     ctx.setdefault("nav_groups", NAV_GROUPS)
     ctx.setdefault("page", template)
+    ctx.setdefault("page_label", _page_label(ctx["page"]))
     ctx.setdefault("settings_nav", SETTINGS_NAV)
     ctx.setdefault("in_settings", ctx["page"] in SETTINGS_SLUGS)
     ctx.setdefault("is_simple_live", _enforce_simple_page(template))
