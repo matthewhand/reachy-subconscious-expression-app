@@ -123,6 +123,11 @@
           <span class="noise-rms" x-text="Math.round((wsState.ambient_noise.rms_now||0) * 1000)"></span>
         </span>
       </template>
+      {# Home — Operating Mode (tabless shell; always one click away). #}
+      <a href="/glance" class="btn{{ ' active' if page == 'glance' else '' }}"
+         data-testid="topbar-home"
+         title="Operating Mode — Sleep / Active / Guard / Puppet"
+         style="font-size:15px; padding:2px 8px; line-height:1">🤖</a>
       <!-- Notification bell with pending count sticker. Click opens list of
            recent/pending (upcoming) notifications from /notify/pending.
            Badge driven live from wsState.queue (which includes pending + urgent_pending). -->

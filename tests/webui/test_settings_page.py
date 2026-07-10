@@ -153,6 +153,8 @@ def test_tabless_shell_home_is_operating_mode(client):
     assert 'href="/motors"' not in r.text
     assert 'href="/guard"' not in r.text
     assert 'href="/overview"' not in r.text
+    assert 'data-testid="topbar-home"' in r.text
+    assert 'href="/glance"' in r.text
     assert 'data-testid="topbar-settings"' in r.text
     assert 'data-testid="topbar-diary"' in r.text
     assert "Configure" not in r.text
@@ -173,13 +175,14 @@ def test_signals_is_settings_section(client):
 
 
 def test_settings_button_present_on_every_page(client):
-    """The Settings button lives in base.html's header, so it's one click away
-    from any tab (mirrors the e-stop)."""
+    """Settings + home robot icons live in base.html's header on every page."""
     for path in ("/signals", "/diary", "/glance"):
         r = client.get(path)
         assert r.status_code == 200
         assert 'data-testid="topbar-settings"' in r.text
         assert 'href="/settings"' in r.text
+        assert 'data-testid="topbar-home"' in r.text
+        assert 'href="/glance"' in r.text
 
 
 def test_behaviours_redirects_to_settings(client):
