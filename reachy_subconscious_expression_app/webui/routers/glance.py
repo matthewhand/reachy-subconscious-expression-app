@@ -11,10 +11,11 @@ Added: active last detection serving for image+vector component (person yaw / fa
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from fastapi import Request, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+from ...core.ephemeral_paths import path_for
 
 
 def register(app) -> None:
@@ -29,13 +30,13 @@ def register(app) -> None:
         """Metadata for last active person/face detection: deltas + flags + image url.
         Returns 404-style present:false when no data (UI hides component).
         """
-        p = Path("/tmp/active_last_detection.json")
+        p = path_for("active_last_detection_json")
         if not p.exists():
             return JSONResponse({"present": False})
         try:
             d = json.loads(p.read_text())
             d["present"] = True
-            jpg_p = Path("/tmp/active_last_detection.jpg")
+            jpg_p = path_for("active_last_detection_jpg")
             if jpg_p.exists():
                 d.setdefault("image_url", "/active/last_detection.jpg")
             # else: no image_url, UI should not render <img> or handle 404
@@ -46,7 +47,7 @@ def register(app) -> None:
     @app.get("/active/last_detection.jpg", tags=["webui"])
     async def active_last_detection_image() -> Response:
         """Raw jpeg of the last relevant active detection image (person+face)."""
-        p = Path("/tmp/active_last_detection.jpg")
+        p = path_for("active_last_detection_jpg")
         if not p.exists():
             raise HTTPException(status_code=404, detail="no active detection image")
         return Response(p.read_bytes(), media_type="image/jpeg")

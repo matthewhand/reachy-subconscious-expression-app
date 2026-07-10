@@ -1,0 +1,33 @@
+"""Newly registered ephemeral paths (conv-alive, active detection)."""
+
+from __future__ import annotations
+
+from reachy_subconscious_expression_app.core.ephemeral_paths import (
+    path_for,
+    default_for,
+    known_names,
+    env_for,
+)
+
+
+def test_conv_alive_registered():
+    assert "conv_alive" in known_names()
+    assert str(default_for("conv_alive")) == "/tmp/reachy-conv-alive"
+    assert env_for("conv_alive") == "REACHY_CONV_ALIVE_FILE"
+
+
+def test_active_detection_registered():
+    assert "active_last_detection_json" in known_names()
+    assert "active_last_detection_jpg" in known_names()
+    assert str(default_for("active_last_detection_json")).endswith(
+        "active_last_detection.json"
+    )
+    assert str(default_for("active_last_detection_jpg")).endswith(
+        "active_last_detection.jpg"
+    )
+
+
+def test_env_override_conv_alive(monkeypatch, tmp_path):
+    p = tmp_path / "alive"
+    monkeypatch.setenv("REACHY_CONV_ALIVE_FILE", str(p))
+    assert path_for("conv_alive") == p

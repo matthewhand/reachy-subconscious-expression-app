@@ -62,8 +62,15 @@ Code mirror: registry keys in `EPHEMERAL_PATHS` match the “purpose” rows abo
 
 | Path default | Env override | Writer | Reader | Purpose | Ephemeral? |
 | --- | --- | --- | --- | --- | --- |
-| `/tmp/reachy-conv-alive` | — (hard-coded) | agents.completion_handler / conv | ambient_noise mic gate; completion routing | Conv-app alive heartbeat (≤30s) | yes |
 | `/dev/shm/reachy_tts` or `/tmp/reachy_tts` | — (auto-select tmpfs) | tts.engines synth cache | tts.engines | WAV synth content cache dir | yes |
+
+### Registered later (2026-07-10 sweep)
+
+| Path default | Env override | Registry key | Purpose |
+| --- | --- | --- | --- |
+| `/tmp/reachy-conv-alive` | `REACHY_CONV_ALIVE_FILE` | `conv_alive` | Conv-app alive heartbeat (≤30s) |
+| `/tmp/active_last_detection.json` | `REACHY_ACTIVE_LAST_DETECTION_JSON` | `active_last_detection_json` | Glance person/face meta |
+| `/tmp/active_last_detection.jpg` | `REACHY_ACTIVE_LAST_DETECTION_JPG` | `active_last_detection_jpg` | Glance person/face JPEG |
 
 Prefer adding an env + registry entry if a new process needs to relocate these.
 

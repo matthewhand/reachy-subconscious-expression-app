@@ -34,8 +34,11 @@ log = logging.getLogger("agents.completion")
 
 # Best-effort flag the conv app drops to signal "I'm alive right now".
 # When present + recent, route to-LLM-inject. Otherwise, route to /notify.
-# Ephemeral — recreated every conv-app start — so it stays on /tmp tmpfs.
-CONV_ALIVE_FILE = Path("/tmp/reachy-conv-alive")
+# Ephemeral — recreated every conv-app start — so it stays on tmpfs.
+# Tests monkeypatch this name; env REACHY_CONV_ALIVE_FILE overrides default.
+from ..core.ephemeral_paths import path_for as _ephemeral_path_for  # noqa: E402
+
+CONV_ALIVE_FILE = _ephemeral_path_for("conv_alive")
 CONV_ALIVE_MAX_AGE_S = 30.0
 
 # M51 — conv-app's inbound system-note inbox. Carries pending messages

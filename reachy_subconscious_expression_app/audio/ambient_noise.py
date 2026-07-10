@@ -126,8 +126,8 @@ HISTORY_MAXLEN = 3600
 DEFAULT_HISTORY_FILE = default_for("ambient_noise_history")
 
 # Conv-alive heartbeat contract (matches agents/completion_handler.py).
-# Not in ephemeral_paths registry yet (no env override historically).
-CONV_ALIVE_FILE = Path("/tmp/reachy-conv-alive")
+# Registry: ephemeral_paths "conv_alive" / REACHY_CONV_ALIVE_FILE.
+CONV_ALIVE_FILE = path_for("conv_alive")
 CONV_ALIVE_MAX_AGE_S = 30.0
 
 

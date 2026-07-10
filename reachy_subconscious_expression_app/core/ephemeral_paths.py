@@ -263,6 +263,31 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "purpose": "Narrator process live state",
         "ephemeral": True,
     },
+    # --- previously hard-coded stragglers (registered 2026-07-10 sweep) ---
+    "conv_alive": {
+        "default": "/tmp/reachy-conv-alive",
+        "env": "REACHY_CONV_ALIVE_FILE",
+        "writer": "agents.completion_handler / conv session",
+        "reader": "audio.ambient_noise (mic gate); completion routing",
+        "purpose": "Conv-app alive heartbeat (mtime ≤30s = mic owned elsewhere)",
+        "ephemeral": True,
+    },
+    "active_last_detection_json": {
+        "default": "/tmp/active_last_detection.json",
+        "env": "REACHY_ACTIVE_LAST_DETECTION_JSON",
+        "writer": "guardian orchestrator (active tracking)",
+        "reader": "webui glance /active/last_detection",
+        "purpose": "Last person/face detection metadata for Glance UI",
+        "ephemeral": True,
+    },
+    "active_last_detection_jpg": {
+        "default": "/tmp/active_last_detection.jpg",
+        "env": "REACHY_ACTIVE_LAST_DETECTION_JPG",
+        "writer": "guardian orchestrator (active tracking)",
+        "reader": "webui glance /active/last_detection.jpg",
+        "purpose": "Last person/face detection JPEG for Glance UI",
+        "ephemeral": True,
+    },
 }
 
 

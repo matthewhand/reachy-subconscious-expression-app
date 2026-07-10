@@ -3302,8 +3302,9 @@ class Guardian:
         Best-effort; never affect tracking.
         """
         try:
-            img_p = Path("/tmp/active_last_detection.jpg")
-            meta_p = Path("/tmp/active_last_detection.json")
+            from ..core.ephemeral_paths import path_for
+            img_p = path_for("active_last_detection_jpg")
+            meta_p = path_for("active_last_detection_json")
             if jpeg:
                 img_p.write_bytes(jpeg)
             d = {
