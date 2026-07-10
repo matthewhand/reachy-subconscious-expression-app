@@ -19,6 +19,7 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 - Dual-audio chips + `/state.audio` for operator visibility
 - **Sound-at-a-glance** labels (`announce:` / `sfx:`) + three-layer strips
 - Voice Phase 1: `resolve_announce_voice` + soft network prefer (gate still OFF)
+- Voice Phase 2A: persona switch syncs `tts-voice.txt` (gate/engine untouched)
 - **WebUI hang fix**: `/state` no longer builds full animation catalog; disk-first has_sound + prewarm thread
 
 ### Expression / catalog
@@ -36,8 +37,8 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 - `hey_luna` not in default armed set
 
 ## In progress
-- Voice unification Phase 2 — persona switch defaults / high-urgency notify voice (`docs/VOICE_UNIFICATION.md`)
-- Optional: register remaining `/tmp` stragglers
+- Voice Phase 2 residual: boot/help announce still default persona (optional)
+- Optional: register remaining `/tmp` stragglers; free Pi disk (~300M avail)
 
 ## Blocked
 - `git push github master` — no interactive credentials / SSH key on this host

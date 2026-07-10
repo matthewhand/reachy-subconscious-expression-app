@@ -61,6 +61,22 @@ def _isolate_announce_marker(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_tts_voice_file(monkeypatch, tmp_path):
+    """Redirect announcement voice file so persona-switch tests never write
+    the operator's real ``~/.local/state/reachy/tts-voice.txt``.
+
+    ``VOICE_CONFIG_FILE`` is bound at import; monkeypatch the module attr.
+    """
+    try:
+        from reachy_subconscious_expression_app.tts import engines as tts_engines
+        monkeypatch.setattr(
+            tts_engines, "VOICE_CONFIG_FILE", tmp_path / "tts-voice.txt",
+        )
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _isolate_live_contract_files(monkeypatch, tmp_path):
     """Redirect every ``live_contracts`` tmpfs path into the test's tmp dir.
 

@@ -85,7 +85,7 @@ def test_matrix_gate_off_and_no_chat_parity(tmp_path, monkeypatch):
     tts_gate.set_enabled(False)
     m = vm.build_voice_matrix()
     assert m["parity"] == "gate_off"
-    assert m["phase"] == "1-persona-map-network-prefer"
+    assert m["phase"] == "2-persona-switch-voice-defaults"
     assert "honesty" in m
     note = m["conversation"]["note"].lower()
     assert "realtime" in note or "chat" in note

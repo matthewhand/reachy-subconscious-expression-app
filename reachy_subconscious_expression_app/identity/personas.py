@@ -332,10 +332,23 @@ def set_current_persona(name_or_id: str) -> Persona:
         _f.flush()
         os.fsync(_f.fileno())
     _tmp.replace(pf)
-    # M55.2 — notify observers (e.g. guardian wake-cache re-synth). Each
-    # listener is exception-isolated.
     import logging as _logging
     _log = _logging.getLogger("personas")
+    # Phase 2A — align announcement TTS voice file with this persona's piper
+    # id so resolve_announce_voice stays honest across WebUI/guardian
+    # processes after a switch. Never touches the TTS master gate or engine
+    # selection (network soft-prefer must remain operator-controlled).
+    try:
+        from ..tts.engines import set_voice_selection
+        if p.voice:
+            set_voice_selection(p.voice)
+    except Exception:
+        _log.debug(
+            "set_current_persona: announce voice file sync failed (non-fatal)",
+            exc_info=True,
+        )
+    # M55.2 — notify observers (e.g. guardian wake-cache re-synth). Each
+    # listener is exception-isolated.
     for cb in list(_persona_change_listeners):
         try:
             cb(p)

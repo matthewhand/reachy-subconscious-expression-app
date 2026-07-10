@@ -36,9 +36,9 @@ Mismatch makes the robot sound like two characters. Announcement TTS is therefor
 - Residual: many notify/narrator paths still pin `announce_engine="piper"` — not flipped in Phase 1
 
 ### Phase 2 — runtime
-- [ ] On persona switch, set announcement engine/voice defaults from persona config
-- [ ] Route high-urgency notifies through persona voice when gate ON
-- [ ] Boot/guard self-announce optional and uses same mapping
+- [x] On persona switch, sync announce **voice file** to `Persona.voice` (piper id) via `set_current_persona` → `set_voice_selection` — **does not** touch gate or engine file
+- [x] High-urgency notifies: already use persona via `announce_voice=None` + `resolve_announce_voice` when gate ON (no drainer pin; intro stays espeak)
+- [ ] Boot/guard self-announce optional and uses same mapping (boot still uses default persona by design)
 
 ### Phase 3 — WIP banner removal criteria
 Remove Voice WIP banner only when **all** are true:
