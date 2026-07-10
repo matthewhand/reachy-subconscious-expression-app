@@ -17,6 +17,8 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 - Optional **piper / supertonic** install-uninstall from Voice tab
 - **Animation audio** policy: per-primitive SFX, silent/sound pick filter, Settings page
 - Dual-audio chips + `/state.audio` for operator visibility
+- **Sound-at-a-glance** labels (`announce:` / `sfx:`) + three-layer strips
+- Voice Phase 1: `resolve_announce_voice` + soft network prefer (gate still OFF)
 - **WebUI hang fix**: `/state` no longer builds full animation catalog; disk-first has_sound + prewarm thread
 
 ### Expression / catalog
@@ -25,7 +27,7 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 
 ### Hygiene
 - Centralized announce marker (`REACHY_ANNOUNCE_MARKER_FILE`)
-- Ephemeral path registry + **call-site rewrite** to `ephemeral_paths.path_for()` (core IPC, motors, ambient, tts, recency, …)
+- Ephemeral path registry + **path_for rewrite for registered IPC** (core live_contracts, motors, ambient, tts, recency, …). Stragglers remain: e.g. `/tmp/reachy-conv-alive`, glance active-detection paths
 - Debt inventory (`docs/DEBT.md`); D1/D2 flock+prune fixed; D3 usage logging
 - Live page slim contracts; hermetic test imports
 
@@ -34,8 +36,8 @@ Push to GitHub may require credentials (`github` remote; no `origin` configured)
 - `hey_luna` not in default armed set
 
 ## In progress
-- Voice unification with conversation agent — `docs/VOICE_UNIFICATION.md` Phase 1
-- Remaining unregistered `/tmp` stragglers (if any) → registry or leave documented
+- Voice unification Phase 2 — persona switch defaults / high-urgency notify voice (`docs/VOICE_UNIFICATION.md`)
+- Optional: register remaining `/tmp` stragglers
 
 ## Blocked
 - `git push github master` — no interactive credentials / SSH key on this host

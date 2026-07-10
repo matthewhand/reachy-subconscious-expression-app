@@ -162,6 +162,128 @@ def _enforce_cache_budget(keep: Path | None = None) -> None:
 from ..core.state_paths import persistent_path as _persistent_path  # noqa: E402
 
 ENGINE_CONFIG_FILE = _persistent_path("REACHY_TTS_ENGINE_FILE", "tts-engine.txt")
+# Optional operator override for announcement voice id (piper-style usually).
+VOICE_CONFIG_FILE = _persistent_path("REACHY_TTS_VOICE_FILE", "tts-voice.txt")
+
+
+def _looks_like_piper_voice_id(voice: str) -> bool:
+    """Heuristic: rhasspy piper ids are LOCALE-name-style (two+ hyphens)."""
+    v = (voice or "").strip()
+    if not v or v.count("-") < 2:
+        return False
+    if v in SUPERTONIC_VOICES:
+        return False
+    # Common OpenAI-style short names are single tokens.
+    if v.lower() in ("alloy", "echo", "fable", "onyx", "nova", "shimmer"):
+        return False
+    return True
+
+
+def read_voice_selection() -> str | None:
+    """Operator file override for announce voice (empty/missing → None)."""
+    try:
+        if not VOICE_CONFIG_FILE.exists():
+            return None
+        raw = VOICE_CONFIG_FILE.read_text(encoding="utf-8").strip().split("\n", 1)[0].strip()
+        return raw or None
+    except Exception:
+        return None
+
+
+def set_voice_selection(voice_id: str) -> None:
+    """Persist announcement voice id (atomic). Does not touch the TTS gate."""
+    VOICE_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = VOICE_CONFIG_FILE.with_suffix(VOICE_CONFIG_FILE.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(str(voice_id).strip() + "\n")
+        _f.flush()
+        os.fsync(_f.fileno())
+    os.replace(tmp, VOICE_CONFIG_FILE)
+
+
+def network_configured() -> bool:
+    """True when network TTS has URL+key (may still fail at synth time)."""
+    try:
+        return bool(NetworkTTSEngine().is_available())
+    except Exception:
+        return False
+
+
+def resolve_announce_voice(
+    *,
+    engine_id: str,
+    explicit: str | None = None,
+) -> str | None:
+    """Resolve announcement voice for *engine_id* honestly across id namespaces.
+
+    Precedence:
+      1. non-empty *explicit* (unless engine=network and it looks like a piper id)
+      2. REACHY_TTS_VOICE env
+      3. VOICE_CONFIG_FILE
+      4. engine-specific defaults / persona map
+
+    Persona.voice is a **piper** id. It is **never** passed to network TTS.
+    """
+    eng = (engine_id or "").strip().lower()
+    exp = (explicit or "").strip() or None
+
+    if eng == "network":
+        # Wrong namespace: greet paths often pass persona.voice (piper id).
+        if exp and _looks_like_piper_voice_id(exp):
+            log.info(
+                "announce voice %r ignored for network (piper-style id); using network voice",
+                exp,
+            )
+            exp = None
+        if exp:
+            return exp
+        env_v = (os.environ.get("REACHY_TTS_VOICE") or "").strip()
+        if env_v and not _looks_like_piper_voice_id(env_v):
+            return env_v
+        file_v = read_voice_selection()
+        if file_v and not _looks_like_piper_voice_id(file_v):
+            return file_v
+        try:
+            nv = resolve_network_env(NETWORK_VOICE_ENV)
+            if nv:
+                return nv
+        except Exception:
+            pass
+        return "alloy"
+
+    if exp:
+        return exp
+    env_v = (os.environ.get("REACHY_TTS_VOICE") or "").strip()
+    if env_v:
+        return env_v
+    file_v = read_voice_selection()
+    if file_v:
+        return file_v
+
+    if eng == "piper":
+        try:
+            from ..identity.personas import current_persona
+            p = current_persona()
+            if p is not None and getattr(p, "voice", None):
+                return str(p.voice)
+        except Exception:
+            pass
+        return DEFAULT_PIPER_VOICE
+
+    if eng == "supertonic":
+        # Persona.voice is piper-shaped; only use if it is a known style id.
+        try:
+            from ..identity.personas import current_persona
+            p = current_persona()
+            pv = str(getattr(p, "voice", "") or "")
+            if pv in SUPERTONIC_VOICES:
+                return pv
+        except Exception:
+            pass
+        return DEFAULT_SUPERTONIC_VOICE
+
+    # espeak / unknown — no voice id
+    return None
 
 
 # ---------- Protocol ------------------------------------------------------
@@ -581,7 +703,15 @@ def list_voices(engine_id: str) -> list[str]:
 # ---------- engine selection ----------------------------------------------
 
 def get_engine(engine_override: str | None = None) -> tuple[str, TTSEngine]:
-    """Pick an engine; falls back through available engines on unavailability."""
+    """Pick an engine; falls back through available engines on unavailability.
+
+    Cascade (first available wins):
+      override → ENGINE_CONFIG_FILE → REACHY_TTS_ENGINE →
+      network (if URL+key configured) → piper → supertonic → espeak
+
+    Soft-prefer network does **not** rewrite the operator engine file and does
+    **not** enable the announcement TTS gate.
+    """
     candidates: list[str] = []
     if engine_override:
         candidates.append(engine_override)
@@ -596,6 +726,9 @@ def get_engine(engine_override: str | None = None) -> tuple[str, TTSEngine]:
     env_sel = os.environ.get("REACHY_TTS_ENGINE")
     if env_sel:
         candidates.append(env_sel)
+    # Soft-prefer network when credentials are present (before piper default).
+    if network_configured():
+        candidates.append("network")
     candidates.append(DEFAULT_ENGINE)
     # Documented fallback cascade: piper → supertonic → espeak.
     candidates.append("supertonic")
@@ -638,6 +771,7 @@ def speak(text: str, *, engine: str | None = None, voice: str | None = None,
         log.debug("tts enabled() check failed; suppressing speak", exc_info=True)
         return False
     engine_id, eng = get_engine(engine)
+    voice = resolve_announce_voice(engine_id=engine_id, explicit=voice)
     log.info("speak engine=%s voice=%r text=%r", engine_id, voice, text[:60])
     wav = eng.synthesize_to_wav(text, voice=voice, instructions=instructions)
     if wav is None and engine_id != "espeak":
@@ -658,19 +792,24 @@ def speak(text: str, *, engine: str | None = None, voice: str | None = None,
 # ---------- WebUI helpers -------------------------------------------------
 
 def current_selection() -> dict:
-    """For the WebUI Voice tab."""
+    """For the WebUI Voice tab — effective engine + resolved announce voice."""
     engine_id, _ = get_engine()
-    voice = os.environ.get("REACHY_TTS_VOICE")
-    if not voice:
-        if engine_id == "piper":
-            voice = DEFAULT_PIPER_VOICE
-        elif engine_id == "supertonic":
-            voice = DEFAULT_SUPERTONIC_VOICE
-        else:
-            voice = ""
+    voice = resolve_announce_voice(engine_id=engine_id, explicit=None) or ""
+    # Provenance for operator honesty (matrix / debugging).
+    voice_source = "engine_default"
+    if (os.environ.get("REACHY_TTS_VOICE") or "").strip():
+        voice_source = "env"
+    elif read_voice_selection():
+        voice_source = "file"
+    elif engine_id == "network":
+        voice_source = "network_env"
+    elif engine_id == "piper":
+        voice_source = "persona_or_default"
     return {
         "engine_id": engine_id,
         "voice": voice,
+        "voice_source": voice_source,
+        "network_configured": network_configured(),
         "available_engines": [
             {"id": eid, "available": e.is_available()}
             for eid, e in ENGINES.items()

@@ -28,11 +28,12 @@ Mismatch makes the robot sound like two characters. Announcement TTS is therefor
 - Optional piper/supertonic install/uninstall
 - WIP Voice banner + dual-audio chrome
 
-### Phase 1 — alignment (next)
-- [ ] Map each persona to an announcement voice id (piper voice or network voice) in one config surface
-- [ ] Prefer **network TTS** with persona-aligned voice when URL+key set (same provider family as conv when possible)
-- [x] Document “chat voice vs announce voice” matrix on Voice tab (read-only until parity) — Voice tab + GET /voice/matrix
-- [ ] Keep gate OFF until matrix shows match for active persona
+### Phase 1 — alignment
+- [x] Map persona.voice → announce voice for **piper** via `resolve_announce_voice` (live persona; file/env override still wins)
+- [x] Soft-prefer **network TTS** when URL+key configured (does not rewrite engine file; hard-pinned `engine=piper` paths unchanged)
+- [x] Document “chat voice vs announce voice” matrix on Voice tab + GET /voice/matrix (honest namespaces; no chat parity claim)
+- [x] Keep gate OFF by default (no auto-enable on “match”)
+- Residual: many notify/narrator paths still pin `announce_engine="piper"` — not flipped in Phase 1
 
 ### Phase 2 — runtime
 - [ ] On persona switch, set announcement engine/voice defaults from persona config

@@ -28,12 +28,16 @@ def build_voice_matrix() -> dict[str, Any]:
 
     announce_engine = None
     announce_voice = None
+    voice_source = None
+    network_cfg = False
     announce_engines_available: list[str] = []
     try:
         from . import engines as tts
         sel = tts.current_selection()
         announce_engine = sel.get("engine_id")
         announce_voice = sel.get("voice") or None
+        voice_source = sel.get("voice_source")
+        network_cfg = bool(sel.get("network_configured"))
         announce_engines_available = [
             e["id"] for e in (sel.get("available_engines") or []) if e.get("available")
         ]
@@ -47,19 +51,26 @@ def build_voice_matrix() -> dict[str, Any]:
     except Exception:
         tts_gate_on = False
 
-    # Persona.voice is historically a piper voice id used for announces/greets.
-    # Chat realtime uses the conversation backend's own voice — not this field.
+    # Persona.voice is a piper-style id. Network engines use a different
+    # namespace (alloy, …). Matching only makes sense for on-device piper ids.
     same_id = (
         bool(persona_voice)
         and bool(announce_voice)
         and str(persona_voice) == str(announce_voice)
+        and announce_engine == "piper"
     )
     if not tts_gate_on:
         parity = "gate_off"
         parity_label = (
             "announce TTS gate OFF — stacks not compared for live speech"
         )
-    elif same_id and announce_engine in ("piper", "supertonic", "espeak"):
+    elif announce_engine == "network":
+        parity = "namespace_mismatch"
+        parity_label = (
+            "network announce voice id ≠ persona piper id "
+            "(and both differ from chat realtime)"
+        )
+    elif same_id:
         parity = "announce_ids_match"
         parity_label = (
             "persona voice id matches selected announce voice "
@@ -77,14 +88,16 @@ def build_voice_matrix() -> dict[str, Any]:
             "name": persona_name,
             "announce_voice_id": persona_voice,
             "note": (
-                "Persona.voice is the id used for greets / announce TTS when "
-                "gate ON; not the conversation realtime voice."
+                "Persona.voice is a piper-style id used for greets / announce "
+                "when engine is piper; not the conversation realtime voice."
             ),
         },
         "announcement_tts": {
             "gate_enabled": tts_gate_on,
             "engine_id": announce_engine,
             "voice": announce_voice,
+            "voice_source": voice_source,
+            "network_configured": network_cfg,
             "available_engines": announce_engines_available,
         },
         "conversation": {
@@ -94,7 +107,15 @@ def build_voice_matrix() -> dict[str, Any]:
                 "not controlled by this Voice tab."
             ),
         },
+        "honesty": {
+            "persona_voice_namespace": "piper_id",
+            "network_voice_namespace": "provider_id",
+            "note": (
+                "Prefer network when URL+key set (soft). Persona ids are never "
+                "sent as network voice parameters. Gate stays default OFF."
+            ),
+        },
         "parity": parity,
         "parity_label": parity_label,
-        "phase": "1-read-only-matrix",
+        "phase": "1-persona-map-network-prefer",
     }

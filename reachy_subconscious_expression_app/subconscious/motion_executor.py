@@ -480,13 +480,17 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
 
     wav: Path | str | None = None
     instructions = _instructions_for(desire)
+    eff_voice = desire.announce_voice
     try:
-        from ..tts.engines import get_engine
+        from ..tts.engines import get_engine, resolve_announce_voice
         engine_id, eng = get_engine(desire.announce_engine)
+        eff_voice = resolve_announce_voice(
+            engine_id=engine_id, explicit=desire.announce_voice,
+        )
 
         # Wake-cache fast path (M55.2): a pre-synthesised self-announce still
         # plays instantly even while paused. Keyed on the effective voice.
-        cache_voice = desire.announce_voice or _persona_voice_or_none()
+        cache_voice = eff_voice or _persona_voice_or_none()
         if cache_voice and engine_id == "piper":
             cached_bytes = _wake_cache.get_cached_wav(desire.announce_text, cache_voice)
             if cached_bytes is not None:
@@ -496,7 +500,7 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
 
         if wav is None:
             wav = eng.synthesize_to_wav(
-                desire.announce_text, voice=desire.announce_voice,
+                desire.announce_text, voice=eff_voice,
                 instructions=instructions,
             )
     except Exception:
@@ -515,7 +519,7 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
     # Fallback: inline speak (also covers synth failure / missing wav).
     _speak(desire.announce_text,
            engine=desire.announce_engine,
-           voice=desire.announce_voice,
+           voice=eff_voice,
            instructions=instructions)
     return None
 
@@ -677,17 +681,19 @@ def execute_desire(
     if announce_text:
         try:
             from ..tts.engines import get_engine
+            from ..tts.engines import resolve_announce_voice
             engine_id, eng = get_engine(desire.announce_engine)
-            voice_key = f"{engine_id}:{desire.announce_voice or 'default'}"
+            eff_voice = resolve_announce_voice(
+                engine_id=engine_id, explicit=desire.announce_voice,
+            )
+            voice_key = f"{engine_id}:{eff_voice or 'default'}"
             expected_synth_s = _latency_tracker().estimate(voice_key)
 
             # M55.2 — try the wake-greeting cache first. Only applies when
             # the executor's voice matches the cached voice (different voice
             # = different waveform; falls through to live synth). The lookup
-            # is keyed on the EFFECTIVE voice: desire.announce_voice if the
-            # caller pinned one, else the current persona's voice (which is
-            # what the prebuild worker used).
-            cache_voice = desire.announce_voice or _persona_voice_or_none()
+            # is keyed on the EFFECTIVE voice (persona map / resolve).
+            cache_voice = eff_voice or _persona_voice_or_none()
             if cache_voice and engine_id == "piper":
                 cached_bytes = _wake_cache.get_cached_wav(
                     desire.announce_text, cache_voice,
@@ -707,7 +713,7 @@ def execute_desire(
 
             synth_started_at = time.monotonic()
             captured_text = desire.announce_text
-            captured_voice = desire.announce_voice
+            captured_voice = eff_voice
             captured_instructions = _instructions_for(desire)
 
             if cache_hit_wav_path is not None:

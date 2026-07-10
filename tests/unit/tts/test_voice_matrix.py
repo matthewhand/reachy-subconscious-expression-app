@@ -10,12 +10,13 @@ def test_build_voice_matrix_shape(monkeypatch, tmp_path):
     monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-enabled")
     tts_gate.set_enabled(False)
     m = vm.build_voice_matrix()
-    assert m["phase"] == "1-read-only-matrix"
+    assert m["phase"] == "1-persona-map-network-prefer"
     assert "persona" in m and "announcement_tts" in m and "conversation" in m
     assert m["announcement_tts"]["gate_enabled"] is False
     assert m["parity"] == "gate_off"
     assert "stacks not compared" in m["parity_label"]
     assert m["conversation"]["stack"] == "realtime_session"
+    assert "honesty" in m
 
 
 def test_build_voice_matrix_gate_on_does_not_claim_chat_parity(monkeypatch, tmp_path):
