@@ -151,15 +151,16 @@ def test_top_nav_is_operational_tabs_only(client):
     assert r.status_code == 200
     for slug in ("glance", "signals"):
         assert f'href="/{slug}"' in r.text, slug
-    assert 'href="/diary"' not in r.text
     assert 'href="/motors"' not in r.text
     assert 'href="/guard"' not in r.text
     assert 'href="/overview"' not in r.text
-    # Settings still reachable via gear, not as a main-nav tab label
+    # Settings gear + diary icon in topbar, not main-nav tabs
     assert 'data-testid="topbar-settings"' in r.text
+    assert 'data-testid="topbar-diary"' in r.text
     assert "Configure" not in r.text
-    # Main nav must not list a Settings tab (gear is separate)
     assert 'data-testid="top-nav"' in r.text
+    nav = r.text.split('data-testid="top-nav"', 1)[1].split("</nav>", 1)[0]
+    assert 'href="/diary"' not in nav
     assert 'data-testid="settings-subnav"' not in r.text
     assert 'href="/behaviours"' not in r.text
     assert 'href="/backends"' not in r.text

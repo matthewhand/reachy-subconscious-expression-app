@@ -96,8 +96,9 @@ and full charts deferred to Settings. Optional **2D HUD** (M92) gated by
   remain. Guard-on-boot and express-on-detection stay in Settings.
 
 #### Diary (`/diary`)
-Activity diary of recent primitives / head pose outcomes (still at `/diary`,
-not a top-level tab).
+Activity history (expression/dance log + head-pose curation). **Not** a main
+nav tab — open via the topbar **📓** icon. Page has curation summary + recent
+log with filter / show-all / load-more.
 
 ### 1.4 Configure / Settings pages
 

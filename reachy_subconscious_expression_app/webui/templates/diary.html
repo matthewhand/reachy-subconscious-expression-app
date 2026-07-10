@@ -1,13 +1,199 @@
 {% extends "base.html" %}
 {% block content %}
-<section>
-  <h3>Diary</h3>
-  <div class="muted" style="font-size:11px">Recent activity. Full history/filter in <a href="/settings">Settings</a> or logs.</div>
-  <div x-data="diaryView()" x-init="load()">
-    <div x-for="e in entries" style="font-size:11px" x-text="(e.mode||'') + ' ' + (e.primitive||'')"></div>
-  </div>
+<section data-testid="diary-page">
+  <h2 data-testid="diary-title">Activity diary</h2>
+  <p class="muted" style="font-size:12px;max-width:52em;margin:0 0 14px">
+    Rolling log of expressions and dances (any mode) with head pose after each
+    move. Use the summary to spot primitives that leave the head facing down
+    or tilted.
+  </p>
+
+  {# ---- Curation summary ---- #}
+  <section class="prompt-card" data-testid="diary-summary-section"
+           x-data="diarySummary()"
+           x-init="load(); setInterval(() => load(), 10000)">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h3 style="margin:0">Curation summary</h3>
+      <span class="muted" style="font-size:11px" x-show="lastFetched"
+            x-text="'updated ' + Math.round((Date.now() - lastFetched)/1000) + 's ago'"></span>
+    </div>
+    <p class="muted" style="font-size:11px;margin:0 0 8px">
+      Worst-first. Verdict from how often a move ends off-neutral
+      (facing down or tilted). <strong>Worst pitch</strong> = most nose-down;
+      <strong>Worst roll</strong> = most sideways.
+    </p>
+    <div x-show="err" class="t-danger" style="font-size:12px" x-text="err" x-cloak></div>
+    <div x-show="!rows.length && !err" class="muted" style="font-size:12px">
+      No activity recorded yet — play an expression or run guard mode.
+    </div>
+    <div class="scroll-x" x-show="rows.length" x-cloak>
+      <table class="backends" style="font-size:12px;margin-top:4px">
+        <thead>
+          <tr>
+            <th>Verdict</th><th>Primitive</th><th>Kind</th><th>Plays</th>
+            <th>Mean pitch°</th><th>Worst pitch°</th><th>Worst roll°</th>
+            <th>Off-neutral rate</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="r in rows" :key="r.primitive + '/' + r.kind">
+            <tr :data-testid="'diary-row-' + r.primitive">
+              <td><span class="chip" :class="badgeClass(r.verdict)" x-text="r.verdict"></span></td>
+              <td style="font-family:var(--mono)" x-text="r.primitive"></td>
+              <td class="muted" x-text="r.kind"></td>
+              <td x-text="r.count"></td>
+              <td x-text="r.mean_pitch_deg ?? '—'"></td>
+              <td x-text="r.worst_pitch_deg ?? '—'"></td>
+              <td x-text="r.worst_roll_deg ?? '—'"></td>
+              <td x-text="ratePct(r)"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {# ---- Recent activity log ---- #}
+  <section class="prompt-card" data-testid="diary-log-section"
+           x-data="diaryLog()"
+           x-init="load(); setInterval(() => load(), 5000)">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+      <h3 style="margin:0">Recent activity
+        <span class="muted" style="font-size:11px;font-weight:400"
+              data-testid="diary-log-count"
+              x-text="'(showing ' + visible.length + ' of ' + count + ')'"></span>
+      </h3>
+      <span class="muted" style="font-size:11px" x-show="lastFetched"
+            x-text="'updated ' + Math.round((Date.now() - lastFetched)/1000) + 's ago'"></span>
+    </div>
+    <div x-show="err" class="t-danger" style="font-size:12px" x-text="err" x-cloak></div>
+    <div x-show="!entries.length && !err" class="muted" style="font-size:12px"
+         data-testid="diary-log-empty">
+      No activity recorded yet — play an expression or run guard mode.
+    </div>
+    <div x-show="entries.length" style="margin:8px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="position:relative;display:inline-block;width:100%;max-width:360px">
+        <input type="text" x-model="q"
+               data-testid="diary-filter"
+               placeholder="Filter by primitive, mode or kind…"
+               aria-label="Filter recent activity"
+               @keydown.escape="q = ''"
+               style="width:100%;background:var(--bg-3);color:var(--fg);
+                      border:1px solid var(--border);padding:6px;padding-right:26px;font-size:12px;box-sizing:border-box">
+        <button type="button" x-show="q" x-cloak
+                data-testid="diary-filter-clear"
+                @click="q = ''"
+                aria-label="Clear filter"
+                title="Clear filter (Esc)"
+                style="position:absolute;right:4px;top:50%;transform:translateY(-50%);
+                       background:none;border:none;color:var(--muted);cursor:pointer;
+                       font-size:15px;line-height:1;padding:0 4px">&times;</button>
+      </span>
+      <span class="muted" style="font-size:11px;white-space:nowrap"
+            data-testid="diary-filter-count"
+            x-text="matchCount + ' of ' + total"></span>
+    </div>
+    <div class="scroll-x" x-show="entries.length" x-cloak>
+      <table class="backends" style="font-size:12px;margin-top:4px">
+        <thead>
+          <tr>
+            <th>When</th><th>Mode</th><th>Primitive</th><th>Kind</th>
+            <th>Pitch°</th><th>Tilt°</th><th>Head</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="(e, i) in visible" :key="i">
+            <tr x-show="rowMatches(e)">
+              <td class="muted" style="white-space:nowrap" x-text="fmt(e.ts)"></td>
+              <td x-text="e.mode"></td>
+              <td style="font-family:var(--mono)" x-text="e.primitive"></td>
+              <td class="muted" x-text="e.kind"></td>
+              <td x-text="e.head && e.head.pitch_deg != null ? e.head.pitch_deg : '—'"></td>
+              <td x-text="e.head && e.head.tilt_deg != null ? e.head.tilt_deg : '—'"></td>
+              <td>
+                <span x-show="e.facing_down" class="t-danger" style="font-weight:600">facing down</span>
+                <span x-show="e.tilted" class="t-warn" style="font-weight:600">tilted</span>
+                <span x-show="!e.facing_down && !e.tilted" class="t-ok">ok</span>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!anyMatch" x-cloak data-testid="diary-no-matches">
+            <td colspan="7" class="muted" style="font-size:12px;font-style:italic">
+              No matching rows.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div x-show="entries.length" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button type="button" class="btn btn--ghost btn--small"
+              x-show="entries.length > pageSize"
+              data-testid="diary-log-toggle"
+              @click="expanded = !expanded"
+              x-text="expanded ? 'Show less' : ('Show all ' + entries.length + ' loaded')"></button>
+      <button type="button" class="btn btn--ghost btn--small"
+              x-show="expanded && entries.length < count"
+              data-testid="diary-load-more"
+              @click="limit += 100; load()"
+              x-text="'Load more (' + (count - entries.length) + ' older)'"></button>
+    </div>
+  </section>
 </section>
+
 <script>
-function diaryView() { return { entries: [], async load(){ try{ const b=await (await fetch('/diary/data?limit=5')).json(); this.entries=b.entries||[]; }catch(e){} } }; }
+function diarySummary() {
+  return {
+    rows: [], err: '', lastFetched: null,
+    async load() {
+      try {
+        const b = await (await fetch('/diary/summary')).json();
+        this.rows = b.rows || [];
+        this.lastFetched = Date.now();
+        this.err = '';
+      } catch (e) { this.err = 'summary load failed'; }
+    },
+    badgeClass(v) {
+      if (v === 'avoid') return 'chip--sleeping';
+      if (v === 'safe') return 'chip--awake';
+      if (v === 'sometimes') return 'chip--quiet';
+      return '';
+    },
+    ratePct(r) {
+      const n = r.off_neutral_rate ?? r.facing_down_rate;
+      return n != null ? (n * 100).toFixed(0) + '%' : '—';
+    },
+  };
+}
+function diaryLog() {
+  return {
+    entries: [], count: 0, limit: 100, pageSize: 25, expanded: false,
+    q: '', err: '', lastFetched: null,
+    async load() {
+      try {
+        const b = await (await fetch('/diary/data?limit=' + this.limit)).json();
+        this.entries = b.entries || [];
+        this.count = b.count || 0;
+        this.lastFetched = Date.now();
+        this.err = '';
+      } catch (e) { this.err = 'log load failed'; }
+    },
+    get visible() {
+      return this.expanded ? this.entries : this.entries.slice(0, this.pageSize);
+    },
+    get needle() { return this.q.toLowerCase().trim(); },
+    rowMatches(e) {
+      if (!this.needle) return true;
+      return ((e.primitive || '') + ' ' + (e.mode || '') + ' ' + (e.kind || '')).toLowerCase().includes(this.needle);
+    },
+    get anyMatch() {
+      return !this.needle || this.visible.some(e => this.rowMatches(e));
+    },
+    get total() { return this.visible.length; },
+    get matchCount() {
+      return this.needle ? this.visible.filter(e => this.rowMatches(e)).length : this.visible.length;
+    },
+    fmt(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
+  };
+}
 </script>
 {% endblock %}

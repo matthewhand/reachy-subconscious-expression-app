@@ -241,37 +241,37 @@ def client():
 def test_diary_tab_renders(client):
     r = client.get("/diary")
     assert r.status_code == 200
+    assert 'data-testid="diary-page"' in r.text
     assert "Curation summary" in r.text
     assert "/diary/summary" in r.text
     assert "/diary/data" in r.text
     assert "Worst roll" in r.text
     assert "Off-neutral rate" in r.text
+    assert 'data-testid="topbar-diary"' in r.text
 
 
 def test_diary_recent_activity_is_capped_with_show_all_toggle(client):
-    """UX pass 3 — the recent-activity log can hold 100+ entries; a full dump
-    made the page an unscannable wall. It's now capped to a scannable window
-    (pageSize) with a "show all" toggle and a visible/total count, so the cap
-    is never silent. Assert the wiring is in the rendered template."""
+    """Recent log is capped (pageSize) with show-all + visible/total count."""
     r = client.get("/diary")
     assert r.status_code == 200
-    # the visible window + its controls
     assert "pageSize: 25" in r.text
     assert 'data-testid="diary-log-toggle"' in r.text
     assert 'data-testid="diary-log-count"' in r.text
-    # the count is visible/total, not just total (cap is explicit)
     assert "'(showing ' + visible.length + ' of ' + count + ')'" in r.text
-    # rows iterate the capped window, not the full list
     assert 'x-for="(e, i) in visible"' in r.text
-    # empty-state for an empty log
     assert 'data-testid="diary-log-empty"' in r.text
 
 
-def test_diary_not_in_top_nav(client):
-    """Diary is not a top-level tab (still reachable at /diary)."""
+def test_diary_icon_in_topbar_not_main_nav(client):
+    """Diary is a topbar icon, not a main Operational Mode/Signals tab."""
     r = client.get("/glance")
     assert r.status_code == 200
-    assert 'href="/diary"' not in r.text
+    assert 'data-testid="topbar-diary"' in r.text
+    assert 'href="/diary"' in r.text
+    # Main tab bar only lists operational slugs
+    assert 'data-testid="top-nav"' in r.text
+    nav = r.text.split('data-testid="top-nav"', 1)[1].split("</nav>", 1)[0]
+    assert 'href="/diary"' not in nav
 
 
 def test_diary_data_endpoint_shape(client, diary_file, level_head):

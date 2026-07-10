@@ -365,7 +365,8 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("glance", "Operating Mode"),
         ("signals", "Signals"),
         # Overview is persistent chrome (above the tab bar on every page).
-        # Guard / Puppet (+ motors) live under Operating Mode; diary at /diary.
+        # Guard / Puppet (+ motors) live under Operating Mode.
+        # Diary is topbar 📓 → /diary (not a main tab).
     ]),
 ]
 # Explicit set of simple live pages for enforcement in rendering and tests.

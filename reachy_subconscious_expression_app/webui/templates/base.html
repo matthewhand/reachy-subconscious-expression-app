@@ -139,6 +139,11 @@
               x-text="wsState.queue.pending"
               :title="'pending: ' + (wsState.queue.pending||0) + ' (urgent: ' + (wsState.queue.urgent_pending||0) + ')'"></span>
       </button>
+      {# Activity diary — dedicated history page, not a main tab. #}
+      <a href="/diary" class="btn{{ ' active' if page == 'diary' else '' }}"
+         data-testid="topbar-diary"
+         title="Activity diary — expression history &amp; head-pose curation"
+         style="font-size:15px; padding:2px 8px; line-height:1">📓</a>
       <a href="/settings" class="btn{{ ' active' if in_settings else '' }}"
          data-testid="topbar-settings"
          title="Settings"

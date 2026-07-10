@@ -1,11 +1,10 @@
-"""Activity-diary tab — a rolling log of every expression/dance played (in any
-mode) with the head end-state after each, plus a per-primitive curation summary
-("which expressions leave the head facing down or tilted?").
+"""Activity diary page — expression/dance history + head-pose curation.
 
-Read-only operator view over :mod:`reachy_subconscious_expression_app.activity_diary`
-(the motor paths write it). Mirrors the M53 ``register(app)`` pattern: shared
-primitives (``_render``, ``_FAMILY``) are captured from the live ``server``
-module inside ``register`` so handlers resolve them via the closure.
+Opened from the topbar 📓 icon (not a main nav tab). Rolling log of every
+expression/dance played (any mode) with head end-state after each move, plus
+a per-primitive summary (safe / sometimes / avoid for facing-down or tilted).
+
+Read-only over :mod:`reachy_subconscious_expression_app.behaviours.activity_diary`.
 """
 
 from __future__ import annotations
@@ -24,8 +23,8 @@ def register(app) -> None:
     @app.get("/diary", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def diary(request: Request) -> HTMLResponse:
-        """Render the Diary tab — render-only; data comes from /diary/data
-        and /diary/summary below."""
+        """Activity history page (topbar diary icon). Data via /diary/data
+        and /diary/summary."""
         return _render(request, "diary")
 
     @app.get("/diary/data", tags=["webui"], dependencies=_FAMILY)
