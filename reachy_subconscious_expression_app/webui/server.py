@@ -363,7 +363,8 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 # its SETTINGS_NAV sub-buckets). This is the single source of truth for
 # separation. `NAV` is derived for back-compat.
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
-    ("Live", [
+    # Empty group label: no "Live" chrome — just the page links.
+    ("", [
         ("glance", "Operating Mode"),
         ("overview", "Overview"),
         ("signals", "Signals"),

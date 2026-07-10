@@ -92,10 +92,11 @@ def test_express_page_has_testid_on_every_control(client, testid):
 
 
 def test_express_page_in_live_nav(client):
-    """Mirrors how Diary/Motors expose themselves: a NAV_GROUPS Live entry
-    rendered by base.html on every page."""
+    """Express is in the main (unlabelled) top-nav group with Diary/Motors."""
     from tests.webui.live_slug_helpers import fetch_live
-    assert ("express", "Express") in dict(server.NAV_GROUPS)["Live"]
+    # First NAV_GROUPS entry is the live pages (label may be empty)
+    live_items = dict(server.NAV_GROUPS[0][1])
+    assert live_items.get("express") == "Express"
     html = fetch_live(client, "overview")
     assert 'href="/express"' in html
     # overview contract in gates only

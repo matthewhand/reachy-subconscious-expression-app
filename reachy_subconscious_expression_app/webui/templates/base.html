@@ -200,7 +200,7 @@
 
   <nav>
     {% for group_label, group_items in nav_groups %}
-      <span class="nav-group-label">{{ group_label }}</span>
+      {% if group_label %}<span class="nav-group-label">{{ group_label }}</span>{% endif %}
       {% for slug, label in group_items %}
         <a href="/{{ slug }}" class="{{ 'active' if page == slug or (slug == 'settings' and in_settings) else '' }}">{{ label }}</a>
       {% endfor %}

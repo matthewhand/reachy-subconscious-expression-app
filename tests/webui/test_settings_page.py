@@ -197,8 +197,10 @@ def test_nav_buckets_separate_simple_from_settings(monkeypatch):
     import os
     live = {s for s, _ in srv.NAV_GROUPS[0][1]}
     cfg = {s for s, _ in srv.NAV_GROUPS[1][1]}
-    assert "Live" in [g for g,_ in srv.NAV_GROUPS]
-    assert "Configure" in [g for g,_ in srv.NAV_GROUPS]
+    # Live bucket has no chrome label (empty string); Configure still labelled
+    assert "" in [g for g, _ in srv.NAV_GROUPS]
+    assert "Configure" in [g for g, _ in srv.NAV_GROUPS]
+    assert "Live" not in [g for g, _ in srv.NAV_GROUPS]
     assert "settings" in cfg
     assert len(srv.SETTINGS_SLUGS) >= 10
     for s in ["glance", "overview", "signals", "motors", "diary", "express"]:
