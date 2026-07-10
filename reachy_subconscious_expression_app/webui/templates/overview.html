@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+{# Soft landing if a stale process still renders this slug.
+   Current code: GET /overview → 307 /glance (overview is global chrome). #}
+<section data-testid="overview-retired">
+  <p style="font-size:13px;margin:12px 0">
+    Overview is the status strip above every page (routing, state, sound).
+  </p>
+  <p class="muted" style="font-size:12px">
+    <a href="/glance">Continue to Operating Mode →</a>
+  </p>
+</section>
+<script>
+  // Immediate client redirect when this template is still served.
+  location.replace('/glance');
+</script>
+{% endblock %}
