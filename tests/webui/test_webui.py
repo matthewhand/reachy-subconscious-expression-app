@@ -74,7 +74,7 @@ def test_overview_url_redirects_to_operating_mode(client):
 
 
 def test_overview_strip_on_every_page(client):
-    """Overview content is persistent chrome above the tab bar."""
+    """Overview content is persistent chrome above the tab bar (no nav dupes)."""
     for path in ("/glance", "/signals", "/settings", "/voice"):
         html = client.get(path).text
         assert 'data-testid="overview-strip"' in html, path
@@ -82,19 +82,19 @@ def test_overview_strip_on_every_page(client):
         assert 'data-testid="routing-board"' in html, path
         assert 'data-testid="routing-row-tts"' in html, path
         assert 'data-testid="overview-audio-status"' in html, path
-        assert 'href="/signals"' in html
-        assert 'href="/settings"' in html
+        # Settings still via gear; sound strip deep-links stay
+        assert 'data-testid="topbar-settings"' in html
+        assert 'href="/voice"' in html
 
 
 def test_overview_shows_state_badge_routing_and_persona_map(client):
-    """Persistent overview strip: routing board + state (modes on Operating Mode)."""
+    """Persistent overview strip: routing board + state."""
     html = client.get("/glance").text
     assert 'data-testid="overview-state-badge"' in html
     assert 'data-testid="routing-board"' in html
     assert 'data-testid="routing-row-tts"' in html
-    assert 'href="/signals"' in html
-    assert "Signals" in html
-    assert 'href="/settings"' in html
+    assert 'data-testid="top-nav"' in html
+    assert 'href="/signals"' in html  # tab bar, not overview jump
 
 
 def test_overview_shows_live_state_badge(client):

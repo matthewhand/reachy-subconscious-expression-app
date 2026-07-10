@@ -131,11 +131,6 @@ header {
   min-width: 0;
 }
 .overview-strip__armed { font-size: 11px; font-family: var(--mono); }
-.overview-strip__jump a {
-  color: var(--muted); text-decoration: none; font-size: 11px;
-}
-.overview-strip__jump a:hover { color: var(--accent); }
-.overview-strip__jump .nav-sep { padding: 0 4px; color: var(--border); }
 .overview-strip__sound { font-size: 11px; color: var(--muted); gap: 6px; }
 .overview-strip__sound a { color: var(--fg); text-decoration: none; }
 .overview-strip__sound a:hover { color: var(--accent); }
@@ -178,7 +173,6 @@ header {
 }
 @media (max-width: 640px) {
   .overview-strip { padding: 8px 12px; }
-  .overview-strip__jump { display: none; }
   .routing-chip__be { max-width: 88px; }
 }
 
