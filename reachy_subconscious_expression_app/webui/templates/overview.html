@@ -2,7 +2,7 @@
 {% block content %}
 <section>
   <h3>Overview</h3>
-  <div class="muted" style="font-size:11px">Basic live state. Nabu default. Detailed monitoring, 3D, health, routing and controls are in <a href="/signals">Signals</a>, <a href="/guard">Guard</a> or <a href="/settings">Settings</a>.</div>
+  <div class="muted" style="font-size:11px">Basic live state. Nabu default. Detailed monitoring, 3D, health, routing and controls are in <a href="/signals">Signals</a>, <a href="/glance?mode=guard">Guard</a> or <a href="/settings">Settings</a>.</div>
   <table id="routing-board" data-testid="routing-board">
     {% for row in routing %}
     <tr data-testid="routing-row-{{ row.engine }}">
@@ -65,7 +65,7 @@
     <div style="display:flex;gap:6px">
       <button class="btn" @click="doWake()">Wake</button>
       <button class="btn" @click="doSleep()">Sleep</button>
-      <a class="btn" href="/guard">Guard</a>
+      <a class="btn" href="/glance?mode=guard">Guard</a>
       <a class="btn" href="/settings">Settings</a>
     </div>
   </div>

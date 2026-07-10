@@ -30,7 +30,7 @@ is tiered (`webui/auth.py`): **public** / **family** / **admin**, modes
 
 | Group | Slugs (label) | Intent |
 |-------|---------------|--------|
-| **Live** | Operating Mode, Overview, Signals, Guard | Lightweight monitoring, live views, direct actions |
+| **Live** | Operating Mode, Overview, Signals | Lightweight monitoring, live views, direct actions |
 | **Settings** | via header gear only | Configuration surface (not a top tab) |
 
 **Settings sub-nav** (`SETTINGS_NAV`) appears only when `page ∈ SETTINGS_SLUGS`:
@@ -64,10 +64,14 @@ buried in a single tab.
 ### 1.3 Live pages (purpose + major controls)
 
 #### Operating Mode (`/glance`)
-Phone-friendly **mode pad**: Sleep · Active · Guard · **Puppet**. Sleep/Active
-POST to control routes; Guard has enter/exit + link to full Guard page; Puppet
-holds expression fire/preview and motor direct-actions (reset head, stand,
-simulate wake/text). State is in the top-bar chips.
+Phone-friendly **mode pad**: Sleep · Active · **Guard** · **Puppet**.
+
+- **Sleep / Active** — POST lifecycle control routes.
+- **Guard** — enter/exit, live stream (engaged only), recent capture strip, pan.
+- **Puppet** — expression fire/preview + motor direct-actions (reset head, stand,
+  simulate wake/text).
+
+State is in the top-bar chips.
 
 #### Overview (`/overview`)
 Landing-style dashboard: **routing board** (which engines/backends are local /
@@ -81,21 +85,13 @@ auto-quiet history snippet, motor primitive name, optional 3D canvas. Tuning
 and full charts deferred to Settings. Optional **2D HUD** (M92) gated by
 `hud_2d` setting.
 
-#### Guard (`/guard`)
-Sentry operator surface:
+#### Guard / Motors / Express (retired top-level tabs)
+**Guard**, **Motors**, and **Express** are no longer top-nav tabs.
 
-- Live stream `/guard/stream` **only while guard engaged** (privacy: 403 when not).
-- Enter / Exit guard buttons.
-- Manual pan left / center / right.
-- Gallery: recent strip and/or panorama mode (registry).
-- Guard-on-boot and express-on-detection live in Settings registry (also
-  reachable from behaviour/vision settings).
-
-#### Motors / Express (retired top-level tabs)
-**Motors** and **Express** are no longer top-nav tabs. Both redirect to
-Operating Mode Puppet (`/glance?mode=puppet`). Motor pose helpers and
-simulate wake/text live under the Puppet panel; expression catalog + Fire /
-Preview live there too. `/motor_locks` JSON remains for lock diagnostics.
+- `/guard` → `/glance?mode=guard` (stream, enter/exit, recent strip, pan).
+- `/motors` and `/express` → `/glance?mode=puppet`.
+- Guard APIs (`/guard/stream`, `/guard/status`, gallery, pan) and `/motor_locks`
+  remain. Guard-on-boot and express-on-detection stay in Settings.
 
 #### Diary (`/diary`)
 Activity diary of recent primitives / head pose outcomes (still at `/diary`,

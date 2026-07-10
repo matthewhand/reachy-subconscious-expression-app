@@ -365,9 +365,8 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("glance", "Operating Mode"),
         ("overview", "Overview"),
         ("signals", "Signals"),
-        ("guard", "Guard"),
-        # Diary, Express, and Motors are not top-level tabs (diary still at
-        # /diary; Puppet + motor direct-actions live under Operating Mode).
+        # Guard, Diary, Express, Motors are not top-level tabs — Guard and
+        # Puppet (+ motors) live under Operating Mode specifics; diary at /diary.
     ]),
 ]
 # Explicit set of simple live pages for enforcement in rendering and tests.

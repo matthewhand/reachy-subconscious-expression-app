@@ -100,7 +100,7 @@
            off this whole block (markup + polling script) is never emitted.
            Hidden (x-show) whenever nothing is viewable — empty gallery or a
            privacy refusal both surface as a non-OK poll response. -->
-      <a href="/guard" class="topbar-thumb" data-testid="topbar-thumb" x-cloak
+      <a href="/glance?mode=guard" class="topbar-thumb" data-testid="topbar-thumb" x-cloak
          x-data="topbarThumb({{ 'true' if topbar_thumb_prefer_cv else 'false' }})"
          x-show="cap" :title="thumbTitle()">
         <img class="topbar-thumb-img" data-testid="topbar-thumb-img"

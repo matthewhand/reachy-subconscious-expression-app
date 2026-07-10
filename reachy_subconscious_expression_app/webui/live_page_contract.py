@@ -37,20 +37,11 @@ SLUG_SIBLING_TESTS: Dict[str, List[str]] = {
         "tests/webui/test_topbar_thumb.py",
         "tests/webui/test_webui.py",
     ],
+    # Guard tab retired — operator surface lives under Operating Mode Guard.
     "guard": [
-        "tests/webui/test_activation_history_writers.py",
-        "tests/webui/test_boot_mode_route.py",
-        "tests/webui/test_control_routes.py",
         "tests/webui/test_guard_frame_ws.py",
-        "tests/webui/test_hud_2d.py",
-        "tests/webui/test_live_panel.py",
-        "tests/webui/test_motors_tab.py",
-        "tests/webui/test_quick_controls.py",
-        "tests/webui/test_settings_page.py",
-        "tests/webui/test_settings_registry.py",
-        "tests/webui/test_template_xdata_integrity.py",
-        "tests/webui/test_topbar_thumb.py",
         "tests/webui/test_webui.py",
+        "tests/webui/test_topbar_thumb.py",
     ],
     # Motors tab retired — motor controls live under Operating Mode Puppet.
     "motors": [
@@ -95,7 +86,7 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        "max_lines": 380,
+        "max_lines": 460,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',
@@ -104,12 +95,18 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="mode-guard"',
             r'data-testid="mode-puppet"',
             r'data-testid="mode-specifics"',
+            r'data-testid="panel-guard"',
+            r'data-testid="guard-recent-strip"',
+            r'data-testid="guard-enter-btn"',
+            r'@click="pan\(',
+            r'/guard/stream',
             r'data-testid="panel-puppet"',
             r'data-testid="express-catalog"',
             r'data-testid="puppet-motors"',
             r'data-testid="simulate-wake-btn"',
             r'data-testid="simulate-text-btn"',
             r"selectMode\('sleep'\)",
+            r"selectMode\('guard'\)",
             r"selectMode\('puppet'\)",
         ],
     },
@@ -166,14 +163,11 @@ CONTRACTS: Dict[str, dict] = {
         "max_xdata": 1,
         "required_template_patterns": [],
     },
+    # Guard page retired (redirects to Operating Mode Guard panel).
     "guard": {
         "max_lines": 80,
         "max_xdata": 1,
-        "required_template_patterns": [
-            r'data-testid="guard-recent-strip"',
-            r'@click="pan\(',
-            r'/guard/stream',
-        ],
+        "required_template_patterns": [],
     },
     "behavior": {
         "max_lines": 20,

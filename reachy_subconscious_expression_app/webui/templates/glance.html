@@ -5,7 +5,8 @@
   <div data-testid="glance-mode"
        style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px"
        x-data="operatingMode({{ catalog|tojson }}, {{ initial_mode|tojson }})"
-       x-init="hydrateFromWs()"
+       x-init="hydrateFromWs(); startGuardPollIfNeeded()"
+       @destroy="stopGuardPoll()"
        @ws-state-update.window="onWs($event.detail)">
 
     <button type="button" class="btn" data-testid="mode-sleep"
@@ -82,23 +83,47 @@
         </button>
       </div>
 
-      {# ---- Guard ---- #}
+      {# ---- Guard (was /guard tab) ---- #}
       <div x-show="mode==='guard'" data-testid="panel-guard" x-cloak>
-        <div style="font-size:13px;margin-bottom:8px"><strong>Guard</strong></div>
-        <p class="muted" style="font-size:12px;line-height:1.45;margin:0 0 10px">
-          Patrol / watch mode. Engaged:
-          <strong x-text="guardEngaged ? 'yes' : 'no'"></strong>
+        <div style="font-size:13px;margin-bottom:6px"><strong>Guard</strong>
+          <span class="muted" style="font-size:11px"> — patrol / watch</span>
+        </div>
+        <p class="muted" style="font-size:11px;line-height:1.4;margin:0 0 8px">
+          Live camera (stream only while engaged), recent captures, pan.
+          Config / full gallery in <a href="/settings">Settings → Vision &amp; guard</a>.
         </p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" class="btn btn--primary" :disabled="busy"
-                  @click="postVerb('/guard/enter','Enter guard')" data-testid="guard-panel-enter">
-            Enter guard
-          </button>
-          <button type="button" class="btn" :disabled="busy"
-                  @click="postVerb('/guard/exit','Exit guard')" data-testid="guard-panel-exit">
-            Exit guard
-          </button>
-          <a class="btn" href="/guard" data-testid="guard-panel-full">Full Guard page</a>
+
+        <div data-testid="guard-zone-live" style="margin:8px 0">
+          <span data-testid="guard-stream-img">
+            <img x-show="guardEngaged" src="/guard/stream" alt="Guard live"
+                 style="max-width:100%;border-radius:6px">
+          </span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+            <span class="muted" style="font-size:12px"
+                  x-text="guardEngaged ? 'ENGAGED' : 'IDLE'"
+                  data-testid="guard-engaged-label"></span>
+            <button type="button" class="btn btn--primary" :disabled="busy"
+                    @click="enterGuard()" data-testid="guard-enter-btn">Enter guard</button>
+            <button type="button" class="btn" :disabled="busy"
+                    @click="exitGuard()" data-testid="guard-exit-btn">Exit guard</button>
+          </div>
+        </div>
+
+        <div data-testid="guard-zone-gallery" style="margin:10px 0">
+          <div data-testid="guard-recent-strip" style="display:flex;gap:4px;flex-wrap:wrap">
+            <template x-for="it in guardRecent" :key="it.id">
+              <img :src="it.url" alt="" style="height:60px;border-radius:4px">
+            </template>
+          </div>
+          <div class="muted" style="font-size:11px;margin-top:4px">
+            Browse full gallery in Settings.
+          </div>
+        </div>
+
+        <div data-testid="guard-zone-controls" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
+          <button type="button" class="btn" @click="pan('left')" data-testid="guard-pan-left">Pan ←</button>
+          <button type="button" class="btn" @click="pan('center')" data-testid="guard-pan-center">Center</button>
+          <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right">Pan →</button>
         </div>
       </div>
 
@@ -290,6 +315,8 @@ function operatingMode(cat, initialMode) {
     robotState: null,
     personaName: null,
     guardEngaged: false,
+    guardRecent: [],
+    guardPoll: null,
     hydrateFromWs() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
     },
@@ -300,9 +327,62 @@ function operatingMode(cat, initialMode) {
       this.personaName = (st.header && st.header.persona && (st.header.persona.name || st.header.persona.id)) || null;
       this.guardEngaged = !!(sig.guard_mode_engaged || (st.guard && st.guard.engaged));
     },
+    startGuardPollIfNeeded() {
+      if (this.mode === 'guard') this.startGuardPoll();
+    },
+    startGuardPoll() {
+      this.loadGuard();
+      if (this.guardPoll) return;
+      this.guardPoll = setInterval(() => this.loadGuard(), 4000);
+    },
+    stopGuardPoll() {
+      if (this.guardPoll) { clearInterval(this.guardPoll); this.guardPoll = null; }
+    },
+    async loadGuard() {
+      try {
+        const s = await (await fetch('/guard/status')).json();
+        this.guardEngaged = !!(s.engaged || s.guard_mode_engaged);
+      } catch (e) {}
+      try {
+        const g = await (await fetch('/guard/gallery?limit=5')).json();
+        this.guardRecent = g.items || [];
+      } catch (e) {}
+    },
+    async enterGuard() {
+      if (this.busy) return;
+      this.busy = true; this.msg = null;
+      try {
+        const r = await fetch('/guard/enter', { method: 'POST' });
+        const j = await r.json().catch(() => ({}));
+        this.msg = (!r.ok || j.ok === false) ? (j.error || 'Enter guard failed') : 'Enter guard requested';
+      } catch (e) { this.msg = String(e); }
+      finally { this.busy = false; this.loadGuard(); }
+    },
+    async exitGuard() {
+      if (this.busy) return;
+      this.busy = true; this.msg = null;
+      try {
+        const r = await fetch('/guard/exit', { method: 'POST' });
+        const j = await r.json().catch(() => ({}));
+        this.msg = (!r.ok || j.ok === false) ? (j.error || 'Exit guard failed') : 'Exit guard requested';
+      } catch (e) { this.msg = String(e); }
+      finally { this.busy = false; this.loadGuard(); }
+    },
+    async pan(d) {
+      try {
+        await fetch('/guard/pan', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ direction: d }),
+        });
+      } catch (e) {}
+      this.loadGuard();
+    },
     async selectMode(m) {
       this.mode = m;
       this.msg = null;
+      if (m === 'guard') this.startGuardPoll();
+      else this.stopGuardPoll();
       // Selecting Sleep/Active also requests the lifecycle transition.
       if (m === 'sleep') await this.postVerb('/sleep', 'Sleep');
       if (m === 'active') await this.postVerb('/wake', 'Active');

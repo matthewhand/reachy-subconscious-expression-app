@@ -302,13 +302,10 @@ def register(app) -> None:
         # bookmarks and in-app links keep working.
         return RedirectResponse(url="/settings", status_code=307)
 
-    @app.get("/guard", response_class=HTMLResponse, tags=["webui"],
-             dependencies=_FAMILY)
-    async def guard(request: Request) -> HTMLResponse:
-        # Guard sentry tab — live engaged status + camera stream + gallery + the
-        # persistent "guard on boot" arm toggle. The data all comes from the
-        # existing /guard/* + /config endpoints, so this is a render-only page.
-        return _render(request, "guard")
+    @app.get("/guard", tags=["webui"], dependencies=_FAMILY)
+    async def guard(request: Request):
+        """Legacy Guard tab URL → Operating Mode Guard panel."""
+        return RedirectResponse(url="/glance?mode=guard", status_code=307)
 
     @app.get("/backends", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)

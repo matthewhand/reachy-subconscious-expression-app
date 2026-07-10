@@ -261,7 +261,7 @@ def test_auth_refusal_parity_lan_client_enforce(monkeypatch, path):
 # --- 5. template rendering ----------------------------------------------------
 
 
-@pytest.mark.parametrize("page", ["/overview", "/signals", "/settings", "/guard"])
+@pytest.mark.parametrize("page", ["/overview", "/signals", "/settings", "/glance"])
 def test_topbar_thumb_renders_on_every_page_when_on(client, page):
     r = client.get(page)
     assert r.status_code == 200
@@ -269,7 +269,7 @@ def test_topbar_thumb_renders_on_every_page_when_on(client, page):
     assert 'data-testid="topbar-thumb-img"' in r.text
     assert 'data-testid="topbar-thumb-dot"' in r.text
     assert "/static/topbar_thumb.js" in r.text
-    assert 'href="/guard"' in r.text                  # click-through target
+    assert 'href="/glance?mode=guard"' in r.text      # click-through → Guard panel
     assert "topbarThumb(true)" in r.text              # prefer_cv default ON
 
 

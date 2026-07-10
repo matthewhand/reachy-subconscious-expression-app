@@ -54,7 +54,7 @@ def test_ws_state_payload_includes_ambient_noise():
 @pytest.mark.parametrize("path", [
     "/overview", "/wake_words", "/backends", "/tools",
     "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges", "/skills",
-    "/guard", "/diary", "/settings",
+    "/diary", "/settings",
     "/behaviours",  # redirects to /settings (folded into the Settings area)
 ])
 def test_all_six_tabs_render_html(client, path):
@@ -203,24 +203,33 @@ def test_signals_tab_includes_ambient_noise_panel(client):
     assert "ambient" in html.lower()
 
 
-def test_guard_tab_renders_stream_gallery_and_arm(client):
-    """Guard contract compliant lightweight live view (complex gallery moved to Settings)."""
-    r = client.get("/guard")
+def _guard_html_text(client) -> str:
+    """Guard operator surface lives under Operating Mode Guard panel."""
+    r = client.get("/glance?mode=guard")
     assert r.status_code == 200
-    t = r.text
+    return r.text
+
+
+def test_guard_url_redirects_to_operating_mode(client):
+    r = client.get("/guard", follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == "/glance?mode=guard"
+
+
+def test_guard_tab_renders_stream_gallery_and_arm(client):
+    """Guard panel: stream + status + recent + pan (full gallery in Settings)."""
+    t = _guard_html_text(client)
     assert "/guard/stream" in t
     assert "/guard/status" in t
     assert 'data-testid="guard-recent-strip"' in t
     assert 'data-testid="guard-enter-btn"' in t
     assert 'data-testid="guard-pan-left"' in t
     assert 'href="/settings"' in t
-    # contract checked solely in test_live_slug_gates.py
+    assert 'data-testid="panel-guard"' in t
 
 
 def test_guard_tab_renders_settings_recent_and_lightbox(client):
-    """Guard lightweight, contract clean (browse/lightbox complexity hidden in Settings)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "guard")
+    html = _guard_html_text(client)
     assert 'data-testid="guard-recent-strip"' in html
     assert 'data-testid="guard-pan-left"' in html
     assert 'href="/settings"' in html
@@ -231,31 +240,22 @@ def test_guard_tab_renders_settings_recent_and_lightbox(client):
 # --------------------------------------------------------------------------
 
 
-def _guard_html_text(client) -> str:
-    r = client.get("/guard")
-    assert r.status_code == 200
-    return r.text
-
-
 def test_guard_recent_strip_uses_configured_count(client):
     """Recent strip present; count config lives in Settings (live view uses default)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "guard")
+    html = _guard_html_text(client)
     assert 'data-testid="guard-recent-strip"' in html
-
 
 
 def test_guard_browse_all_is_paginated_not_load_everything(client):
     """Browse/pagination lives in Settings only (live guard is lightweight)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "guard")
-    assert "Settings" in html  # note in slim template
+    html = _guard_html_text(client)
+    assert "Settings" in html
 
 
 def test_guard_pager_controls_and_testids(client):
     """Guard lightweight (pager / full gallery in Settings)."""
     html = _guard_html_text(client)
-    assert "recent" in html
+    assert "recent" in html.lower() or "guard-recent" in html
     assert "pan" in html
 
 
@@ -273,12 +273,9 @@ def test_guard_m104_panorama_and_m100_pin_preserved(client):
 
 
 # --------------------------------------------------------------------------
-# M107 — three-zone Guard tab (Live / Event gallery / Controls)
+# M107 — three-zone Guard panel (Live / Event gallery / Controls)
 # --------------------------------------------------------------------------
 
-# Live-relevant testids for the simplified Guard tab (post high-level buckets).
-# Config UIs (arm, express picker, stand pose, rotate, pan inputs) + full gallery/lightbox moved to Settings.
-# Only monitoring, recent strip, and direct-action controls remain here.
 _GUARD_LIVE_TESTIDS = (
     "guard-recent-strip", "guard-pan-left", "guard-pan-center", "guard-pan-right",
     "guard-enter-btn", "guard-exit-btn",
@@ -286,17 +283,17 @@ _GUARD_LIVE_TESTIDS = (
 
 
 def test_guard_three_zone_layout_headers(client):
-    """Guard has zone markers per contract."""
+    """Guard has zone markers under Operating Mode specifics."""
     html = _guard_html_text(client)
     for tid in ("guard-zone-live", "guard-zone-gallery", "guard-zone-controls"):
         assert f'data-testid="{tid}"' in html
-        assert "zone" in html
 
 
 def test_guard_zone_membership(client):
-    """Guard zones per contract (simplified)."""
+    """Guard zones present on panel."""
     html = _guard_html_text(client)
-    assert "zone" in html
+    for tid in _GUARD_LIVE_TESTIDS:
+        assert f'data-testid="{tid}"' in html
 
 
 def test_guard_m107_preserves_every_prior_testid(client):
