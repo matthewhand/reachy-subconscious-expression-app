@@ -357,13 +357,10 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 
 # ---------- helpers -------------------------------------------------------
 
-# Top nav: high-level buckets. "Live" groups only simple operational pages
-# (lightweight monitoring, live views, direct actions). All configuration
-# complexity lives exclusively under the "Configure" -> Settings area (with
-# its SETTINGS_NAV sub-buckets). This is the single source of truth for
-# separation. `NAV` is derived for back-compat.
+# Top nav: operational pages only. Configuration is NOT a tab — it opens via
+# the header gear (⚙ → /settings) and uses SETTINGS_NAV as an in-settings
+# sub-nav. `NAV` is derived for back-compat.
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
-    # Empty group label: no "Live" chrome — just the page links.
     ("", [
         ("glance", "Operating Mode"),
         ("overview", "Overview"),
@@ -373,14 +370,13 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("diary", "Diary"),
         ("express", "Express"),
     ]),
-    ("Configure", [
-        ("settings", "Settings"),
-    ]),
 ]
 # Explicit set of simple live pages for enforcement in rendering and tests.
-# Derived from NAV_GROUPS[0]; policy module validates template content.
+# Derived from NAV_GROUPS; policy module validates template content.
 from . import live_template_policy as _ltp
-SIMPLE_LIVE_SLUGS = {slug for slug, _ in NAV_GROUPS[0][1]}
+SIMPLE_LIVE_SLUGS = {
+    slug for _, items in NAV_GROUPS for slug, _ in items
+}
 _ltp.SIMPLE_LIVE_SLUGS = SIMPLE_LIVE_SLUGS  # populate to avoid circular in policy
 
 # Import-time structural gate: delegate entirely to contract (via policy.violations)

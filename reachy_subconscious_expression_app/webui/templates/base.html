@@ -136,8 +136,10 @@
               x-text="wsState.queue.pending"
               :title="'pending: ' + (wsState.queue.pending||0) + ' (urgent: ' + (wsState.queue.urgent_pending||0) + ')'"></span>
       </button>
-      <a href="/settings" class="btn" data-testid="topbar-settings"
-         title="Settings" style="font-size:16px; padding:2px 8px;">⚙</a>
+      <a href="/settings" class="btn{{ ' active' if in_settings else '' }}"
+         data-testid="topbar-settings"
+         title="Settings"
+         style="font-size:16px; padding:2px 8px;">⚙</a>
       <button type="button" class="btn-estop"
               data-testid="topbar-terminate-motors"
               :disabled="killBusy"
@@ -198,18 +200,24 @@
     </div>
   </header>
 
-  <nav>
+  {# Operational tabs only when not in Settings. Settings is gear-only (no tab). #}
+  {% if not in_settings %}
+  <nav data-testid="top-nav">
     {% for group_label, group_items in nav_groups %}
       {% if group_label %}<span class="nav-group-label">{{ group_label }}</span>{% endif %}
       {% for slug, label in group_items %}
-        <a href="/{{ slug }}" class="{{ 'active' if page == slug or (slug == 'settings' and in_settings) else '' }}">{{ label }}</a>
+        <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}">{{ label }}</a>
       {% endfor %}
       {% if not loop.last %}<span class="nav-sep">|</span>{% endif %}
     {% endfor %}
   </nav>
+  {% endif %}
 
   {% if in_settings %}
   <nav class="subnav" data-testid="settings-subnav">
+    <a href="/overview" data-testid="settings-back-live" class="nav-back"
+       title="Back to live dashboard">← Live</a>
+    <span class="nav-sep">|</span>
     {% for group_label, group_items in settings_nav %}
       <span class="nav-group-label">{{ group_label }}</span>
       {% for slug, label in group_items %}

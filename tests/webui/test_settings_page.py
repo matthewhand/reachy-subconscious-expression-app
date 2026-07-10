@@ -145,14 +145,17 @@ def test_subnav_present_on_config_sections_only(client):
         assert 'data-testid="settings-subnav"' not in r.text, path
 
 
-def test_top_nav_is_six_tabs(client):
-    """Live tabs + the single Settings tab; the old Configure/Extend tab
-    rows are gone from the top nav. Updated for completed high-level Live/Configure buckets (now 7 live + settings)."""
+def test_top_nav_is_operational_tabs_only(client):
+    """Top nav is operational pages only; Settings is the gear, not a tab."""
     r = client.get("/overview")
     assert r.status_code == 200
-    for slug in ("glance", "overview", "signals", "guard", "motors", "diary", "express", "settings"):
+    for slug in ("glance", "overview", "signals", "guard", "motors", "diary", "express"):
         assert f'href="/{slug}"' in r.text, slug
-    # old top-level config tabs no longer in the main nav (no sub-nav here)
+    # Settings still reachable via gear, not as a main-nav tab label
+    assert 'data-testid="topbar-settings"' in r.text
+    assert "Configure" not in r.text
+    # Main nav must not list a Settings tab (gear is separate)
+    assert 'data-testid="top-nav"' in r.text
     assert 'data-testid="settings-subnav"' not in r.text
     assert 'href="/behaviours"' not in r.text
     assert 'href="/backends"' not in r.text
@@ -195,13 +198,12 @@ def test_nav_buckets_separate_simple_from_settings(monkeypatch):
     import reachy_subconscious_expression_app.webui.server as srv
     from reachy_subconscious_expression_app.webui import live_template_policy as policy
     import os
-    live = {s for s, _ in srv.NAV_GROUPS[0][1]}
-    cfg = {s for s, _ in srv.NAV_GROUPS[1][1]}
-    # Live bucket has no chrome label (empty string); Configure still labelled
-    assert "" in [g for g, _ in srv.NAV_GROUPS]
-    assert "Configure" in [g for g, _ in srv.NAV_GROUPS]
+    live = {s for _, items in srv.NAV_GROUPS for s, _ in items}
+    # Settings is not a top-nav tab — only SETTINGS_SLUGS / gear
+    assert "settings" not in live
+    assert "Configure" not in [g for g, _ in srv.NAV_GROUPS]
     assert "Live" not in [g for g, _ in srv.NAV_GROUPS]
-    assert "settings" in cfg
+    assert "settings" in srv.SETTINGS_SLUGS
     assert len(srv.SETTINGS_SLUGS) >= 10
     for s in ["glance", "overview", "signals", "motors", "diary", "express"]:
         assert s in live and s not in srv.SETTINGS_SLUGS
@@ -293,3 +295,23 @@ def test_night_volume_panel_validation_error_surfaces(client, nv_isolated):
     # nothing persisted: config still defaults
     got = client.get("/night_volume").json()
     assert got["start"] == "22:00"
+
+
+def test_settings_is_gear_not_tab(client):
+    """Settings opens as dedicated area: subnav + back, no operational top-nav."""
+    r = client.get("/settings")
+    assert r.status_code == 200
+    t = r.text
+    assert 'data-testid="settings-subnav"' in t
+    assert 'data-testid="settings-back-live"' in t
+    assert 'data-testid="topbar-settings"' in t
+    # gear marked active
+    assert 'data-testid="topbar-settings"' in t and "active" in t
+    # operational top-nav hidden on settings pages
+    assert 'data-testid="top-nav"' not in t
+    # settings still has section links
+    assert 'data-testid="settings-link-voice"' in t or 'href="/voice"' in t
+
+    live = client.get("/overview").text
+    assert 'data-testid="top-nav"' in live
+    assert 'data-testid="settings-subnav"' not in live

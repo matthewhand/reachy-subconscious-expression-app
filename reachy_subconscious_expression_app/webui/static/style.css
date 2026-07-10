@@ -115,6 +115,13 @@ nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--b
 nav a { padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; font-size: 14px; }
 nav a:hover { color: var(--fg); }
 nav a.active { color: var(--accent); border-bottom-color: var(--accent); }
+/* Settings gear (header) when on a settings page */
+.topbar-actions a.btn.active {
+  color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.nav-back { font-weight: 600; white-space: nowrap; }
 nav .nav-group-label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.8px; padding: 10px 6px 10px 10px; opacity: 0.6; }
 nav .nav-sep { color: var(--border); padding: 10px 4px; user-select: none; }
 
