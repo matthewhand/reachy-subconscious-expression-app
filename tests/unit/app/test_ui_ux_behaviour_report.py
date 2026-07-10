@@ -46,9 +46,9 @@ def test_report_inventories_every_nav_tab(report_text: str):
         "Operating Mode", "Overview", "Signals", "Guard", "Motors", "Diary",
     ):
         assert label in report_text, f"Live tab {label!r} missing from report"
-    # Slug may differ from label (Operating Mode → /glance)
+    # Slug may differ from label (Operating Mode → /glance; Puppet is not a tab)
     for slug in (
-        "glance", "overview", "signals", "guard", "motors", "diary", "express",
+        "glance", "overview", "signals", "guard", "motors", "diary",
     ):
         assert f'("{slug}"' in server, f"nav slug {slug!r} missing from server.py"
     assert '("glance", "Operating Mode")' in server
@@ -60,9 +60,9 @@ def test_report_inventories_every_nav_tab(report_text: str):
         assert label in report_text, f"Settings tab {label!r} missing from report"
     assert "Voice (WIP)" in report_text or "Voice" in report_text
     assert "Voice (WIP)" in server
-    # Template files for each slug exist (nav is not hollow)
+    # Template files for each operational/settings slug exist
     for slug in (
-        "glance", "overview", "signals", "guard", "motors", "diary", "express",
+        "glance", "overview", "signals", "guard", "motors", "diary",
         "settings", "personas", "wake_words", "credentials", "backends", "voice",
         "prompts", "tools", "skills", "agents", "mcp_bridges", "integrations",
     ):
