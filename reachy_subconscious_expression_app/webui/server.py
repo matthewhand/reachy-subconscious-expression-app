@@ -368,7 +368,7 @@ NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         ("guard", "Guard"),
         ("motors", "Motors"),
         ("diary", "Diary"),
-        ("express", "Express"),
+        # Express/Puppet lives under Operating Mode (not a top-level tab).
     ]),
 ]
 # Explicit set of simple live pages for enforcement in rendering and tests.

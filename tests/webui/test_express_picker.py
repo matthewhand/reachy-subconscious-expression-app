@@ -70,12 +70,10 @@ def _catalog(client):
 
 
 def test_express_page_renders_with_both_catalogs(client):
-    """Express live page: catalog-backed quick fire with sound markers."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "express")
-    assert "Quick expressions" in html
-    assert '@click="play' in html or "@click=\"play" in html
-    assert 'href="/settings"' in html
+    """Puppet panel (via /express redirect or /glance?mode=puppet)."""
+    html = client.get("/glance?mode=puppet").text
+    assert 'data-testid="panel-puppet"' in html
+    assert '@click="play' in html or 'play(' in html
     assert 'data-testid="express-catalog"' in html
     assert 'data-testid="express-fire-btn"' in html
 
@@ -86,24 +84,23 @@ def test_express_page_renders_with_both_catalogs(client):
     "express-catalog",
 ])
 def test_express_page_has_testid_on_every_control(client, testid):
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "express")
+    html = client.get("/glance?mode=puppet").text
     assert f'data-testid="{testid}"' in html
 
 
-def test_express_page_in_live_nav(client):
-    """Express is in the main (unlabelled) top-nav group with Diary/Motors."""
-    from tests.webui.live_slug_helpers import fetch_live
-    # First NAV_GROUPS entry is the live pages (label may be empty)
-    live_items = dict(server.NAV_GROUPS[0][1])
-    assert live_items.get("express") == "Express"
-    html = fetch_live(client, "overview")
-    assert 'href="/express"' in html
-    # overview contract in gates only
-    assert 'data-testid="overview-state-badge"' in html
-    assert "routing-board" in html
-    # And the tab marks itself active on its own page.
-    assert 'class="active"' in client.get("/express").text
+def test_express_redirects_to_operating_mode_puppet(client):
+    """Legacy /express → Operating Mode Puppet panel."""
+    r = client.get("/express", follow_redirects=False)
+    assert r.status_code in (307, 302)
+    assert "glance" in r.headers.get("location", "")
+    assert "puppet" in r.headers.get("location", "")
+    # Follow: Puppet panel is present
+    html = client.get("/express").text
+    assert 'data-testid="mode-puppet"' in html
+    assert 'data-testid="panel-puppet"' in html
+    # Express is not a top-nav tab
+    live_items = {s: lab for _, items in server.NAV_GROUPS for s, lab in items}
+    assert "express" not in live_items
 
 
 # ---- preview + fire wiring ---------------------------------------------------
@@ -150,19 +147,10 @@ def test_fire_wiring_payload_shape_enqueues_one_desire(client, desires_path):
 
 
 def test_page_wires_preview_fire_and_disable_while_playing(client):
-    """The rendered page wires to /express family. Slim live version; full in Settings.
-    Still drives real POST paths via api tests."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "express")
-    # contract solely in gates; here just basic render
-    assert "Quick expressions" in html
-    # slim ships basic play wiring; check it calls express routes
-    assert "express" in html.lower()  # slim live has express wiring (contract in gates)
-    # JS may be in static for rich; live page has inline minimal
-    assert "play(" in html
-    assert "fetch(" in html
-    # slim live express ships "Quick expressions" note + action buttons (motor state is in signals)
-    assert "Quick expressions" in html
+    """Puppet panel wires fire/preview to /express/* family."""
+    html = client.get("/glance?mode=puppet").text
+    assert 'data-testid="panel-puppet"' in html
+    assert "express" in html.lower()
     assert "play(" in html
     assert "fetch(" in html
 
@@ -207,10 +195,10 @@ def test_idle_state_from_absent_motor_state_file(monkeypatch, tmp_path):
     with client.websocket_connect("/ws/state") as ws:
         msg = ws.receive_json()
     assert msg["signals"]["motor_controller"] is None
-    r = client.get("/express")
+    r = client.get("/glance?mode=puppet")
     assert r.status_code == 200
     assert 'data-testid="express-catalog"' in r.text
-    assert "Quick expressions" in r.text
+    assert 'data-testid="panel-puppet"' in r.text
 
 
 # ---- auth tier ----------------------------------------------------------------

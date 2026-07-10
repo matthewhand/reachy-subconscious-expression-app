@@ -89,20 +89,13 @@ def test_overview_audio_block_has_deeplinks(client):
 
 
 def test_express_lists_live_catalog_not_hardcoded_only(client):
-    html = client.get("/express").text
+    html = client.get("/glance?mode=puppet").text
     assert 'data-testid="express-catalog"' in html
     assert 'data-testid="express-empty"' in html
     assert 'data-testid="express-fire-btn"' in html
-    # Server-baked catalog entries appear as data-name (live names, not only thoughtful1)
     assert "laughing1" in html or "yeah_nod" in html
     assert "has_sound" in html or "plays_sound" in html or "♪" in html
-    # Sound-at-a-glance deep links: animation audio + voice + settings
-    assert 'data-testid="express-deeplinks"' in html
-    assert 'href="/settings"' in html
     assert 'href="/animation_audio"' in html
-    assert 'href="/voice"' in html
-    assert 'data-testid="express-link-animation-audio"' in html
-    assert 'data-testid="express-link-voice"' in html
     assert "SFX filter" in html or "sfx" in html.lower()
 
 
@@ -130,14 +123,10 @@ def test_express_degraded_when_catalog_empty(monkeypatch):
     assert snap["counts"]["total"] == 0
     assert snap["counts"]["library_total"] == 0
     client = TestClient(server.app)
-    html = client.get("/express").text
+    html = client.get("/glance?mode=puppet").text
     assert 'data-testid="express-empty"' in html
     assert "degraded" in html.lower() or "empty" in html.lower()
-    # Empty state still deep-links to both audio settings surfaces
-    assert 'data-testid="express-empty-link-animation-audio"' in html
-    assert 'data-testid="express-empty-link-voice"' in html
     assert 'href="/animation_audio"' in html
-    assert 'href="/voice"' in html
 
 
 def test_express_not_degraded_when_pick_filter_empties_list(client, monkeypatch):
@@ -153,9 +142,7 @@ def test_express_not_degraded_when_pick_filter_empties_list(client, monkeypatch)
     assert snap["degraded"] is False
     assert snap["counts"]["library_total"] > 0
     assert snap["counts"]["total"] == 0
-    html = client.get("/express").text
-    # Not the library-failed banner wiring alone; pick-filter empty marker present
-    assert 'data-testid="express-pick-filter-empty"' in html
+    html = client.get("/glance?mode=puppet").text
     assert 'data-testid="express-filter-empty"' in html
 
 

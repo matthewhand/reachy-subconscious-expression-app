@@ -1,7 +1,7 @@
-"""Operating Mode tab (URL ``/glance``) — Sleep / Active / Guard pad.
+"""Operating Mode tab (URL ``/glance``) — Sleep / Active / Guard / Puppet.
 
-Minimal live control surface. Detection image routes for Glance-era UI still
-live here; the pad itself is mode-only.
+Four modes share one specifics panel. Puppet embeds the former Express
+picker (catalog still served via ``express_page.catalog_snapshot``).
 """
 
 from __future__ import annotations
@@ -13,13 +13,23 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from ...core.ephemeral_paths import path_for
 
+_VALID_MODES = frozenset({"sleep", "active", "guard", "puppet"})
+
 
 def register(app) -> None:
     from .. import server as S
+    from .express_page import catalog_snapshot
 
     @app.get("/glance", response_class=HTMLResponse, tags=["webui"])
     async def glance(request: Request) -> HTMLResponse:
-        return S._render(request, "glance")
+        raw = (request.query_params.get("mode") or "active").strip().lower()
+        mode = raw if raw in _VALID_MODES else "active"
+        cat = catalog_snapshot()
+        return S._render(
+            request, "glance",
+            catalog=cat,
+            initial_mode=mode,
+        )
 
     @app.get("/active/last_detection", tags=["webui"])
     async def active_last_detection_meta() -> JSONResponse:

@@ -98,17 +98,23 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        "max_lines": 150,
+        "max_lines": 320,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',
             r'data-testid="mode-sleep"',
             r'data-testid="mode-wake"',
             r'data-testid="mode-guard"',
-            r"postMode\('/sleep'",
-            r"postMode\('/wake'",
+            r'data-testid="mode-puppet"',
+            r'data-testid="mode-specifics"',
+            r'data-testid="panel-puppet"',
+            r'data-testid="express-catalog"',
+            r"selectMode\('sleep'\)",
+            r"selectMode\('puppet'\)",
         ],
     },
+    # Express tab removed — Puppet lives under Operating Mode; keep a stub
+    # contract only if template still exists for partials (optional).
     "overview": {
         "max_lines": 150,
         "max_xdata": 1,

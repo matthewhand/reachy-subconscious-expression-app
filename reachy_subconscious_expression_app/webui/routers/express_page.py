@@ -112,10 +112,6 @@ def register(app) -> None:
     @app.get("/express", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
     async def express_page(request: Request) -> HTMLResponse:
-        """Render the Express tab — the picker UI. Render-only: catalog is
-        baked in at render time; preview/fire/busy all go through the
-        existing ``/express/*`` + ``/ws/state`` contracts."""
-        cat = catalog_snapshot()
-        if not cat["dances"] and not cat["emotions"]:
-            S.log.debug("express page: catalog snapshot came back empty")
-        return _render(request, "express", catalog=cat)
+        """Legacy Express URL → Operating Mode Puppet panel."""
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url="/glance?mode=puppet", status_code=307)

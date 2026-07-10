@@ -43,7 +43,7 @@ def test_report_inventories_every_nav_tab(report_text: str):
     server = SERVER.read_text(encoding="utf-8")
     # Live group
     for label in (
-        "Operating Mode", "Overview", "Signals", "Guard", "Motors", "Diary", "Express",
+        "Operating Mode", "Overview", "Signals", "Guard", "Motors", "Diary",
     ):
         assert label in report_text, f"Live tab {label!r} missing from report"
     # Slug may differ from label (Operating Mode → /glance)
