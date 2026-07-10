@@ -14,15 +14,15 @@ def client():
     return TestClient(server.app)
 
 
-def test_root_redirects_to_overview(client):
+def test_root_redirects_to_operating_mode(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code in (307, 308)
-    assert r.headers["location"] == "/overview"
+    assert r.headers["location"] == "/glance"
 
 
 # ---- M75 — global top-bar quick actions (live on EVERY page via base.html) --
 
-@pytest.mark.parametrize("path", ["/overview", "/signals", "/voice", "/wake_words"])
+@pytest.mark.parametrize("path", ["/glance", "/signals", "/voice", "/wake_words"])
 def test_topbar_terminate_motors_present_on_every_page(client, path):
     """The e-stop must be one click away no matter which tab you're on — it
     lives in base.html's header, so it renders on every route."""
@@ -33,7 +33,7 @@ def test_topbar_terminate_motors_present_on_every_page(client, path):
     assert "/control/terminate_motors" in r.text
 
 
-@pytest.mark.parametrize("path", ["/overview", "/signals"])
+@pytest.mark.parametrize("path", ["/glance", "/signals"])
 def test_topbar_noise_ticker_present_on_every_page(client, path):
     r = client.get(path)
     assert r.status_code == 200
@@ -52,7 +52,7 @@ def test_ws_state_payload_includes_ambient_noise():
 
 
 @pytest.mark.parametrize("path", [
-    "/overview", "/wake_words", "/backends", "/tools",
+    "/glance", "/wake_words", "/backends", "/tools",
     "/prompts", "/signals", "/voice", "/personas", "/mcp_bridges", "/skills",
     "/diary", "/settings",
     "/behaviours",  # redirects to /settings (folded into the Settings area)
@@ -62,32 +62,44 @@ def test_all_six_tabs_render_html(client, path):
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
     assert "<html" in r.text
-    # nav present
-    assert 'href="/overview"' in r.text
+    # overview strip is global chrome; operational nav still present on live pages
+    assert 'data-testid="overview-strip"' in r.text
+    assert 'href="/glance"' in r.text or 'href="/settings"' in r.text
+
+
+def test_overview_url_redirects_to_operating_mode(client):
+    r = client.get("/overview", follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == "/glance"
+
+
+def test_overview_strip_on_every_page(client):
+    """Overview content is persistent chrome above the tab bar."""
+    for path in ("/glance", "/signals", "/settings", "/voice"):
+        html = client.get(path).text
+        assert 'data-testid="overview-strip"' in html, path
+        assert 'data-testid="overview-state-badge"' in html, path
+        assert 'data-testid="routing-board"' in html, path
+        assert 'data-testid="routing-row-tts"' in html, path
+        assert 'data-testid="overview-audio-status"' in html, path
+        assert 'href="/signals"' in html
+        assert 'href="/settings"' in html
 
 
 def test_overview_shows_state_badge_routing_and_persona_map(client):
-    """Overview is slim monitoring + direct actions (3D moved to Signals).
-    Drives real template via helpers + contract (single source)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "overview")
+    """Persistent overview strip: routing board + state (modes on Operating Mode)."""
+    html = client.get("/glance").text
     assert 'data-testid="overview-state-badge"' in html
     assert 'data-testid="routing-board"' in html
-    assert 'data-testid="routing-row-tts"' in html  # from jinja loop over real routing
-    # dynamic persona map from context (enforced via assert_live_contract + contract patterns)
-    assert "Wake" in html
-    assert "doWake" in html
-    assert "Sleep" in html
-    assert "doSleep" in html
+    assert 'data-testid="routing-row-tts"' in html
     assert 'href="/signals"' in html
     assert "Signals" in html
     assert 'href="/settings"' in html
 
 
 def test_overview_shows_live_state_badge(client):
-    """Overview simplified carries basic state (badge in skeleton)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "overview")
+    """Overview strip carries basic state badge on every page."""
+    html = client.get("/signals").text
     assert 'data-testid="overview-state-badge"' in html
     assert "Settings" in html
 
@@ -1088,7 +1100,7 @@ def test_glance_tab_renders_mode_pad_only(client):
 
 def test_glance_appears_in_nav(client):
     """Operating Mode (/glance) is wired into the Live nav group on every page."""
-    t = client.get("/overview").text
+    t = client.get("/signals").text
     assert 'href="/glance"' in t
     assert "Operating Mode" in t
 

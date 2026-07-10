@@ -70,9 +70,9 @@
     const ws = new WebSocket(`${proto}${location.host}/ws/state`);
     ws.onmessage = e => {
       this.wsState = JSON.parse(e.data);
-      // Dispatch as event so components like glance can react in realtime
-      // to state changes (sleep, idle, guard, active, etc.) without waiting
-      // for their own poll interval.
+      window.__lastWsState = this.wsState;
+      // Dispatch so overview strip / glance / panels can react without
+      // waiting for their own poll interval.
       window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
     };
     ws.onerror = () => console.warn('ws error');
@@ -203,6 +203,9 @@
     </div>
   </header>
 
+  {# Persistent overview strip — routing + state + sound on every page. #}
+  {% include "_overview_strip.html" %}
+
   {# Operational tabs only when not in Settings. Settings is gear-only (no tab). #}
   {% if not in_settings %}
   <nav data-testid="top-nav">
@@ -218,7 +221,7 @@
 
   {% if in_settings %}
   <nav class="subnav" data-testid="settings-subnav">
-    <a href="/overview" data-testid="settings-back-live" class="nav-back"
+    <a href="/glance" data-testid="settings-back-live" class="nav-back"
        title="Back to live dashboard">← Live</a>
     <span class="nav-sep">|</span>
     {% for group_label, group_items in settings_nav %}

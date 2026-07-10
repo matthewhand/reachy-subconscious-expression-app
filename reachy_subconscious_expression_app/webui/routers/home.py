@@ -16,4 +16,4 @@ def register(app) -> None:
     async def root(request: Request) -> HTMLResponse:
         # PUBLIC — root redirect must always work (no token) so a browser
         # bookmark survives even when REACHY_TOKEN is unset.
-        return RedirectResponse(url="/overview", status_code=307)
+        return RedirectResponse(url="/glance", status_code=307)

@@ -1,0 +1,162 @@
+{# Persistent status strip — every page, above the tab bar.
+   Routing is server-rendered (configured route, not health).
+   Lifecycle / persona / sound layers track /ws/state + light /state poll. #}
+<section class="overview-strip" data-testid="overview-strip"
+         x-data="overviewStrip()"
+         x-init="init()"
+         @ws-state-update.window="onWs($event.detail)"
+         @destroy="teardown()">
+
+  <div class="overview-strip__row overview-strip__row--top">
+    <div class="overview-strip__identity" data-testid="overview-state-badge">
+      <span class="chip"
+            :class="stateChipClass()"
+            x-text="stateLabel()"></span>
+      <span class="chip chip--persona" x-show="personaLabel()" x-cloak
+            x-text="personaLabel()"></span>
+      {% if armed is defined and personas is defined %}
+      <span class="overview-strip__armed muted" data-testid="overview-armed">
+        {% set ns = namespace(any=false) %}
+        {%- for p in personas if p.id in armed -%}
+          {%- if ns.any %} · {% endif -%}
+          {{ p.name }}
+          {%- set ns.any = true -%}
+        {%- endfor -%}
+        {%- if not ns.any -%}<span class="muted">no armed wake</span>{%- endif -%}
+      </span>
+      {% endif %}
+    </div>
+    <div class="overview-strip__jump muted">
+      <a href="/glance">Modes</a>
+      <span class="nav-sep">·</span>
+      <a href="/signals">Signals</a>
+      <span class="nav-sep">·</span>
+      <a href="/settings">Settings</a>
+    </div>
+  </div>
+
+  <div class="overview-strip__row">
+    <div id="routing-board" class="routing-board" data-testid="routing-board"
+         title="{{ routing_note or 'configured route; not a health check' }}">
+      {% for row in (routing or []) %}
+      {# Mirror legacy overview badge: info+local/network=active, info+else=unconfigured, warn=error.
+         One expression (not if/set) so Jinja loop scoping cannot leak the prior row's state. #}
+      {% set kind = row.kind or 'unknown' %}
+      {% set sev = row.severity or 'info' %}
+      {% set dstate = 'active' if (sev == 'info' and kind in ('local', 'network')) else ('unconfigured' if sev == 'info' else 'error') %}
+      <div class="routing-chip" data-testid="routing-row-{{ row.engine }}"
+           data-state="{{ dstate }}"
+           title="{{ row.detail or '' }} · {{ routing_note or 'configured route; not a health check' }}">
+        <span class="routing-chip__eng">{{ row.engine }}</span>
+        <span class="routing-chip__be">{{ row.active_backend or 'unknown' }}</span>
+        <span class="routing-chip__dot" data-state="{{ dstate }}" aria-hidden="true"></span>
+      </div>
+      {% if row.engine in ('wakeword_stt', 'mcp_bridges', 'agents') %}
+      <span id="routing-badge-{{ row.engine }}" class="routing-badge-sr"
+            data-testid="routing-badge-{{ row.engine }}"
+            data-state="{{ dstate }}">{{ row.engine }} {{ kind }}</span>
+      {% endif %}
+      {% else %}
+      <span class="muted" style="font-size:11px">routing…</span>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="overview-strip__row overview-strip__sound"
+       data-testid="overview-audio-status">
+    <span class="overview-strip__sound-label muted">Sound</span>
+    <span data-testid="overview-sound-chat" class="muted"
+          title="Realtime conversation voice — not announcement TTS">
+      Chat · session
+    </span>
+    <span class="nav-sep muted">·</span>
+    <span data-testid="overview-sound-announce" x-show="audioReady()" x-cloak>
+      <a href="/voice" data-testid="overview-link-voice">
+        Announce · <span data-testid="overview-tts-label"
+                         x-text="announceLabel()"></span>
+      </a>
+    </span>
+    <span class="nav-sep muted" x-show="audioReady()" x-cloak>·</span>
+    <span data-testid="overview-sound-sfx" x-show="audioReady()" x-cloak>
+      <a href="/animation_audio" data-testid="overview-link-animation-audio">
+        SFX · <span data-testid="overview-anim-filter-label"
+                    x-text="sfxLabel()"></span>
+      </a>
+      <span class="muted" x-show="sfxCounts()"
+            x-text="sfxCounts()"></span>
+    </span>
+    <span class="muted" x-show="!audioReady()" data-testid="overview-audio-pending">audio…</span>
+  </div>
+</section>
+<script>
+function overviewStrip() {
+  return {
+    st: null,
+    robotState: null,
+    personaName: null,
+    _poll: null,
+    init() {
+      if (window.__lastWsState) this.onWs(window.__lastWsState);
+      this.load();
+      this._poll = setInterval(() => this.load(), 4000);
+    },
+    teardown() {
+      if (this._poll) { clearInterval(this._poll); this._poll = null; }
+    },
+    onWs(st) {
+      if (!st) return;
+      const sig = st.signals || {};
+      this.robotState = (sig.current_state || '').toLowerCase() || null;
+      const p = st.header && st.header.persona;
+      this.personaName = (p && (p.name || p.id)) || null;
+      if (st.header && st.header.audio) {
+        this.st = Object.assign({}, this.st || {}, {
+          audio: st.header.audio,
+          guardian: { state: sig.current_state },
+          persona: p,
+        });
+      }
+    },
+    async load() {
+      try {
+        const j = await (await fetch('/state')).json();
+        this.st = j;
+        if (j && j.guardian && j.guardian.state) {
+          this.robotState = String(j.guardian.state).toLowerCase();
+        }
+        if (j && j.persona) {
+          this.personaName = j.persona.name || j.persona.id || j.persona;
+        }
+      } catch (e) {}
+    },
+    stateLabel() {
+      return this.robotState || (this.st && this.st.guardian && this.st.guardian.state
+        ? String(this.st.guardian.state).toLowerCase() : '…');
+    },
+    stateChipClass() {
+      const s = this.stateLabel();
+      if (s === '…') return '';
+      return s === 'sleeping' ? 'chip--sleeping' : 'chip--awake';
+    },
+    personaLabel() {
+      if (this.personaName) return this.personaName;
+      const p = this.st && this.st.persona;
+      return p ? (p.name || p.id || p) : '';
+    },
+    audioReady() {
+      return !!(this.st && this.st.audio);
+    },
+    announceLabel() {
+      return (this.st && this.st.audio && this.st.audio.announce_tts_label) || 'announce:…';
+    },
+    sfxLabel() {
+      return (this.st && this.st.audio && this.st.audio.animation_pick_label) || 'sfx:…';
+    },
+    sfxCounts() {
+      const c = this.st && this.st.audio && this.st.audio.animation_counts;
+      if (!c) return '';
+      return ' · ' + (c.with_sound || 0) + '♪ / ' + (c.silent || 0) + ' silent';
+    },
+  };
+}
+</script>

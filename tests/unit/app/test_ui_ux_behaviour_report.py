@@ -41,15 +41,15 @@ def test_report_has_required_major_sections(report_text: str):
 def test_report_inventories_every_nav_tab(report_text: str):
     """Every major NAV / SETTINGS_NAV label from server.py appears in the report."""
     server = SERVER.read_text(encoding="utf-8")
-    # Live group (Guard/Motors/Diary/Express/Puppet are not top-level tabs)
+    # Live group (Overview is global chrome; Guard/Motors/Diary/Puppet not tabs)
     for label in (
-        "Operating Mode", "Overview", "Signals",
+        "Operating Mode", "Signals",
     ):
         assert label in report_text, f"Live tab {label!r} missing from report"
-    # Guard mode still documented under Operating Mode (not as a top tab)
+    assert "Overview" in report_text  # documented as persistent chrome
     assert "Guard" in report_text
     for slug in (
-        "glance", "overview", "signals",
+        "glance", "signals",
     ):
         assert f'("{slug}"' in server, f"nav slug {slug!r} missing from server.py"
     assert '("glance", "Operating Mode")' in server
@@ -57,6 +57,7 @@ def test_report_inventories_every_nav_tab(report_text: str):
     assert '("diary"' not in nav_block
     assert '("motors"' not in nav_block
     assert '("guard"' not in nav_block
+    assert '("overview"' not in nav_block
     # Settings-area pages (Voice labeled WIP in nav)
     for label in (
         "Personas", "Wake words", "Credentials", "Backends",
@@ -67,11 +68,12 @@ def test_report_inventories_every_nav_tab(report_text: str):
     assert "Voice (WIP)" in server
     # Template files for each operational/settings slug exist
     for slug in (
-        "glance", "overview", "signals", "diary",
+        "glance", "signals", "diary",
         "settings", "personas", "wake_words", "credentials", "backends", "voice",
         "prompts", "tools", "skills", "agents", "mcp_bridges", "integrations",
     ):
         assert (TEMPLATES / f"{slug}.html").is_file(), slug
+    assert (TEMPLATES / "_overview_strip.html").is_file()
 
 
 def test_report_motor_section_covers_defining_mitigations(report_text: str):

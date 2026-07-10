@@ -23,7 +23,7 @@ def test_motors_url_redirects_to_puppet(client):
 
 def test_motors_not_in_top_nav(client):
     """Top nav must not link the retired Motors tab."""
-    r = client.get("/overview")
+    r = client.get("/glance")
     assert 'href="/motors"' not in r.text
 
 

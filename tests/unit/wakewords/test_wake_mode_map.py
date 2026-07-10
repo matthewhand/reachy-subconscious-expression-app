@@ -392,7 +392,9 @@ def test_alexa_is_deliberately_armed_as_the_guard_action_word():
 
 
 def test_overview_copy_matches_the_alexa_reality(client, monkeypatch):
+    """No stale copy claiming Guard wake is intentionally disarmed."""
     monkeypatch.delenv("REACHY_WAKE_MODELS", raising=False)
-    t = client.get("/overview").text
+    t = client.get("/glance").text
     assert "intentionally not armed" not in t
-    assert "Guard-mode" in t and "action" in t
+    # Guard is a first-class Operating Mode (panel + mode pad)
+    assert 'data-testid="mode-guard"' in t or "Guard" in t

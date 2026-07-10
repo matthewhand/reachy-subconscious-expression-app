@@ -363,10 +363,9 @@ async def _notify_validation_handler(request: Request, exc: RequestValidationErr
 NAV_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
     ("", [
         ("glance", "Operating Mode"),
-        ("overview", "Overview"),
         ("signals", "Signals"),
-        # Guard, Diary, Express, Motors are not top-level tabs — Guard and
-        # Puppet (+ motors) live under Operating Mode specifics; diary at /diary.
+        # Overview is persistent chrome (above the tab bar on every page).
+        # Guard / Puppet (+ motors) live under Operating Mode; diary at /diary.
     ]),
 ]
 # Explicit set of simple live pages for enforcement in rendering and tests.
@@ -444,6 +443,38 @@ def _page_label(slug: str) -> str:
     return slug.replace("_", " ").title()
 
 
+def _overview_chrome_defaults() -> dict:
+    """Context for the persistent overview strip in base.html (every page).
+
+    Best-effort: routing board + personas/armed never 500 a page render.
+    """
+    out: dict = {
+        "routing": [],
+        "routing_note": "configured route; not a health check",
+        "personas": [],
+        "armed": set(),
+    }
+    try:
+        from .routers.routing import ROUTING_NOTE, build_routing_board
+        out["routing"] = build_routing_board()
+        out["routing_note"] = ROUTING_NOTE
+    except Exception:
+        log.debug("overview chrome: routing board failed", exc_info=True)
+    try:
+        from reachy_subconscious_expression_app.identity.personas import list_personas
+        out["personas"] = list_personas()
+    except Exception:
+        log.debug("overview chrome: personas failed", exc_info=True)
+    try:
+        from reachy_subconscious_expression_app.guardian.orchestrator import (
+            resolve_wake_models,
+        )
+        out["armed"] = set(resolve_wake_models())
+    except Exception:
+        log.debug("overview chrome: armed wake models failed", exc_info=True)
+    return out
+
+
 def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("nav", NAV)
     ctx.setdefault("nav_groups", NAV_GROUPS)
@@ -459,6 +490,10 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     from . import topbar_thumb as _tt
     ctx.setdefault("topbar_thumb", _tt.enabled())
     ctx.setdefault("topbar_thumb_prefer_cv", _tt.prefer_cv())
+    # Persistent overview strip (base.html) needs routing / personas / armed
+    # on every page, not only the retired /overview tab.
+    for k, v in _overview_chrome_defaults().items():
+        ctx.setdefault(k, v)
     return TEMPLATES.TemplateResponse(request, f"{template}.html", ctx)
 
 

@@ -111,6 +111,77 @@ header {
 }
 .estop-msg { color: var(--accent); font-size: 11px; font-family: var(--mono); }
 
+/* ---------- Persistent overview strip (above tab bar, every page) ---------- */
+.overview-strip {
+  padding: 8px 24px 10px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--bg-2) 0%, var(--bg) 100%);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.overview-strip__row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  margin-top: 6px;
+}
+.overview-strip__row:first-child,
+.overview-strip__row--top { margin-top: 0; }
+.overview-strip__row--top { justify-content: space-between; }
+.overview-strip__identity {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  min-width: 0;
+}
+.overview-strip__armed { font-size: 11px; font-family: var(--mono); }
+.overview-strip__jump a {
+  color: var(--muted); text-decoration: none; font-size: 11px;
+}
+.overview-strip__jump a:hover { color: var(--accent); }
+.overview-strip__jump .nav-sep { padding: 0 4px; color: var(--border); }
+.overview-strip__sound { font-size: 11px; color: var(--muted); gap: 6px; }
+.overview-strip__sound a { color: var(--fg); text-decoration: none; }
+.overview-strip__sound a:hover { color: var(--accent); }
+.overview-strip__sound-label {
+  text-transform: uppercase; letter-spacing: 0.6px; font-size: 10px;
+  opacity: 0.7; margin-right: 2px;
+}
+.routing-board {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  flex: 1; min-width: 0;
+}
+.routing-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  font-family: var(--mono); font-size: 10px;
+  max-width: 100%;
+}
+.routing-chip__eng { color: var(--muted); text-transform: lowercase; }
+.routing-chip__be {
+  color: var(--fg); max-width: 140px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.routing-chip__dot {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  background: var(--muted);
+}
+.routing-chip__dot[data-state="active"],
+.routing-chip[data-state="active"] .routing-chip__dot { background: var(--ok); }
+.routing-chip__dot[data-state="error"],
+.routing-chip[data-state="error"] .routing-chip__dot { background: var(--blocked); }
+.routing-chip__dot[data-state="unconfigured"],
+.routing-chip[data-state="unconfigured"] .routing-chip__dot { background: var(--todo); }
+/* Screen-reader / test-contract badges for routing state (visually hidden). */
+.routing-badge-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+@media (max-width: 640px) {
+  .overview-strip { padding: 8px 12px; }
+  .overview-strip__jump { display: none; }
+  .routing-chip__be { max-width: 88px; }
+}
+
 nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--border); background: var(--bg-2); flex-wrap: wrap; align-items: center; }
 nav a { padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; font-size: 14px; }
 nav a:hover { color: var(--fg); }

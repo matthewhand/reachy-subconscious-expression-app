@@ -141,7 +141,7 @@ def _state_of(html: str, testid: str) -> str:
 
 def test_routing_board_local_route_is_active(client):
     """A live local/network route → active (it is the running pick)."""
-    r = client.get("/overview")
+    r = client.get("/glance")
     assert r.status_code == 200
     # wakeword_stt is on-device by default in any env → kind 'local'
     assert _state_of(r.text, "routing-badge-wakeword_stt") == "active"
@@ -150,10 +150,13 @@ def test_routing_board_local_route_is_active(client):
 def test_routing_board_benign_unavailable_is_unconfigured(client, monkeypatch,
                                                           tmp_path):
     """unavailable + severity 'info' (unconfigured-by-choice) → unconfigured,
-    NOT error. Isolate MCP state so no bridge is enabled."""
-    monkeypatch.setattr(mcp_registry_mod, "DEFAULT_STATE_FILE",
-                        tmp_path / "mcp_state.json")
-    r = client.get("/overview")
+    NOT error. Isolate MCP state so no bridge is enabled (pre-write empty
+    state so starter bootstrap does not enable home_assistant)."""
+    import json
+    state = tmp_path / "mcp_state.json"
+    state.write_text(json.dumps({"version": 1, "servers": {}}))
+    monkeypatch.setattr(mcp_registry_mod, "DEFAULT_STATE_FILE", state)
+    r = client.get("/glance")
     assert _state_of(r.text, "routing-badge-mcp_bridges") == "unconfigured"
 
 
@@ -164,7 +167,7 @@ def test_routing_board_broken_config_is_error(client, monkeypatch, tmp_path):
     monkeypatch.delenv("HERMES_API_KEY", raising=False)
     assert ag_reg.set_selected("hermes")
     assert ag_reg.set_enabled("hermes", True)
-    r = client.get("/overview")
+    r = client.get("/glance")
     assert _state_of(r.text, "routing-badge-agents") == "error"
 
 

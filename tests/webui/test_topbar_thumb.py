@@ -261,7 +261,7 @@ def test_auth_refusal_parity_lan_client_enforce(monkeypatch, path):
 # --- 5. template rendering ----------------------------------------------------
 
 
-@pytest.mark.parametrize("page", ["/overview", "/signals", "/settings", "/glance"])
+@pytest.mark.parametrize("page", ["/signals", "/settings", "/glance"])
 def test_topbar_thumb_renders_on_every_page_when_on(client, page):
     r = client.get(page)
     assert r.status_code == 200
@@ -275,12 +275,12 @@ def test_topbar_thumb_renders_on_every_page_when_on(client, page):
 
 def test_topbar_thumb_embeds_prefer_cv_flag(client):
     tt.set_prefer_cv(False)
-    assert "topbarThumb(false)" in client.get("/overview").text
+    assert "topbarThumb(false)" in client.get("/glance").text
 
 
 def test_topbar_thumb_hidden_when_toggled_off(client):
     tt.set_enabled(False)
-    r = client.get("/overview")
+    r = client.get("/glance")
     assert r.status_code == 200
     assert 'data-testid="topbar-thumb"' not in r.text
     # ZERO polling cost while off: the script tag itself is never emitted.
@@ -289,9 +289,9 @@ def test_topbar_thumb_hidden_when_toggled_off(client):
 
 def test_topbar_thumb_follows_config_api_roundtrip(client):
     client.put("/config/topbar_thumb", json={"enabled": False})
-    assert 'data-testid="topbar-thumb"' not in client.get("/overview").text
+    assert 'data-testid="topbar-thumb"' not in client.get("/glance").text
     client.put("/config/topbar_thumb", json={"enabled": True})
-    assert 'data-testid="topbar-thumb"' in client.get("/overview").text
+    assert 'data-testid="topbar-thumb"' in client.get("/glance").text
 
 
 # --- 6. the polling script ----------------------------------------------------

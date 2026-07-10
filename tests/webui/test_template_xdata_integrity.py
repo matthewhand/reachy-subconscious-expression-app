@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from reachy_subconscious_expression_app.webui import server
 
 PAGES = [
-    "overview", "signals", "glance", "diary", "settings",
+    "signals", "glance", "diary", "settings",
     "backends", "voice", "prompts", "personas", "wake_words", "credentials",
     "tools", "skills", "agents", "mcp_bridges", "integrations",
 ]

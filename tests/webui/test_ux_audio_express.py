@@ -62,7 +62,7 @@ def test_state_exposes_audio_status(client):
 
 
 def test_base_chrome_has_audio_chip_markers(client):
-    html = client.get("/overview").text
+    html = client.get("/glance").text
     assert 'data-testid="chip-announce-tts"' in html
     assert 'data-testid="chip-anim-filter"' in html
     assert 'data-testid="overview-audio-status"' in html
@@ -72,8 +72,8 @@ def test_base_chrome_has_audio_chip_markers(client):
 
 
 def test_overview_audio_block_has_deeplinks(client):
-    """Overview sound-at-a-glance strip: three layers + deep links."""
-    html = client.get("/overview").text
+    """Persistent overview sound strip: three layers + deep links."""
+    html = client.get("/signals").text
     assert 'data-testid="overview-audio-status"' in html
     assert 'data-testid="overview-sound-chat"' in html
     assert 'data-testid="overview-sound-announce"' in html
@@ -85,7 +85,7 @@ def test_overview_audio_block_has_deeplinks(client):
     assert 'data-testid="overview-audio-pending"' in html
     assert 'href="/animation_audio"' in html
     assert 'href="/voice"' in html
-    assert "Sound layers" in html
+    assert "Sound" in html
 
 
 def test_express_lists_live_catalog_not_hardcoded_only(client):

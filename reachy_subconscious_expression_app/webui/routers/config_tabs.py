@@ -144,33 +144,10 @@ def register(app) -> None:
     ErrorResponse = S.ErrorResponse
     src = S.src
 
-    @app.get("/overview", response_class=HTMLResponse, tags=["webui"],
-             dependencies=_FAMILY)
-    async def overview(request: Request) -> HTMLResponse:
-        from .routing import ROUTING_NOTE, build_routing_board
-        from reachy_subconscious_expression_app.identity.personas import (
-            list_personas,
-        )
-        from reachy_subconscious_expression_app.guardian.orchestrator import (
-            resolve_wake_models,
-        )
-        from .. import hud as hud2d
-
-        mcp_bridges = []
-        try:
-            from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
-            mcp_bridges = [s.display_name for s in MCPRegistry().list_enabled()]
-        except Exception:
-            pass
-
-        return _render(
-            request, "overview",
-            routing=build_routing_board(),
-            routing_note=ROUTING_NOTE,
-            personas=list_personas(),
-            armed=set(resolve_wake_models()),
-            # mcp/hud config details not leaked to simple Live overview (routing board carries monitoring)
-        )
+    @app.get("/overview", tags=["webui"], dependencies=_FAMILY)
+    async def overview(request: Request):
+        """Legacy Overview tab → Operating Mode (overview is global chrome)."""
+        return RedirectResponse(url="/glance", status_code=307)
 
     def _wake_armed_payload() -> dict:
         """Effective armed-set view shared by the tab render + the JSON GET.

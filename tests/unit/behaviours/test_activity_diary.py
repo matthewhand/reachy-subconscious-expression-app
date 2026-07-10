@@ -267,10 +267,11 @@ def test_diary_recent_activity_is_capped_with_show_all_toggle(client):
     assert 'data-testid="diary-log-empty"' in r.text
 
 
-def test_diary_tab_in_nav(client):
-    r = client.get("/overview")
+def test_diary_not_in_top_nav(client):
+    """Diary is not a top-level tab (still reachable at /diary)."""
+    r = client.get("/glance")
     assert r.status_code == 200
-    assert 'href="/diary"' in r.text
+    assert 'href="/diary"' not in r.text
 
 
 def test_diary_data_endpoint_shape(client, diary_file, level_head):

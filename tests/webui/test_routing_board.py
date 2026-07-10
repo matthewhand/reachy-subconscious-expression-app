@@ -439,11 +439,8 @@ def test_probe_engine_name_wins_over_probe_payload(monkeypatch):
 
 
 def test_overview_renders_routing_board_with_testids():
-    from tests.webui.live_slug_helpers import fetch_live, assert_live_contract
-    from reachy_subconscious_expression_app.webui import live_page_contract as contract
-    html = fetch_live(client, "overview")
-    assert_live_contract("overview", html)
-    assert contract.check("overview", html) == []
+    """Routing board is in the persistent overview strip (every page)."""
+    html = client.get("/glance").text
     assert 'data-testid="routing-board"' in html
     assert "configured route" in html
     assert "configured route; not a health check" in html
@@ -452,14 +449,13 @@ def test_overview_renders_routing_board_with_testids():
 
 
 def test_overview_renders_even_with_broken_probe(monkeypatch):
-    """The board must never take the Overview tab down with it."""
-    from tests.webui.live_slug_helpers import fetch_live
+    """The board must never take page chrome down with it."""
     def _boom():
         raise RuntimeError("synthetic probe failure")
     monkeypatch.setattr(tts_engines, "get_engine", _boom)
-    html = fetch_live(client, "overview")
+    html = client.get("/glance").text
     assert 'data-testid="routing-row-tts"' in html
-    assert ">unknown</span>" in html
+    assert "unknown" in html
 
 
 # ---------- auth tier ------------------------------------------------------------
@@ -631,24 +627,22 @@ def test_build_board_patches_missing_severity(monkeypatch):
 def _kind_cell(html: str, engine: str) -> str:
     assert f'data-testid="routing-row-{engine}"' in html
     return html.split(f'data-testid="routing-row-{engine}"', 1)[1] \
-               .split("</tr>", 1)[0]
+               .split("</div>", 1)[0]
 
 
 def test_overview_renders_grey_not_configured_for_benign_unavailable():
-    """mcp row uses data-state unconfigured (complex config in Settings; contract in gates)."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "overview")
+    """mcp row uses data-state unconfigured (complex config in Settings)."""
+    html = client.get("/glance").text
     assert 'data-testid="routing-row-mcp_bridges"' in html
     assert 'data-state="unconfigured"' in html
     assert "unconfigured" in html
 
 
 def test_overview_renders_red_unavailable_for_broken_config():
-    """agents row uses error state (data from build_routing_board; contract in gates)."""
-    from tests.webui.live_slug_helpers import fetch_live
+    """agents row uses error state (data from build_routing_board)."""
     assert agents_registry.set_selected("hermes")
     assert agents_registry.set_enabled("hermes", True)
-    html = fetch_live(client, "overview")
+    html = client.get("/glance").text
     assert 'data-testid="routing-row-agents"' in html
     assert 'data-state="error"' in html
     assert "error" in html

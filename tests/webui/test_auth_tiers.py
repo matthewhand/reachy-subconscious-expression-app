@@ -103,9 +103,9 @@ def test_openapi_json_is_public(enforce, lan_client):
 
 
 def test_family_route_401_without_token(enforce, lan_client):
-    """The canonical bad-actor case: LAN client hits /overview with no
+    """The canonical bad-actor case: LAN client hits /signals with no
     token. Must 401."""
-    r = lan_client.get("/overview", follow_redirects=False)
+    r = lan_client.get("/signals", follow_redirects=False)
     assert r.status_code == 401
     body = r.json()
     assert body["detail"]["ok"] is False
@@ -115,7 +115,7 @@ def test_family_route_401_without_token(enforce, lan_client):
 
 def test_family_route_401_with_wrong_token(enforce, lan_client):
     r = lan_client.get(
-        "/overview",
+        "/signals",
         headers={"Authorization": "Bearer not-the-real-token"},
         follow_redirects=False,
     )
@@ -125,7 +125,7 @@ def test_family_route_401_with_wrong_token(enforce, lan_client):
 
 def test_family_route_200_with_correct_token_header(enforce, lan_client):
     r = lan_client.get(
-        "/overview",
+        "/signals",
         headers={"Authorization": f"Bearer {FAMILY_TOKEN}"},
     )
     assert r.status_code == 200
@@ -134,16 +134,16 @@ def test_family_route_200_with_correct_token_header(enforce, lan_client):
 def test_family_route_200_with_correct_token_query(enforce, lan_client):
     """Query-string token form must work too — HA `rest_command` configs
     that can't set headers rely on this. Uses /notify/pending so the
-    /overview HTML doesn't try to render templates needing extra state."""
+    HTML page doesn't try to render templates needing extra state."""
     r = lan_client.get(f"/notify/pending?token={FAMILY_TOKEN}")
     assert r.status_code == 200
 
 
 def test_family_route_passes_from_loopback_without_token(enforce, loopback_client):
-    """On-box `curl http://localhost:8082/overview` must work with no
+    """On-box `curl http://localhost:8082/signals` must work with no
     token — admins use the loopback bypass to debug without typing the
     token every call."""
-    r = loopback_client.get("/overview", follow_redirects=False)
+    r = loopback_client.get("/signals", follow_redirects=False)
     assert r.status_code == 200
 
 
@@ -153,7 +153,7 @@ def test_bad_authorization_header_shape_rejected(enforce, lan_client):
     (case-insensitive on the scheme)."""
     for hdr in ("Token foo", "Basic dXNlcjpwYXNz", "Bearer", FAMILY_TOKEN):
         r = lan_client.get(
-            "/overview",
+            "/signals",
             headers={"Authorization": hdr},
             follow_redirects=False,
         )
@@ -233,7 +233,7 @@ def test_warn_mode_allows_request_but_logs(monkeypatch, lan_client, caplog):
     monkeypatch.setenv("REACHY_AUTH_MODE", "warn")
     monkeypatch.setenv("REACHY_TOKEN", FAMILY_TOKEN)
     with caplog.at_level(logging.WARNING, logger="webui.auth"):
-        r = lan_client.get("/overview", follow_redirects=False)
+        r = lan_client.get("/signals", follow_redirects=False)
     assert r.status_code == 200
     matches = [rec for rec in caplog.records
                if "AUTH_WARN" in rec.getMessage()
@@ -252,7 +252,7 @@ def test_off_mode_skips_check_entirely(monkeypatch, lan_client):
     safety net for the legacy test suite + dev-on-laptop ergonomics."""
     monkeypatch.setenv("REACHY_AUTH_MODE", "off")
     monkeypatch.delenv("REACHY_TOKEN", raising=False)
-    r = lan_client.get("/overview", follow_redirects=False)
+    r = lan_client.get("/signals", follow_redirects=False)
     assert r.status_code == 200
 
 

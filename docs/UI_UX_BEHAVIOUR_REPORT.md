@@ -30,8 +30,9 @@ is tiered (`webui/auth.py`): **public** / **family** / **admin**, modes
 
 | Group | Slugs (label) | Intent |
 |-------|---------------|--------|
-| **Live** | Operating Mode, Overview, Signals | Lightweight monitoring, live views, direct actions |
+| **Live** | Operating Mode, Signals | Mode control + ambient monitoring |
 | **Settings** | via header gear only | Configuration surface (not a top tab) |
+| **Chrome** | Overview strip (every page, above tabs) | Routing board, state, sound layers |
 
 **Settings sub-nav** (`SETTINGS_NAV`) appears only when `page ∈ SETTINGS_SLUGS`:
 
@@ -57,6 +58,7 @@ Present on **every** page:
 | **Settings shortcut** | ⚙ → `/settings`. |
 | **Terminate motors (e-stop)** | `POST /control/terminate_motors` — disables motors **immediately**, no sleep animation (`kill_motors` verb). Always one click away. |
 | **Live state chips** | Guardian lifecycle state, persona, voice engine, quiet-mode chip, last announce text, optional milestone. Driven by **WebSocket** `/ws/state` (reconnect ~3 s). |
+| **Overview strip** | Persistent band **above the tab bar** on every page: lifecycle/persona, armed wakes, routing chips, sound layers (chat / announce / SFX). `/overview` redirects to Operating Mode. |
 
 **Quiet mode** and **pending notifications** are therefore ambient/global, not
 buried in a single tab.
@@ -73,11 +75,11 @@ Phone-friendly **mode pad**: Sleep · Active · **Guard** · **Puppet**.
 
 State is in the top-bar chips.
 
-#### Overview (`/overview`)
-Landing-style dashboard: **routing board** (which engines/backends are local /
-unconfigured / unavailable — includes a **TTS** row), state badge, LLM health
-card, persona/wake map context. Operator answer: “what is this robot wired to
-right now?”
+#### Overview (persistent chrome, not a tab)
+Always-on strip above the tab bar (`_overview_strip.html` via `base.html`):
+**routing chips** (configured route, not health), state + persona, armed wakes,
+sound layers with deep links to Voice / Animation audio. Answer: “what is this
+robot wired to right now?” without leaving the page you’re on.
 
 #### Signals (`/signals`)
 Lightweight ambient + history: current noise class/RMS (poll `/state` ~3 s),

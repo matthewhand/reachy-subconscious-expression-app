@@ -112,18 +112,11 @@ CONTRACTS: Dict[str, dict] = {
     },
     # Express tab removed — Puppet lives under Operating Mode; keep a stub
     # contract only if template still exists for partials (optional).
+    # Overview tab retired — strip lives in base.html on every page.
     "overview": {
         "max_lines": 150,
         "max_xdata": 1,
-        "required_template_patterns": [
-            r'\{%\s*for\s+\w+\s+in\s+routing',  # real data loop, not static table
-            r'data-testid="routing-row-',
-            r'\{%\s*for\s+\w+\s+in\s+personas',  # uses passed personas/armed
-            r'data-testid="overview-state-badge"',
-            r'data-testid="overview-audio-status"',
-            r'href="/animation_audio"',
-            r'href="/voice"',
-        ],
+        "required_template_patterns": [],
     },
     "signals": {
         "max_lines": 150,
