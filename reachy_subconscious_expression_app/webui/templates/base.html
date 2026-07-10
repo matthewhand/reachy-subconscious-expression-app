@@ -128,7 +128,10 @@
            Badge driven live from wsState.queue (which includes pending + urgent_pending). -->
       <button type="button" @click="showNotifs()" class="btn notif-btn"
               data-testid="topbar-notifications"
-              title="Notifications — click for pending / upcoming"
+              :class="{ 'notif-btn--empty': !(wsState && wsState.queue && (wsState.queue.pending||0) > 0) }"
+              :title="(wsState && wsState.queue && (wsState.queue.pending||0) > 0)
+                ? ('Notifications — ' + wsState.queue.pending + ' pending')
+                : 'Notifications — none pending'"
               style="position:relative; padding: 3px 7px; font-size:15px; line-height:1">
         🔔
         <span x-show="wsState && wsState.queue && wsState.queue.pending > 0"

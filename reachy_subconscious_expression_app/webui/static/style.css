@@ -188,6 +188,15 @@ footer {
 /* Notification bell + number sticker (topbar) + modal panel.
    Sticker is a small warn-colored pill. Modal is lightweight fixed overlay. */
 .notif-btn { position: relative; font-size: 15px; line-height: 1; padding: 3px 6px; }
+/* No pending items — still clickable (history) but de-emphasized */
+.notif-btn.notif-btn--empty {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+.notif-btn.notif-btn--empty:hover {
+  opacity: 0.7;
+  filter: grayscale(0.4);
+}
 .notif-badge {
   position: absolute; top: -3px; right: -3px;
   background: var(--warn); color: #fff; font-size: 9px; font-weight: 700;
