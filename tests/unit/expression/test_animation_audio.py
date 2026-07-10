@@ -140,12 +140,14 @@ def test_pick_filter_persists():
         aa.set_pick_filter("loud")
 
 
-def test_play_move_gate_honors_sound_off(monkeypatch):
-    """Shipped motion_executor path passes sound= to play_move."""
+def test_play_move_gate_honors_sound_off(monkeypatch, tmp_path):
+    """Shipped motion_executor path passes sound= to play_move and diaries it."""
     from reachy_subconscious_expression_app.subconscious import motion_executor as me
     from reachy_subconscious_expression_app.core.schema import MotionDesire
+    from reachy_subconscious_expression_app.behaviours import activity_diary as diary
 
     aa.set_sound_allowed("laughing1", False)
+    monkeypatch.setenv(diary.DIARY_FILE_ENV, str(tmp_path / "diary.jsonl"))
 
     calls = []
 
@@ -175,9 +177,13 @@ def test_play_move_gate_honors_sound_off(monkeypatch):
     me.execute_desire(desire, FakeReachy(), reg)
     assert calls, "play_move should have been called"
     assert calls[0]["sound"] is False
+    entries = diary.read_activities()["entries"]
+    assert entries
+    assert entries[0]["sound_played"] is False
 
     # Re-enable → sound True
     calls.clear()
     aa.set_sound_allowed("laughing1", True)
     me.execute_desire(desire, FakeReachy(), reg)
     assert calls[0]["sound"] is True
+    assert diary.read_activities()["entries"][0]["sound_played"] is True

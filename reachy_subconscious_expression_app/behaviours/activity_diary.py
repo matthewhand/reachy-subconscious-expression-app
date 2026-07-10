@@ -122,10 +122,15 @@ def log_activity(
     intensity: float | None = None,
     duration_s: float | None = None,
     primitives: list[str] | None = None,
+    sound_played: bool | None = None,
 ) -> None:
     """Append one diary entry for a played primitive plus the head end-state,
     flagging ``facing_down`` (nose-down pitch) and ``tilted`` (sideways roll)
     when the pose is known.
+
+    ``sound_played`` is True when the primary move's sidecar SFX was enabled
+    for that play (``play_move(..., sound=True)`` with a known policy), False
+    when muted / no sidecar, or None for legacy entries that predate the field.
 
     Best-effort: any failure is swallowed (logged at debug) so the caller — a
     motor-execution path — is never disturbed. ``mode`` is "subconscious" or
@@ -144,6 +149,8 @@ def log_activity(
             "duration_s": duration_s,
             "head": head,
         }
+        if sound_played is not None:
+            entry["sound_played"] = bool(sound_played)
         if primitives and len(primitives) > 1:
             entry["primitives"] = primitives
         if head and "pitch_deg" in head:
@@ -211,9 +218,10 @@ def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
     One row per (primitive, kind): play count, mean/worst pitch, mean/worst
     roll, how often it ended facing-down or tilted (``off_neutral_rate``: the
     fraction of entries flagged facing-down OR tilted — an entry that is both
-    counts once), and a derived verdict. Sorted worst-first (most likely to
-    leave the head off neutral) so the risky ones surface at the top. Legacy
-    entries written before roll was recorded just count as not-tilted.
+    counts once), sidecar audio play rate (``sound_play_rate`` among plays
+    that recorded ``sound_played``), and a derived verdict. Sorted worst-first
+    (most likely to leave the head off neutral). Legacy entries without roll
+    or sound fields are handled conservatively.
     """
     all_entries = read_activities(offset=0, limit=500)["entries"]
     # read_activities caps at 500; pull the full set for the summary instead.
@@ -246,7 +254,9 @@ def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
         r = rows.setdefault(key, {
             "primitive": name, "kind": kind, "count": 0,
             "_pitches": [], "_rolls": [], "facing_down_count": 0,
-            "tilted_count": 0, "off_neutral_count": 0, "last_ts": None,
+            "tilted_count": 0, "off_neutral_count": 0,
+            "sound_played_count": 0, "sound_known_count": 0,
+            "last_ts": None,
         })
         r["count"] += 1
         if isinstance(pitch, (int, float)):
@@ -259,6 +269,10 @@ def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
             r["tilted_count"] += 1
         if e.get("facing_down") or e.get("tilted"):
             r["off_neutral_count"] += 1  # per-entry OR — no double count
+        if "sound_played" in e:
+            r["sound_known_count"] += 1
+            if e.get("sound_played"):
+                r["sound_played_count"] += 1
         ts = e.get("ts")
         if isinstance(ts, (int, float)):
             r["last_ts"] = ts if r["last_ts"] is None else max(r["last_ts"], ts)
@@ -277,6 +291,11 @@ def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
         down_rate = round(r["facing_down_count"] / r["count"], 2) if r["count"] else 0.0
         tilted_rate = round(r["tilted_count"] / r["count"], 2) if r["count"] else 0.0
         off_rate = round(r["off_neutral_count"] / r["count"], 2) if r["count"] else 0.0
+        sk = r["sound_known_count"]
+        if sk:
+            sound_rate = round(r["sound_played_count"] / sk, 2)
+        else:
+            sound_rate = None
         if off_rate >= 0.5:
             verdict = "avoid"
         elif off_rate > 0.0:
@@ -292,6 +311,7 @@ def summarize(min_samples: int = 1) -> list[dict[str, Any]]:
         r["facing_down_rate"] = down_rate
         r["tilted_rate"] = tilted_rate
         r["off_neutral_rate"] = off_rate
+        r["sound_play_rate"] = sound_rate
         r["verdict"] = verdict
         out.append(r)
     # Worst-first: highest off-neutral rate, then most nose-down worst pitch.

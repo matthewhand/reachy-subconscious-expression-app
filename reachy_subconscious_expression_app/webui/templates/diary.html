@@ -31,6 +31,7 @@
         <thead>
           <tr>
             <th>Verdict</th><th>Primitive</th><th>Kind</th><th>Plays</th>
+            <th>SFX</th>
             <th>Mean pitch°</th><th>Worst pitch°</th><th>Worst roll°</th>
             <th>Off-neutral rate</th>
           </tr>
@@ -42,6 +43,9 @@
               <td style="font-family:var(--mono)" x-text="r.primitive"></td>
               <td class="muted" x-text="r.kind"></td>
               <td x-text="r.count"></td>
+              <td class="muted" style="white-space:nowrap"
+                  x-text="sfxRate(r)"
+                  :title="sfxTitle(r)"></td>
               <td x-text="r.mean_pitch_deg ?? '—'"></td>
               <td x-text="r.worst_pitch_deg ?? '—'"></td>
               <td x-text="r.worst_roll_deg ?? '—'"></td>
@@ -98,6 +102,7 @@
         <thead>
           <tr>
             <th>When</th><th>Mode</th><th>Primitive</th><th>Kind</th>
+            <th>SFX</th>
             <th>Pitch°</th><th>Tilt°</th><th>Head</th>
           </tr>
         </thead>
@@ -108,6 +113,11 @@
               <td x-text="e.mode"></td>
               <td style="font-family:var(--mono)" x-text="e.primitive"></td>
               <td class="muted" x-text="e.kind"></td>
+              <td>
+                <span x-show="e.sound_played === true" title="Sidecar audio played">♪</span>
+                <span x-show="e.sound_played === false" class="muted" title="Silent (no sidecar or muted)">—</span>
+                <span x-show="e.sound_played == null" class="muted" title="Unknown (legacy entry)">?</span>
+              </td>
               <td x-text="e.head && e.head.pitch_deg != null ? e.head.pitch_deg : '—'"></td>
               <td x-text="e.head && e.head.tilt_deg != null ? e.head.tilt_deg : '—'"></td>
               <td>
@@ -118,7 +128,7 @@
             </tr>
           </template>
           <tr x-show="!anyMatch" x-cloak data-testid="diary-no-matches">
-            <td colspan="7" class="muted" style="font-size:12px;font-style:italic">
+            <td colspan="8" class="muted" style="font-size:12px;font-style:italic">
               No matching rows.
             </td>
           </tr>
@@ -161,6 +171,17 @@ function diarySummary() {
     ratePct(r) {
       const n = r.off_neutral_rate ?? r.facing_down_rate;
       return n != null ? (n * 100).toFixed(0) + '%' : '—';
+    },
+    sfxRate(r) {
+      if (r.sound_play_rate == null) return '—';
+      return (r.sound_play_rate * 100).toFixed(0) + '% ♪';
+    },
+    sfxTitle(r) {
+      if (r.sound_known_count == null || r.sound_known_count === 0) {
+        return 'No plays recorded with SFX flag yet';
+      }
+      return (r.sound_played_count || 0) + ' of ' + r.sound_known_count
+        + ' plays had sidecar audio';
     },
   };
 }

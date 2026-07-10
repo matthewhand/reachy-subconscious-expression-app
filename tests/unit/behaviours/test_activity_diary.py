@@ -40,7 +40,7 @@ def down_head(monkeypatch):
 
 def test_log_and_read_roundtrip(diary_file, level_head):
     d.log_activity(primitive="simple_nod", kind="emotion", mode="subconscious",
-                   source="ambient", intent="calm")
+                   source="ambient", intent="calm", sound_played=True)
     got = d.read_activities()
     assert got["count"] == 1
     e = got["entries"][0]
@@ -48,6 +48,25 @@ def test_log_and_read_roundtrip(diary_file, level_head):
     assert e["mode"] == "subconscious"
     assert e["head"]["pitch_deg"] == 0.0
     assert e["facing_down"] is False
+    assert e["sound_played"] is True
+
+
+def test_sound_played_in_summary(diary_file, level_head):
+    """Curation summary aggregates sidecar SFX plays per primitive."""
+    d.log_activity(primitive="laugh", kind="emotion", mode="subconscious",
+                   sound_played=True)
+    d.log_activity(primitive="laugh", kind="emotion", mode="subconscious",
+                   sound_played=False)
+    d.log_activity(primitive="laugh", kind="emotion", mode="subconscious",
+                   sound_played=True)
+    # Legacy row without sound_played must not skew the rate denominator
+    d.log_activity(primitive="laugh", kind="emotion", mode="subconscious")
+    rows = d.summarize()
+    row = next(r for r in rows if r["primitive"] == "laugh")
+    assert row["sound_known_count"] == 3
+    assert row["sound_played_count"] == 2
+    assert row["sound_play_rate"] == 0.67
+    assert row["count"] == 4
 
 
 def test_facing_down_flag_set_when_nose_down(diary_file, down_head):
@@ -247,6 +266,9 @@ def test_diary_tab_renders(client):
     assert "/diary/data" in r.text
     assert "Worst roll" in r.text
     assert "Off-neutral rate" in r.text
+    assert "SFX" in r.text
+    assert "sound_played" in r.text
+    assert "sfxRate" in r.text
     assert 'data-testid="topbar-diary"' in r.text
 
 

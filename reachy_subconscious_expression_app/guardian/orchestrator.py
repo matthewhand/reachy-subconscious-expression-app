@@ -2410,16 +2410,24 @@ class Guardian:
                 prim = PrimitiveRegistry().get(name)
                 kind = prim.kind if prim is not None else "emotion"
                 move = build_move(name, kind)
-                reachy.play_move(move)
+                try:
+                    from ..expression.animation_audio import play_sound_for
+                    _sound = play_sound_for(name)
+                except Exception:
+                    _sound = True
+                try:
+                    reachy.play_move(move, sound=_sound)
+                except TypeError:
+                    reachy.play_move(move)
                 # After emotion finishes, sleep so the pose settles.
                 time.sleep(2.0)
-                # Activity diary: record the guard emotion + its head end-state
-                # BEFORE we reset to neutral, so the operator can see which guard
-                # expressions leave the head facing down. Best-effort.
+                # Activity diary: record the guard emotion + head end-state +
+                # whether sidecar SFX was enabled for this play. Best-effort.
                 try:
                     from ..behaviours.activity_diary import log_activity
                     log_activity(primitive=name, kind=kind, mode="guard",
-                                 source="guard", intent="alert")
+                                 source="guard", intent="alert",
+                                 sound_played=bool(_sound))
                 except Exception:
                     log.debug("guard diary log failed (non-fatal)", exc_info=True)
                 # Then reset head to neutral.

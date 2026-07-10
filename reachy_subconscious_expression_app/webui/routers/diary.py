@@ -30,9 +30,10 @@ def register(app) -> None:
     @app.get("/diary/data", tags=["webui"], dependencies=_FAMILY)
     async def diary_data(offset: int = 0, limit: int = 100) -> JSONResponse:
         """Diary entries, newest first, paginated. ``{count, offset, limit,
-        entries:[{ts, primitive, kind, mode, source, intent, head:{pitch_deg,
-        roll_deg, tilt_deg, ...}, facing_down, tilted}]}``. Best-effort: empty
-        when no diary yet."""
+        entries:[{ts, primitive, kind, mode, source, intent, sound_played,
+        head:{pitch_deg, roll_deg, tilt_deg, ...}, facing_down, tilted}]}``.
+        ``sound_played`` is true/false when known (sidecar SFX for that play)
+        or omitted on legacy rows. Best-effort: empty when no diary yet."""
         return JSONResponse(read_activities(offset=offset, limit=limit))
 
     @app.get("/diary/summary", tags=["webui"], dependencies=_FAMILY)

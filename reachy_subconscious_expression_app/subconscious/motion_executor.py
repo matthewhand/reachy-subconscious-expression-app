@@ -835,6 +835,8 @@ def execute_desire(
 
     motion_failed = False
     stages_played = 0
+    # Diary: actual sidecar SFX for the primary primitive (first matching stage).
+    primary_sound_played: bool | None = None
     for stage_idx, (stage_name, stage_kind) in enumerate(sequence):
         stage_prim = registry.get(stage_name)
         stage_duration = stage_prim.duration_s if stage_prim else 2.0
@@ -859,6 +861,10 @@ def execute_desire(
                 _sound = play_sound_for(stage_name)
             except Exception:
                 _sound = True  # fail open: historical default
+            if stage_name == primitive_name or (
+                primary_sound_played is None and stage_idx == 0
+            ):
+                primary_sound_played = bool(_sound)
             try:
                 reachy.play_move(move, sound=_sound)
             except TypeError:
@@ -1040,6 +1046,7 @@ def execute_desire(
             intensity=getattr(desire, "intensity", None),
             duration_s=duration,
             primitives=[s[0] for s in sequence],
+            sound_played=primary_sound_played,
         )
     except Exception:
         log.debug("activity diary log failed (non-fatal)", exc_info=True)
