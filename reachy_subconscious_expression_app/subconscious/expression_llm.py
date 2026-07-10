@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
+from ..core.ephemeral_paths import path_for
 from ..core.queue import DesiresQueue
 from ..core.schema import MotionDesire
 from ..llm import health as _llm_health
@@ -37,9 +38,7 @@ T_THROTTLE_S = float(os.environ.get("EXPRESS_T_THROTTLE", "2.0"))
 # more.  When the executor falls behind (motor latency, busy signal), we skip
 # the enqueue so LLM cost doesn't grow with the backlog.
 MAX_QUEUE_DEPTH = int(os.environ.get("EXPRESS_MAX_QUEUE_DEPTH", "3"))
-CHAT_HISTORY_FILE = Path(os.environ.get(
-    "REACHY_CHAT_HISTORY_FILE", "/tmp/reachy-chat-history.jsonl"
-))
+CHAT_HISTORY_FILE = path_for("chat_history")
 
 
 # Type of the LLM callable. Takes (history, prompt) and returns a parsed

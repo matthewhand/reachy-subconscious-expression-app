@@ -43,6 +43,8 @@ import threading
 from reachy_mini.apps.app import ReachyMiniApp
 from reachy_mini.reachy_mini import ReachyMini
 
+from .core.ephemeral_paths import default_for
+
 log = logging.getLogger("daemon-app")
 
 # Mirror of the systemd unit env (reachy-subconscious-guardian.service +
@@ -50,8 +52,9 @@ log = logging.getLogger("daemon-app")
 # already present in the daemon's env (or exported by the operator) wins.
 UNIT_ENV_DEFAULTS: dict[str, str] = {
     "IDLE_SLEEP_SECONDS": "300",
-    "REACHY_DESIRES_PATH": "/tmp/reachy-desires.jsonl",
-    "REACHY_ACTIVITY_FILE": "/tmp/reachy-activity.ts",
+    # String defaults for setdefault — same registry defaults as path_for.
+    "REACHY_DESIRES_PATH": str(default_for("desires")),
+    "REACHY_ACTIVITY_FILE": str(default_for("activity")),
     "REACHY_CONV_INSTANCE_PATH":
         "/venvs/apps_venv/lib/python3.12/site-packages/"
         "reachy_mini_conversation_app",

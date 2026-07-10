@@ -76,6 +76,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
+from ..core.ephemeral_paths import default_for, path_for
 from ..core.state_paths import persistent_path
 
 log = logging.getLogger("ambient-noise")
@@ -83,7 +84,7 @@ log = logging.getLogger("ambient-noise")
 
 # ---- env-overridable knobs ------------------------------------------------
 
-DEFAULT_FILE = Path("/tmp/reachy-ambient-noise.json")
+DEFAULT_FILE = default_for("ambient_noise")
 DEFAULT_SAMPLE_INTERVAL_S = 5.0
 # Lowered 2026-06-06 (operator: "make it more sensitive") — roughly half the
 # previous edges (was 0.01/0.05/0.15/0.30), so a given room sound now registers
@@ -122,19 +123,17 @@ HISTORY_MAXLEN = 3600
 # backed) on the Pi, so rewriting ~70 KB of JSON every 5 s here is
 # zero-wear on the SD card. Env-overridable for tests via
 # REACHY_AMBIENT_NOISE_HISTORY_FILE.
-DEFAULT_HISTORY_FILE = Path("/tmp/reachy-ambient-noise-history.json")
+DEFAULT_HISTORY_FILE = default_for("ambient_noise_history")
 
 # Conv-alive heartbeat contract (matches agents/completion_handler.py).
+# Not in ephemeral_paths registry yet (no env override historically).
 CONV_ALIVE_FILE = Path("/tmp/reachy-conv-alive")
 CONV_ALIVE_MAX_AGE_S = 30.0
 
 
 def ambient_noise_file() -> Path:
     """Resolve the active output path. Env-overridable for tests."""
-    override = os.environ.get("REACHY_AMBIENT_NOISE_FILE")
-    if override:
-        return Path(override)
-    return DEFAULT_FILE
+    return path_for("ambient_noise")
 
 
 def ambient_noise_history_file() -> Path:
@@ -147,10 +146,7 @@ def ambient_noise_history_file() -> Path:
     ``/tmp/reachy-ambient-noise-history.json`` is tmpfs/RAM-backed on
     the Pi — zero SD card wear per user correction 2026-05-17.
     """
-    override = os.environ.get("REACHY_AMBIENT_NOISE_HISTORY_FILE")
-    if override:
-        return Path(override)
-    return DEFAULT_HISTORY_FILE
+    return path_for("ambient_noise_history")
 
 
 def sample_interval_s() -> float:

@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 
+from ..core.ephemeral_paths import path_for
 from ..core.queue import DesiresQueue
 from ..core.schema import MotionDesire
 from .broadcast import (
@@ -37,9 +38,7 @@ logging.basicConfig(
 log = logging.getLogger("narrator")
 
 
-STATE_FILE = Path(os.environ.get(
-    "NARRATOR_STATE_FILE", "/tmp/reachy-narrator-state.json"
-))
+STATE_FILE = path_for("narrator_state")
 INTERVAL_S = float(os.environ.get("NARRATOR_INTERVAL_S", "120"))
 
 

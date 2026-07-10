@@ -28,6 +28,7 @@ import time
 import wave
 from pathlib import Path
 
+from ..core.ephemeral_paths import path_for
 from ..core.state_paths import persistent_path
 
 log = logging.getLogger("boot_chime")
@@ -47,7 +48,7 @@ BOOT_CHIME_FILE: Path = persistent_path("REACHY_BOOT_CHIME_FILE", "boot-chime")
 
 # Cached generated tone (regenerated if absent). On /tmp by design — cheap to
 # rebuild, and never something the operator edits.
-_CHIME_WAV = Path(os.environ.get("REACHY_BOOT_CHIME_WAV", "/tmp/reachy-boot-chime.wav"))
+_CHIME_WAV = path_for("boot_chime_wav")
 _RATE = 22050
 # Two ascending notes — a friendly "online" rise (D5 → A5).
 _NOTES = ((587.33, 0.18), (880.0, 0.30))
