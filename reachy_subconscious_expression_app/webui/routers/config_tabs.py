@@ -930,3 +930,13 @@ def register(app) -> None:
     # matrix's "every other GET" rule (tagged admin in OpenAPI for grouping,
     # but the actual sensitivity is family).
     @app.get("/skills/{name}", tags=["admin"], dependencies=_FAMILY,
+             responses={404: _ERR_404})
+    async def skills_get_body(name: str) -> JSONResponse:
+        """Return the full markdown body of a skill — what the LLM gets when
+        it calls `invoke_skill(name)`. The WebUI uses this to preview."""
+        from reachy_subconscious_expression_app.identity.skills_registry import SkillRegistry
+        body = SkillRegistry().body_for_llm(name)
+        if body is None:
+            return JSONResponse({"ok": False, "error": f"unknown skill {name!r}"},
+                                 status_code=404)
+        return JSONResponse({"ok": True, "name": name, "body": body})
