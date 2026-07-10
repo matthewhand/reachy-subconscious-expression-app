@@ -212,6 +212,11 @@ class DelegateToAgentTool:
             "agent_tool_choice tool=%s path=blocking task_chars=%d",
             DELEGATE_TOOL_NAME, len(task),
         )
+        try:
+            from .agent_tool_usage import record as _record_tool_choice
+            _record_tool_choice("blocking")
+        except Exception:
+            pass
         log.info("delegate_to_agent: delegating task (%d chars)", len(task))
         try:
             result = await self._runner(task)
@@ -376,6 +381,11 @@ class SubmitAgentTaskTool:
             "agent_tool_choice tool=%s path=async task_chars=%d",
             SUBMIT_TOOL_NAME, len(task),
         )
+        try:
+            from .agent_tool_usage import record as _record_tool_choice
+            _record_tool_choice("async")
+        except Exception:
+            pass
         log.info("submit_agent_task: submitting (%d chars)", len(task))
         try:
             return await self._runner(task)
