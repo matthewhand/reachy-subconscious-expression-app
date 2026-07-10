@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <section>
-  <h3>Operating Mode</h3>
+  {# Title is the tab label only — no redundant in-page header. #}
   {# Sleep/Active POST /sleep and /wake. Guard opens the Guard page. #}
   <div data-testid="glance-mode"
        style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px"
