@@ -19,6 +19,51 @@
   </p>
 </section>
 
+<section class="prompt-card" data-testid="voice-matrix">
+  <h3>Voice matrix <span class="badge badge--idle">read-only</span></h3>
+  <p class="muted" style="margin-bottom:8px">
+    Phase 1 snapshot: persona announce id vs announcement TTS selection vs conversation
+    realtime stack. JSON: <code>GET /voice/matrix</code>.
+  </p>
+  {% if voice_matrix %}
+  <table class="backends" data-testid="voice-matrix-table">
+    <tbody>
+      <tr>
+        <th scope="row">Active persona</th>
+        <td data-testid="voice-matrix-persona">
+          {{ voice_matrix.persona.name or '—' }}
+          {% if voice_matrix.persona.id %}<span class="muted">({{ voice_matrix.persona.id }})</span>{% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">Persona announce voice id</th>
+        <td data-testid="voice-matrix-persona-voice"><code>{{ voice_matrix.persona.announce_voice_id or '—' }}</code></td>
+      </tr>
+      <tr>
+        <th scope="row">Announcement TTS</th>
+        <td data-testid="voice-matrix-announce">
+          gate <strong>{{ 'ON' if voice_matrix.announcement_tts.gate_enabled else 'OFF' }}</strong>
+          · engine <code>{{ voice_matrix.announcement_tts.engine_id or '—' }}</code>
+          · voice <code>{{ voice_matrix.announcement_tts.voice or '—' }}</code>
+        </td>
+      </tr>
+      <tr>
+        <th scope="row">Conversation</th>
+        <td data-testid="voice-matrix-conversation" class="muted">{{ voice_matrix.conversation.note }}</td>
+      </tr>
+      <tr>
+        <th scope="row">Parity</th>
+        <td data-testid="voice-matrix-parity">
+          <code>{{ voice_matrix.parity }}</code> — {{ voice_matrix.parity_label }}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted" data-testid="voice-matrix-missing">Matrix unavailable.</p>
+  {% endif %}
+</section>
+
 <!-- M93 — structured network-TTS config panel (replaces the static env-var docs) -->
 <section class="prompt-card"
          x-data="{ saved: false, savedAt: null, error: null, busy: false,

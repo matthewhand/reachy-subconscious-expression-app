@@ -544,10 +544,18 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.core.credentials import DEFAULT_ENV_FILE
         from reachy_subconscious_expression_app.tts import engines as tts
         from reachy_subconscious_expression_app.tts import packages as tts_pkgs
+        from reachy_subconscious_expression_app.tts.voice_matrix import build_voice_matrix
         return _render(request, "voice", sel=tts.current_selection(),
                        network=tts.network_status(),
                        env_path=str(DEFAULT_ENV_FILE),
-                       optional_engines=[s.as_dict() for s in tts_pkgs.status_all()])
+                       optional_engines=[s.as_dict() for s in tts_pkgs.status_all()],
+                       voice_matrix=build_voice_matrix())
+
+    @app.get("/voice/matrix", tags=["webui"], dependencies=_FAMILY)
+    async def voice_matrix_api() -> JSONResponse:
+        """Read-only chat vs announcement voice matrix (Voice Unification Phase 1)."""
+        from reachy_subconscious_expression_app.tts.voice_matrix import build_voice_matrix
+        return JSONResponse({"ok": True, **build_voice_matrix()})
 
     @app.get("/voice/deps", tags=["webui"], dependencies=_FAMILY)
     async def voice_deps_status() -> JSONResponse:
@@ -922,13 +930,3 @@ def register(app) -> None:
     # matrix's "every other GET" rule (tagged admin in OpenAPI for grouping,
     # but the actual sensitivity is family).
     @app.get("/skills/{name}", tags=["admin"], dependencies=_FAMILY,
-             responses={404: _ERR_404})
-    async def skills_get_body(name: str) -> JSONResponse:
-        """Return the full markdown body of a skill — what the LLM gets when
-        it calls `invoke_skill(name)`. The WebUI uses this to preview."""
-        from reachy_subconscious_expression_app.identity.skills_registry import SkillRegistry
-        body = SkillRegistry().body_for_llm(name)
-        if body is None:
-            return JSONResponse({"ok": False, "error": f"unknown skill {name!r}"},
-                                 status_code=404)
-        return JSONResponse({"ok": True, "name": name, "body": body})

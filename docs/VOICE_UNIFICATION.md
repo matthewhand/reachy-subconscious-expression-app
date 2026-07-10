@@ -31,7 +31,7 @@ Mismatch makes the robot sound like two characters. Announcement TTS is therefor
 ### Phase 1 — alignment (next)
 - [ ] Map each persona to an announcement voice id (piper voice or network voice) in one config surface
 - [ ] Prefer **network TTS** with persona-aligned voice when URL+key set (same provider family as conv when possible)
-- [ ] Document “chat voice vs announce voice” matrix on Voice tab (read-only until parity)
+- [x] Document “chat voice vs announce voice” matrix on Voice tab (read-only until parity) — Voice tab + GET /voice/matrix
 - [ ] Keep gate OFF until matrix shows match for active persona
 
 ### Phase 2 — runtime
