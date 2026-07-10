@@ -5,19 +5,52 @@
   <div style="margin:8px 0; font-size:12px">
     <span style="padding:2px 8px;border:1px solid #333;border-radius:4px">{{ g.state if g else '…' }}</span>
   </div>
-  <div data-testid="glance-mode" style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px">
-    <a class="btn" href="/sleep" data-testid="mode-sleep" style="padding:14px 10px; min-height:72px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; line-height:1">
+  {# Sleep/Active are POST /sleep and /wake (not GET — that is 405). Guard is a page. #}
+  <div data-testid="glance-mode"
+       style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px"
+       x-data="{
+         busy: false,
+         msg: null,
+         async postMode(path, label) {
+           if (this.busy) return;
+           this.busy = true; this.msg = null;
+           try {
+             const r = await fetch(path, { method: 'POST' });
+             const j = await r.json().catch(() => ({}));
+             if (!r.ok || j.ok === false) {
+               this.msg = j.error || (label + ' failed (' + r.status + ')');
+             } else {
+               this.msg = label + ' requested';
+               setTimeout(() => location.reload(), 500);
+             }
+           } catch (e) {
+             this.msg = String(e);
+           } finally {
+             this.busy = false;
+           }
+         }
+       }">
+    <button type="button" class="btn" data-testid="mode-sleep"
+            :disabled="busy"
+            @click="postMode('/sleep', 'Sleep')"
+            style="padding:14px 10px; min-height:72px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; line-height:1">
       <span style="font-size:26px; margin-bottom:4px">🌙</span>
       <span>Sleep</span>
-    </a>
-    <a class="btn" href="/wake" data-testid="mode-wake" style="padding:14px 10px; min-height:72px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; line-height:1">
+    </button>
+    <button type="button" class="btn" data-testid="mode-wake"
+            :disabled="busy"
+            @click="postMode('/wake', 'Active')"
+            style="padding:14px 10px; min-height:72px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; line-height:1">
       <span style="font-size:26px; margin-bottom:4px">⚡</span>
       <span>Active</span>
-    </a>
-    <a class="btn" href="/guard" data-testid="mode-guard" style="padding:14px 10px; min-height:72px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; line-height:1">
+    </button>
+    <a class="btn" href="/guard" data-testid="mode-guard"
+       style="padding:14px 10px; min-height:72px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; line-height:1">
       <span style="font-size:26px; margin-bottom:4px">🛡️</span>
       <span>Guard</span>
     </a>
+    <p class="muted" style="font-size:11px;margin:6px 0;grid-column:1/-1" data-testid="glance-mode-msg"
+       x-show="msg" x-text="msg" x-cloak></p>
   </div>
   <div data-testid="glance-journal" style="margin-top:10px; font-size:11px" class="muted">
     Recent activity logged. See full in Signals.

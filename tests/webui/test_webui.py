@@ -1097,8 +1097,21 @@ def test_glance_has_mode_switcher_buttons(client):
     assert 'Sleep' in t and 'Active' in t
     assert 'data-testid="mode-exit-guard"' not in t
     assert 'Exit Guard' not in t
+    # Sleep/Active must POST (GET /sleep|/wake is 405 Method Not Allowed)
+    assert "postMode('/sleep'" in t or 'postMode("/sleep"' in t
+    assert "postMode('/wake'" in t or 'postMode("/wake"' in t
+    assert 'method: \'POST\'' in t or 'method: "POST"' in t
     assert 'href="/overview"' in t
     # contract checked solely in test_live_slug_gates.py
+
+
+def test_sleep_and_wake_reject_get_accept_post(client):
+    """Regression: Glance must not link GET to these control verbs."""
+    assert client.get("/sleep").status_code == 405
+    assert client.get("/wake").status_code == 405
+    assert client.post("/sleep").status_code == 200
+    assert client.post("/wake").status_code == 200
+
 
 
 def test_active_detection_meta_and_image_endpoints(client, tmp_path, monkeypatch):
