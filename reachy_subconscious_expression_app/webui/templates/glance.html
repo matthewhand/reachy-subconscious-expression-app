@@ -1,68 +1,73 @@
 {% extends "base.html" %}
 {% block content %}
 <section data-testid="operating-mode-page">
-  {# Four modes + shared specifics panel for the selected mode. #}
-  <div data-testid="glance-mode"
-       style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:12px"
+  {# Mode tabs (select view) + attached specifics panel for the selected mode. #}
+  <div class="mode-shell" data-testid="glance-mode"
        x-data="operatingMode({{ catalog|tojson }}, {{ initial_mode|tojson }})"
        x-init="hydrateFromWs(); startGuardPollIfNeeded()"
        @destroy="stopGuardPoll()"
        @ws-state-update.window="onWs($event.detail)">
 
-    <button type="button" class="btn" data-testid="mode-sleep"
-            :class="mode==='sleep' ? 'btn--primary' : ''"
-            :disabled="busy"
-            @click="selectMode('sleep')"
-            style="padding:10px 8px; min-height:96px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; gap:6px">
-      <img src="/static/mode-poses/sleep.jpg" alt="" width="56" height="56"
-           style="width:56px;height:56px;object-fit:cover;border-radius:10px"
-           data-testid="mode-pose-sleep">
-      <span>Sleep</span>
-    </button>
-    <button type="button" class="btn" data-testid="mode-wake"
-            :class="mode==='active' ? 'btn--primary' : ''"
-            :disabled="busy"
-            @click="selectMode('active')"
-            style="padding:10px 8px; min-height:96px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; gap:6px">
-      <img src="/static/mode-poses/active.jpg" alt="" width="56" height="56"
-           style="width:56px;height:56px;object-fit:cover;border-radius:10px"
-           data-testid="mode-pose-active">
-      <span>Active</span>
-    </button>
-    <button type="button" class="btn" data-testid="mode-guard"
-            :class="mode==='guard' ? 'btn--primary' : ''"
-            :disabled="busy"
-            @click="selectMode('guard')"
-            style="padding:10px 8px; min-height:96px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; gap:6px">
-      <img src="/static/mode-poses/guard.jpg" alt="" width="56" height="56"
-           style="width:56px;height:56px;object-fit:cover;border-radius:10px"
-           data-testid="mode-pose-guard">
-      <span>Guard</span>
-    </button>
-    <button type="button" class="btn" data-testid="mode-puppet"
-            :class="mode==='puppet' ? 'btn--primary' : ''"
-            :disabled="busy"
-            @click="selectMode('puppet')"
-            style="padding:10px 8px; min-height:96px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:13px; gap:6px">
-      <img src="/static/mode-poses/puppet.jpg" alt="" width="56" height="56"
-           style="width:56px;height:56px;object-fit:cover;border-radius:10px"
-           data-testid="mode-pose-puppet">
-      <span>Puppet</span>
-    </button>
+    <div class="mode-tabs" role="tablist" aria-label="Operating mode"
+         data-testid="mode-tabs">
+      <button type="button" class="mode-tab" role="tab" data-testid="mode-sleep"
+              :class="mode==='sleep' ? 'mode-tab--active' : ''"
+              :aria-selected="mode==='sleep' ? 'true' : 'false'"
+              :disabled="busy"
+              @click="selectMode('sleep')">
+        <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
+             width="28" height="28" data-testid="mode-pose-sleep">
+        <span class="mode-tab__label">Sleep</span>
+      </button>
+      <button type="button" class="mode-tab" role="tab" data-testid="mode-wake"
+              :class="mode==='active' ? 'mode-tab--active' : ''"
+              :aria-selected="mode==='active' ? 'true' : 'false'"
+              :disabled="busy"
+              @click="selectMode('active')">
+        <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
+             width="28" height="28" data-testid="mode-pose-active">
+        <span class="mode-tab__label">Active</span>
+      </button>
+      <button type="button" class="mode-tab" role="tab" data-testid="mode-guard"
+              :class="mode==='guard' ? 'mode-tab--active' : ''"
+              :aria-selected="mode==='guard' ? 'true' : 'false'"
+              :disabled="busy"
+              @click="selectMode('guard')">
+        <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
+             width="28" height="28" data-testid="mode-pose-guard">
+        <span class="mode-tab__label">Guard</span>
+      </button>
+      <button type="button" class="mode-tab" role="tab" data-testid="mode-puppet"
+              :class="mode==='puppet' ? 'mode-tab--active' : ''"
+              :aria-selected="mode==='puppet' ? 'true' : 'false'"
+              :disabled="busy"
+              @click="selectMode('puppet')">
+        <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
+             width="28" height="28" data-testid="mode-pose-puppet">
+        <span class="mode-tab__label">Puppet</span>
+      </button>
+    </div>
 
-    <p class="muted" style="font-size:11px;margin:4px 0;grid-column:1/-1" data-testid="glance-mode-msg"
+    <p class="muted mode-shell__msg" data-testid="glance-mode-msg"
        x-show="msg" x-text="msg" x-cloak></p>
 
-    {# Shared specifics region — only the selected mode fills this space #}
-    <div data-testid="mode-specifics" style="grid-column:1/-1;margin-top:4px;padding:12px;border:1px solid var(--border,#333);border-radius:8px">
+    {# Attached panel — details + actions for the selected mode tab #}
+    <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
 
       {# ---- Sleep ---- #}
       <div x-show="mode==='sleep'" data-testid="panel-sleep" x-cloak>
-        <div style="font-size:13px;margin-bottom:8px"><strong>Sleep</strong></div>
-        <p class="muted" style="font-size:12px;line-height:1.45;margin:0 0 10px">
-          Motors rest; wake-word stays armed. Lifecycle state:
-          <strong x-text="robotState || '…'"></strong>
-        </p>
+        <header class="mode-panel__head">
+          <h3 class="mode-panel__title">Sleep</h3>
+          <p class="mode-panel__blurb">
+            Rest pose: motors de-energized, listening for wake-word only.
+            No conversation or patrol until you wake.
+          </p>
+        </header>
+        <ul class="mode-panel__facts muted">
+          <li>Motors <strong>rest</strong> (safe idle)</li>
+          <li>Wake-word stays <strong>armed</strong></li>
+          <li>Live state: <strong x-text="robotState || '…'"></strong></li>
+        </ul>
         <button type="button" class="btn btn--primary" :disabled="busy"
                 @click="postVerb('/sleep','Sleep')" data-testid="sleep-panel-request">
           Request sleep
@@ -71,27 +76,37 @@
 
       {# ---- Active ---- #}
       <div x-show="mode==='active'" data-testid="panel-active" x-cloak>
-        <div style="font-size:13px;margin-bottom:8px"><strong>Active</strong></div>
-        <p class="muted" style="font-size:12px;line-height:1.45;margin:0 0 10px">
-          Awake and ready for conversation / ambient behaviour. State:
-          <strong x-text="robotState || '…'"></strong>
-          · persona <strong x-text="personaName || '—'"></strong>
-        </p>
+        <header class="mode-panel__head">
+          <h3 class="mode-panel__title">Active</h3>
+          <p class="mode-panel__blurb">
+            Everyday awake mode: conversation, ambient expressions, notifications.
+          </p>
+        </header>
+        <ul class="mode-panel__facts muted">
+          <li>Lifecycle: <strong x-text="robotState || '…'"></strong></li>
+          <li>Persona: <strong x-text="personaName || '—'"></strong></li>
+          <li>Ambient desires + chat when someone engages</li>
+        </ul>
         <button type="button" class="btn btn--primary" :disabled="busy"
                 @click="postVerb('/wake','Active')" data-testid="active-panel-wake">
           Wake / stay active
         </button>
       </div>
 
-      {# ---- Guard (was /guard tab) ---- #}
+      {# ---- Guard ---- #}
       <div x-show="mode==='guard'" data-testid="panel-guard" x-cloak>
-        <div style="font-size:13px;margin-bottom:6px"><strong>Guard</strong>
-          <span class="muted" style="font-size:11px"> — patrol / watch</span>
-        </div>
-        <p class="muted" style="font-size:11px;line-height:1.4;margin:0 0 8px">
-          Live camera (stream only while engaged), recent captures, pan.
-          Config / full gallery in <a href="/settings">Settings → Vision &amp; guard</a>.
-        </p>
+        <header class="mode-panel__head">
+          <h3 class="mode-panel__title">Guard</h3>
+          <p class="mode-panel__blurb">
+            Patrol / watch: owns the camera stream while engaged. Enter or exit
+            here; tune boot &amp; vision in Settings.
+          </p>
+        </header>
+        <ul class="mode-panel__facts muted">
+          <li>Engaged: <strong x-text="guardEngaged ? 'yes' : 'no'"></strong></li>
+          <li>Stream only while engaged (privacy gate)</li>
+          <li>Config: <a href="/settings">Settings → Vision &amp; guard</a></li>
+        </ul>
 
         <div data-testid="guard-zone-live" style="margin:8px 0">
           <span data-testid="guard-stream-img">
@@ -129,13 +144,18 @@
 
       {# ---- Puppet (was Express + Motors) ---- #}
       <div x-show="mode==='puppet'" data-testid="panel-puppet" x-cloak>
-        <div style="font-size:13px;margin-bottom:6px"><strong>Puppet</strong>
-          <span class="muted" style="font-size:11px"> — direct expression + motor control</span>
-        </div>
-        <p class="muted" style="font-size:11px;line-height:1.4;margin:0 0 8px">
-          Fire one-shot moves. ♪ = SFX plays · (sfx off) = muted sidecar.
-          SFX policy in <a href="/animation_audio">Animation audio</a>.
-        </p>
+        <header class="mode-panel__head">
+          <h3 class="mode-panel__title">Puppet</h3>
+          <p class="mode-panel__blurb">
+            Manual control: fire emotions/dances and direct motor helpers.
+            Does not change lifecycle by itself.
+          </p>
+        </header>
+        <ul class="mode-panel__facts muted">
+          <li>One-shot moves via express queue</li>
+          <li>♪ = SFX plays · (sfx off) = muted sidecar</li>
+          <li>SFX policy: <a href="/animation_audio">Animation audio</a></li>
+        </ul>
 
         <div class="meta" style="font-size:11px;margin:6px 0" data-testid="express-audio-meta">
           SFX filter <strong x-text="pickFilter"></strong>
@@ -378,15 +398,12 @@ function operatingMode(cat, initialMode) {
       } catch (e) {}
       this.loadGuard();
     },
-    async selectMode(m) {
+    selectMode(m) {
+      // Tabs only switch the details panel — actions stay on the buttons below.
       this.mode = m;
       this.msg = null;
       if (m === 'guard') this.startGuardPoll();
       else this.stopGuardPoll();
-      // Selecting Sleep/Active also requests the lifecycle transition.
-      if (m === 'sleep') await this.postVerb('/sleep', 'Sleep');
-      if (m === 'active') await this.postVerb('/wake', 'Active');
-      // Guard / Puppet: panel only until operator hits enter / fire.
     },
     async postVerb(path, label) {
       if (this.busy) return;

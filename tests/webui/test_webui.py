@@ -1106,19 +1106,25 @@ def test_glance_appears_in_nav(client):
 
 
 def test_glance_has_mode_switcher_buttons(client):
-    """Operating Mode pad: Sleep / Active / Guard / Puppet + specifics."""
+    """Operating Mode: compact tabs + attached details panel per mode."""
     t = client.get("/glance").text
+    assert 'data-testid="mode-tabs"' in t
+    assert 'role="tablist"' in t
     for tid in ("mode-sleep", "mode-wake", "mode-guard", "mode-puppet"):
         assert f'data-testid="{tid}"' in t
+    assert 'class="mode-tab"' in t or "mode-tab" in t
+    assert "mode-tab--active" in t
+    assert "mode-panel__blurb" in t
     assert 'Sleep' in t and 'Active' in t and 'Puppet' in t
-    assert 'Operating Mode' in t
     assert 'data-testid="mode-specifics"' in t
     assert 'data-testid="panel-puppet"' in t
     assert "selectMode('sleep')" in t
     assert "selectMode('puppet')" in t
+    # Tabs only switch panel — lifecycle verbs stay on panel buttons
+    assert "selectMode" in t
+    assert "postVerb('/sleep'" in t or 'postVerb("/sleep"' in t
     assert '/static/mode-poses/sleep.jpg' in t
     assert '/static/mode-poses/puppet.jpg' in t
-    # contract checked solely in test_live_slug_gates.py
 
 
 def test_sleep_and_wake_reject_get_accept_post(client):

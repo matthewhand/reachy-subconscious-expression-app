@@ -402,6 +402,91 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 }
 .btn--primary:hover { filter: brightness(1.1); }
 
+/* ---------- Operating Mode tabs + attached details panel ---------- */
+.mode-shell { margin-bottom: 16px; }
+.mode-shell__msg { font-size: 11px; margin: 6px 0 0; }
+.mode-tabs {
+  display: flex; flex-wrap: nowrap; gap: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+  border-radius: 8px 8px 0 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.mode-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px;
+  padding: 8px 6px 10px;
+  margin: 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit; font-size: 12px; font-weight: 500;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.mode-tab:hover:not(:disabled) {
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.03);
+}
+.mode-tab:disabled { opacity: 0.5; cursor: not-allowed; }
+.mode-tab--active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  background: var(--bg);
+  font-weight: 600;
+}
+.mode-tab__pose {
+  width: 28px; height: 28px;
+  object-fit: cover; border-radius: 6px;
+  border: 1px solid var(--border);
+  display: block;
+  flex-shrink: 0;
+}
+.mode-tab--active .mode-tab__pose {
+  border-color: var(--accent-dim);
+}
+.mode-tab__label {
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.mode-panel {
+  padding: 14px 14px 16px;
+  border: 1px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  background: var(--bg);
+}
+.mode-panel__head { margin-bottom: 10px; }
+.mode-panel__title {
+  font-size: 15px; font-weight: 650; margin: 0 0 4px;
+  letter-spacing: 0.01em;
+}
+.mode-panel__blurb {
+  margin: 0;
+  font-size: 12px; line-height: 1.45;
+  color: var(--muted);
+  max-width: 40em;
+}
+.mode-panel__facts {
+  margin: 0 0 12px; padding-left: 1.15em;
+  font-size: 12px; line-height: 1.55;
+}
+.mode-panel__facts li { margin: 2px 0; }
+.mode-panel__facts strong { color: var(--fg); font-weight: 600; }
+@media (max-width: 480px) {
+  .mode-tab { padding: 6px 4px 8px; font-size: 11px; }
+  .mode-tab__pose { width: 24px; height: 24px; }
+  .mode-panel { padding: 12px; }
+}
+
 .btn--danger {
   color: var(--blocked); border-color: var(--blocked);
   background: transparent;
