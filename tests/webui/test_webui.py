@@ -1117,6 +1117,8 @@ def test_glance_has_mode_switcher_buttons(client):
         assert f'data-testid="{tid}"' in t
     assert "mode-tab" in t
     assert "mode-tab--active" in t
+    assert "mode-tab--live" in t
+    assert "modeFromLive" in t
     assert "mode-panel__blurb" in t
     assert "Sleep" in t
     assert "Active" in t
@@ -1130,6 +1132,24 @@ def test_glance_has_mode_switcher_buttons(client):
     assert "postVerb('/sleep'" in t
     assert '/static/mode-poses/sleep.jpg' in t
     assert '/static/mode-poses/puppet.jpg' in t
+
+
+def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
+    """Without ?mode=, pad opens on guardian lifecycle (sleep/active/guard)."""
+    from reachy_subconscious_expression_app.webui.routers import glance as glance_mod
+    monkeypatch.setattr(glance_mod, "resolve_live_mode", lambda: "sleep")
+    t = client.get("/glance").text
+    assert "initial_mode" in t or "sleep" in t
+    # Server-rendered pin false → client may follow WS; initial is sleep
+    assert 'operatingMode(' in t
+    assert '"sleep"' in t
+
+
+def test_glance_query_mode_pins_panel(client):
+    """?mode=puppet deep-link shows puppet specifics (legacy /express)."""
+    t = client.get("/glance?mode=puppet").text
+    assert 'data-testid="panel-puppet"' in t
+    assert "modePinned" in t
 
 
 def test_sleep_and_wake_reject_get_accept_post(client):

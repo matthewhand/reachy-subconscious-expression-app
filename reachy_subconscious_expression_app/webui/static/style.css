@@ -440,6 +440,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   background: var(--bg);
   font-weight: 600;
 }
+/* Robot is currently in this lifecycle mode (may differ if user peeks at another tab). */
+.mode-tab--live:not(.mode-tab--active) {
+  color: var(--ok);
+}
 .mode-tab__pose {
   width: 28px; height: 28px;
   object-fit: cover; border-radius: 6px;
@@ -450,12 +454,23 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .mode-tab--active .mode-tab__pose {
   border-color: var(--accent-dim);
 }
+.mode-tab--live .mode-tab__pose {
+  box-shadow: 0 0 0 1px var(--ok);
+}
 .mode-tab__label {
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+.mode-tab__live {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ok);
+  line-height: 1;
 }
 .mode-panel {
   padding: 14px 14px 16px;

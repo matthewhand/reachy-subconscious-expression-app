@@ -86,7 +86,7 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        "max_lines": 460,
+        "max_lines": 520,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',

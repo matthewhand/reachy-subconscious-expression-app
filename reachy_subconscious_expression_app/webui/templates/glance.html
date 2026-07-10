@@ -3,42 +3,45 @@
 <section data-testid="operating-mode-page">
   {# Mode tabs (select view) + attached specifics panel for the selected mode. #}
   <div class="mode-shell" data-testid="glance-mode"
-       x-data="operatingMode({{ catalog|tojson }}, {{ initial_mode|tojson }})"
-       x-init="hydrateFromWs(); startGuardPollIfNeeded()"
+       x-data="operatingMode({{ catalog|tojson }}, {{ initial_mode|tojson }}, {{ mode_pinned|tojson }})"
+       x-init="init()"
        @destroy="stopGuardPoll()"
        @ws-state-update.window="onWs($event.detail)">
 
     <div class="mode-tabs" role="tablist" aria-label="Operating mode"
          data-testid="mode-tabs">
       <button type="button" class="mode-tab" role="tab" data-testid="mode-sleep"
-              :class="mode==='sleep' ? 'mode-tab--active' : ''"
+              :class="{ 'mode-tab--active': mode==='sleep', 'mode-tab--live': liveMode==='sleep' }"
               :aria-selected="mode==='sleep' ? 'true' : 'false'"
               :disabled="busy"
               @click="selectMode('sleep')">
         <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-sleep">
         <span class="mode-tab__label">Sleep</span>
+        <span class="mode-tab__live" x-show="liveMode==='sleep'" x-cloak title="Robot is in this mode">now</span>
       </button>
       <button type="button" class="mode-tab" role="tab" data-testid="mode-wake"
-              :class="mode==='active' ? 'mode-tab--active' : ''"
+              :class="{ 'mode-tab--active': mode==='active', 'mode-tab--live': liveMode==='active' }"
               :aria-selected="mode==='active' ? 'true' : 'false'"
               :disabled="busy"
               @click="selectMode('active')">
         <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-active">
         <span class="mode-tab__label">Active</span>
+        <span class="mode-tab__live" x-show="liveMode==='active'" x-cloak title="Robot is in this mode">now</span>
       </button>
       <button type="button" class="mode-tab" role="tab" data-testid="mode-guard"
-              :class="mode==='guard' ? 'mode-tab--active' : ''"
+              :class="{ 'mode-tab--active': mode==='guard', 'mode-tab--live': liveMode==='guard' }"
               :aria-selected="mode==='guard' ? 'true' : 'false'"
               :disabled="busy"
               @click="selectMode('guard')">
         <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-guard">
         <span class="mode-tab__label">Guard</span>
+        <span class="mode-tab__live" x-show="liveMode==='guard'" x-cloak title="Robot is in this mode">now</span>
       </button>
       <button type="button" class="mode-tab" role="tab" data-testid="mode-puppet"
-              :class="mode==='puppet' ? 'mode-tab--active' : ''"
+              :class="{ 'mode-tab--active': mode==='puppet', 'mode-tab--live': liveMode==='puppet' }"
               :aria-selected="mode==='puppet' ? 'true' : 'false'"
               :disabled="busy"
               @click="selectMode('puppet')">
@@ -325,11 +328,15 @@ function expressLive(cat) {
   };
 }
 
-function operatingMode(cat, initialMode) {
+function operatingMode(cat, initialMode, modePinned) {
   const puppet = expressLive(cat);
   return {
     ...puppet,
+    // Selected panel (what specifics are shown). Opens on live mode unless
+    // ?mode= deep-link pinned a different tab.
     mode: initialMode || 'active',
+    liveMode: (initialMode && initialMode !== 'puppet') ? initialMode : 'active',
+    modePinned: !!modePinned,
     busy: false,
     msg: null,
     robotState: null,
@@ -337,15 +344,54 @@ function operatingMode(cat, initialMode) {
     guardEngaged: false,
     guardRecent: [],
     guardPoll: null,
+    init() {
+      this.hydrateFromWs();
+      this.startGuardPollIfNeeded();
+      // If WS has not fired yet, resolve live mode from /state once.
+      if (!window.__lastWsState) this.refreshFromState();
+    },
     hydrateFromWs() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
     },
-    onWs(st) {
+    async refreshFromState() {
+      try {
+        const st = await (await fetch('/state')).json();
+        this.applyLiveFromPayload(st);
+      } catch (e) {}
+    },
+    modeFromLive(st) {
+      if (!st) return null;
+      const sig = st.signals || {};
+      const guard = !!(sig.guard_mode_engaged || (st.guard && st.guard.engaged));
+      if (guard) return 'guard';
+      const s = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase();
+      if (s === 'sleeping') return 'sleep';
+      if (s) return 'active';
+      return null;
+    },
+    applyLiveFromPayload(st) {
       if (!st) return;
       const sig = st.signals || {};
-      this.robotState = (sig.current_state || '').toLowerCase() || null;
-      this.personaName = (st.header && st.header.persona && (st.header.persona.name || st.header.persona.id)) || null;
+      this.robotState = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase() || null;
+      const p = (st.header && st.header.persona) || st.persona;
+      this.personaName = (p && (p.name || p.id || p)) || null;
       this.guardEngaged = !!(sig.guard_mode_engaged || (st.guard && st.guard.engaged));
+      const live = this.modeFromLive(st);
+      if (live) {
+        this.liveMode = live;
+        // Follow robot into the matching tab unless user/deep-link pinned another.
+        if (!this.modePinned) this.applyMode(live, false);
+      }
+    },
+    onWs(st) {
+      this.applyLiveFromPayload(st);
+    },
+    applyMode(m, pin) {
+      this.mode = m;
+      if (pin) this.modePinned = true;
+      this.msg = null;
+      if (m === 'guard') this.startGuardPoll();
+      else this.stopGuardPoll();
     },
     startGuardPollIfNeeded() {
       if (this.mode === 'guard') this.startGuardPoll();
@@ -362,6 +408,7 @@ function operatingMode(cat, initialMode) {
       try {
         const s = await (await fetch('/guard/status')).json();
         this.guardEngaged = !!(s.engaged || s.guard_mode_engaged);
+        if (this.guardEngaged) this.liveMode = 'guard';
       } catch (e) {}
       try {
         const g = await (await fetch('/guard/gallery?limit=5')).json();
@@ -375,6 +422,10 @@ function operatingMode(cat, initialMode) {
         const r = await fetch('/guard/enter', { method: 'POST' });
         const j = await r.json().catch(() => ({}));
         this.msg = (!r.ok || j.ok === false) ? (j.error || 'Enter guard failed') : 'Enter guard requested';
+        if (r.ok && j.ok !== false) {
+          this.liveMode = 'guard';
+          this.applyMode('guard', true);
+        }
       } catch (e) { this.msg = String(e); }
       finally { this.busy = false; this.loadGuard(); }
     },
@@ -399,11 +450,8 @@ function operatingMode(cat, initialMode) {
       this.loadGuard();
     },
     selectMode(m) {
-      // Tabs only switch the details panel — actions stay on the buttons below.
-      this.mode = m;
-      this.msg = null;
-      if (m === 'guard') this.startGuardPoll();
-      else this.stopGuardPoll();
+      // Manual tab click: show that mode's specifics (does not change lifecycle).
+      this.applyMode(m, true);
     },
     async postVerb(path, label) {
       if (this.busy) return;
@@ -416,6 +464,9 @@ function operatingMode(cat, initialMode) {
           this.msg = j.error || (label + ' failed (' + r.status + ')');
         } else {
           this.msg = label + ' requested';
+          // Optimistic follow: sleep/wake requests move the pad to that mode.
+          if (path === '/sleep') { this.liveMode = 'sleep'; this.applyMode('sleep', true); }
+          if (path === '/wake') { this.liveMode = 'active'; this.applyMode('active', true); }
         }
       } catch (e) {
         this.msg = String(e);
