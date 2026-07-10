@@ -171,16 +171,19 @@ def register(app) -> None:
     @app.put("/primitives/animation_audio", tags=["expression"],
              dependencies=_FAMILY)
     async def primitives_animation_audio_put(body: dict) -> JSONResponse:
-        """Update per-primitive sound allows and/or ambient pick_filter.
+        """Update master SFX gate, per-primitive allows, and/or pick_filter.
 
         Body examples::
 
+            {"enabled": false}                 # master mute all sidecars
             {"name": "laughing1", "sound_allowed": false}
             {"updates": {"laughing1": false, "yes1": true}}
             {"pick_filter": "silent"}
         """
         from reachy_subconscious_expression_app.expression import animation_audio as aa
         try:
+            if "enabled" in body and body["enabled"] is not None:
+                aa.set_sound_enabled(bool(body["enabled"]))
             if "pick_filter" in body and body["pick_filter"] is not None:
                 aa.set_pick_filter(str(body["pick_filter"]))
             if "updates" in body and isinstance(body["updates"], dict):

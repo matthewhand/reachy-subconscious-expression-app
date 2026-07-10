@@ -20,6 +20,7 @@ Persistence (XDG state, survives reboot)::
 
     ~/.local/state/reachy/animation-audio.json
     {
+      "enabled": true,                       # master gate — false mutes all sidecars
       "disabled_sound": ["laughing1", ...],  # has_sound names muted by operator
       "pick_filter": "all"                   # all | silent | sound — ambient picks
     }
@@ -65,7 +66,28 @@ _dataset_roots_cache: list[Path] | None = None
 
 
 def _empty_policy() -> dict:
-    return {"disabled_sound": [], "pick_filter": "all"}
+    return {"enabled": True, "disabled_sound": [], "pick_filter": "all"}
+
+
+def _normalize_policy(raw: dict) -> dict:
+    """Coerce a raw policy dict to the on-disk contract (defaults applied)."""
+    disabled = raw.get("disabled_sound") or []
+    if not isinstance(disabled, list):
+        disabled = []
+    disabled = [str(x) for x in disabled if str(x).strip()]
+    pf = str(raw.get("pick_filter") or "all").strip().lower()
+    if pf not in VALID_PICK_FILTERS:
+        pf = "all"
+    # Master gate: default ON when key missing (back-compat with older files).
+    if "enabled" in raw:
+        enabled = bool(raw.get("enabled"))
+    else:
+        enabled = True
+    return {
+        "enabled": enabled,
+        "disabled_sound": disabled,
+        "pick_filter": pf,
+    }
 
 
 def _read_policy() -> dict:
@@ -78,14 +100,7 @@ def _read_policy() -> dict:
             raw = json.loads(p.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 raise ValueError("not a dict")
-            disabled = raw.get("disabled_sound") or []
-            if not isinstance(disabled, list):
-                disabled = []
-            disabled = [str(x) for x in disabled if str(x).strip()]
-            pf = str(raw.get("pick_filter") or "all").strip().lower()
-            if pf not in VALID_PICK_FILTERS:
-                pf = "all"
-            _policy_cache = {"disabled_sound": disabled, "pick_filter": pf}
+            _policy_cache = _normalize_policy(raw)
         except FileNotFoundError:
             _policy_cache = _empty_policy()
         except Exception:
@@ -98,12 +113,8 @@ def _write_policy(policy: dict) -> None:
     global _policy_cache
     p = POLICY_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "disabled_sound": sorted(set(policy.get("disabled_sound") or [])),
-        "pick_filter": policy.get("pick_filter") or "all",
-    }
-    if payload["pick_filter"] not in VALID_PICK_FILTERS:
-        payload["pick_filter"] = "all"
+    payload = _normalize_policy(policy)
+    payload["disabled_sound"] = sorted(set(payload.get("disabled_sound") or []))
     tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
@@ -336,8 +347,24 @@ def has_sound(name: str) -> bool:
 # ---------- allow / deny sound ---------------------------------------------
 
 
+def sound_enabled() -> bool:
+    """Master gate: when False, no animation sidecar audio plays (any name)."""
+    return bool(_read_policy().get("enabled", True))
+
+
+def set_sound_enabled(on: bool) -> None:
+    """Persist the global animation-SFX master toggle."""
+    pol = _read_policy()
+    pol["enabled"] = bool(on)
+    _write_policy(pol)
+    log.info("animation sound master %s", "enabled" if on else "disabled")
+
+
 def sound_allowed(name: str) -> bool:
-    """Operator policy: may this primitive's sidecar play?
+    """Per-primitive policy: may this primitive's sidecar play (if master on)?
+
+    Does **not** consult the master gate — UI lists keep individual prefs.
+    Playback uses :func:`play_sound_for`, which applies the master too.
 
     Silent (no sidecar) names return True (nothing to mute). Default for
     with-sound names is allowed until listed in ``disabled_sound``.
@@ -387,9 +414,11 @@ def set_sound_allowed_bulk(updates: dict[str, bool]) -> int:
 def play_sound_for(name: str) -> bool:
     """Whether ``play_move(..., sound=…)`` should pass True for this name.
 
-    True only when the move **has** a sidecar **and** the operator has not
-    disabled it. Silent moves always return False (SDK no-ops either way).
+    True only when the master gate is on, the move **has** a sidecar, and
+    the operator has not disabled that name. Silent moves always False.
     """
+    if not sound_enabled():
+        return False
     if not has_sound(name):
         return False
     return sound_allowed(name)
@@ -468,9 +497,10 @@ def catalog(*, refresh_has_sound: bool = False) -> dict:
     Returns::
 
         {
+          "enabled": true|false,   # master gate
           "pick_filter": "all"|"silent"|"sound",
           "counts": {"with_sound": N, "silent": M, "sound_disabled": K},
-          "with_sound": [ {name, kind, description, has_sound, sound_allowed}, ... ],
+          "with_sound": [ {name, kind, description, has_sound, sound_allowed, plays_sound}, ... ],
           "silent":     [ ... ],
         }
     """
@@ -480,18 +510,21 @@ def catalog(*, refresh_has_sound: bool = False) -> dict:
     hmap = has_sound_map(refresh=refresh_has_sound)
     pol = _read_policy()
     disabled = set(pol.get("disabled_sound") or [])
+    master_on = bool(pol.get("enabled", True))
 
     with_sound: list[dict] = []
     silent: list[dict] = []
     for name, prim in sorted(reg.all().items(), key=lambda kv: kv[0]):
         has = hmap.get(name, detect_has_sound(name, kind=prim.kind))
+        allowed = name not in disabled
         entry = {
             "name": name,
             "kind": prim.kind,
             "description": prim.description or "",
             "has_sound": has,
-            "sound_allowed": name not in disabled,
-            "plays_sound": has and name not in disabled,
+            "sound_allowed": allowed,
+            # Actual playback (master + per-name)
+            "plays_sound": bool(master_on and has and allowed),
         }
         if has:
             with_sound.append(entry)
@@ -499,6 +532,7 @@ def catalog(*, refresh_has_sound: bool = False) -> dict:
             silent.append(entry)
 
     return {
+        "enabled": master_on,
         "pick_filter": pol.get("pick_filter") or "all",
         "counts": {
             "with_sound": len(with_sound),

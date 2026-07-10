@@ -39,12 +39,15 @@ def test_animation_audio_page_has_groupings_and_toggles(client):
     assert r.status_code == 200
     html = r.text
     assert 'data-testid="animation-audio-title"' in html
+    assert 'data-testid="animation-audio-master"' in html
+    assert 'data-testid="animation-sound-master"' in html
     assert 'data-testid="animation-audio-with-sound"' in html
     assert 'data-testid="animation-audio-silent"' in html
     assert 'data-testid="sound-toggle"' in html
     assert 'data-testid="pick-filter-silent"' in html
     assert "With sound" in html
     assert "Silent" in html
+    assert "Master switch" in html
 
 
 def test_nav_includes_animation_audio():
@@ -92,3 +95,21 @@ def test_primitives_audio_sound_filter_excludes_muted(client):
     j = r.json()
     emo_names = {e["name"] for e in j["emotions"]}
     assert "laughing1" not in emo_names
+
+
+def test_master_gate_api(client):
+    r = client.get("/primitives/animation_audio")
+    assert r.json()["enabled"] is True
+    assert aa.play_sound_for("laughing1") is True
+
+    r2 = client.put("/primitives/animation_audio", json={"enabled": False})
+    assert r2.status_code == 200
+    body = r2.json()
+    assert body["ok"] is True
+    assert body["enabled"] is False
+    assert aa.sound_enabled() is False
+    assert aa.play_sound_for("laughing1") is False
+
+    r3 = client.put("/primitives/animation_audio", json={"enabled": True})
+    assert r3.json()["enabled"] is True
+    assert aa.play_sound_for("laughing1") is True

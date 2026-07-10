@@ -10,13 +10,37 @@
   <p class="muted" style="font-size:12px;max-width:52em">
     Many <strong>emotion</strong> moves ship a short sound effect (sidecar
     <code>.ogg</code>) played with the motion. <strong>Dances</strong> are
-    procedural and usually silent. Toggle per-move whether that sound may play
-    (motion still runs). Use the ambient pick filter so random / intent picks
-    can prefer <em>silent-only</em> animations across the app.
+    procedural and usually silent. Use the master switch to mute <em>all</em>
+    sidecars, or toggle per-move (motion still runs). Ambient pick filter
+    shrinks the random pool when master is on.
   </p>
 </section>
 
-<section class="prompt-card">
+<section class="prompt-card" data-testid="animation-audio-master">
+  <h3>Master switch</h3>
+  <p class="muted" style="font-size:12px;margin:0 0 10px">
+    When off, no animation plays its sidecar audio — everywhere (subconscious,
+    Puppet fire, notifications). Per-move preferences are kept for when you
+    turn sound back on.
+  </p>
+  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer"
+         data-testid="animation-sound-master-label">
+    <input type="checkbox"
+           data-testid="animation-sound-master"
+           :checked="enabled"
+           @change="setMaster($event.target.checked)">
+    <span>
+      <strong x-text="enabled ? 'Animation sound on' : 'Animation sound off'"></strong>
+      <span class="muted" style="font-size:11px;margin-left:6px"
+            x-text="enabled ? 'sidecars may play (per move)' : 'all sidecars muted'"></span>
+    </span>
+  </label>
+  <span class="saved-flash" x-show="masterMsg" x-text="masterMsg" x-transition
+        style="margin-left:8px;font-size:12px"></span>
+</section>
+
+<section class="prompt-card" :class="!enabled ? 'opacity-muted' : ''"
+         :style="!enabled ? 'opacity:0.55' : ''">
   <h3>Ambient pick filter</h3>
   <p class="muted" style="font-size:12px">
     Applied when the subconscious (and pick APIs) choose a primitive at random
@@ -54,9 +78,13 @@
   </div>
 </section>
 
-<section class="prompt-card" data-testid="animation-audio-with-sound">
+<section class="prompt-card" data-testid="animation-audio-with-sound"
+         :style="!enabled ? 'opacity:0.55' : ''">
   <h3>With sound <span class="muted" style="font-size:12px" x-text="'(' + withSound.length + ')'"></span></h3>
-  <p class="muted" style="font-size:11px">Has a sidecar audio file. Uncheck to play motion without the effect.</p>
+  <p class="muted" style="font-size:11px">
+    Has a sidecar audio file. Uncheck to play motion without the effect.
+    <span x-show="!enabled" x-cloak> Master is off — nothing plays sound until re-enabled.</span>
+  </p>
   <div style="max-height:420px;overflow:auto">
     <table class="backends" data-testid="with-sound-table">
       <thead>
@@ -69,6 +97,7 @@
               <input type="checkbox"
                      data-testid="sound-toggle"
                      :checked="e.sound_allowed"
+                     :disabled="!enabled"
                      @change="toggle(e, $event.target.checked)">
             </td>
             <td><code x-text="e.name"></code></td>
@@ -111,9 +140,11 @@ function animationAudio() {
   return {
     withSound: [],
     silent: [],
+    enabled: true,
     pickFilter: 'all',
     counts: { with_sound: 0, silent: 0, sound_disabled: 0, total: 0 },
     pickMsg: null,
+    masterMsg: null,
     err: null,
     async load() {
       try {
@@ -122,9 +153,37 @@ function animationAudio() {
         if (!d.ok && d.error) { this.err = d.error; return; }
         this.withSound = d.with_sound || [];
         this.silent = d.silent || [];
+        this.enabled = d.enabled !== false;
         this.pickFilter = d.pick_filter || 'all';
         this.counts = d.counts || this.counts;
       } catch (e) { this.err = 'load failed'; }
+    },
+    async setMaster(on) {
+      this.err = null; this.masterMsg = null;
+      const prev = this.enabled;
+      this.enabled = !!on;
+      try {
+        const r = await fetch('/primitives/animation_audio', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const d = await r.json();
+        if (!r.ok || d.ok === false) {
+          this.err = (d && d.error) || 'save failed';
+          this.enabled = prev;
+          return;
+        }
+        this.enabled = d.enabled !== false;
+        if (d.with_sound) this.withSound = d.with_sound;
+        if (d.silent) this.silent = d.silent;
+        if (d.counts) this.counts = d.counts;
+        this.masterMsg = this.enabled ? 'SFX master on' : 'SFX master off — all muted';
+        setTimeout(() => { this.masterMsg = null; }, 2500);
+      } catch (e) {
+        this.err = 'request failed';
+        this.enabled = prev;
+      }
     },
     async toggle(e, allowed) {
       this.err = null;
@@ -144,6 +203,7 @@ function animationAudio() {
         if (d.counts) this.counts = d.counts;
         if (d.with_sound) this.withSound = d.with_sound;
         if (d.silent) this.silent = d.silent;
+        if (d.enabled !== undefined) this.enabled = d.enabled !== false;
       } catch (err) {
         this.err = 'request failed';
         e.sound_allowed = !allowed;

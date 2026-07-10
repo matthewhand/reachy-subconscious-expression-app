@@ -47,3 +47,14 @@ def test_build_audio_status_reflects_toggles(tmp_path, monkeypatch):
     assert "sfx: silent" in st["animation_pick_label"]
     assert st["layers"]["announce"]["state"] == "on"
     assert st["layers"]["animation"]["state"] == "silent"
+    assert st["animation_sound_enabled"] is True
+
+
+def test_build_audio_status_master_sfx_off():
+    aa.set_sound_enabled(False)
+    aa.set_pick_filter("sound")  # ignored on chip when master off
+    st = audio_status.build_audio_status()
+    assert st["animation_sound_enabled"] is False
+    assert st["animation_pick_label"] == "sfx: off"
+    assert st["layers"]["animation"]["state"] == "off"
+    assert st["layers"]["animation"]["enabled"] is False

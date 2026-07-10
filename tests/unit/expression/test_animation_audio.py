@@ -84,6 +84,31 @@ def test_toggle_persists_and_play_sound_for():
     assert "disabled_sound" in text
 
 
+def test_master_gate_mutes_all_sidecars():
+    """Global enabled=false → play_sound_for always False; prefs preserved."""
+    assert aa.sound_enabled() is True
+    aa.set_sound_allowed("laughing1", True)
+    assert aa.play_sound_for("laughing1") is True
+
+    aa.set_sound_enabled(False)
+    aa.invalidate_policy_cache()
+    assert aa.sound_enabled() is False
+    assert aa.play_sound_for("laughing1") is False
+    assert aa.play_sound_for("yes1") is False
+    # Per-name allow still stored for when master returns
+    assert aa.sound_allowed("laughing1") is True
+    cat = aa.catalog()
+    assert cat["enabled"] is False
+    laugh = next(e for e in cat["with_sound"] if e["name"] == "laughing1")
+    assert laugh["sound_allowed"] is True
+    assert laugh["plays_sound"] is False
+
+    aa.set_sound_enabled(True)
+    assert aa.play_sound_for("laughing1") is True
+    text = aa.POLICY_FILE.read_text()
+    assert '"enabled"' in text
+
+
 def test_filter_silent_excludes_enabled_with_sound():
     aa.set_sound_allowed("laughing1", True)
     aa.set_sound_allowed("yes1", True)
@@ -99,6 +124,11 @@ def test_filter_silent_excludes_enabled_with_sound():
     assert "laughing1" in silent2
     sound_only = aa.filter_names(names, "sound")
     assert sound_only == ["yes1"]
+    # Master off → every name is silent-when-played; sound pool empty
+    aa.set_sound_allowed("laughing1", True)
+    aa.set_sound_enabled(False)
+    assert aa.filter_names(names, "sound") == []
+    assert set(aa.filter_names(names, "silent")) == set(names)
 
 
 def test_pick_filter_persists():

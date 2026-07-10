@@ -34,9 +34,14 @@ def build_audio_status() -> dict[str, Any]:
         announce_on = bool(tts_enabled())
     except Exception:
         announce_on = False
+    sfx_master_on = True
     try:
         from ..expression import animation_audio as aa
         pick_filter = aa.pick_filter()
+        try:
+            sfx_master_on = bool(aa.sound_enabled())
+        except Exception:
+            sfx_master_on = True
         # Never call aa.catalog() here — it builds full entry lists and used to
         # hit SDK move.get() per emotion, pegging the webui event loop so
         # /state and /ws/state stop answering. counts_summary is disk-cached.
@@ -50,12 +55,18 @@ def build_audio_status() -> dict[str, Any]:
     # Chip labels — distinct from conversation "voice" chip (engine id).
     tts_label = "announce: on" if announce_on else "announce: off"
     filt = str(pick_filter or "all")
-    if filt == "silent":
+    if not sfx_master_on:
+        pick_label = "sfx: off"
+        anim_state = "off"
+    elif filt == "silent":
         pick_label = "sfx: silent"
+        anim_state = filt
     elif filt == "sound":
         pick_label = "sfx: sound"
+        anim_state = filt
     else:
         pick_label = "sfx: all"
+        anim_state = filt
 
     layers = {
         "conversation": {
@@ -80,17 +91,22 @@ def build_audio_status() -> dict[str, Any]:
         "animation": {
             "id": "animation",
             "title": "Animation SFX",
-            "state": filt,
+            "state": anim_state,
             "label": pick_label,
-            "note": "Motion sidecar .ogg/.wav; ambient pick filter.",
+            "note": (
+                "Motion sidecar .ogg/.wav. Master off mutes all; "
+                "pick filter still applies when master is on."
+            ),
             "href": "/animation_audio",
             "counts": counts,
+            "enabled": sfx_master_on,
         },
     }
 
     return {
         "announce_tts_enabled": announce_on,
         "announce_tts_label": tts_label,
+        "animation_sound_enabled": sfx_master_on,
         "animation_pick_filter": filt,
         "animation_pick_label": pick_label,
         "animation_counts": counts,
