@@ -434,6 +434,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   background: rgba(255, 255, 255, 0.03);
 }
 .mode-tab:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Selected / desired panel (user target). */
 .mode-tab--active {
   color: var(--bg);
   border-bottom-color: var(--accent);
@@ -441,11 +442,20 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   font-weight: 700;
 }
 .mode-tab--active .mode-tab__label { color: var(--bg); }
-.mode-tab--active .mode-tab__live { color: var(--bg); opacity: 0.9; }
-/* Robot is currently in this lifecycle mode (may differ if user peeks at another tab). */
+.mode-tab--active .mode-tab__badge { color: var(--bg); opacity: 0.95; }
+/* Robot is actually here (live). */
 .mode-tab--live:not(.mode-tab--active) {
   color: var(--ok);
   box-shadow: inset 0 -2px 0 var(--ok);
+}
+/* Requested but not yet live. */
+.mode-tab--pending {
+  outline: 1px dashed var(--wip);
+  outline-offset: -3px;
+}
+.mode-tab--pending .mode-tab__badge { color: var(--wip); }
+.mode-tab--active.mode-tab--pending {
+  outline-color: rgba(15, 17, 21, 0.35);
 }
 .mode-tab__pose {
   width: 28px; height: 28px;
@@ -467,7 +477,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   text-overflow: ellipsis;
   max-width: 100%;
 }
-.mode-tab__live {
+.mode-tab__badge {
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.04em;

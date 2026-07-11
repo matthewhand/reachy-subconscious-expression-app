@@ -1118,7 +1118,9 @@ def test_glance_has_mode_switcher_buttons(client):
     assert "mode-tab" in t
     assert "mode-tab--active" in t
     assert "mode-tab--live" in t
+    assert "desiredMode" in t
     assert "modeFromLive" in t
+    assert "badgeFor" in t
     assert "mode-panel__blurb" in t
     assert "Sleep" in t
     assert "Active" in t
