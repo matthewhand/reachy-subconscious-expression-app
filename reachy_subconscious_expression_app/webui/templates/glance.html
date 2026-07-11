@@ -555,28 +555,10 @@ function operatingMode(cat, initialMode, modePinned) {
       } catch (e) {}
     },
     async enterGuard() {
-      if (this.busy) return;
-      this.busy = true; this.msg = null;
-      try {
-        const r = await fetch('/guard/enter', { method: 'POST' });
-        const j = await r.json().catch(() => ({}));
-        this.msg = (!r.ok || j.ok === false) ? (j.error || 'Enter guard failed') : 'Enter guard requested';
-        if (r.ok && j.ok !== false) {
-          this.liveMode = 'guard';
-          this.applyMode('guard', true);
-        }
-      } catch (e) { this.msg = String(e); }
-      finally { this.busy = false; this.loadGuard(); }
+      return this.requestTransition('/guard/enter', 'Enter guard', 'guard');
     },
     async exitGuard() {
-      if (this.busy) return;
-      this.busy = true; this.msg = null;
-      try {
-        const r = await fetch('/guard/exit', { method: 'POST' });
-        const j = await r.json().catch(() => ({}));
-        this.msg = (!r.ok || j.ok === false) ? (j.error || 'Exit guard failed') : 'Exit guard requested';
-      } catch (e) { this.msg = String(e); }
-      finally { this.busy = false; this.loadGuard(); }
+      return this.requestTransition('/guard/exit', 'Exit guard', null);
     },
     async pan(d) {
       try {
@@ -588,12 +570,31 @@ function operatingMode(cat, initialMode, modePinned) {
       } catch (e) {}
       this.loadGuard();
     },
-    selectMode(m) {
-      // Manual tab click: show that mode's specifics (does not change lifecycle).
+    async selectMode(m) {
+      // Tab click switches panel AND requests the lifecycle transition now.
       this.applyMode(m, true);
+      if (m === 'sleep') {
+        await this.requestTransition('/sleep', 'Sleep', 'sleep');
+      } else if (m === 'active') {
+        if (this.guardEngaged || this.liveMode === 'guard') {
+          await this.requestTransition('/guard/exit', 'Exit guard', null);
+        }
+        await this.requestTransition('/wake', 'Active', 'active');
+      } else if (m === 'guard') {
+        await this.requestTransition('/guard/enter', 'Enter guard', 'guard');
+      }
+      // puppet: operator tools only — no lifecycle verb
     },
     async postVerb(path, label) {
-      if (this.busy) return;
+      // Panel buttons reuse the same transition helper.
+      let live = null;
+      if (path === '/sleep') live = 'sleep';
+      if (path === '/wake') live = 'active';
+      if (path === '/guard/enter') live = 'guard';
+      return this.requestTransition(path, label, live);
+    },
+    async requestTransition(path, label, liveModeOnOk) {
+      if (this.busy) return false;
       this.busy = true;
       this.msg = null;
       try {
@@ -601,14 +602,18 @@ function operatingMode(cat, initialMode, modePinned) {
         const j = await r.json().catch(() => ({}));
         if (!r.ok || j.ok === false) {
           this.msg = j.error || (label + ' failed (' + r.status + ')');
-        } else {
-          this.msg = label + ' requested';
-          // Optimistic follow: sleep/wake requests move the pad to that mode.
-          if (path === '/sleep') { this.liveMode = 'sleep'; this.applyMode('sleep', true); }
-          if (path === '/wake') { this.liveMode = 'active'; this.applyMode('active', true); }
+          return false;
         }
+        this.msg = label + ' requested';
+        if (liveModeOnOk) {
+          this.liveMode = liveModeOnOk;
+          this.applyMode(liveModeOnOk, true);
+        }
+        if (path.indexOf('/guard/') === 0) this.loadGuard();
+        return true;
       } catch (e) {
         this.msg = String(e);
+        return false;
       } finally {
         this.busy = false;
       }

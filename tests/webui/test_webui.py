@@ -1127,9 +1127,11 @@ def test_glance_has_mode_switcher_buttons(client):
     assert 'data-testid="panel-puppet"' in t
     assert "selectMode('sleep')" in t
     assert "selectMode('puppet')" in t
-    # Mode tabs only switch panel — lifecycle verbs stay on panel buttons
+    # Mode tabs request lifecycle immediately (sleep / wake / enter guard)
     assert "selectMode" in t
-    assert "postVerb('/sleep'" in t
+    assert "requestTransition('/sleep'" in t
+    assert "requestTransition('/wake'" in t
+    assert "requestTransition('/guard/enter'" in t
     assert '/static/mode-poses/sleep.jpg' in t
     assert '/static/mode-poses/puppet.jpg' in t
 
