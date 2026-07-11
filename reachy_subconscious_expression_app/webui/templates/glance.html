@@ -2,15 +2,20 @@
 {% block content %}
 <section data-testid="operating-mode-page">
   {# Mode tabs (select view) + attached specifics panel for the selected mode. #}
+  {# Single-quoted x-data: catalog|tojson emits " which would truncate double-quoted attrs. #}
+  {% set _im = initial_mode if initial_mode is defined and initial_mode else 'active' %}
+  {% set _pin = mode_pinned if mode_pinned is defined else false %}
   <div class="mode-shell" data-testid="glance-mode"
-       x-data="operatingMode({{ catalog|tojson }}, {{ (initial_mode or 'active')|tojson }}, {{ (mode_pinned if mode_pinned is defined else false)|tojson }})"
+       x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }})'
        x-init="init()"
        @destroy="stopGuardPoll()"
        @ws-state-update.window="onWs($event.detail)">
 
     <div class="mode-tabs" role="tablist" aria-label="Operating mode"
          data-testid="mode-tabs">
-      <button type="button" class="mode-tab" role="tab" data-testid="mode-sleep"
+      <button type="button"
+              class="mode-tab{% if _im == 'sleep' %} mode-tab--active mode-tab--live{% endif %}"
+              role="tab" data-testid="mode-sleep"
               :class="{ 'mode-tab--active': mode==='sleep', 'mode-tab--live': liveMode==='sleep' }"
               :aria-selected="mode==='sleep' ? 'true' : 'false'"
               :disabled="busy"
@@ -18,9 +23,12 @@
         <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-sleep">
         <span class="mode-tab__label">Sleep</span>
-        <span class="mode-tab__live" x-show="liveMode==='sleep'" x-cloak title="Robot is in this mode">now</span>
+        <span class="mode-tab__live" x-show="liveMode==='sleep'" title="Robot is in this mode"
+              {% if _im != 'sleep' %}x-cloak{% endif %}>now</span>
       </button>
-      <button type="button" class="mode-tab" role="tab" data-testid="mode-wake"
+      <button type="button"
+              class="mode-tab{% if _im == 'active' %} mode-tab--active mode-tab--live{% endif %}"
+              role="tab" data-testid="mode-wake"
               :class="{ 'mode-tab--active': mode==='active', 'mode-tab--live': liveMode==='active' }"
               :aria-selected="mode==='active' ? 'true' : 'false'"
               :disabled="busy"
@@ -28,9 +36,12 @@
         <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-active">
         <span class="mode-tab__label">Active</span>
-        <span class="mode-tab__live" x-show="liveMode==='active'" x-cloak title="Robot is in this mode">now</span>
+        <span class="mode-tab__live" x-show="liveMode==='active'" title="Robot is in this mode"
+              {% if _im != 'active' %}x-cloak{% endif %}>now</span>
       </button>
-      <button type="button" class="mode-tab" role="tab" data-testid="mode-guard"
+      <button type="button"
+              class="mode-tab{% if _im == 'guard' %} mode-tab--active mode-tab--live{% endif %}"
+              role="tab" data-testid="mode-guard"
               :class="{ 'mode-tab--active': mode==='guard', 'mode-tab--live': liveMode==='guard' }"
               :aria-selected="mode==='guard' ? 'true' : 'false'"
               :disabled="busy"
@@ -38,9 +49,12 @@
         <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-guard">
         <span class="mode-tab__label">Guard</span>
-        <span class="mode-tab__live" x-show="liveMode==='guard'" x-cloak title="Robot is in this mode">now</span>
+        <span class="mode-tab__live" x-show="liveMode==='guard'" title="Robot is in this mode"
+              {% if _im != 'guard' %}x-cloak{% endif %}>now</span>
       </button>
-      <button type="button" class="mode-tab" role="tab" data-testid="mode-puppet"
+      <button type="button"
+              class="mode-tab{% if _im == 'puppet' %} mode-tab--active mode-tab--live{% endif %}"
+              role="tab" data-testid="mode-puppet"
               :class="{ 'mode-tab--active': mode==='puppet', 'mode-tab--live': liveMode==='puppet' }"
               :aria-selected="mode==='puppet' ? 'true' : 'false'"
               :disabled="busy"
@@ -58,7 +72,8 @@
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
 
       {# ---- Sleep ---- #}
-      <div x-show="mode==='sleep'" data-testid="panel-sleep" x-cloak>
+      <div x-show="mode==='sleep'" data-testid="panel-sleep"
+           {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <header class="mode-panel__head">
           <h3 class="mode-panel__title">Sleep</h3>
           <p class="mode-panel__blurb">
@@ -78,7 +93,8 @@
       </div>
 
       {# ---- Active ---- #}
-      <div x-show="mode==='active'" data-testid="panel-active" x-cloak>
+      <div x-show="mode==='active'" data-testid="panel-active"
+           {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
         <header class="mode-panel__head">
           <h3 class="mode-panel__title">Active</h3>
           <p class="mode-panel__blurb">
@@ -152,7 +168,8 @@
       </div>
 
       {# ---- Guard ---- #}
-      <div x-show="mode==='guard'" data-testid="panel-guard" x-cloak>
+      <div x-show="mode==='guard'" data-testid="panel-guard"
+           {% if _im != 'guard' %}x-cloak style="display:none"{% endif %}>
         <header class="mode-panel__head">
           <h3 class="mode-panel__title">Guard</h3>
           <p class="mode-panel__blurb">
@@ -201,7 +218,8 @@
       </div>
 
       {# ---- Puppet (was Express + Motors) ---- #}
-      <div x-show="mode==='puppet'" data-testid="panel-puppet" x-cloak>
+      <div x-show="mode==='puppet'" data-testid="panel-puppet"
+           {% if _im != 'puppet' %}x-cloak style="display:none"{% endif %}>
         <header class="mode-panel__head">
           <h3 class="mode-panel__title">Puppet</h3>
           <p class="mode-panel__blurb">
@@ -424,18 +442,23 @@ function operatingMode(cat, initialMode, modePinned) {
     modeFromLive(st) {
       if (!st) return null;
       const sig = st.signals || {};
-      const guard = !!(sig.guard_mode_engaged || (st.guard && st.guard.engaged));
+      const guard = !!(sig.guard_mode_engaged
+        || (st.guard && st.guard.engaged)
+        || (st.guardian && st.guardian.guard_mode_engaged));
       if (guard) return 'guard';
-      const s = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase();
+      // /state uses guardian.state; /ws/state uses signals.current_state
+      const s = (sig.current_state
+        || (st.guardian && st.guardian.state)
+        || '').toString().toLowerCase();
       if (s === 'sleeping') return 'sleep';
-      if (s) return 'active';
+      if (s) return 'active';  // IDLE / LISTENING / CONVERSING / …
       return null;
     },
     applyLiveFromPayload(st) {
       if (!st) return;
       const sig = st.signals || {};
       this.robotState = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase() || null;
-      const p = (st.header && st.header.persona) || st.persona;
+      const p = (st.header && st.header.persona) || st.persona || st.current_persona;
       if (p) {
         this.personaName = p.name || p.id || p;
         this.personaId = p.id || null;
