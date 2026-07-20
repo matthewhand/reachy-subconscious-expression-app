@@ -206,7 +206,13 @@
         const j = await r.json().catch(() => ({}));
         if (r.ok && j.ok !== false) {
           this._patchAudio(patch);
-          this._flashAudio(this.sfxBtnLabel(), true);
+          let msg = this.sfxBtnLabel();
+          if (mode === 'off') {
+            msg = 'SFX mute all · volume 0%';
+          } else if (j.volume_restored && j.volume_pct != null) {
+            msg = this.sfxBtnLabel() + ' · vol ' + j.volume_pct + '%';
+          }
+          this._flashAudio(msg, true);
         } else {
           this._flashAudio(j.error || 'SFX change failed', false);
         }
@@ -391,7 +397,7 @@
                   :class="sfxMode() === 'off' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('off')">
             Completely silent
-            <span class="muted">no animation sounds</span>
+            <span class="muted">no animation sounds · speaker volume 0% (restored when SFX returns)</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-silent"

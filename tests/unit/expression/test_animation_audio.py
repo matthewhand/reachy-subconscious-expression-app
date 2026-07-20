@@ -13,6 +13,23 @@ from reachy_subconscious_expression_app.expression.primitives import (
 )
 
 
+class _FakeVolume:
+    """In-memory VolumeController stand-in for master-gate volume latch tests."""
+
+    def __init__(self, pct: int = 80) -> None:
+        self.pct = pct
+        self.sets: list[int] = []
+
+    def current_percent(self) -> int:
+        return self.pct
+
+    def set_percent(self, p: int) -> bool:
+        p = max(0, min(100, int(p)))
+        self.pct = p
+        self.sets.append(p)
+        return True
+
+
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
@@ -37,6 +54,9 @@ def _isolate(tmp_path, monkeypatch):
         return name in ("laughing1", "yes1")
 
     monkeypatch.setattr(aa, "detect_has_sound", _det)
+    # Default fake volume so set_sound_enabled never shells out to amixer.
+    fake_vol = _FakeVolume(80)
+    monkeypatch.setattr(aa, "_default_volume_controller", lambda: fake_vol)
     aa.invalidate_sound_cache()
     yield
     aa.invalidate_policy_cache()
@@ -114,6 +134,37 @@ def test_master_gate_defaults_off_and_mutes_all_sidecars():
     assert aa.play_sound_for("laughing1") is True
     text = aa.POLICY_FILE.read_text()
     assert '"enabled"' in text
+
+
+def test_master_silent_zeros_volume_and_restores_on_enable():
+    """Completely silent = sidecars off + volume 0%; re-enable restores level."""
+    vol = _FakeVolume(72)
+    info_on = aa.set_sound_enabled(True, volume_ctl=vol)
+    assert info_on["enabled"] is True
+    assert vol.pct == 72  # enable with no prior latch leaves level alone
+
+    info_off = aa.set_sound_enabled(False, volume_ctl=vol)
+    assert info_off["enabled"] is False
+    assert info_off["volume_pct"] == 0
+    assert info_off["pre_silent_volume"] == 72
+    assert vol.pct == 0
+    assert aa.pre_silent_volume() == 72
+    assert aa.play_sound_for("laughing1") is False
+
+    # Re-assert silent keeps latched previous, re-zeros
+    vol.pct = 5  # something else raised volume; silent re-asserts 0
+    info_off2 = aa.set_sound_enabled(False, volume_ctl=vol)
+    assert vol.pct == 0
+    assert info_off2["pre_silent_volume"] == 72  # latch not overwritten
+
+    info_restore = aa.set_sound_enabled(True, volume_ctl=vol)
+    assert info_restore["enabled"] is True
+    assert info_restore.get("volume_restored") is True
+    assert info_restore["volume_pct"] == 72
+    assert vol.pct == 72
+    assert aa.pre_silent_volume() is None
+    assert aa.play_sound_for("laughing1") is True
+
 
 
 def test_filter_silent_excludes_enabled_with_sound():

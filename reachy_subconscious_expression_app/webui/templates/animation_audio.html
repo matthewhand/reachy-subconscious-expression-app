@@ -188,7 +188,11 @@ function animationAudio() {
         if (d.with_sound) this.withSound = d.with_sound;
         if (d.silent) this.silent = d.silent;
         if (d.counts) this.counts = d.counts;
-        this.masterMsg = this.enabled ? 'SFX on — sidecars may play' : 'SFX off — all muted';
+        this.masterMsg = this.enabled
+          ? (d.volume_restored
+              ? ('SFX on — volume restored to ' + (d.volume_pct != null ? d.volume_pct + '%' : 'previous'))
+              : 'SFX on — sidecars may play')
+          : 'SFX off — sidecars muted + speaker volume 0%';
         setTimeout(() => { this.masterMsg = null; }, 2500);
       } catch (e) {
         this.err = 'request failed';

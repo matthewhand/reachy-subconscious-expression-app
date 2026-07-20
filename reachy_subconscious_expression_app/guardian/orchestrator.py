@@ -757,6 +757,11 @@ class Guardian:
         Sets the cancel Event so a still-running ``fade_to_silence`` stops at its
         next step, then calls ``volume.restore_full()`` (set 100% + unmute) so the
         wake greeting is audible. MUST be called BEFORE the greeting is enqueued.
+
+        Exception: when Animation audio master is **completely silent** (sidecars
+        off + operator-latched volume 0), keep the speaker at 0% so wake does not
+        undo the belt-and-braces mute. Operator re-enables SFX to restore.
+
         Best-effort: never raises into the wake path; default behaviour unchanged
         if the mixer can't be moved. No robot connection is touched.
         """
@@ -765,6 +770,19 @@ class Guardian:
             # thread: it's a daemon polling this Event and will exit on its own;
             # restore_full() below overrides whatever level it last set anyway.
             self._volume_fade_cancel.set()
+            try:
+                from ..expression.animation_audio import sound_enabled
+                if not sound_enabled():
+                    self._volume.set_percent(0)
+                    log.info(
+                        "volume: kept at 0%% on wake (animation SFX completely silent)"
+                    )
+                    return
+            except Exception:
+                log.debug(
+                    "volume: SFX-silent check failed; restoring full",
+                    exc_info=True,
+                )
             self._volume.restore_full()
             log.info("volume: restored to full on wake")
         except Exception:

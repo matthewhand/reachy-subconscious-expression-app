@@ -22,8 +22,14 @@ Persistence (XDG state, survives reboot)::
     {
       "enabled": false,                      # master gate — default OFF (mute all sidecars)
       "disabled_sound": ["laughing1", ...],  # has_sound names muted by operator
-      "pick_filter": "all"                   # all | silent | sound — ambient picks
+      "pick_filter": "all",                  # all | silent | sound — ambient picks
+      "pre_silent_volume": null              # ALSA % latched while master OFF (belt+braces)
     }
+
+When the master gate turns **completely silent** (``enabled=false``), we also
+snap ALSA playback volume to **0%** and remember the previous level in
+``pre_silent_volume``. Re-enabling restores that level. Sidecar mute alone is
+not enough if something else still speaks through the speaker.
 
 Env override of the file path: ``REACHY_ANIMATION_AUDIO_FILE``.
 """
@@ -68,7 +74,12 @@ _dataset_roots_cache: list[Path] | None = None
 def _empty_policy() -> dict:
     # Master gate ships OFF so emotion/dance sidecars stay silent until the
     # operator turns them on in Settings → Animation audio.
-    return {"enabled": False, "disabled_sound": [], "pick_filter": "all"}
+    return {
+        "enabled": False,
+        "disabled_sound": [],
+        "pick_filter": "all",
+        "pre_silent_volume": None,
+    }
 
 
 def _normalize_policy(raw: dict) -> dict:
@@ -85,11 +96,24 @@ def _normalize_policy(raw: dict) -> dict:
         enabled = bool(raw.get("enabled"))
     else:
         enabled = False
+    psv = raw.get("pre_silent_volume", None)
+    if psv is not None:
+        try:
+            psv = max(0, min(100, int(psv)))
+        except (TypeError, ValueError):
+            psv = None
     return {
         "enabled": enabled,
         "disabled_sound": disabled,
         "pick_filter": pf,
+        "pre_silent_volume": psv,
     }
+
+
+def _default_volume_controller():
+    """Build an ALSA VolumeController (injectable in tests)."""
+    from ..audio.volume import VolumeController
+    return VolumeController()
 
 
 def _read_policy() -> dict:
@@ -357,12 +381,101 @@ def sound_enabled() -> bool:
     return bool(_read_policy().get("enabled", False))
 
 
-def set_sound_enabled(on: bool) -> None:
-    """Persist the global animation-SFX master toggle."""
+def pre_silent_volume() -> int | None:
+    """Latched speaker % while master SFX is completely silent, else None."""
+    psv = _read_policy().get("pre_silent_volume")
+    if psv is None:
+        return None
+    try:
+        return max(0, min(100, int(psv)))
+    except (TypeError, ValueError):
+        return None
+
+
+def set_sound_enabled(on: bool, *, volume_ctl: object | None = None) -> dict:
+    """Persist the global animation-SFX master toggle.
+
+    Belt-and-braces for **completely silent** (``on=False``):
+
+    * master gate off → no sidecars play
+    * ALSA volume snapped to **0%**, previous level stored as
+      ``pre_silent_volume``
+
+    Re-enabling (``on=True``) restores the latched volume (if any) and clears
+    the latch. Volume failures are best-effort (never raise).
+
+    Returns a small status dict (``volume_pct``, ``pre_silent_volume``, …)
+    for UI flash messages.
+    """
     pol = _read_policy()
-    pol["enabled"] = bool(on)
+    was = bool(pol.get("enabled", False))
+    on = bool(on)
+    info: dict = {"enabled": on}
+
+    if not on:
+        # Completely silent: latch level once, always re-assert 0%.
+        ctl = volume_ctl if volume_ctl is not None else _default_volume_controller()
+        latched = pol.get("pre_silent_volume")
+        if latched is None:
+            try:
+                cur = ctl.current_percent()  # type: ignore[attr-defined]
+            except Exception:
+                cur = None
+            if cur is None:
+                cur = 100
+            try:
+                latched = max(0, min(100, int(cur)))
+            except (TypeError, ValueError):
+                latched = 100
+            pol["pre_silent_volume"] = latched
+        else:
+            try:
+                latched = max(0, min(100, int(latched)))
+            except (TypeError, ValueError):
+                latched = 100
+                pol["pre_silent_volume"] = latched
+        try:
+            ctl.set_percent(0)  # type: ignore[attr-defined]
+        except Exception:
+            log.debug("animation silent: volume set 0 failed (non-fatal)",
+                      exc_info=True)
+        pol["enabled"] = False
+        _write_policy(pol)
+        info["volume_pct"] = 0
+        info["pre_silent_volume"] = latched
+        log.info(
+            "animation sound master disabled (sidecars off + volume 0%%; latched %s%%)",
+            latched,
+        )
+        return info
+
+    # Re-enable: restore latched volume, then clear latch.
+    restore = pol.get("pre_silent_volume")
+    pol["enabled"] = True
+    pol["pre_silent_volume"] = None
     _write_policy(pol)
-    log.info("animation sound master %s", "enabled" if on else "disabled")
+    if restore is not None:
+        try:
+            restore_i = max(0, min(100, int(restore)))
+        except (TypeError, ValueError):
+            restore_i = 100
+        ctl = volume_ctl if volume_ctl is not None else _default_volume_controller()
+        try:
+            ctl.set_percent(restore_i)  # type: ignore[attr-defined]
+        except Exception:
+            log.debug("animation sound enable: volume restore failed (non-fatal)",
+                      exc_info=True)
+        info["volume_pct"] = restore_i
+        info["volume_restored"] = True
+        log.info(
+            "animation sound master enabled (volume restored to %s%%)",
+            restore_i,
+        )
+    else:
+        log.info("animation sound master enabled")
+    # Silence unused var when was was only for docs/debug
+    info["was_enabled"] = was
+    return info
 
 
 def sound_allowed(name: str) -> bool:
@@ -539,6 +652,7 @@ def catalog(*, refresh_has_sound: bool = False) -> dict:
     return {
         "enabled": master_on,
         "pick_filter": pol.get("pick_filter") or "all",
+        "pre_silent_volume": pol.get("pre_silent_volume"),
         "counts": {
             "with_sound": len(with_sound),
             "silent": len(silent),

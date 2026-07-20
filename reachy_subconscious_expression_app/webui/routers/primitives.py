@@ -182,8 +182,11 @@ def register(app) -> None:
         """
         from reachy_subconscious_expression_app.expression import animation_audio as aa
         try:
+            volume_info: dict = {}
             if "enabled" in body and body["enabled"] is not None:
-                aa.set_sound_enabled(bool(body["enabled"]))
+                # Completely silent (enabled=false) also zeros ALSA volume and
+                # latches the previous %; re-enable restores it.
+                volume_info = aa.set_sound_enabled(bool(body["enabled"])) or {}
             if "pick_filter" in body and body["pick_filter"] is not None:
                 aa.set_pick_filter(str(body["pick_filter"]))
             if "updates" in body and isinstance(body["updates"], dict):
@@ -192,7 +195,15 @@ def register(app) -> None:
                 )
             if "name" in body and "sound_allowed" in body:
                 aa.set_sound_allowed(str(body["name"]), bool(body["sound_allowed"]))
-            return JSONResponse({"ok": True, **aa.catalog()})
+            payload = {"ok": True, **aa.catalog()}
+            if volume_info:
+                if "volume_pct" in volume_info:
+                    payload["volume_pct"] = volume_info["volume_pct"]
+                if "volume_restored" in volume_info:
+                    payload["volume_restored"] = volume_info["volume_restored"]
+                if "pre_silent_volume" in volume_info:
+                    payload["pre_silent_volume"] = volume_info["pre_silent_volume"]
+            return JSONResponse(payload)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
         except Exception as e:
