@@ -49,7 +49,11 @@ def test_enter_records_state_and_arms_without_animating():
     assert rec.animated == 0 and rec.slept == []
 
 
-def test_animates_on_cadence():
+def test_animates_on_cadence(monkeypatch):
+    # Defaults are long (animate_every=3600, sleep_after=900); pin short
+    # cadence so the pure timing path is testable without reading live config.
+    monkeypatch.setattr(idle_mode, "animate_every_s", lambda: 30.0)
+    monkeypatch.setattr(idle_mode, "sleep_after_s", lambda: 900.0)
     c, rec = IdleController(), _Recorder()
     c.step(1000.0, rec.actions(), idle_enabled=True)          # ENTER
     assert c.step(1020.0, rec.actions(), idle_enabled=True) == idle_mode.ACTION_WAIT

@@ -20,6 +20,21 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(active_mode, "ACTIVE_MODE_FILE", tmp_path / "active-mode.json")
 
 
+def _redirect_active_detection_paths(tmp_path, monkeypatch):
+    """Ship ``_persist_active_detection`` uses ``path_for``; tests write into tmp_path."""
+    from reachy_subconscious_expression_app.core import ephemeral_paths as ep
+    real = ep.path_for
+
+    def _pf(key, *a, **k):
+        if key == "active_last_detection_json":
+            return tmp_path / "active_last_detection.json"
+        if key == "active_last_detection_jpg":
+            return tmp_path / "active_last_detection.jpg"
+        return real(key, *a, **k)
+
+    monkeypatch.setattr(ep, "path_for", _pf)
+
+
 class _Rec:
     def __init__(self) -> None:
         self.chimed = self.started = self.det_on = self.det_off = self.term = 0
@@ -223,13 +238,7 @@ def test_grab_only_person_has_face_false_and_persist_roundtrip(tmp_path, monkeyp
     assert res.get("center_offset") is not None
     assert res.get("vertical_offset") is not None  # fallback v
     # now drive persist_from_res (as loop does on seen)
-    # redirect Path for persist
-    def fake_path(p):
-        sp = str(p)
-        if 'active_last_detection' in sp:
-            return tmp_path / sp.rsplit('/',1)[-1]
-        return RealPath(p)
-    monkeypatch.setattr('reachy_subconscious_expression_app.guardian.orchestrator.Path', fake_path)
+    _redirect_active_detection_paths(tmp_path, monkeypatch)
     jpeg = res.get("jpeg") or b"fake"
     g._persist_from_res(res, jpeg)
     jpp = tmp_path / 'active_last_detection.json'
@@ -278,12 +287,7 @@ def test_real_tiered_post_merge_grab_has_face_and_persist_from_res_drives_route_
     assert res.get("vertical_offset") is not None
 
     # drive the exact path used in active loop: grab res -> _persist_from_res (when seen)
-    def fake_path(p):
-        sp = str(p)
-        if "active_last_detection" in sp:
-            return tmp_path / sp.rsplit("/", 1)[-1]
-        return RealPath(p)
-    monkeypatch.setattr("reachy_subconscious_expression_app.guardian.orchestrator.Path", fake_path)
+    _redirect_active_detection_paths(tmp_path, monkeypatch)
 
     jpeg = res.get("jpeg") or b"fake-jpeg-from-grab"
     g._persist_from_res(res, jpeg)
@@ -357,12 +361,7 @@ def test_active_mode_loop_seen_branch_calls_persist_from_res(tmp_path, monkeypat
     g._chat_active = lambda: False
 
     # redirect persist writes
-    def fake_path(p):
-        sp = str(p)
-        if 'active_last_detection' in sp:
-            return tmp_path / sp.rsplit('/', 1)[-1]
-        return RealPath(p)
-    monkeypatch.setattr('reachy_subconscious_expression_app.guardian.orchestrator.Path', fake_path)
+    _redirect_active_detection_paths(tmp_path, monkeypatch)
 
     # patch timing + enabled so the presence tick branch is taken once
     tick = {'n': 0}
@@ -491,18 +490,10 @@ def test_pure_pitch_issues_head_pose_command(tmp_path, monkeypatch):
 
 def test_persist_active_detection_drives_files(tmp_path, monkeypatch):
     """Direct call to shipped _persist_active_detection writes jpg (if provided) + json with deltas+flags."""
-    import os, json, time
-    from pathlib import Path
+    import json
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
-    # redirect to temp to not pollute /tmp
-    # patch to redirect /tmp/active* writes into test's tmp_path (drive shipped code)
-    rp = Path
-    def _fp(p):
-        s = str(p)
-        if 'active_last_detection' in s:
-            return tmp_path / s.rsplit('/',1)[-1]
-        return rp(p)
-    monkeypatch.setattr('reachy_subconscious_expression_app.guardian.orchestrator.Path', _fp)
+    # redirect path_for so shipped persist writes into tmp_path
+    _redirect_active_detection_paths(tmp_path, monkeypatch)
     g = object.__new__(Guardian)
     jpeg = b"\xff\xd8fake"
     g._persist_active_detection(jpeg, 0.12, 2.5, True, False)
