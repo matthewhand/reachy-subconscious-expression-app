@@ -32,6 +32,45 @@
 
 {%- set _BADGE_STATES = ['active', 'idle', 'error', 'off', 'unconfigured'] -%}
 
+{# Mode-scoped routing chips (global overview strip no longer carries engines). #}
+{%- set ROUTING_STRIP_ENGINES = () -%}
+{%- set ROUTING_SLEEP_ENGINES = ('wakeword_stt',) -%}
+{%- set ROUTING_ACTIVE_ENGINES = ('conversation', 'mcp_bridges', 'agents', 'expression_llm') -%}
+{%- set ROUTING_PUPPET_ENGINES = ('tts',) -%}
+
+{%- macro routing_chip(row, routing_note='', with_sr_badge=false) -%}
+  {# One service-routing chip (M61). Same markup as the overview strip. #}
+  {%- set kind = row.kind or 'unknown' -%}
+  {%- set sev = row.severity or 'info' -%}
+  {%- set dstate = 'active' if (sev == 'info' and kind in ('local', 'network')) else ('unconfigured' if sev == 'info' else 'error') -%}
+  <div class="routing-chip" data-testid="routing-row-{{ row.engine }}"
+       data-state="{{ dstate }}"
+       title="{{ row.detail or '' }} · {{ routing_note or 'configured route; not a health check' }}">
+    <span class="routing-chip__eng">{{ row.engine }}</span>
+    <span class="routing-chip__be">{{ row.active_backend or 'unknown' }}</span>
+    <span class="routing-chip__dot" data-state="{{ dstate }}" aria-hidden="true"></span>
+  </div>
+  {%- if with_sr_badge -%}
+  <span id="routing-badge-{{ row.engine }}" class="routing-badge-sr"
+        data-testid="routing-badge-{{ row.engine }}"
+        data-state="{{ dstate }}">{{ row.engine }} {{ kind }}</span>
+  {%- endif -%}
+{%- endmacro -%}
+
+{%- macro routing_chips(routing, engines, routing_note='', board_testid='routing-board', with_sr_badge=false) -%}
+  <div class="routing-board" data-testid="{{ board_testid }}"
+       title="{{ routing_note or 'configured route; not a health check' }}">
+    {%- set ns = namespace(n=0) -%}
+    {%- for row in (routing or []) if row.engine in engines -%}
+      {%- set ns.n = ns.n + 1 -%}
+      {{ routing_chip(row, routing_note, with_sr_badge=with_sr_badge) }}
+    {%- endfor -%}
+    {%- if ns.n == 0 -%}
+      <span class="muted" style="font-size:11px">routing…</span>
+    {%- endif -%}
+  </div>
+{%- endmacro -%}
+
 {%- macro state_badge(state, label, testid=None, attrs='') -%}
   {%- set st = state if state in _BADGE_STATES else 'unconfigured' -%}
   <span class="badge badge--state badge--{{ st }}" data-state="{{ st }}"

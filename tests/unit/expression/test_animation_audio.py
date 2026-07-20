@@ -67,7 +67,9 @@ def test_counts_summary_matches_catalog_without_entry_lists():
 
 
 def test_toggle_persists_and_play_sound_for():
-    assert aa.play_sound_for("laughing1") is True  # default allowed
+    # Master ships OFF — turn on so per-move allow is testable.
+    aa.set_sound_enabled(True)
+    assert aa.play_sound_for("laughing1") is True  # master on + default allowed
     aa.set_sound_allowed("laughing1", False)
     aa.invalidate_policy_cache()
     assert aa.sound_allowed("laughing1") is False
@@ -84,10 +86,15 @@ def test_toggle_persists_and_play_sound_for():
     assert "disabled_sound" in text
 
 
-def test_master_gate_mutes_all_sidecars():
-    """Global enabled=false → play_sound_for always False; prefs preserved."""
-    assert aa.sound_enabled() is True
+def test_master_gate_defaults_off_and_mutes_all_sidecars():
+    """Default enabled=false → play_sound_for always False; prefs preserved."""
+    assert aa.sound_enabled() is False
     aa.set_sound_allowed("laughing1", True)
+    assert aa.play_sound_for("laughing1") is False  # master still off
+
+    aa.set_sound_enabled(True)
+    aa.invalidate_policy_cache()
+    assert aa.sound_enabled() is True
     assert aa.play_sound_for("laughing1") is True
 
     aa.set_sound_enabled(False)
@@ -110,6 +117,7 @@ def test_master_gate_mutes_all_sidecars():
 
 
 def test_filter_silent_excludes_enabled_with_sound():
+    aa.set_sound_enabled(True)
     aa.set_sound_allowed("laughing1", True)
     aa.set_sound_allowed("yes1", True)
     names = ["laughing1", "waiting", "yeah_nod", "yes1"]
@@ -181,8 +189,9 @@ def test_play_move_gate_honors_sound_off(monkeypatch, tmp_path):
     assert entries
     assert entries[0]["sound_played"] is False
 
-    # Re-enable → sound True
+    # Re-enable master + per-move → sound True
     calls.clear()
+    aa.set_sound_enabled(True)
     aa.set_sound_allowed("laughing1", True)
     me.execute_desire(desire, FakeReachy(), reg)
     assert calls[0]["sound"] is True

@@ -439,17 +439,26 @@ def test_probe_engine_name_wins_over_probe_payload(monkeypatch):
 
 
 def test_overview_renders_routing_board_with_testids():
-    """Routing board is in the persistent overview strip (every page)."""
+    """Mode panes own routing chips (no global strip board)."""
     html = client.get("/glance").text
-    assert 'data-testid="routing-board"' in html
     assert "configured route" in html
     assert "configured route; not a health check" in html
-    for engine in routing_mod.ENGINE_NAMES:
+    # No global strip routing board
+    assert 'data-testid="routing-board"' not in html
+    # Sleep pane: wakeword
+    assert 'data-testid="sleep-routing"' in html
+    assert 'data-testid="routing-row-wakeword_stt"' in html
+    # Active pane: conversation / mcp / agents / expression_llm
+    assert 'data-testid="active-routing"' in html
+    for engine in ("conversation", "mcp_bridges", "agents", "expression_llm"):
         assert f'data-testid="routing-row-{engine}"' in html, engine
+    # Puppet pane: TTS
+    assert 'data-testid="puppet-routing"' in html
+    assert 'data-testid="routing-row-tts"' in html
 
 
 def test_overview_renders_even_with_broken_probe(monkeypatch):
-    """The board must never take page chrome down with it."""
+    """Mode-pane chips must never take page chrome down with them."""
     def _boom():
         raise RuntimeError("synthetic probe failure")
     monkeypatch.setattr(tts_engines, "get_engine", _boom)

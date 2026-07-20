@@ -79,20 +79,30 @@ def test_overview_strip_on_every_page(client):
         html = client.get(path).text
         assert 'data-testid="overview-strip"' in html, path
         assert 'data-testid="overview-state-badge"' in html, path
-        assert 'data-testid="routing-board"' in html, path
-        assert 'data-testid="routing-row-tts"' in html, path
-        assert 'data-testid="overview-audio-status"' in html, path
-        # Settings still via gear; sound strip deep-links stay
+        # Routing chips are mode-scoped under Operating Mode (not global strip)
+        assert 'data-testid="routing-board"' not in html, path
+        if path != "/glance":
+            assert 'data-testid="routing-row-tts"' not in html, path
+            assert 'data-testid="routing-row-wakeword_stt"' not in html, path
+            assert 'data-testid="routing-row-mcp_bridges"' not in html, path
+            assert 'data-testid="routing-row-expression_llm"' not in html, path
+        # Announce / SFX are topbar toggles (not overview sound strip)
+        assert 'data-testid="topbar-announce-toggle"' in html, path
+        assert 'data-testid="topbar-sfx-toggle"' in html, path
+        assert 'data-testid="overview-audio-status"' not in html, path
+        # Settings still via gear
         assert 'data-testid="topbar-settings"' in html
-        assert 'href="/voice"' in html
 
 
 def test_overview_shows_state_badge_routing_and_persona_map(client):
-    """Persistent overview strip: routing board + state (no top-nav tabs)."""
+    """Persistent strip: state; mode-scoped routing chips on glance panes."""
     html = client.get("/glance").text
     assert 'data-testid="overview-state-badge"' in html
-    assert 'data-testid="routing-board"' in html
+    assert 'data-testid="sleep-routing"' in html
+    assert 'data-testid="active-routing"' in html
+    assert 'data-testid="puppet-routing"' in html
     assert 'data-testid="routing-row-tts"' in html
+    assert 'data-testid="routing-row-expression_llm"' in html
     assert 'data-testid="top-nav"' not in html
 
 
@@ -228,59 +238,74 @@ def test_guard_url_redirects_to_operating_mode(client):
 
 
 def test_guard_tab_renders_stream_gallery_and_arm(client):
-    """Guard panel: stream + status + recent + pan (full gallery in Settings)."""
+    """Guard panel: stream + status + dual thumbs + pan."""
     t = _guard_html_text(client)
     assert "/guard/stream" in t
     assert "/guard/status" in t
     assert 'data-testid="guard-recent-strip"' in t
-    assert 'data-testid="guard-enter-btn"' in t
+    assert 'data-testid="guard-thumb-latest"' in t
+    assert 'data-testid="guard-thumb-detection"' in t
+    assert "/guard/latest_capture" in t
+    assert 'data-testid="guard-engaged-label"' in t
     assert 'data-testid="guard-pan-left"' in t
-    assert 'href="/settings"' in t
     assert 'data-testid="panel-guard"' in t
+    # No "browse gallery" CTA — dual thumbs replace the multi-frame strip
+    assert "Browse full gallery" not in t
+    # Lifecycle enter/exit is via mode tabs (selectMode), not panel buttons
+    assert 'data-testid="guard-enter-btn"' not in t
+    assert 'data-testid="guard-exit-btn"' not in t
 
 
-def test_guard_tab_renders_settings_recent_and_lightbox(client):
+def test_guard_tab_renders_dual_capture_thumbs(client):
+    """Guard gallery zone: latest + latest-with-detection side by side."""
     html = _guard_html_text(client)
-    assert 'data-testid="guard-recent-strip"' in html
+    assert 'data-testid="guard-thumb-latest"' in html
+    assert 'data-testid="guard-thumb-detection"' in html
+    assert "prefer_detection=1" in html
+    assert "loadGuardCaptures" in html
+    assert "via_detection" in html
     assert 'data-testid="guard-pan-left"' in html
-    assert 'href="/settings"' in html
 
 
 # --------------------------------------------------------------------------
-# M105 — configurable recent-count + paginated Browse-all
+# M105 — dual thumbs replace multi-frame strip (full gallery stays in Settings)
 # --------------------------------------------------------------------------
 
 
-def test_guard_recent_strip_uses_configured_count(client):
-    """Recent strip present; count config lives in Settings (live view uses default)."""
+def test_guard_recent_strip_is_dual_thumbs(client):
+    """Live guard shows two highlight thumbs, not a multi-frame strip."""
     html = _guard_html_text(client)
     assert 'data-testid="guard-recent-strip"' in html
+    assert 'data-testid="guard-thumb-latest"' in html
+    assert 'data-testid="guard-thumb-detection"' in html
+    assert "/guard/latest_capture" in html
 
 
-def test_guard_browse_all_is_paginated_not_load_everything(client):
-    """Browse/pagination lives in Settings only (live guard is lightweight)."""
+def test_guard_browse_all_is_not_on_live_panel(client):
+    """Browse/pagination stays off the live Operating Mode Guard panel."""
     html = _guard_html_text(client)
-    assert "Settings" in html
+    assert 'data-testid="guard-browse-all"' not in html
+    assert 'data-testid="guard-gallery-grid"' not in html
 
 
 def test_guard_pager_controls_and_testids(client):
-    """Guard lightweight (pager / full gallery in Settings)."""
+    """Guard lightweight dual-thumb + pan controls."""
     html = _guard_html_text(client)
-    assert "guard-recent" in html
+    assert "guard-thumb" in html
     assert "pan" in html
 
 
-def test_guard_lightbox_walks_across_pages(client):
-    """Guard lightbox / full gallery complexity hidden in Settings."""
+def test_guard_lightbox_not_on_live_panel(client):
+    """Lightbox / full gallery complexity stays off the live Guard panel."""
     html = _guard_html_text(client)
-    assert "Settings" in html
+    assert 'data-testid="guard-lightbox"' not in html
 
 
-def test_guard_m104_panorama_and_m100_pin_preserved(client):
-    """Guard panorama/pin in Settings (live is minimal)."""
+def test_guard_m104_panorama_not_on_live_panel(client):
+    """Panorama chrome lives elsewhere; live Guard is stream + dual thumbs + pan."""
     html = _guard_html_text(client)
     assert "pan" in html
-    assert "Settings" in html
+    assert 'data-testid="guard-panorama-open"' not in html
 
 
 # --------------------------------------------------------------------------
@@ -288,8 +313,10 @@ def test_guard_m104_panorama_and_m100_pin_preserved(client):
 # --------------------------------------------------------------------------
 
 _GUARD_LIVE_TESTIDS = (
-    "guard-recent-strip", "guard-pan-left", "guard-pan-center", "guard-pan-right",
-    "guard-enter-btn", "guard-exit-btn",
+    "guard-recent-strip", "guard-thumb-latest", "guard-thumb-detection",
+    "guard-pan-left", "guard-pan-center", "guard-pan-right",
+    "guard-engaged-label",
+    "guard-notify-toggle", "guard-notify-on", "guard-notify-off",
 )
 
 
@@ -1040,11 +1067,15 @@ def test_sleep_writes_bare_verb_via_overridable_channel(client, _sim_request_iso
 
 def test_wake_writes_bare_verb_via_overridable_channel(client, _sim_request_isolation):
     """POST /wake mirrors /sleep — the bare ``wake`` verb through the same
-    env-overridable, single-line contract, echoing the operator's reason."""
+    env-overridable, single-line contract, echoing the operator's reason.
+    Default conversation=true (Active path); body-only uses conversation=false."""
     from reachy_subconscious_expression_app.core import live_contracts as lc
     r = client.post("/wake", data={"reason": "back-online"})
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "action": "wake", "reason": "back-online"}
+    assert r.json() == {
+        "ok": True, "action": "wake", "reason": "back-online",
+        "conversation": True,
+    }
     assert _sim_request_isolation.read_text() == "wake\n"
     verb, arg = lc.consume_guardian_request_full(_sim_request_isolation)
     assert verb == lc.VERB_WAKE
@@ -1134,6 +1165,11 @@ def test_glance_has_mode_switcher_buttons(client):
     assert "requestTransition('/sleep'" in t
     assert "requestTransition('/wake'" in t
     assert "requestTransition('/guard/enter'" in t
+    # No redundant panel lifecycle action buttons (tabs apply transitions)
+    assert 'data-testid="sleep-panel-request"' not in t
+    assert 'data-testid="active-panel-wake"' not in t
+    assert 'data-testid="guard-enter-btn"' not in t
+    assert 'data-testid="guard-exit-btn"' not in t
     assert '/static/mode-poses/sleep.jpg' in t
     assert '/static/mode-poses/puppet.jpg' in t
 
@@ -1154,8 +1190,13 @@ def test_glance_query_mode_pins_panel(client):
     t = client.get("/glance?mode=puppet").text
     assert 'data-testid="panel-puppet"' in t
     assert "modePinned" in t
-
-
+    # Puppet stays open while pinned — lifecycle WS must not bounce to Active
+    assert "mode === 'puppet' && this.modePinned" in t
+    assert "desiredMode = null" in t
+    assert "selectMode('puppet')" in t
+    # Leaving Guard when opening Puppet so tools are not blocked by patrol
+    assert "requestTransition('/guard/exit'" in t
+    assert "Wake for puppet" in t
 def test_active_panel_has_persona_picker(client):
     """Persona is Active-mode only: current chip + picker modal wiring."""
     t = client.get("/glance?mode=active").text

@@ -20,7 +20,7 @@ Persistence (XDG state, survives reboot)::
 
     ~/.local/state/reachy/animation-audio.json
     {
-      "enabled": true,                       # master gate — false mutes all sidecars
+      "enabled": false,                      # master gate — default OFF (mute all sidecars)
       "disabled_sound": ["laughing1", ...],  # has_sound names muted by operator
       "pick_filter": "all"                   # all | silent | sound — ambient picks
     }
@@ -66,7 +66,9 @@ _dataset_roots_cache: list[Path] | None = None
 
 
 def _empty_policy() -> dict:
-    return {"enabled": True, "disabled_sound": [], "pick_filter": "all"}
+    # Master gate ships OFF so emotion/dance sidecars stay silent until the
+    # operator turns them on in Settings → Animation audio.
+    return {"enabled": False, "disabled_sound": [], "pick_filter": "all"}
 
 
 def _normalize_policy(raw: dict) -> dict:
@@ -78,11 +80,11 @@ def _normalize_policy(raw: dict) -> dict:
     pf = str(raw.get("pick_filter") or "all").strip().lower()
     if pf not in VALID_PICK_FILTERS:
         pf = "all"
-    # Master gate: default ON when key missing (back-compat with older files).
+    # Master gate: default OFF when key missing (quiet by default).
     if "enabled" in raw:
         enabled = bool(raw.get("enabled"))
     else:
-        enabled = True
+        enabled = False
     return {
         "enabled": enabled,
         "disabled_sound": disabled,
@@ -348,8 +350,11 @@ def has_sound(name: str) -> bool:
 
 
 def sound_enabled() -> bool:
-    """Master gate: when False, no animation sidecar audio plays (any name)."""
-    return bool(_read_policy().get("enabled", True))
+    """Master gate: when False, no animation sidecar audio plays (any name).
+
+    Defaults OFF so sidecars stay muted until Settings → Animation audio.
+    """
+    return bool(_read_policy().get("enabled", False))
 
 
 def set_sound_enabled(on: bool) -> None:
@@ -510,7 +515,7 @@ def catalog(*, refresh_has_sound: bool = False) -> dict:
     hmap = has_sound_map(refresh=refresh_has_sound)
     pol = _read_policy()
     disabled = set(pol.get("disabled_sound") or [])
-    master_on = bool(pol.get("enabled", True))
+    master_on = bool(pol.get("enabled", False))
 
     with_sound: list[dict] = []
     silent: list[dict] = []

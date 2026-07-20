@@ -39,6 +39,7 @@ def test_build_audio_status_tts_off_default():
 
 def test_build_audio_status_reflects_toggles(tmp_path, monkeypatch):
     tts_gate.set_enabled(True)
+    aa.set_sound_enabled(True)  # master defaults off
     aa.set_pick_filter("silent")
     st = audio_status.build_audio_status()
     assert st["announce_tts_enabled"] is True
@@ -51,7 +52,8 @@ def test_build_audio_status_reflects_toggles(tmp_path, monkeypatch):
 
 
 def test_build_audio_status_master_sfx_off():
-    aa.set_sound_enabled(False)
+    # Default is already off; set pick filter then confirm chip ignores it.
+    assert aa.sound_enabled() is False
     aa.set_pick_filter("sound")  # ignored on chip when master off
     st = audio_status.build_audio_status()
     assert st["animation_sound_enabled"] is False

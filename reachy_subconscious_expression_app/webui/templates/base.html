@@ -11,6 +11,8 @@
     wsState: null,
     killBusy: false,
     killMsg: null,
+    audioBusy: false,
+    sfxMenuOpen: false,
     /* M75 — always-on top-bar e-stop. Posts the same kill_motors verb the
        signals-tab button uses; the guardian executes it on the motor owner
        thread (no animation). No confirm dialog: this is an e-stop, it must
@@ -30,6 +32,91 @@
     /* Colour the noise ticker by the M50.1 classification band. */
     noiseColor(c) {
       return ({ silent: '#6b7280', quiet: '#84d68a', normal: '#f9c66b', loud: '#ff6b7a' })[c] || '#6b7280';
+    },
+    /* Topbar dual-audio controls: announce TTS (notifications speech) + SFX mode. */
+    _audio() {
+      return (this.wsState && this.wsState.header && this.wsState.header.audio) || null;
+    },
+    announceOn() {
+      const a = this._audio();
+      return !!(a && a.announce_tts_enabled);
+    },
+    sfxMode() {
+      /* off = completely silent | silent = no SFX | sound = sound effects */
+      const a = this._audio();
+      if (!a || !a.animation_sound_enabled) return 'off';
+      const f = a.animation_pick_filter || 'all';
+      if (f === 'silent') return 'silent';
+      return 'sound';
+    },
+    sfxBtnLabel() {
+      return ({ off: 'SFX · silent', silent: 'SFX · no FX', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
+    },
+    _patchAudio(patch) {
+      if (!this.wsState) this.wsState = {};
+      if (!this.wsState.header) this.wsState.header = {};
+      const cur = Object.assign({}, this.wsState.header.audio || {});
+      this.wsState.header.audio = Object.assign(cur, patch);
+      window.__lastWsState = this.wsState;
+      window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
+    },
+    async toggleAnnounce() {
+      if (this.audioBusy) return;
+      this.audioBusy = true;
+      const next = !this.announceOn();
+      try {
+        const r = await this._fetch('/config/tts_enabled', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) {
+          this._patchAudio({
+            announce_tts_enabled: next,
+            announce_tts_label: next ? 'announce: on' : 'announce: off',
+          });
+        }
+      } catch (e) {}
+      finally { this.audioBusy = false; }
+    },
+    async setSfxMode(mode) {
+      if (this.audioBusy) return;
+      this.sfxMenuOpen = false;
+      this.audioBusy = true;
+      let body = {};
+      let patch = {};
+      if (mode === 'off') {
+        body = { enabled: false };
+        patch = {
+          animation_sound_enabled: false,
+          animation_pick_label: 'sfx: off',
+        };
+      } else if (mode === 'silent') {
+        body = { enabled: true, pick_filter: 'silent' };
+        patch = {
+          animation_sound_enabled: true,
+          animation_pick_filter: 'silent',
+          animation_pick_label: 'sfx: silent',
+        };
+      } else {
+        body = { enabled: true, pick_filter: 'sound' };
+        patch = {
+          animation_sound_enabled: true,
+          animation_pick_filter: 'sound',
+          animation_pick_label: 'sfx: sound',
+        };
+      }
+      try {
+        const r = await this._fetch('/primitives/animation_audio', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) this._patchAudio(patch);
+      } catch (e) {}
+      finally { this.audioBusy = false; }
     },
     /* Notification indicator + modal. Uses wsState.queue.pending for the live
        sticker count (updated over /ws/state) and fetches /notify/pending for
@@ -128,6 +215,61 @@
          data-testid="topbar-home"
          title="Operating Mode — Sleep / Active / Guard / Puppet"
          style="font-size:15px; padding:2px 8px; line-height:1">🤖</a>
+
+      {# Dual-audio: announcement TTS (notify speech) toggle + SFX mode menu. #}
+      <button type="button" class="btn topbar-audio-btn"
+              data-testid="topbar-announce-toggle"
+              :class="announceOn() ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
+              :disabled="audioBusy"
+              :title="announceOn()
+                ? 'Announcement TTS on — notifications & greets speak (click to mute)'
+                : 'Announcement TTS off — notifications silent (click to enable)'"
+              @click="toggleAnnounce()">
+        <span x-text="announceOn() ? 'Notify · on' : 'Notify · off'"></span>
+      </button>
+      <div class="topbar-sfx" data-testid="topbar-sfx"
+           @keydown.escape.window="sfxMenuOpen = false"
+           @click.outside="sfxMenuOpen = false">
+        <button type="button" class="btn topbar-audio-btn"
+                data-testid="topbar-sfx-toggle"
+                :class="sfxMode() === 'sound' ? 'topbar-audio-btn--on'
+                  : (sfxMode() === 'silent' ? 'topbar-audio-btn--mid' : 'topbar-audio-btn--off')"
+                :disabled="audioBusy"
+                :title="'Animation SFX — ' + sfxBtnLabel() + ' (open menu)'"
+                @click="sfxMenuOpen = !sfxMenuOpen"
+                :aria-expanded="sfxMenuOpen ? 'true' : 'false'">
+          <span x-text="sfxBtnLabel()"></span>
+          <span class="topbar-sfx__caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="topbar-sfx__menu" x-show="sfxMenuOpen" x-cloak
+             data-testid="topbar-sfx-menu" role="menu">
+          <button type="button" role="menuitem" class="topbar-sfx__item"
+                  data-testid="topbar-sfx-off"
+                  :class="sfxMode() === 'off' ? 'topbar-sfx__item--active' : ''"
+                  @click="setSfxMode('off')">
+            Completely silent
+            <span class="muted">master mute all sidecars</span>
+          </button>
+          <button type="button" role="menuitem" class="topbar-sfx__item"
+                  data-testid="topbar-sfx-silent"
+                  :class="sfxMode() === 'silent' ? 'topbar-sfx__item--active' : ''"
+                  @click="setSfxMode('silent')">
+            No sound effect
+            <span class="muted">silent animations only</span>
+          </button>
+          <button type="button" role="menuitem" class="topbar-sfx__item"
+                  data-testid="topbar-sfx-sound"
+                  :class="sfxMode() === 'sound' ? 'topbar-sfx__item--active' : ''"
+                  @click="setSfxMode('sound')">
+            Sound effects
+            <span class="muted">with-SFX animations allowed</span>
+          </button>
+          <a href="/animation_audio" class="topbar-sfx__link muted"
+             data-testid="topbar-sfx-settings"
+             @click="sfxMenuOpen = false">Settings → Animation audio</a>
+        </div>
+      </div>
+
       <!-- Notification bell with pending count sticker. Click opens list of
            recent/pending (upcoming) notifications from /notify/pending.
            Badge driven live from wsState.queue (which includes pending + urgent_pending). -->
@@ -171,30 +313,13 @@
               :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
               x-text="wsState.signals.current_state.toLowerCase()"></span>
       </template>
-      {# Current persona is shown under Operating Mode → Active (not global chips). #}
+      {# Current persona is shown under Operating Mode → Active (not global chips).
+         Announce / SFX live as topbar toggles (not status chips). #}
       <template x-if="wsState && wsState.header && wsState.header.voice_engine">
         <span class="chip chip--voice" x-text="wsState.header.voice_engine"></span>
       </template>
       <template x-if="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
         <span class="chip chip--quiet" title="Quiet mode active">quiet</span>
-      </template>
-      <!-- Sound layers (not chat voice): announce TTS gate + animation SFX filter -->
-      <template x-if="wsState && wsState.header && wsState.header.audio">
-        <a href="/voice" class="chip"
-           data-testid="chip-announce-tts"
-           :class="wsState.header.audio.announce_tts_enabled ? 'chip--awake' : 'chip--sleeping'"
-           :title="(wsState.header.audio.layers && wsState.header.audio.layers.announce
-             ? wsState.header.audio.layers.announce.note
-             : 'Announcement TTS') + ' — open Voice'"
-           x-text="wsState.header.audio.announce_tts_label"></a>
-      </template>
-      <template x-if="wsState && wsState.header && wsState.header.audio">
-        <a href="/animation_audio" class="chip chip--voice"
-           data-testid="chip-anim-filter"
-           :title="(wsState.header.audio.layers && wsState.header.audio.layers.animation
-             ? wsState.header.audio.layers.animation.note
-             : 'Animation SFX filter') + ' — open Animation audio'"
-           x-text="wsState.header.audio.animation_pick_label"></a>
       </template>
       <template x-if="wsState && wsState.current_milestone">
         <span class="chip chip--milestone"

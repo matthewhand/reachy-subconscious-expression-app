@@ -9,34 +9,44 @@
   <h2 data-testid="animation-audio-title">Animation audio</h2>
   <p class="muted" style="font-size:12px;max-width:52em">
     Many <strong>emotion</strong> moves ship a short sound effect (sidecar
-    <code>.ogg</code>) played with the motion. <strong>Dances</strong> are
-    procedural and usually silent. Use the master switch to mute <em>all</em>
-    sidecars, or toggle per-move (motion still runs). Ambient pick filter
-    shrinks the random pool when master is on.
+    <code>.ogg</code>) with the motion. <strong>Dances</strong> are procedural
+    and usually silent. Sidecars are <strong>off by default</strong> — use the
+    radio below to enable, then per-move toggles (motion always runs). Ambient
+    pick filter shrinks the random pool when sound is on.
   </p>
 </section>
 
 <section class="prompt-card" data-testid="animation-audio-master">
-  <h3>Master switch</h3>
+  <h3>Sidecar sound effects</h3>
   <p class="muted" style="font-size:12px;margin:0 0 10px">
-    When off, no animation plays its sidecar audio — everywhere (subconscious,
-    Puppet fire, notifications). Per-move preferences are kept for when you
-    turn sound back on.
+    Emotion moves may ship a short <code>.ogg</code> sidecar with the motion.
+    Default is <strong>off</strong> (quiet). When on, per-move toggles below
+    still apply. Affects subconscious, Puppet fire, and notifications.
   </p>
-  <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer"
-         data-testid="animation-sound-master-label">
-    <input type="checkbox"
-           data-testid="animation-sound-master"
-           :checked="enabled"
-           @change="setMaster($event.target.checked)">
-    <span>
-      <strong x-text="enabled ? 'Animation sound on' : 'Animation sound off'"></strong>
-      <span class="muted" style="font-size:11px;margin-left:6px"
-            x-text="enabled ? 'sidecars may play (per move)' : 'all sidecars muted'"></span>
-    </span>
-  </label>
-  <span class="saved-flash" x-show="masterMsg" x-text="masterMsg" x-transition
-        style="margin-left:8px;font-size:12px"></span>
+  <div class="actions" style="gap:16px;flex-wrap:wrap;align-items:center"
+       data-testid="animation-sound-master"
+       role="radiogroup" aria-label="Animation sidecar sound">
+    <label style="font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px"
+           data-testid="animation-sound-master-off">
+      <input type="radio" name="animation_sfx_master" value="off"
+             :checked="!enabled"
+             @change="setMaster(false)">
+      <span><strong>Off</strong>
+        <span class="muted" style="font-size:11px"> — all sidecars muted</span>
+      </span>
+    </label>
+    <label style="font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px"
+           data-testid="animation-sound-master-on">
+      <input type="radio" name="animation_sfx_master" value="on"
+             :checked="enabled"
+             @change="setMaster(true)">
+      <span><strong>On</strong>
+        <span class="muted" style="font-size:11px"> — sidecars may play (per move)</span>
+      </span>
+    </label>
+    <span class="saved-flash" x-show="masterMsg" x-text="masterMsg" x-transition
+          style="font-size:12px"></span>
+  </div>
 </section>
 
 <section class="prompt-card" :class="!enabled ? 'opacity-muted' : ''"
@@ -140,7 +150,7 @@ function animationAudio() {
   return {
     withSound: [],
     silent: [],
-    enabled: true,
+    enabled: false,
     pickFilter: 'all',
     counts: { with_sound: 0, silent: 0, sound_disabled: 0, total: 0 },
     pickMsg: null,
@@ -153,7 +163,7 @@ function animationAudio() {
         if (!d.ok && d.error) { this.err = d.error; return; }
         this.withSound = d.with_sound || [];
         this.silent = d.silent || [];
-        this.enabled = d.enabled !== false;
+        this.enabled = d.enabled === true;
         this.pickFilter = d.pick_filter || 'all';
         this.counts = d.counts || this.counts;
       } catch (e) { this.err = 'load failed'; }
@@ -174,11 +184,11 @@ function animationAudio() {
           this.enabled = prev;
           return;
         }
-        this.enabled = d.enabled !== false;
+        this.enabled = d.enabled === true;
         if (d.with_sound) this.withSound = d.with_sound;
         if (d.silent) this.silent = d.silent;
         if (d.counts) this.counts = d.counts;
-        this.masterMsg = this.enabled ? 'SFX master on' : 'SFX master off — all muted';
+        this.masterMsg = this.enabled ? 'SFX on — sidecars may play' : 'SFX off — all muted';
         setTimeout(() => { this.masterMsg = null; }, 2500);
       } catch (e) {
         this.err = 'request failed';
@@ -203,7 +213,7 @@ function animationAudio() {
         if (d.counts) this.counts = d.counts;
         if (d.with_sound) this.withSound = d.with_sound;
         if (d.silent) this.silent = d.silent;
-        if (d.enabled !== undefined) this.enabled = d.enabled !== false;
+        if (d.enabled !== undefined) this.enabled = d.enabled === true;
       } catch (err) {
         this.err = 'request failed';
         e.sound_allowed = !allowed;

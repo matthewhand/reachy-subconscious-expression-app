@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import routing_chips, ROUTING_SLEEP_ENGINES, ROUTING_ACTIVE_ENGINES, ROUTING_PUPPET_ENGINES %}
 {% block content %}
 <section data-testid="operating-mode-page">
   {# Mode tabs (select view) + attached specifics panel for the selected mode. #}
@@ -74,40 +75,54 @@
       {# ---- Sleep ---- #}
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
-        <header class="mode-panel__head">
-          <h3 class="mode-panel__title">Sleep</h3>
-          <p class="mode-panel__blurb">
-            Rest pose: motors de-energized, listening for wake-word only.
-            No conversation or patrol until you wake.
-          </p>
-        </header>
+        <p class="mode-panel__blurb">
+          Rest pose: motors de-energized, listening for wake-word only.
+          No conversation or patrol until you wake.
+        </p>
         <ul class="mode-panel__facts muted">
           <li>Motors <strong>rest</strong> (safe idle)</li>
           <li>Wake-word stays <strong>armed</strong></li>
           <li>Live state: <strong x-text="robotState || '…'"></strong></li>
         </ul>
-        <button type="button" class="btn btn--primary" :disabled="busy"
-                @click="postVerb('/sleep','Sleep')" data-testid="sleep-panel-request">
-          Request sleep
-        </button>
+        <div class="mode-panel__routing" data-testid="sleep-routing">
+          <span class="muted" style="font-size:11px;display:block;margin:8px 0 4px">Wake word</span>
+          {{ routing_chips(routing, ROUTING_SLEEP_ENGINES,
+                           routing_note=routing_note or '',
+                           board_testid='sleep-routing-board',
+                           with_sr_badge=true) }}
+          <a href="/wake_words" class="muted" style="font-size:11px"
+             data-testid="sleep-wake-words-link">Settings → Wake words</a>
+        </div>
       </div>
 
       {# ---- Active ---- #}
       <div x-show="mode==='active'" data-testid="panel-active"
            {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
-        <header class="mode-panel__head">
-          <h3 class="mode-panel__title">Active</h3>
-          <p class="mode-panel__blurb">
-            Everyday awake mode: conversation, ambient expressions, notifications.
-          </p>
-        </header>
+        <p class="mode-panel__blurb">
+          Everyday awake mode: conversation, ambient expressions, notifications.
+        </p>
         <ul class="mode-panel__facts muted">
           <li>Lifecycle: <strong x-text="robotState || '…'"></strong></li>
           <li>Ambient desires + chat when someone engages</li>
         </ul>
 
+        <div class="mode-panel__routing" data-testid="active-routing">
+          <span class="muted" style="font-size:11px;display:block;margin:8px 0 4px">
+            Conversation · MCP · Agents · Expression LLM
+          </span>
+          {{ routing_chips(routing, ROUTING_ACTIVE_ENGINES,
+                           routing_note=routing_note or '',
+                           board_testid='active-routing-board',
+                           with_sr_badge=true) }}
+          <span class="muted" style="font-size:11px;display:block;margin-top:4px">
+            <a href="/mcp_bridges" data-testid="active-mcp-link">MCP bridges</a>
+            · <a href="/agents" data-testid="active-agents-link">Agents</a>
+            · <a href="/backends" data-testid="active-backends-link">Backends</a>
+          </span>
+        </div>
+
         <div class="mode-panel__persona" data-testid="active-persona">
-          <div class="muted" style="font-size:11px;margin-bottom:4px">Persona</div>
+          <span class="muted" style="font-size:11px;display:block;margin-bottom:4px">Persona</span>
           <button type="button" class="btn"
                   data-testid="active-persona-current"
                   :disabled="personaBusy"
@@ -118,13 +133,6 @@
           </button>
           <span class="muted" style="font-size:11px;margin-left:8px" x-show="personaMsg"
                 x-text="personaMsg" x-cloak></span>
-        </div>
-
-        <div style="margin-top:12px">
-          <button type="button" class="btn btn--primary" :disabled="busy"
-                  @click="postVerb('/wake','Active')" data-testid="active-panel-wake">
-            Wake / stay active
-          </button>
         </div>
 
         {# Persona picker popup #}
@@ -170,13 +178,11 @@
       {# ---- Guard ---- #}
       <div x-show="mode==='guard'" data-testid="panel-guard"
            {% if _im != 'guard' %}x-cloak style="display:none"{% endif %}>
-        <header class="mode-panel__head">
-          <h3 class="mode-panel__title">Guard</h3>
-          <p class="mode-panel__blurb">
-            Patrol / watch: owns the camera stream while engaged. Enter or exit
-            here; tune boot &amp; vision in Settings.
-          </p>
-        </header>
+        <p class="mode-panel__blurb">
+          Patrol / watch: owns the camera stream while engaged.
+          Select the Guard tab to enter; Active or Sleep to leave.
+          Tune boot &amp; vision in Settings.
+        </p>
         <ul class="mode-panel__facts muted">
           <li>Engaged: <strong x-text="guardEngaged ? 'yes' : 'no'"></strong></li>
           <li>Stream only while engaged (privacy gate)</li>
@@ -185,28 +191,43 @@
 
         <div data-testid="guard-zone-live" style="margin:8px 0">
           <span data-testid="guard-stream-img">
-            <img x-show="guardEngaged" src="/guard/stream" alt="Guard live"
+            {# Cache-bust src when engage flips so a prior 403 does not stick. #}
+            <img x-show="guardEngaged" x-cloak
+                 :src="guardEngaged ? ('/guard/stream?t=' + guardStreamKey) : ''"
+                 alt="Guard live"
                  style="max-width:100%;border-radius:6px">
           </span>
+          <div x-show="!guardEngaged" class="muted" style="font-size:12px;margin:6px 0"
+               data-testid="guard-stream-waiting">
+            Waiting for guard to engage… (stream starts when patrol is live)
+          </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
             <span class="muted" style="font-size:12px"
                   x-text="guardEngaged ? 'ENGAGED' : 'IDLE'"
                   data-testid="guard-engaged-label"></span>
-            <button type="button" class="btn btn--primary" :disabled="busy"
-                    @click="enterGuard()" data-testid="guard-enter-btn">Enter guard</button>
-            <button type="button" class="btn" :disabled="busy"
-                    @click="exitGuard()" data-testid="guard-exit-btn">Exit guard</button>
           </div>
         </div>
 
-        <div data-testid="guard-zone-gallery" style="margin:10px 0">
-          <div data-testid="guard-recent-strip" style="display:flex;gap:4px;flex-wrap:wrap">
-            <template x-for="it in guardRecent" :key="it.id">
-              <img :src="it.url" alt="" style="height:60px;border-radius:4px">
-            </template>
-          </div>
-          <div class="muted" style="font-size:11px;margin-top:4px">
-            Browse full gallery in Settings.
+        <div data-testid="guard-zone-gallery" class="guard-thumbs">
+          <div data-testid="guard-recent-strip" class="guard-thumbs__row">
+            <figure class="guard-thumbs__cell" data-testid="guard-thumb-latest">
+              <figcaption class="guard-thumbs__cap muted">Latest</figcaption>
+              <img x-show="guardLatest && guardLatest.url" x-cloak
+                   :src="guardLatest ? guardLatest.url : ''"
+                   :alt="guardLatestTitle()"
+                   :title="guardLatestTitle()"
+                   class="guard-thumbs__img">
+              <div x-show="!guardLatest" class="guard-thumbs__empty muted">No captures yet</div>
+            </figure>
+            <figure class="guard-thumbs__cell" data-testid="guard-thumb-detection">
+              <figcaption class="guard-thumbs__cap muted">With detection</figcaption>
+              <img x-show="guardLatestDet && guardLatestDet.url" x-cloak
+                   :src="guardLatestDet ? guardLatestDet.url : ''"
+                   :alt="guardDetTitle()"
+                   :title="guardDetTitle()"
+                   class="guard-thumbs__img">
+              <div x-show="!guardLatestDet" class="guard-thumbs__empty muted">None yet</div>
+            </figure>
           </div>
         </div>
 
@@ -215,23 +236,45 @@
           <button type="button" class="btn" @click="pan('center')" data-testid="guard-pan-center">Center</button>
           <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right">Pan →</button>
         </div>
+
+        <div data-testid="guard-notify-toggle" style="margin:10px 0 4px">
+          <span class="muted" style="font-size:11px;margin-right:8px"
+                title="Off = speech-only; On = gestures + speech">Notifications</span>
+          <button type="button" class="btn" data-testid="guard-notify-off"
+                  :class="!notifyExpression ? 'btn--primary' : ''"
+                  :disabled="notifyExpressionBusy"
+                  @click="setNotifyExpression(false)">Off</button>
+          <button type="button" class="btn" data-testid="guard-notify-on"
+                  :class="notifyExpression ? 'btn--primary' : ''"
+                  :disabled="notifyExpressionBusy"
+                  @click="setNotifyExpression(true)">On</button>
+          <span class="muted" style="font-size:11px;margin-left:6px"
+                x-show="notifyExpressionMsg" x-cloak x-text="notifyExpressionMsg"></span>
+        </div>
       </div>
 
       {# ---- Puppet (was Express + Motors) ---- #}
       <div x-show="mode==='puppet'" data-testid="panel-puppet"
            {% if _im != 'puppet' %}x-cloak style="display:none"{% endif %}>
-        <header class="mode-panel__head">
-          <h3 class="mode-panel__title">Puppet</h3>
-          <p class="mode-panel__blurb">
-            Manual control: fire emotions/dances and direct motor helpers.
-            Does not change lifecycle by itself.
-          </p>
-        </header>
+        <p class="mode-panel__blurb">
+          Manual control: fire emotions/dances and direct motor helpers.
+          Does not change lifecycle by itself.
+        </p>
         <ul class="mode-panel__facts muted">
           <li>One-shot moves via express queue</li>
           <li>♪ = SFX plays · (sfx off) = muted sidecar</li>
           <li>SFX policy: <a href="/animation_audio">Animation audio</a></li>
         </ul>
+
+        <div class="mode-panel__routing" data-testid="puppet-routing">
+          <span class="muted" style="font-size:11px;display:block;margin:8px 0 4px">TTS</span>
+          {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
+                           routing_note=routing_note or '',
+                           board_testid='puppet-routing-board',
+                           with_sr_badge=true) }}
+          <a href="/voice" class="muted" style="font-size:11px"
+             data-testid="puppet-voice-link">Settings → Voice</a>
+        </div>
 
         <div class="meta" style="font-size:11px;margin:6px 0" data-testid="express-audio-meta">
           SFX filter <strong x-text="pickFilter"></strong>
@@ -423,13 +466,20 @@ function operatingMode(cat, initialMode, modePinned) {
     personaList: [],
     personaListErr: null,
     guardEngaged: false,
-    guardRecent: [],
+    guardStreamKey: 0,       // bumps when engaged flips true → reload MJPEG
+    guardLatest: null,       // /guard/latest_capture (plain newest)
+    guardLatestDet: null,    // newest with CV detection (via_detection only)
     guardPoll: null,
+    _guardFrameId: null,
+    notifyExpression: true,  // /notify/expression — gestures with notifies
+    notifyExpressionBusy: false,
+    notifyExpressionMsg: null,
     init() {
       this.hydrateFromWs();
       this.startGuardPollIfNeeded();
       if (!window.__lastWsState) this.refreshFromState();
       this.loadCurrentPersona();
+      this.loadNotifyExpression();
     },
     hydrateFromWs() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
@@ -451,13 +501,13 @@ function operatingMode(cat, initialMode, modePinned) {
       };
     },
     badgeFor(m) {
-      if (this.desiredMode === m && this.desiredMode !== this.liveMode) return 'want';
+      if (this.desiredMode === m && this.desiredMode !== this.liveMode) return 'switching';
       if (this.liveMode === m) return 'now';
       return '';
     },
     badgeTitle(m) {
       if (this.desiredMode === m && this.desiredMode !== this.liveMode) {
-        return 'Requested — waiting for robot';
+        return 'Switching — waiting for robot';
       }
       if (this.liveMode === m) return 'Robot is in this mode now';
       return '';
@@ -474,6 +524,7 @@ function operatingMode(cat, initialMode, modePinned) {
       const sig = st.signals || {};
       const guard = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
+        || (st.guard_frame && st.guard_frame.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
       if (guard) return 'guard';
       const s = (sig.current_state
@@ -492,11 +543,32 @@ function operatingMode(cat, initialMode, modePinned) {
         this.personaName = p.name || p.id || p;
         this.personaId = p.id || null;
       }
-      this.guardEngaged = !!(sig.guard_mode_engaged || (st.guard && st.guard.engaged)
+      // Prefer explicit guard flags; fall back to prior poll so a thin /state
+      // payload cannot blank the stream between /guard/status refreshes.
+      const gFromState = (sig.guard_mode_engaged
+        || (st.guard && st.guard.engaged)
+        || (st.guard_frame && st.guard_frame.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
+      if (gFromState !== undefined && gFromState !== null
+          && (sig.guard_mode_engaged != null
+              || (st.guard && st.guard.engaged != null)
+              || (st.guard_frame && st.guard_frame.engaged != null)
+              || (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'guard_mode_engaged')))) {
+        this.guardEngaged = !!gFromState;
+      }
       const live = this.modeFromLive(st);
       if (!live) return;
       this.liveMode = live;
+      // Puppet is operator-only UI (never a live lifecycle). Stay there while
+      // pinned so stand/reset/fire/wake-sim cannot bounce the panel to Active
+      // when the robot's lifecycle is IDLE/LISTENING.
+      if (this.mode === 'puppet' && this.modePinned) {
+        if (this.desiredMode && this.desiredMode === live) {
+          this.desiredMode = null;
+          this.msg = null;
+        }
+        return;
+      }
       // Desired reached → clear pending and settle UI on live.
       if (this.desiredMode && this.desiredMode === live) {
         this.desiredMode = null;
@@ -515,6 +587,12 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     onWs(st) {
       this.applyLiveFromPayload(st);
+      // Refresh dual thumbs when the gallery's newest id changes.
+      const gf = st && st.guard_frame;
+      if (gf && gf.id && gf.id !== this._guardFrameId) {
+        this._guardFrameId = gf.id;
+        if (this.mode === 'guard') this.loadGuardCaptures();
+      }
     },
     async loadCurrentPersona() {
       try {
@@ -578,8 +656,43 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     startGuardPoll() {
       this.loadGuard();
+      this.loadNotifyExpression();
       if (this.guardPoll) return;
       this.guardPoll = setInterval(() => this.loadGuard(), 4000);
+    },
+    async loadNotifyExpression() {
+      try {
+        const j = await (await fetch('/notify/expression')).json();
+        this.notifyExpression = j.enabled !== false;
+      } catch (e) {}
+    },
+    async setNotifyExpression(on) {
+      if (this.notifyExpressionBusy) return;
+      const prev = this.notifyExpression;
+      this.notifyExpression = !!on;
+      this.notifyExpressionBusy = true;
+      this.notifyExpressionMsg = null;
+      try {
+        const r = await fetch('/notify/expression', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.notifyExpression = prev;
+          this.notifyExpressionMsg = j.error || 'Save failed';
+          return;
+        }
+        this.notifyExpression = !!on;
+        this.notifyExpressionMsg = on ? 'gestures on' : 'speech only';
+        setTimeout(() => { this.notifyExpressionMsg = null; }, 2500);
+      } catch (e) {
+        this.notifyExpression = prev;
+        this.notifyExpressionMsg = String(e);
+      } finally {
+        this.notifyExpressionBusy = false;
+      }
     },
     stopGuardPoll() {
       if (this.guardPoll) { clearInterval(this.guardPoll); this.guardPoll = null; }
@@ -587,20 +700,47 @@ function operatingMode(cat, initialMode, modePinned) {
     async loadGuard() {
       try {
         const s = await (await fetch('/guard/status')).json();
-        this.guardEngaged = !!(s.engaged || s.guard_mode_engaged);
+        const eng = !!(s.engaged || s.guard_mode_engaged);
+        if (eng && !this.guardEngaged) this.guardStreamKey = Date.now();
+        this.guardEngaged = eng;
         // Only update liveMode from truth — never invent desired here.
         if (this.guardEngaged) this.liveMode = 'guard';
       } catch (e) {}
+      await this.loadGuardCaptures();
+    },
+    async loadGuardCaptures() {
+      // Side-by-side: plain newest + newest with a CV detection (if any).
       try {
-        const g = await (await fetch('/guard/gallery?limit=5')).json();
-        this.guardRecent = g.items || [];
-      } catch (e) {}
+        const r = await fetch('/guard/latest_capture');
+        if (!r.ok) { this.guardLatest = null; }
+        else {
+          const b = await r.json();
+          this.guardLatest = (b && b.ok) ? b : null;
+        }
+      } catch (e) { this.guardLatest = null; }
+      try {
+        const r = await fetch('/guard/latest_capture?prefer_detection=1');
+        if (!r.ok) { this.guardLatestDet = null; }
+        else {
+          const b = await r.json();
+          // Only show the detection slot when the API actually picked a
+          // detection-bearing frame (no silent fallback to plain newest).
+          this.guardLatestDet = (b && b.ok && b.via_detection) ? b : null;
+        }
+      } catch (e) { this.guardLatestDet = null; }
     },
-    async enterGuard() {
-      return this.requestTransition('/guard/enter', 'Enter guard', 'guard');
+    guardLatestTitle() {
+      if (!this.guardLatest) return '';
+      const when = new Date((this.guardLatest.ts || 0) * 1000).toLocaleString();
+      return 'Latest capture · ' + when;
     },
-    async exitGuard() {
-      return this.requestTransition('/guard/exit', 'Exit guard', null);
+    guardDetTitle() {
+      if (!this.guardLatestDet) return '';
+      const when = new Date((this.guardLatestDet.ts || 0) * 1000).toLocaleString();
+      const det = (this.guardLatestDet.detections && this.guardLatestDet.detections.length)
+        ? this.guardLatestDet.detections.join(', ')
+        : 'detected';
+      return 'Detection · ' + det + ' · ' + when;
     },
     async pan(d) {
       try {
@@ -614,10 +754,24 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async selectMode(m) {
       // Lifecycle modes set desired + request; panel follows desired.
+      // Tabs alone apply transitions — no panel lifecycle buttons.
       this.applyMode(m, true);
       if (m === 'puppet') {
-        // Tools only — do not clear a real lifecycle desired if any.
+        // Operator tools pad — leave Guard, body-only wake (NO conversation),
+        // hang up any Active chat. Conversation is Active-mode only.
+        this.desiredMode = null;
         this.msg = null;
+        if (this.guardEngaged || this.liveMode === 'guard') {
+          await this.requestTransition('/guard/exit', 'Exit guard', null);
+        }
+        // Always body-only wake + terminate: motors free, chat hard-off.
+        await this.requestTransition('/wake', 'Wake for puppet', null, {
+          conversation: false, reason: 'puppet',
+        });
+        try {
+          await fetch('/control/terminate_conversation', { method: 'POST' });
+        } catch (e) {}
+        this.applyMode('puppet', true);
         return;
       }
       this.desiredMode = m;
@@ -628,29 +782,31 @@ function operatingMode(cat, initialMode, modePinned) {
         if (this.guardEngaged || this.liveMode === 'guard') {
           await this.requestTransition('/guard/exit', 'Exit guard', null);
         }
-        await this.requestTransition('/wake', 'Active', 'active');
+        // Active = conversation mode: start chat on wake.
+        await this.requestTransition('/wake', 'Active', 'active', {
+          conversation: true, reason: 'active',
+        });
       } else if (m === 'guard') {
         await this.requestTransition('/guard/enter', 'Enter guard', 'guard');
       }
     },
-    async postVerb(path, label) {
-      let desired = null;
-      if (path === '/sleep') desired = 'sleep';
-      if (path === '/wake') desired = 'active';
-      if (path === '/guard/enter') desired = 'guard';
-      if (desired) {
-        this.desiredMode = desired;
-        this.applyMode(desired, true);
-      }
-      return this.requestTransition(path, label, desired);
-    },
-    async requestTransition(path, label, desiredOnOk) {
+    async requestTransition(path, label, desiredOnOk, formBody) {
       // desiredOnOk: lifecycle target if request accepted (not optimistic live).
+      // formBody: optional {key: val} as application/x-www-form-urlencoded.
       if (this.busy) return false;
       this.busy = true;
       this.msg = null;
       try {
-        const r = await fetch(path, { method: 'POST' });
+        const opts = { method: 'POST' };
+        if (formBody && typeof formBody === 'object') {
+          const params = new URLSearchParams();
+          Object.keys(formBody).forEach(function (k) {
+            params.set(k, String(formBody[k]));
+          });
+          opts.headers = { 'content-type': 'application/x-www-form-urlencoded' };
+          opts.body = params.toString();
+        }
+        const r = await fetch(path, opts);
         const j = await r.json().catch(() => ({}));
         if (!r.ok || j.ok === false) {
           this.msg = j.error || (label + ' failed (' + r.status + ')');

@@ -235,18 +235,38 @@ def register(app) -> None:
 
     @app.post("/wake", tags=["control"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse, "description": "Guardian request file write failed."}})
-    async def request_wake(reason: str = Form("webui")) -> JSONResponse:
+    async def request_wake(
+        reason: str = Form("webui"),
+        conversation: str = Form("true"),
+    ) -> JSONResponse:
         """Signal the guardian to wake by writing the ``wake`` verb to the shared
         control channel — mirrors :func:`request_sleep` (env-overridable atomic write
         via ``live_contracts.write_guardian_request``; the guardian poll-loop runs the
-        wake path). ``reason`` is echoed back to the operator."""
+        wake path). ``reason`` is echoed back to the operator.
+
+        ``conversation`` (default true): when false/0/no, writes ``wake:no_conv`` so
+        the robot energises without starting chat (Puppet tools pad). Conversation
+        is Active-mode only.
+        """
         try:
-            ok = live_contracts.write_guardian_request(live_contracts.VERB_WAKE)
+            truthy = str(conversation).strip().lower() in (
+                "1", "true", "yes", "on", "",
+            )
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_WAKE,
+                arg=None if truthy else "no_conv",
+            )
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")
-            log.info("wake request written (reason=%s)", reason)
-            _write_activity_marker(f"UI: requested wake ({reason})")
-            return JSONResponse({"ok": True, "action": "wake", "reason": reason})
+            log.info("wake request written (reason=%s conversation=%s)",
+                     reason, truthy)
+            _write_activity_marker(
+                f"UI: requested wake ({reason}"
+                + ("" if truthy else ", no conversation") + ")")
+            return JSONResponse({
+                "ok": True, "action": "wake", "reason": reason,
+                "conversation": truthy,
+            })
         except Exception as e:
             log.exception("wake request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)

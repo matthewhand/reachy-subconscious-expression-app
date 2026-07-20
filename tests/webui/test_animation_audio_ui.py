@@ -41,13 +41,17 @@ def test_animation_audio_page_has_groupings_and_toggles(client):
     assert 'data-testid="animation-audio-title"' in html
     assert 'data-testid="animation-audio-master"' in html
     assert 'data-testid="animation-sound-master"' in html
+    assert 'data-testid="animation-sound-master-off"' in html
+    assert 'data-testid="animation-sound-master-on"' in html
     assert 'data-testid="animation-audio-with-sound"' in html
     assert 'data-testid="animation-audio-silent"' in html
     assert 'data-testid="sound-toggle"' in html
     assert 'data-testid="pick-filter-silent"' in html
     assert "With sound" in html
     assert "Silent" in html
-    assert "Master switch" in html
+    assert "Sidecar sound effects" in html
+    assert 'type="radio"' in html
+    assert "off by default" in html
 
 
 def test_nav_includes_animation_audio():
@@ -70,6 +74,8 @@ def test_catalog_api_and_toggle(client):
     assert "laughing1" in names_ws
     assert "waiting" in names_si or "yeah_nod" in names_si
 
+    # Master defaults OFF — enable before testing per-move mute.
+    client.put("/primitives/animation_audio", json={"enabled": True})
     r2 = client.put("/primitives/animation_audio",
                     json={"name": "laughing1", "sound_allowed": False})
     assert r2.status_code == 200
@@ -89,6 +95,7 @@ def test_catalog_api_and_toggle(client):
 
 
 def test_primitives_audio_sound_filter_excludes_muted(client):
+    client.put("/primitives/animation_audio", json={"enabled": True})
     client.put("/primitives/animation_audio",
                json={"name": "laughing1", "sound_allowed": False})
     r = client.get("/primitives?audio=sound")
@@ -99,17 +106,18 @@ def test_primitives_audio_sound_filter_excludes_muted(client):
 
 def test_master_gate_api(client):
     r = client.get("/primitives/animation_audio")
-    assert r.json()["enabled"] is True
-    assert aa.play_sound_for("laughing1") is True
+    # Ships muted
+    assert r.json()["enabled"] is False
+    assert aa.play_sound_for("laughing1") is False
 
-    r2 = client.put("/primitives/animation_audio", json={"enabled": False})
+    r2 = client.put("/primitives/animation_audio", json={"enabled": True})
     assert r2.status_code == 200
     body = r2.json()
     assert body["ok"] is True
-    assert body["enabled"] is False
-    assert aa.sound_enabled() is False
-    assert aa.play_sound_for("laughing1") is False
-
-    r3 = client.put("/primitives/animation_audio", json={"enabled": True})
-    assert r3.json()["enabled"] is True
+    assert body["enabled"] is True
+    assert aa.sound_enabled() is True
     assert aa.play_sound_for("laughing1") is True
+
+    r3 = client.put("/primitives/animation_audio", json={"enabled": False})
+    assert r3.json()["enabled"] is False
+    assert aa.play_sound_for("laughing1") is False

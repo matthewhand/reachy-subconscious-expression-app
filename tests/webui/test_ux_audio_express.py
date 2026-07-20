@@ -61,31 +61,29 @@ def test_state_exposes_audio_status(client):
     assert audio["animation_pick_label"].startswith("sfx:")
 
 
-def test_base_chrome_has_audio_chip_markers(client):
+def test_base_chrome_has_audio_topbar_controls(client):
+    """Announce + SFX live as topbar toggles (not overview strip chips)."""
     html = client.get("/glance").text
-    assert 'data-testid="chip-announce-tts"' in html
-    assert 'data-testid="chip-anim-filter"' in html
-    assert 'data-testid="overview-audio-status"' in html
-    # Chip deep links (always in base chrome)
-    assert 'data-testid="chip-announce-tts"' in html and 'href="/voice"' in html
-    assert 'data-testid="chip-anim-filter"' in html and 'href="/animation_audio"' in html
-
-
-def test_overview_audio_block_has_deeplinks(client):
-    """Persistent overview sound strip: three layers + deep links."""
-    html = client.get("/signals").text
-    assert 'data-testid="overview-audio-status"' in html
-    assert 'data-testid="overview-sound-chat"' in html
-    assert 'data-testid="overview-sound-announce"' in html
-    assert 'data-testid="overview-sound-sfx"' in html
-    assert 'data-testid="overview-tts-label"' in html
-    assert 'data-testid="overview-anim-filter-label"' in html
-    assert 'data-testid="overview-link-animation-audio"' in html
-    assert 'data-testid="overview-link-voice"' in html
-    assert 'data-testid="overview-audio-pending"' in html
+    assert 'data-testid="topbar-announce-toggle"' in html
+    assert 'data-testid="topbar-sfx-toggle"' in html
+    assert 'data-testid="topbar-sfx-menu"' in html
+    assert 'data-testid="topbar-sfx-off"' in html
+    assert 'data-testid="topbar-sfx-silent"' in html
+    assert 'data-testid="topbar-sfx-sound"' in html
+    assert 'data-testid="topbar-sfx-settings"' in html
     assert 'href="/animation_audio"' in html
-    assert 'href="/voice"' in html
-    assert "Sound" in html
+    # Legacy overview sound strip + status chips removed
+    assert 'data-testid="overview-audio-status"' not in html
+    assert 'data-testid="chip-announce-tts"' not in html
+    assert 'data-testid="chip-anim-filter"' not in html
+
+
+def test_topbar_audio_controls_on_every_page(client):
+    """Topbar dual-audio controls are base chrome on every page."""
+    for path in ("/glance", "/signals", "/settings", "/voice"):
+        html = client.get(path).text
+        assert 'data-testid="topbar-announce-toggle"' in html, path
+        assert 'data-testid="topbar-sfx-toggle"' in html, path
 
 
 def test_express_lists_live_catalog_not_hardcoded_only(client):

@@ -875,12 +875,16 @@ def _state_guardian() -> dict:
     """
     snap = live_contracts.read_guardian_state()
     if not isinstance(snap, dict):
-        return {"state": "unknown", "wake_word_armed": None}
+        return {"state": "unknown", "wake_word_armed": None,
+                "guard_mode_engaged": False}
     state = snap.get("state")
     armed = snap.get("wake_word_armed")
     return {
         "state": str(state) if state else "unknown",
         "wake_word_armed": bool(armed) if armed is not None else None,
+        # Needed by Operating Mode so WS/state can keep Guard liveMode/stream
+        # in sync (without this, clients only see IDLE and hide the stream).
+        "guard_mode_engaged": bool(snap.get("guard_mode_engaged") is True),
     }
 
 
