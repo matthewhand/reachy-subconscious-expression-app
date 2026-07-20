@@ -222,12 +222,12 @@ def test_guard_wake_from_idle_engages(queue, lc_paths, monkeypatch):
     # Published state carries guard_mode_engaged=True.
     pub = live_contracts.read_guardian_state()
     assert pub["guard_mode_engaged"] is True
-    # The enter announcement is enqueued TTS-ONLY (no body primitive).
+    # Enter announcement with gesture (visible mode-switch ack).
     drained = queue.drain()
     assert len(drained) == 1
     announce = drained[0]
     assert announce.announce_text == "Entering guard mode. I'll keep watch."
-    assert announce.primitives == []
+    assert announce.primitives  # with_primitive=True
 
 
 def test_second_guard_wake_disengages(queue, lc_paths, monkeypatch):
@@ -249,9 +249,9 @@ def test_second_guard_wake_disengages(queue, lc_paths, monkeypatch):
     pub = live_contracts.read_guardian_state()
     assert pub["guard_mode_engaged"] is False
     drained = queue.drain()
-    assert len(drained) == 1
-    assert drained[0].announce_text == "Leaving guard mode."
-    assert drained[0].primitives == []
+    # Leave announce (+ optional wake-ack flick for mode-switch feedback)
+    asserts = [d for d in drained if d.announce_text == "Leaving guard mode."]
+    assert len(asserts) == 1
 
 
 # ---- toggle from SLEEPING -------------------------------------------------

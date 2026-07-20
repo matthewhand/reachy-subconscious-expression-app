@@ -352,6 +352,14 @@ class PatrolController:
     # guard head-tracks a person for a few MINUTES regardless of detection
     # cadence. None = use the cycle-based ``track_lost_k``.
     track_lost_timeout_s: Optional[float] = None
+    # Hard cap on lock-on duration even while the target is STILL visible.
+    # Without this, a person who stays in frame freezes the sweep forever
+    # (operator report: "guard mode but not patrolling"). None = no max.
+    track_max_s: Optional[float] = None
+    # Inter-step sleep while tracking (re-capture / re-look cadence). Must be
+    # short — using ``base_delay`` (often pan_interval 60s) made tracking look
+    # completely frozen. Sweep mode still uses ``delay`` / backoff.
+    track_poll_s: float = 2.0
     # Optional spoken line when tracking ends + the patrol resumes (e.g.
     # "All clear, resuming patrol."). None = resume silently.
     track_return_announce: Optional[str] = None
@@ -389,7 +397,17 @@ class PatrolController:
     # no burst, so the historical single-capture-per-lock-on behaviour is
     # byte-for-byte unchanged.
     start_burst_capture: Optional[Callable[[Sequence[Detection]], None]] = None
+    # Optional once-per-lock-on side effect (e.g. antenna up/down flourish).
+    # Called after announce/emotion/alarm/burst/track have been attempted.
+    # None (default + unit tests) = no extra gesture.
+    on_lock_on: Optional[Callable[[Sequence[Detection]], None]] = None
     # ---- operator controls (guard.settings) ------------------------------
+    # When False, a person/animal lock-on tracks but does NOT speak an alert
+    # phrase. Default True keeps the spoken lock-on announce.
+    announce_on_detection: bool = True
+    # Optional single override phrase for the lock-on announce. When set, used
+    # instead of the ``alert_phrases`` pool (still supports {label}/{n}).
+    alert_text: Optional[str] = None
     # When False, a person/animal lock-on announces + tracks but plays NO
     # expressive alert emotion/"dance". Default True keeps the expressive burst.
     express_on_detection: bool = True
@@ -475,6 +493,8 @@ class PatrolController:
     # Wall-clock time of the last successful track match — drives the
     # time-based lost timeout when ``track_lost_timeout_s`` is set.
     _last_match_t: float = field(default=0.0, init=False)
+    # Wall-clock when the current lock-on began — drives ``track_max_s``.
+    _track_started_t: float = field(default=0.0, init=False)
     # Rotation cursor for ``express_order == "sequential"``.
     _emotion_seq: int = field(default=0, init=False)
     # One-shot ABSOLUTE body-yaw override for a manual ANGLE pan request (WebUI
@@ -531,6 +551,20 @@ class PatrolController:
         if exp > 64:
             return ONE_DAY_S
         return min(self.base_delay * (2.0 ** exp), ONE_DAY_S)
+
+    def sleep_after_step(self) -> float:
+        """Seconds the guardian should sleep after the last ``step()``.
+
+        Tracking uses a short poll cadence; sweep uses the exponential
+        ``delay`` backoff. Call this instead of ``delay`` alone so lock-on
+        does not inherit a 60s pan_interval wait.
+        """
+        if self.tracking:
+            try:
+                return max(0.3, float(self.track_poll_s))
+            except (TypeError, ValueError):
+                return 2.0
+        return float(self.delay)
 
     # ---- public API ------------------------------------------------------
 
@@ -599,7 +633,10 @@ class PatrolController:
         phrase uses them; phrases without placeholders are spoken verbatim.
         """
         best = self._best(detections)
-        phrases = list(self.alert_phrases) or ["Intruder detected."]
+        if self.alert_text:
+            phrases = [self.alert_text]
+        else:
+            phrases = list(self.alert_phrases) or ["Intruder detected."]
         phrase = self.choose(phrases)
         try:
             return phrase.format(label=best.label, n=len(detections))
@@ -690,6 +727,19 @@ class PatrolController:
         override is honoured before we spend a capture/detect on the old target."""
         if self._maybe_interrupt_track_with_pan():
             return
+        # Max lock-on even while still visible — resume sweeping so guard does
+        # not freeze on one person forever.
+        if (
+            self.track_max_s is not None
+            and self.track_max_s > 0
+            and (self.now() - self._track_started_t) >= self.track_max_s
+        ):
+            log.info(
+                "tracked %r for %.0fs (max) — resume sweep",
+                self._tracked_label, self.track_max_s,
+            )
+            self._exit_tracking()
+            return
         frame = self.capture_frame()
         detections = list(self.detect(frame))
         match = self._match_tracked(detections)
@@ -731,11 +781,12 @@ class PatrolController:
         # and the next sweep step re-fires the whole alert/alarm/burst on the
         # same target. (track() also re-runs every _step_tracking, so a failed
         # initial track self-heals on the next step.)
-        try:
-            self.announce(self._alert_text(detections))
-        except Exception:  # noqa: BLE001
-            log.warning("guard patrol: announce failed on lock-on (non-fatal)",
-                        exc_info=True)
+        if self.announce_on_detection:
+            try:
+                self.announce(self._alert_text(detections))
+            except Exception:  # noqa: BLE001
+                log.warning("guard patrol: announce failed on lock-on (non-fatal)",
+                            exc_info=True)
         self._play_alert_emotion()
         self._fire_light_alarm()
         self._start_burst_capture(detections)
@@ -748,7 +799,14 @@ class PatrolController:
         self._tracked_label = best.label
         self._lost_cycles = 0
         self._last_match_t = self.now()  # start the lost-timeout clock
+        self._track_started_t = self.now()  # start the max lock-on clock
         self.idle_cycles = 0  # any detection resets the backoff schedule
+        if self.on_lock_on is not None:
+            try:
+                self.on_lock_on(detections)
+            except Exception:  # noqa: BLE001
+                log.debug("guard patrol: on_lock_on failed (non-fatal)",
+                          exc_info=True)
 
     def _play_alert_emotion(self) -> None:
         """Express one random alert emotion on lock-on (best-effort).

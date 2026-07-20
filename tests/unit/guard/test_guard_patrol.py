@@ -726,3 +726,48 @@ def test_fakedetection_matches_real_detection_contract():
     fake = {f.name for f in dataclasses.fields(FakeDetection)}
     assert {"label", "confidence"} <= fake
     assert "score" not in fake          # the diverging name must not return
+
+
+def test_sleep_after_step_short_while_tracking():
+    """Lock-on must not inherit pan_interval (often 60s) as the re-look wait."""
+    det = FakeDetection("person", 0.9)
+    ctrl, rec = make_controller(frames=[[det]], base_delay=60.0, track_poll_s=2.0)
+    ctrl.step()  # lock on
+    assert ctrl.tracking is True
+    assert ctrl.sleep_after_step() == pytest.approx(2.0)
+    assert ctrl.delay == pytest.approx(60.0)  # backoff still reports base
+    ctrl.tracking = False
+    assert ctrl.sleep_after_step() == pytest.approx(60.0)
+
+
+def test_track_max_resumes_sweep_even_if_person_still_visible():
+    """A person who stays in frame must not freeze the sweep forever."""
+    det = FakeDetection("person", 0.9)
+    # Always "see" person every detect; track_max_s=5 forces resume.
+    ctrl, rec = make_controller(
+        frames=[[det]] * 20,
+        track_max_s=5.0,
+        track_lost_timeout_s=180.0,
+        track_poll_s=1.0,
+        base_delay=1.0,
+    )
+    ctrl.step()  # enter tracking (settles 2s → clock ~2)
+    assert ctrl.tracking is True
+    started = ctrl._track_started_t
+    # Advance clock past max while still matching every frame
+    rec._t = started + 5.0
+    ctrl.step()
+    assert ctrl.tracking is False
+
+
+def test_on_lock_on_fires_once_per_detection_lock():
+    det = FakeDetection("person", 0.9)
+    hits = []
+    ctrl, rec = make_controller(
+        frames=[[det], [det]],
+        on_lock_on=lambda dets: hits.append(list(dets)),
+    )
+    ctrl.step()  # sweep → lock-on
+    assert len(hits) == 1
+    ctrl.step()  # still tracking — no second lock-on
+    assert len(hits) == 1
