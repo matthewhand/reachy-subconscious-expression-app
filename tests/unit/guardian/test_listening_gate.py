@@ -65,11 +65,27 @@ def test_arm_wake_word_stays_paused_when_listening_off(queue):
     assert lst.is_armed() is False  # the gate kept it paused
 
 
-def test_arm_wake_word_resumes_when_listening_on(queue):
+def test_arm_wake_word_stays_paused_when_not_sleeping(queue):
+    """Wake-word is Sleep-only — arm while IDLE/Guard/Puppet is a no-op pause."""
     lst = _FakeListener(armed=False)
     g = _guardian(State.IDLE, lst, queue)
     g._arm_wake_word()
+    assert lst.is_armed() is False
+
+
+def test_arm_wake_word_resumes_when_listening_on_and_sleeping(queue):
+    lst = _FakeListener(armed=False)
+    g = _guardian(State.SLEEPING, lst, queue)
+    g._arm_wake_word()
     assert lst.is_armed() is True
+
+
+def test_arm_wake_word_disarms_when_guarding(queue):
+    lst = _FakeListener(armed=True)
+    g = _guardian(State.IDLE, lst, queue)
+    g._guard_mode_active = True
+    g._arm_wake_word()
+    assert lst.is_armed() is False
 
 
 # ---- per-tick reconcile -----------------------------------------------------
@@ -91,16 +107,33 @@ def test_reconcile_disarms_even_when_sleeping(queue):
     assert lst.is_armed() is False
 
 
-def test_reconcile_rearms_when_toggled_back_on(queue):
+def test_reconcile_rearms_when_toggled_back_on_while_sleeping(queue):
     lst = _FakeListener(armed=False)  # currently muted
-    g = _guardian(State.IDLE, lst, queue)
+    g = _guardian(State.SLEEPING, lst, queue)
     listening.set_enabled(True)
     g._reconcile_listening_gate()
     assert lst.is_armed() is True
 
 
-def test_reconcile_noop_when_on_and_already_armed(queue):
-    lst = _FakeListener(armed=True)
+def test_reconcile_does_not_rearm_when_idle(queue):
+    """Listening ON while Active/IDLE must not open wake-word (Sleep-only)."""
+    lst = _FakeListener(armed=False)
     g = _guardian(State.IDLE, lst, queue)
+    listening.set_enabled(True)
+    g._reconcile_listening_gate()
+    assert lst.is_armed() is False
+
+
+def test_reconcile_disarms_when_on_but_not_sleeping(queue):
+    lst = _FakeListener(armed=True)  # stale arm from previous sleep
+    g = _guardian(State.IDLE, lst, queue)
+    listening.set_enabled(True)
+    g._reconcile_listening_gate()
+    assert lst.is_armed() is False
+
+
+def test_reconcile_noop_when_on_and_already_armed_sleeping(queue):
+    lst = _FakeListener(armed=True)
+    g = _guardian(State.SLEEPING, lst, queue)
     g._reconcile_listening_gate()
     assert lst.is_armed() is True

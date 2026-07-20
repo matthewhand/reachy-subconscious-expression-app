@@ -42,8 +42,15 @@ class RecordingHook(ConsciousHook):
     """For tests — captures start/stop calls."""
     def __init__(self) -> None:
         self.events: list[str] = []
-    def start(self) -> None: self.events.append("start")
-    def stop(self) -> None: self.events.append("stop")
+        self._active = False
+    def start(self) -> None:
+        self.events.append("start")
+        self._active = True
+    def stop(self) -> None:
+        self.events.append("stop")
+        self._active = False
+    def is_active(self) -> bool:
+        return self._active
 
 
 # ---- load-tolerant timing helpers ----------------------------------------
@@ -140,12 +147,23 @@ def test_wake_from_sleeping_goes_to_listening_via_idle(queue):
     assert g.state.current == State.LISTENING
 
 
-def test_wake_when_not_sleeping_is_ignored(queue):
+def test_wake_when_not_sleeping_acks_and_may_start_chat(queue):
+    """Already-awake wake is a mode-switch ack (not a hard reject): flick +
+    optional Active conversation start; state stays put (no SLEEPING hop)."""
+    hook = RecordingHook()
     g = Guardian(state=StateMachine(initial=State.IDLE),
-                 queue=queue, conscious=RecordingHook())
+                 queue=queue, conscious=hook)
     g._spawn_subconscious = lambda: None
-    assert g.wake() is False
+    assert g.wake() is True
     assert g.state.current == State.IDLE
+    assert "start" in hook.events
+    # Body-only (Puppet): no conversation
+    hook2 = RecordingHook()
+    g2 = Guardian(state=StateMachine(initial=State.IDLE),
+                  queue=queue, conscious=hook2)
+    g2._spawn_subconscious = lambda: None
+    assert g2.wake(start_conversation=False) is True
+    assert "start" not in hook2.events
 
 
 def test_wake_enqueues_greeting_desire(queue):
@@ -345,6 +363,47 @@ def test_wake_during_listening_is_ignored(queue, state):
     assert "start" not in hook.events
     # State unchanged
     assert g.state.current == state
+
+
+def test_expressive_chat_wake_blocked_while_guarding(queue):
+    """Conversation is Active-only: a chat wake-word during Guard must NOT
+    restart the conv loop (live repro: hey_luna mid-patrol)."""
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=hook)
+    g._guard_mode_active = True
+    g._spawn_subconscious = lambda: None
+    g._handle_expressive_chat_wake("hey_luna", 1.0)
+    assert "start" not in hook.events
+    assert g.state.current == State.IDLE
+
+
+def test_start_conversation_blocked_outside_active(queue):
+    """_start_conversation is a hard gate: Guard + Sleep refuse start."""
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=hook)
+    g._guard_mode_active = True
+    g._start_conversation(reason="test-guard")
+    assert "start" not in hook.events
+
+    hook2 = RecordingHook()
+    g2 = Guardian(state=StateMachine(initial=State.SLEEPING),
+                  queue=queue, conscious=hook2)
+    g2._start_conversation(reason="test-sleep")
+    assert "start" not in hook2.events
+
+
+def test_enforce_stops_conversation_outside_active(queue):
+    """Belt-and-braces enforcer kills a stray chat while Guard is engaged."""
+    hook = RecordingHook()
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=queue, conscious=hook)
+    hook.start()
+    g._guard_mode_active = True
+    assert g._chat_active()
+    g._enforce_conversation_active_only()
+    assert "stop" in hook.events
 
 
 # ---- last_user_event_age -------------------------------------------------
@@ -630,19 +689,15 @@ def test_sleep_wake_publish_live_state(queue, lc_paths):
     assert pub["state"] == "SLEEPING"
 
 
-def test_run_startup_publish_reports_wake_word_armed(queue, lc_paths, monkeypatch):
-    """Regression (live 2026-05-29): the startup _publish_state() in run()
-    must execute AFTER the wake-word listener is assigned. The first cut
-    published before assigning self._listener, so a boot-into-IDLE guardian
-    wrote wake_word_armed=false and — with no subsequent transition — never
-    corrected it, making the WebUI panel claim the mic was disarmed while it
-    was actually listening.
+def test_run_startup_publish_after_listener_assigned(queue, lc_paths, monkeypatch):
+    """Startup _publish_state() runs AFTER the listener is assigned. Boot into
+    IDLE (Active) must report wake_word_armed=False — wake-word is Sleep-only.
     """
     from reachy_subconscious_expression_app.guardian import orchestrator as orch
 
     class _StubListener:
         def __init__(self, *a, **k):
-            pass
+            self._armed = True
 
         def start(self):
             pass
@@ -650,8 +705,14 @@ def test_run_startup_publish_reports_wake_word_armed(queue, lc_paths, monkeypatc
         def stop(self):
             pass
 
+        def pause(self):
+            self._armed = False
+
+        def resume(self):
+            self._armed = True
+
         def is_armed(self):
-            return True
+            return self._armed
 
     monkeypatch.setattr(orch, "WakeWordListener", _StubListener)
     g = Guardian(state=StateMachine(initial=State.IDLE),
@@ -663,8 +724,7 @@ def test_run_startup_publish_reports_wake_word_armed(queue, lc_paths, monkeypatc
     monkeypatch.setattr(g, "_request_poll_loop", lambda: None)
 
     # Spy the startup publish: capture wake_word_armed at the exact call site
-    # (the regression was the listener not yet being assigned there), then
-    # stop the run-loop so run() returns on the first tick.
+    # then stop the run-loop so run() returns on the first tick.
     captured: dict[str, object] = {}
     orig_publish = g._publish_state
 
@@ -676,17 +736,18 @@ def test_run_startup_publish_reports_wake_word_armed(queue, lc_paths, monkeypatc
     monkeypatch.setattr(g, "_publish_state", _spy_publish)
 
     assert g.run() == 0
-    # Listener must already be wired when the startup publish fires.
-    assert captured["armed_at_publish"] is True
+    # Listener wired; Active boot → wake-word disarmed (Sleep-only policy).
+    assert "armed_at_publish" in captured
+    assert captured["armed_at_publish"] is False
     pub = live_contracts.read_guardian_state()
     assert pub is not None
     assert pub["state"] == "IDLE"
-    assert pub["wake_word_armed"] is True
+    assert pub["wake_word_armed"] is False
 
 
-# ---- M59.5: terminate_conv → SIGTERM + re-arm wakeword -------------------
+# ---- M59.5: terminate_conv → SIGTERM + hang up (no wake re-arm while awake) -
 
-def test_terminate_conv_sends_sigterm_and_rearms(queue, lc_paths, monkeypatch):
+def test_terminate_conv_sends_sigterm_and_stays_awake_disarmed(queue, lc_paths, monkeypatch):
     # Fake pidfile with a PID; monkeypatch os.kill so we never touch a process.
     live_contracts.write_conv_pid(424242)
     killed: list[tuple[int, int]] = []
@@ -696,15 +757,17 @@ def test_terminate_conv_sends_sigterm_and_rearms(queue, lc_paths, monkeypatch):
     )
     g = Guardian(state=StateMachine(initial=State.THINKING),
                  queue=queue, conscious=RecordingHook())
+    g._listener = _ArmTrackingListener()
     assert g.terminate_conv("test") is True
     # SIGTERM sent to the recorded pid
     import signal as _signal
     assert killed == [(424242, _signal.SIGTERM)]
-    # Re-armed: ends in LISTENING
-    assert g.state.current == State.LISTENING
+    # Awake + no open-mic wake-word (Sleep-only)
+    assert g.state.current == State.IDLE
+    assert g._listener.is_armed() is False
     pub = live_contracts.read_guardian_state()
-    assert pub["state"] == "LISTENING"
-    assert pub["wake_word_armed"] is True or pub["wake_word_armed"] is False
+    assert pub["state"] == "IDLE"
+    assert pub["wake_word_armed"] is False
 
 
 def test_terminate_conv_no_pid_is_tolerated(queue, lc_paths, monkeypatch):
@@ -732,12 +795,12 @@ def test_terminate_conv_dead_process_is_tolerated(queue, lc_paths, monkeypatch):
     )
     g = Guardian(state=StateMachine(initial=State.SPEAKING),
                  queue=queue, conscious=RecordingHook())
-    # Must not raise; re-arm still happens.
+    # Must not raise; drops to IDLE, wake-word stays off while awake.
     assert g.terminate_conv("test") is True
-    assert g.state.current == State.LISTENING
+    assert g.state.current == State.IDLE
 
 
-def test_terminate_conv_from_listening_stays_listening(queue, lc_paths, monkeypatch):
+def test_terminate_conv_from_listening_goes_idle(queue, lc_paths, monkeypatch):
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
         lambda pid, sig: None,
@@ -745,7 +808,7 @@ def test_terminate_conv_from_listening_stays_listening(queue, lc_paths, monkeypa
     g = Guardian(state=StateMachine(initial=State.LISTENING),
                  queue=queue, conscious=RecordingHook())
     assert g.terminate_conv("test") is True
-    assert g.state.current == State.LISTENING
+    assert g.state.current == State.IDLE
 
 
 # ---- M59.7: disarm the wake-word during a conversation -------------------
@@ -795,9 +858,9 @@ def test_sleep_rearms_wake_word(queue, lc_paths):
     assert pub["wake_word_armed"] is True
 
 
-def test_terminate_conv_rearms_wake_word(queue, lc_paths, monkeypatch):
-    """terminate_conv() kills the conversation, so it must re-arm the
-    wake-word so the user can re-summon by voice."""
+def test_terminate_conv_keeps_wake_word_disarmed_when_awake(queue, lc_paths, monkeypatch):
+    """terminate_conv() hangs up chat; wake-word stays off while awake
+    (Sleep-only policy — re-summon by voice only after Sleep)."""
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.guardian.orchestrator.os.kill",
         lambda pid, sig: None,
@@ -807,10 +870,10 @@ def test_terminate_conv_rearms_wake_word(queue, lc_paths, monkeypatch):
     g._listener = _ArmTrackingListener()
     g._listener.pause()  # disarmed during the conversation
     assert g.terminate_conv("test") is True
-    assert g.state.current == State.LISTENING
-    assert g._listener.is_armed() is True
+    assert g.state.current == State.IDLE
+    assert g._listener.is_armed() is False
     pub = live_contracts.read_guardian_state()
-    assert pub["wake_word_armed"] is True
+    assert pub["wake_word_armed"] is False
 
 
 # ---- M62: folded-app wake-word lockout driven by conversation activity ----
@@ -833,16 +896,15 @@ def test_reconcile_disarms_when_conversation_live(queue, lc_paths, monkeypatch):
     assert pub["wake_word_armed"] is False
 
 
-def test_reconcile_rearms_when_conversation_quiet(queue, lc_paths, monkeypatch):
-    """Once the chat goes quiet past the grace window, the wake-word re-arms so
-    the user can summon by voice again."""
+def test_reconcile_does_not_rearm_when_awake_and_quiet(queue, lc_paths, monkeypatch):
+    """Wake-word is Sleep-only: quiet chat while IDLE must NOT re-arm."""
     _set_conv_age(monkeypatch, _orch.WAKE_DISARM_CONV_GRACE_S + 5.0)
     g = Guardian(state=StateMachine(initial=State.IDLE), queue=queue,
                  conscious=RecordingHook(), manage_wake_for_conversation=True)
     g._listener = _ArmTrackingListener()
     g._listener.pause()  # disarmed mid-chat
     g._reconcile_wake_arm_for_conversation()
-    assert g._listener.is_armed() is True
+    assert g._listener.is_armed() is False
 
 
 def test_reconcile_is_noop_when_not_managed(queue, lc_paths, monkeypatch):
@@ -897,15 +959,47 @@ def test_handle_verb_kill_motors_delegates_to_subconscious(queue, lc_paths):
     g._subconscious = fake
     g._handle_request_verb(live_contracts.VERB_KILL_MOTORS, "ui")
     assert fake.kill_calls == 1
+    assert g._motor_estop.is_set()
     # No state change on kill_motors (it's a motor e-stop, not a sleep)
     assert g.state.current == State.IDLE
 
 
-def test_kill_motors_no_subconscious_returns_false(queue, lc_paths):
+def test_kill_motors_no_subconscious_disables_shared_handle(queue, lc_paths):
+    """E-stop must still work when subconscious is down (e.g. SLEEPING) —
+    otherwise Guard/antenna writers leave servos buzzing."""
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._subconscious = None
+
+    class _FakeReachy:
+        def __init__(self):
+            self.disabled = 0
+        def disable_motors(self):
+            self.disabled += 1
+
+    fake_r = _FakeReachy()
+    g._reachy = fake_r
+    assert g.kill_motors("ui") is True
+    assert fake_r.disabled == 1
+    assert g._motor_estop.is_set()
+
+
+def test_kill_motors_stops_guard_without_subconscious(queue, lc_paths):
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook())
     g._subconscious = None
-    assert g.kill_motors("ui") is False
+    g._guard_mode_active = True
+    g._guard_suppress_ambient = True
+
+    class _FakeReachy:
+        def disable_motors(self):
+            pass
+
+    g._reachy = _FakeReachy()
+    assert g.kill_motors("estop") is True
+    assert g._motor_estop.is_set()
+    assert g._guard_mode_active is False
+    assert g._guard_stop.is_set()
 
 
 def test_handle_unknown_verb_does_not_raise(queue, lc_paths):
@@ -924,7 +1018,7 @@ def test_handle_verb_terminate_conv_dispatch(queue, lc_paths, monkeypatch):
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=queue, conscious=RecordingHook())
     g._handle_request_verb(live_contracts.VERB_TERMINATE_CONV, "ui")
-    assert g.state.current == State.LISTENING
+    assert g.state.current == State.IDLE
 
 
 def test_mode_transitions_via_verbs_produce_animations_and_announce_sounds(queue, lc_paths, monkeypatch):
@@ -1024,10 +1118,10 @@ def test_help_wake_from_idle_announces_without_conversation(queue, tmp_path, mon
     assert "okay nabu" in announce.announce_text
 
 
-def test_help_wake_from_sleeping_wakes_to_idle_keeps_armed(queue, lc_paths, monkeypatch):
+def test_help_wake_from_sleeping_wakes_to_idle_disarms(queue, lc_paths, monkeypatch):
     """The help word from SLEEPING wakes just enough to speak (energise +
-    IDLE), enqueues the announcement, does NOT start a conversation, and
-    keeps the wake-word ARMED (no conv => no disarm)."""
+    IDLE), enqueues the announcement, does NOT start a conversation.
+    Wake-word is Sleep-only — leaving Sleep disarms the listener."""
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.guardian.orchestrator.ACTIVITY_FILE",
         lc_paths / "activity.ts",
@@ -1044,13 +1138,12 @@ def test_help_wake_from_sleeping_wakes_to_idle_keeps_armed(queue, lc_paths, monk
     # Woke to IDLE (not LISTENING — no conversation), subconscious spawned.
     assert g.state.current == State.IDLE
     assert spawned == [True]
-    # No conversation hook fired, wake-word still armed.
     assert "start" not in hook.events
-    assert g._listener.is_armed() is True
+    # Sleep-only policy: awake => wake-word off.
+    assert g._listener.is_armed() is False
     pub = live_contracts.read_guardian_state()
     assert pub["state"] == "IDLE"
-    assert pub["wake_word_armed"] is True
-    # Announcement enqueued.
+    assert pub["wake_word_armed"] is False
     drained = queue.drain()
     assert any(d.announce_text and d.announce_text.startswith("Reachy online.")
                for d in drained)

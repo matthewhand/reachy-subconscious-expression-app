@@ -365,6 +365,9 @@ class Guardian:
         self._guard_yaw_extent: float | None = None
         self._guard_thread: threading.Thread | None = None
         self._guard_stop = threading.Event()
+        # M59.4 e-stop: when set, ALL motor writers (patrol antennas, pans,
+        # finally-stow) must no-op. Cleared on a genuine wake/spawn only.
+        self._motor_estop = threading.Event()
         # Read by the subconscious/expression path to skip autonomous PRIMITIVE
         # motion while the patrol thread owns the motors (TTS announce still
         # works). Default False => zero effect when guard mode is off.
@@ -454,8 +457,20 @@ class Guardian:
             and self._listener.is_armed()
         )
 
+    def _wake_word_allowed(self) -> bool:
+        """Wake-word listening is **Sleep mode only**.
+
+        Operator policy: no wake-word in Active, Guard, or Puppet. Sleep is
+        the only mic-driven path back into Active (or Guard via action words
+        while still asleep). Guard must not re-arm (patrol owns the robot);
+        awake modes use WebUI / conversation, not open-mic wake detection.
+        """
+        if self._guard_mode_active:
+            return False
+        return self.state.current == State.SLEEPING
+
     def _disarm_wake_word(self) -> None:
-        """M59.7 — pause the wake-word listener (conversation active).
+        """Pause the wake-word listener.
 
         Best-effort: a missing listener (tests / pre-run()) or a pause hiccup
         must never break a lifecycle transition.
@@ -468,14 +483,24 @@ class Guardian:
             log.debug("disarm wake-word failed (non-fatal)", exc_info=True)
 
     def _arm_wake_word(self) -> None:
-        """M59.7 — resume the wake-word listener (no conversation active).
+        """Resume the wake-word listener — **only when Sleep-mode policy allows**.
 
-        Honors the persistent 'listening' master switch (the dashboard mic
-        on/off): when listening is disabled we keep the listener PAUSED instead
-        of resuming, so no re-arm path (boot, sleep, conv-quiet, terminate_conv)
-        can turn the mic back on behind the operator's back. The configured
-        armed-set is never touched. A read failure fails safe to arming."""
+        Outside Sleep (Active / Guard / Puppet / mid-chat) this is a disarm:
+        callers that historically "re-armed after terminate" while awake now
+        correctly leave the mic closed for wake detection.
+
+        Also honors the persistent 'listening' master switch (dashboard mic
+        on/off): when listening is disabled we keep the listener PAUSED even
+        in Sleep, so no re-arm path can turn the mic on behind the operator.
+        """
         if self._listener is None:
+            return
+        if not self._wake_word_allowed():
+            try:
+                self._listener.pause()
+            except Exception:
+                log.debug("wake-word policy disarm failed (non-fatal)",
+                          exc_info=True)
             return
         try:
             from ..behaviours import listening
@@ -490,14 +515,47 @@ class Guardian:
         except Exception:
             log.debug("arm wake-word failed (non-fatal)", exc_info=True)
 
+    def _reconcile_wake_word_sleep_only(self) -> None:
+        """Belt-and-braces: keep wake-word armed iff Sleep-mode policy allows.
+
+        Covers Guard enter, Puppet body-wake, Active, and any stale re-arm.
+        Cheap; safe on the request poll + supervisor ticks.
+        """
+        if self._listener is None or self._stop.is_set():
+            return
+        try:
+            armed = self._listener.is_armed()
+        except Exception:
+            return
+        allowed = self._wake_word_allowed()
+        # Master mic off always wins.
+        try:
+            from ..behaviours import listening
+            if not listening.enabled():
+                allowed = False
+        except Exception:
+            pass
+        if allowed and not armed:
+            log.info("wake-word policy: Sleep — arming")
+            self._arm_wake_word()
+            self._publish_state()
+        elif not allowed and armed:
+            log.info(
+                "wake-word policy: disarm (not Sleep; guard=%s state=%s)",
+                self._guard_mode_active,
+                getattr(self.state.current, "value", self.state.current),
+            )
+            self._disarm_wake_word()
+            self._publish_state()
+
     def _reconcile_listening_gate(self) -> None:
         """Apply the persistent 'listening' master switch each reconcile tick.
 
         OFF → keep the wake-word listener paused in EVERY lifecycle state
         (including SLEEPING, so the robot can't be voice-woken while the mic is
-        off — wake it from the dashboard instead). ON → restore arming in the
-        mic-driven states (IDLE / SLEEPING); mid-conversation stays disarmed
-        (the conv lockout owns it then).
+        off — wake it from the dashboard instead). ON → restore arming **only
+        in Sleep** (wake-word is Sleep-mode only; Active/Guard/Puppet stay
+        disarmed).
 
         Read live so a dashboard toggle applies within ~1-2s with no restart.
         The armed *set* is never touched, so toggling back on restores exactly
@@ -519,9 +577,14 @@ class Guardian:
                 log.info("listening master switch OFF — disarming wake-word")
                 self._disarm_wake_word()
                 self._publish_state()
-        elif not armed and self.state.current in (State.IDLE, State.SLEEPING):
-            log.info("listening master switch ON — re-arming wake-word")
-            self._arm_wake_word()  # gated, but want==True here so it resumes
+        elif not armed and self._wake_word_allowed():
+            log.info("listening master switch ON — re-arming wake-word (Sleep)")
+            self._arm_wake_word()  # gated, but want==True + Sleep so it resumes
+            self._publish_state()
+        elif armed and not self._wake_word_allowed():
+            # Listening ON but not Sleep (Guard / Active / Puppet) — stay off.
+            log.info("listening ON but not Sleep — keeping wake-word disarmed")
+            self._disarm_wake_word()
             self._publish_state()
 
     # ---- M67 — live re-arm on armed-set file change -----------------------
@@ -708,54 +771,36 @@ class Guardian:
             log.debug("restoring volume on wake failed (non-fatal)", exc_info=True)
 
     def _reconcile_wake_arm_for_conversation(self) -> None:
-        """Folded-app (M62) wake-word lockout, driven by conversation activity.
+        """Folded-app wake-word lockout while awake.
 
-        Background: the state-machine disarm in ``wake()`` only fires on the
-        SLEEPING->LISTENING path. In the folded app the conv loop runs
-        continuously while the guardian sits in IDLE (``is_active()`` stays true
-        so the inactivity timer never sleeps), so that disarm never runs and the
-        wake-word would stay armed for the whole conversation — the robot's own
-        TTS could false-trigger it and it contends with conv's VAD for the mic.
+        Wake-word is Sleep-mode only. While awake (Active / Guard / Puppet /
+        mid-chat) this tick **only disarms** — it never re-arms when chat goes
+        quiet. Re-arm happens solely via ``sleep()`` / Sleep-policy reconcile.
 
-        So while awake we drive the arm state off the conversation-activity
-        heartbeat instead: a touchpoint fresher than the grace window means a
-        chat is live -> disarm; a stale heartbeat means the chat has gone quiet
-        -> re-arm so the user can summon by voice again. SLEEPING is left alone:
-        sleep()/wake() own arming there, and a sleeping listener MUST stay armed
-        as the mic-driven path back to IDLE.
-
-        Opt-in (``manage_wake_for_conversation``): the standalone guardian's conv
-        runs as a separate systemd process that never stamps the heartbeat, so
-        this would read every chat as "quiet" and fight the wake()/sleep() arm
-        logic. Only the folded app, whose ConvMovementBridge stamps the
-        heartbeat, turns this on.
+        Opt-in (``manage_wake_for_conversation``): the standalone guardian keeps
+        historical wake()/sleep() arming; only the folded app enables this.
         """
         if not self._manage_wake_for_conv:
             return
         if self._listener is None or self.state.current == State.SLEEPING:
             return
-        # Master mic switch off → the listening gate owns arm/disarm; don't fight
-        # it. Re-arming here would just be re-paused by the gate next tick,
-        # spamming "re-arming" logs + state publishes every cycle.
         try:
             from ..behaviours import listening
             if not listening.enabled():
                 return
         except Exception:
             pass
-        conv_live = conversation_activity_age_s() < WAKE_DISARM_CONV_GRACE_S
         try:
             armed = self._listener.is_armed()
         except Exception:
             log.debug("is_armed probe failed (non-fatal)", exc_info=True)
             return
-        if conv_live and armed:
-            log.info("conversation live — disarming wake-word (folded lockout)")
+        if armed:
+            log.info(
+                "awake — disarming wake-word (Sleep-only policy; state=%s)",
+                self.state.current.value,
+            )
             self._disarm_wake_word()
-            self._publish_state()
-        elif not conv_live and not armed:
-            log.info("conversation quiet — re-arming wake-word")
-            self._arm_wake_word()
             self._publish_state()
 
     def _publish_state(self, state_value: str | None = None) -> None:
@@ -819,6 +864,10 @@ class Guardian:
             self.wake_models, on_detected=self._on_wake_event,
         )
         self._listener.start()
+        # Wake-word is Sleep-only: if we boot awake (Active) or into Guard,
+        # pause detection immediately so open-mic doesn't fire outside Sleep.
+        if not self._wake_word_allowed():
+            self._disarm_wake_word()
         # M67 — baseline the armed-set file signature AFTER the listener is
         # up so the poll below only reacts to changes made from now on.
         self._wake_armed_sig = wake_armed_set.file_signature()
@@ -986,7 +1035,8 @@ class Guardian:
         # wake() that kicks off a conversation; re-arm on sleep()/terminate_conv.
         if self.state.current != State.SLEEPING:
             self._spawn_subconscious()
-            self.conscious.start()
+            # Boot-awake == Active mode (not guard/sleep): conversation is allowed.
+            self._start_conversation(reason="boot")
             # M74 — on boot (awake), wake-animate + announce the full set of
             # available wake-words and what each one does. Best-effort: a
             # failure here must never block the run loop. The subconscious we
@@ -1046,28 +1096,31 @@ class Guardian:
             if self._guard_mode_active:
                 log.info("sleep: guard mode engaged — stopping patrol + clearing flag")
                 self._exit_guard_mode("sleep")
-            # 1. tell conscious to close (no-op in default hook)
-            self.conscious.stop()
+            # 1. conversation is Active-only — hang up before resting
+            self._stop_conversation(reason=f"sleep:{reason}")
             # 2. graceful stop subconscious
             self._stop_subconscious()
-            # 3. M59.7 — the conversation is gone: re-arm the wake-word so
-            # SLEEPING is once again the mic-driven path back to IDLE. Re-arm
-            # BEFORE the transition so the published state carries
-            # wake_word_armed=True.
+            # 3. Mark SLEEPING first so wake-word Sleep-only policy allows arm.
+            if not self.state.transition(State.SLEEPING, reason=f"sleep:{reason}"):
+                return False
+            # 4. Sleep is the only mode with wake-word armed (mic path back).
+            # Re-publish after arm so wake_word_armed=True (transition publish
+            # ran while still disarmed).
             self._arm_wake_word()
-            # 3b. M89 — engage the sleep→wake sensitivity curve right after the
-            # M82 re-arm: a hard ~10 s lockout, then a least-sensitive plateau,
+            self._publish_state()
+            # 4b. M89 — engage the sleep→wake sensitivity curve right after the
+            # re-arm: a hard ~10 s lockout, then a least-sensitive plateau,
             # then a slow ramp back to normal. Together with the detector reset
             # on re-arm this stops a stray "okay nabu" from the tail of the
             # user's "goodnight" bouncing the robot straight back awake.
             self._engage_sleep_sensitivity()
-            # 3c. fade the ALSA volume down to silence in the background. Covers
+            # 4c. fade the ALSA volume down to silence in the background. Covers
             # both the manual/WebUI sleep and the idle/auto-sleep path (the
             # inactivity timer commits its sleep through this method). Non-
             # blocking + best-effort, so the sleep transition is never delayed or
             # broken by the ~10 s fade; a genuine wake cancels it.
             self._start_volume_fade_to_silence()
-            # 3d. M27 — nudge the live mood toward winding-down. Best-effort
+            # 4d. M27 — nudge the live mood toward winding-down. Best-effort
             # bookkeeping (same contract as the activity diary): mood must
             # never break a sleep transition.
             try:
@@ -1076,11 +1129,11 @@ class Guardian:
             except Exception:
                 log.debug("mood record_event(going_to_sleep) failed (non-fatal)",
                           exc_info=True)
-            # 4. mark state
-            return self.state.transition(State.SLEEPING, reason=f"sleep:{reason}")
+            return True
 
-    def wake(self, reason: str = "manual") -> bool:
-        """Transition out of SLEEPING into LISTENING (with subconscious back up).
+    def wake(self, reason: str = "manual", *,
+             start_conversation: bool = True) -> bool:
+        """Transition out of SLEEPING into IDLE/LISTENING (with subconscious back up).
 
         M73: serialised under ``_lifecycle_lock``. The SLEEPING guard is now
         re-checked *inside* the lock so two wake events (or a wake racing a
@@ -1089,16 +1142,36 @@ class Guardian:
         If already awake (e.g. UI mode switch while IDLE), we still play a
         small wake-ack flick so clicking mode tabs always gives a visible
         body animation as feedback.
+
+        ``start_conversation`` (default True): Active-mode path starts chat.
+        Pass False for body-only wakes (Puppet tools, motor re-energize) —
+        conversation is restricted to Active mode only.
         """
         with self._lifecycle_lock:
             if self.state.current != State.SLEEPING:
                 log.info("wake: not SLEEPING (current=%s) — ack flick for mode switch", self.state.current.value)
+                # Lift prior e-stop so motor writers may run again after operator
+                # re-engages Active/Puppet without a full sleep cycle.
+                self._motor_estop.clear()
+                try:
+                    if self._subconscious is not None and hasattr(
+                            self._subconscious, "clear_estop"):
+                        self._subconscious.clear_estop()
+                except Exception:
+                    log.debug("clear_estop on wake-awake failed (non-fatal)",
+                              exc_info=True)
                 try:
                     self._enqueue_wake_ack_flick()
                 except Exception:
                     log.debug("wake ack flick (non-sleep) failed (non-fatal)", exc_info=True)
+                # Already awake: no state hop (IDLE stays IDLE). Optionally
+                # start chat when asked and Active policy allows (Active tab
+                # after leaving Guard; wake-word re-summon).
+                if start_conversation:
+                    self._start_conversation(reason=f"wake-awake:{reason}")
                 return True
-            log.info("wake: leaving SLEEPING (reason=%s)", reason)
+            log.info("wake: leaving SLEEPING (reason=%s, start_conv=%s)",
+                     reason, start_conversation)
             # M89 — a genuine wake is being accepted: clear the sleep→wake
             # sensitivity curve NOW so it can't suppress the session we're about
             # to start, and so the next sleep restarts the curve fresh rather
@@ -1112,28 +1185,37 @@ class Guardian:
             # 1. transition state first
             if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
                 return False
-            # 2. respawn subconscious; motors will be re-energized on connect
+            # 2. respawn subconscious; motors will be re-energized on connect.
+            # A prior e-stop freezes motor writers until the next wake.
+            self._motor_estop.clear()
+            try:
+                if self._subconscious is not None and hasattr(
+                        self._subconscious, "clear_estop"):
+                    self._subconscious.clear_estop()
+            except Exception:
+                log.debug("clear_estop on wake failed (non-fatal)", exc_info=True)
             self._spawn_subconscious()
             # 3. enqueue a wake intent so the user knows we heard them — gesture
             # PLUS a short varied utterance. The greeting cycles through
             # WAKE_GREETINGS so adjacent wakes don't repeat the same line. Pre-fix
             # behaviour was a silent gesture only; user feedback was "have it say
-            # something on wake".
-            self._enqueue_greet_desire(reason=f"wake:{reason}")
-            # 4. tell conscious to (re)start. The conversation hook itself holds
-            # the realtime engage until the head has left the sleeping cradle and
-            # reached the awake posture (InProcessConsciousHook waits on the
-            # motor-state 'awake' signal in its conv thread) — so wake() stays
-            # fast + synchronous here while conv never talks while still docked.
-            self.conscious.start()
-            # 5. M59.7 — the conversation is now active: disarm the wake-word
-            # so mic frames stop being routed to the detectors (the conv
-            # backend's VAD listens to the user from here; our own TTS would
-            # otherwise false-trigger it). Disarm BEFORE the LISTENING
-            # transition so the state it publishes carries wake_word_armed=False.
-            self._disarm_wake_word()
-            # 6. move to LISTENING
-            self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
+            # something on wake". Skip spoken greet when body-only (no chat).
+            if start_conversation:
+                self._enqueue_greet_desire(reason=f"wake:{reason}")
+            else:
+                try:
+                    self._enqueue_wake_ack_flick()
+                except Exception:
+                    pass
+            # 4. Conversation is Active-only. Body-only wakes (Puppet) leave
+            # chat stopped. The hook waits for awake posture before realtime.
+            if start_conversation:
+                self._start_conversation(reason=f"wake:{reason}")
+                # 5. M59.7 — chat live: disarm wake-word so mic goes to VAD.
+                self._disarm_wake_word()
+                # 6. move to LISTENING
+                self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
+            # else: stay IDLE, wake-word stays armed for later Active summon.
             # 7. M27 — a genuine wake is arousing/engaging: nudge the live
             # mood. Best-effort bookkeeping (same contract as the activity
             # diary): mood must never break the wake path.
@@ -1346,11 +1428,10 @@ class Guardian:
         WITHOUT switching persona or starting a conversation.
 
         From SLEEPING it wakes just enough to speak (energise + go IDLE) but
-        deliberately does NOT call ``conscious.start()`` (no conversation) and
-        does NOT disarm the wake-word — so after the announce the inactivity
-        timer will return it to sleep on its own. From IDLE it just animates +
-        announces. Mid-interaction states are ignored (the mic is disarmed
-        during a conversation per M59.7, so we normally won't even get here).
+        deliberately does NOT call ``conscious.start()`` (no conversation).
+        Wake-word is Sleep-only: leaving Sleep disarms the listener (operator
+        returns via Sleep or WebUI). From IDLE it just animates + announces.
+        Mid-interaction states are ignored.
         """
         with self._lifecycle_lock:
             cur = self.state.current
@@ -1366,6 +1447,10 @@ class Guardian:
                 # us) and are about to SPEAK the capability announce — make it
                 # audible. Best-effort; cancels any in-flight fade.
                 self._restore_volume_on_wake()
+                # Left Sleep → wake-word off until next sleep. Re-publish so
+                # wake_word_armed=False (transition publish ran while armed).
+                self._disarm_wake_word()
+                self._publish_state()
             self._enqueue_wake_ack_flick()
             self._enqueue_announce_desire(
                 self._capability_announcement(), reason=f"help:{model_name}",
@@ -1434,28 +1519,47 @@ class Guardian:
         except Exception:
             log.exception("boot mode sleep: sleep failed")
 
-    def _handle_guard_wake(self, model_name: str) -> None:
+    def _handle_guard_wake(self, model_name: str, *, force: bool = False) -> None:
         """M86 — the guard action-wakeword: TOGGLE the watchful patrol.
 
         Mirrors ``_handle_help_wake`` (runs under ``_lifecycle_lock``):
 
-          * Mid-interaction (LISTENING/THINKING/SPEAKING/MUTED) → ignored. The
-            mic is disarmed during a conversation anyway (M59.7); belt-and-braces.
+          * Mid-interaction (LISTENING/THINKING/SPEAKING/MUTED) → ignored for
+            *voice* (force=False). The mic is disarmed during a conversation
+            anyway (M59.7); belt-and-braces.
+          * force=True (WebUI enter_guard): leave mid-interaction, stop the
+            conversation, drop to IDLE, then ENTER. An explicit operator click
+            must not be silently ignored — that left Guard "engaged" in the UI
+            with no patrol / no camera frames.
           * From SLEEPING → wake just enough to watch: energise + go IDLE +
             spawn the subconscious (so TTS announces work). We do NOT call
             ``conscious.start()`` (no conversation) and do NOT switch persona.
-          * Then TOGGLE guard mode: ENTER announces "Entering guard mode…" (with
-            a body gesture) , publishes ``guard_mode_engaged=True`` and starts
-            the patrol thread; EXIT announces "Leaving guard mode." (with gesture
-            + ack flick), publishes False and stops the patrol thread. Neither
-            path touches persona or the conversation.
+          * Then TOGGLE guard mode: ENTER always stops conversation (via
+            ``_enter_guard_mode``), announces "Entering guard mode…", publishes
+            ``guard_mode_engaged=True`` and starts the patrol thread; EXIT
+            announces "Leaving guard mode." and stops the patrol. Persona is
+            left alone.
         """
         with self._lifecycle_lock:
             cur = self.state.current
             if cur in (State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED):
-                log.info("guard wake ignored mid-interaction (state=%s)", cur.value)
-                return
-            if cur == State.SLEEPING:
+                if not force:
+                    log.info("guard wake ignored mid-interaction (state=%s)", cur.value)
+                    return
+                # Explicit operator request — leave mid-interaction for IDLE so
+                # _enter_guard_mode can stop conv + engage cleanly.
+                log.info(
+                    "guard enter forced mid-interaction (state=%s) — "
+                    "leaving chat for patrol",
+                    cur.value,
+                )
+                if not self.state.transition(
+                        State.IDLE, reason=f"guard:{model_name}"):
+                    log.warning(
+                        "guard enter: could not leave %s for IDLE — aborting",
+                        cur.value)
+                    return
+            elif cur == State.SLEEPING:
                 log.info("guard wake from SLEEPING: waking to IDLE to watch (no conv)")
                 if not self.state.transition(State.IDLE, reason=f"guard:{model_name}"):
                     return
@@ -1481,8 +1585,22 @@ class Guardian:
         ambient-suppression flag, publishes ``guard_mode_engaged=True`` and
         starts the patrol thread. Best-effort throughout: a publish/announce
         failure must not leave the flag half-set, so the flag flip + thread
-        start come last and are the authoritative state."""
+        start come last and are the authoritative state.
+
+        Always ends any live conversation first: Active → Guard must hang up
+        chat so the patrol owns the robot (and the operator is not talking
+        while the camera patrol runs).
+        """
         log.info("ENTER guard mode (wake=%s)", model_name)
+        # Conversation is Active-only: hang up on every enter path (WebUI
+        # Active→Guard, voice alexa, mid-interaction force). No-op when idle.
+        self._stop_conversation(reason=f"enter_guard:{model_name}")
+        # Wake-word is Sleep-only — never listen for wake words while Guard.
+        try:
+            self._disarm_wake_word()
+        except Exception:
+            log.debug("ENTER guard: disarm wake-word failed (non-fatal)",
+                      exc_info=True)
         # Announce with primitive (gesture) so switching *to* guard plays a
         # visible animation/ack (persona wake_emotion + speech). The desire is
         # processed while the subconscious still owns motors briefly; the
@@ -1912,6 +2030,20 @@ class Guardian:
         except Exception:
             log.debug("guard gallery init failed (non-fatal)", exc_info=True)
             gallery = None
+        # Dual-antenna expression (guard-only): left = mic level, right = person CV.
+        # Applied on THIS patrol thread (sole motor owner while engaged).
+        try:
+            from ..guard.antennas import GuardAntennaController
+            _guard_ants = GuardAntennaController()
+            # Park at half mast immediately (natural patrol rest).
+            if reachy is not None:
+                try:
+                    _guard_ants.apply(reachy)
+                except Exception:
+                    pass
+        except Exception:
+            log.debug("guard antennas init failed (non-fatal)", exc_info=True)
+            _guard_ants = None
         _gpos = {"body_yaw": None, "head_hint": None}
         # Base-yaw correction gain applied to every body_yaw command. Initial
         # value is the sign-only invert default (REACHY_GUARD_BODY_YAW_INVERT);
@@ -1930,13 +2062,18 @@ class Guardian:
         # bbox center passed to look_at_image when body-yaw inversion is active,
         # so head twists track in the *same* rotational sense as base yaws
         # (avoids the "head inverse of base" symptom).
-        _gframe = {"w": 1280}
+        _gframe = {"w": 1280, "h": 720}
+        # Previous app-side body yaw — used so the post-stop head scan starts in
+        # the SAME rotational direction the torso just panned (not opposite).
+        _prev_app_yaw = {"v": None}
+        # Sweep extent (rad, abs) for clamping person-centering pans.
+        _extent = {"rad": 0.6}
 
-        def _pan_to(body_yaw: float, head_hint, dur: float) -> None:
-            if reachy is None:
+        def _pan_to(body_yaw: float, head_hint, dur: float, *, scan: bool = True) -> None:
+            if reachy is None or self._motor_estop.is_set():
                 return
             try:
-                # head pose not set during torso phase (see below) — we only record the hint
+                import math
                 # Apply the base-yaw correction gain (camera-calibrated when
                 # available; otherwise the invert-only default). The gain carries
                 # SIGN (a base that turns the wrong way -> negative gain) and
@@ -1945,10 +2082,36 @@ class Guardian:
                 sent_yaw = body_yaw * _ycal["gain"]
                 sent_yaw = max(-_PAN_ANGLE_MAX_RAD,
                                min(_PAN_ANGLE_MAX_RAD, sent_yaw))
-                # INFO (not debug) so a live run is observable: this is the line
-                # that confirms the base is being commanded to pan each sweep.
-                log.info("guard pan -> body_yaw=%.2f (sent=%.2f, gain=%.2f) [torso only, head held fixed]",
-                         body_yaw, sent_yaw, _ycal["gain"])
+                # Direction of this pan in APP convention (before gain).
+                prev = _prev_app_yaw["v"]
+                app_delta = 0.0 if prev is None else (float(body_yaw) - float(prev))
+                _prev_app_yaw["v"] = float(body_yaw)
+                # Physical / SDK-frame pan direction (after gain). Head commands
+                # must use THIS sign — using app_delta alone made head swing
+                # opposite the body whenever gain < 0 (the default invert).
+                phys_delta = float(app_delta) * float(_ycal["gain"])
+
+                # Pitch for this look (numeric slider = absolute deg; string hint
+                # = coarse up/down/level).
+                if isinstance(head_hint, (int, float)) and not isinstance(head_hint, bool):
+                    pdeg = float(head_hint)
+                else:
+                    pdeg = self._HEAD_HINT_PITCH_DEG.get(head_hint or "level", 0.0)
+
+                # Head pose yaw is NOT body-relative on this SDK path: yaw=0 keeps
+                # the face world-forward while the turntable moves, which LOOKS
+                # like head CW / torso CCW. Co-rotation = head yaw tracks the
+                # same absolute angle we command on the body (sent_yaw).
+                body_yaw_deg = math.degrees(sent_yaw)
+                # Stay inside head joint comfort (~±65°) and cable limit vs body.
+                body_yaw_deg = max(-60.0, min(60.0, body_yaw_deg))
+                head_locked = self._guard_head_pose(
+                    pitch_deg=pdeg, yaw_deg=body_yaw_deg)
+
+                log.info(
+                    "guard pan -> body_yaw=%.2f (sent=%.2f, gain=%.2f) "
+                    "[head yaw=%.1f° co-rotate with body]",
+                    body_yaw, sent_yaw, _ycal["gain"], body_yaw_deg)
                 # Remember where we're looking so the next capture's gallery
                 # sidecar records the angle this frame was shot from (app-side).
                 _gpos["body_yaw"] = body_yaw
@@ -1958,8 +2121,6 @@ class Guardian:
                 # moving when body_yaw rode inside the interpolated goto_target
                 # task (the daemon appears to ignore the task's body_yaw with
                 # automatic_body_yaw off), so command the turntable directly.
-                # Best-effort: a missing method / SDK hiccup must never wedge the
-                # sweep, and we still call goto_target for the head pose below.
                 set_yaw = getattr(reachy, "set_target_body_yaw", None)
                 if callable(set_yaw):
                     try:
@@ -1967,55 +2128,81 @@ class Guardian:
                     except Exception:
                         log.debug("set_target_body_yaw failed (non-fatal)",
                                   exc_info=True)
-                # Use configured torso pan time for base movement (user-requested patrol param)
-                # IMPORTANT: move ONLY the torso here — do NOT pass head= so head remains completely still
-                # during the entire torso movement. Head sequence happens strictly after.
-                torso_dur = 90.0
+                # Duration: prefer optional guard.settings.torso_pan_time_s; else
+                # the patrol's settle/move duration (never a hard-coded 90s).
+                torso_dur = float(dur) if (dur and float(dur) > 0) else 2.0
                 try:
                     from ..guard import settings as _gs
-                    torso_dur = _gs.torso_pan_time_s()
+                    if hasattr(_gs, "torso_pan_time_s"):
+                        torso_dur = float(_gs.torso_pan_time_s())
                 except Exception:
                     pass
-                reachy.goto_target(body_yaw=sent_yaw, duration=torso_dur)
+                torso_dur = max(0.3, min(torso_dur, 30.0))  # sane bounds
+                if head_locked is not None:
+                    reachy.goto_target(
+                        head=head_locked, body_yaw=sent_yaw, duration=torso_dur)
+                else:
+                    reachy.goto_target(body_yaw=sent_yaw, duration=torso_dur)
 
-                # === Patrol animation sequence (user-requested) ===
-                # - Pan base/torso (above, using torso_pan_time_s)
-                # - At position: perform N side-to-side head yaws (using head_sweep_time_s)
-                # - Rinse and repeat at next patrol stop.
-                # Default: 3 head sweeps taking 90s total, after 90s torso pan.
-                # This keeps regular movement of head or base in guard patrol.
-                # Head sweep is relative to current body_yaw.
-                try:
-                    from ..guard import settings as _gs
-                    pdeg = 0.0
-                    if isinstance(head_hint, (int, float)) and not isinstance(head_hint, bool):
-                        pdeg = float(head_hint)
-                    else:
-                        pdeg = self._HEAD_HINT_PITCH_DEG.get(head_hint or "level", 0.0)
+                # === At-stop head scan (optional — skipped for person-centering) ===
+                # Default OFF (n_sweeps=0): co-rotate already faces the pan
+                # direction; extra left/right head thrashing read as aggressive
+                # (operator 2026-07-12). Opt in via guard.settings if desired.
+                # Excursions are around the body-facing absolute yaw, in the
+                # SAME physical direction the torso just moved (phys_delta).
+                if scan:
+                    try:
+                        from ..guard import settings as _gs
+                        n_sweeps = 0
+                        head_total = max(2.5, min(6.0, torso_dur * 1.2))
+                        if hasattr(_gs, "head_sweeps_per_stop"):
+                            n_sweeps = int(_gs.head_sweeps_per_stop())
+                        if hasattr(_gs, "head_sweep_time_s"):
+                            head_total = float(_gs.head_sweep_time_s())
+                        HEAD_YAW_EXT_DEG = 12.0  # smaller excursion if re-enabled
+                        if abs(phys_delta) < 1e-9:
+                            sweep_dir = 1.0
+                        else:
+                            sweep_dir = 1.0 if phys_delta > 0 else -1.0
+                        # Absolute head yaws (same frame as body_yaw_deg).
+                        first_deg = max(-60.0, min(60.0,
+                            body_yaw_deg + sweep_dir * HEAD_YAW_EXT_DEG))
+                        second_deg = max(-60.0, min(60.0,
+                            body_yaw_deg - sweep_dir * HEAD_YAW_EXT_DEG))
+                        head_first = self._guard_head_pose(
+                            pitch_deg=pdeg, yaw_deg=first_deg)
+                        head_second = self._guard_head_pose(
+                            pitch_deg=pdeg, yaw_deg=second_deg)
+                        head_neutral = self._guard_head_pose(
+                            pitch_deg=pdeg, yaw_deg=body_yaw_deg)
 
-                    N = _gs.head_sweeps_per_stop()
-                    head_total = _gs.head_sweep_time_s()
-                    HEAD_YAW_EXT_DEG = 20.0  # visible full rotation without strain
-                    head_plus = self._guard_head_pose(pitch_deg=pdeg, yaw_deg=+HEAD_YAW_EXT_DEG)
-                    head_minus = self._guard_head_pose(pitch_deg=pdeg, yaw_deg=-HEAD_YAW_EXT_DEG)
-                    head_neutral = self._guard_head_pose(pitch_deg=pdeg, yaw_deg=0.0)
-
-                    if N > 0 and head_plus is not None and head_total > 0 and head_plus is not None:
-                        per_half = head_total / (N * 2.0)
-                        for i in range(N):
-                            log.info("guard patrol head sweep %d/%d -> +%.0f deg (torso at %.2f)",
-                                     i+1, N, HEAD_YAW_EXT_DEG, body_yaw)
-                            reachy.goto_target(head=head_plus, body_yaw=sent_yaw, duration=per_half)
-
-                            log.info("guard patrol head sweep %d/%d -> -%.0f deg (torso at %.2f)",
-                                     i+1, N, HEAD_YAW_EXT_DEG, body_yaw)
-                            reachy.goto_target(head=head_minus, body_yaw=sent_yaw, duration=per_half)
-
-                        # center head for settle/capture
-                        if head_neutral is not None:
-                            reachy.goto_target(head=head_neutral, body_yaw=sent_yaw, duration=min(1.0, per_half))
-                except Exception:
-                    log.debug("guard head sweep sequence failed (non-fatal)", exc_info=True)
+                        if (n_sweeps > 0 and head_total > 0
+                                and head_first is not None
+                                and head_second is not None):
+                            per_half = head_total / (n_sweeps * 2.0)
+                            for i in range(n_sweeps):
+                                log.info(
+                                    "guard patrol head sweep %d/%d -> %+.1f deg "
+                                    "(body_face=%.1f°, phys_dir=%+.0f)",
+                                    i + 1, n_sweeps, first_deg, body_yaw_deg,
+                                    sweep_dir)
+                                reachy.goto_target(
+                                    head=head_first, body_yaw=sent_yaw,
+                                    duration=per_half)
+                                log.info(
+                                    "guard patrol head sweep %d/%d -> %+.1f deg "
+                                    "(body_face=%.1f°)",
+                                    i + 1, n_sweeps, second_deg, body_yaw_deg)
+                                reachy.goto_target(
+                                    head=head_second, body_yaw=sent_yaw,
+                                    duration=per_half)
+                            if head_neutral is not None:
+                                reachy.goto_target(
+                                    head=head_neutral, body_yaw=sent_yaw,
+                                    duration=min(1.0, per_half))
+                    except Exception:
+                        log.debug("guard head sweep sequence failed (non-fatal)",
+                                  exc_info=True)
 
                 # DIAGNOSTIC (panorama bug): after the move settles, read the
                 # robot back to see whether the base actually rotated. The SDK has
@@ -2087,6 +2274,7 @@ class Guardian:
             if frame is not None:
                 try:
                     _gframe["w"] = int(frame.shape[1])
+                    _gframe["h"] = int(frame.shape[0])
                 except Exception:
                     pass
             return frame
@@ -2150,9 +2338,13 @@ class Guardian:
             if frame is None:
                 return []
             try:
-                # Cadence-driven deep scan is left to the detector's own Haar
-                # gate; the patrol cadence is already slow (backoff delay).
-                dets = detector.detect(frame)
+                # Always deep_scan on patrol captures. Haar alone often misses
+                # people (profile, distance, partial body); YOLO only ran when
+                # Haar hit first, so gallery frames could look occupied while
+                # detections stayed empty. Patrol cadence is slow (~settle +
+                # pan_interval), so paying ~2–3s for YOLOv8n per look is fine.
+                # TieredDetector still degrades to Haar-only if YOLO is unavailable.
+                dets = detector.detect(frame, deep_scan=True)
             except Exception:
                 log.debug("guard detect failed (non-fatal)", exc_info=True)
                 return []
@@ -2177,7 +2369,114 @@ class Guardian:
                         gallery.mark_analyzed(_glast["id"])
                 except Exception:
                     log.debug("guard gallery annotate failed (non-fatal)", exc_info=True)
+            # Right antenna: step up on person, down when clear (2–3 hits → full).
+            if _guard_ants is not None and not self._motor_estop.is_set():
+                try:
+                    from ..guard.antennas import detections_include_person
+                    if _guard_ants.note_person(detections_include_person(dets)):
+                        _guard_ants.apply(reachy)
+                except Exception:
+                    log.debug("guard antenna CV update failed (non-fatal)",
+                              exc_info=True)
             return dets
+
+        def _center_on_person(det, *, steps: int = 3) -> None:
+            """Nudge body + head toward the person so they land near frame center.
+
+            Uses short co-rotated pans (no idle left/right head scan) plus
+            look_at_image. Re-detects between steps so the motion tracks the
+            real bbox, not a guess. Best-effort; never raises.
+            """
+            if reachy is None or det is None:
+                return
+            try:
+                from ..guard.antennas import detections_include_person
+                current = det
+                for i in range(max(1, int(steps))):
+                    # 1) Head look-at (mirrors x when body yaw is inverted).
+                    try:
+                        _track(current)
+                    except Exception:
+                        pass
+                    x, y, w, h = getattr(current, "bbox", (0, 0, 1, 1))
+                    fw = float(_gframe.get("w") or 1280)
+                    cx = float(x) + float(w) / 2.0
+                    # Image offset: -0.5 = left edge, +0.5 = right edge.
+                    offset = (cx / fw) - 0.5
+                    if abs(offset) < 0.05:
+                        log.info(
+                            "guard center-on-person: step %d centered (off=%.2f)",
+                            i + 1, offset)
+                        break
+                    # App body yaw: + = left. Person on left (offset<0) → +app.
+                    app_yaw = float(_gpos.get("body_yaw") or 0.0)
+                    # Gentler step: smaller max delta, longer move (less aggressive).
+                    app_step = max(-0.14, min(0.14, -offset * 0.35))
+                    ext = float(_extent.get("rad") or 0.6)
+                    new_app = max(-ext, min(ext, app_yaw + app_step))
+                    log.info(
+                        "guard center-on-person: step %d off=%.2f "
+                        "app_yaw %.2f -> %.2f",
+                        i + 1, offset, app_yaw, new_app)
+                    # Co-rotate body+head toward person; no random head scan.
+                    _pan_to(new_app, _gpos.get("head_hint") or "level",
+                            0.85, scan=False)
+                    # Re-detect for the next nudge.
+                    frame = _capture_frame()
+                    dets = _detect(frame) if frame is not None else []
+                    people = [
+                        d for d in (dets or [])
+                        if str(getattr(d, "label", "") or "").lower()
+                        in ("person", "face", "body", "people")
+                    ]
+                    if not people:
+                        break
+                    current = max(
+                        people,
+                        key=lambda d: (
+                            (getattr(d, "bbox", (0, 0, 0, 0))[2] or 0)
+                            * (getattr(d, "bbox", (0, 0, 0, 0))[3] or 0)
+                        ),
+                    )
+                # Final look-at after last pan.
+                try:
+                    _track(current)
+                except Exception:
+                    pass
+            except Exception:
+                log.debug("guard center-on-person failed (non-fatal)",
+                          exc_info=True)
+
+        def _on_person_lockon(detections) -> None:
+            """Once per lock-on: center on person, then antenna flourish."""
+            if reachy is None or self._motor_estop.is_set():
+                return
+            try:
+                from ..guard.antennas import detections_include_person
+                if not detections_include_person(detections):
+                    return
+                # Best person-like detection for centering.
+                people = [
+                    d for d in (detections or [])
+                    if str(getattr(d, "label", "") or "").lower()
+                    in ("person", "face", "body", "people")
+                ]
+                if people:
+                    best = max(
+                        people,
+                        key=lambda d: (
+                            (getattr(d, "bbox", (0, 0, 0, 0))[2] or 0)
+                            * (getattr(d, "bbox", (0, 0, 0, 0))[3] or 0)
+                        ),
+                    )
+                    _center_on_person(best, steps=2)
+                if _guard_ants is not None and not self._motor_estop.is_set():
+                    # One calm cycle (was 2) — less antenna thrash on lock-on.
+                    _guard_ants.flourish_lockon(
+                        reachy, sleep=time.sleep, cycles=1, half_s=0.35)
+            except Exception:
+                log.debug("guard person lock-on gesture failed (non-fatal)",
+                          exc_info=True)
 
         def _deep_pass(detections) -> None:
             """M99 — run the LLM-vision deep pass on the last captured frame and
@@ -2441,6 +2740,9 @@ class Guardian:
         # sleep/stop teardown, or an unexpected error). A normal wake afterwards
         # must behave exactly as before — conversation + expression motion rely
         # on auto body yaw being on.
+        # Ensure finally can always reference antennas even if setup aborts early.
+        if "_guard_ants" not in locals():
+            _guard_ants = None
         try:
             # M24/bug8 — read the cadence env FIRST, INSIDE the try. A malformed
             # REACHY_GUARD_SETTLE_S/REACHY_GUARD_BASE_DELAY_S raises ValueError
@@ -2488,8 +2790,13 @@ class Guardian:
                 _express_emotions = _gs.express_emotions()
                 _express_order = _gs.express_order()
                 _stand_straight = _gs.stand_up_straight()
-                _announce_on_det = _gs.announce_on_detection()
-                _announce_text = _gs.detection_announce_text()
+                # Optional announce knobs (may be absent on older settings modules).
+                _announce_on_det = bool(getattr(
+                    _gs, "announce_on_detection", lambda: True)())
+                _announce_text = str(getattr(
+                    _gs, "detection_announce_text",
+                    lambda: "Intruder detected, notifying owner of intrusion, uploading images")()
+                    or "Intruder detected, notifying owner of intrusion, uploading images")
             except Exception:
                 log.debug("guard settings read failed; using defaults",
                           exc_info=True)
@@ -2502,6 +2809,11 @@ class Guardian:
             # configured angle is the sweep's yaw extent each side of centre.
             base_delay = _pan_interval
             _sweep_plan = build_sweep_plan(yaw_extent=math.radians(_pan_angle_deg))
+            try:
+                _extent["rad"] = max(
+                    (abs(float(p[0])) for p in _sweep_plan), default=0.6)
+            except Exception:
+                _extent["rad"] = math.radians(_pan_angle_deg)
             # M99 — deep-pass budget per sweep (env, default 3; <=0 disables the
             # deep pass) and the worthiness predicate that defers 'quiet'-only
             # frames (a parked car) — both read fresh on each engage.
@@ -2531,12 +2843,20 @@ class Guardian:
                     base_delay=base_delay,
                     brisk_sweep_len=_brisk_len,
                     # On a detection the patrol announces + head-tracks the
-                    # person; it returns to panning only after this many seconds
-                    # without a match (default 3 min), announcing the return.
+                    # person; it returns to panning after lost-timeout without a
+                    # match, or after track_max_s even if still visible (so a
+                    # person in frame cannot freeze the sweep forever).
                     track_lost_timeout_s=float(
-                        os.environ.get("REACHY_GUARD_TRACK_TIMEOUT_S", "180")),
+                        os.environ.get("REACHY_GUARD_TRACK_TIMEOUT_S", "30")),
+                    track_max_s=float(
+                        os.environ.get("REACHY_GUARD_TRACK_MAX_S", "20")),
+                    track_poll_s=float(
+                        os.environ.get("REACHY_GUARD_TRACK_POLL_S", "2")),
                     track_return_announce="All clear. Returning to patrol.",
                     idle_primitive="attentive1",
+                    # First person lock-on: center body/head on them, then
+                    # antenna up/down flourish.
+                    on_lock_on=_on_person_lockon,
                     # Operator controls (guard.settings).
                     alert_emotions=_express_emotions,
                     express_on_detection=_express,
@@ -2668,9 +2988,14 @@ class Guardian:
                 # them so the MJPEG view stays fluid instead of stepping once per
                 # sweep (same thread = no new camera-reader concurrency).
                 try:
-                    delay = float(controller.delay)
+                    # Prefer sleep_after_step: short poll while tracking, backoff
+                    # while sweeping (do NOT use base_delay for lock-on).
+                    delay = float(controller.sleep_after_step())
                 except Exception:
-                    delay = 2.0
+                    try:
+                        delay = float(controller.delay)
+                    except Exception:
+                        delay = 2.0
                 stop_now = False
                 deadline = time.monotonic() + delay
                 # Mirror the outer loop's stop conditions so the wait can never
@@ -2685,6 +3010,17 @@ class Guardian:
                         stop_now = True
                         break
                     _publish_stream_frame()
+                    # Left antenna: mic level, ≤1 Hz, only when level delta moves.
+                    # Skip under e-stop — set_target would re-torque limp antennas.
+                    if (_guard_ants is not None
+                            and not self._motor_estop.is_set()
+                            and not self._guard_stop.is_set()):
+                        try:
+                            if _guard_ants.tick_mic(time.monotonic()):
+                                _guard_ants.apply(reachy)
+                        except Exception:
+                            log.debug("guard antenna mic tick failed (non-fatal)",
+                                      exc_info=True)
                 if stop_now:
                     break
         except Exception:
@@ -2697,6 +3033,15 @@ class Guardian:
             log.exception("guard patrol loop raised during setup/run; aborting "
                           "(auto body yaw restored in finally)")
         finally:
+            # Stow antennas on clean exit only. Under e-stop, apply() would
+            # re-command limp/disabled servos and look like "vibrating antennas".
+            if (_guard_ants is not None and reachy is not None
+                    and not self._motor_estop.is_set()):
+                try:
+                    _guard_ants.reset(stow=True)
+                    _guard_ants.apply(reachy)
+                except Exception:
+                    log.debug("guard antennas reset on exit failed", exc_info=True)
             # Hand the base back to the daemon's automatic body-yaw derivation so
             # normal conversation/expression behaviour resumes after guard exits.
             self._set_automatic_body_yaw(reachy, True)
@@ -2819,6 +3164,11 @@ class Guardian:
                 # lock: arm/disarm touch only the listener, which is independently
                 # thread-safe, and we don't want to hold the lock across it.
                 self._reconcile_wake_arm_for_conversation()
+                try:
+                    self._reconcile_wake_word_sleep_only()
+                except Exception:
+                    log.debug("wake-word sleep-only reconcile failed",
+                              exc_info=True)
                 with self._lifecycle_lock:
                     # Re-check under the lock: a sleep() may have landed between the
                     # wait and here.
@@ -2912,13 +3262,22 @@ class Guardian:
 
     def _handle_expressive_chat_wake(self, model_name: str,
                                      score: float) -> None:
-        """The historical persona-chat wake path (mode ``expressive_chat``).
+        """Persona-chat wake path (mode ``expressive_chat``) — Active only.
 
-        Moved VERBATIM out of ``_on_wake_event`` by M64 so the mode dispatch
-        has a named target per mode; behaviour is byte-identical to pre-M64.
-        ``score`` is unused today but kept so both mode handlers share one
-        signature (M65's ha_assist handler may want it).
+        Conversation is restricted to Active mode. Guard owns the robot when
+        engaged: a chat wake-word must NOT restart the conv loop (live repro
+        2026-07-12: hey_luna during Guard re-started chat while patrol ran).
+        Sleeping → wake into Active + chat is fine. ``score`` kept for handler
+        signature parity with ha_assist.
         """
+        # Hard gate: no conversation while Guard is engaged.
+        if self._guard_mode_active:
+            log.info(
+                "expressive chat wake ignored — guard mode engaged "
+                "(model=%s); conversation is Active-only",
+                model_name,
+            )
+            return
         # 2026-05-29 — whichever wake-word fired selects its persona FIRST, so
         # the greeting text + voice + the about-to-start conv session all match
         # the character the user summoned. Must run before the re-synth (so the
@@ -2945,17 +3304,12 @@ class Guardian:
             # if the full wake path takes longer to synth the spoken greeting).
             self._enqueue_wake_ack_flick()
         if state0 == State.SLEEPING:
-            self.wake(reason=f"wakeword:{model_name}")
+            self.wake(reason=f"wakeword:{model_name}", start_conversation=True)
         elif state0 == State.IDLE:
-            # User is summoning while we're already awake-but-not-listening.
-            # Re-enqueue a greet desire (so they get audible acknowledgement)
-            # AND if conv-app isn't alive, (re)start it via ConsciousHook.
-            # Also bump the activity file so the inactivity timer resets —
-            # the user is clearly active. We deliberately do NOT change state
-            # here: IDLE already means "awake, ready to listen".
-            log.info("re-greet from IDLE (wake=%s)", model_name)
-            # Full wake path for conversation engagement from IDLE
-            self.wake(reason=f"wakeword-idle:{model_name}")
+            # User is summoning while already awake-but-not-listening (Active).
+            # Re-greet + start conversation. Guard is already rejected above.
+            log.info("re-greet from IDLE (wake=%s) — Active conversation", model_name)
+            self.wake(reason=f"wakeword-idle:{model_name}", start_conversation=True)
             # Volume: a genuine wake-word fired while already awake (e.g. the
             # user had used the conv ``silence`` tool to mute). Restore to full
             # BEFORE the greet enqueue so the acknowledgement is audible — this
@@ -2963,7 +3317,7 @@ class Guardian:
             # advertises. Best-effort; cancels any in-flight fade too.
             self._restore_volume_on_wake()
             self._enqueue_greet_desire(reason=f"wakeword-idle:{model_name}")
-            self.conscious.start()
+            self._start_conversation(reason=f"wakeword-idle:{model_name}")
             try:
                 self.touch_activity()
             except Exception:
@@ -3512,6 +3866,86 @@ class Guardian:
             log.exception("conscious.is_active() raised; treating as inactive")
             return False
 
+    def _conversation_allowed(self) -> bool:
+        """Conversation is legal only in Active mode: awake, not guarding.
+
+        Operating Mode pads: Sleep / Guard / Puppet must not run chat.
+        Active == guardian awake (IDLE/LISTENING/…) without guard engaged.
+        """
+        if self._guard_mode_active:
+            return False
+        if self.state.current == State.SLEEPING:
+            return False
+        return True
+
+    def _start_conversation(self, *, reason: str = "") -> None:
+        """Start the conv loop only when Active-mode policy allows it."""
+        if not self._conversation_allowed():
+            log.info(
+                "conversation start blocked (reason=%s guard=%s state=%s) "
+                "— chat is Active-only",
+                reason, self._guard_mode_active,
+                getattr(self.state.current, "value", self.state.current),
+            )
+            return
+        try:
+            self.conscious.start()
+        except Exception:
+            log.exception("conscious.start failed (reason=%s)", reason)
+
+    def _stop_conversation(self, *, reason: str = "") -> None:
+        """Stop the conv loop and clear the activity heartbeat. Never raises."""
+        try:
+            self.conscious.stop()
+        except Exception:
+            log.exception("conscious.stop failed (reason=%s)", reason)
+        try:
+            from ..conscious.conv_activity import clear_conversation_activity
+            clear_conversation_activity()
+        except Exception:
+            log.debug("clear_conversation_activity failed (reason=%s)",
+                      reason, exc_info=True)
+        # Drop stale alive marker so UI doesn't show chat while stopped.
+        try:
+            from ..core.ephemeral_paths import path_for
+            p = path_for("conv_alive")
+            if p.exists():
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    def _enforce_conversation_active_only(self) -> None:
+        """Belt-and-braces: kill chat if it is running outside Active.
+
+        Covers races (wake-word restarting chat mid-guard enter, stuck
+        heartbeat after stop, etc.). Cheap; safe to call from the poll loop.
+        """
+        if self._conversation_allowed():
+            return
+        if not self._chat_active():
+            # Still clear a stale heartbeat so disarm logic doesn't thrash.
+            try:
+                age = conversation_activity_age_s()
+            except Exception:
+                age = None
+            if age is not None and age < 600:
+                try:
+                    from ..conscious.conv_activity import clear_conversation_activity
+                    clear_conversation_activity()
+                except Exception:
+                    pass
+            return
+        log.warning(
+            "conversation running outside Active (guard=%s state=%s) — stopping",
+            self._guard_mode_active,
+            getattr(self.state.current, "value", self.state.current),
+        )
+        self._stop_conversation(reason="enforce_active_only")
+        try:
+            self._arm_wake_word()
+        except Exception:
+            pass
+
     # Backwards-compat alias so any external caller (tests, other modules)
     # that still references _watchdog_loop keeps working. Schedule for
     # removal after one release cycle.
@@ -3642,6 +4076,15 @@ class Guardian:
             self._stop.wait(1.0)
             if self._stop.is_set():
                 continue
+            # Conversation never outside Active; wake-word only in Sleep.
+            try:
+                self._enforce_conversation_active_only()
+            except Exception:
+                log.debug("enforce conversation gate failed", exc_info=True)
+            try:
+                self._reconcile_wake_word_sleep_only()
+            except Exception:
+                log.debug("enforce wake-word sleep-only failed", exc_info=True)
             request_file = live_contracts.guardian_request_file()
             if not request_file.exists():
                 continue
@@ -3668,7 +4111,19 @@ class Guardian:
             if action == live_contracts.VERB_SLEEP:
                 self.sleep(reason=f"request:{reason}")
             elif action == live_contracts.VERB_WAKE:
-                self.wake(reason=f"request:{reason}")
+                # wake / wake:no_conv / wake:puppet — body-only for Puppet
+                # tools pad (motors up, no chat). Default starts conversation
+                # (Active tab / legacy /wake).
+                body_only = (arg or "").lower() in (
+                    "no_conv", "noconv", "puppet", "body",
+                )
+                self.wake(
+                    reason=f"request:{reason}",
+                    start_conversation=not body_only,
+                )
+                if body_only:
+                    # Ensure chat is down even if it was already running.
+                    self._stop_conversation(reason=f"wake_body_only:{arg}")
             elif action == live_contracts.VERB_KILL_MOTORS:
                 self.kill_motors(reason=f"request:{reason}")
             elif action == live_contracts.VERB_TERMINATE_CONV:
@@ -3693,8 +4148,10 @@ class Guardian:
                 # Idempotent for state, but for explicit UI clicks on the Guard
                 # tab we still want to re-trigger the entry animation/gesture
                 # even if already in guard mode.
+                # force=True: UI must not be silently ignored mid-conversation
+                # (LISTENING/…); voice path still uses force=False.
                 if not self._guard_mode_active:
-                    self._handle_guard_wake("webui")
+                    self._handle_guard_wake("webui", force=True)
                 else:
                     log.info("enter_guard verb: guard already active — re-triggering entry animation for UI click")
                     try:
@@ -3720,25 +4177,106 @@ class Guardian:
     def kill_motors(self, reason: str = "manual") -> bool:
         """M59.4 — disable motors NOW with NO goto_sleep animation.
 
-        Delegates the actual ``disable_motors()`` to the subconscious motor
-        owner (M1.7 single owner: we must NOT open a second ReachyMini). The
-        owner clears the desires queue + disables on its next loop tick. We
-        do NOT change the lifecycle state here — kill_motors is a motor
-        e-stop, not a sleep; the state machine stays where it is so a
-        subsequent desire/wake still routes normally.
+        Live bug (2026-07-12): e-stop only signalled the subconscious. When
+        SLEEPING (subconscious torn down) or Guard owned antennas, kill was a
+        no-op — antennas kept receiving ``set_target`` from the patrol mic tick
+        / exit-stow and vibrated after "Terminate motors".
+
+        Now:
+          1. Raise ``_motor_estop`` so patrol stops antenna/body writes.
+          2. Signal the guard patrol thread to exit immediately.
+          3. Signal subconscious if it is up.
+          4. Call ``disable_motors()`` on the shared Reachy handle if present
+             (covers no-subconscious / wedged-patrol cases).
+          5. Clear the desires queue.
+
+        Lifecycle state is unchanged (motor e-stop ≠ sleep).
         """
-        log.warning("kill_motors verb (reason=%s): signalling motor owner "
-                    "to disable (no animation)", reason)
-        subc = self._subconscious
-        if subc is None:
-            log.warning("kill_motors: no subconscious running; nothing to disable")
-            return False
+        log.warning("kill_motors verb (reason=%s): e-stop — stop writers + disable",
+                    reason)
+        ok = False
+        # 1) Freeze all motor-writing paths (patrol antennas, pans, finally).
+        self._motor_estop.set()
+        # 2) Stop guard patrol ASAP (it is the antenna driver in Guard).
         try:
-            subc.request_kill_motors()
+            self._guard_stop.set()
+            if self._guard_mode_active:
+                # Soft clear: loop exits on _guard_stop / _guard_mode_active.
+                # Avoid full _exit_guard_mode (announce + stow motors) under e-stop.
+                self._guard_mode_active = False
+                self._guard_suppress_ambient = False
+                self._guard_locked_on = False
+                self._guard_tracked_label = None
+                try:
+                    self._publish_guard_state(False)
+                except Exception:
+                    pass
+                ok = True
+                log.warning("kill_motors: guard patrol signalled stop (no antenna stow)")
         except Exception:
-            log.exception("kill_motors: request_kill_motors raised")
-            return False
-        return True
+            log.exception("kill_motors: guard stop failed (non-fatal)")
+        # 3) Subconscious motor-owner path (when awake).
+        subc = self._subconscious
+        if subc is not None:
+            try:
+                subc.request_kill_motors()
+                ok = True
+            except Exception:
+                log.exception("kill_motors: request_kill_motors raised")
+        # 4) Direct disable on shared handle — required when subconscious is
+        # gone (SLEEPING) or patrol was the only writer. Retry + antenna IDs
+        # (live: disable can fail mid-reconnect with ConnectionError while
+        # wake_up still re-torques antennas).
+        reachy = self._reachy
+        if reachy is not None:
+            try:
+                cancel = getattr(reachy, "cancel_move", None)
+                if callable(cancel):
+                    try:
+                        cancel()
+                    except Exception:
+                        pass
+                dis = getattr(reachy, "disable_motors", None)
+                if callable(dis):
+                    for attempt in range(3):
+                        try:
+                            dis()
+                            ok = True
+                            log.warning(
+                                "kill_motors: disable_motors() on shared handle "
+                                "(attempt %d)", attempt + 1)
+                            break
+                        except Exception:
+                            log.warning(
+                                "kill_motors: shared disable attempt %d failed",
+                                attempt + 1, exc_info=True)
+                            time.sleep(0.15)
+                    try:
+                        dis(ids=["left_antenna", "right_antenna"])
+                        ok = True
+                        log.warning(
+                            "kill_motors: antenna torque-off on shared handle")
+                    except Exception:
+                        log.debug(
+                            "kill_motors: antenna-only disable failed",
+                            exc_info=True)
+            except Exception:
+                log.exception("kill_motors: shared-handle disable_motors failed")
+        # 5) Drop any queued motion that would re-energize after e-stop.
+        try:
+            self.queue.clear()
+            ok = True
+        except Exception:
+            log.exception("kill_motors: queue clear failed")
+        try:
+            from ..subconscious import motor_state
+            motor_state.write_motors_resting()
+        except Exception:
+            log.debug("kill_motors: write_motors_resting failed", exc_info=True)
+        if not ok:
+            log.warning("kill_motors: no motor handle and no subconscious — "
+                        "nothing to disable")
+        return ok
 
     def terminate_conv(self, reason: str = "manual") -> bool:
         """M59.5 — kill the conversation process, then re-arm the wakeword.
@@ -3751,6 +4289,9 @@ class Guardian:
         re-publishes wake_word_armed=True.
         """
         log.warning("terminate_conv verb (reason=%s)", reason)
+        # Folded in-process conv (M62): stop the hook thread. systemd/PID
+        # path below still covers the separate conversation service.
+        self._stop_conversation(reason=f"terminate_conv:{reason}")
         pid = live_contracts.read_conv_pid()
         if pid is None:
             log.warning("terminate_conv: no conv PID on file; nothing to kill")
@@ -3762,32 +4303,22 @@ class Guardian:
                 log.info("terminate_conv: conv pid=%d already gone", pid)
             except Exception:
                 log.exception("terminate_conv: os.kill(%s) failed", pid)
-        # M59.7 — the conversation process is dead, so re-arm the wake-word
-        # (route mic frames to the detectors again) — this is terminate_conv's
-        # whole purpose: let the user re-summon by voice. Do it before the
-        # re-arm transitions so the published state carries wake_word_armed=True.
-        self._arm_wake_word()
-        # Re-arm: normalise to a listening state if we're awake. From a
-        # mid-interaction state (LISTENING/THINKING/SPEAKING) drop back to
-        # IDLE first (the only legal common ancestor), then to LISTENING.
+        # Wake-word is Sleep-only. If still awake after hang-up, stay disarmed
+        # (operator re-summons from Sleep via voice, or Active via WebUI).
+        # If already SLEEPING, arm so the mic path back to Active works.
+        if self.state.current == State.SLEEPING:
+            self._arm_wake_word()
+        else:
+            self._disarm_wake_word()
+        # Normalise mid-interaction → IDLE (awake, no open-mic wake-word).
         try:
             cur = self.state.current
             if cur == State.SLEEPING:
-                # Asleep: nothing to re-arm beyond re-publishing armed state.
                 pass
-            elif cur == State.LISTENING:
-                pass  # already armed + listening
-            else:
-                if cur != State.IDLE:
-                    self.state.transition(State.IDLE, reason=f"terminate_conv:{reason}")
-                self.state.transition(
-                    State.LISTENING, reason=f"terminate_conv:{reason}:rearm",
-                )
+            elif cur != State.IDLE:
+                self.state.transition(State.IDLE, reason=f"terminate_conv:{reason}")
         except Exception:
-            log.exception("terminate_conv: re-arm transition failed")
-        # Belt-and-braces explicit publish (transitions already publish via
-        # the listener, but if we took no transition we still want a fresh
-        # wake_word_armed=True heartbeat out).
+            log.exception("terminate_conv: state normalise failed")
         self._publish_state()
         return True
 

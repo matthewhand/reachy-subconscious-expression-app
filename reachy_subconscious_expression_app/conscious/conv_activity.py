@@ -67,3 +67,16 @@ def conversation_activity_age_s() -> float:
     except Exception:
         log.debug("conversation_activity_age_s failed", exc_info=True)
         return float("inf")
+
+
+def clear_conversation_activity() -> None:
+    """Drop the conversation heartbeat so "conv live" consumers release.
+
+    Used when entering guard mode (or other non-chat postures) so a stale
+    touchpoint cannot keep wake-word disarmed / motor-nap deferred after
+    ``conscious.stop()``. Best-effort; never raises.
+    """
+    try:
+        CONV_ACTIVITY_FILE.unlink(missing_ok=True)
+    except Exception:
+        log.debug("clear_conversation_activity failed", exc_info=True)
