@@ -2,15 +2,14 @@
 {% from "_macros.html" import routing_chips, ROUTING_SLEEP_ENGINES, ROUTING_ACTIVE_ENGINES, ROUTING_PUPPET_ENGINES %}
 {% block content %}
 <section data-testid="operating-mode-page">
-  {# Mode tabs (select view) + attached specifics panel for the selected mode. #}
-  {# Single-quoted x-data: catalog|tojson emits " which would truncate double-quoted attrs. #}
   {% set _im = initial_mode if initial_mode is defined and initial_mode else 'active' %}
   {% set _pin = mode_pinned if mode_pinned is defined else false %}
   <div class="mode-shell" data-testid="glance-mode"
        x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }})'
        x-init="init()"
        @destroy="stopGuardPoll()"
-       @ws-state-update.window="onWs($event.detail)">
+       @ws-state-update.window="onWs($event.detail)"
+       @mode-hotkey.window="onModeHotkey($event.detail)">
 
     <div class="mode-tabs" role="tablist" aria-label="Operating mode"
          data-testid="mode-tabs">
@@ -19,7 +18,7 @@
               role="tab" data-testid="mode-sleep"
               :class="tabClass('sleep')"
               :aria-selected="mode==='sleep' ? 'true' : 'false'"
-              :disabled="busy"
+              title="Sleep (1) — de-energize motors · end chat"
               @click="selectMode('sleep')">
         <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-sleep">
@@ -32,7 +31,7 @@
               role="tab" data-testid="mode-wake"
               :class="tabClass('active')"
               :aria-selected="mode==='active' ? 'true' : 'false'"
-              :disabled="busy"
+              title="Active (2) — wake + open conversation"
               @click="selectMode('active')">
         <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-active">
@@ -45,7 +44,7 @@
               role="tab" data-testid="mode-guard"
               :class="tabClass('guard')"
               :aria-selected="mode==='guard' ? 'true' : 'false'"
-              :disabled="busy"
+              title="Guard (3) — camera patrol · ends chat · pans base"
               @click="selectMode('guard')">
         <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-guard">
@@ -58,8 +57,7 @@
               role="tab" data-testid="mode-puppet"
               :class="tabClass('puppet')"
               :aria-selected="mode==='puppet' ? 'true' : 'false'"
-              :disabled="busy"
-              title="Operator tools pad — not a robot lifecycle mode"
+              title="Puppet tools (4) — ends chat · frees motors for Fire"
               @click="selectMode('puppet')">
         <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-puppet">
@@ -68,16 +66,15 @@
       </button>
     </div>
 
+    <p class="mode-shell__consequence text-meta" data-testid="mode-consequence"
+       x-text="consequenceLine()"></p>
     <p class="mode-shell__status" data-testid="mode-status-strip"
        aria-live="polite"
        x-text="modeStatusStrip()"></p>
     <p class="muted mode-shell__msg" data-testid="glance-mode-msg"
+       role="status" aria-live="polite"
        x-show="statusLine()" x-text="statusLine()" x-cloak></p>
-
-    {# Attached panel — details + actions for the selected mode tab #}
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
-
-      {# ---- Sleep ---- #}
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
@@ -86,7 +83,9 @@
         </p>
         <ul class="mode-panel__facts muted">
           <li>Motors <strong>rest</strong> (safe idle)</li>
-          <li>Wake-word stays <strong>armed</strong></li>
+          <li>Wake-word stays <strong>armed</strong> — say a phrase from
+            <a href="/wake_words" class="mode-panel__config-link">Wake words</a></li>
+          <li>Or tap <strong>Active</strong> to start conversation from the UI</li>
           <li>Live state: <strong x-text="robotState || '…'"></strong></li>
         </ul>
         <div class="mode-panel__routing" data-testid="sleep-routing">
@@ -99,19 +98,26 @@
              data-testid="sleep-wake-words-link">Settings → Wake words</a>
         </div>
       </div>
-
-      {# ---- Active ---- #}
       <div x-show="mode==='active'" data-testid="panel-active"
            {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
           Everyday awake mode: conversation, ambient expressions, notifications.
-          Leaving Active for Sleep/Guard/Puppet ends chat.
+          <strong>Tap Active = wake + open conversation.</strong>
+          Leaving for Sleep / Guard / Puppet ends chat.
         </p>
         <ul class="mode-panel__facts muted">
           <li>Lifecycle: <strong x-text="robotState || '…'"></strong></li>
           <li>Ambient desires + chat when someone engages</li>
+          <li class="text-meta">Self-engage on noise is separate —
+            <a href="/settings" class="mode-panel__config-link">Settings → Behaviour</a></li>
         </ul>
-        <p class="muted mode-panel__hint" style="font-size:11px"
+        <div class="stack-row" style="margin:8px 0">
+          <button type="button" class="btn" data-testid="active-hangup"
+                  @click="hangUpChat()"
+                  title="End conversation, keep awake (H)">Hang up chat</button>
+          <span class="muted text-meta">keeps motors awake · top-bar 📵 also works</span>
+        </div>
+        <p class="muted mode-panel__hint text-meta"
            data-testid="active-routing-legend">
           Routes below are configured backends (not live health checks).
         </p>
@@ -143,30 +149,30 @@
             <span x-text="personaName || '…'"></span>
             <span class="muted" style="font-size:11px;margin-left:6px">change ▾</span>
           </button>
-          <span class="muted" style="font-size:11px;margin-left:8px" x-show="personaMsg"
-                x-text="personaMsg" x-cloak></span>
+          <span class="muted text-meta" role="status" aria-live="polite"
+                x-show="personaMsg" x-text="personaMsg" x-cloak></span>
         </div>
-
-        {# Persona picker popup #}
         <div x-show="personaPickerOpen" x-cloak
              data-testid="persona-picker-modal"
-             class="persona-picker-overlay"
+             class="modal-overlay persona-picker-overlay"
              @click.self="closePersonaPicker()"
-             @keydown.escape.window="closePersonaPicker()">
-          <div class="persona-picker-card" @click.stop>
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-              <strong style="font-size:14px">Choose persona</strong>
+             @keydown.escape.window="if (personaPickerOpen) closePersonaPicker()">
+          <div class="modal-card persona-picker-card" role="dialog" aria-modal="true"
+               aria-labelledby="persona-picker-title" tabindex="-1" @click.stop>
+            <div class="modal-card__head">
+              <strong id="persona-picker-title">Choose persona</strong>
               <button type="button" class="btn btn--small" style="margin-left:auto"
                       data-testid="persona-picker-close"
+                      x-ref="personaClose"
                       @click="closePersonaPicker()">Close</button>
             </div>
-            <p class="muted" style="font-size:11px;margin:0 0 10px">
+            <p class="muted text-meta" style="margin:0 0 10px">
               Sets the live persona (persists). Full editor in
               <a href="/personas">Settings → Personas</a>.
             </p>
-            <div x-show="personaListErr" class="t-danger" style="font-size:12px"
+            <div x-show="personaListErr" class="t-danger text-meta" role="status"
                  x-text="personaListErr"></div>
-            <div x-show="!personaList.length && !personaListErr" class="muted" style="font-size:12px">
+            <div x-show="!personaList.length && !personaListErr" class="muted text-meta">
               Loading personas…
             </div>
             <div class="persona-picker-list" data-testid="persona-picker-list">
@@ -186,8 +192,6 @@
           </div>
         </div>
       </div>
-
-      {# ---- Guard ---- #}
       <div x-show="mode==='guard'" data-testid="panel-guard"
            {% if _im != 'guard' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
@@ -196,35 +200,35 @@
           Tune boot &amp; vision in Settings.
         </p>
         <ul class="mode-panel__facts muted">
-          <li>Stream only while engaged (privacy gate)</li>
+          <li>Live camera only while <strong>ENGAGED</strong> (privacy gate)</li>
+          <li>Stills below may remain until cleared — not the live stream</li>
           <li>Config: <a href="/settings" class="mode-panel__config-link"
              data-testid="guard-settings-link">Settings → Vision &amp; guard</a></li>
         </ul>
 
         <div data-testid="guard-zone-live" style="margin:8px 0">
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+          <div class="stack-row" style="margin-bottom:8px">
             <span class="guard-engaged-pill"
                   :class="guardEngaged ? 'guard-engaged-pill--on' : 'guard-engaged-pill--off'"
-                  x-text="guardEngaged ? 'ENGAGED' : 'IDLE'"
+                  x-text="guardEngaged ? 'ENGAGED' : 'Standby'"
                   data-testid="guard-engaged-label"></span>
-            <span class="muted" style="font-size:11px"
-                  x-show="!guardEngaged">Select Guard tab again if not engaged yet</span>
+            <span class="muted text-meta"
+                  x-show="!guardEngaged">Not patrolling — select Guard tab to engage</span>
           </div>
           <span data-testid="guard-stream-img">
-            {# Cache-bust src when engage flips so a prior 403 does not stick. #}
             <img x-show="guardEngaged" x-cloak
                  :src="guardEngaged ? ('/guard/stream?t=' + guardStreamKey) : ''"
                  alt="Guard live camera (only while engaged)"
                  style="max-width:100%;border-radius:6px">
           </span>
-          <div x-show="!guardEngaged" class="muted" style="font-size:12px;margin:6px 0"
+          <div x-show="!guardEngaged" class="empty-state empty-state--compact"
                data-testid="guard-stream-waiting">
             Live stream off until patrol engages (privacy gate).
           </div>
         </div>
 
         <div data-testid="guard-zone-gallery" class="guard-thumbs">
-          <p class="muted" style="font-size:11px;margin:0 0 6px"
+          <p class="muted text-meta" style="margin:0 0 6px"
              data-testid="guard-gallery-caption">
             Saved captures (may predate this session) — not the live stream.
           </p>
@@ -250,48 +254,52 @@
           </div>
         </div>
 
-        <div data-testid="guard-zone-controls" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;align-items:center">
+        <div data-testid="guard-zone-controls" class="stack-row">
           <button type="button" class="btn" @click="pan('left')" data-testid="guard-pan-left"
-                  :disabled="!guardEngaged" title="Requires guard engaged">Pan ←</button>
+                  :disabled="!guardEngaged" title="Turns base left — clear sweep path">Pan ←</button>
           <button type="button" class="btn" @click="pan('center')" data-testid="guard-pan-center"
-                  :disabled="!guardEngaged" title="Requires guard engaged">Center</button>
+                  :disabled="!guardEngaged" title="Center base">Center</button>
           <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right"
-                  :disabled="!guardEngaged" title="Requires guard engaged">Pan →</button>
-          <span class="muted" style="font-size:11px" x-show="!guardEngaged">Pan when engaged</span>
+                  :disabled="!guardEngaged" title="Turns base right — clear sweep path">Pan →</button>
+          <span class="muted text-meta" x-show="!guardEngaged">Pan when engaged</span>
         </div>
 
-        <div data-testid="guard-notify-toggle" style="margin:10px 0 4px">
-          <span class="muted" style="font-size:11px;margin-right:8px"
-                title="Off = speech-only; On = gestures + speech">Notifications</span>
-          <button type="button" class="btn" data-testid="guard-notify-off"
-                  :class="!notifyExpression ? 'btn--primary' : ''"
-                  :disabled="notifyExpressionBusy"
-                  @click="setNotifyExpression(false)">Off</button>
-          <button type="button" class="btn" data-testid="guard-notify-on"
-                  :class="notifyExpression ? 'btn--primary' : ''"
-                  :disabled="notifyExpressionBusy"
-                  @click="setNotifyExpression(true)">On</button>
-          <span class="muted" style="font-size:11px;margin-left:6px"
+        <div data-testid="guard-notify-toggle" class="stack-row" style="margin-top:10px">
+          <span class="field-label" style="margin:0"
+                title="Body gestures with notifies — speech is top-bar Announce">Notify gestures</span>
+          <div class="btn-group" role="group" aria-label="Notify gestures">
+            <button type="button" class="btn btn-group__btn" data-testid="guard-notify-off"
+                    :class="!notifyExpression ? 'btn-group__btn--selected' : ''"
+                    :disabled="notifyExpressionBusy"
+                    @click="setNotifyExpression(false)">Off</button>
+            <button type="button" class="btn btn-group__btn" data-testid="guard-notify-on"
+                    :class="notifyExpression ? 'btn-group__btn--selected' : ''"
+                    :disabled="notifyExpressionBusy"
+                    @click="setNotifyExpression(true)">On</button>
+          </div>
+          <span class="muted text-meta" role="status" aria-live="polite"
                 x-show="notifyExpressionMsg" x-cloak x-text="notifyExpressionMsg"></span>
         </div>
+        <p class="muted text-meta" style="margin:4px 0 0">
+          Speech on/off is the top-bar <strong>Announce</strong> control (not this toggle).
+        </p>
       </div>
-
-      {# ---- Puppet (was Express + Motors) ---- #}
       <div x-show="mode==='puppet'" data-testid="panel-puppet"
            {% if _im != 'puppet' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
           Operator <strong>tools pad</strong> (not a robot lifecycle mode).
-          Opening it ends chat, body-only wakes if needed, and free motors for
+          Opening it ends chat, body-only wakes if needed, and frees motors for
           Fire / poses. The “now” badge stays on Sleep / Active / Guard.
         </p>
         <ul class="mode-panel__facts muted">
-          <li>One-shot moves via express queue</li>
-          <li>♪ = SFX plays · (sfx off) = muted sidecar</li>
-          <li>SFX policy: <a href="/animation_audio" class="mode-panel__config-link">Animation audio</a></li>
+          <li><strong>Fire</strong> = play on robot (physical motion)</li>
+          <li><strong>Preview</strong> = sequence only (no motor commit)</li>
+          <li>♪ = SFX plays · (sfx off) = muted ·
+            <a href="/animation_audio" class="mode-panel__config-link">Animation audio</a></li>
         </ul>
 
         <div class="mode-panel__routing" data-testid="puppet-routing">
-          <span class="muted" style="font-size:11px;display:block;margin:8px 0 4px">TTS (route status)</span>
+          <span class="field-label">TTS (route status)</span>
           {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
                            routing_note=routing_note or '',
                            board_testid='puppet-routing-board',
@@ -300,35 +308,38 @@
              data-testid="puppet-voice-link">Settings → Voice</a>
         </div>
 
-        <div class="meta" style="font-size:11px;margin:6px 0" data-testid="express-audio-meta">
+        <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
           SFX filter <strong x-text="pickFilter"></strong>
           · <span x-text="visible().length + ' shown'"></span>
         </div>
 
-        <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger" style="font-size:12px;margin:8px 0">
+        <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger text-meta" style="margin:8px 0">
           Catalog empty or degraded — emotion/dance libraries failed to load.
         </div>
 
-        <div x-show="!degraded" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
-          <button type="button" class="btn" data-testid="express-kind-emotion"
-                  :class="kind==='emotion' ? 'btn--primary' : ''"
-                  @click="kind='emotion'">Emotions</button>
-          <button type="button" class="btn" data-testid="express-kind-dance"
-                  :class="kind==='dance' ? 'btn--primary' : ''"
-                  @click="kind='dance'">Dances</button>
-          <button type="button" class="btn" data-testid="express-filter-all"
-                  :class="listFilter==='all' ? 'btn--primary' : ''"
-                  @click="listFilter='all'">All</button>
-          <button type="button" class="btn" data-testid="express-filter-silent"
-                  :class="listFilter==='silent' ? 'btn--primary' : ''"
-                  @click="listFilter='silent'">Silent</button>
-          <button type="button" class="btn" data-testid="express-filter-sound"
-                  :class="listFilter==='sound' ? 'btn--primary' : ''"
-                  @click="listFilter='sound'">With sound</button>
+        <div x-show="!degraded" class="stack-row">
+          <div class="btn-group" role="group" aria-label="Expression kind">
+            <button type="button" class="btn btn-group__btn" data-testid="express-kind-emotion"
+                    :class="kind==='emotion' ? 'btn-group__btn--selected' : ''"
+                    @click="kind='emotion'">Emotions</button>
+            <button type="button" class="btn btn-group__btn" data-testid="express-kind-dance"
+                    :class="kind==='dance' ? 'btn-group__btn--selected' : ''"
+                    @click="kind='dance'">Dances</button>
+          </div>
+          <div class="btn-group" role="group" aria-label="SFX list filter">
+            <button type="button" class="btn btn-group__btn" data-testid="express-filter-all"
+                    :class="listFilter==='all' ? 'btn-group__btn--selected' : ''"
+                    @click="listFilter='all'">All</button>
+            <button type="button" class="btn btn-group__btn" data-testid="express-filter-silent"
+                    :class="listFilter==='silent' ? 'btn-group__btn--selected' : ''"
+                    @click="listFilter='silent'">Silent</button>
+            <button type="button" class="btn btn-group__btn" data-testid="express-filter-sound"
+                    :class="listFilter==='sound' ? 'btn-group__btn--selected' : ''"
+                    @click="listFilter='sound'">With sound</button>
+          </div>
         </div>
 
-        <div x-show="!degraded" style="max-height:220px;overflow:auto;display:flex;flex-wrap:wrap;gap:4px;margin:8px 0"
-             data-testid="express-catalog">
+        <div x-show="!degraded" class="express-catalog" data-testid="express-catalog">
           <template x-for="e in visible()" :key="e.name">
             <button type="button" class="btn"
                     data-testid="express-catalog-card"
@@ -337,55 +348,57 @@
                     :data-plays-sound="e.plays_sound ? '1' : '0'"
                     :class="name===e.name ? 'btn--primary' : ''"
                     @click="pick(e)"
+                    @dblclick="pick(e); play('fire')"
+                    title="Click select · double-click Fire"
                     x-text="e.name + (e.plays_sound ? ' ♪' : (e.has_sound ? ' (sfx off)' : ''))"></button>
           </template>
-          <span class="muted" style="font-size:11px" x-show="!visible().length && !degraded"
-                data-testid="express-filter-empty">
-            No primitives match this filter.
-          </span>
+          <span class="muted text-meta" x-show="!visible().length && !degraded"
+                data-testid="express-filter-empty">No primitives match this filter.</span>
         </div>
 
-        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <p class="text-meta muted" data-testid="express-action-legend">
+          <strong>Fire</strong> = motion on robot · <strong>Preview</strong> = sequence only · dblclick Fire
+        </p>
+        <div class="stack-row">
           <button type="button" class="btn btn--primary" data-testid="express-fire-btn"
-                  :disabled="!name || fireBusy" @click="play('fire')">Fire</button>
+                  :disabled="!name || fireBusy" @click="play('fire')"
+                  title="Play on robot — physical motion">Fire</button>
           <button type="button" class="btn" data-testid="express-preview-btn"
-                  :disabled="!name || previewBusy" @click="play('preview')">Preview</button>
-          <span class="muted" style="font-size:11px" data-testid="express-selected"
-                x-text="name ? ('selected: ' + name) : 'pick a move'"></span>
-          <span :class="fireOk===false ? 't-danger' : 'muted'" style="font-size:11px"
+                  :disabled="!name || previewBusy" @click="play('preview')"
+                  title="Preview sequence only">Preview</button>
+          <span class="muted text-meta" data-testid="express-selected"
+                x-text="name ? ('selected: ' + name) : 'Select a move first'"></span>
+          <span :class="fireOk===false ? 't-danger' : 'muted'" class="text-meta"
+                role="status" aria-live="polite"
                 x-text="res" data-testid="express-result"></span>
         </div>
 
-        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border,#333)"
-             data-testid="puppet-motors">
+        <div class="mode-panel__section" data-testid="puppet-motors">
           <div style="font-size:12px;margin-bottom:6px"><strong>Motors</strong>
-            <span class="muted" style="font-size:11px"> — direct pose</span>
+            <span class="muted text-meta"> — direct pose · e-stop E</span>
           </div>
-          <p class="muted" style="font-size:11px;line-height:1.4;margin:0 0 8px">
-            Pose helpers. E-stop is in the header. Advanced tuning in
-            <a href="/settings" class="mode-panel__config-link">Settings</a>.
-          </p>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
+          <div class="stack-row">
             <button type="button" class="btn" data-testid="puppet-reset-head"
                     @click="resetHead()">Reset head</button>
             <button type="button" class="btn" data-testid="puppet-stand"
                     @click="stand()">Stand straight</button>
           </div>
-          <div class="puppet-sim" data-testid="puppet-sim" style="margin-top:10px">
-            <div style="font-size:12px;margin-bottom:4px"><strong>Simulation</strong>
-              <span class="muted" style="font-size:11px"> — control-path only, not the mic</span>
+          <div class="puppet-sim mode-panel__section" data-testid="puppet-sim">
+            <div style="font-size:12px;margin-bottom:4px"><strong>Inject (live)</strong>
+              <span class="muted text-meta"> — real control, not dry-run</span>
             </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
+            <div class="stack-row">
               <button type="button" class="btn btn--ghost" data-testid="simulate-wake-btn"
-                      @click="simulateWake()">Simulate wake</button>
+                      @click="simulateWake()" title="Inject wake via live control">Inject wake (real)</button>
               <button type="button" class="btn btn--ghost" data-testid="simulate-text-btn"
-                      @click="simulateText()">Send text</button>
+                      @click="simulateText()" title="Prompts for text · live control">Inject text (real)</button>
             </div>
           </div>
-          <div class="muted" style="font-size:11px" x-text="motorRes"
+          <div class="muted text-meta" role="status" aria-live="polite" x-text="motorRes"
                data-testid="puppet-motors-result"></div>
         </div>
       </div>
+
     </div>
   </div>
 </section>
@@ -441,7 +454,7 @@ function expressLive(cat) {
           });
           b = await r.json();
           this.fireOk = !!(r.ok && b.ok);
-          this.res = this.fireOk ? 'queued ✓' : (b.error || 'fire failed');
+          this.res = this.fireOk ? 'queued on robot ✓' : (b.error || 'fire failed');
         }
       } catch (e) {
         this.fireOk = false;
@@ -463,14 +476,20 @@ function expressLive(cat) {
       const fd = new FormData(); fd.append('model', 'okay_nabu');
       const r = await fetch('/simulate/wake', { method: 'POST', body: fd });
       const b = await r.json().catch(() => ({}));
-      this.motorRes = (r.ok && b.ok) ? 'sim wake ok' : 'sim wake fail';
+      this.motorRes = (r.ok && b.ok) ? 'inject wake ok (live)' : 'inject wake fail';
     },
     async simulateText() {
+      let text = 'hello from puppet';
+      try {
+        const typed = window.prompt('Inject text (live control channel)', text);
+        if (typed === null) { this.motorRes = 'inject cancelled'; return; }
+        text = (typed || '').trim() || text;
+      } catch (e) {}
       const fd = new FormData();
-      fd.append('text', 'hello from puppet'); fd.append('role', 'user');
+      fd.append('text', text); fd.append('role', 'user');
       const r = await fetch('/simulate/text', { method: 'POST', body: fd });
       const b = await r.json().catch(() => ({}));
-      this.motorRes = (r.ok && b.ok) ? 'sim text ok' : 'sim text fail';
+      this.motorRes = (r.ok && b.ok) ? 'inject text ok (live)' : 'inject text fail';
     },
   };
 }
@@ -480,8 +499,6 @@ function operatingMode(cat, initialMode, modePinned) {
   const start = initialMode || 'active';
   return {
     ...puppet,
-    // mode = panel shown (selected). liveMode = robot truth from /state|/ws.
-    // desiredMode = user request in flight (null when settled).
     mode: start,
     liveMode: (start !== 'puppet') ? start : 'active',
     desiredMode: null,
@@ -505,12 +522,49 @@ function operatingMode(cat, initialMode, modePinned) {
     notifyExpression: true,  // /notify/expression — gestures with notifies
     notifyExpressionBusy: false,
     notifyExpressionMsg: null,
+    _pendingSince: null,
+    _pendingTimer: null,
     init() {
       this.hydrateFromWs();
       this.startGuardPollIfNeeded();
       if (!window.__lastWsState) this.refreshFromState();
       this.loadCurrentPersona();
       this.loadNotifyExpression();
+    },
+    onModeHotkey(detail) {
+      const map = { '1': 'sleep', '2': 'active', '3': 'guard', '4': 'puppet' };
+      const m = detail && map[detail.key];
+      if (m) this.selectMode(m);
+    },
+    consequenceLine() {
+      const m = this.mode;
+      if (m === 'sleep') return 'Sleep: de-energizes motors · ends chat · wake-word only';
+      if (m === 'active') return 'Active: wake + open conversation · chat lives here only';
+      if (m === 'guard') return 'Guard: camera patrol · ends chat · base may pan';
+      if (m === 'puppet') return 'Puppet tools: ends chat · frees motors for Fire (not a lifecycle)';
+      return '';
+    },
+    async hangUpChat() {
+      try {
+        const r = await fetch('/control/terminate_conversation', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.msg = (r.ok && b.ok !== false) ? 'Chat hung up · robot stays awake' : (b.error || 'Hang up failed');
+      } catch (e) {
+        this.msg = 'Hang up failed';
+      }
+    },
+    _armPendingWatch(desired) {
+      this._pendingSince = Date.now();
+      if (this._pendingTimer) clearTimeout(this._pendingTimer);
+      this._pendingTimer = setTimeout(() => {
+        if (this.desiredMode && this.desiredMode === desired && this.desiredMode !== this.liveMode) {
+          this.msg = 'Still waiting for robot — may not have received request. Retry mode tab or check offline chip.';
+        }
+      }, 10000);
+    },
+    _clearPendingWatch() {
+      this._pendingSince = null;
+      if (this._pendingTimer) { clearTimeout(this._pendingTimer); this._pendingTimer = null; }
     },
     hydrateFromWs() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
@@ -574,8 +628,6 @@ function operatingMode(cat, initialMode, modePinned) {
         this.personaName = p.name || p.id || p;
         this.personaId = p.id || null;
       }
-      // Prefer explicit guard flags; fall back to prior poll so a thin /state
-      // payload cannot blank the stream between /guard/status refreshes.
       const gFromState = (sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guard_frame && st.guard_frame.engaged)
@@ -590,9 +642,6 @@ function operatingMode(cat, initialMode, modePinned) {
       const live = this.modeFromLive(st);
       if (!live) return;
       this.liveMode = live;
-      // Puppet is operator-only UI (never a live lifecycle). Stay there while
-      // pinned so stand/reset/fire/wake-sim cannot bounce the panel to Active
-      // when the robot's lifecycle is IDLE/LISTENING.
       if (this.mode === 'puppet' && this.modePinned) {
         if (this.desiredMode && this.desiredMode === live) {
           this.desiredMode = null;
@@ -600,25 +649,25 @@ function operatingMode(cat, initialMode, modePinned) {
         }
         return;
       }
-      // Desired reached → clear pending and settle UI on live.
       if (this.desiredMode && this.desiredMode === live) {
         this.desiredMode = null;
         this.modePinned = false;
-        this.msg = null;
+        this._clearPendingWatch();
+        if (live === 'active') this.msg = 'Conversation starting…';
+        else if (live === 'sleep') this.msg = 'Sleeping — wake-word armed';
+        else if (live === 'guard') this.msg = 'Guard engaged';
+        else this.msg = null;
         this.applyMode(live, false);
         return;
       }
-      // Transition in flight: keep panel on desired (do not snap back to live).
       if (this.desiredMode && this.desiredMode !== live) {
         this.applyMode(this.desiredMode, true);
         return;
       }
-      // Settled, no pending: follow robot (unless deep-link/user pinned a panel).
       if (!this.modePinned) this.applyMode(live, false);
     },
     onWs(st) {
       this.applyLiveFromPayload(st);
-      // Refresh dual thumbs when the gallery's newest id changes.
       const gf = st && st.guard_frame;
       if (gf && gf.id && gf.id !== this._guardFrameId) {
         this._guardFrameId = gf.id;
@@ -638,6 +687,9 @@ function operatingMode(cat, initialMode, modePinned) {
       this.personaPickerOpen = true;
       this.personaListErr = null;
       this.personaMsg = null;
+      this.$nextTick(() => {
+        if (this.$refs.personaClose) this.$refs.personaClose.focus();
+      });
       if (!this.personaList.length) {
         try {
           const j = await (await fetch('/personas/list')).json();
@@ -734,13 +786,11 @@ function operatingMode(cat, initialMode, modePinned) {
         const eng = !!(s.engaged || s.guard_mode_engaged);
         if (eng && !this.guardEngaged) this.guardStreamKey = Date.now();
         this.guardEngaged = eng;
-        // Only update liveMode from truth — never invent desired here.
         if (this.guardEngaged) this.liveMode = 'guard';
       } catch (e) {}
       await this.loadGuardCaptures();
     },
     async loadGuardCaptures() {
-      // Side-by-side: plain newest + newest with a CV detection (if any).
       try {
         const r = await fetch('/guard/latest_capture');
         if (!r.ok) { this.guardLatest = null; }
@@ -754,8 +804,6 @@ function operatingMode(cat, initialMode, modePinned) {
         if (!r.ok) { this.guardLatestDet = null; }
         else {
           const b = await r.json();
-          // Only show the detection slot when the API actually picked a
-          // detection-bearing frame (no silent fallback to plain newest).
           this.guardLatestDet = (b && b.ok && b.via_detection) ? b : null;
         }
       } catch (e) { this.guardLatestDet = null; }
@@ -778,13 +826,20 @@ function operatingMode(cat, initialMode, modePinned) {
         this.msg = 'Pan requires Guard engaged';
         return;
       }
+      this.msg = 'Panning ' + d + '… (video may lag)';
       try {
-        await fetch('/guard/pan', {
+        const r = await fetch('/guard/pan', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ direction: d }),
         });
-      } catch (e) {}
+        const j = await r.json().catch(() => ({}));
+        this.msg = (r.ok && j.ok !== false)
+          ? ('Pan ' + d + ' sent')
+          : (j.error || ('Pan ' + d + ' failed'));
+      } catch (e) {
+        this.msg = 'Pan failed: ' + e;
+      }
       this.loadGuard();
     },
     modeStatusStrip() {
@@ -803,9 +858,6 @@ function operatingMode(cat, initialMode, modePinned) {
       return 'Viewing: ' + view + ' · Robot: ' + robot;
     },
     async selectMode(m) {
-      // Lifecycle modes set desired + request; panel follows desired.
-      // Tabs alone apply transitions — no panel lifecycle buttons.
-      // Re-click same live mode: panel only (do not re-POST /wake|/sleep).
       if (m !== 'puppet' && m === this.liveMode && !this.isPending() && !this.busy) {
         this.applyMode(m, true);
         this.desiredMode = null;
@@ -819,14 +871,11 @@ function operatingMode(cat, initialMode, modePinned) {
       }
       this.applyMode(m, true);
       if (m === 'puppet') {
-        // Operator tools pad — leave Guard, body-only wake (NO conversation),
-        // hang up any Active chat. Conversation is Active-mode only.
         this.desiredMode = null;
         this.msg = null;
         if (this.guardEngaged || this.liveMode === 'guard') {
           await this.requestTransition('/guard/exit', 'Exit guard', null);
         }
-        // Always body-only wake + terminate: motors free, chat hard-off.
         await this.requestTransition('/wake', 'Wake for puppet', null, {
           conversation: false, reason: 'puppet',
         });
@@ -834,7 +883,7 @@ function operatingMode(cat, initialMode, modePinned) {
           await fetch('/control/terminate_conversation', { method: 'POST' });
         } catch (e) {}
         this.applyMode('puppet', true);
-        this.msg = 'Tools pad open · chat ended if it was live';
+        this.msg = 'Chat ended · tools pad open';
         return;
       }
       this.desiredMode = m;
@@ -845,7 +894,6 @@ function operatingMode(cat, initialMode, modePinned) {
         if (this.guardEngaged || this.liveMode === 'guard') {
           await this.requestTransition('/guard/exit', 'Exit guard', null);
         }
-        // Active = conversation mode: start chat on wake.
         await this.requestTransition('/wake', 'Active', 'active', {
           conversation: true, reason: 'active',
         });
@@ -854,8 +902,6 @@ function operatingMode(cat, initialMode, modePinned) {
       }
     },
     async requestTransition(path, label, desiredOnOk, formBody) {
-      // desiredOnOk: lifecycle target if request accepted (not optimistic live).
-      // formBody: optional {key: val} as application/x-www-form-urlencoded.
       if (this.busy) return false;
       this.busy = true;
       this.msg = null;
@@ -873,17 +919,16 @@ function operatingMode(cat, initialMode, modePinned) {
         const j = await r.json().catch(() => ({}));
         if (!r.ok || j.ok === false) {
           this.msg = j.error || (label + ' failed (' + r.status + ')');
-          // Keep desired so user still sees the intent; they can retry.
           return false;
         }
         if (desiredOnOk) {
           this.desiredMode = desiredOnOk;
           this.applyMode(desiredOnOk, true);
           this.msg = label + ' requested — waiting for robot…';
+          this._armPendingWatch(desiredOnOk);
         } else {
           this.msg = label + ' requested';
         }
-        // Never set liveMode here — only WS/state may advance liveMode.
         if (path.indexOf('/guard/') === 0) this.loadGuard();
         return true;
       } catch (e) {

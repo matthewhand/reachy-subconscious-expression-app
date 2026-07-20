@@ -13,6 +13,11 @@
   --blocked: #ff6b7a;
   --border: #2a2f3d;
   --radius: 8px;
+  --radius-sm: 4px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --info: #7eb6ff;
+  --info-dim: #2d4a6a;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
 
   /* lifecycle state colours — used by stateColor() in overview + signals */
@@ -52,9 +57,97 @@ header {
 .chip--awake { color: var(--ok); border-color: #2d5a35; }
 .chip--sleeping { color: var(--muted); }
 .chip--quiet { color: var(--accent); border-color: var(--accent-dim); }
-.chip--persona { color: #7eb6ff; border-color: #2d4a6a; }
+.chip--persona { color: var(--info); border-color: var(--info-dim); }
 .chip--voice { color: var(--fg); }
 .chip--milestone { color: var(--wip); border-color: #5f4a30; }
+.chip--guard { color: var(--wip); border-color: #5f4a30; }
+.chip--quiet-off { opacity: 0.65; cursor: pointer; }
+.chip--quiet { cursor: pointer; }
+.chip--state-listening { color: var(--state-listening); border-color: #1e3a5f; }
+.chip--state-conversing { color: var(--state-conversing); border-color: #2d5a35; }
+.chip--state-animating { color: var(--state-animating); border-color: #3b2a5c; }
+.chip--state-error { color: var(--blocked); border-color: #5a2d2d; }
+.chip--state-sleeping { color: var(--muted); }
+
+/* Skip link — keyboard-only progressive entry past dense chrome */
+.skip-link {
+  position: absolute; left: -9999px; top: 0; z-index: 10001;
+  background: var(--accent); color: var(--bg);
+  padding: 12px 16px; border-radius: var(--radius-sm);
+  font-weight: 600; text-decoration: none;
+}
+.skip-link:focus { left: 12px; top: 12px; outline: 2px solid #fff; outline-offset: 2px; }
+
+/* Typography helpers */
+.text-meta { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.field-label {
+  display: block; font-size: 11px; color: var(--muted);
+  margin: 8px 0 4px;
+}
+.stack-row {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  align-items: center; margin: 6px 0;
+}
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+.empty-state {
+  text-align: center; padding: 24px 16px; color: var(--muted); font-size: 13px;
+}
+.empty-state--compact { padding: 10px 8px; font-size: 12px; text-align: left; }
+.mode-panel__section {
+  margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.btn-group {
+  display: inline-flex; flex-wrap: wrap; gap: 0;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.btn-group__btn {
+  border-radius: 0 !important; border: 0 !important;
+  border-right: 1px solid var(--border) !important;
+  min-height: 36px; background: var(--bg-3);
+}
+.btn-group__btn:last-child { border-right: 0 !important; }
+.btn-group__btn--selected {
+  background: rgba(255, 184, 108, 0.18);
+  color: var(--accent); font-weight: 600;
+}
+.catalog-search {
+  width: 100%; min-height: 40px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-3); color: var(--fg); font: inherit; font-size: 13px;
+}
+.express-catalog {
+  max-height: min(40vh, 280px); overflow: auto;
+  display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0;
+}
+.mode-shell__consequence {
+  margin: 6px 0 0; padding: 4px 10px;
+  color: var(--muted); font-size: 11px;
+}
+.overview-strip__hint {
+  margin: 0; flex: 1 1 160px; min-width: 0;
+  color: var(--fg); opacity: 0.9;
+}
+.modal-card__head {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
+}
+.notif-row {
+  margin-bottom: 8px; padding: 8px;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-2); font-size: 13px;
+}
+.notif-row__meta {
+  display: flex; gap: 8px; align-items: center; margin-top: 4px;
+  color: var(--muted);
+}
+.notif-modal.modal-overlay { z-index: 10000; align-items: center; padding: 12px; }
+.topbar-sfx__menu-btn {
+  min-width: 36px; padding: 8px 6px; margin-left: -1px;
+}
 
 /* ---------- M75 — global top-bar quick actions ---------- */
 .topbar-actions {
@@ -63,7 +156,7 @@ header {
 }
 /* Dual-audio topbar controls (announce TTS + SFX mode) */
 .topbar-icon-btn {
-  min-width: 40px; min-height: 40px;
+  min-width: 44px; min-height: 44px;
   display: inline-flex; align-items: center; justify-content: center;
   padding: 6px 10px; font-size: 16px; line-height: 1;
 }
@@ -77,7 +170,7 @@ header {
 .topbar-audio-btn {
   font-size: 11px; padding: 8px 10px; line-height: 1.2;
   font-family: var(--mono); white-space: nowrap;
-  min-height: 40px;
+  min-height: 44px;
 }
 .topbar-audio-btn--on {
   color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08);
@@ -150,7 +243,8 @@ header {
 /* always-on e-stop — must read as "danger" at a glance */
 .btn-estop {
   display: inline-flex; align-items: center; gap: 7px;
-  padding: 6px 14px; border-radius: 6px;
+  padding: 8px 14px; border-radius: 6px;
+  min-height: 44px;
   font-family: var(--mono); font-size: 12px; font-weight: 700;
   letter-spacing: 0.3px;
   color: #fff; background: var(--blocked);
@@ -418,11 +512,12 @@ table tr.m-blocked td:nth-child(2) { color: var(--blocked); }
 button {
   font-family: var(--mono);
   font-size: 12px;
-  padding: 6px 12px;
+  padding: 8px 12px;
+  min-height: 36px;
   border: 1px solid var(--border);
   background: var(--bg-3);
   color: var(--fg);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease, filter 120ms ease;
   line-height: 1.3;
@@ -494,9 +589,10 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .mode-tab {
   flex: 1 1 0;
   min-width: 0;
+  min-height: 56px;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 4px;
-  padding: 8px 6px 10px;
+  padding: 10px 6px 12px;
   margin: 0;
   border: none;
   border-bottom: 2px solid transparent;
@@ -660,7 +756,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 }
 .btn--ghost:hover { border-color: var(--muted); }
 
-.btn--small { padding: 3px 8px; font-size: 11px; }
+.btn--small { padding: 6px 10px; font-size: 11px; min-height: 36px; }
 
 /* ---------- icon button + modal dialog (reusable pattern) ----------
    A gear/icon trigger opens an overlay dialog so a tab can keep heavy
@@ -680,14 +776,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .icon-btn .gear { font-size: 15px; line-height: 1; }
 
 .modal-overlay {
-  position: fixed; inset: 0; z-index: 50;
+  position: fixed; inset: 0; z-index: 10000;
   background: rgba(0, 0, 0, 0.7);
   display: flex; align-items: flex-start; justify-content: center;
   padding: 40px 18px; overflow-y: auto;
 }
 .modal-card {
   background: var(--bg-2); color: var(--fg);
-  border: 1px solid var(--border); border-radius: 8px;
+  border: 1px solid var(--border); border-radius: var(--radius);
   width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto;
   padding: 18px 20px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
 }
@@ -932,6 +1028,24 @@ summary.collapsible__summary:hover .collapsible__title { color: #fff; }
 @media (max-width: 600px) {
   main { padding: 16px; }
   header { padding: 12px 16px; }
+  .brand h1 { font-size: 15px; }
+  .topbar-actions { gap: 6px; width: 100%; }
+  .topbar-thumb, .topbar-thumb .topbar-thumb-img {
+    min-width: 44px; min-height: 44px; height: 44px; max-width: none;
+  }
+  .topbar-audio-btn { flex: 1 1 auto; justify-content: center; }
+  nav.subnav {
+    flex-wrap: nowrap; overflow-x: auto;
+    -webkit-overflow-scrolling: touch; gap: 4px;
+  }
+  nav.subnav a {
+    flex: 0 0 auto; min-height: 44px;
+    display: inline-flex; align-items: center; padding: 10px 14px;
+  }
+  nav.subnav .nav-back {
+    position: sticky; left: 0; z-index: 1;
+    background: var(--bg-2);
+  }
   nav { padding: 0 8px; gap: 0; }
   nav a { padding: 8px 10px; font-size: 13px; }
   nav .nav-group-label { display: none; }

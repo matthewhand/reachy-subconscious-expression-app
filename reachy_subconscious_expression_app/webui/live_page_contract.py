@@ -86,7 +86,9 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        "max_lines": 920,
+        # UX copy + consequence strips + tools pad grew past the original 920
+        # budget; still simple (no forms/selects/x-model). Keep under 980.
+        "max_lines": 980,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',

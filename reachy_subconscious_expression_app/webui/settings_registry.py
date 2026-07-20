@@ -801,18 +801,19 @@ REGISTRY: list[Setting] = [
     ),
     Setting(
         key="active_mode",
-        label="Active mode (self-initiate on noise)",
-        help=("When on, while the robot is awake-but-idle it starts a "
-              "conversation on its own — no wake word — the instant room noise "
-              "breaches up into a higher band (someone spoke), marking entry with "
-              "a chime. It then uses the webcam to look for a person: if it sees "
-              "no one for the grace window, the noise was spurious, so it ends the "
-              "conversation, turns the camera off, and waits out a cooldown before "
-              "re-engaging. OFF by default (it listens + talks unprompted, and the "
-              "camera comes on after a trigger). 'min_level' is the lowest band a "
-              "breach must reach to fire."),
+        label="Self-engage on noise (not the Active tab)",
+        help=("Separate from Operating Mode → Active. When on, while the robot "
+              "is awake-but-idle it starts a conversation on its own — no wake "
+              "word — the instant room noise breaches up into a higher band "
+              "(someone spoke), marking entry with a chime. It then uses the "
+              "webcam to look for a person: if it sees no one for the grace "
+              "window, the noise was spurious, so it ends the conversation, turns "
+              "the camera off, and waits out a cooldown before re-engaging. OFF by "
+              "default (it listens + talks unprompted, and the camera comes on "
+              "after a trigger). 'min_level' is the lowest band a breach must "
+              "reach to fire."),
         fields=[
-            Field("enabled", "bool", "Self-initiate on noise"),
+            Field("enabled", "bool", "Self-engage on noise"),
             Field("min_level", "choice", "trigger at band",
                   options=_active_mode_levels(), enabled_by="enabled"),
             Field("presence_grace_s", "number", "exit if no one seen for (s)",

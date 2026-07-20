@@ -24,16 +24,83 @@
       try {
         const r = await fetch('/control/terminate_motors', { method: 'POST' });
         const b = await r.json();
-        this.killMsg = b.ok ? 'motors terminated' : ('failed: ' + (b.error || '?'));
+        this.killMsg = b.ok
+          ? 'motors off · wake or Active re-energizes'
+          : ('failed: ' + (b.error || '?'));
       } catch (e) { this.killMsg = 'failed: ' + e; }
       finally {
         this.killBusy = false;
-        setTimeout(() => { this.killMsg = null; }, 5000);
+        setTimeout(() => { this.killMsg = null; }, 8000);
+      }
+    },
+    async hangUpChat() {
+      try {
+        const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this._flashAudio((r.ok && b.ok !== false) ? 'Chat hung up' : (b.error || 'Hang up failed'),
+          !!(r.ok && b.ok !== false));
+      } catch (e) {
+        this._flashAudio('Hang up failed', false);
+      }
+    },
+    async toggleQuiet() {
+      const q = this.wsState && this.wsState.header && this.wsState.header.quiet_mode;
+      const active = !!(q && q.active);
+      try {
+        const r = await this._fetch('/notify/quiet', {
+          method: active ? 'DELETE' : 'POST',
+          headers: active ? undefined : { 'content-type': 'application/json' },
+          body: active ? undefined : JSON.stringify({ seconds: 1800 }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) {
+          if (!this.wsState) this.wsState = {};
+          if (!this.wsState.header) this.wsState.header = {};
+          this.wsState.header.quiet_mode = {
+            active: !active,
+            remaining_s: active ? 0 : 1800,
+          };
+          this._flashAudio(active ? 'Quiet cleared' : 'Quiet 30 min', true);
+        } else {
+          this._flashAudio(j.error || 'Quiet toggle failed', false);
+        }
+      } catch (e) {
+        this._flashAudio('Quiet toggle failed', false);
+      }
+    },
+    cycleSfx() {
+      const order = ['off', 'silent', 'sound'];
+      const cur = this.sfxMode();
+      const i = Math.max(0, order.indexOf(cur));
+      this.setSfxMode(order[(i + 1) % order.length]);
+    },
+    _typingTarget(el) {
+      if (!el) return false;
+      const tag = (el.tagName || '').toUpperCase();
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!el.isContentEditable;
+    },
+    onGlobalKey(e) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this._typingTarget(e.target)) return;
+      const k = e.key;
+      if (k === 'e' || k === 'E') { e.preventDefault(); this.killMotors(); return; }
+      if (k === 'n' || k === 'N') { e.preventDefault(); this.toggleAnnounce(); return; }
+      if (k === 'x' || k === 'X') { e.preventDefault(); this.cycleSfx(); return; }
+      if (k === 'h' || k === 'H') { e.preventDefault(); this.hangUpChat(); return; }
+      if (k === 'q' || k === 'Q') { e.preventDefault(); this.toggleQuiet(); return; }
+      if (k === 'b' || k === 'B' || k === '/') {
+        e.preventDefault();
+        if (this.showNotifModal) this.closeNotifs(); else this.showNotifs();
+        return;
+      }
+      if (k === '1' || k === '2' || k === '3' || k === '4') {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('mode-hotkey', { detail: { key: k } }));
       }
     },
     /* Colour the noise ticker by the M50.1 classification band. */
     noiseColor(c) {
-      return ({ silent: '#6b7280', quiet: '#84d68a', normal: '#f9c66b', loud: '#ff6b7a' })[c] || '#6b7280';
+      return ({ silent: 'var(--muted)', quiet: 'var(--ok)', normal: 'var(--wip)', loud: 'var(--blocked)' })[c] || 'var(--muted)';
     },
     /* Topbar dual-audio controls: announce TTS (notifications speech) + SFX mode. */
     _audio() {
@@ -91,12 +158,12 @@
             announce_tts_enabled: next,
             announce_tts_label: next ? 'announce: on' : 'announce: off',
           });
-          this._flashAudio(next ? 'Notify on' : 'Notify off', true);
+          this._flashAudio(next ? 'Announce speech on' : 'Announce speech off', true);
         } else {
-          this._flashAudio(j.error || 'Notify toggle failed', false);
+          this._flashAudio(j.error || 'Announce toggle failed', false);
         }
       } catch (e) {
-        this._flashAudio('Notify toggle failed', false);
+        this._flashAudio('Announce toggle failed', false);
       } finally { this.audioBusy = false; }
     },
     async setSfxMode(mode) {
@@ -163,13 +230,21 @@
     _fetch(p, init) { return fetch(this._url(p), init); },
     async showNotifs() {
       this.showNotifModal = true;
+      this.$nextTick(() => {
+        if (this.$refs.notifClose) this.$refs.notifClose.focus();
+      });
       try {
         const r = await this._fetch('/notify/pending');
         const j = await r.json();
         this.notifItems = (j && j.items) || [];
       } catch (e) { this.notifItems = []; }
     },
-    closeNotifs() { this.showNotifModal = false; },
+    closeNotifs() {
+      this.showNotifModal = false;
+      this.$nextTick(() => {
+        if (this.$refs.notifBtn) this.$refs.notifBtn.focus();
+      });
+    },
     async ackNotif(id) {
       try {
         const fd = new FormData();
@@ -200,7 +275,9 @@
     };
   };
   connectWS();
+  window.addEventListener('keydown', (e) => this.onGlobalKey(e));
 ">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <header>
     <div class="brand">
       <h1>Reachy Subconscious Expression</h1>
@@ -210,8 +287,9 @@
     <!-- M75 — global quick-access bar: live noise ticker + always-on e-stop.
          Present on every page (lives in base.html), so the kill is one click
          away no matter where the operator is. -->
-    <div class="topbar-actions" x-cloak>
-      <span class="topbar-ws"
+    {# Do not x-cloak the whole bar — e-stop/home must paint before Alpine. #}
+    <div class="topbar-actions">
+      <span class="topbar-ws" x-cloak
             data-testid="topbar-ws-status"
             :class="wsConnected ? 'topbar-ws--ok' : 'topbar-ws--down'"
             :title="wsConnected ? 'Live WebSocket connected' : 'Live WebSocket reconnecting…'"
@@ -235,49 +313,47 @@
       </a>
       <script defer src="/static/topbar_thumb.js"></script>
       {% endif %}
-      <span class="noise-ticker"
+      <span class="noise-ticker" x-cloak
             data-testid="topbar-noise-ticker"
             :class="(wsState && wsState.ambient_noise) ? '' : 'noise-ticker--empty'"
             :style="(wsState && wsState.ambient_noise)
               ? (`color:${noiseColor(wsState.ambient_noise.classification)}; border-color:${noiseColor(wsState.ambient_noise.classification)}`)
               : ''"
             :title="(wsState && wsState.ambient_noise)
-              ? (`RMS now ${(wsState.ambient_noise.rms_now||0).toFixed(3)} · 5-min avg ${(wsState.ambient_noise.rms_5min_avg||0).toFixed(3)}`)
-              : 'Noise level unavailable until live'">
+              ? ('Room audio · RMS ' + (wsState.ambient_noise.rms_now||0).toFixed(3)
+                 + ' · affects auto-quiet & announce timing')
+              : 'Room audio waiting for live state'">
         <span class="noise-dot"
               :class="(wsState && wsState.ambient_noise && wsState.ambient_noise.classification === 'loud') ? 'noise-dot--loud' : ''"
               :style="(wsState && wsState.ambient_noise)
                 ? (`background:${noiseColor(wsState.ambient_noise.classification)}`)
                 : 'background:var(--muted)'"></span>
         <span x-text="(wsState && wsState.ambient_noise)
-          ? ('noise: ' + wsState.ambient_noise.classification)
-          : 'noise: —'"></span>
-        <span class="noise-rms"
-              x-show="wsState && wsState.ambient_noise"
-              x-text="Math.round(((wsState && wsState.ambient_noise && wsState.ambient_noise.rms_now)||0) * 1000)"></span>
+          ? ('Room: ' + wsState.ambient_noise.classification)
+          : 'Room: …'"></span>
       </span>
       {# Home — Operating Mode (tabless shell; always one click away). #}
       <a href="/glance" class="btn topbar-icon-btn{{ ' active' if page == 'glance' else '' }}"
          data-testid="topbar-home"
-         title="Operating Mode — Sleep / Active / Guard / Puppet"
+         title="Operating Mode — Sleep / Active / Guard / Puppet (keys 1–4)"
          aria-label="Operating Mode home"
          {% if page == 'glance' %}aria-current="page"{% endif %}>
         <span aria-hidden="true">🤖</span>
       </a>
 
-      {# Dual-audio: announcement TTS (notify speech) toggle + SFX mode menu. #}
+      {# Dual-audio: announcement TTS toggle + SFX (click cycles; ▾ opens menu). #}
       <button type="button" class="btn topbar-audio-btn"
               data-testid="topbar-announce-toggle"
               :class="announceOn() ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
               :disabled="audioBusy || !audioReady()"
               :aria-pressed="announceOn() ? 'true' : 'false'"
               :aria-busy="audioBusy ? 'true' : 'false'"
-              aria-label="Announcement notify speech"
+              aria-label="Announcement speech"
               :title="announceOn()
-                ? 'Announcement TTS on — notifications & greets speak (click to mute)'
-                : 'Announcement TTS off — notifications silent (click to enable)'"
+                ? 'Announce speech on — notifications & greets speak (N to toggle)'
+                : 'Announce speech off — notifications silent (N to toggle)'"
               @click="toggleAnnounce()">
-        <span x-text="!audioReady() ? 'Notify · …' : (announceOn() ? 'Notify · on' : 'Notify · off')"></span>
+        <span x-text="!audioReady() ? 'Announce · …' : (announceOn() ? 'Announce · on' : 'Announce · off')"></span>
       </button>
       <div class="topbar-sfx" data-testid="topbar-sfx"
            @keydown.escape.window="sfxMenuOpen = false"
@@ -288,15 +364,22 @@
                 :class="sfxMode() === 'sound' ? 'topbar-audio-btn--on'
                   : (sfxMode() === 'silent' ? 'topbar-audio-btn--mid' : 'topbar-audio-btn--off')"
                 :disabled="audioBusy || !audioReady()"
+                :aria-busy="audioBusy ? 'true' : 'false'"
+                aria-label="Animation sound effects — click to cycle"
+                :title="'Animation SFX — ' + sfxBtnLabel() + ' (click cycles · X · ▾ for menu)'"
+                @click="cycleSfx()">
+          <span x-text="!audioReady() ? 'SFX · …' : sfxBtnLabel()"></span>
+        </button>
+        <button type="button" class="btn topbar-audio-btn topbar-sfx__menu-btn"
+                data-testid="topbar-sfx-menu-btn"
                 aria-haspopup="menu"
                 aria-controls="topbar-sfx-menu-el"
                 :aria-expanded="sfxMenuOpen ? 'true' : 'false'"
-                :aria-busy="audioBusy ? 'true' : 'false'"
-                aria-label="Animation sound effects mode"
-                :title="'Animation SFX — ' + sfxBtnLabel() + ' (open menu)'"
+                aria-label="Open SFX menu"
+                title="SFX menu"
+                :disabled="audioBusy || !audioReady()"
                 @click="sfxMenuOpen = !sfxMenuOpen">
-          <span x-text="!audioReady() ? 'SFX · …' : sfxBtnLabel()"></span>
-          <span class="topbar-sfx__caret" aria-hidden="true">▾</span>
+          <span aria-hidden="true">▾</span>
         </button>
         <div class="topbar-sfx__menu" x-show="sfxMenuOpen" x-cloak
              id="topbar-sfx-menu-el"
@@ -308,7 +391,7 @@
                   :class="sfxMode() === 'off' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('off')">
             Completely silent
-            <span class="muted">master mute all sidecars</span>
+            <span class="muted">no animation sounds</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-silent"
@@ -316,7 +399,7 @@
                   :class="sfxMode() === 'silent' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('silent')">
             Silent animations only
-            <span class="muted">no SFX sidecars in the pool</span>
+            <span class="muted">moves without sound effects</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-sound"
@@ -324,7 +407,7 @@
                   :class="sfxMode() === 'sound' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('sound')">
             Sound effects
-            <span class="muted">with-SFX animations allowed</span>
+            <span class="muted">allow animation sounds</span>
           </button>
           <a href="/animation_audio" class="topbar-sfx__link"
              data-testid="topbar-sfx-settings"
@@ -341,18 +424,26 @@
            Badge driven live from wsState.queue (which includes pending + urgent_pending). -->
       <button type="button" @click="showNotifs()" class="btn notif-btn topbar-icon-btn"
               data-testid="topbar-notifications"
+              x-ref="notifBtn"
               :class="{ 'notif-btn--empty': !(wsState && wsState.queue && (wsState.queue.pending||0) > 0) }"
               :aria-label="(wsState && wsState.queue && (wsState.queue.pending||0) > 0)
                 ? ('Notifications, ' + wsState.queue.pending + ' pending')
                 : 'Notifications, none pending'"
               :title="(wsState && wsState.queue && (wsState.queue.pending||0) > 0)
-                ? ('Notifications — ' + wsState.queue.pending + ' pending')
-                : 'Notifications — none pending'">
+                ? ('Notifications — ' + wsState.queue.pending + ' pending (B)')
+                : 'Notifications — none pending (B)'">
         <span aria-hidden="true">🔔</span>
         <span x-show="wsState && wsState.queue && wsState.queue.pending > 0"
               class="notif-badge"
               x-text="wsState.queue.pending"
               :title="'pending: ' + (wsState.queue.pending||0) + ' (urgent: ' + (wsState.queue.urgent_pending||0) + ')'"></span>
+      </button>
+      <button type="button" class="btn topbar-icon-btn"
+              data-testid="topbar-hangup"
+              @click="hangUpChat()"
+              aria-label="Hang up conversation"
+              title="End conversation, keep awake (H)">
+        <span aria-hidden="true">📵</span>
       </button>
       {# Activity diary — dedicated history page, not a main tab. #}
       <a href="/diary" class="btn topbar-icon-btn{{ ' active' if page == 'diary' else '' }}"
@@ -374,7 +465,7 @@
               :disabled="killBusy"
               @click="killMotors()"
               aria-label="Terminate motors immediately"
-              title="Disable motors immediately — no animation (e-stop)">
+              title="Disable motors immediately — no animation (e-stop · E)">
         <span class="estop-dot" aria-hidden="true"></span>
         <span x-text="killBusy ? 'terminating…' : 'Terminate motors'"></span>
       </button>
@@ -396,7 +487,11 @@
         <span class="chip chip--voice" x-text="wsState.header.voice_engine"></span>
       </template>
       <template x-if="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
-        <span class="chip chip--quiet" title="Quiet mode active">quiet</span>
+        <button type="button" class="chip chip--quiet"
+                data-testid="topbar-quiet-chip"
+                @click="toggleQuiet()"
+                title="Quiet mode active — click to clear (Q)"
+                aria-label="Clear quiet mode">quiet</button>
       </template>
       <template x-if="wsState && wsState.current_milestone">
         <span class="chip chip--milestone"
@@ -433,49 +528,52 @@
   </nav>
   {% endif %}
 
-  <main>
+  <main id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 
   <footer>
-    <span>three threads: conscious · subconscious · guardian</span>
+    <span>Robot control · chat · motion · watch</span>
   </footer>
 
   <!-- Global notifications modal (driven from topbar bell). Shows pending/upcoming
        from /notify/pending. Supports Ack for urgent items (stops re-announce). -->
-  <div x-show="showNotifModal" class="notif-modal" @click="closeNotifs()"
+  <div x-show="showNotifModal" class="modal-overlay notif-modal" @click="closeNotifs()"
        @keydown.escape.window="if (showNotifModal) closeNotifs()"
-       data-testid="topbar-notif-modal"
-       style="position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; display:flex; align-items:center; justify-content:center; padding:12px">
-    <div @click.stop class="notif-panel" role="dialog" aria-modal="true"
-         aria-labelledby="topbar-notif-title"
-         style="background:var(--bg); border:1px solid var(--border); border-radius:8px; width:100%; max-width:480px; max-height:70vh; overflow:auto; padding:14px; box-shadow:0 10px 30px rgba(0,0,0,0.4)">
-      <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px">
-        <strong id="topbar-notif-title" style="font-size:15px">Notifications</strong>
+       data-testid="topbar-notif-modal">
+    <div @click.stop class="modal-card notif-panel" role="dialog" aria-modal="true"
+         aria-labelledby="topbar-notif-title" tabindex="-1">
+      <div class="modal-card__head">
+        <strong id="topbar-notif-title">Notifications</strong>
         <span class="chip" x-text="notifItems.length + ' pending'"></span>
-        <button type="button" class="btn topbar-icon-btn" data-testid="topbar-notif-close"
+        <button type="button" class="btn btn--small" data-testid="topbar-notif-close"
+                x-ref="notifClose"
                 @click="closeNotifs()" style="margin-left:auto" aria-label="Close notifications">Close</button>
       </div>
-      <div x-show="!notifItems || notifItems.length === 0" class="muted" style="font-size:13px">No pending notifications right now.</div>
+      <div x-show="!notifItems || notifItems.length === 0" class="empty-state empty-state--compact">
+        No pending notifications right now.
+      </div>
       <template x-for="n in notifItems" :key="n.id">
-        <div style="margin-bottom:8px; padding:8px; border:1px solid var(--border); border-radius:6px; background:var(--bg-2); font-size:13px">
+        <div class="notif-row">
           <div>
             <strong x-text="n.title || (n.message ? n.message.substring(0,80) : 'Notification')"></strong>
             <span x-show="n.urgency" class="chip" style="font-size:10px; margin-left:6px" x-text="n.urgency"></span>
           </div>
-          <div x-show="n.message && n.title" class="muted" style="font-size:12px; margin:2px 0" x-text="n.message"></div>
-          <div style="font-size:10px; color:#888; display:flex; gap:8px; align-items:center; margin-top:4px">
+          <div x-show="n.message && n.title" class="muted text-meta" x-text="n.message"></div>
+          <div class="notif-row__meta text-meta">
             <span x-text="n.source || ''"></span>
             <span x-text="n.received_at ? new Date(n.received_at*1000).toLocaleTimeString() : ''"></span>
-            <button @click="ackNotif(n.id)" style="font-size:10px; padding:1px 6px; margin-left:auto">Ack</button>
+            <button type="button" class="btn btn--small" @click="ackNotif(n.id)"
+                    style="margin-left:auto">Ack</button>
           </div>
         </div>
       </template>
-      <div style="margin-top:8px; font-size:10px; color:var(--muted)">
-        Pending = not yet delivered. Urgent ones re-announce until Ack'd. Recent delivered appear in the diary/activations.
-      </div>
+      <p class="text-meta muted" style="margin-top:8px">
+        Pending = not yet delivered. Urgent ones re-announce until Ack'd.
+      </p>
     </div>
   </div>
+
 
   <!-- Alpine loads LAST ... -->
   <script defer src="/static/vendor/alpine.min.js"></script>

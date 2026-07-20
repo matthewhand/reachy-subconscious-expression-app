@@ -1,4 +1,4 @@
-{# Persistent status strip — lifecycle state badge only.
+{# Persistent status strip — lifecycle + "what to do now" operator hint.
    Routing chips live under Operating Mode panes:
      Sleep → wakeword_stt
      Active → conversation / mcp_bridges / agents / expression_llm
@@ -15,13 +15,19 @@
       <span class="chip"
             :class="stateChipClass()"
             x-text="stateLabel()"></span>
+      <span class="chip chip--guard" x-show="guardEngaged" x-cloak
+            data-testid="overview-guard-chip">guard</span>
     </div>
+    <p class="overview-strip__hint text-meta" data-testid="overview-hint"
+       role="status" aria-live="polite"
+       x-text="hintLine()"></p>
   </div>
 </section>
 <script>
 function overviewStrip() {
   return {
     robotState: null,
+    guardEngaged: false,
     _poll: null,
     init() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
@@ -35,12 +41,18 @@ function overviewStrip() {
       if (!st) return;
       const sig = st.signals || {};
       this.robotState = (sig.current_state || '').toLowerCase() || null;
+      this.guardEngaged = !!(sig.guard_mode_engaged
+        || (st.guard && st.guard.engaged)
+        || (st.guardian && st.guardian.guard_mode_engaged));
     },
     async load() {
       try {
         const j = await (await fetch('/state')).json();
         if (j && j.guardian && j.guardian.state) {
           this.robotState = String(j.guardian.state).toLowerCase();
+        }
+        if (j && j.guardian && j.guardian.guard_mode_engaged != null) {
+          this.guardEngaged = !!j.guardian.guard_mode_engaged;
         }
       } catch (e) {}
     },
@@ -50,7 +62,27 @@ function overviewStrip() {
     stateChipClass() {
       const s = this.stateLabel();
       if (s === '…') return '';
+      if (s === 'sleeping') return 'chip--sleeping chip--state-sleeping';
+      if (s === 'listening') return 'chip--awake chip--state-listening';
+      if (s === 'conversing' || s === 'thinking') return 'chip--awake chip--state-conversing';
+      if (s === 'animating') return 'chip--awake chip--state-animating';
+      if (s === 'error' || s === 'blocked') return 'chip--state-error';
       return s === 'sleeping' ? 'chip--sleeping' : 'chip--awake';
+    },
+    hintLine() {
+      if (this.guardEngaged) {
+        return 'Guard patrol on — live camera only while ENGAGED · Home → Guard';
+      }
+      const s = this.robotState;
+      if (!s) return 'Connecting to robot…';
+      if (s === 'sleeping') return 'Sleeping — say a wake word or open Home → Active';
+      if (s === 'listening') return 'Listening — speak now, or Hang up to end chat';
+      if (s === 'conversing' || s === 'thinking') {
+        return 'In conversation — Hang up ends chat · Sleep de-energizes motors';
+      }
+      if (s === 'animating') return 'Moving — wait, or Terminate motors in the top bar';
+      if (s === 'idle') return 'Awake idle — tap Active for chat, Guard for patrol, Puppet for tools';
+      return 'State: ' + s + ' — use Home mode tabs';
     },
   };
 }
