@@ -308,6 +308,29 @@
              data-testid="puppet-voice-link">Settings → Voice</a>
         </div>
 
+        <div class="mode-panel__section" data-testid="puppet-tts">
+          <div style="font-size:12px;margin-bottom:6px"><strong>TTS speak</strong>
+            <span class="muted text-meta"> — announce engine · needs top-bar Announce on</span>
+          </div>
+          <div class="stack-row">
+            <div class="puppet-tts-input catalog-search"
+                 contenteditable="true"
+                 role="textbox"
+                 aria-label="TTS text to speak"
+                 data-testid="puppet-tts-input"
+                 data-placeholder="Type text to speak…"
+                 x-ref="puppetTtsInput"
+                 @keydown.enter.prevent="playTts()"></div>
+            <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
+                    :disabled="ttsBusy" @click="playTts()"
+                    title="Speak via announcement TTS">Speak</button>
+          </div>
+          <span class="text-meta" role="status" aria-live="polite"
+                data-testid="puppet-tts-result"
+                :class="ttsOk===false ? 't-danger' : 'muted'"
+                x-text="ttsRes"></span>
+        </div>
+
         <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
           SFX filter <strong x-text="pickFilter"></strong>
           · <span x-text="visible().length + ' shown'"></span>
@@ -417,8 +440,41 @@ function expressLive(cat) {
     fireOk: null,
     res: '',
     motorRes: '',
+    ttsBusy: false,
+    ttsOk: null,
+    ttsRes: '',
     pool() {
       return (this.kind === 'dance' ? this.catalog.dances : this.catalog.emotions) || [];
+    },
+    async playTts() {
+      const el = this.$refs && this.$refs.puppetTtsInput;
+      const text = ((el && (el.innerText || el.textContent)) || '').replace(/\u00a0/g, ' ').trim();
+      if (!text) {
+        this.ttsOk = false;
+        this.ttsRes = 'Enter text to speak';
+        return;
+      }
+      this.ttsBusy = true;
+      this.ttsOk = null;
+      this.ttsRes = 'Speaking…';
+      try {
+        const fd = new FormData();
+        fd.append('text', text);
+        const r = await fetch('/voice/preview', { method: 'POST', body: fd });
+        const b = await r.json().catch(() => ({}));
+        this.ttsOk = !!(r.ok && b.ok);
+        if (this.ttsOk) {
+          this.ttsRes = 'Spoke via ' + (b.engine_id || 'tts');
+        } else {
+          this.ttsRes = b.error
+            || 'Speak failed — turn top-bar Announce on, or check Settings → Voice';
+        }
+      } catch (e) {
+        this.ttsOk = false;
+        this.ttsRes = 'Speak failed';
+      } finally {
+        this.ttsBusy = false;
+      }
     },
     visible() {
       const all = this.pool();

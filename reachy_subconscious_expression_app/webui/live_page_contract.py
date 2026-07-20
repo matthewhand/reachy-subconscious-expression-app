@@ -86,9 +86,9 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        # UX copy + consequence strips + tools pad grew past the original 920
-        # budget; still simple (no forms/selects/x-model). Keep under 980.
-        "max_lines": 980,
+        # UX copy + tools pad (TTS speak, express, motors) — still no forms/
+        # selects/x-model; contenteditable TTS field is allowed. Keep under 1040.
+        "max_lines": 1040,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',
@@ -124,6 +124,10 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="panel-puppet"',
             r'data-testid="puppet-routing"',
             r'ROUTING_PUPPET|routing-row-tts',
+            r'data-testid="puppet-tts"',
+            r'data-testid="puppet-tts-input"',
+            r'data-testid="puppet-tts-play"',
+            r'playTts|/voice/preview',
             r'data-testid="express-catalog"',
             r'data-testid="puppet-motors"',
             r'data-testid="puppet-sim"',

@@ -1201,6 +1201,21 @@ def test_glance_query_mode_pins_panel(client):
     # Leaving Guard when opening Puppet so tools are not blocked by patrol
     assert "requestTransition('/guard/exit'" in t
     assert "Wake for puppet" in t
+
+
+def test_puppet_panel_has_tts_input_and_play(client):
+    """Puppet tools pad: TTS text field + Speak → /voice/preview."""
+    t = client.get("/glance?mode=puppet").text
+    assert 'data-testid="puppet-tts"' in t
+    assert 'data-testid="puppet-tts-input"' in t
+    assert 'data-testid="puppet-tts-play"' in t
+    assert 'data-testid="puppet-tts-result"' in t
+    assert "playTts" in t
+    assert "/voice/preview" in t
+    # Live-page policy forbids <input>; contenteditable is the allowed field.
+    assert 'contenteditable="true"' in t
+
+
 def test_active_panel_has_persona_picker(client):
     """Persona is Active-mode only: current chip + picker modal wiring."""
     t = client.get("/glance?mode=active").text

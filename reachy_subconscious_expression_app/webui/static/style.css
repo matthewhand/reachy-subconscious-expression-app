@@ -120,6 +120,20 @@ header {
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--bg-3); color: var(--fg); font: inherit; font-size: 13px;
 }
+/* Puppet TTS field — contenteditable (live pages forbid bare <input>). */
+.puppet-tts-input {
+  flex: 1 1 200px; min-width: 160px; max-width: 100%;
+  min-height: 44px; white-space: pre-wrap; word-break: break-word;
+  cursor: text; outline: none;
+}
+.puppet-tts-input:empty:before {
+  content: attr(data-placeholder);
+  color: var(--muted); pointer-events: none;
+}
+.puppet-tts-input:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
 .express-catalog {
   max-height: min(40vh, 280px); overflow: auto;
   display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0;
