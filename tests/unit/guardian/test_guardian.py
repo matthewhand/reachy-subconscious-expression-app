@@ -166,6 +166,42 @@ def test_wake_when_not_sleeping_acks_and_may_start_chat(queue):
     assert "start" not in hook2.events
 
 
+def test_body_only_wake_from_sleep_disarms_wake_word(queue, lc_paths):
+    """Sleep-only policy: Puppet/body-only wake leaves IDLE with wake-word OFF.
+
+    Live skeptic gap: wake(start_conversation=False) used to leave the
+    listener armed after leaving SLEEPING — open-mic outside Sleep.
+    """
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    g._clear_sleep_sensitivity = lambda: None
+    g._restore_volume_on_wake = lambda: None
+    g._listener = _ArmTrackingListener()  # starts armed
+    assert g._listener.is_armed() is True
+    assert g.wake(reason="puppet", start_conversation=False) is True
+    assert g.state.current == State.IDLE
+    assert g._listener.is_armed() is False
+    assert g._wake_word_armed() is False
+    pub = live_contracts.read_guardian_state()
+    assert pub["state"] == "IDLE"
+    assert pub["wake_word_armed"] is False
+
+
+def test_wake_puppet_request_verb_disarms_wake_word(queue, lc_paths):
+    """wake:puppet control verb is body-only and must disarm after Sleep."""
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=queue, conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    g._clear_sleep_sensitivity = lambda: None
+    g._restore_volume_on_wake = lambda: None
+    g._listener = _ArmTrackingListener()
+    g._handle_request_verb(live_contracts.VERB_WAKE, "ui", arg="puppet")
+    assert g.state.current == State.IDLE
+    assert g._listener.is_armed() is False
+    assert "start" not in g.conscious.events
+
+
 def test_wake_enqueues_greeting_desire(queue):
     """Direct public ``wake()`` call only enqueues the greet — the M55.1
     antenna pre-flick lives in ``_on_wake_event``, NOT in ``wake()``. Callers

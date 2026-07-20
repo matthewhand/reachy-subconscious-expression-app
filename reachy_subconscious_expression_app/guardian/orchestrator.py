@@ -1215,7 +1215,12 @@ class Guardian:
                 self._disarm_wake_word()
                 # 6. move to LISTENING
                 self.state.transition(State.LISTENING, reason=f"wake:{reason}:listening")
-            # else: stay IDLE, wake-word stays armed for later Active summon.
+            else:
+                # Sleep-only wake-word: leaving Sleep for Puppet/body-only
+                # must disarm immediately (same as help-wake). Do not leave
+                # the listener armed in IDLE until a later reconcile tick.
+                self._disarm_wake_word()
+                self._publish_state()
             # 7. M27 — a genuine wake is arousing/engaging: nudge the live
             # mood. Best-effort bookkeeping (same contract as the activity
             # diary): mood must never break the wake path.
