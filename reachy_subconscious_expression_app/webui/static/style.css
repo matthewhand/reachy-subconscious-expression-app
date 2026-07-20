@@ -62,9 +62,22 @@ header {
   margin-left: auto; flex-wrap: wrap;
 }
 /* Dual-audio topbar controls (announce TTS + SFX mode) */
+.topbar-icon-btn {
+  min-width: 40px; min-height: 40px;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 6px 10px; font-size: 16px; line-height: 1;
+}
+.topbar-ws {
+  font-family: var(--mono); font-size: 10px; text-transform: uppercase;
+  letter-spacing: 0.4px; padding: 4px 8px; border-radius: 10px;
+  border: 1px solid var(--border); color: var(--muted);
+}
+.topbar-ws--ok { color: var(--ok); border-color: #2d5a35; }
+.topbar-ws--down { color: var(--blocked, #ff6b7a); border-color: #5a2d2d; }
 .topbar-audio-btn {
-  font-size: 11px; padding: 3px 8px; line-height: 1.2;
+  font-size: 11px; padding: 8px 10px; line-height: 1.2;
   font-family: var(--mono); white-space: nowrap;
+  min-height: 40px;
 }
 .topbar-audio-btn--on {
   color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08);
@@ -75,6 +88,11 @@ header {
 .topbar-audio-btn--off {
   color: var(--muted); border-color: var(--border);
 }
+.topbar-audio-msg {
+  font-size: 11px; font-family: var(--mono); max-width: 140px;
+}
+.topbar-audio-msg--ok { color: var(--ok); }
+.topbar-audio-msg--err { color: var(--blocked, #ff6b7a); }
 .topbar-sfx { position: relative; display: inline-flex; }
 .topbar-sfx__caret { font-size: 9px; opacity: 0.75; margin-left: 2px; }
 .topbar-sfx__menu {
@@ -86,7 +104,7 @@ header {
 }
 .topbar-sfx__item {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
-  width: 100%; text-align: left; padding: 8px 12px;
+  width: 100%; text-align: left; padding: 10px 12px;
   background: transparent; border: 0; color: var(--fg);
   font-size: 12px; cursor: pointer; font-family: inherit;
 }
@@ -94,8 +112,9 @@ header {
 .topbar-sfx__item--active { color: var(--ok); }
 .topbar-sfx__item .muted { font-size: 10px; }
 .topbar-sfx__link {
-  display: block; padding: 8px 12px 6px; font-size: 11px;
+  display: block; padding: 10px 12px 8px; font-size: 11px;
   border-top: 1px solid var(--border); margin-top: 4px;
+  color: var(--accent, #7eb6ff);
 }
 /* live ambient-noise ticker — colour comes inline from noiseColor() */
 .noise-ticker {
@@ -145,7 +164,10 @@ header {
   width: 9px; height: 9px; border-radius: 50%;
   background: #fff; box-shadow: 0 0 6px rgba(255,255,255,0.8);
 }
-.estop-msg { color: var(--accent); font-size: 11px; font-family: var(--mono); }
+.estop-msg { font-size: 11px; font-family: var(--mono); }
+.estop-msg--ok { color: var(--ok); }
+.estop-msg--err { color: var(--blocked, #ff6b7a); }
+.noise-ticker--empty { opacity: 0.75; }
 
 /* ---------- Persistent overview strip (above tab bar, every page) ---------- */
 .overview-strip {
@@ -288,15 +310,14 @@ footer {
 
 /* Notification bell + number sticker (topbar) + modal panel.
    Sticker is a small warn-colored pill. Modal is lightweight fixed overlay. */
-.notif-btn { position: relative; font-size: 15px; line-height: 1; padding: 3px 6px; }
+.notif-btn { position: relative; font-size: 15px; line-height: 1; padding: 6px 10px; min-height: 40px; min-width: 40px; }
 /* No pending items — still clickable (history) but de-emphasized */
 .notif-btn.notif-btn--empty {
-  opacity: 0.4;
-  filter: grayscale(1);
+  opacity: 0.75;
+  filter: none;
 }
 .notif-btn.notif-btn--empty:hover {
-  opacity: 0.7;
-  filter: grayscale(0.4);
+  opacity: 1;
 }
 .notif-badge {
   position: absolute; top: -3px; right: -3px;
@@ -440,7 +461,28 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 
 /* ---------- Operating Mode tabs + attached details panel ---------- */
 .mode-shell { margin-bottom: 16px; }
-.mode-shell__msg { font-size: 11px; margin: 6px 0 0; }
+.mode-shell__msg { font-size: 11px; margin: 4px 0 0; }
+.mode-shell__status {
+  font-size: 12px; margin: 8px 0 0; font-family: var(--mono);
+  color: var(--fg); padding: 6px 10px; border-radius: 6px;
+  background: var(--bg-2); border: 1px solid var(--border);
+}
+.mode-panel__config-link { color: var(--accent, #7eb6ff); text-decoration: underline; }
+.mode-panel__config-link:hover { color: var(--fg); }
+.mode-panel__links a { color: var(--accent, #7eb6ff); }
+.mode-panel__hint { margin: 6px 0 0; }
+.mode-tab--tools { border-style: dashed; }
+.mode-tab__badge--tools {
+  opacity: 0.85; font-size: 8px; letter-spacing: 0.4px;
+}
+.guard-engaged-pill {
+  font-family: var(--mono); font-size: 11px; font-weight: 700;
+  padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
+}
+.guard-engaged-pill--on {
+  color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.12);
+}
+.guard-engaged-pill--off { color: var(--muted); }
 .mode-tabs {
   display: flex; flex-wrap: nowrap; gap: 0;
   border-bottom: 1px solid var(--border);

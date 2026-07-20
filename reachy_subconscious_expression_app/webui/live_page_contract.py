@@ -86,7 +86,7 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        "max_lines": 850,
+        "max_lines": 920,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',
@@ -97,6 +97,8 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="mode-puppet"',
             r'mode-tab--active',
             r'data-testid="mode-specifics"',
+            r'data-testid="mode-status-strip"',
+            r'modeStatusStrip',
             r'mode-panel__blurb',
             r'data-testid="sleep-routing"',
             r'data-testid="panel-sleep"',
@@ -107,6 +109,7 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="guard-thumb-detection"',
             r'/guard/latest_capture',
             r'data-testid="guard-engaged-label"',
+            r'data-testid="guard-gallery-caption"',
             r'data-testid="guard-notify-toggle"',
             r'/notify/expression',
             r'@click="pan\(',
@@ -121,8 +124,10 @@ CONTRACTS: Dict[str, dict] = {
             r'ROUTING_PUPPET|routing-row-tts',
             r'data-testid="express-catalog"',
             r'data-testid="puppet-motors"',
+            r'data-testid="puppet-sim"',
             r'data-testid="simulate-wake-btn"',
             r'data-testid="simulate-text-btn"',
+            r'Already.*panel only|modeStatusStrip',
             r"selectMode\('sleep'\)",
             r"selectMode\('guard'\)",
             r"selectMode\('puppet'\)",

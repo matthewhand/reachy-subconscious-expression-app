@@ -71,6 +71,10 @@ def test_base_chrome_has_audio_topbar_controls(client):
     assert 'data-testid="topbar-sfx-silent"' in html
     assert 'data-testid="topbar-sfx-sound"' in html
     assert 'data-testid="topbar-sfx-settings"' in html
+    assert 'data-testid="topbar-audio-msg"' in html
+    assert 'data-testid="topbar-ws-status"' in html
+    assert 'aria-pressed' in html
+    assert 'aria-haspopup="menu"' in html
     assert 'href="/animation_audio"' in html
     # Legacy overview sound strip + status chips removed
     assert 'data-testid="overview-audio-status"' not in html
