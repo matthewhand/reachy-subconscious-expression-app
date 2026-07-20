@@ -879,10 +879,10 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async pan(d) {
       if (!this.guardEngaged) {
-        this.msg = 'Pan requires Guard engaged';
+        this.msg = 'Pan requires Guard ENGAGED (select Guard tab to start patrol)';
         return;
       }
-      this.msg = 'Panning ' + d + '… (video may lag)';
+      this.msg = 'Panning ' + d + '… (base turns via patrol pan methods)';
       try {
         const r = await fetch('/guard/pan', {
           method: 'POST',
@@ -890,9 +890,15 @@ function operatingMode(cat, initialMode, modePinned) {
           body: JSON.stringify({ direction: d }),
         });
         const j = await r.json().catch(() => ({}));
-        this.msg = (r.ok && j.ok !== false)
-          ? ('Pan ' + d + ' sent')
-          : (j.error || ('Pan ' + d + ' failed'));
+        if (r.ok && j.ok !== false) {
+          if (j.engaged === false) {
+            this.msg = 'Pan ' + d + ' queued — Guard not engaged yet';
+          } else {
+            this.msg = 'Pan ' + d + ' — patrol will turn now (video may lag)';
+          }
+        } else {
+          this.msg = j.error || ('Pan ' + d + ' failed');
+        }
       } catch (e) {
         this.msg = 'Pan failed: ' + e;
       }

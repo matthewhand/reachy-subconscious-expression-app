@@ -1040,7 +1040,29 @@ class PatrolController:
         log.info("guard manual pan during lock-on: breaking track on %r",
                  self._tracked_label)
         self._exit_tracking(announce=False)
+        # Pan NOW — do not wait for the next sweep cycle / pan_interval sleep.
+        self._pan_once_to_applied_request()
         return True
+
+    def _pan_once_to_applied_request(self) -> None:
+        """Execute one pan to the pending manual yaw or cursor (post-request).
+
+        Used when a manual pan interrupts lock-on so the body moves on the same
+        step the request is consumed, not after a long idle wait.
+        """
+        pitch = self._head_pitch_override()
+        if self._manual_yaw is not None:
+            body_yaw = self._manual_yaw
+            self._manual_yaw = None
+            head_hint = self.sweep_plan[self._pos_index][1]
+            self.pan_to(body_yaw, pitch if pitch is not None else head_hint,
+                        self.settle_s)
+            self._current_yaw = body_yaw
+            return
+        body_yaw, head_hint = self.sweep_plan[self._pos_index]
+        self.pan_to(body_yaw, pitch if pitch is not None else head_hint,
+                    self.settle_s)
+        self._current_yaw = body_yaw
 
     def _nearest_index(self, yaw: float) -> int:
         """Sweep-plan index whose body_yaw is closest to ``yaw``."""
@@ -1069,9 +1091,11 @@ class PatrolController:
         idx = self._pan_target_index(value)
         if idx is None:
             return False
-        # A discrete direction supersedes any pending one-shot angle override.
-        self._manual_yaw = None
+        # Direction left/right/center: snap cursor AND set a one-shot manual yaw
+        # so the pan always runs on this step — even when auto-sweep is paused
+        # (``patrol_enabled`` OFF only skips automatic advance, not operator pans).
         self._pos_index = idx
+        self._manual_yaw = float(self.sweep_plan[idx][0])
         log.info("guard manual pan: %s -> sweep index %d (yaw=%.3f)",
                  value, idx, self.sweep_plan[idx][0])
         return True

@@ -3025,10 +3025,24 @@ class Guardian:
                 # outlive an exit signalled via _guard_mode_active/_stop (not just
                 # _guard_stop) — guarantees termination regardless of which flag
                 # ends the patrol.
+                # Also cut the wait short when WebUI queues a manual pan
+                # (POST /guard/pan): otherwise pan_interval (often 60s+) makes
+                # the buttons feel dead even though the contract was written.
                 while self._guard_mode_active and not self._stop.is_set():
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break
+                    try:
+                        if live_contracts.read_pan_request() is not None:
+                            log.info(
+                                "guard patrol: manual pan pending — waking step now"
+                            )
+                            break
+                    except Exception:
+                        log.debug(
+                            "guard patrol: pan-request peek failed (non-fatal)",
+                            exc_info=True,
+                        )
                     if self._guard_stop.wait(min(GUARD_STREAM_PERIOD_S, remaining)):
                         stop_now = True
                         break

@@ -313,6 +313,16 @@ def test_patrol_consume_uses_real_contract_end_to_end(pan_path):
     assert lc.read_pan_request() is None
 
 
+def test_direction_pan_runs_when_auto_sweep_paused():
+    """WebUI left/right/center must pan even if patrol auto-sweep is OFF."""
+    plan = build_sweep_plan(yaw_extent=0.6)
+    left_yaw = max(p[0] for p in plan)
+    ctrl, rec = make_controller(consume=_one_shot("left"))
+    ctrl.patrol_enabled_get = lambda: False
+    ctrl.step()
+    assert rec.pans[-1] == pytest.approx(left_yaw)
+
+
 # --------------------------------------------------------------------------
 # Patrol layer — manual pan INTERRUPTS an active lock-on
 # --------------------------------------------------------------------------
@@ -349,18 +359,19 @@ def test_tracked_label_property_reflects_lockon_state():
     assert ctrl.tracked_label == "person"
 
 
-def test_pan_during_lockon_breaks_tracking_and_steers_next_sweep():
+def test_pan_during_lockon_breaks_tracking_and_pans_immediately():
     plan = build_sweep_plan(yaw_extent=0.6)
     left_yaw = max(p[0] for p in plan)
     left_idx = max(range(len(plan)), key=lambda i: plan[i][0])
     # None on the lock-on sweep step, then "left" arrives DURING tracking.
     ctrl, rec = _lock_on(_scripted(None, "left"))
-    ctrl.step()  # tracking step: the manual pan breaks the lock-on
+    n_before = len(rec.pans)
+    ctrl.step()  # tracking step: the manual pan breaks the lock-on AND pans
     assert ctrl.tracking is False
     assert ctrl.tracked_label is None
     assert ctrl._pos_index == left_idx
-    # the actual pan happens cooperatively on the resumed sweep step
-    ctrl.step()
+    # Operator click must move the body on THIS step (not after pan_interval).
+    assert len(rec.pans) == n_before + 1
     assert rec.pans[-1] == pytest.approx(left_yaw)
 
 
