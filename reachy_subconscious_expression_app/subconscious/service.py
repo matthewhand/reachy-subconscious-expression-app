@@ -324,6 +324,11 @@ class SubconsciousService:
         # ever touches the motors. request_kill_motors() may be called from
         # any thread; the actual disable happens on the owner thread.
         self._kill_motors = threading.Event()
+        # Sticky latch: once e-stop fires, refuse enable/wake_up/antenna writes
+        # until clear_estop() (guardian wake). The one-shot Event alone is not
+        # enough — a concurrent energize/wake_up re-torques antennas after kill
+        # (live 2026-07-12: antennas kept shaking after Terminate motors).
+        self._estop_latched = False
         self._reachy = None  # set on start()
 
     def stop(self) -> None:
@@ -335,10 +340,53 @@ class SubconsciousService:
         Thread-safe; may be called from the guardian poll-loop thread. The
         actual ``disable_motors()`` happens on the run() thread (M1.7 single
         owner). Idempotent — re-arming an already-set event is harmless.
+        Latches e-stop so a later desire cannot re-energize until clear_estop().
         """
         log.warning("E-STOP: kill_motors requested — motors will disable "
                     "on next motor-loop tick (no goto_sleep animation)")
+        self._estop_latched = True
         self._kill_motors.set()
+
+    def clear_estop(self) -> None:
+        """Allow motor writes again after an operator e-stop (called on wake)."""
+        self._estop_latched = False
+        self._kill_motors.clear()
+        log.info("E-STOP cleared — motors may re-energize on next desire")
+
+    def _do_disable_motors(self, reachy) -> bool:
+        """Best-effort torque-off. Retries; also targets antennas by name.
+
+        Returns True if at least one disable call appeared to succeed.
+        """
+        ok = False
+        # Cancel any interpolating goto (wake_up / pan) that would re-command
+        # joints after torque-off.
+        try:
+            cancel = getattr(reachy, "cancel_move", None)
+            if callable(cancel):
+                cancel()
+        except Exception:
+            log.debug("e-stop cancel_move failed (non-fatal)", exc_info=True)
+        for attempt in range(3):
+            try:
+                reachy.disable_motors()
+                ok = True
+                break
+            except Exception:
+                log.warning(
+                    "e-stop disable_motors attempt %d/3 failed",
+                    attempt + 1, exc_info=True,
+                )
+                self._stop.wait(0.15)
+        # Explicit antenna IDs — vibration often lives in XL330 antennas even
+        # when a full disable partially fails.
+        try:
+            reachy.disable_motors(ids=["left_antenna", "right_antenna"])
+            ok = True
+        except Exception:
+            log.debug("e-stop antenna-only disable failed (non-fatal)",
+                      exc_info=True)
+        return ok
 
     def _wait_for_daemon(self) -> bool:
         """Gate on daemon readiness, responsive to our stop() (M77).
@@ -398,7 +446,23 @@ class SubconsciousService:
                 # killed this thread). The patrol thread is the sole driver; it
                 # already energised the motors on guard enter. Read live so a
                 # guard EXIT later lets the normal wake-on-desire path re-energise.
-                if self._motor_paused_fn():
+                if self._estop_latched or self._kill_motors.is_set():
+                    log.warning(
+                        "subconscious starting under E-STOP — skip energize/"
+                        "wake_up; torque off if possible"
+                    )
+                    self._estop_latched = True
+                    try:
+                        self.queue.clear()
+                    except Exception:
+                        log.exception("e-stop queue clear at start failed")
+                    try:
+                        self._do_disable_motors(reachy)
+                    except Exception:
+                        log.exception("e-stop disable at start failed")
+                    self._kill_motors.clear()
+                    motors_at_rest_init = True
+                elif self._motor_paused_fn():
                     log.info(
                         "subconscious starting MOTOR-PAUSED (guard mode owns "
                         "motors) — skipping energize + wake_up; patrol is the "
@@ -420,14 +484,46 @@ class SubconsciousService:
                         log.exception(
                             "start-asleep init failed; falling back to awake"
                         )
-                        reachy.enable_motors()
-                        _safe_wake_up(reachy)
+                        if not (self._estop_latched or self._kill_motors.is_set()):
+                            reachy.enable_motors()
+                            _safe_wake_up(reachy)
                     motors_at_rest_init = True
                 else:
-                    reachy.enable_motors()
-                    _safe_wake_up(reachy)
-                    log.info("subconscious connected + motors energized")
-                    motors_at_rest_init = False
+                    # Energize can take many seconds (wake_up). An e-stop that
+                    # lands mid-wake_up must still win: re-check and torque-off
+                    # after (live: kill → wake_up still drove antennas).
+                    if self._estop_latched or self._kill_motors.is_set():
+                        log.warning(
+                            "E-STOP before energize — skip enable/wake_up")
+                        try:
+                            self.queue.clear()
+                            self._do_disable_motors(reachy)
+                        except Exception:
+                            log.exception("e-stop pre-energize disable failed")
+                        self._estop_latched = True
+                        self._kill_motors.clear()
+                        motors_at_rest_init = True
+                    else:
+                        reachy.enable_motors()
+                        _safe_wake_up(reachy)
+                        if self._estop_latched or self._kill_motors.is_set():
+                            log.warning(
+                                "E-STOP during wake_up — torque off immediately "
+                                "(cancel antenna init pose)"
+                            )
+                            try:
+                                self.queue.clear()
+                                self._do_disable_motors(reachy)
+                            except Exception:
+                                log.exception(
+                                    "e-stop post-wake_up disable failed")
+                            self._estop_latched = True
+                            self._kill_motors.clear()
+                            motors_at_rest_init = True
+                        else:
+                            log.info(
+                                "subconscious connected + motors energized")
+                            motors_at_rest_init = False
 
                 # M1.8: read-only watchdog observing motor positions. Wrapped
                 # because Thread.start() can raise RuntimeError("can't start new
@@ -593,6 +689,9 @@ class SubconsciousService:
                         # tts_only=True while paused so it never even reaches
                         # here, but guard belt-and-braces in case another caller
                         # invokes it.
+                        if self._estop_latched or self._kill_motors.is_set():
+                            log.warning("wake_motors suppressed (e-stop latched)")
+                            return
                         if self._motor_paused_fn():
                             log.debug("wake_motors suppressed (guard motor-pause)")
                             return
@@ -619,29 +718,34 @@ class SubconsciousService:
                         # thread's own goto_target calls are try/except-wrapped,
                         # so a concurrent disable just makes its next move a
                         # harmless no-op.
-                        if self._kill_motors.is_set():
-                            log.warning(
-                                "E-STOP executing on motor-owner thread: "
-                                "clearing queue + disable_motors() "
-                                "(NO goto_sleep)"
-                            )
-                            try:
-                                self.queue.clear()
-                            except Exception:
-                                log.exception("e-stop queue clear failed")
-                            try:
-                                reachy.disable_motors()
-                            except Exception:
-                                log.exception("e-stop disable_motors failed")
-                            motors_at_rest = True
-                            try:
-                                motor_state.write_motors_resting()
-                            except Exception:
-                                log.debug(
-                                    "motor_state write_motors_resting failed",
-                                    exc_info=True,
+                        if self._kill_motors.is_set() or self._estop_latched:
+                            if self._kill_motors.is_set() or not motors_at_rest:
+                                log.warning(
+                                    "E-STOP executing on motor-owner thread: "
+                                    "clearing queue + disable_motors() "
+                                    "(NO goto_sleep)"
                                 )
-                            self._kill_motors.clear()
+                                try:
+                                    self.queue.clear()
+                                except Exception:
+                                    log.exception("e-stop queue clear failed")
+                                if not self._do_disable_motors(reachy):
+                                    log.error(
+                                        "e-stop: all disable_motors attempts "
+                                        "failed — antennas may still hold torque"
+                                    )
+                                motors_at_rest = True
+                                try:
+                                    motor_state.write_motors_resting()
+                                except Exception:
+                                    log.debug(
+                                        "motor_state write_motors_resting failed",
+                                        exc_info=True,
+                                    )
+                                self._estop_latched = True
+                                self._kill_motors.clear()
+                            # Stay latched: do not process desires/antenna until
+                            # clear_estop() (wake).
                             self._stop.wait(self.POLL_INTERVAL_S)
                             continue
 
@@ -739,6 +843,7 @@ class SubconsciousService:
                             now_mono = time.monotonic()
                             if (
                                 not motors_at_rest
+                                and not self._estop_latched
                                 and (now_mono - antenna_last_ts) >= ANTENNA_UPDATE_S
                                 and antenna_mod.enabled()
                                 and power_mod.profile_from_contract().antenna_listening

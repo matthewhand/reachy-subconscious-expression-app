@@ -148,7 +148,7 @@ def test_kill_motors_branch_disables_without_goto_sleep(
     svc = SubconsciousService(queue=queue,
                               state_machine=StateMachine(initial=State.IDLE))
     # Pre-arm the kill BEFORE the loop starts so the first tick executes it.
-    svc._kill_motors.set()
+    svc.request_kill_motors()  # sets event + sticky latch
     # Seed a desire so we can prove the queue is cleared by the e-stop.
     queue.enqueue(MotionDesire(source="reaction", intent="greet", intensity=0.4))
 
@@ -159,8 +159,9 @@ def test_kill_motors_branch_disables_without_goto_sleep(
     assert "goto_sleep" not in fake.calls, "kill_motors must NOT animate"
     # Queue was flushed by the e-stop branch.
     assert queue.drain() == []
-    # The kill event is cleared after handling (so a later normal tick runs).
+    # Event may clear; sticky latch must keep re-energize blocked.
     assert not svc._kill_motors.is_set()
+    assert svc._estop_latched is True
 
 
 def test_kill_motors_skips_desire_execution(
@@ -173,7 +174,7 @@ def test_kill_motors_skips_desire_execution(
 
     svc = SubconsciousService(queue=queue,
                               state_machine=StateMachine(initial=State.IDLE))
-    svc._kill_motors.set()
+    svc.request_kill_motors()
     queue.enqueue(MotionDesire(source="reaction", intent="greet", intensity=0.4))
 
     _run_service_until(svc, lambda: "disable_motors" in fake.calls)
