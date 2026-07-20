@@ -7,8 +7,7 @@
 <section class="overview-strip" data-testid="overview-strip"
          x-data="overviewStrip()"
          x-init="init()"
-         @ws-state-update.window="onWs($event.detail)"
-         @destroy="teardown()">
+         @ws-state-update.window="onWs($event.detail)">
 
   <div class="overview-strip__row overview-strip__row--top">
     <div class="overview-strip__identity" data-testid="overview-state-badge">
@@ -34,7 +33,7 @@ function overviewStrip() {
       this.load();
       this._poll = setInterval(() => this.load(), 4000);
     },
-    teardown() {
+    destroy() {
       if (this._poll) { clearInterval(this._poll); this._poll = null; }
     },
     onWs(st) {

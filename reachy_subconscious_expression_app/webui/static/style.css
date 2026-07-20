@@ -134,6 +134,11 @@ header {
   border-color: var(--accent);
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
+.guard-stream-img {
+  display: block; width: 100%; max-width: 720px; max-height: min(50vh, 420px);
+  object-fit: contain; border-radius: 6px; background: var(--bg-3);
+  border: 1px solid var(--border);
+}
 .express-catalog {
   max-height: min(40vh, 280px); overflow: auto;
   display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0;

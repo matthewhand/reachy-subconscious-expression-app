@@ -35,10 +35,19 @@
         if (this._timer) { clearInterval(this._timer); this._timer = null; }
       },
 
+      _url(p) {
+        try {
+          var u = new URL(p, location.origin);
+          var t = new URLSearchParams(location.search).get("token");
+          if (t && !u.searchParams.has("token")) u.searchParams.set("token", t);
+          return u.toString();
+        } catch (e) { return p; }
+      },
+
       async refresh() {
         try {
-          var r = await fetch(
-            "/guard/latest_capture?prefer_detection=" + (preferCv ? 1 : 0));
+          var r = await fetch(this._url(
+            "/guard/latest_capture?prefer_detection=" + (preferCv ? 1 : 0)));
           if (!r.ok) { this.cap = null; return; }  // empty or refused -> hide
           var b = await r.json();
           this.cap = (b && b.ok) ? b : null;

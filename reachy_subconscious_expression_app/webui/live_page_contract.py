@@ -86,9 +86,9 @@ LIVE_REMNANT_STRINGS = ("personas-split", "Edit connectors", "config deleted")
 # Also rejects scaffolding: duplicate bare heading <div>text</div> blocks w/o binding/jinja.
 CONTRACTS: Dict[str, dict] = {
     "glance": {
-        # UX copy + tools pad (TTS speak, express, motors) — still no forms/
-        # selects/x-model; contenteditable TTS field is allowed. Keep under 1040.
-        "max_lines": 1040,
+        # UX copy + tools pad (TTS, express, motors, guard stream) — still no
+        # forms/selects/x-model; contenteditable TTS field is allowed.
+        "max_lines": 1150,
         "max_xdata": 1,
         "required_template_patterns": [
             r'data-testid="glance-mode"',

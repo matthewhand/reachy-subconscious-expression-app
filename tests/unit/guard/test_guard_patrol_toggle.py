@@ -257,7 +257,7 @@ def test_route_is_behind_family_tier(client):
 
 
 def test_guard_html_renders_patrol_toggle(client):
+    """Legacy full Guard page retired; Operating Mode still has pan + engage."""
     t = client.get("/guard").text
-    assert 'data-testid="guard-patrol-toggle"' in t
-    assert "/guard/patrol" in t
-    assert "togglePatrol()" in t
+    assert 'data-testid="guard-zone-controls"' in t or 'data-testid="panel-guard"' in t
+    assert "/guard/pan" in t

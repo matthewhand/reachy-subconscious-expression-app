@@ -307,7 +307,7 @@
            off this whole block (markup + polling script) is never emitted.
            Hidden (x-show) whenever nothing is viewable — empty gallery or a
            privacy refusal both surface as a non-OK poll response. -->
-      <a href="/glance?mode=guard" class="topbar-thumb" data-testid="topbar-thumb" x-cloak
+      <a :href="_url('/glance?mode=guard')" href="/glance?mode=guard" class="topbar-thumb" data-testid="topbar-thumb" x-cloak
          x-data="topbarThumb({{ 'true' if topbar_thumb_prefer_cv else 'false' }})"
          x-show="cap" :title="thumbTitle()"
          aria-label="Latest guard capture — open Guard">
@@ -339,7 +339,7 @@
           : 'Room: …'"></span>
       </span>
       {# Home — Operating Mode (tabless shell; always one click away). #}
-      <a href="/glance" class="btn topbar-icon-btn{{ ' active' if page == 'glance' else '' }}"
+      <a :href="_url('/glance')" href="/glance" class="btn topbar-icon-btn{{ ' active' if page == 'glance' else '' }}"
          data-testid="topbar-home"
          title="Operating Mode — Sleep / Active / Guard / Puppet (keys 1–4)"
          aria-label="Operating Mode home"
@@ -415,7 +415,7 @@
             Sound effects
             <span class="muted">allow animation sounds</span>
           </button>
-          <a href="/animation_audio" class="topbar-sfx__link"
+          <a :href="_url('/animation_audio')" href="/animation_audio" class="topbar-sfx__link"
              data-testid="topbar-sfx-settings"
              @click="sfxMenuOpen = false">Settings → Animation audio</a>
         </div>
@@ -452,14 +452,14 @@
         <span aria-hidden="true">📵</span>
       </button>
       {# Activity diary — dedicated history page, not a main tab. #}
-      <a href="/diary" class="btn topbar-icon-btn{{ ' active' if page == 'diary' else '' }}"
+      <a :href="_url('/diary')" href="/diary" class="btn topbar-icon-btn{{ ' active' if page == 'diary' else '' }}"
          data-testid="topbar-diary"
          title="Activity diary — expression history &amp; head-pose curation"
          aria-label="Activity diary"
          {% if page == 'diary' %}aria-current="page"{% endif %}>
         <span aria-hidden="true">📓</span>
       </a>
-      <a href="/settings" class="btn topbar-icon-btn{{ ' active' if in_settings else '' }}"
+      <a :href="_url('/settings')" href="/settings" class="btn topbar-icon-btn{{ ' active' if in_settings else '' }}"
          data-testid="topbar-settings"
          title="Settings"
          aria-label="Settings"
@@ -520,13 +520,13 @@
   {# Tabless home: no operational top-nav. Settings gear opens SETTINGS_NAV. #}
   {% if in_settings %}
   <nav class="subnav" data-testid="settings-subnav">
-    <a href="/glance" data-testid="settings-back-live" class="nav-back"
+    <a :href="_url('/glance')" href="/glance" data-testid="settings-back-live" class="nav-back"
        title="Back to Operating Mode">← Home</a>
     <span class="nav-sep">|</span>
     {% for group_label, group_items in settings_nav %}
       <span class="nav-group-label">{{ group_label }}</span>
       {% for slug, label in group_items %}
-        <a href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}"
+        <a :href="_url('/{{ slug }}')" href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}"
            data-testid="settings-link-{{ slug }}">{{ label }}</a>
       {% endfor %}
       {% if not loop.last %}<span class="nav-sep">|</span>{% endif %}

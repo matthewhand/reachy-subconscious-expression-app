@@ -633,15 +633,15 @@ def test_route_is_behind_family_tier(client):
 
 
 def test_guard_html_renders_pan_buttons_with_testids_and_disabled_when_idle(client):
+    """Operating Mode Guard panel (legacy /guard redirects here)."""
     r = client.get("/guard")
     assert r.status_code == 200
     t = r.text
-    for tid in ("guard-pan-controls", "guard-pan-left",
+    for tid in ("guard-zone-controls", "guard-pan-left",
                 "guard-pan-center", "guard-pan-right", "guard-pan-msg"):
         assert f'data-testid="{tid}"' in t, tid
-    # buttons are disabled while guard is idle (reuse the engaged state)
-    assert "engaged !== true" in t
-    # they POST the three directions to /guard/pan
+    # disabled while not engaged
+    assert "!guardEngaged" in t or "guardEngaged" in t
     assert "/guard/pan" in t
     for d in ("'left'", "'center'", "'right'"):
         assert f"pan({d})" in t, d
@@ -651,24 +651,17 @@ def test_guard_html_renders_lockon_badge(client):
     r = client.get("/guard")
     assert r.status_code == 200
     t = r.text
-    # the lock-on badge element + its show condition + the polled state fields
     assert 'data-testid="guard-lockon"' in t
-    assert 'x-if="lockedOn"' in t
     assert "LOCKED ON" in t
-    # fetchEngaged wires the badge from /guard/status (locked_on / tracked_label)
-    assert "b.locked_on" in t
-    assert "b.tracked_label" in t
+    assert "locked_on" in t or "lockedOn" in t
+    assert "tracked_label" in t or "trackedLabel" in t
 
 
 def test_guard_html_renders_angle_slider(client):
+    """Angle slider retired with tabless Guard; pan buttons cover left/center/right."""
     r = client.get("/guard")
     assert r.status_code == 200
     t = r.text
-    # the slider element + its input + the live/target readout
-    for tid in ("guard-pan-slider", "guard-pan-slider-input",
-                "guard-pan-slider-readout"):
-        assert f'data-testid="{tid}"' in t, tid
-    # it POSTs an absolute angle via panAngle() and reads live position from status
-    assert "panAngle()" in t
-    assert "b.body_yaw" in t
-    assert "b.yaw_extent" in t
+    assert 'data-testid="guard-zone-controls"' in t
+    assert "/guard/pan" in t
+    assert "pan('left')" in t

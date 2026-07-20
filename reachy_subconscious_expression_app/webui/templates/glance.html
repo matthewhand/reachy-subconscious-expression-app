@@ -7,7 +7,6 @@
   <div class="mode-shell" data-testid="glance-mode"
        x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }})'
        x-init="init()"
-       @destroy="stopGuardPoll()"
        @ws-state-update.window="onWs($event.detail)"
        @mode-hotkey.window="onModeHotkey($event.detail)">
 
@@ -18,6 +17,7 @@
               role="tab" data-testid="mode-sleep"
               :class="tabClass('sleep')"
               :aria-selected="mode==='sleep' ? 'true' : 'false'"
+              :disabled="busy"
               title="Sleep (1) — de-energize motors · end chat"
               @click="selectMode('sleep')">
         <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
@@ -31,6 +31,7 @@
               role="tab" data-testid="mode-wake"
               :class="tabClass('active')"
               :aria-selected="mode==='active' ? 'true' : 'false'"
+              :disabled="busy"
               title="Active (2) — wake + open conversation"
               @click="selectMode('active')">
         <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
@@ -44,6 +45,7 @@
               role="tab" data-testid="mode-guard"
               :class="tabClass('guard')"
               :aria-selected="mode==='guard' ? 'true' : 'false'"
+              :disabled="busy"
               title="Guard (3) — camera patrol · ends chat · pans base"
               @click="selectMode('guard')">
         <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
@@ -57,6 +59,7 @@
               role="tab" data-testid="mode-puppet"
               :class="tabClass('puppet')"
               :aria-selected="mode==='puppet' ? 'true' : 'false'"
+              :disabled="busy"
               title="Puppet tools (4) — ends chat · frees motors for Fire"
               @click="selectMode('puppet')">
         <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
@@ -212,15 +215,24 @@
                   :class="guardEngaged ? 'guard-engaged-pill--on' : 'guard-engaged-pill--off'"
                   x-text="guardEngaged ? 'ENGAGED' : 'Standby'"
                   data-testid="guard-engaged-label"></span>
+            <span class="chip chip--guard" x-show="lockedOn" x-cloak
+                  data-testid="guard-lockon"
+                  x-text="'LOCKED ON' + (trackedLabel ? (': ' + trackedLabel) : '')"></span>
             <span class="muted text-meta"
                   x-show="!guardEngaged">Not patrolling — select Guard tab to engage</span>
           </div>
           <span data-testid="guard-stream-img">
-            <img x-show="guardEngaged" x-cloak
-                 :src="guardEngaged ? ('/guard/stream?t=' + guardStreamKey) : ''"
-                 alt="Guard live camera (only while engaged)"
-                 style="max-width:100%;border-radius:6px">
+            <img class="guard-stream-img" x-show="guardEngaged && mode==='guard'" x-cloak
+                 :src="guardStreamSrc()"
+                 alt="Guard live camera (only while engaged and viewing Guard)"
+                 @error="guardStreamErr = true"
+                 @load="guardStreamErr = false">
           </span>
+          <div x-show="guardEngaged && mode==='guard' && guardStreamErr" class="empty-state empty-state--compact t-danger"
+               data-testid="guard-stream-error">
+            Stream failed (auth, privacy, or network) —
+            <button type="button" class="btn btn--small" @click="reloadStream()">Retry</button>
+          </div>
           <div x-show="!guardEngaged" class="empty-state empty-state--compact"
                data-testid="guard-stream-waiting">
             Live stream off until patrol engages (privacy gate).
@@ -254,14 +266,16 @@
           </div>
         </div>
 
-        <div data-testid="guard-zone-controls" class="stack-row">
+        <div data-testid="guard-zone-controls" id="guard-pan-controls" class="stack-row">
           <button type="button" class="btn" @click="pan('left')" data-testid="guard-pan-left"
-                  :disabled="!guardEngaged" title="Turns base left — clear sweep path">Pan ←</button>
+                  :disabled="!guardEngaged || panBusy" title="Turns base left — clear sweep path">Pan ←</button>
           <button type="button" class="btn" @click="pan('center')" data-testid="guard-pan-center"
-                  :disabled="!guardEngaged" title="Center base">Center</button>
+                  :disabled="!guardEngaged || panBusy" title="Center base">Center</button>
           <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right"
-                  :disabled="!guardEngaged" title="Turns base right — clear sweep path">Pan →</button>
-          <span class="muted text-meta" x-show="!guardEngaged">Pan when engaged</span>
+                  :disabled="!guardEngaged || panBusy" title="Turns base right — clear sweep path">Pan →</button>
+          <span class="muted text-meta" data-testid="guard-pan-msg"
+                x-show="panMsg || !guardEngaged"
+                x-text="!guardEngaged ? 'Pan when engaged' : (panMsg || '')"></span>
         </div>
 
         <div data-testid="guard-notify-toggle" class="stack-row" style="margin-top:10px">
@@ -320,10 +334,11 @@
                  data-testid="puppet-tts-input"
                  data-placeholder="Type text to speak…"
                  x-ref="puppetTtsInput"
+                 @blur="normalizeTtsField()"
                  @keydown.enter.prevent="playTts()"></div>
             <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
-                    :disabled="ttsBusy" @click="playTts()"
-                    title="Speak via announcement TTS">Speak</button>
+                    :disabled="ttsBusy || !announceGateOn()" @click="playTts()"
+                    title="Speak via announcement TTS (Announce must be on)">Speak</button>
           </div>
           <span class="text-meta" role="status" aria-live="polite"
                 data-testid="puppet-tts-result"
@@ -443,15 +458,41 @@ function expressLive(cat) {
     ttsBusy: false,
     ttsOk: null,
     ttsRes: '',
+    _url(p) {
+      try {
+        const u = new URL(p, location.origin);
+        const t = new URLSearchParams(location.search).get('token');
+        if (t && !u.searchParams.has('token')) u.searchParams.set('token', t);
+        return u.toString();
+      } catch (e) { return p; }
+    },
+    _fetch(p, init) { return fetch(this._url(p), init); },
     pool() {
       return (this.kind === 'dance' ? this.catalog.dances : this.catalog.emotions) || [];
     },
+    announceGateOn() {
+      const st = window.__lastWsState;
+      const a = st && st.header && st.header.audio;
+      return !!(a && a.announce_tts_enabled);
+    },
+    normalizeTtsField() {
+      const el = this.$refs && this.$refs.puppetTtsInput;
+      if (!el) return;
+      const t = (el.innerText || el.textContent || '').replace(/\u00a0/g, ' ').trim();
+      if (!t) el.innerHTML = '';
+    },
     async playTts() {
+      this.normalizeTtsField();
       const el = this.$refs && this.$refs.puppetTtsInput;
       const text = ((el && (el.innerText || el.textContent)) || '').replace(/\u00a0/g, ' ').trim();
       if (!text) {
         this.ttsOk = false;
         this.ttsRes = 'Enter text to speak';
+        return;
+      }
+      if (!this.announceGateOn()) {
+        this.ttsOk = false;
+        this.ttsRes = 'Turn top-bar Announce on first';
         return;
       }
       this.ttsBusy = true;
@@ -460,15 +501,12 @@ function expressLive(cat) {
       try {
         const fd = new FormData();
         fd.append('text', text);
-        const r = await fetch('/voice/preview', { method: 'POST', body: fd });
+        const r = await this._fetch('/voice/preview', { method: 'POST', body: fd });
         const b = await r.json().catch(() => ({}));
         this.ttsOk = !!(r.ok && b.ok);
-        if (this.ttsOk) {
-          this.ttsRes = 'Spoke via ' + (b.engine_id || 'tts');
-        } else {
-          this.ttsRes = b.error
-            || 'Speak failed — turn top-bar Announce on, or check Settings → Voice';
-        }
+        this.ttsRes = this.ttsOk
+          ? ('Spoke via ' + (b.engine_id || 'tts'))
+          : (b.error || 'Speak failed — check Settings → Voice');
       } catch (e) {
         this.ttsOk = false;
         this.ttsRes = 'Speak failed';
@@ -491,7 +529,7 @@ function expressLive(cat) {
       try {
         let r, b;
         if (isPreview) {
-          r = await fetch('/express/preview', {
+          r = await this._fetch('/express/preview', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -503,7 +541,7 @@ function expressLive(cat) {
           this.fireOk = !!(r.ok && b.ok);
           this.res = this.fireOk ? ('preview: ' + (b.sequence || [this.name]).join(' → ')) : (b.error || 'preview failed');
         } else {
-          r = await fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
+          r = await this._fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ prosody: 'calm', intensity: 0.5 }),
@@ -521,16 +559,16 @@ function expressLive(cat) {
       }
     },
     async resetHead() {
-      const r = await fetch('/control/reset_head', { method: 'POST' });
+      const r = await this._fetch('/control/reset_head', { method: 'POST' });
       this.motorRes = (await r.json()).ok ? 'reset head ok' : 'reset head err';
     },
     async stand() {
-      const r = await fetch('/control/stand_up_straight', { method: 'POST' });
+      const r = await this._fetch('/control/stand_up_straight', { method: 'POST' });
       this.motorRes = (await r.json()).ok ? 'stand ok' : 'stand err';
     },
     async simulateWake() {
       const fd = new FormData(); fd.append('model', 'okay_nabu');
-      const r = await fetch('/simulate/wake', { method: 'POST', body: fd });
+      const r = await this._fetch('/simulate/wake', { method: 'POST', body: fd });
       const b = await r.json().catch(() => ({}));
       this.motorRes = (r.ok && b.ok) ? 'inject wake ok (live)' : 'inject wake fail';
     },
@@ -543,7 +581,7 @@ function expressLive(cat) {
       } catch (e) {}
       const fd = new FormData();
       fd.append('text', text); fd.append('role', 'user');
-      const r = await fetch('/simulate/text', { method: 'POST', body: fd });
+      const r = await this._fetch('/simulate/text', { method: 'POST', body: fd });
       const b = await r.json().catch(() => ({}));
       this.motorRes = (r.ok && b.ok) ? 'inject text ok (live)' : 'inject text fail';
     },
@@ -570,12 +608,17 @@ function operatingMode(cat, initialMode, modePinned) {
     personaList: [],
     personaListErr: null,
     guardEngaged: false,
-    guardStreamKey: 0,       // bumps when engaged flips true → reload MJPEG
-    guardLatest: null,       // /guard/latest_capture (plain newest)
-    guardLatestDet: null,    // newest with CV detection (via_detection only)
+    guardStreamKey: 0,
+    guardStreamErr: false,
+    guardLatest: null,
+    guardLatestDet: null,
     guardPoll: null,
     _guardFrameId: null,
-    notifyExpression: true,  // /notify/expression — gestures with notifies
+    lockedOn: false,
+    trackedLabel: null,
+    panBusy: false,
+    panMsg: null,
+    notifyExpression: true,
     notifyExpressionBusy: false,
     notifyExpressionMsg: null,
     _pendingSince: null,
@@ -587,7 +630,20 @@ function operatingMode(cat, initialMode, modePinned) {
       this.loadCurrentPersona();
       this.loadNotifyExpression();
     },
+    destroy() {
+      this.stopGuardPoll();
+      this._clearPendingWatch();
+    },
+    guardStreamSrc() {
+      if (!this.guardEngaged || this.mode !== 'guard') return '';
+      return this._url('/guard/stream?t=' + this.guardStreamKey);
+    },
+    reloadStream() {
+      this.guardStreamErr = false;
+      this.guardStreamKey = Date.now();
+    },
     onModeHotkey(detail) {
+      if (this.busy) return;
       const map = { '1': 'sleep', '2': 'active', '3': 'guard', '4': 'puppet' };
       const m = detail && map[detail.key];
       if (m) this.selectMode(m);
@@ -602,7 +658,7 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async hangUpChat() {
       try {
-        const r = await fetch('/control/terminate_conversation', { method: 'POST' });
+        const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
         const b = await r.json().catch(() => ({}));
         this.msg = (r.ok && b.ok !== false) ? 'Chat hung up · robot stays awake' : (b.error || 'Hang up failed');
       } catch (e) {
@@ -627,7 +683,7 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async refreshFromState() {
       try {
-        const st = await (await fetch('/state')).json();
+        const st = await (await this._fetch('/state')).json();
         this.applyLiveFromPayload(st);
       } catch (e) {}
     },
@@ -732,7 +788,7 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async loadCurrentPersona() {
       try {
-        const j = await (await fetch('/personas/current')).json();
+        const j = await (await this._fetch('/personas/current')).json();
         if (j && (j.name || j.id)) {
           this.personaName = j.name || j.id;
           this.personaId = j.id || null;
@@ -748,7 +804,7 @@ function operatingMode(cat, initialMode, modePinned) {
       });
       if (!this.personaList.length) {
         try {
-          const j = await (await fetch('/personas/list')).json();
+          const j = await (await this._fetch('/personas/list')).json();
           this.personaList = j.personas || [];
           if (!this.personaList.length) this.personaListErr = 'No personas found';
         } catch (e) {
@@ -766,7 +822,7 @@ function operatingMode(cat, initialMode, modePinned) {
       try {
         const fd = new FormData();
         fd.append('name', p.name || p.id);
-        const r = await fetch('/personas/select', { method: 'POST', body: fd });
+        const r = await this._fetch('/personas/select', { method: 'POST', body: fd });
         const j = await r.json().catch(() => ({}));
         if (!r.ok || j.ok === false) {
           this.personaMsg = j.error || 'Select failed';
@@ -801,7 +857,7 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async loadNotifyExpression() {
       try {
-        const j = await (await fetch('/notify/expression')).json();
+        const j = await (await this._fetch('/notify/expression')).json();
         this.notifyExpression = j.enabled !== false;
       } catch (e) {}
     },
@@ -812,7 +868,7 @@ function operatingMode(cat, initialMode, modePinned) {
       this.notifyExpressionBusy = true;
       this.notifyExpressionMsg = null;
       try {
-        const r = await fetch('/notify/expression', {
+        const r = await this._fetch('/notify/expression', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ enabled: !!on }),
@@ -838,17 +894,19 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async loadGuard() {
       try {
-        const s = await (await fetch('/guard/status')).json();
+        const s = await (await this._fetch('/guard/status')).json();
         const eng = !!(s.engaged || s.guard_mode_engaged);
         if (eng && !this.guardEngaged) this.guardStreamKey = Date.now();
         this.guardEngaged = eng;
+        this.lockedOn = !!(s.locked_on);
+        this.trackedLabel = s.tracked_label || null;
         if (this.guardEngaged) this.liveMode = 'guard';
       } catch (e) {}
       await this.loadGuardCaptures();
     },
     async loadGuardCaptures() {
       try {
-        const r = await fetch('/guard/latest_capture');
+        const r = await this._fetch('/guard/latest_capture');
         if (!r.ok) { this.guardLatest = null; }
         else {
           const b = await r.json();
@@ -856,7 +914,7 @@ function operatingMode(cat, initialMode, modePinned) {
         }
       } catch (e) { this.guardLatest = null; }
       try {
-        const r = await fetch('/guard/latest_capture?prefer_detection=1');
+        const r = await this._fetch('/guard/latest_capture?prefer_detection=1');
         if (!r.ok) { this.guardLatestDet = null; }
         else {
           const b = await r.json();
@@ -879,28 +937,36 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     async pan(d) {
       if (!this.guardEngaged) {
-        this.msg = 'Pan requires Guard ENGAGED (select Guard tab to start patrol)';
+        this.panMsg = 'Pan requires Guard ENGAGED';
+        this.msg = this.panMsg;
         return;
       }
-      this.msg = 'Panning ' + d + '… (base turns via patrol pan methods)';
+      if (this.panBusy) return;
+      this.panBusy = true;
+      this.panMsg = 'Panning ' + d + '…';
+      this.msg = this.panMsg;
       try {
-        const r = await fetch('/guard/pan', {
+        const r = await this._fetch('/guard/pan', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ direction: d }),
         });
         const j = await r.json().catch(() => ({}));
         if (r.ok && j.ok !== false) {
-          if (j.engaged === false) {
-            this.msg = 'Pan ' + d + ' queued — Guard not engaged yet';
-          } else {
-            this.msg = 'Pan ' + d + ' — patrol will turn now (video may lag)';
-          }
+          this.panMsg = (j.engaged === false)
+            ? ('Pan ' + d + ' queued — not engaged')
+            : ('Pan ' + d + ' — turning now');
         } else {
-          this.msg = j.error || ('Pan ' + d + ' failed');
+          this.panMsg = j.error || ('Pan ' + d + ' failed');
         }
+        this.msg = this.panMsg;
+        clearTimeout(this._panMsgT);
+        this._panMsgT = setTimeout(() => { this.panMsg = null; }, 3000);
       } catch (e) {
-        this.msg = 'Pan failed: ' + e;
+        this.panMsg = 'Pan failed: ' + e;
+        this.msg = this.panMsg;
+      } finally {
+        this.panBusy = false;
       }
       this.loadGuard();
     },
@@ -920,6 +986,10 @@ function operatingMode(cat, initialMode, modePinned) {
       return 'Viewing: ' + view + ' · Robot: ' + robot;
     },
     async selectMode(m) {
+      if (this.busy) {
+        this.msg = 'Mode switch in progress…';
+        return;
+      }
       if (m !== 'puppet' && m === this.liveMode && !this.isPending() && !this.busy) {
         this.applyMode(m, true);
         this.desiredMode = null;
@@ -942,7 +1012,7 @@ function operatingMode(cat, initialMode, modePinned) {
           conversation: false, reason: 'puppet',
         });
         try {
-          await fetch('/control/terminate_conversation', { method: 'POST' });
+          await this._fetch('/control/terminate_conversation', { method: 'POST' });
         } catch (e) {}
         this.applyMode('puppet', true);
         this.msg = 'Chat ended · tools pad open';
@@ -977,7 +1047,7 @@ function operatingMode(cat, initialMode, modePinned) {
           opts.headers = { 'content-type': 'application/x-www-form-urlencoded' };
           opts.body = params.toString();
         }
-        const r = await fetch(path, opts);
+        const r = await this._fetch(path, opts);
         const j = await r.json().catch(() => ({}));
         if (!r.ok || j.ok === false) {
           this.msg = j.error || (label + ' failed (' + r.status + ')');
