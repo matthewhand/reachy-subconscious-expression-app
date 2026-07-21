@@ -69,32 +69,21 @@
       </button>
     </div>
 
-    <p class="mode-shell__consequence text-meta" data-testid="mode-consequence"
-       x-text="consequenceLine()"></p>
+    {# One status region: pending / errors / short truth — not a status museum. #}
     <p class="mode-shell__status" data-testid="mode-status-strip"
-       aria-live="polite"
-       x-text="modeStatusStrip()"></p>
-    <p class="muted mode-shell__msg" data-testid="glance-mode-msg"
        role="status" aria-live="polite"
-       x-show="statusLine()" x-text="statusLine()" x-cloak></p>
-    <p class="muted text-meta mode-shell__settings-hint" data-testid="mode-settings-hint">
-      Wake words, voice, backends, vision — only under top-bar <strong>⚙ Settings</strong>
-      (not scattered on this page).
-    </p>
+       x-show="statusLine() || isPending() || mode === 'puppet'"
+       x-text="statusLine() || modeStatusStrip()" x-cloak></p>
+    <p class="muted mode-shell__msg" data-testid="glance-mode-msg"
+       x-show="false" x-cloak></p>
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
-          Rest pose: motors de-energized, listening for wake-word only.
-          No conversation or patrol until you wake. Or tap <strong>Active</strong>.
+          Motors at rest. Wake-word only — or tap <strong>Active</strong> to chat.
         </p>
-        <ul class="mode-panel__facts muted">
-          <li>Motors <strong>rest</strong> (safe idle)</li>
-          <li>Wake-word <strong>armed</strong> (phrases: ⚙ Settings)</li>
-          <li>Live state: <strong x-text="robotState || '…'"></strong></li>
-        </ul>
         <div class="mode-panel__routing" data-testid="sleep-routing">
-          <span class="field-label">Wake listen (configured route)</span>
+          <span class="field-label">Wake listen</span>
           {{ routing_chips(routing, ROUTING_SLEEP_ENGINES,
                            routing_note=routing_note or '',
                            board_testid='sleep-routing-board',
@@ -104,23 +93,17 @@
       <div x-show="mode==='active'" data-testid="panel-active"
            {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
-          Everyday awake: conversation + ambient expressions.
-          <strong>Tap Active = wake + open chat.</strong>
+          <strong>Active = wake + conversation.</strong>
           Sleep / Guard / Puppet end chat.
         </p>
-        <ul class="mode-panel__facts muted">
-          <li>Lifecycle: <strong x-text="robotState || '…'"></strong></li>
-          <li>Auto noise-engage is separate (⚙ Settings) — not this tab</li>
-        </ul>
         <div class="stack-row" style="margin:8px 0">
           <button type="button" class="btn" data-testid="active-hangup"
                   @click="hangUpChat()"
                   title="End conversation, keep awake (H)">Hang up chat</button>
-          <span class="muted text-meta">or top-bar 📵 · H</span>
         </div>
         <p class="muted mode-panel__hint text-meta"
            data-testid="active-routing-legend">
-          Routes are configured backends (not live health).
+          Configured routes (not live health).
         </p>
 
         <div class="mode-panel__routing" data-testid="active-routing">
@@ -159,7 +142,7 @@
                       @click="closePersonaPicker()">Close</button>
             </div>
             <p class="muted text-meta" style="margin:0 0 10px">
-              Sets the live persona (persists). Advanced edit: ⚙ Settings.
+              Sets the live persona (persists).
             </p>
             <div x-show="personaListErr" class="t-danger text-meta" role="status"
                  x-text="personaListErr"></div>
@@ -279,9 +262,6 @@
           <span class="muted text-meta" role="status" aria-live="polite"
                 x-show="notifyExpressionMsg" x-cloak x-text="notifyExpressionMsg"></span>
         </div>
-        <p class="muted text-meta" style="margin:4px 0 0">
-          Speech mute is top-bar <strong>Announce</strong> (not this toggle).
-        </p>
       </div>
       <div x-show="mode==='puppet'" data-testid="panel-puppet"
            {% if _im != 'puppet' %}x-cloak style="display:none"{% endif %}>
@@ -965,16 +945,13 @@ function operatingMode(cat, initialMode, modePinned) {
       const view = this.mode || '?';
       const robot = this.liveMode || '?';
       if (this.isPending()) {
-        return 'Viewing: ' + view + ' · Robot: ' + robot
-          + ' · Switching → ' + this.desiredMode + '…';
+        return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
       }
       if (view === 'puppet') {
-        return 'Viewing: tools pad · Robot: ' + robot + ' (Puppet is not a lifecycle)';
+        return 'Tools pad · robot is ' + robot;
       }
-      if (view === robot) {
-        return 'Viewing: ' + view + ' · Robot: ' + robot + ' · now';
-      }
-      return 'Viewing: ' + view + ' · Robot: ' + robot;
+      if (view === robot) return '';
+      return 'Panel: ' + view + ' · robot: ' + robot;
     },
     async selectMode(m) {
       if (this.busy) {

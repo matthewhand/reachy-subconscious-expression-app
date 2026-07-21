@@ -27,15 +27,11 @@ function overviewStrip() {
   return {
     robotState: null,
     guardEngaged: false,
-    _poll: null,
     init() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
-      this.load();
-      this._poll = setInterval(() => this.load(), 4000);
+      else this.loadOnce();
     },
-    destroy() {
-      if (this._poll) { clearInterval(this._poll); this._poll = null; }
-    },
+    destroy() {},
     onWs(st) {
       if (!st) return;
       const sig = st.signals || {};
@@ -44,7 +40,7 @@ function overviewStrip() {
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
     },
-    async load() {
+    async loadOnce() {
       try {
         const j = await (await fetch('/state')).json();
         if (j && j.guardian && j.guardian.state) {
@@ -69,19 +65,15 @@ function overviewStrip() {
       return s === 'sleeping' ? 'chip--sleeping' : 'chip--awake';
     },
     hintLine() {
-      if (this.guardEngaged) {
-        return 'Guard patrol on — live camera only while ENGAGED · Home → Guard';
-      }
+      if (this.guardEngaged) return 'Guard on — open Home → Guard for stream';
       const s = this.robotState;
-      if (!s) return 'Connecting to robot…';
-      if (s === 'sleeping') return 'Sleeping — say a wake word or open Home → Active';
-      if (s === 'listening') return 'Listening — speak now, or Hang up to end chat';
-      if (s === 'conversing' || s === 'thinking') {
-        return 'In conversation — Hang up ends chat · Sleep de-energizes motors';
-      }
-      if (s === 'animating') return 'Moving — wait, or Terminate motors in the top bar';
-      if (s === 'idle') return 'Awake idle — tap Active for chat, Guard for patrol, Puppet for tools';
-      return 'State: ' + s + ' — use Home mode tabs';
+      if (!s) return 'Connecting…';
+      if (s === 'sleeping') return 'Sleeping — wake word or Home → Active';
+      if (s === 'listening') return 'Listening — speak now';
+      if (s === 'conversing' || s === 'thinking') return 'In conversation — Hang up to end chat';
+      if (s === 'animating') return 'Moving — wait or STOP motors';
+      if (s === 'idle') return 'Awake — use mode tabs for chat, guard, or tools';
+      return s;
     },
   };
 }

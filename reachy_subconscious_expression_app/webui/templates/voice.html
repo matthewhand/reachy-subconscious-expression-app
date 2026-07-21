@@ -3,23 +3,22 @@
 {% block content %}
 
 <section data-testid="voice-status-hero">
-  <h2>Announcement voice <span class="badge badge--idle" data-testid="voice-wip-badge">WIP</span></h2>
+  <h2>Announcement voice <span class="badge badge--idle" data-testid="voice-wip-badge">optional</span></h2>
   <p class="muted" style="font-size:12px;line-height:1.45;margin:4px 0 8px">
-    This page configures <strong>announcement TTS</strong> only (notifies, greets, motion speak).
-    <strong>Chat</strong> realtime voice is the conversation backend.
-    Motion <strong>SFX</strong> is on
-    <a href="/animation_audio">Animation audio</a>.
+    Engine and voice for <strong>notifies, greets, and Speak</strong> (not chat).
+    Live mute is the top-bar <strong>Announce</strong> toggle.
+    Motion SFX: <a href="/animation_audio">Motion sound effects</a>.
   </p>
   {% if voice_matrix %}
   <div class="sound-strip" style="font-size:12px;line-height:1.55;margin:8px 0;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-2, transparent)"
        data-testid="voice-status-strip">
     <div data-testid="voice-status-gate">
-      Gate
-      <strong class="{{ 't-ok' if voice_matrix.announcement_tts.gate_enabled else 't-danger' }}">
+      Announce speech
+      <strong class="{{ 't-ok' if voice_matrix.announcement_tts.gate_enabled else 't-warn' }}">
         {{ 'ON' if voice_matrix.announcement_tts.gate_enabled else 'OFF' }}
       </strong>
       {% if not voice_matrix.announcement_tts.gate_enabled %}
-      <span class="muted">— default; enable under Settings → Announcement TTS</span>
+      <span class="muted">— flip top-bar <strong>Announce</strong> to speak</span>
       {% endif %}
     </div>
     <div class="muted">
@@ -33,10 +32,9 @@
     </div>
   </div>
   {% endif %}
-  <p class="t-danger" data-testid="voice-wip-notice" style="margin-top:8px;font-size:12px;line-height:1.45">
-    <strong>Gate default OFF</strong> until chat and announce voices match.
-    Conversation speech is unaffected either way.
-    Plan: <code>docs/VOICE_UNIFICATION.md</code>.
+  <p class="muted" data-testid="voice-wip-notice" style="margin-top:8px;font-size:12px;line-height:1.45">
+    Announce speech is optional and <strong>off by default</strong>.
+    Chat voice is separate and unaffected. Engine pick below is safe to use.
   </p>
 </section>
 

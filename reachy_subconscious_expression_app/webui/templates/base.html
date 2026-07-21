@@ -119,7 +119,7 @@
       return 'sound';
     },
     sfxBtnLabel() {
-      return ({ off: 'SFX · mute all', silent: 'SFX · silent only', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
+      return ({ off: 'SFX · all off', silent: 'SFX · moves only', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
     },
     audioReady() {
       return !!(this.wsState && this.wsState.header && this.wsState.header.audio);
@@ -190,11 +190,12 @@
           animation_pick_label: 'sfx: silent',
         };
       } else {
-        body = { enabled: true, pick_filter: 'sound' };
+        /* "SFX on" = master on + full pool (all), not sound-only filter. */
+        body = { enabled: true, pick_filter: 'all' };
         patch = {
           animation_sound_enabled: true,
-          animation_pick_filter: 'sound',
-          animation_pick_label: 'sfx: sound',
+          animation_pick_filter: 'all',
+          animation_pick_label: 'sfx: on',
         };
       }
       try {
@@ -299,6 +300,7 @@
             data-testid="topbar-ws-status"
             :class="wsConnected ? 'topbar-ws--ok' : 'topbar-ws--down'"
             :title="wsConnected ? 'Live WebSocket connected' : 'Live WebSocket reconnecting…'"
+            :aria-label="wsConnected ? 'Live connection' : 'Offline, reconnecting'"
             x-text="wsConnected ? 'live' : 'offline'"></span>
       {% if topbar_thumb %}
       <!-- M94 — most-recent guard-camera capture, polled gently (15 s) from
@@ -396,28 +398,28 @@
                   :aria-checked="sfxMode() === 'off' ? 'true' : 'false'"
                   :class="sfxMode() === 'off' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('off')">
-            Completely silent
-            <span class="muted">no animation sounds · speaker volume 0% (restored when SFX returns)</span>
+            All off
+            <span class="muted">no motion sounds · volume 0% until SFX returns</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-silent"
                   :aria-checked="sfxMode() === 'silent' ? 'true' : 'false'"
                   :class="sfxMode() === 'silent' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('silent')">
-            Silent animations only
-            <span class="muted">moves without sound effects</span>
+            Moves only
+            <span class="muted">silent animations preferred</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-sound"
                   :aria-checked="sfxMode() === 'sound' ? 'true' : 'false'"
                   :class="sfxMode() === 'sound' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('sound')">
-            Sound effects
-            <span class="muted">allow animation sounds</span>
+            SFX on
+            <span class="muted">motion sound effects allowed</span>
           </button>
           <a :href="_url('/animation_audio')" href="/animation_audio" class="topbar-sfx__link"
              data-testid="topbar-sfx-settings"
-             @click="sfxMenuOpen = false">Settings → Animation audio</a>
+             @click="sfxMenuOpen = false">Per-move sound list…</a>
         </div>
       </div>
       <span class="topbar-audio-msg" data-testid="topbar-audio-msg" role="status" aria-live="polite"
@@ -473,44 +475,21 @@
               aria-label="Terminate motors immediately"
               title="Disable motors immediately — no animation (e-stop · E)">
         <span class="estop-dot" aria-hidden="true"></span>
-        <span x-text="killBusy ? 'terminating…' : 'Terminate motors'"></span>
+        <span class="estop-label-full" x-text="killBusy ? 'terminating…' : 'Terminate motors'"></span>
+        <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'STOP'"></span>
       </button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
             :class="(killMsg && killMsg.indexOf('fail') >= 0) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
     </div>
 
-    <div class="live-state" x-cloak x-show="wsState">
-      <span class="ws-dot"></span>
-      <template x-if="wsState && wsState.signals && wsState.signals.current_state">
-        <span class="chip"
-              :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
-              x-text="wsState.signals.current_state.toLowerCase()"></span>
-      </template>
-      {# Current persona is shown under Operating Mode → Active (not global chips).
-         Announce / SFX live as topbar toggles (not status chips). #}
-      <template x-if="wsState && wsState.header && wsState.header.voice_engine">
-        <span class="chip chip--voice" x-text="wsState.header.voice_engine"></span>
-      </template>
-      <template x-if="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
-        <button type="button" class="chip chip--quiet"
-                data-testid="topbar-quiet-chip"
-                @click="toggleQuiet()"
-                title="Quiet mode active — click to clear (Q)"
-                aria-label="Clear quiet mode">quiet</button>
-      </template>
-      <template x-if="wsState && wsState.current_milestone">
-        <span class="chip chip--milestone"
-              x-text="wsState.current_milestone.id + ' — ' + wsState.current_milestone.title"></span>
-      </template>
-      <!-- Most recent activity / announce from backend (via /ws/state signals.last_announce).
-           Updated when UI requests mode changes (writes marker) and when animations/
-           greets are spoken (motion executor writes the announce_text). -->
-      <template x-if="wsState && wsState.signals && wsState.signals.last_announce">
-        <span class="chip" style="font-size:9px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
-              :title="wsState.signals.last_announce.message"
-              x-text="wsState.signals.last_announce.message"></span>
-      </template>
+    {# Quiet only — lifecycle lives in overview strip / mode tabs (no chip museum). #}
+    <div class="live-state" x-cloak x-show="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
+      <button type="button" class="chip chip--quiet"
+              data-testid="topbar-quiet-chip"
+              @click="toggleQuiet()"
+              title="Quiet mode active — click to clear (Q)"
+              aria-label="Clear quiet mode">quiet</button>
     </div>
   </header>
 
