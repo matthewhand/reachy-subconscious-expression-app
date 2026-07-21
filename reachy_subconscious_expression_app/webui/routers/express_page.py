@@ -113,5 +113,5 @@ def register(app) -> None:
              dependencies=_FAMILY)
     async def express_page(request: Request) -> HTMLResponse:
         """Legacy Express URL → Operating Mode Puppet panel."""
-        from fastapi.responses import RedirectResponse
-        return RedirectResponse(url="/glance?mode=puppet", status_code=307)
+        from ..redirects import redirect_preserving_query
+        return redirect_preserving_query(request, "/glance?mode=puppet")

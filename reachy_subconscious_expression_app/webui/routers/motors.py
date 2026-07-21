@@ -48,8 +48,8 @@ def register(app) -> None:
     @app.get("/motors", tags=["webui"], dependencies=_FAMILY)
     async def motors(request: Request):
         """Legacy Motors URL → Operating Mode Puppet panel (motor controls)."""
-        from fastapi.responses import RedirectResponse
-        return RedirectResponse(url="/glance?mode=puppet", status_code=307)
+        from ..redirects import redirect_preserving_query
+        return redirect_preserving_query(request, "/glance?mode=puppet")
 
     @app.get("/motor_locks", tags=["webui"], dependencies=_FAMILY)
     async def motor_locks() -> JSONResponse:

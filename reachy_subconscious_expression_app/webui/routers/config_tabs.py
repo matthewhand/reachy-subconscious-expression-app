@@ -27,6 +27,8 @@ from pathlib import Path
 # handler bodies (resolved via the closure), so those stay register()-locals.
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from ..redirects import redirect_preserving_query
 from pydantic import BaseModel, ConfigDict
 
 
@@ -147,7 +149,7 @@ def register(app) -> None:
     @app.get("/overview", tags=["webui"], dependencies=_FAMILY)
     async def overview(request: Request):
         """Legacy Overview tab → Operating Mode (overview is global chrome)."""
-        return RedirectResponse(url="/glance", status_code=307)
+        return redirect_preserving_query(request, "/glance")
 
     def _wake_armed_payload() -> dict:
         """Effective armed-set view shared by the tab render + the JSON GET.
@@ -277,12 +279,12 @@ def register(app) -> None:
         # The Behaviours tab folded into the Settings page (its registry cards
         # + quiet-mode panel render there now). Kept as a redirect so old
         # bookmarks and in-app links keep working.
-        return RedirectResponse(url="/settings", status_code=307)
+        return redirect_preserving_query(request, "/settings")
 
     @app.get("/guard", tags=["webui"], dependencies=_FAMILY)
     async def guard(request: Request):
         """Legacy Guard tab URL → Operating Mode Guard panel."""
-        return RedirectResponse(url="/glance?mode=guard", status_code=307)
+        return redirect_preserving_query(request, "/glance?mode=guard")
 
     @app.get("/backends", response_class=HTMLResponse, tags=["webui"],
              dependencies=_FAMILY)
