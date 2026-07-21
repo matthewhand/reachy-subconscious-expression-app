@@ -77,73 +77,62 @@
     <p class="muted mode-shell__msg" data-testid="glance-mode-msg"
        role="status" aria-live="polite"
        x-show="statusLine()" x-text="statusLine()" x-cloak></p>
+    <p class="muted text-meta mode-shell__settings-hint" data-testid="mode-settings-hint">
+      Wake words, voice, backends, vision — only under top-bar <strong>⚙ Settings</strong>
+      (not scattered on this page).
+    </p>
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
           Rest pose: motors de-energized, listening for wake-word only.
-          No conversation or patrol until you wake.
+          No conversation or patrol until you wake. Or tap <strong>Active</strong>.
         </p>
         <ul class="mode-panel__facts muted">
           <li>Motors <strong>rest</strong> (safe idle)</li>
-          <li>Wake-word stays <strong>armed</strong> — say a phrase from
-            <a :href="_url('/wake_words')" href="/wake_words" class="mode-panel__config-link">Wake words</a></li>
-          <li>Or tap <strong>Active</strong> to start conversation from the UI</li>
+          <li>Wake-word <strong>armed</strong> (phrases: ⚙ Settings)</li>
           <li>Live state: <strong x-text="robotState || '…'"></strong></li>
         </ul>
         <div class="mode-panel__routing" data-testid="sleep-routing">
-          <span class="muted" style="font-size:11px;display:block;margin:8px 0 4px">Wake word</span>
+          <span class="field-label">Wake listen (configured route)</span>
           {{ routing_chips(routing, ROUTING_SLEEP_ENGINES,
                            routing_note=routing_note or '',
                            board_testid='sleep-routing-board',
                            with_sr_badge=true) }}
-          <a :href="_url('/wake_words')" href="/wake_words" class="mode-panel__config-link"
-             data-testid="sleep-wake-words-link">Settings → Wake words</a>
         </div>
       </div>
       <div x-show="mode==='active'" data-testid="panel-active"
            {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
-          Everyday awake mode: conversation, ambient expressions, notifications.
-          <strong>Tap Active = wake + open conversation.</strong>
-          Leaving for Sleep / Guard / Puppet ends chat.
+          Everyday awake: conversation + ambient expressions.
+          <strong>Tap Active = wake + open chat.</strong>
+          Sleep / Guard / Puppet end chat.
         </p>
         <ul class="mode-panel__facts muted">
           <li>Lifecycle: <strong x-text="robotState || '…'"></strong></li>
-          <li>Ambient desires + chat when someone engages</li>
-          <li class="text-meta">Self-engage on noise is separate —
-            <a :href="_url('/settings')" href="/settings" class="mode-panel__config-link">Settings → Behaviour</a></li>
+          <li>Auto noise-engage is separate (⚙ Settings) — not this tab</li>
         </ul>
         <div class="stack-row" style="margin:8px 0">
           <button type="button" class="btn" data-testid="active-hangup"
                   @click="hangUpChat()"
                   title="End conversation, keep awake (H)">Hang up chat</button>
-          <span class="muted text-meta">keeps motors awake · top-bar 📵 also works</span>
+          <span class="muted text-meta">or top-bar 📵 · H</span>
         </div>
         <p class="muted mode-panel__hint text-meta"
            data-testid="active-routing-legend">
-          Routes below are configured backends (not live health checks).
+          Routes are configured backends (not live health).
         </p>
 
         <div class="mode-panel__routing" data-testid="active-routing">
-          <span class="muted" style="font-size:11px;display:block;margin:8px 0 4px">
-            Conversation · MCP · Agents · Expression LLM
-          </span>
+          <span class="field-label">Chat · APIs · Agents · Expression AI</span>
           {{ routing_chips(routing, ROUTING_ACTIVE_ENGINES,
                            routing_note=routing_note or '',
                            board_testid='active-routing-board',
                            with_sr_badge=true) }}
-          <span class="mode-panel__links" style="font-size:11px;display:block;margin-top:4px">
-            <a :href="_url('/mcp_bridges')" href="/mcp_bridges" data-testid="active-mcp-link">MCP bridges</a>
-            · <a :href="_url('/agents')" href="/agents" data-testid="active-agents-link">Agents</a>
-            · <a :href="_url('/backends')" href="/backends" data-testid="active-backends-link">Backends</a>
-            · <span class="muted" title="Env EXPRESS_LLM_MODE — not a settings page"
-                    data-testid="active-expr-llm-hint">Expression LLM (env)</span>
-          </span>
         </div>
 
         <div class="mode-panel__persona" data-testid="active-persona">
-          <span class="muted" style="font-size:11px;display:block;margin-bottom:4px">Persona</span>
+          <span class="field-label">Persona</span>
           <button type="button" class="btn"
                   data-testid="active-persona-current"
                   :disabled="personaBusy"
@@ -170,8 +159,7 @@
                       @click="closePersonaPicker()">Close</button>
             </div>
             <p class="muted text-meta" style="margin:0 0 10px">
-              Sets the live persona (persists). Full editor in
-              <a :href="_url('/personas')" href="/personas">Settings → Personas</a>.
+              Sets the live persona (persists). Advanced edit: ⚙ Settings.
             </p>
             <div x-show="personaListErr" class="t-danger text-meta" role="status"
                  x-text="personaListErr"></div>
@@ -198,15 +186,12 @@
       <div x-show="mode==='guard'" data-testid="panel-guard"
            {% if _im != 'guard' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
-          Patrol / watch: owns the camera stream while engaged.
-          Select the Guard tab to enter; Active or Sleep to leave.
-          Tune boot &amp; vision in Settings.
+          Patrol / watch. Select Guard to enter; Active or Sleep to leave.
+          Live camera only while <strong>ENGAGED</strong>.
         </p>
         <ul class="mode-panel__facts muted">
-          <li>Live camera only while <strong>ENGAGED</strong> (privacy gate)</li>
-          <li>Stills below may remain until cleared — not the live stream</li>
-          <li>Config: <a :href="_url('/settings')" href="/settings" class="mode-panel__config-link"
-             data-testid="guard-settings-link">Settings → Vision &amp; guard</a></li>
+          <li>Privacy: stream off when not engaged</li>
+          <li>Saved stills may predate this session</li>
         </ul>
 
         <div data-testid="guard-zone-live" style="margin:8px 0">
@@ -295,36 +280,31 @@
                 x-show="notifyExpressionMsg" x-cloak x-text="notifyExpressionMsg"></span>
         </div>
         <p class="muted text-meta" style="margin:4px 0 0">
-          Speech on/off is the top-bar <strong>Announce</strong> control (not this toggle).
+          Speech mute is top-bar <strong>Announce</strong> (not this toggle).
         </p>
       </div>
       <div x-show="mode==='puppet'" data-testid="panel-puppet"
            {% if _im != 'puppet' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
-          Operator <strong>tools pad</strong> (not a robot lifecycle mode).
-          Opening it ends chat, body-only wakes if needed, and frees motors for
-          Fire / poses. The “now” badge stays on Sleep / Active / Guard.
+          Operator <strong>tools pad</strong> (not a lifecycle). Opens with chat
+          off and motors free. “now” badge stays on Sleep / Active / Guard.
         </p>
         <ul class="mode-panel__facts muted">
-          <li><strong>Fire</strong> = play on robot (physical motion)</li>
-          <li><strong>Preview</strong> = sequence only (no motor commit)</li>
-          <li>♪ = SFX plays · (sfx off) = muted ·
-            <a :href="_url('/animation_audio')" href="/animation_audio" class="mode-panel__config-link">Animation audio</a></li>
+          <li><strong>Fire</strong> = physical motion · <strong>Preview</strong> = sequence only</li>
+          <li>♪ = SFX plays · (sfx off) = muted · policy on top-bar SFX</li>
         </ul>
 
         <div class="mode-panel__routing" data-testid="puppet-routing">
-          <span class="field-label">TTS (route status)</span>
+          <span class="field-label">TTS route (configured)</span>
           {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
                            routing_note=routing_note or '',
                            board_testid='puppet-routing-board',
                            with_sr_badge=true) }}
-          <a :href="_url('/voice')" href="/voice" class="mode-panel__config-link"
-             data-testid="puppet-voice-link">Settings → Voice</a>
         </div>
 
         <div class="mode-panel__section" data-testid="puppet-tts">
           <div style="font-size:12px;margin-bottom:6px"><strong>TTS speak</strong>
-            <span class="muted text-meta"> — announce engine · needs top-bar Announce on</span>
+            <span class="muted text-meta"> — needs top-bar Announce on</span>
           </div>
           <div class="stack-row">
             <div class="puppet-tts-input catalog-search"

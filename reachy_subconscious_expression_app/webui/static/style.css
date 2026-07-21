@@ -147,6 +147,9 @@ header {
   margin: 6px 0 0; padding: 4px 10px;
   color: var(--muted); font-size: 11px;
 }
+.mode-shell__settings-hint {
+  margin: 4px 0 0; padding: 0 2px;
+}
 .overview-strip__hint {
   margin: 0; flex: 1 1 160px; min-width: 0;
   color: var(--fg); opacity: 0.9;
