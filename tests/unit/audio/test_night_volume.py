@@ -196,11 +196,124 @@ def test_tick_skips_dim_when_sfx_mute_all_latched(monkeypatch):
         nv.NightVolumeScheduler, "_sfx_master_muted",
         staticmethod(lambda: True),
     )
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_sfx_latched_pct",
+        staticmethod(lambda: 75),
+    )
     sched, vol = make(current=0)
     assert sched.tick(at("22:01")) == "skipped-sfx-mute"
     assert vol.sets == []
     state = json.loads(nv.STATE_FILE.read_text())
     assert state["applied_phase"] == "night"
+    # Must store true day level from SFX latch, not PCM 0%
+    assert state["pre_night_volume"] == 75
+
+
+def test_mute_then_night_does_not_poison_day_restore_after_unmute(monkeypatch):
+    """day@80 mute → night skip → unmute must not restore pre_night=0."""
+    latches = {"pct": 80}
+
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_sfx_master_muted",
+        staticmethod(lambda: True),
+    )
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_sfx_latched_pct",
+        staticmethod(lambda: latches["pct"]),
+    )
+    rewrites: list[int] = []
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_rewrite_sfx_latch",
+        staticmethod(lambda p: rewrites.append(p) or True),
+    )
+
+    sched, vol = make(current=0)  # mute-all: PCM already 0
+    assert sched.tick(at("22:01")) == "skipped-sfx-mute"
+    assert vol.sets == []
+    assert json.loads(nv.STATE_FILE.read_text())["pre_night_volume"] == 80
+
+    # Still muted into day — rewrite latch to day level, do not set_percent(0)
+    assert sched.tick(at("08:00")) == "skipped-sfx-mute"
+    assert vol.sets == []
+    assert rewrites == [80]
+    assert json.loads(nv.STATE_FILE.read_text())["applied_phase"] == "day"
+
+
+def test_dim_then_mute_then_day_rewrites_latch_to_day_not_night(monkeypatch):
+    """dim to 20 → mute (latch 20) → day while muted → latch must become day 80."""
+    # First: normal dim with SFX not muted
+    sched, vol = make(current=80)
+    assert sched.tick(at("22:01")) == "dimmed"
+    assert vol.sets == [20]
+    assert json.loads(nv.STATE_FILE.read_text())["pre_night_volume"] == 80
+
+    # Now mute-all is latched at night % (20)
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_sfx_master_muted",
+        staticmethod(lambda: True),
+    )
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_sfx_latched_pct",
+        staticmethod(lambda: 20),
+    )
+    rewrites: list[int] = []
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_rewrite_sfx_latch",
+        staticmethod(lambda p: rewrites.append(p) or True),
+    )
+    vol.current = 0
+    assert sched.tick(at("08:00")) == "skipped-sfx-mute"
+    # Unmute will restore latch — must be day 80, not night 20
+    assert rewrites == [80]
+    assert vol.sets == [20]  # no extra set_percent during skip
+
+
+def test_real_sfx_latch_path_day_night_day_via_animation_audio(tmp_path, monkeypatch):
+    """Shipped path: mute-all + night_volume use real animation_audio latch APIs."""
+    from reachy_subconscious_expression_app.expression import animation_audio as aa
+
+    # Undefault autouse mute mock so real _sfx_master_muted runs
+    monkeypatch.undo()
+    monkeypatch.setattr(nv, "STATE_FILE", tmp_path / "night-volume.json")
+    for var in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT,
+                nv.ENV_QUIET_NOTIF):
+        monkeypatch.delenv(var, raising=False)
+
+    monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
+    aa.invalidate_policy_cache()
+
+    class V:
+        def __init__(self):
+            self.current = 80
+            self.sets = []
+        def current_percent(self):
+            return self.current
+        def set_percent(self, p):
+            self.sets.append(p)
+            self.current = p
+            return True
+
+    vol = V()
+    # Mute-all: latch 80, snap 0 (use same Fake volume controller)
+    info = aa.set_sound_enabled(False, volume_ctl=vol)
+    assert info["volume_pct"] == 0
+    assert aa.pre_silent_volume() == 80
+    assert aa.sound_enabled() is False
+
+    sched = nv.NightVolumeScheduler(controller=vol)
+    # day→night while muted: pre_night from latch 80, no dim raise
+    assert sched.tick(at("22:01")) == "skipped-sfx-mute"
+    assert json.loads(nv.STATE_FILE.read_text())["pre_night_volume"] == 80
+    assert vol.current == 0
+
+    # night→day while still muted: rewrite latch to day 80
+    assert sched.tick(at("08:00")) == "skipped-sfx-mute"
+    assert aa.pre_silent_volume() == 80
+    assert json.loads(nv.STATE_FILE.read_text())["applied_phase"] == "day"
+
+    # unmute restores day level
+    aa.set_sound_enabled(True, volume_ctl=vol)
+    assert vol.current == 80
 
 
 def test_tick_night_is_idempotent():

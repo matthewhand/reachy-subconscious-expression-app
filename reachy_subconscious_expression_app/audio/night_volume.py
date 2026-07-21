@@ -211,6 +211,24 @@ class NightVolumeScheduler:
         except Exception:
             return False
 
+    @staticmethod
+    def _sfx_latched_pct() -> int | None:
+        """Day/true level stored in the SFX mute-all latch, if any."""
+        try:
+            from reachy_subconscious_expression_app.expression import animation_audio as aa
+            return aa.pre_silent_volume()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _rewrite_sfx_latch(pct: int) -> bool:
+        """Point mute-all latch at ``pct`` so unmute restores the right level."""
+        try:
+            from reachy_subconscious_expression_app.expression import animation_audio as aa
+            return aa.rewrite_pre_silent_volume(pct)
+        except Exception:
+            return False
+
     # ---- one tick --------------------------------------------------------
 
     def tick(self, now: datetime | None = None) -> str:
@@ -238,18 +256,29 @@ class NightVolumeScheduler:
 
         if night and applied != "night":
             # day → night: remember the day level, then dim.
+            muted = self._sfx_master_muted()
+            if muted:
+                # PCM is 0% under mute-all — true day level is the SFX latch.
+                latched = self._sfx_latched_pct()
+                if latched is not None:
+                    state["pre_night_volume"] = latched
+                else:
+                    current = self._ctl.current_percent()
+                    if current is not None and current > 0:
+                        state["pre_night_volume"] = current
+                state["applied_phase"] = "night"
+                _write_state_file(state)
+                log.info(
+                    "night-volume: skipped dim — SFX mute-all (pre_night=%s)",
+                    state.get("pre_night_volume"),
+                )
+                return "skipped-sfx-mute"
             current = self._ctl.current_percent()
             if current is not None:
                 # Always record the pre-night level even when it equals the
                 # night target; omitting it causes the night→day restore to
                 # fall back to 100% instead of the true pre-night value.
                 state["pre_night_volume"] = current
-            # SFX master-off latches speakers at 0% — do not raise PCM for night dim.
-            if self._sfx_master_muted():
-                state["applied_phase"] = "night"
-                _write_state_file(state)
-                log.info("night-volume: skipped dim — animation SFX master off (vol held at 0%%)")
-                return "skipped-sfx-mute"
             ok = self._ctl.set_percent(cfg["volume_pct"])
             if not ok:
                 return "dim-failed"   # retry next tick; don't record phase
@@ -261,16 +290,22 @@ class NightVolumeScheduler:
 
         if not night and applied == "night":
             # night → day: restore the stored day level.
-            if self._sfx_master_muted():
-                state["applied_phase"] = "day"
-                _write_state_file(state)
-                log.info("night-volume: skipped restore — animation SFX master off (vol held at 0%%)")
-                return "skipped-sfx-mute"
             restore = state.get("pre_night_volume")
             try:
                 restore = int(restore) if restore is not None else 100
             except Exception:
                 restore = 100
+            restore = max(0, min(100, restore))
+            if self._sfx_master_muted():
+                # Keep speakers at 0%; rewrite mute-all latch so unmute → day %.
+                self._rewrite_sfx_latch(restore)
+                state["applied_phase"] = "day"
+                _write_state_file(state)
+                log.info(
+                    "night-volume: day while mute-all — latch rewrite to %d%%",
+                    restore,
+                )
+                return "skipped-sfx-mute"
             ok = self._ctl.set_percent(restore)
             if not ok:
                 return "restore-failed"

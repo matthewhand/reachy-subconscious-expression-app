@@ -392,6 +392,27 @@ def pre_silent_volume() -> int | None:
         return None
 
 
+def rewrite_pre_silent_volume(pct: int) -> bool:
+    """Update the mute-all volume latch without changing master on/off.
+
+    Used by night-volume when day restores while speakers are still mute-all:
+    unmute must restore the *day* level, not the night dim % captured at mute.
+    No-op (returns False) if master is on or no latch is active.
+    """
+    pol = _read_policy()
+    if bool(pol.get("enabled", False)):
+        return False
+    if pol.get("pre_silent_volume") is None:
+        return False
+    try:
+        latched = max(0, min(100, int(pct)))
+    except (TypeError, ValueError):
+        return False
+    pol["pre_silent_volume"] = latched
+    _write_policy(pol)
+    return True
+
+
 def set_sound_enabled(on: bool, *, volume_ctl: object | None = None) -> dict:
     """Persist the global animation-SFX master toggle.
 
