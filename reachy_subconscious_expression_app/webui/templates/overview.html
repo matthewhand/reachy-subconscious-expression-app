@@ -7,11 +7,18 @@
     Overview is the status strip above every page (routing, state, sound).
   </p>
   <p class="muted" style="font-size:12px">
-    <a href="/glance">Continue to Operating Mode →</a>
+    <a :href="_url('/glance')" href="/glance" data-testid="overview-continue-live">Continue to Operating Mode →</a>
   </p>
 </section>
 <script>
-  // Immediate client redirect when this template is still served.
-  location.replace('/glance');
+  // Immediate client redirect when this template is still served (keep ?token=).
+  (function () {
+    try {
+      var u = new URL('/glance', location.origin);
+      var t = new URLSearchParams(location.search).get('token');
+      if (t) u.searchParams.set('token', t);
+      location.replace(u.pathname + u.search);
+    } catch (e) { location.replace('/glance'); }
+  })();
 </script>
 {% endblock %}

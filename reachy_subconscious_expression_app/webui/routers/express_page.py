@@ -59,17 +59,21 @@ def catalog_snapshot() -> dict:
 
         pick = aa.pick_filter() if aa else "all"
 
+        master_on = bool(aa.sound_enabled()) if aa else True
+
         def _entry(p) -> dict:
             cats = categories_for(p.name)
             has = aa.has_sound(p.name) if aa else False
             allowed = aa.sound_allowed(p.name) if aa else True
+            # Pool membership for ambient pick: has asset + allowed (ignore master).
+            # plays_sound: would actually emit sidecar now (master on).
             return {
                 "name": p.name,
                 "description": p.description or "",
                 "mood_category": cats[0] if cats else None,
                 "has_sound": has,
                 "sound_allowed": allowed,
-                "plays_sound": bool(has and allowed),
+                "plays_sound": bool(master_on and has and allowed),
             }
 
         dances = [_entry(p) for p in
@@ -79,9 +83,11 @@ def catalog_snapshot() -> dict:
         library_total = len(dances) + len(emotions)
 
         # Honour ambient pick filter for the default list (random-pool policy).
+        # Use has+allowed, not plays_sound — master-off must not dump sound pool into silent.
         if aa and pick in ("silent", "sound"):
             def _ok(e: dict) -> bool:
-                return (not e["plays_sound"]) if pick == "silent" else bool(e["plays_sound"])
+                pool = bool(e["has_sound"] and e["sound_allowed"])
+                return (not pool) if pick == "silent" else pool
             dances = [e for e in dances if _ok(e)]
             emotions = [e for e in emotions if _ok(e)]
 

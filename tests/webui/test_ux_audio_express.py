@@ -120,6 +120,7 @@ def test_express_lists_live_catalog_not_hardcoded_only(client):
 
 
 def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):
+    aa.set_sound_enabled(True)
     aa.set_pick_filter("silent")
     snap = express_page.catalog_snapshot()
     assert snap["audio_pick_filter"] == "silent"
@@ -130,6 +131,39 @@ def test_express_catalog_snapshot_honours_silent_filter(client, monkeypatch):
     assert "laughing1" not in emo_names  # has sound + allowed
     assert all(not e["plays_sound"] for e in snap["emotions"] + snap["dances"])
     assert snap["counts"]["library_total"] >= snap["counts"]["total"]
+
+
+def test_express_plays_sound_false_when_master_off(client):
+    """♪ / plays_sound must respect master SFX gate (glyph honesty)."""
+    assert aa.sound_enabled() is False  # default cold off
+    snap = express_page.catalog_snapshot()
+    with_asset = [e for e in snap["emotions"] + snap["dances"] if e["has_sound"]]
+    assert with_asset, "fixture catalog should include has_sound entries"
+    assert all(e["plays_sound"] is False for e in with_asset)
+
+
+def test_mute_all_put_exposes_speakers_muted_on_state(client, monkeypatch, tmp_path):
+    """Master off with volume latch → /state.audio.speakers_muted."""
+    class _Vol:
+        def __init__(self):
+            self.pct = 70
+        def get_volume(self):
+            return self.pct
+        def set_volume(self, p):
+            self.pct = int(p)
+            return True
+    vol = _Vol()
+    # Enable then mute so pre_silent_volume latches (value may come from ctl)
+    aa.set_sound_enabled(True, volume_ctl=vol)
+    info = aa.set_sound_enabled(False, volume_ctl=vol)
+    assert aa.pre_silent_volume() is not None
+    assert info.get("pre_silent_volume") is not None or aa.pre_silent_volume() is not None
+    r = client.get("/state")
+    assert r.status_code == 200
+    audio = r.json()["audio"]
+    assert audio["animation_sound_enabled"] is False
+    assert audio["speakers_muted"] is True
+    assert audio["animation_pick_label"] == "sfx: mute all (vol 0%)"
 
 
 def test_express_degraded_when_catalog_empty(monkeypatch):

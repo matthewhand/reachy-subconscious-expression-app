@@ -213,9 +213,15 @@ def test_voice_select_500s_on_bad_engine(client, monkeypatch):
     assert r.json()["ok"] is False
 
 
-def test_voice_preview_speaks_and_reports_resolved_engine(client, monkeypatch):
+def test_voice_preview_speaks_and_reports_resolved_engine(client, monkeypatch, tmp_path):
     import reachy_subconscious_expression_app.tts as tts_pkg
     from reachy_subconscious_expression_app.tts import engines as tts
+    from reachy_subconscious_expression_app.tts import gate as tts_gate
+    from reachy_subconscious_expression_app.expression import animation_audio as aa
+    monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-enabled")
+    monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
+    aa.invalidate_policy_cache()
+    tts_gate.set_enabled(True)
     spoken = []
     def _fake_speak(text, engine=None, voice=None, instructions=None):
         spoken.append((text, engine))
@@ -225,5 +231,29 @@ def test_voice_preview_speaks_and_reports_resolved_engine(client, monkeypatch):
                         lambda override=None: ("espeak", MagicMock()))
     r = client.post("/voice/preview", data={"text": "test line", "engine": ""})
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "engine_id": "espeak"}
+    body = r.json()
+    assert body["ok"] is True
+    assert body["engine_id"] == "espeak"
+    assert "announce_armed" in body
     assert spoken == [("test line", None)]
+
+
+def test_voice_preview_refuses_when_speakers_mute_all(client, monkeypatch, tmp_path):
+    """Mute-all latch (master off + pre_silent_volume) must not report Speak ok."""
+    from reachy_subconscious_expression_app.tts import gate as tts_gate
+    from reachy_subconscious_expression_app.expression import animation_audio as aa
+    monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-enabled")
+    monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
+    aa.invalidate_policy_cache()
+    tts_gate.set_enabled(True)
+    # Latched mute-all: master off + pre_silent_volume set
+    aa.set_sound_enabled(True)
+    aa.set_sound_enabled(False)  # latches volume if ctl available; ensure latch field
+    monkeypatch.setattr(aa, "sound_enabled", lambda: False)
+    monkeypatch.setattr(aa, "pre_silent_volume", lambda: 50)
+    r = client.post("/voice/preview", data={"text": "silent room", "arm": "1"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is False
+    assert body.get("speakers_muted") is True
+    assert "mute" in (body.get("error") or "").lower() or "vol" in (body.get("error") or "").lower()

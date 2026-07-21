@@ -142,9 +142,10 @@
       const st = this.wsState;
       if (!st || !st.subconscious || !st.subconscious.alive) return false;
       if (!st.subconscious.motors_at_rest) return false;
+      // Always clear e-stop pending once rest is confirmed (incl. Sleep).
+      if (this.killPending) this.killPending = false;
       const sig = (st.signals && st.signals.current_state) || '';
       if (String(sig).toUpperCase() === 'SLEEPING') return false;
-      if (this.killPending) this.killPending = false;
       return true;
     },
     sfxMode() {
@@ -162,7 +163,7 @@
     sfxBtnLabel() {
       return ({
         mute_all: 'SFX · mute all',
-        off: 'SFX · off',
+        off: 'SFX · master off',
         silent: 'SFX · moves only',
         sound: 'SFX · on',
       })[this.sfxMode()] || 'SFX';
@@ -596,8 +597,8 @@
               title="Motors de-energized (e-stop or nap) — wake or Active re-energizes">motors off</span>
       </template>
       <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
-            title="Keyboard shortcuts when not typing">
-        E stop · H hangup · 1–4 modes · N announce · X sfx · Q quiet · B notifs
+            title="Keyboard shortcuts when not typing (1–4 modes on Home only)">
+        E stop · H hangup · 1–4 Home · N announce · X sfx · Q quiet · B notifs
       </span>
     </div>
   </header>

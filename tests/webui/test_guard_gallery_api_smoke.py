@@ -46,6 +46,7 @@ def test_pin_after_fake_entry(client, gallery_dir):
     assert listed.status_code == 200
     body = listed.json()
     assert body["count"] == 1
+    assert body.get("total_on_disk") == 1
     assert body["entries"][0]["id"] == eid
     assert body["entries"][0].get("pinned") is False
 
@@ -58,3 +59,30 @@ def test_pin_after_fake_entry(client, gallery_dir):
     entry = again.json()["entries"][0]
     assert entry["id"] == eid
     assert entry["pinned"] is True
+
+
+def test_gallery_count_excludes_disputed_unless_show_unconfirmed(client, gallery_dir):
+    """count must match visible filter so More/meta are not inflated by disputed."""
+    import json
+    from pathlib import Path
+    g = GuardGallery()
+    ok_id = g.save(FAKE_JPEG, ts=10.0, body_yaw=0.0)
+    bad_id = g.save(FAKE_JPEG, ts=20.0, body_yaw=0.1)
+    assert ok_id and bad_id
+    # Mark second frame disputed via sidecar
+    side = Path(gallery_dir) / f"{bad_id}.json"
+    meta = json.loads(side.read_text())
+    meta["consensus"] = "disputed"
+    meta["detections"] = [{"label": "person"}]
+    side.write_text(json.dumps(meta))
+
+    hidden = client.get("/guard/gallery").json()
+    assert hidden["count"] == 1
+    assert hidden["total_on_disk"] == 2
+    assert len(hidden["entries"]) == 1
+    assert hidden["entries"][0]["id"] == ok_id
+
+    shown = client.get("/guard/gallery?show_unconfirmed=1").json()
+    assert shown["count"] == 2
+    assert shown["total_on_disk"] == 2
+    assert len(shown["entries"]) == 2

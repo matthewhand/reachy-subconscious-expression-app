@@ -610,6 +610,21 @@ def register(app) -> None:
             from reachy_subconscious_expression_app.tts import gate as tts_gate
             armed = False
             want_arm = str(arm or "").strip().lower() in ("1", "true", "yes", "on")
+            # Mute-all latch (SFX vol 0%) silences the room — refuse with honesty
+            # so Voice Speak cannot report ok while speakers are latched silent.
+            try:
+                from reachy_subconscious_expression_app.expression import animation_audio as aa
+                if (not aa.sound_enabled()) and aa.pre_silent_volume() is not None:
+                    return JSONResponse({
+                        "ok": False,
+                        "error": "Speakers muted (vol 0%)",
+                        "hint": "Turn top-bar SFX on (Mute all latched silence)",
+                        "engine_id": None,
+                        "speakers_muted": True,
+                        "announce_armed": False,
+                    })
+            except Exception:
+                pass
             if not tts_gate.enabled():
                 if want_arm:
                     tts_gate.set_enabled(True)

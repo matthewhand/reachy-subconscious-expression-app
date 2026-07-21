@@ -100,11 +100,10 @@ def register(app) -> None:
                             show_unconfirmed: int = 0) -> JSONResponse:
         """List saved guard frames, newest first, PAGINATED.
 
-        Returns ``{count, offset, limit, entries:[{id, ts, session, body_yaw,
-        head_hint, detections, consensus?, _yolo?}]}`` where ``count`` is the
-        TOTAL number of frames and ``entries`` is one page (≤ ``limit``). Paging
-        keeps the WebUI from rendering the whole RAM gallery into the DOM at
-        once. ``limit`` is clamped to 1..200.
+        Returns ``{count, total_on_disk, offset, limit, entries:[…]}`` where
+        ``count`` is the **visible** set (same disputed filter as ``entries``)
+        and ``total_on_disk`` is all JPGs. ``entries`` is one page (≤ ``limit``).
+        ``limit`` is clamped to 1..200.
 
         M99 — frames the deep pass DISPUTED (the LLM denied the detector) are
         HIDDEN unless ``show_unconfirmed=1``; verified / preliminary / pre-M99
@@ -113,10 +112,20 @@ def register(app) -> None:
         offset = max(0, offset)
         limit = max(1, min(limit, 200))
         g = GuardGallery()
-        entries = g.list_entries(offset=offset, limit=limit,
-                                 show_unconfirmed=bool(show_unconfirmed))
-        return JSONResponse({"count": g.count(), "offset": offset,
-                             "limit": limit, "entries": entries})
+        show_unc = bool(show_unconfirmed)
+        # count = visible set (same filter as entries) so More/meta match the list.
+        # total_on_disk = all JPGs including disputed when filtered out.
+        visible = g.list_entries(offset=0, limit=None, show_unconfirmed=show_unc)
+        visible_count = len(visible)
+        entries = visible[offset:offset + limit]
+        return JSONResponse({
+            "count": visible_count,
+            "total_on_disk": g.count(),
+            "offset": offset,
+            "limit": limit,
+            "entries": entries,
+            "show_unconfirmed": show_unc,
+        })
 
     @app.post("/guard/gallery/pin", tags=["control"], dependencies=_FAMILY,
               responses={404: {"model": ErrorResponse,

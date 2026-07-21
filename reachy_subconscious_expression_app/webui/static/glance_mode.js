@@ -54,6 +54,11 @@ function expressLive(cat) {
       }));
     },
     async playTts() {
+      if (this.busy || this.isPending()) {
+        this.ttsOk = false;
+        this.ttsRes = 'Wait for mode switch to finish';
+        return;
+      }
       this.normalizeTtsField();
       const el = this.$refs && this.$refs.puppetTtsInput;
       const text = ((el && (el.innerText || el.textContent)) || '').replace(/\u00a0/g, ' ').trim();
@@ -80,10 +85,8 @@ function expressLive(cat) {
         this.ttsOk = !!(r.ok && b.ok);
         if (this.ttsOk) {
           if (b.announce_armed) this._patchAnnounceOn();
-          const a = (window.__lastWsState && window.__lastWsState.header && window.__lastWsState.header.audio) || null;
           this.ttsRes = 'Spoke via ' + (b.engine_id || 'tts')
-            + (b.announce_armed ? ' · Announce turned on' : '')
-            + ((a && a.animation_sound_enabled === false) ? ' · may be inaudible if Mute all (vol 0%)' : '');
+            + (b.announce_armed ? ' · Announce turned on' : '');
         } else {
           this.ttsRes = b.error || b.hint || 'Speak failed — check Voice engine';
         }
@@ -319,7 +322,10 @@ function operatingMode(cat, initialMode, modePinned) {
       if (this._pendingTimer) clearTimeout(this._pendingTimer);
       this._pendingTimer = setTimeout(() => {
         if (this.desiredMode && this.desiredMode === desired && this.desiredMode !== this.liveMode) {
-          this.msg = 'Still waiting for robot — may not have received request. Retry mode tab or check offline chip.';
+          // Unlock tabs so "Retry mode tab" is real — stuck pending was a hard lock.
+          this.desiredMode = null;
+          this._clearPendingWatch();
+          this.msg = 'Still waiting for robot — request may not have landed. Mode tabs unlocked — retry or check offline chip.';
         }
       }, 10000);
     },
@@ -663,8 +669,8 @@ function operatingMode(cat, initialMode, modePinned) {
       return 'Panel: ' + view + ' · robot: ' + robot;
     },
     async selectMode(m) {
-      if (this.busy) {
-        this.msg = 'Mode switch in progress…';
+      if (this.busy || this.isPending()) {
+        this.msg = this.busy ? 'Mode switch in progress…' : 'Still switching — wait or retry after unlock';
         return;
       }
       if (m !== 'puppet' && m === this.liveMode && !this.isPending() && !this.busy) {

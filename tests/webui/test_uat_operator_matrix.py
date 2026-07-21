@@ -94,6 +94,8 @@ def test_uat_speak_not_hard_disabled_on_announce(client):
     assert 'data-testid="puppet-tts-play"' in t
     assert ':disabled="!announceOn' not in t
     assert "ttsBusy" in t
+    # Tip honesty: mute-all latch disables Speak (not mere announce off)
+    assert "speakersMutedNow()" in t
 
 
 def test_uat_live_guard_has_no_full_gallery_browser(client):
@@ -223,7 +225,11 @@ def test_uat_redirects_preserve_token(client, path, expect_prefix):
 def test_uat_voice_preview_accepts_arm(client, tmp_path, monkeypatch):
     """Speak-arm: arm=1 turns announce gate on when default-off."""
     from reachy_subconscious_expression_app.tts import gate as tts_gate
+    from reachy_subconscious_expression_app.expression import animation_audio as aa
     monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-enabled")
+    # Isolate SFX policy so host mute-all latch cannot block Speak
+    monkeypatch.setattr(aa, "POLICY_FILE", tmp_path / "animation-audio.json")
+    aa.invalidate_policy_cache()
     tts_gate.set_enabled(False)
     assert tts_gate.enabled() is False
 
