@@ -1,0 +1,195 @@
+{# Settings-only Guard event gallery + panorama (live glance keeps dual thumbs). #}
+<div class="settings-card" style="margin-top:16px"
+     data-testid="guard-gallery-browser"
+     id="guard-gallery-browser"
+     x-data="guardGalleryBrowser()"
+     x-init="init()">
+  <h3>Guard event gallery</h3>
+  <p class="muted" style="font-size:12px;max-width:52em">
+    Saved patrol frames (may predate this session). Pin keeps a frame from auto-prune.
+    Full browse lives here — not on the live Guard panel. Stream still only while ENGAGED on Home.
+  </p>
+  <div class="stack-row" style="margin:10px 0;flex-wrap:wrap;gap:8px">
+    <button type="button" class="btn" data-testid="guard-gallery-refresh"
+            :disabled="busy" @click="load(0)">Refresh</button>
+    <button type="button" class="btn" data-testid="guard-gallery-unc"
+            :disabled="busy" @click="toggleUnc()"
+            x-text="showUnc ? 'Hide unconfirmed' : 'Show unconfirmed'"></button>
+    <button type="button" class="btn btn--primary" data-testid="guard-panorama-open"
+            :disabled="panoBusy" @click="openPano(null)"
+            title="Stitch recent frames into a wide view">Stitch panorama</button>
+    <span class="muted text-meta" data-testid="guard-gallery-meta"
+          x-text="busy ? 'Loading…' : (count + ' frames · offset ' + offset)"></span>
+    <span class="muted text-meta t-danger" x-show="err" x-cloak x-text="err"></span>
+    <span class="muted text-meta" x-show="msg" x-cloak x-text="msg"></span>
+  </div>
+  <div class="stack-row" style="margin:0 0 10px;flex-wrap:wrap;gap:6px"
+       data-testid="guard-panorama-sessions" x-show="sessions.length" x-cloak>
+    <span class="field-label" style="margin:0">Sessions</span>
+    <template x-for="s in sessions" :key="s.session">
+      <button type="button" class="btn btn--small"
+              :data-testid="'guard-pano-session-' + s.session"
+              :disabled="panoBusy"
+              @click="openPano(s.session)"
+              x-text="(s.session || '?') + ' (' + (s.count || 0) + ')'"></button>
+    </template>
+  </div>
+  <div class="guard-gallery-grid" data-testid="guard-gallery-grid">
+    <template x-for="e in entries" :key="e.id">
+      <figure class="guard-gallery-cell" :data-testid="'guard-gallery-entry-' + e.id">
+        <img class="guard-gallery-img" :src="imgSrc(e)" :alt="e.id || 'capture'"
+             loading="lazy" @error="$el.style.opacity=0.3">
+        <figcaption class="muted text-meta">
+          <span x-text="capLabel(e)"></span>
+          <span x-show="e.pinned" class="chip chip--guard" style="margin-left:4px">pinned</span>
+        </figcaption>
+        <div class="stack-row" style="margin-top:4px;gap:4px">
+          <button type="button" class="btn btn--small" data-testid="guard-gallery-pin"
+                  :disabled="pinBusy === e.id" @click="togglePin(e)"
+                  x-text="e.pinned ? 'Unpin' : 'Pin'"></button>
+        </div>
+      </figure>
+    </template>
+  </div>
+  <p class="muted text-meta" x-show="!busy && !entries.length" data-testid="guard-gallery-empty">
+    No frames yet — engage Guard on Home to capture.
+  </p>
+  <div class="stack-row" style="margin-top:10px" x-show="count > offset + entries.length">
+    <button type="button" class="btn" data-testid="guard-gallery-more"
+            :disabled="busy" @click="load(offset + limit)">More</button>
+  </div>
+
+  <div x-show="panoOpen" x-cloak class="modal-overlay" data-testid="guard-panorama-modal"
+       @click.self="closePano()" @keydown.escape.window="if (panoOpen) closePano()">
+    <div class="modal-card" style="max-width:min(960px,96vw);padding:12px" role="dialog"
+         aria-modal="true" aria-labelledby="guard-pano-title" @click.stop>
+      <div class="modal-card__head">
+        <strong id="guard-pano-title">Guard panorama</strong>
+        <button type="button" class="btn btn--small" style="margin-left:auto"
+                data-testid="guard-panorama-close" @click="closePano()">Close</button>
+      </div>
+      <p class="muted text-meta" x-show="panoErr" x-cloak x-text="panoErr"></p>
+      <img x-show="panoUrl && !panoErr" x-cloak data-testid="guard-panorama-img"
+           :src="panoUrl" alt="Stitched guard panorama"
+           style="max-width:100%;height:auto;border-radius:8px;border:1px solid var(--border)">
+    </div>
+  </div>
+</div>
+<script>
+function guardGalleryBrowser() {
+  return {
+    entries: [], count: 0, offset: 0, limit: 24, showUnc: false,
+    busy: false, pinBusy: null, err: null, msg: null,
+    sessions: [], panoOpen: false, panoUrl: '', panoErr: null, panoBusy: false,
+    _url(p) {
+      try {
+        if (typeof window.reachyUrl === 'function') return window.reachyUrl(p);
+        const u = new URL(p, location.origin);
+        const t = new URLSearchParams(location.search).get('token');
+        if (t && !u.searchParams.has('token')) u.searchParams.set('token', t);
+        return u.toString();
+      } catch (e) { return p; }
+    },
+    _fetch(p, init) {
+      if (typeof window.reachyFetch === 'function') return window.reachyFetch(p, init);
+      return fetch(this._url(p), init);
+    },
+    imgSrc(e) {
+      if (!e || !e.id) return '';
+      return this._url('/guard/gallery/image/' + encodeURIComponent(e.id));
+    },
+    capLabel(e) {
+      if (!e) return '';
+      const when = e.ts ? new Date(e.ts * 1000).toLocaleString() : e.id;
+      const dets = (e.detections || []).map(function (d) {
+        return (typeof d === 'string') ? d : (d && d.label) || '?';
+      }).filter(Boolean);
+      return when + (dets.length ? (' · ' + dets.join(', ')) : '');
+    },
+    async init() {
+      await this.load(0);
+      await this.loadSessions();
+    },
+    async load(off) {
+      this.busy = true; this.err = null;
+      if (off != null) this.offset = off;
+      try {
+        const q = '?offset=' + this.offset + '&limit=' + this.limit
+          + '&show_unconfirmed=' + (this.showUnc ? '1' : '0');
+        const r = await this._fetch('/guard/gallery' + q);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { this.err = j.error || 'Gallery load failed'; this.entries = []; return; }
+        this.entries = j.entries || [];
+        this.count = j.count || 0;
+        this.offset = j.offset != null ? j.offset : this.offset;
+      } catch (e) {
+        this.err = String(e); this.entries = [];
+      } finally { this.busy = false; }
+    },
+    async toggleUnc() {
+      this.showUnc = !this.showUnc;
+      await this.load(0);
+    },
+    async togglePin(e) {
+      if (!e || !e.id || this.pinBusy) return;
+      this.pinBusy = e.id; this.msg = null;
+      try {
+        const next = !e.pinned;
+        const r = await this._fetch('/guard/gallery/pin', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ eid: e.id, pinned: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.msg = j.error || 'Pin failed';
+          return;
+        }
+        e.pinned = !!j.pinned;
+        this.msg = e.pinned ? ('Pinned ' + e.id) : ('Unpinned ' + e.id);
+        setTimeout(() => { this.msg = null; }, 2500);
+      } catch (err) {
+        this.msg = String(err);
+      } finally { this.pinBusy = null; }
+    },
+    async loadSessions() {
+      try {
+        const j = await (await this._fetch('/guard/panorama/sessions')).json();
+        this.sessions = j.sessions || [];
+      } catch (e) { this.sessions = []; }
+    },
+    async openPano(session) {
+      this.panoBusy = true; this.panoErr = null; this.panoUrl = '';
+      this.panoOpen = true;
+      try {
+        let path = '/guard/panorama';
+        if (session) path += '?session=' + encodeURIComponent(session);
+        // Cache-bust + token
+        const sep = path.indexOf('?') >= 0 ? '&' : '?';
+        const url = this._url(path + sep + 't=' + Date.now());
+        const r = await fetch(url);
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          this.panoErr = j.error || ('No panorama yet (' + r.status + ')');
+          return;
+        }
+        const blob = await r.blob();
+        if (this._panoObjectUrl) URL.revokeObjectURL(this._panoObjectUrl);
+        this._panoObjectUrl = URL.createObjectURL(blob);
+        this.panoUrl = this._panoObjectUrl;
+      } catch (e) {
+        this.panoErr = String(e);
+      } finally { this.panoBusy = false; }
+    },
+    closePano() {
+      this.panoOpen = false;
+      if (this._panoObjectUrl) {
+        try { URL.revokeObjectURL(this._panoObjectUrl); } catch (e) {}
+        this._panoObjectUrl = null;
+      }
+      this.panoUrl = '';
+      this.panoErr = null;
+    },
+  };
+}
+</script>

@@ -96,6 +96,7 @@
         </p>
         <div class="stack-row" style="margin:8px 0">
           <button type="button" class="btn" data-testid="active-hangup"
+                  :disabled="hangBusyOuter()"
                   @click="hangUpChat()"
                   title="End conversation, keep awake (H)">Hang up chat</button>
         </div>
@@ -179,7 +180,7 @@
                   data-testid="guard-lockon"
                   x-text="'LOCKED ON' + (trackedLabel ? (': ' + trackedLabel) : '')"></span>
             <span class="muted text-meta" x-show="!guardEngaged"
-                  x-text="isPending() && desiredMode==='guard' ? 'Engaging patrol…' : (mode==='guard' ? 'Waiting for engage — re-tap Guard if stuck' : 'Select Guard tab to engage')"></span>
+                  x-text="isPending() && desiredMode==='guard' ? 'Engaging…' : (mode==='guard' ? 'Waiting for engage' : 'Select Guard to engage')"></span>
           </div>
           <span data-testid="guard-stream-img">
             <img class="guard-stream-img" x-show="guardEngaged && mode==='guard'" x-cloak
@@ -197,7 +198,7 @@
         </div>
         <div data-testid="guard-zone-gallery" class="guard-thumbs">
           <p class="muted text-meta" style="margin:0 0 6px" data-testid="guard-gallery-caption">
-            Saved captures (may predate session) — not live stream.
+            Saved captures — not live. Browse/pin: Settings → Vision.
           </p>
           <div data-testid="guard-recent-strip" class="guard-thumbs__row">
             <figure class="guard-thumbs__cell" data-testid="guard-thumb-latest">
@@ -664,20 +665,29 @@ function operatingMode(cat, initialMode, modePinned) {
       if (m === 'puppet') return 'Puppet tools: ends chat · frees motors for Fire (not a lifecycle)';
       return '';
     },
-    async hangUpChat() {
-      try {
-        const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
-        const b = await r.json().catch(() => ({}));
-        this.msg = (r.ok && b.ok !== false)
-          ? 'Hang-up requested · robot stays awake'
-          : (b.error || 'Hang up failed');
-      } catch (e) {
-        this.msg = 'Hang up failed';
-      }
+    hangBusyOuter() {
+      try { return !!(Alpine.$data(document.body).hangBusy); } catch (e) { return false; }
+    },
+    _clearHangMsg() {
       clearTimeout(this._hangMsgT);
       this._hangMsgT = setTimeout(() => {
         if (this.msg && this.msg.indexOf('Hang-up') === 0) this.msg = null;
       }, 4000);
+    },
+    async hangUpChat() {
+      try {
+        const root = Alpine.$data(document.body);
+        if (root && typeof root.hangUpChat === 'function') {
+          await root.hangUpChat();
+          this.msg = 'Hang-up requested · robot stays awake'; this._clearHangMsg(); return;
+        }
+      } catch (e) {}
+      try {
+        const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.msg = (r.ok && b.ok !== false) ? 'Hang-up requested · robot stays awake' : (b.error || 'Hang up failed');
+      } catch (e) { this.msg = 'Hang up failed'; }
+      this._clearHangMsg();
     },
     _armPendingWatch(desired) {
       this._pendingSince = Date.now();
@@ -917,9 +927,7 @@ function operatingMode(cat, initialMode, modePinned) {
         if (s.patrol_enabled !== undefined && s.patrol_enabled !== null) {
           this.patrolEnabled = !!s.patrol_enabled;
         }
-        if (Object.prototype.hasOwnProperty.call(s, 'head_pitch')) {
-          this.headPitch = (s.head_pitch === undefined) ? null : s.head_pitch;
-        }
+        if (Object.prototype.hasOwnProperty.call(s, 'head_pitch')) this.headPitch = s.head_pitch;
         if (this.guardEngaged) this.liveMode = 'guard';
       } catch (e) {}
       await this.loadGuardCaptures();
@@ -1027,18 +1035,10 @@ function operatingMode(cat, initialMode, modePinned) {
       this.loadGuard();
     },
     modeStatusStrip() {
-      const view = this.mode || '?';
-      const robot = this.liveMode || '?';
-      if (this.isPending()) {
-        return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
-      }
-      if (view === 'puppet') {
-        const rLabel = robot.charAt(0).toUpperCase() + robot.slice(1);
-        return 'Viewing tools · robot: ' + rLabel;
-      }
-      if (view === robot) {
-        return view.charAt(0).toUpperCase() + view.slice(1) + ' · now';
-      }
+      const view = this.mode || '?', robot = this.liveMode || '?';
+      if (this.isPending()) return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
+      if (view === 'puppet') return 'Viewing tools · robot: ' + robot.charAt(0).toUpperCase() + robot.slice(1);
+      if (view === robot) return view.charAt(0).toUpperCase() + view.slice(1) + ' · now';
       return 'Panel: ' + view + ' · robot: ' + robot;
     },
     async selectMode(m) {

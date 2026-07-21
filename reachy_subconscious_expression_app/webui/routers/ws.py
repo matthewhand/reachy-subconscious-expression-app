@@ -64,6 +64,8 @@ def register(app) -> None:
                         "quiet_mode": S._safe(S._state_quiet),
                         "audio": S._safe(S._state_audio),
                     },
+                    # Motor rest / e-stop proxy for top-bar latch chip (also on GET /state).
+                    "subconscious": S._safe(S._state_subconscious),
                     # M75 — global top-bar noise ticker reads this off the same
                     # 1 Hz socket (no second polling loop). `_safe` so a missing
                     # ambient file never breaks the feed.

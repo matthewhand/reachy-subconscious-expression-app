@@ -612,11 +612,10 @@ REGISTRY: list[Setting] = [
     Setting(
         key="guard_recent_count",
         label="Recent strip count",
-        help=("How many most-recent frames the Guard tab's \"Recent\" thumbnail "
-              "strip shows. A pure display knob — it does not change how many "
-              "frames are retained, only how many of the newest are shown at a "
-              "glance (use \"Browse all\" for the full paginated history). "
-              "Default 5; 1..50."),
+        help=("How many most-recent frames the live Guard dual-thumb strip "
+              "considers for \"latest\" selection. Pure display knob — does not "
+              "change retention. Full history: Settings → Vision → Guard event "
+              "gallery. Default 5; 1..50."),
         fields=[Field("count", "number", "recent thumbnails", min=1, step=1)],
         get=_guard_recent_count_get, put=_guard_recent_count_put,
         tier="family", auto_save=False, section="vision",
@@ -624,14 +623,10 @@ REGISTRY: list[Setting] = [
     Setting(
         key="guard_panorama_mode",
         label="Panorama gallery mode (M109)",
-        help=("When on, the Guard tab's Event Gallery shows per-session stitched "
-              "PANORAMAS instead of the individual recent-frame strip: each guard "
-              "patrol's frames are angle-stitched (left -> right, detections "
-              "layered on top) into one wide view, the latest session shown "
-              "prominently and older sessions paged through. Off by default — the "
-              "recent strip + one-off Panorama button. A pure display knob; it "
-              "does not change retention. Flip it from the Guard tab too. "
-              "Takes effect on the next Guard-tab load."),
+        help=("Legacy preference for panorama-first gallery layout. Live Guard "
+              "keeps dual thumbs only; open Settings → Vision & guard → Guard "
+              "event gallery for stitch panorama + session list + pin. Off by "
+              "default. Does not change retention."),
         fields=[Field("enabled", "bool", "Panorama gallery mode")],
         get=_guard_panorama_mode_get, put=_guard_panorama_mode_put,
         tier="family", auto_save=True, section="vision",

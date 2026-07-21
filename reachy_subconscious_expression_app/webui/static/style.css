@@ -70,6 +70,27 @@ header {
 .chip--guard { color: var(--wip); border-color: #5f4a30; }
 .chip--quiet-off { opacity: 0.65; cursor: pointer; }
 .chip--quiet { cursor: pointer; }
+.chip--estop {
+  color: var(--blocked); border-color: #5a2d2d; background: #2a1518;
+  font-weight: 600;
+}
+
+/* Settings Guard event gallery (not on live glance) */
+.guard-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.guard-gallery-cell {
+  margin: 0; padding: 6px;
+  background: var(--bg-3); border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.guard-gallery-img {
+  width: 100%; height: 100px; object-fit: cover;
+  border-radius: 4px; display: block; background: var(--bg);
+}
 .chip--state-listening { color: var(--state-listening); border-color: #1e3a5f; }
 .chip--state-conversing { color: var(--state-conversing); border-color: #2d5a35; }
 .chip--state-animating { color: var(--state-animating); border-color: #3b2a5c; }

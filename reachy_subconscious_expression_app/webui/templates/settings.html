@@ -388,7 +388,7 @@
 
   <!-- ===== Vision & guard ===== (all guard_* registry cards + the M99
        deep-pass vision-LLM panel). -->
-  {% call section("vision", "Vision & guard", panels=(1 if vision_llm else 0)) %}
+  {% call section("vision", "Vision & guard", panels=((1 if vision_llm else 0) + 1)) %}
 
   <!-- M99 — Guard vision DEEP-PASS config panel (user-provided LLM-vision
        endpoint + consensus). Mirrors the M93 network-TTS panel: file-backed
@@ -513,6 +513,8 @@
     </form>
   </div>
   {% endif %}
+
+  {% include "_guard_gallery_browser.html" %}
   {% endcall %}
 
   <!-- ===== Behaviour ===== (auto-sleep + notification-LLM registry cards +

@@ -123,6 +123,18 @@
       const a = this._audio();
       return !!(a && a.announce_tts_enabled);
     },
+    motorsAtRestChip() {
+      /* Proxy for e-stop / de-energized: motors_at_rest while not SLEEPING.
+         True estop_latched is process-local; this is the honest published signal. */
+      const st = this.wsState;
+      if (!st) return false;
+      const rest = !!(st.subconscious && st.subconscious.motors_at_rest)
+        || !!(st.signals && st.signals.motor_controller && st.signals.motor_controller.motors_at_rest);
+      if (!rest) return false;
+      const sig = (st.signals && st.signals.current_state) || '';
+      if (String(sig).toUpperCase() === 'SLEEPING') return false;
+      return true;
+    },
     sfxMode() {
       /* off = completely silent | silent = no SFX | sound = sound effects */
       const a = this._audio();
@@ -538,6 +550,10 @@
                 @click="toggleQuiet()"
                 title="Quiet 30 min — batch non-critical announces (Q)"
                 aria-label="Enable quiet mode 30 minutes">quiet?</button>
+      </template>
+      <template x-if="motorsAtRestChip()">
+        <span class="chip chip--estop" data-testid="topbar-estop-latch"
+              title="Motors de-energized (e-stop or nap) — wake or Active re-energizes">motors off</span>
       </template>
       <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
             title="Keyboard shortcuts when not typing">
