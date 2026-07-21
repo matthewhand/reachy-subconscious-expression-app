@@ -592,18 +592,33 @@ def register(app) -> None:
 
     @app.post("/voice/preview", tags=["expression"], dependencies=_FAMILY,
               responses={500: {"model": ErrorResponse, "description": "TTS preview failed."}})
-    async def voice_preview(text: str = Form(...), engine: str = Form("")) -> JSONResponse:
+    async def voice_preview(
+        text: str = Form(...),
+        engine: str = Form(""),
+        arm: str = Form(""),
+    ) -> JSONResponse:
+        """Speak ``text`` via announcement TTS.
+
+        Optional form field ``arm=1`` turns the announce gate on first (Puppet
+        Speak tools pad — one click should talk even when gate defaults OFF).
+        """
         try:
             from reachy_subconscious_expression_app.tts import speak
             from reachy_subconscious_expression_app.tts import engines as tts
             from reachy_subconscious_expression_app.tts import gate as tts_gate
+            armed = False
+            want_arm = str(arm or "").strip().lower() in ("1", "true", "yes", "on")
             if not tts_gate.enabled():
-                return JSONResponse({
-                    "ok": False,
-                    "error": "Announcement TTS is off",
-                    "hint": "Turn top-bar Announce on, then try Speak again",
-                    "engine_id": None,
-                })
+                if want_arm:
+                    tts_gate.set_enabled(True)
+                    armed = True
+                else:
+                    return JSONResponse({
+                        "ok": False,
+                        "error": "Announcement TTS is off",
+                        "hint": "Turn top-bar Announce on, or Speak with arm=1",
+                        "engine_id": None,
+                    })
             chosen_engine = engine or None
             ok = speak(text, engine=chosen_engine)
             resolved_id, _ = tts.get_engine(chosen_engine)
@@ -613,8 +628,13 @@ def register(app) -> None:
                     "error": "TTS engine produced no audio",
                     "hint": "Check Settings → Voice engine / network TTS",
                     "engine_id": resolved_id,
+                    "announce_armed": armed,
                 })
-            return JSONResponse({"ok": True, "engine_id": resolved_id})
+            return JSONResponse({
+                "ok": True,
+                "engine_id": resolved_id,
+                "announce_armed": armed,
+            })
         except Exception as e:
             log.exception("voice/preview failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
