@@ -198,7 +198,7 @@
         </div>
         <div data-testid="guard-zone-gallery" class="guard-thumbs">
           <p class="muted text-meta" style="margin:0 0 6px" data-testid="guard-gallery-caption">
-            Saved captures — not live. Browse/pin: Settings → Vision.
+            Saved captures — not live. Browse/pin under Settings (Vision).
           </p>
           <div data-testid="guard-recent-strip" class="guard-thumbs__row">
             <figure class="guard-thumbs__cell" data-testid="guard-thumb-latest">
@@ -678,8 +678,9 @@ function operatingMode(cat, initialMode, modePinned) {
       try {
         const root = Alpine.$data(document.body);
         if (root && typeof root.hangUpChat === 'function') {
-          await root.hangUpChat();
-          this.msg = 'Hang-up requested · robot stays awake'; this._clearHangMsg(); return;
+          const ok = await root.hangUpChat();
+          this.msg = ok ? 'Hang-up requested · robot stays awake' : 'Hang up failed';
+          this._clearHangMsg(); return;
         }
       } catch (e) {}
       try {

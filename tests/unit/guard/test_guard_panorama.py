@@ -492,32 +492,37 @@ def test_route_in_openapi_with_family_tier(client):
 
 
 # ============================================================================
-# 10. UI — guard.html renders the Panorama button + testids
+# 10. UI — panorama browser lives on Settings (not deleted guard.html)
 # ============================================================================
 
 
-def _guard_html() -> str:
+def _settings_gallery_html() -> str:
     from pathlib import Path
     import reachy_subconscious_expression_app as pkg
     root = Path(pkg.__file__).resolve().parent
-    return (root / "webui" / "templates" / "guard.html").read_text("utf-8")
+    return (root / "webui" / "templates" / "_guard_gallery_browser.html").read_text("utf-8")
+
+
+def _glance_html() -> str:
+    from pathlib import Path
+    import reachy_subconscious_expression_app as pkg
+    root = Path(pkg.__file__).resolve().parent
+    return (root / "webui" / "templates" / "glance.html").read_text("utf-8")
 
 
 def test_guard_html_has_panorama_button():
-    html = _guard_html()
+    """Settings gallery card opens panorama stitch."""
+    html = _settings_gallery_html()
     assert 'data-testid="guard-panorama-open"' in html
-    assert "openPanorama" in html
+    assert "openPano" in html
+    assert "/guard/panorama" in html
 
 
 def test_guard_html_has_panorama_lightbox_and_testids():
-    html = _guard_html()
-    for tid in ("guard-panorama-lightbox", "guard-panorama-img",
-                "guard-panorama-close", "guard-panorama-empty"):
+    html = _settings_gallery_html()
+    for tid in ("guard-panorama-modal", "guard-panorama-img", "guard-panorama-close"):
         assert f'data-testid="{tid}"' in html, tid
-    # The caption notes detection frames are layered on top.
-    assert "layered on top" in html
-    # Button is disabled when there are no frames.
-    assert "count === 0" in html
+    assert "panoOpen" in html
 
 
 # ============================================================================
@@ -782,74 +787,58 @@ def test_route_sessions_in_openapi_with_family_tier(client):
 
 
 # ============================================================================
-# 13. M109 — guard.html renders the panorama MODE view + toggle + session pager
+# 13. M109 — Settings session list + live glance stays dual-thumb only
 # ============================================================================
 
 
 def test_guard_html_has_panorama_mode_toggle():
-    html = _guard_html()
-    assert 'data-testid="guard-panorama-mode-toggle"' in html
-    assert "togglePanoMode" in html
-    # the quick toggle PUTs the registry key without leaving the tab
-    assert "/config/guard_panorama_mode" in html
-    assert "guard_panorama_mode" in html        # read in loadArm
+    """Full panorama mode toggle retired from live Guard; registry key remains."""
+    from reachy_subconscious_expression_app.webui import settings_registry as reg
+    keys = [s.key for s in reg.REGISTRY]
+    assert "guard_panorama_mode" in keys
 
 
 def test_guard_html_renders_mode_on_panorama_view_and_testids():
-    html = _guard_html()
-    for tid in ("guard-panorama-mode-view", "guard-panorama-main",
-                "guard-panorama-main-img", "guard-panorama-mode-empty"):
-        assert f'data-testid="{tid}"' in html, tid
-    # ON-state gated on panoMode; the main view loads a per-session panorama
-    assert 'x-show="panoMode"' in html
-    assert "/guard/panorama?session=" in html
-    assert "loadSessionPanorama" in html
-    assert "selectSession" in html
+    """Settings browser stitches per-session panorama via openPano(session)."""
+    html = _settings_gallery_html()
+    assert "openPano" in html
+    assert "/guard/panorama" in html
+    assert 'data-testid="guard-panorama-img"' in html
 
 
 def test_guard_html_renders_mode_off_recent_strip_state():
-    html = _guard_html()
-    # OFF state wrapper gates the byte-identical recent strip + Panorama button
-    assert 'data-testid="guard-gallery-strip-mode"' in html
-    assert 'x-show="!panoMode"' in html
-    # the M104 recent strip + one-off Panorama button survive unchanged
-    assert 'data-testid="guard-recent-strip"' in html
-    assert 'data-testid="guard-panorama-open"' in html
+    """Live glance keeps dual thumbs; panorama open is settings-only."""
+    glance = _glance_html()
+    assert 'data-testid="guard-recent-strip"' in glance
+    assert 'data-testid="guard-panorama-open"' not in glance
+    settings = _settings_gallery_html()
+    assert 'data-testid="guard-panorama-open"' in settings
 
 
 def test_guard_html_renders_session_list_and_pager_testids():
-    html = _guard_html()
-    for tid in ("guard-session-list", "guard-session-thumb", "guard-session-empty",
-                "guard-session-pager", "guard-session-page-first",
-                "guard-session-page-prev", "guard-session-page-info",
-                "guard-session-page-next", "guard-session-page-last"):
-        assert f'data-testid="{tid}"' in html, tid
-    # the session pager is driven by /guard/panorama/sessions
+    html = _settings_gallery_html()
+    assert 'data-testid="guard-panorama-sessions"' in html
     assert "/guard/panorama/sessions" in html
-    assert "fetchSessions" in html
-    assert "sessPageItems" in html
+    assert "loadSessions" in html
 
 
 def test_guard_html_preserves_all_prior_gallery_testids():
-    """M109 must not disturb M100 pin / M104 panorama lightbox / M105 pager /
-    M107 three-zone testids."""
-    html = _guard_html()
+    """Live Guard zones + pan survive; full grid/panorama browser on Settings."""
+    glance = _glance_html()
     for tid in (
-        # M107 three zones
         "guard-zone-live", "guard-zone-gallery", "guard-zone-controls",
-        # M104 one-off panorama
-        "guard-panorama-open", "guard-panorama-lightbox", "guard-panorama-img",
-        "guard-panorama-close", "guard-panorama-empty",
-        # M105 paginated browse-all + lightbox
-        "guard-browse-all", "guard-lightbox", "guard-gallery-grid",
-        "guard-pager", "guard-page-first", "guard-page-last", "guard-page-info",
-        # M100 pin
-        "guard-lightbox-pin",
-        # M102 pan
-        "guard-pan-controls", "guard-pan-left", "guard-pan-center",
-        "guard-pan-right",
+        "guard-recent-strip", "guard-pan-left", "guard-pan-center", "guard-pan-right",
     ):
-        assert f'data-testid="{tid}"' in html, tid
+        assert f'data-testid="{tid}"' in glance, tid
+    # Full browse/panorama not on live
+    for tid in ("guard-gallery-grid", "guard-panorama-open", "guard-browse-all"):
+        assert f'data-testid="{tid}"' not in glance, tid
+    settings = _settings_gallery_html()
+    for tid in (
+        "guard-gallery-browser", "guard-gallery-grid", "guard-gallery-pin",
+        "guard-panorama-open", "guard-panorama-img", "guard-panorama-close",
+    ):
+        assert f'data-testid="{tid}"' in settings, tid
 
 
 # ============================================================================

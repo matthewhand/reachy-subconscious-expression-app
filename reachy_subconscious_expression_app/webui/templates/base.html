@@ -40,18 +40,21 @@
       }
     },
     async hangUpChat() {
-      if (this.hangBusy) return;
+      if (this.hangBusy) return false;
       this.hangBusy = true;
       try {
         const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
         const b = await r.json().catch(() => ({}));
+        const ok = !!(r.ok && b.ok !== false);
         this._flashAudio(
-          (r.ok && b.ok !== false)
+          ok
             ? (this.wsConnected ? 'Hang-up requested…' : 'Hang-up queued · offline')
             : (b.error || 'Hang up failed'),
-          !!(r.ok && b.ok !== false));
+          ok);
+        return ok;
       } catch (e) {
         this._flashAudio('Hang up failed', false);
+        return false;
       } finally {
         this.hangBusy = false;
       }
@@ -216,7 +219,7 @@
         };
       } else {
         // SFX on = master on; keep existing pick_filter unless stuck on silent
-        // (from Moves only) so Settings "sound-only" is not clobbered.
+        // (from Moves only) so Settings sound-only filter is not clobbered.
         const curF = (this._audio() && this._audio().animation_pick_filter) || 'all';
         const nextF = (curF === 'silent') ? 'all' : curF;
         body = { enabled: true, pick_filter: nextF };
