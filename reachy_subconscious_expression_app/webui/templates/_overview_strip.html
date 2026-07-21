@@ -6,7 +6,7 @@
    Announce TTS + SFX live as topbar toggles (base.html). #}
 <section class="overview-strip" data-testid="overview-strip"
          x-data="overviewStrip()"
-         x-init="init()"
+         x-init="init(); $el.addEventListener('alpine:destroy', () => destroy())"
          @ws-state-update.window="onWs($event.detail)">
 
   <div class="overview-strip__row overview-strip__row--top">

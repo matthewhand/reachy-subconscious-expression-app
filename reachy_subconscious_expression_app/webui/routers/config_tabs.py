@@ -596,10 +596,25 @@ def register(app) -> None:
         try:
             from reachy_subconscious_expression_app.tts import speak
             from reachy_subconscious_expression_app.tts import engines as tts
+            from reachy_subconscious_expression_app.tts import gate as tts_gate
+            if not tts_gate.enabled():
+                return JSONResponse({
+                    "ok": False,
+                    "error": "Announcement TTS is off",
+                    "hint": "Turn top-bar Announce on, then try Speak again",
+                    "engine_id": None,
+                })
             chosen_engine = engine or None
             ok = speak(text, engine=chosen_engine)
             resolved_id, _ = tts.get_engine(chosen_engine)
-            return JSONResponse({"ok": ok, "engine_id": resolved_id})
+            if not ok:
+                return JSONResponse({
+                    "ok": False,
+                    "error": "TTS engine produced no audio",
+                    "hint": "Check Settings → Voice engine / network TTS",
+                    "engine_id": resolved_id,
+                })
+            return JSONResponse({"ok": True, "engine_id": resolved_id})
         except Exception as e:
             log.exception("voice/preview failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)

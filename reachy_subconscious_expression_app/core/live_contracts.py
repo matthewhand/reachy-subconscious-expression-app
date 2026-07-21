@@ -658,23 +658,37 @@ def clear_conv_pid(path: Path | None = None) -> None:
 def write_guardian_request(
     verb: str, *, arg: str | None = None, path: Path | None = None
 ) -> bool:
-    """Write a single control verb for the guardian poll-loop to consume.
+    """Queue a control verb for the guardian poll-loop to consume.
 
     M71 — an optional ``arg`` is encoded inline on the verb line as
-    ``verb:arg`` (e.g. ``simulate_wake:okay_nabu``). The guardian's
-    ``_request_poll_loop`` reads line 0 as the verb token and splits on the
-    first ``:`` to recover the argument; verbs without a colon (the four
-    legacy verbs) parse unchanged, so this is fully back-compatible with the
-    existing two-line ``action\\nreason`` payload the WebUI writes.
+    ``verb:arg`` (e.g. ``simulate_wake:okay_nabu``).
+
+    Verbs are **queued** (append a line), not last-writer-wins: rapid WebUI
+    sequences like exit_guard → wake → terminate_conv must all run. The
+    guardian processes every pending line in order each poll tick.
     """
     token = verb.strip()
+    if not token:
+        return False
     if arg is not None and str(arg).strip():
         token = f"{token}:{str(arg).strip()}"
-    return _atomic_write_text(path or guardian_request_file(), f"{token}\n")
+    p = path or guardian_request_file()
+    try:
+        existing = ""
+        if p.exists():
+            try:
+                existing = p.read_text(encoding="utf-8")
+            except OSError:
+                existing = ""
+        if existing and not existing.endswith("\n"):
+            existing += "\n"
+        return _atomic_write_text(p, existing + token + "\n")
+    except Exception:
+        return False
 
 
 def consume_guardian_request(path: Path | None = None) -> str | None:
-    """Read + delete the pending control verb. Returns the verb or None.
+    """Pop the next queued control verb (FIFO). Returns the verb or None.
 
     Returns only the bare verb token (any inline ``:arg`` is stripped). Use
     ``consume_guardian_request_full`` to recover the argument too.
@@ -686,28 +700,44 @@ def consume_guardian_request(path: Path | None = None) -> str | None:
 def consume_guardian_request_full(
     path: Path | None = None,
 ) -> tuple[str | None, str | None]:
-    """Read + delete the pending request. Returns ``(verb, arg)``.
+    """Pop the next queued request (FIFO). Returns ``(verb, arg)``.
 
-    ``arg`` is the inline argument after the first ``:`` on line 0 (M71), or
-    None when absent. Both are None when there is no pending request.
+    Leaves any remaining queue lines on disk so a multi-verb burst is not
+    discarded. ``arg`` is the inline argument after the first ``:`` on the
+    line, or None when absent.
     """
     p = path or guardian_request_file()
     try:
         if not p.exists():
             return None, None
-        raw = p.read_text()  # read ONCE: a double read raced a concurrent
-        #                          rewrite/unlink and could drop a safety verb
-        #                          (kill_motors / terminate_conv).
-        first = raw.splitlines()[0].strip() if raw.strip() else ""
-        p.unlink(missing_ok=True)
-        if not first:
+        raw = p.read_text(encoding="utf-8")
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        if not lines:
+            p.unlink(missing_ok=True)
             return None, None
+        first, rest = lines[0], lines[1:]
+        if rest:
+            _atomic_write_text(p, "\n".join(rest) + "\n")
+        else:
+            p.unlink(missing_ok=True)
         verb, _, arg = first.partition(":")
         return (verb.strip() or None), (arg.strip() or None)
     except OSError:
         return None, None
     except IndexError:
         return None, None
+
+
+def peek_guardian_request_queue(path: Path | None = None) -> list[str]:
+    """Non-destructive list of queued verb tokens (for tests / diagnostics)."""
+    p = path or guardian_request_file()
+    try:
+        if not p.exists():
+            return []
+        return [ln.strip() for ln in p.read_text(encoding="utf-8").splitlines()
+                if ln.strip()]
+    except OSError:
+        return []
 
 
 # --- camera frame (Guard mode live view, M86) ---------------------------

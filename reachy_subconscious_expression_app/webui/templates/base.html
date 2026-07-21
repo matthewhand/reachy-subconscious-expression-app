@@ -22,11 +22,11 @@
     async killMotors() {
       this.killBusy = true; this.killMsg = null;
       try {
-        const r = await fetch('/control/terminate_motors', { method: 'POST' });
-        const b = await r.json();
-        this.killMsg = b.ok
+        const r = await this._fetch('/control/terminate_motors', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.killMsg = (r.ok && b.ok !== false)
           ? 'motors off · wake or Active re-energizes'
-          : ('failed: ' + (b.error || '?'));
+          : ('failed: ' + (b.error || r.status || '?'));
       } catch (e) { this.killMsg = 'failed: ' + e; }
       finally {
         this.killBusy = false;
@@ -275,8 +275,8 @@
     };
     ws.onerror = () => console.warn('ws error');
     ws.onclose = () => {
+      // Keep last snapshot so chips/Announce/SFX stay usable during reconnect.
       this.wsConnected = false;
-      this.wsState = null;
       setTimeout(connectWS, 3000);
     };
   };

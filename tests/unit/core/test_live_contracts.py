@@ -245,6 +245,21 @@ def test_argless_write_has_no_colon():
     assert arg is None
 
 
+def test_guardian_request_queue_fifo_not_last_writer_wins():
+    """Rapid multi-verb sequences must not drop earlier verbs."""
+    assert lc.write_guardian_request(lc.VERB_EXIT_GUARD)
+    assert lc.write_guardian_request(lc.VERB_WAKE)
+    assert lc.write_guardian_request(lc.VERB_TERMINATE_CONV)
+    assert lc.peek_guardian_request_queue() == [
+        "exit_guard", "wake", "terminate_conv",
+    ]
+    assert lc.consume_guardian_request() == "exit_guard"
+    assert lc.consume_guardian_request() == "wake"
+    assert lc.consume_guardian_request() == "terminate_conv"
+    assert lc.consume_guardian_request() is None
+    assert lc.peek_guardian_request_queue() == []
+
+
 # --- atomicity / no tmp leak --------------------------------------------
 
 

@@ -4126,18 +4126,32 @@ class Guardian:
             if not request_file.exists():
                 continue
             try:
-                lines = request_file.read_text().splitlines()
-                request_file.unlink()  # consume
-                if not lines:
-                    continue
-                # M71: line 0 may carry an inline arg as ``verb:arg``
-                # (e.g. simulate_wake:okay_nabu). The legacy 4 verbs have no
-                # colon, so they parse unchanged.
-                action, _, arg = lines[0].strip().partition(":")
-                action = action.strip()
-                arg = arg.strip() or None
-                reason = lines[1].strip() if len(lines) > 1 else "request"
-                self._handle_request_verb(action, reason, arg=arg)
+                # Queue-aware: process every pending verb line in FIFO order.
+                # Rapid WebUI sequences (exit_guard → wake → terminate_conv)
+                # must not last-writer-wins drop earlier verbs.
+                raw_lines = request_file.read_text().splitlines()
+                request_file.unlink(missing_ok=True)
+                verbs: list[tuple[str, str | None]] = []
+                for ln in raw_lines:
+                    tok = (ln or "").strip()
+                    if not tok:
+                        continue
+                    # Legacy two-line payload was action\\nreason — a bare
+                    # "request" reason line is not a verb; skip it.
+                    if tok == "request" and verbs:
+                        continue
+                    action, _, arg = tok.partition(":")
+                    action = action.strip()
+                    if not action:
+                        continue
+                    verbs.append((action, (arg.strip() or None)))
+                for action, arg in verbs:
+                    try:
+                        self._handle_request_verb(action, "request", arg=arg)
+                    except Exception:
+                        log.exception(
+                            "request verb %r failed; continuing queue", action
+                        )
             except Exception:
                 log.exception("request poll iteration failed")
 

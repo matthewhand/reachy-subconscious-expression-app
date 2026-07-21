@@ -30,6 +30,10 @@
       init() {
         this.refresh();
         this._timer = setInterval(() => this.refresh(), POLL_MS);
+        // Alpine v3: clean up poll on element destroy
+        if (this.$el) {
+          this.$el.addEventListener("alpine:destroy", () => this.destroy());
+        }
       },
       destroy() {
         if (this._timer) { clearInterval(this._timer); this._timer = null; }

@@ -6,7 +6,7 @@
   {% set _pin = mode_pinned if mode_pinned is defined else false %}
   <div class="mode-shell" data-testid="glance-mode"
        x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }})'
-       x-init="init()"
+       x-init="init(); $el.addEventListener('alpine:destroy', () => destroy())"
        @ws-state-update.window="onWs($event.detail)"
        @mode-hotkey.window="onModeHotkey($event.detail)">
 
@@ -87,7 +87,7 @@
         <ul class="mode-panel__facts muted">
           <li>Motors <strong>rest</strong> (safe idle)</li>
           <li>Wake-word stays <strong>armed</strong> — say a phrase from
-            <a href="/wake_words" class="mode-panel__config-link">Wake words</a></li>
+            <a :href="_url('/wake_words')" href="/wake_words" class="mode-panel__config-link">Wake words</a></li>
           <li>Or tap <strong>Active</strong> to start conversation from the UI</li>
           <li>Live state: <strong x-text="robotState || '…'"></strong></li>
         </ul>
@@ -97,7 +97,7 @@
                            routing_note=routing_note or '',
                            board_testid='sleep-routing-board',
                            with_sr_badge=true) }}
-          <a href="/wake_words" class="mode-panel__config-link"
+          <a :href="_url('/wake_words')" href="/wake_words" class="mode-panel__config-link"
              data-testid="sleep-wake-words-link">Settings → Wake words</a>
         </div>
       </div>
@@ -112,7 +112,7 @@
           <li>Lifecycle: <strong x-text="robotState || '…'"></strong></li>
           <li>Ambient desires + chat when someone engages</li>
           <li class="text-meta">Self-engage on noise is separate —
-            <a href="/settings" class="mode-panel__config-link">Settings → Behaviour</a></li>
+            <a :href="_url('/settings')" href="/settings" class="mode-panel__config-link">Settings → Behaviour</a></li>
         </ul>
         <div class="stack-row" style="margin:8px 0">
           <button type="button" class="btn" data-testid="active-hangup"
@@ -134,9 +134,9 @@
                            board_testid='active-routing-board',
                            with_sr_badge=true) }}
           <span class="mode-panel__links" style="font-size:11px;display:block;margin-top:4px">
-            <a href="/mcp_bridges" data-testid="active-mcp-link">MCP bridges</a>
-            · <a href="/agents" data-testid="active-agents-link">Agents</a>
-            · <a href="/backends" data-testid="active-backends-link">Backends</a>
+            <a :href="_url('/mcp_bridges')" href="/mcp_bridges" data-testid="active-mcp-link">MCP bridges</a>
+            · <a :href="_url('/agents')" href="/agents" data-testid="active-agents-link">Agents</a>
+            · <a :href="_url('/backends')" href="/backends" data-testid="active-backends-link">Backends</a>
             · <span class="muted" title="Env EXPRESS_LLM_MODE — not a settings page"
                     data-testid="active-expr-llm-hint">Expression LLM (env)</span>
           </span>
@@ -171,7 +171,7 @@
             </div>
             <p class="muted text-meta" style="margin:0 0 10px">
               Sets the live persona (persists). Full editor in
-              <a href="/personas">Settings → Personas</a>.
+              <a :href="_url('/personas')" href="/personas">Settings → Personas</a>.
             </p>
             <div x-show="personaListErr" class="t-danger text-meta" role="status"
                  x-text="personaListErr"></div>
@@ -205,7 +205,7 @@
         <ul class="mode-panel__facts muted">
           <li>Live camera only while <strong>ENGAGED</strong> (privacy gate)</li>
           <li>Stills below may remain until cleared — not the live stream</li>
-          <li>Config: <a href="/settings" class="mode-panel__config-link"
+          <li>Config: <a :href="_url('/settings')" href="/settings" class="mode-panel__config-link"
              data-testid="guard-settings-link">Settings → Vision &amp; guard</a></li>
         </ul>
 
@@ -223,9 +223,9 @@
           </div>
           <span data-testid="guard-stream-img">
             <img class="guard-stream-img" x-show="guardEngaged && mode==='guard'" x-cloak
-                 :src="guardStreamSrc()"
+                 :src="(guardEngaged && mode==='guard') ? guardStreamSrc() : false"
                  alt="Guard live camera (only while engaged and viewing Guard)"
-                 @error="guardStreamErr = true"
+                 @error="if (guardEngaged && mode==='guard') guardStreamErr = true"
                  @load="guardStreamErr = false">
           </span>
           <div x-show="guardEngaged && mode==='guard' && guardStreamErr" class="empty-state empty-state--compact t-danger"
@@ -309,7 +309,7 @@
           <li><strong>Fire</strong> = play on robot (physical motion)</li>
           <li><strong>Preview</strong> = sequence only (no motor commit)</li>
           <li>♪ = SFX plays · (sfx off) = muted ·
-            <a href="/animation_audio" class="mode-panel__config-link">Animation audio</a></li>
+            <a :href="_url('/animation_audio')" href="/animation_audio" class="mode-panel__config-link">Animation audio</a></li>
         </ul>
 
         <div class="mode-panel__routing" data-testid="puppet-routing">
@@ -318,7 +318,7 @@
                            routing_note=routing_note or '',
                            board_testid='puppet-routing-board',
                            with_sr_badge=true) }}
-          <a href="/voice" class="mode-panel__config-link"
+          <a :href="_url('/voice')" href="/voice" class="mode-panel__config-link"
              data-testid="puppet-voice-link">Settings → Voice</a>
         </div>
 
@@ -337,7 +337,7 @@
                  @blur="normalizeTtsField()"
                  @keydown.enter.prevent="playTts()"></div>
             <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
-                    :disabled="ttsBusy || !announceGateOn()" @click="playTts()"
+                    :disabled="ttsBusy || !announceOn" @click="playTts()"
                     title="Speak via announcement TTS (Announce must be on)">Speak</button>
           </div>
           <span class="text-meta" role="status" aria-live="polite"
@@ -458,6 +458,7 @@ function expressLive(cat) {
     ttsBusy: false,
     ttsOk: null,
     ttsRes: '',
+    announceOn: false,
     _url(p) {
       try {
         const u = new URL(p, location.origin);
@@ -470,10 +471,11 @@ function expressLive(cat) {
     pool() {
       return (this.kind === 'dance' ? this.catalog.dances : this.catalog.emotions) || [];
     },
-    announceGateOn() {
-      const st = window.__lastWsState;
+    syncAnnounceFromWs(st) {
       const a = st && st.header && st.header.audio;
-      return !!(a && a.announce_tts_enabled);
+      if (a && typeof a.announce_tts_enabled === 'boolean') {
+        this.announceOn = !!a.announce_tts_enabled;
+      }
     },
     normalizeTtsField() {
       const el = this.$refs && this.$refs.puppetTtsInput;
@@ -490,7 +492,7 @@ function expressLive(cat) {
         this.ttsRes = 'Enter text to speak';
         return;
       }
-      if (!this.announceGateOn()) {
+      if (!this.announceOn) {
         this.ttsOk = false;
         this.ttsRes = 'Turn top-bar Announce on first';
         return;
@@ -506,7 +508,7 @@ function expressLive(cat) {
         this.ttsOk = !!(r.ok && b.ok);
         this.ttsRes = this.ttsOk
           ? ('Spoke via ' + (b.engine_id || 'tts'))
-          : (b.error || 'Speak failed — check Settings → Voice');
+          : (b.error || b.hint || 'Speak failed — check Announce / Voice');
       } catch (e) {
         this.ttsOk = false;
         this.ttsRes = 'Speak failed';
@@ -515,15 +517,22 @@ function expressLive(cat) {
       }
     },
     visible() {
+      // Filter by asset presence (has_sound), not current plays_sound which
+      // collapses to all-silent when master SFX is muted.
       const all = this.pool();
-      if (this.listFilter === 'silent') return all.filter(e => !e.plays_sound);
-      if (this.listFilter === 'sound') return all.filter(e => e.plays_sound);
+      if (this.listFilter === 'silent') return all.filter(e => !e.has_sound);
+      if (this.listFilter === 'sound') return all.filter(e => e.has_sound);
       return all;
     },
     pick(e) { this.name = e.name; this.res = ''; this.fireOk = null; },
     async play(mode) {
       if (!this.name) return;
       const isPreview = mode === 'preview';
+      if (!isPreview && (this.guardEngaged || this.liveMode === 'guard')) {
+        this.fireOk = false;
+        this.res = 'Exit Guard first — motors are held by patrol';
+        return;
+      }
       if (isPreview) this.previewBusy = true; else this.fireBusy = true;
       this.res = ''; this.fireOk = null;
       try {
@@ -625,6 +634,7 @@ function operatingMode(cat, initialMode, modePinned) {
     _pendingTimer: null,
     init() {
       this.hydrateFromWs();
+      this.syncAnnounceFromWs(window.__lastWsState);
       this.startGuardPollIfNeeded();
       if (!window.__lastWsState) this.refreshFromState();
       this.loadCurrentPersona();
@@ -780,6 +790,7 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     onWs(st) {
       this.applyLiveFromPayload(st);
+      this.syncAnnounceFromWs(st);
       const gf = st && st.guard_frame;
       if (gf && gf.id && gf.id !== this._guardFrameId) {
         this._guardFrameId = gf.id;
@@ -1051,6 +1062,8 @@ function operatingMode(cat, initialMode, modePinned) {
         const j = await r.json().catch(() => ({}));
         if (!r.ok || j.ok === false) {
           this.msg = j.error || (label + ' failed (' + r.status + ')');
+          this.desiredMode = null;
+          this._clearPendingWatch();
           return false;
         }
         if (desiredOnOk) {
@@ -1065,6 +1078,8 @@ function operatingMode(cat, initialMode, modePinned) {
         return true;
       } catch (e) {
         this.msg = String(e);
+        this.desiredMode = null;
+        this._clearPendingWatch();
         return false;
       } finally {
         this.busy = false;
