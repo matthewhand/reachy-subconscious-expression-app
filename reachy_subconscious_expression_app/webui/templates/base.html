@@ -309,9 +309,11 @@
            off this whole block (markup + polling script) is never emitted.
            Hidden (x-show) whenever nothing is viewable — empty gallery or a
            privacy refusal both surface as a non-OK poll response. -->
-      <a :href="_url('/glance?mode=guard')" href="/glance?mode=guard" class="topbar-thumb" data-testid="topbar-thumb" x-cloak
+      {# Nested x-data cannot use parent _url — component sets href with token. #}
+      <a href="/glance?mode=guard" class="topbar-thumb" data-testid="topbar-thumb" x-cloak
          x-data="topbarThumb({{ 'true' if topbar_thumb_prefer_cv else 'false' }})"
          x-show="cap" :title="thumbTitle()"
+         :href="guardHref()"
          aria-label="Latest guard capture — open Guard">
         <img class="topbar-thumb-img" data-testid="topbar-thumb-img"
              :src="cap ? cap.url : ''" alt="">
@@ -483,13 +485,22 @@
             :class="(killMsg && killMsg.indexOf('fail') >= 0) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
     </div>
 
-    {# Quiet only — lifecycle lives in overview strip / mode tabs (no chip museum). #}
-    <div class="live-state" x-cloak x-show="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
-      <button type="button" class="chip chip--quiet"
-              data-testid="topbar-quiet-chip"
-              @click="toggleQuiet()"
-              title="Quiet mode active — click to clear (Q)"
-              aria-label="Clear quiet mode">quiet</button>
+    {# Compact live chips: lifecycle + quiet (no voice/announce dump). #}
+    <div class="live-state" x-cloak x-show="wsState">
+      <span class="ws-dot" :class="wsConnected ? '' : 'ws-dot--down'"
+            :title="wsConnected ? 'live' : 'offline'"></span>
+      <template x-if="wsState && wsState.signals && wsState.signals.current_state">
+        <span class="chip"
+              :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
+              x-text="wsState.signals.current_state.toLowerCase()"></span>
+      </template>
+      <template x-if="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
+        <button type="button" class="chip chip--quiet"
+                data-testid="topbar-quiet-chip"
+                @click="toggleQuiet()"
+                title="Quiet mode active — click to clear (Q)"
+                aria-label="Clear quiet mode">quiet</button>
+      </template>
     </div>
   </header>
 
@@ -523,7 +534,9 @@
 
   <!-- Global notifications modal (driven from topbar bell). Shows pending/upcoming
        from /notify/pending. Supports Ack for urgent items (stops re-announce). -->
-  <div x-show="showNotifModal" class="modal-overlay notif-modal" @click="closeNotifs()"
+  {# x-cloak required: modal-overlay is position:fixed inset:0 — without cloak
+     it paints a full-screen dimmer before Alpine applies x-show=false. #}
+  <div x-show="showNotifModal" x-cloak class="modal-overlay notif-modal" @click="closeNotifs()"
        @keydown.escape.window="if (showNotifModal) closeNotifs()"
        data-testid="topbar-notif-modal">
     <div @click.stop class="modal-card notif-panel" role="dialog" aria-modal="true"

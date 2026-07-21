@@ -45,6 +45,8 @@ header {
 .live-state { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ws-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
   box-shadow: 0 0 8px var(--ok); animation: pulse 2s infinite; }
+.ws-dot--down { background: var(--blocked); box-shadow: 0 0 8px var(--blocked);
+  animation: none; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 
 /* header live-state chips */
@@ -803,6 +805,11 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   background: rgba(0, 0, 0, 0.7);
   display: flex; align-items: flex-start; justify-content: center;
   padding: 40px 18px; overflow-y: auto;
+}
+/* Safety: never paint full-screen dimmer before Alpine evaluates x-show. */
+.modal-overlay[x-cloak],
+.modal-overlay[style*="display: none"] {
+  display: none !important;
 }
 .modal-card {
   background: var(--bg-2); color: var(--fg);

@@ -69,12 +69,11 @@
       </button>
     </div>
 
-    {# One status region: pending / errors / short truth — not a status museum. #}
     <p class="mode-shell__status" data-testid="mode-status-strip"
        role="status" aria-live="polite"
-       x-show="statusLine() || isPending() || mode === 'puppet'"
-       x-text="statusLine() || modeStatusStrip()" x-cloak></p>
+       x-text="statusLine() || modeStatusStrip()"></p>
     <p class="muted mode-shell__msg" data-testid="glance-mode-msg"
+       role="status" aria-live="polite"
        x-show="false" x-cloak></p>
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
@@ -950,7 +949,9 @@ function operatingMode(cat, initialMode, modePinned) {
       if (view === 'puppet') {
         return 'Tools pad · robot is ' + robot;
       }
-      if (view === robot) return '';
+      if (view === robot) {
+        return view.charAt(0).toUpperCase() + view.slice(1) + ' · now';
+      }
       return 'Panel: ' + view + ' · robot: ' + robot;
     },
     async selectMode(m) {

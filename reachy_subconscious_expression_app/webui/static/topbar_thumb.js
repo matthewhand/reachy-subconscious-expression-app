@@ -48,6 +48,10 @@
         } catch (e) { return p; }
       },
 
+      guardHref() {
+        return this._url("/glance?mode=guard");
+      },
+
       async refresh() {
         try {
           var r = await fetch(this._url(
@@ -68,7 +72,7 @@
           ? "detected: " + this.cap.detections.join(", ")
           : "no detections";
         return "Guard capture " + when + " · " + det +
-               " · click to open the gallery";
+               " · click to open Guard";
       },
     };
   }
