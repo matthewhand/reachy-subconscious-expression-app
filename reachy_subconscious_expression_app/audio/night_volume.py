@@ -195,6 +195,22 @@ class NightVolumeScheduler:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
+    @staticmethod
+    def _sfx_master_muted() -> bool:
+        """True when SFX mute-all latched speakers to 0% (pre_silent_volume set).
+
+        Master gate default-off alone does not latch volume — only the top-bar
+        Mute all / set_sound_enabled(False) path does. Night dim must not raise
+        PCM while that latch is active.
+        """
+        try:
+            from reachy_subconscious_expression_app.expression import animation_audio as aa
+            if aa.sound_enabled():
+                return False
+            return aa.pre_silent_volume() is not None
+        except Exception:
+            return False
+
     # ---- one tick --------------------------------------------------------
 
     def tick(self, now: datetime | None = None) -> str:
@@ -228,6 +244,12 @@ class NightVolumeScheduler:
                 # night target; omitting it causes the night→day restore to
                 # fall back to 100% instead of the true pre-night value.
                 state["pre_night_volume"] = current
+            # SFX master-off latches speakers at 0% — do not raise PCM for night dim.
+            if self._sfx_master_muted():
+                state["applied_phase"] = "night"
+                _write_state_file(state)
+                log.info("night-volume: skipped dim — animation SFX master off (vol held at 0%%)")
+                return "skipped-sfx-mute"
             ok = self._ctl.set_percent(cfg["volume_pct"])
             if not ok:
                 return "dim-failed"   # retry next tick; don't record phase
@@ -239,6 +261,11 @@ class NightVolumeScheduler:
 
         if not night and applied == "night":
             # night → day: restore the stored day level.
+            if self._sfx_master_muted():
+                state["applied_phase"] = "day"
+                _write_state_file(state)
+                log.info("night-volume: skipped restore — animation SFX master off (vol held at 0%%)")
+                return "skipped-sfx-mute"
             restore = state.get("pre_night_volume")
             try:
                 restore = int(restore) if restore is not None else 100

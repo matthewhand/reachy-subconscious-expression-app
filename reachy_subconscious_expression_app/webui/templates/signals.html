@@ -2,36 +2,56 @@
 {% block content %}
 <section data-testid="signals-page">
   <h3>Signals</h3>
-  <div class="muted" style="font-size:11px">
+  <p class="muted text-meta" style="margin:0 0 8px;font-size:11px" data-testid="signals-blurb">
     Ambient noise, auto-quiet history, motor primitive, optional 3D.
-    Thresholds and advanced tuning are under
-    <a href="/settings">Core &amp; behaviour</a>.
-  </div>
+    Thresholds and 2D HUD toggle live under
+    <a :href="_url('/settings')" href="/settings">Settings → Core &amp; behaviour</a>
+    (not re-drawn here — slim monitoring only).
+  </p>
 
-  <div x-data="signals()" x-init="load(); poll=setInterval(load,3000)" @destroy="clearInterval(poll)">
-    <div x-show="amb">
-      <span x-text="amb.classification"></span>
-      <span x-text="(amb.rms_now||0).toFixed(2)"></span>
+  <div x-data="signals()" x-init="load(); poll=setInterval(load,3000)"
+       @destroy="clearInterval(poll)">
+    <div class="stack-row" style="margin:8px 0" data-testid="signals-ambient-live">
+      <span class="chip" x-show="amb" x-cloak
+            x-text="amb ? (amb.classification + ' · RMS ' + (amb.rms_now||0).toFixed(3)) : ''"></span>
+      <span class="muted text-meta" x-show="!amb" x-cloak>Room audio waiting…</span>
     </div>
-    <div style="margin-top:12px">
+
+    <div style="margin-top:12px" data-testid="signals-auto-quiet">
       <h4 style="margin:4px 0">Auto-quiet history (last 5)</h4>
-      <div x-for="(h,i) in hist.slice(0,5)" :key="i" style="font-size:11px" x-text="(h.classification||'') + ' ' + (h.duration_s||0) + 's'"></div>
+      <template x-for="(h,i) in hist.slice(0,5)" :key="i">
+        <div class="text-meta" style="font-size:11px"
+             x-text="(h.classification||'') + ' ' + (h.duration_s||0) + 's'"></div>
+      </template>
+      <div class="muted text-meta" x-show="!hist.length" x-cloak>No auto-quiet events yet.</div>
     </div>
-    <div class="muted" style="margin-top:8px;font-size:11px">Threshold edits and advanced in Settings.</div>
-    <div id="ambient-chart"></div>
-    <div>Motor: <span class="motor_controller">{{ (snap.motor_controller or {}).get('current_primitive', 'idle') if snap else 'n/a' }}</span></div>
-    <canvas id="reachy-3d" width="640" height="240"></canvas>
+
+    <div id="ambient-chart" data-testid="ambient-chart" style="margin-top:12px"></div>
+    <script type="module">
+      import { mount } from '/static/ambient_chart.js';
+      const el = document.getElementById('ambient-chart');
+      if (el) mount(el, { sinceS: 3600 });
+    </script>
+
+    <div style="margin-top:10px" data-testid="signals-motor">
+      Motor:
+      <span class="motor_controller">{{ (snap.motor_controller or {}).get('current_primitive', 'idle') if snap else 'n/a' }}</span>
+    </div>
+    <canvas id="reachy-3d" width="640" height="240" data-testid="reachy-3d"></canvas>
     <script type="module" src="/static/robot_3d.js"></script>
   </div>
-  
 </section>
 <script>
 function signals() {
   return {
     amb: null, hist: [],
-    async load(){
-      try{ const s=await (await reachyFetch('/state')).json(); this.amb = s.ambient_noise || null; this.hist = s.auto_quiet_history || []; }catch(e){}
-    }
+    async load() {
+      try {
+        const s = await (await reachyFetch('/state')).json();
+        this.amb = s.ambient_noise || null;
+        this.hist = s.auto_quiet_history || [];
+      } catch (e) {}
+    },
   };
 }
 </script>

@@ -152,9 +152,9 @@ python -m pytest tests/webui/ tests/unit/guard/ tests/unit/core/test_live_contra
 | Gap | Sev | Disposition |
 |-----|-----|-------------|
 | Redirects drop `?token=` | P0 | **Fixed** `webui/redirects.py` |
-| Speak arm only HTML-level tests | P1 | UAT matrix + live D2 |
-| Signals HUD/chart half-dead | P1 | Documented; non-blocking ship |
-| night_volume vs mute-all | P1 | Deferred backend |
+| Speak arm only HTML-level tests | P1 | **Fixed** UAT: `/voice/preview` arm=1 arms gate |
+| Signals chart half-dead | P1 | **Fixed** mount ambient_chart + template x-for; HUD stays settings-only |
+| night_volume vs mute-all | P1 | **Fixed** skip dim/restore when SFX mute-all latch active |
 | Stale README IA | P2 | Prefer UI_UX report / this plan |
 | Debug routes unauthenticated | P1 ops | Document; optional lock later |
 

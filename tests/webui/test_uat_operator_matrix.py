@@ -220,13 +220,33 @@ def test_uat_redirects_preserve_token(client, path, expect_prefix):
     assert "token=test-family-token" in loc, f"token dropped: {loc}"
 
 
-def test_uat_voice_preview_accepts_arm(client):
-    """Speak-arm path: preview with arm=1 must not 404 (gate arm contract)."""
-    from fastapi import status
-    fd = {"text": "UAT arm check", "arm": "1"}
-    r = client.post("/voice/preview", data=fd)
-    # 200 ok/fail speak, or 400 engine missing — not 404/405
-    assert r.status_code in (200, 400, 422, 500), r.status_code
-    if r.status_code == 200:
-        j = r.json()
-        assert "ok" in j or "error" in j or "engine_id" in j
+def test_uat_voice_preview_accepts_arm(client, tmp_path, monkeypatch):
+    """Speak-arm: arm=1 turns announce gate on when default-off."""
+    from reachy_subconscious_expression_app.tts import gate as tts_gate
+    monkeypatch.setattr(tts_gate, "ENABLED_FILE", tmp_path / "tts-enabled")
+    tts_gate.set_enabled(False)
+    assert tts_gate.enabled() is False
+
+    # Without arm: honest refuse while gate off
+    r0 = client.post("/voice/preview", data={"text": "no arm", "arm": ""})
+    assert r0.status_code == 200
+    j0 = r0.json()
+    assert j0.get("ok") is False
+    assert "off" in (j0.get("error") or "").lower() or j0.get("hint")
+
+    # With arm=1: gate turns on (speak may still fail audio in hermetic CI)
+    r = client.post("/voice/preview", data={"text": "UAT arm check", "arm": "1"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j.get("announce_armed") is True
+    assert tts_gate.enabled() is True
+
+
+def test_uat_signals_mounts_ambient_chart_and_history(client):
+    html = client.get("/signals").text
+    assert 'data-testid="signals-page"' in html
+    assert 'data-testid="ambient-chart"' in html
+    assert "ambient_chart.js" in html
+    assert "<template x-for=" in html
+    assert "Auto-quiet history" in html
+    assert "hud-box-" not in html  # slim live — HUD is settings config

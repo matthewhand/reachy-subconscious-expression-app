@@ -48,6 +48,11 @@ def _isolate(tmp_path, monkeypatch):
     for var in (nv.ENV_ENABLED, nv.ENV_START, nv.ENV_END, nv.ENV_PCT,
                 nv.ENV_QUIET_NOTIF):
         monkeypatch.delenv(var, raising=False)
+    # Default: no SFX mute-all latch so tick tests exercise real dim/restore.
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_sfx_master_muted",
+        staticmethod(lambda: False),
+    )
 
 
 def at(hhmm: str) -> datetime:
@@ -183,6 +188,19 @@ def test_tick_day_to_night_dims_and_stores_day_level():
     state = json.loads(nv.STATE_FILE.read_text())
     assert state["applied_phase"] == "night"
     assert state["pre_night_volume"] == 80
+
+
+def test_tick_skips_dim_when_sfx_mute_all_latched(monkeypatch):
+    """Mute-all latches vol 0% — night must not raise speakers to night %."""
+    monkeypatch.setattr(
+        nv.NightVolumeScheduler, "_sfx_master_muted",
+        staticmethod(lambda: True),
+    )
+    sched, vol = make(current=0)
+    assert sched.tick(at("22:01")) == "skipped-sfx-mute"
+    assert vol.sets == []
+    state = json.loads(nv.STATE_FILE.read_text())
+    assert state["applied_phase"] == "night"
 
 
 def test_tick_night_is_idempotent():
