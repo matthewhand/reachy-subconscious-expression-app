@@ -139,7 +139,7 @@
     <button class="btn btn--primary" :disabled="saving" x-text="saving ? 'Saving…' : 'Save'" @click="
       saving = true; saved = false; saveError = null;
       const fd = new FormData(); fd.append('model_id', selected);
-      fetch('/backends/model', { method: 'POST', body: fd })
+      reachyFetch('/backends/model', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => {
           saving = false;
@@ -156,7 +156,7 @@
       const fd = new FormData();
       fd.append('model_id', selected);
       fd.append('with_tool', 'true');
-      fetch('/backends/model/test', { method: 'POST', body: fd })
+      reachyFetch('/backends/model/test', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => { testResult = o; testing = false; })
         .catch(e => { testing = false; testResult = { ok: false, body: { ok: false, error: 'request failed' } }; });
@@ -165,7 +165,7 @@
 
     <button class="btn" :disabled="testing" @click="
       testing = true; testResult = null;
-      fetch('/backends/model/probe_all', { method: 'POST' })
+      reachyFetch('/backends/model/probe_all', { method: 'POST' })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => {
           testing = false;

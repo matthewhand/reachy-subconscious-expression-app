@@ -257,7 +257,11 @@ def test_guard_tab_renders_stream_gallery_and_arm(client):
     assert 'data-testid="guard-patrol-on"' in t
     assert 'data-testid="guard-patrol-off"' in t
     assert "/guard/patrol" in t
+    assert 'data-testid="guard-head-pitch"' in t
+    assert 'data-testid="guard-pitch-up"' in t
+    assert "/guard/head_pitch" in t
     assert "queued for next patrol" in t
+    assert "Wake or Active first" in t  # Fire blocked in Sleep
     # Tokenized stills under auth enforce
     assert "_url(guardLatest.url)" in t or "_url(guardLatest" in t
     # No "browse gallery" CTA — dual thumbs replace the multi-frame strip

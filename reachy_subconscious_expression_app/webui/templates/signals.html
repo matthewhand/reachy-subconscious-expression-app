@@ -30,7 +30,7 @@ function signals() {
   return {
     amb: null, hist: [],
     async load(){
-      try{ const s=await (await fetch('/state')).json(); this.amb = s.ambient_noise || null; this.hist = s.auto_quiet_history || []; }catch(e){}
+      try{ const s=await (await reachyFetch('/state')).json(); this.amb = s.ambient_noise || null; this.hist = s.auto_quiet_history || []; }catch(e){}
     }
   };
 }

@@ -119,7 +119,7 @@ function expressLive(cat) {
       try {
         let r, b;
         if (isPreview) {
-          r = await fetch('/express/preview', {
+          r = await reachyFetch('/express/preview', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -131,7 +131,7 @@ function expressLive(cat) {
           this.fireOk = !!(r.ok && b.ok);
           this.res = this.fireOk ? ('preview: ' + (b.sequence || [this.name]).join(' → ')) : (b.error || 'preview failed');
         } else {
-          r = await fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
+          r = await reachyFetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ prosody: 'calm', intensity: 0.5 }),

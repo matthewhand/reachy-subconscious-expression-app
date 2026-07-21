@@ -47,7 +47,7 @@
           if (showBody) { showBody = false; return; }
           busy = true; fetchError = '';
           const name = encodeURIComponent(this.skillName);
-          fetch('/skills/' + name)
+          reachyFetch('/skills/' + name)
             .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
             .then(o => {
               busy = false;

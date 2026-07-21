@@ -119,7 +119,7 @@
               const fd = new FormData();
               fd.append('name', '{{ a.name }}');
               fd.append('enabled', $event.target.checked ? '1' : '0');
-              fetch('/agents/enabled', { method: 'POST', body: fd })
+              reachyFetch('/agents/enabled', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                 .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
                 .catch(() => { enabled = prev; });
@@ -129,7 +129,7 @@
             <input type="radio" name="selected_agent" :checked="selected" @change="
               const prev = selected; selectError = null;
               const fd = new FormData(); fd.append('name', '{{ a.name }}');
-              fetch('/agents/select', { method: 'POST', body: fd })
+              reachyFetch('/agents/select', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                 .then(o => {
                   if (o.ok && (o.body.ok === undefined || o.body.ok)) {
@@ -169,7 +169,7 @@
       const fd = new FormData();
       fd.append('input', input);
       fd.append('session_id', session);
-      fetch('/agents/submit', { method: 'POST', body: fd })
+      reachyFetch('/agents/submit', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => { result = o; busy = false; })
         .catch(e => { result = { ok: false, body: { ok: false, error: 'request failed' } }; busy = false; });

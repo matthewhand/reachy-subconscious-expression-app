@@ -1,3 +1,15 @@
+
+function _reachyUrl(p) {
+  try {
+    if (typeof window !== 'undefined' && window.reachyUrl) return window.reachyUrl(p);
+    var u = new URL(p, location.origin);
+    var tok = new URLSearchParams(location.search).get('token');
+    if (tok && !u.searchParams.has('token')) u.searchParams.set('token', tok);
+    return u.toString();
+  } catch (e) { return p; }
+}
+function _reachyFetch(p, init) { return fetch(_reachyUrl(p), init); }
+
 // M50.5 — ambient-noise time-series chart, vanilla JS (no chart-lib dep).
 //
 // Replaces M50.3's client-side 5-min sparkline (which lost its trend on
@@ -284,7 +296,7 @@ export function mount(container, options = {}) {
     if (inFlight) return;
     inFlight = true;
     try {
-      const r = await fetch(`/ambient_noise/history?since_s=${sinceS}`);
+      const r = await _reachyFetch(`/ambient_noise/history?since_s=${sinceS}`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const data = await r.json();
       chartSlot.innerHTML = '';

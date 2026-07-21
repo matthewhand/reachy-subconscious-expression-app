@@ -1,3 +1,15 @@
+
+function _reachyUrl(p) {
+  try {
+    if (typeof window !== 'undefined' && window.reachyUrl) return window.reachyUrl(p);
+    var u = new URL(p, location.origin);
+    var tok = new URLSearchParams(location.search).get('token');
+    if (tok && !u.searchParams.has('token')) u.searchParams.set('token', tok);
+    return u.toString();
+  } catch (e) { return p; }
+}
+function _reachyFetch(p, init) { return fetch(_reachyUrl(p), init); }
+
 // M44 — Express tab picker component (templates/express.html).
 //
 // Alpine component factory; the template passes the server-rendered
@@ -164,7 +176,7 @@ window.expressPicker = (catalog) => ({
     this.preview = null;
     this.previewErr = null;
     try {
-      const r = await fetch('/express/preview', {
+      const r = await _reachyFetch('/express/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -190,7 +202,7 @@ window.expressPicker = (catalog) => ({
     this.fireMsg = null;
     this.fireOk = null;
     try {
-      const r = await fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
+      const r = await _reachyFetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

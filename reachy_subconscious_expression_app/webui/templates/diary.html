@@ -156,7 +156,7 @@ function diarySummary() {
     rows: [], err: '', lastFetched: null,
     async load() {
       try {
-        const b = await (await fetch('/diary/summary')).json();
+        const b = await (await reachyFetch('/diary/summary')).json();
         this.rows = b.rows || [];
         this.lastFetched = Date.now();
         this.err = '';
@@ -191,7 +191,7 @@ function diaryLog() {
     q: '', err: '', lastFetched: null,
     async load() {
       try {
-        const b = await (await fetch('/diary/data?limit=' + this.limit)).json();
+        const b = await (await reachyFetch('/diary/data?limit=' + this.limit)).json();
         this.entries = b.entries || [];
         this.count = b.count || 0;
         this.lastFetched = Date.now();

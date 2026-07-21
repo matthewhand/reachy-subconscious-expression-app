@@ -62,9 +62,9 @@
        style="margin:0 0 14px">
     <strong style="font-size:13px">Start here (most operators)</strong>
     <ol class="text-meta" style="margin:8px 0 0;padding-left:18px;line-height:1.6">
-      <li><a href="/wake_words">Wake words</a> — phrases that wake Sleep</li>
-      <li><a href="/personas">Personas</a> — who the robot sounds like</li>
-      <li><a href="/credentials">Credentials</a> / <a href="/backends">Backends</a> — if chat fails</li>
+      <li><a :href="_url('/wake_words')" href="/wake_words">Wake words</a> — phrases that wake Sleep</li>
+      <li><a :href="_url('/personas')" href="/personas">Personas</a> — who the robot sounds like (switch on Home → Active)</li>
+      <li><a :href="_url('/credentials')" href="/credentials">Credentials</a> / <a :href="_url('/backends')" href="/backends">Backends</a> — if chat fails</li>
     </ol>
     <p class="muted text-meta" style="margin:8px 0 0">
       Operating Mode (Home 🤖) is separate from these toggles.
@@ -235,17 +235,23 @@
       async enable() {
         this.quietBusy = true;
         try {
-          await reachyFetch('/notify/quiet', { method: 'POST',
+          const r = await reachyFetch('/notify/quiet', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ seconds: Math.max(1, Math.round(parseFloat(this.minutes) * 60)) }) });
+          const b = await r.json().catch(() => ({}));
+          if (!r.ok || b.ok === false) { this.msg = b.error || 'quiet failed'; return; }
           this.msg = 'quiet on'; setTimeout(() => { if (this.msg) this.msg = ''; }, 4000); await this.load();
         } catch (e) { this.msg = 'failed'; }
         finally { this.quietBusy = false; }
       },
       async disable() {
         this.quietBusy = true;
-        try { await reachyFetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; setTimeout(() => { if (this.msg) this.msg = ''; }, 4000); await this.load(); }
-        catch (e) { this.msg = 'failed'; }
+        try {
+          const r = await reachyFetch('/notify/quiet', { method: 'DELETE' });
+          const b = await r.json().catch(() => ({}));
+          if (!r.ok || b.ok === false) { this.msg = b.error || 'quiet failed'; return; }
+          this.msg = 'quiet off'; setTimeout(() => { if (this.msg) this.msg = ''; }, 4000); await this.load();
+        } catch (e) { this.msg = 'failed'; }
         finally { this.quietBusy = false; }
       },
       quietClass(a) { return a ? 'badge badge--state badge--error' : 'badge badge--state badge--off'; },

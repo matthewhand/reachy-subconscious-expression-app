@@ -9,17 +9,18 @@
   <h2 data-testid="animation-audio-title">Motion sound effects</h2>
   <p class="muted" style="font-size:12px;max-width:52em">
     Some <strong>emotion</strong> moves play a short sound with the motion.
-    <strong>Dances</strong> are usually silent. Sounds are <strong>off by default</strong>
-    — enable below, then per-move toggles. The top-bar <strong>SFX</strong> control
-    is the same master switch. Motion always runs even when sound is muted.
+    <strong>Dances</strong> are usually silent. Master is <strong>off by default</strong>.
+    Top-bar SFX maps: <strong>Mute all</strong> = Off (also <strong>speaker vol 0%</strong> —
+    announce &amp; chat silent) · <strong>Moves only</strong> = On + silent pick ·
+    <strong>SFX on</strong> = On + full pick. Motion still runs when muted.
   </p>
 </section>
 
 <section class="prompt-card" data-testid="animation-audio-master">
   <h3>Master sound effects</h3>
   <p class="muted" style="font-size:12px;margin:0 0 10px">
-    Default <strong>off</strong> (quiet). When on, per-move toggles still apply.
-    Also controlled from the top-bar SFX menu.
+    Default <strong>off</strong>. Off is not “motion only” — it zeros speaker volume
+    (same as top-bar Mute all). When on, per-move toggles still apply.
   </p>
   <div class="actions" style="gap:16px;flex-wrap:wrap;align-items:center"
        data-testid="animation-sound-master"
@@ -30,7 +31,7 @@
              :checked="!enabled"
              @change="setMaster(false)">
       <span><strong>Off</strong>
-        <span class="muted" style="font-size:11px"> — all motion sounds muted</span>
+        <span class="muted" style="font-size:11px"> — mute all speakers (vol 0%)</span>
       </span>
     </label>
     <label style="font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px"
@@ -39,7 +40,7 @@
              :checked="enabled"
              @change="setMaster(true)">
       <span><strong>On</strong>
-        <span class="muted" style="font-size:11px"> — sounds may play (per move)</span>
+        <span class="muted" style="font-size:11px"> — SFX allowed (per move; restores vol)</span>
       </span>
     </label>
     <span class="saved-flash" x-show="masterMsg" x-text="masterMsg" x-transition

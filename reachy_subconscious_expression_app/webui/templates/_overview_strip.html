@@ -42,7 +42,7 @@ function overviewStrip() {
     },
     async loadOnce() {
       try {
-        const j = await (await fetch('/state')).json();
+        const j = await (await reachyFetch('/state')).json();
         if (j && j.guardian && j.guardian.state) {
           this.robotState = String(j.guardian.state).toLowerCase();
         }
@@ -65,14 +65,21 @@ function overviewStrip() {
       return s === 'sleeping' ? 'chip--sleeping' : 'chip--awake';
     },
     hintLine() {
-      if (this.guardEngaged) return 'Guard on — open Home → Guard for stream';
+      const onHome = (location.pathname || '') === '/glance' || (location.pathname || '') === '/';
+      if (this.guardEngaged) {
+        return onHome ? 'Guard on — open Guard tab for stream' : 'Guard on — Home → Guard for stream';
+      }
       const s = this.robotState;
       if (!s) return 'Connecting…';
-      if (s === 'sleeping') return 'Sleeping — wake word or Home → Active';
+      if (s === 'sleeping') {
+        return onHome ? 'Sleeping — wake word or Active tab' : 'Sleeping — wake word or Home → Active';
+      }
       if (s === 'listening') return 'Listening — speak now';
-      if (s === 'conversing' || s === 'thinking') return 'In conversation — Hang up to end chat';
+      if (s === 'conversing' || s === 'thinking') return 'In conversation — Hang up (H) to end chat';
       if (s === 'animating') return 'Moving — wait or STOP motors';
-      if (s === 'idle') return 'Awake — use mode tabs for chat, guard, or tools';
+      if (s === 'idle') {
+        return onHome ? 'Awake — mode tabs: chat, guard, or tools' : 'Awake — Home mode tabs for chat/guard/tools';
+      }
       return s;
     },
   };

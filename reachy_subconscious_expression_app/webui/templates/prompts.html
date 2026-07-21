@@ -29,7 +29,7 @@
              "confirmReset": false,
              doReset() {
                this.resetBusy = true; this.resetError = null;
-               fetch("/prompts/default?name=" + encodeURIComponent("{{ p.name }}"))
+               reachyFetch("/prompts/default?name=" + encodeURIComponent("{{ p.name }}"))
                  .then(r => r.json())
                  .then(d => {
                    this.resetBusy = false;
@@ -49,7 +49,7 @@
     <form @submit.prevent="
       saveBusy = true; saved = false; saveError = null;
       const fd = new FormData($el);
-      fetch('/prompts/save', { method: 'POST', body: fd })
+      reachyFetch('/prompts/save', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
         .then(o => {
           saveBusy = false;

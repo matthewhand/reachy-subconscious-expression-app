@@ -82,6 +82,8 @@ def test_base_chrome_has_audio_topbar_controls(client):
     assert "window.reachyFetch" in html or "window.reachyUrl" in html
     assert 'data-testid="topbar-hotkey-legend"' in html
     assert 'data-testid="mode-consequence"' in html
+    assert 'data-testid="topbar-quiet-enable"' in html
+    assert "hangBusy" in html
     # Notif modal must cloak to avoid full-screen FOUC
     assert 'x-show="showNotifModal" x-cloak' in html
     # Legacy overview sound strip + status chips removed

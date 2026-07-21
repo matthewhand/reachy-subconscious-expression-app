@@ -11,6 +11,7 @@
     wsState: null,
     killBusy: false,
     killMsg: null,
+    hangBusy: false,
     audioBusy: false,
     audioMsg: null,
     sfxMenuOpen: false,
@@ -39,6 +40,8 @@
       }
     },
     async hangUpChat() {
+      if (this.hangBusy) return;
+      this.hangBusy = true;
       try {
         const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
         const b = await r.json().catch(() => ({}));
@@ -49,6 +52,8 @@
           !!(r.ok && b.ok !== false));
       } catch (e) {
         this._flashAudio('Hang up failed', false);
+      } finally {
+        this.hangBusy = false;
       }
     },
     async toggleQuiet() {
@@ -198,11 +203,14 @@
           animation_pick_label: 'sfx: silent',
         };
       } else {
-        // SFX on = master on + full pool (all), not sound-only filter.
-        body = { enabled: true, pick_filter: 'all' };
+        // SFX on = master on; keep existing pick_filter unless stuck on silent
+        // (from Moves only) so Settings "sound-only" is not clobbered.
+        const curF = (this._audio() && this._audio().animation_pick_filter) || 'all';
+        const nextF = (curF === 'silent') ? 'all' : curF;
+        body = { enabled: true, pick_filter: nextF };
         patch = {
           animation_sound_enabled: true,
-          animation_pick_filter: 'all',
+          animation_pick_filter: nextF,
           animation_pick_label: 'sfx: on',
         };
       }
@@ -470,6 +478,8 @@
       </button>
       <button type="button" class="btn topbar-icon-btn"
               data-testid="topbar-hangup"
+              :disabled="hangBusy"
+              :aria-busy="hangBusy ? 'true' : 'false'"
               @click="hangUpChat()"
               aria-label="Hang up conversation"
               title="End conversation, keep awake (H)">
@@ -521,6 +531,13 @@
                 @click="toggleQuiet()"
                 title="Quiet mode active — click to clear (Q)"
                 aria-label="Clear quiet mode">quiet</button>
+      </template>
+      <template x-if="wsState && !(wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active)">
+        <button type="button" class="chip chip--quiet-off"
+                data-testid="topbar-quiet-enable"
+                @click="toggleQuiet()"
+                title="Quiet 30 min — batch non-critical announces (Q)"
+                aria-label="Enable quiet mode 30 minutes">quiet?</button>
       </template>
       <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
             title="Keyboard shortcuts when not typing">

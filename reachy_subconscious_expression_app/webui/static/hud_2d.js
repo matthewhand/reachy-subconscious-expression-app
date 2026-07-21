@@ -1,3 +1,15 @@
+
+function _reachyUrl(p) {
+  try {
+    if (typeof window !== 'undefined' && window.reachyUrl) return window.reachyUrl(p);
+    var u = new URL(p, location.origin);
+    var tok = new URLSearchParams(location.search).get('token');
+    if (tok && !u.searchParams.has('token')) u.searchParams.set('token', tok);
+    return u.toString();
+  } catch (e) { return p; }
+}
+function _reachyFetch(p, init) { return fetch(_reachyUrl(p), init); }
+
 // M92 — 2D HUD data mapping: which robot part is "in use" right now.
 //
 // Vanilla ES module (dynamically imported from signals.html), no build step.
@@ -256,7 +268,7 @@ export function mount(root) {
   // ---- GET /state @3 s — guardian lifecycle (mic / speaker) --------------
   async function pollState() {
     try {
-      const r = await fetch('/state');
+      const r = await _reachyFetch('/state');
       const body = await r.json();
       live.guardian = guardianFlags(body.guardian);
       render();
@@ -268,7 +280,7 @@ export function mount(root) {
   // ---- GET /guard/status @5 s — camera owner ------------------------------
   async function pollGuard() {
     try {
-      const r = await fetch('/guard/status');
+      const r = await _reachyFetch('/guard/status');
       const body = await r.json();
       live.camera = body.guard_mode_engaged === true;
       render();

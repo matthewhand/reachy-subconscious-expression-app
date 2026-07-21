@@ -47,7 +47,7 @@
               this.deleteBusy = true; this.deleteError = "";
               try {
                 const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
-                const r = await fetch("/mcp_bridges/remove", { method: "POST", body: fd });
+                const r = await reachyFetch("/mcp_bridges/remove", { method: "POST", body: fd });
                 if (r.ok) { this.deleted = true; }
                 else {
                   const b = await r.json().catch(() => ({}));
@@ -64,7 +64,7 @@
               const fd = new FormData();
               fd.append('server_id', '{{ s.id }}');
               fd.append('enabled', $event.target.checked ? '1' : '0');
-              fetch('/mcp_bridges/toggle', { method: 'POST', body: fd })
+              reachyFetch('/mcp_bridges/toggle', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                 .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
                 .catch(() => { enabled = prev; });
@@ -89,7 +89,7 @@
               testing = true; testResult = null;
               const fd = new FormData();
               fd.append('server_id', '{{ s.id }}');
-              fetch('/mcp_bridges/test', { method: 'POST', body: fd })
+              reachyFetch('/mcp_bridges/test', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                 .then(o => { testResult = o; testing = false; })
                 .catch(e => { testResult = { ok: false, body: { error: String(e) } }; testing = false; });
@@ -111,7 +111,7 @@
                   const fd = new FormData();
                   fd.append('server_id', '{{ s.id }}');
                   fd.append('text', fragment);
-                  fetch('/mcp_bridges/prompt_fragment', { method: 'POST', body: fd })
+                  reachyFetch('/mcp_bridges/prompt_fragment', { method: 'POST', body: fd })
                     .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                     .then(o => {
                       if (o.ok && o.body.ok) { fragmentSaved = true; setTimeout(() => fragmentSaved = false, 3000); }
@@ -140,7 +140,7 @@
                   fd.append('server_id', '{{ s.id }}');
                   fd.append('mode', filterMode);
                   fd.append('tools', filterTools);
-                  fetch('/mcp_bridges/tool_filter', { method: 'POST', body: fd })
+                  reachyFetch('/mcp_bridges/tool_filter', { method: 'POST', body: fd })
                     .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                     .then(o => {
                       if (o.ok && o.body.ok) { filterSaved = true; setTimeout(() => filterSaved = false, 3000); }
@@ -274,7 +274,7 @@
           fd.append('args', args);
           fd.append('env_json', env_json);
           fd.append('prompt_fragment', prompt_fragment);
-          fetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
+          reachyFetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
             .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
             .then(o => { result = o; addBusy = false; if (o.body.ok) { try { localStorage.setItem('tab:mcp-tabs', 'servers'); } catch (err) {} setTimeout(() => location.reload(), 300); } });
         ">Save</button>
@@ -316,7 +316,7 @@
     async doClear() {
       this.clearBusy = true; this.clearError = '';
       try {
-        const r = await fetch('/mcp_bridges/base/clear', { method: 'POST' });
+        const r = await reachyFetch('/mcp_bridges/base/clear', { method: 'POST' });
         if (r.ok) { this.baseText = '{}'; this.clearMsg = 'Cleared ✓'; setTimeout(() => { this.clearMsg = ''; }, 3000); }
         else {
           const b = await r.json().catch(() => ({}));
@@ -345,7 +345,7 @@
             saving = true; saved = false; error = null;
             let data; try { data = JSON.parse(baseText || '{}'); } catch (e) { error = 'invalid JSON: ' + e.message; saving = false; return; }
             const fd = new FormData(); fd.append('payload', baseText);
-            fetch('/mcp_bridges/base', { method: 'POST', body: fd })
+            reachyFetch('/mcp_bridges/base', { method: 'POST', body: fd })
               .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
               .then(o => {
                 if (o.ok && o.body.ok) { saved = true; aggregateCount = o.body.aggregate_count; setTimeout(() => { saved = false; }, 3000); }

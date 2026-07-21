@@ -115,7 +115,7 @@
                fd.append("post_detections", this.postDetections ? "1" : "0");
                fd.append("detection_filter_mode", this.detectionFilterMode);
                fd.append("detection_filter_labels", this.detectionFilterLabels);
-               return fetch("/integrations/config", { method: "POST", body: fd })
+               return reachyFetch("/integrations/config", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.busy = false;
@@ -131,7 +131,7 @@
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "set");
                fd.append("value", this.tokenValue);
-               fetch("/integrations/secret", { method: "POST", body: fd })
+               reachyFetch("/integrations/secret", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.tokenBusy = false;
@@ -154,7 +154,7 @@
                const key = this.pendingClearKey;
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
-               fetch("/integrations/secret", { method: "POST", body: fd })
+               reachyFetch("/integrations/secret", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    if (o.ok && o.body.ok) {
@@ -169,7 +169,7 @@
              sendTest() {
                this.testing = true; this.testResult = null;
                const fd = new FormData(); fd.append("key", "slack");
-               fetch("/integrations/test", { method: "POST", body: fd })
+               reachyFetch("/integrations/test", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.testing = false;
@@ -320,7 +320,7 @@
            async load() {
              this.loading = true; this.err = ""; this.note = "";
              try {
-               const r = await fetch("/integrations/slack/channels");
+               const r = await reachyFetch("/integrations/slack/channels");
                const b = await r.json();
                if (b.ok) { this.channels = b.channels || []; }
                else { this.err = b.error || "failed"; this.note = b.hint || ""; this.channels = []; }
@@ -330,7 +330,7 @@
            async save(ch, monitor) {
              this.busyId = ch.id;
              try {
-               const r = await fetch("/integrations/slack/monitor", {
+               const r = await reachyFetch("/integrations/slack/monitor", {
                  method: "POST", headers: { "Content-Type": "application/json" },
                  body: JSON.stringify({ channel_id: ch.id, name: ch.name, monitor: monitor, policy: ch.policy || "all" }),
                });
@@ -480,7 +480,7 @@
                fd.append("user", this.user);
                fd.append("remote_dir", this.remoteDir);
                fd.append("tls", this.tls ? "1" : "0");
-               return fetch("/integrations/config", { method: "POST", body: fd })
+               return reachyFetch("/integrations/config", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.busy = false;
@@ -496,7 +496,7 @@
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "set");
                fd.append("value", this.tokenValue);
-               fetch("/integrations/secret", { method: "POST", body: fd })
+               reachyFetch("/integrations/secret", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.tokenBusy = false;
@@ -518,7 +518,7 @@
                const key = this.pendingClearKey;
                const fd = new FormData();
                fd.append("key", key); fd.append("action", "clear");
-               fetch("/integrations/secret", { method: "POST", body: fd })
+               reachyFetch("/integrations/secret", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    if (o.ok && o.body.ok) {
@@ -532,7 +532,7 @@
              sendTest() {
                this.testing = true; this.testResult = null;
                const fd = new FormData(); fd.append("key", "ftp");
-               fetch("/integrations/test", { method: "POST", body: fd })
+               reachyFetch("/integrations/test", { method: "POST", body: fd })
                  .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                  .then(o => {
                    this.testing = false;

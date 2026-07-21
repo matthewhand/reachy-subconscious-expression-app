@@ -52,6 +52,10 @@
 
 <section>
   <h2>Personas</h2>
+  <p class="muted" style="font-size:12px;margin:0 0 8px" data-testid="persona-switch-hint">
+    <strong>To switch the live persona:</strong> Home 🤖 → <strong>Active</strong> → persona picker
+    (or speak its wake-word). This page is a directory, not the live switch.
+  </p>
   <p class="muted" style="font-size:11px;margin-top:0">
     The built-in list is a <strong>starter/example</strong>. If no user config exists we load the starter and write a copy to the config file below so you can edit it.
     {% if personas_path %}<br>Effective config: <code>{{ personas_path }}</code>{% endif %}
@@ -67,7 +71,7 @@
 <p class="muted" style="font-size:12px;margin:0 0 8px" data-testid="persona-legend">
   <span class="badge on-device t-ok" style="font-size:10px">● active now</span> = the persona Reachy is using right now ·
   <span class="badge muted" style="font-size:10px">default</span> = used at boot &amp; as fallback (change it on the
-  <a href="/wake_words">Wake words</a> tab).
+  <a :href="_url('/wake_words')" href="/wake_words">Wake words</a> tab).
   {% if for_active %}<br><span class="badge badge--idle" style="font-size:10px" data-testid="active-persona-unavailable">Active-mode secondary persona was scope-reverted — there is no separate pick. Use the main persona (wake-word / select) for all convs, including noise-triggered.</span>{% endif %}
 </p>
 <div class="scroll-x">

@@ -380,11 +380,26 @@
   <form @submit.prevent="
     previewing = true; previewResult = null;
     const fd = new FormData($el);
+    if (!fd.get('arm')) fd.set('arm', '1');
     reachyFetch('/voice/preview', { method: 'POST', body: fd })
       .then(r => r.json())
-      .then(d => { previewing = false; previewResult = d; })
+      .then(d => {
+        previewing = false; previewResult = d;
+        if (d && d.ok && d.announce_armed) {
+          try {
+            if (!window.__lastWsState) window.__lastWsState = {};
+            if (!window.__lastWsState.header) window.__lastWsState.header = {};
+            const cur = Object.assign({}, window.__lastWsState.header.audio || {});
+            window.__lastWsState.header.audio = Object.assign(cur, {
+              announce_tts_enabled: true, announce_tts_label: 'announce: on',
+            });
+            window.dispatchEvent(new CustomEvent('ws-state-update', { detail: window.__lastWsState }));
+          } catch (e) {}
+        }
+      })
       .catch(e => { previewing = false; previewResult = { ok: false, error: 'request failed' }; })
   ">
+    <input type="hidden" name="arm" value="1">
     <input type="text" name="text" value="Hello, I am the Reachy Mini robot. How do I sound?" style="width:80%;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
     <div class="form-field" style="display:inline-flex;flex-direction:column;gap:4px;vertical-align:middle">
       <label style="font-size:12px;color:var(--muted)">Preview with engine</label>
@@ -397,8 +412,9 @@
     </div>
     <div class="actions">
       <button type="submit" class="btn btn--primary" :disabled="previewing"><span x-text="previewing ? 'speaking...' : 'Speak'"></span></button>
+      <span class="muted text-meta">arms Announce if off</span>
       <span :class="previewResult && !previewResult.ok ? 't-danger' : 'muted'"
-            x-show="previewResult" x-text="previewResult ? (previewResult.ok ? '✓ ' + previewResult.engine_id : '✗ ' + (previewResult.error || 'failed')) : ''" aria-live="polite"></span>
+            x-show="previewResult" x-text="previewResult ? (previewResult.ok ? ('✓ ' + previewResult.engine_id + (previewResult.announce_armed ? ' · Announce on' : '')) : '✗ ' + (previewResult.error || 'failed')) : ''" aria-live="polite"></span>
     </div>
   </form>
 </section>
