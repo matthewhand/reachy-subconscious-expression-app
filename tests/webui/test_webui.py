@@ -242,7 +242,7 @@ def test_guard_url_redirects_to_operating_mode(client):
 
 
 def test_guard_tab_renders_stream_gallery_and_arm(client):
-    """Guard panel: stream + status + dual thumbs + pan."""
+    """Guard panel: stream + status + dual thumbs + pan + patrol hold."""
     t = _guard_html_text(client)
     assert "/guard/stream" in t
     assert "/guard/status" in t
@@ -253,6 +253,13 @@ def test_guard_tab_renders_stream_gallery_and_arm(client):
     assert 'data-testid="guard-engaged-label"' in t
     assert 'data-testid="guard-pan-left"' in t
     assert 'data-testid="panel-guard"' in t
+    assert 'data-testid="guard-patrol-hold"' in t
+    assert 'data-testid="guard-patrol-on"' in t
+    assert 'data-testid="guard-patrol-off"' in t
+    assert "/guard/patrol" in t
+    assert "queued for next patrol" in t
+    # Tokenized stills under auth enforce
+    assert "_url(guardLatest.url)" in t or "_url(guardLatest" in t
     # No "browse gallery" CTA — dual thumbs replace the multi-frame strip
     assert "Browse full gallery" not in t
     # Lifecycle enter/exit is via mode tabs (selectMode), not panel buttons
@@ -1213,7 +1220,11 @@ def test_puppet_panel_has_tts_input_and_play(client):
     assert "playTts" in t
     assert "/voice/preview" in t
     # Live-page policy forbids <input>; contenteditable is the allowed field.
-    assert 'contenteditable="true"' in t
+    assert "contenteditable=" in t
+    assert 'contenteditable="false"' not in t
+    # Speak stays clickable except while busy / mode switch (not hard-disabled on announce)
+    assert ':disabled="ttsBusy || busy || isPending()"' in t
+    assert "arm" in t and "announce" in t.lower()
 
 
 def test_active_panel_has_persona_picker(client):

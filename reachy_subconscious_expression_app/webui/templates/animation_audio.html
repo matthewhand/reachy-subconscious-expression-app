@@ -156,7 +156,7 @@ function animationAudio() {
     err: null,
     async load() {
       try {
-        const r = await fetch('/primitives/animation_audio');
+        const r = await reachyFetch('/primitives/animation_audio');
         const d = await r.json();
         if (!d.ok && d.error) { this.err = d.error; return; }
         this.withSound = d.with_sound || [];
@@ -171,7 +171,7 @@ function animationAudio() {
       const prev = this.enabled;
       this.enabled = !!on;
       try {
-        const r = await fetch('/primitives/animation_audio', {
+        const r = await reachyFetch('/primitives/animation_audio', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled: !!on }),
@@ -200,7 +200,7 @@ function animationAudio() {
     async toggle(e, allowed) {
       this.err = null;
       try {
-        const r = await fetch('/primitives/animation_audio', {
+        const r = await reachyFetch('/primitives/animation_audio', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: e.name, sound_allowed: allowed }),
@@ -224,7 +224,7 @@ function animationAudio() {
     async setPickFilter(mode) {
       this.err = null; this.pickMsg = null;
       try {
-        const r = await fetch('/primitives/animation_audio', {
+        const r = await reachyFetch('/primitives/animation_audio', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pick_filter: mode }),

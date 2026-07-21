@@ -49,7 +49,7 @@ def test_animation_audio_page_has_groupings_and_toggles(client):
     assert 'data-testid="pick-filter-silent"' in html
     assert "With sound" in html
     assert "Silent" in html
-    assert "Sidecar sound effects" in html
+    assert "Motion sound effects" in html
     assert 'type="radio"' in html
     assert "off by default" in html
 

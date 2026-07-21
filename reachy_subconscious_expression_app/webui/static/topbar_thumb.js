@@ -58,6 +58,8 @@
             "/guard/latest_capture?prefer_detection=" + (preferCv ? 1 : 0)));
           if (!r.ok) { this.cap = null; return; }  // empty or refused -> hide
           var b = await r.json();
+          // FAMILY image route needs ?token= under auth enforce.
+          if (b && b.ok && b.url) b.url = this._url(b.url);
           this.cap = (b && b.ok) ? b : null;
         } catch (e) {
           this.cap = null;

@@ -117,7 +117,7 @@
   <form @submit.prevent="
     busy = true; saved = false; error = null;
     const fd = new FormData($el);
-    fetch('/voice/network/save', { method: 'POST',
+    reachyFetch('/voice/network/save', { method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: fd.get('url') || '', model: fd.get('model') || '',
@@ -187,7 +187,7 @@
               :title="!available ? 'Enter a URL and save first to enable test speak' : (testing ? 'Speaking…' : 'Synthesis takes ~2–5 s on first call')"
               @click="
         testing = true; testResult = null;
-        fetch('/voice/network/test', { method: 'POST',
+        reachyFetch('/voice/network/test', { method: 'POST',
             headers: { 'Content-Type': 'application/json' }, body: '{}' })
           .then(r => r.json())
           .then(d => { testing = false; testResult = d; })
@@ -210,7 +210,7 @@
   <form @submit.prevent="
     busy = true; saved = false; saveErr = '';
     const fd = new FormData($el);
-    fetch('/voice/select', { method: 'POST', body: fd })
+    reachyFetch('/voice/select', { method: 'POST', body: fd })
       .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
       .then(o => {
         busy = false;
@@ -267,7 +267,7 @@
            err: null,
            async refresh() {
              try {
-               const r = await fetch('/voice/deps');
+               const r = await reachyFetch('/voice/deps');
                const d = await r.json();
                if (d.ok) this.engines = d.engines || [];
              } catch (e) { /* keep last */ }
@@ -275,7 +275,7 @@
            async install(id) {
              this.busy = 'install:' + id; this.msg = null; this.err = null;
              try {
-               const r = await fetch('/voice/deps/install', {
+               const r = await reachyFetch('/voice/deps/install', {
                  method: 'POST',
                  headers: { 'Content-Type': 'application/json' },
                  body: JSON.stringify({ engine: id }),
@@ -294,7 +294,7 @@
              if (!confirm('Uninstall ' + id + ' and delete its downloaded voice models?\\n\\nFrees disk. Other Reachy apps in apps_venv that use this package will lose it too until reinstalled.')) return;
              this.busy = 'uninstall:' + id; this.msg = null; this.err = null;
              try {
-               const r = await fetch('/voice/deps/uninstall', {
+               const r = await reachyFetch('/voice/deps/uninstall', {
                  method: 'POST',
                  headers: { 'Content-Type': 'application/json' },
                  body: JSON.stringify({ engine: id, clear_models: true }),
@@ -380,7 +380,7 @@
   <form @submit.prevent="
     previewing = true; previewResult = null;
     const fd = new FormData($el);
-    fetch('/voice/preview', { method: 'POST', body: fd })
+    reachyFetch('/voice/preview', { method: 'POST', body: fd })
       .then(r => r.json())
       .then(d => { previewing = false; previewResult = d; })
       .catch(e => { previewing = false; previewResult = { ok: false, error: 'request failed' }; })

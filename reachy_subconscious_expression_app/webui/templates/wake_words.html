@@ -43,7 +43,7 @@
     async save() {
       this.msg = ''; this.ok = null;
       try {
-        const r = await fetch('/wake_words/armed', { method: 'POST',
+        const r = await reachyFetch('/wake_words/armed', { method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ armed: this.armed, default: this.def || null, library: this.library || null, thresholds: this.thresholds }) });
         const b = await r.json();
@@ -64,7 +64,7 @@
     async setMode(n, m) {
       this.msg = ''; this.ok = null;
       try {
-        const r = await fetch('/wake_words/mode', { method: 'POST',
+        const r = await reachyFetch('/wake_words/mode', { method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: n, mode: m }) });
         const b = await r.json();
@@ -143,7 +143,7 @@
                         @change="async (e) => {
                           modeMsg = ''; modeOk = null;
                           try {
-                            const r = await fetch('/wake_words/mode', { method: 'POST',
+                            const r = await reachyFetch('/wake_words/mode', { method: 'POST',
                               headers: {'Content-Type': 'application/json'},
                               body: JSON.stringify({ model: '{{ w.name }}', mode: e.target.value }) });
                             const b = await r.json();

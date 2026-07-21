@@ -99,7 +99,7 @@
     loadErr: '',
     async load() {
       try {
-        const b = await (await fetch('/config')).json();
+        const b = await (await reachyFetch('/config')).json();
         this.settings = (b.settings || []).map(s => ({ ...s, _msg: '', _busy: false }));
       } catch (e) { console.warn('config load failed', e); this.loadErr = 'Failed to load settings — is the service running?'; }
     },
@@ -109,7 +109,7 @@
       const body = {};
       s.fields.forEach(f => body[f.name] = s.value[f.name]);
       try {
-        const r = await fetch('/config/' + s.key, {
+        const r = await reachyFetch('/config/' + s.key, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
@@ -122,7 +122,7 @@
     async reset(s) {
       s._busy = true; s._msg = '';
       try {
-        const r = await fetch('/config/' + s.key, { method: 'DELETE' });
+        const r = await reachyFetch('/config/' + s.key, { method: 'DELETE' });
         const b = await r.json();
         if (r.ok && b.ok) { s.value = b.value; s._msg = 'reset to default ✓'; setTimeout(() => { if (s._msg === 'reset to default ✓') s._msg = ''; }, 4000); }
         else { s._msg = b.error || 'rejected'; }
@@ -227,7 +227,7 @@
       poll: null,
       async load() {
         try {
-          const b = await (await fetch('/notify/quiet')).json();
+          const b = await (await reachyFetch('/notify/quiet')).json();
           this.active = !!b.active;
           this.remaining = b.seconds_remaining;
         } catch (e) { console.warn('quiet load failed', e); }
@@ -235,7 +235,7 @@
       async enable() {
         this.quietBusy = true;
         try {
-          await fetch('/notify/quiet', { method: 'POST',
+          await reachyFetch('/notify/quiet', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ seconds: Math.max(1, Math.round(parseFloat(this.minutes) * 60)) }) });
           this.msg = 'quiet on'; setTimeout(() => { if (this.msg) this.msg = ''; }, 4000); await this.load();
@@ -244,7 +244,7 @@
       },
       async disable() {
         this.quietBusy = true;
-        try { await fetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; setTimeout(() => { if (this.msg) this.msg = ''; }, 4000); await this.load(); }
+        try { await reachyFetch('/notify/quiet', { method: 'DELETE' }); this.msg = 'quiet off'; setTimeout(() => { if (this.msg) this.msg = ''; }, 4000); await this.load(); }
         catch (e) { this.msg = 'failed'; }
         finally { this.quietBusy = false; }
       },
@@ -298,7 +298,7 @@
       poll: null,
       async load(full) {
         try {
-          const b = await (await fetch('/night_volume')).json();
+          const b = await (await reachyFetch('/night_volume')).json();
           this.phase = b.phase;
           this.pre_night = b.pre_night_volume;
           if (full) {
@@ -312,7 +312,7 @@
       async save() {
         this.msg = '';
         try {
-          const r = await fetch('/night_volume', { method: 'POST',
+          const r = await reachyFetch('/night_volume', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ enabled: !!this.enabled, start: this.start, end: this.end,
               volume_pct: Math.max(0, Math.min(100, Math.round(parseFloat(this.volume_pct) || 0))) }) });
@@ -422,7 +422,7 @@
     <form @submit.prevent="
       busy = true; saved = false; error = null;
       const fd = new FormData($el);
-      fetch('/settings/vision_llm/save', { method: 'POST',
+      reachyFetch('/settings/vision_llm/save', { method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             url: fd.get('url') || '', model: fd.get('model') || '',
@@ -494,7 +494,7 @@
                 :title="!configured ? 'Enter a URL and model, then save first' : (testing ? 'Checking…' : '')"
                 @click="
           testing = true; testResult = null;
-          fetch('/settings/vision_llm/test', { method: 'POST',
+          reachyFetch('/settings/vision_llm/test', { method: 'POST',
               headers: { 'Content-Type': 'application/json' }, body: '{}' })
             .then(r => r.json())
             .then(d => { testing = false; testResult = d; })
@@ -528,7 +528,7 @@
       poll: null,
       async load(full) {
         try {
-          const b = await (await fetch('/power')).json();
+          const b = await (await reachyFetch('/power')).json();
           this.source = b.source;
           this.detector = b.detector;
           this.profile = b.profile;
@@ -546,7 +546,7 @@
       async save() {
         this.msg = '';
         try {
-          const r = await fetch('/power', { method: 'POST',
+          const r = await reachyFetch('/power', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ override: this.override }) });
           const b = await r.json();

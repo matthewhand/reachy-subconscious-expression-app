@@ -22,22 +22,30 @@
     async killMotors() {
       this.killBusy = true; this.killMsg = null;
       try {
+        if (!this.wsConnected) {
+          this.killMsg = 'E-stop requested · live link offline — confirm guardian';
+        }
         const r = await this._fetch('/control/terminate_motors', { method: 'POST' });
         const b = await r.json().catch(() => ({}));
         this.killMsg = (r.ok && b.ok !== false)
-          ? 'motors off · wake or Active re-energizes'
+          ? (this.wsConnected
+              ? 'E-stop requested · Guard exits · wake/Active clears latch'
+              : 'E-stop requested · offline — may not run until guardian is up')
           : ('failed: ' + (b.error || r.status || '?'));
       } catch (e) { this.killMsg = 'failed: ' + e; }
       finally {
         this.killBusy = false;
-        setTimeout(() => { this.killMsg = null; }, 8000);
+        setTimeout(() => { this.killMsg = null; }, 20000);
       }
     },
     async hangUpChat() {
       try {
         const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
         const b = await r.json().catch(() => ({}));
-        this._flashAudio((r.ok && b.ok !== false) ? 'Chat hung up' : (b.error || 'Hang up failed'),
+        this._flashAudio(
+          (r.ok && b.ok !== false)
+            ? (this.wsConnected ? 'Hang-up requested…' : 'Hang-up queued · offline')
+            : (b.error || 'Hang up failed'),
           !!(r.ok && b.ok !== false));
       } catch (e) {
         this._flashAudio('Hang up failed', false);
@@ -119,7 +127,7 @@
       return 'sound';
     },
     sfxBtnLabel() {
-      return ({ off: 'SFX · all off', silent: 'SFX · moves only', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
+      return ({ off: 'SFX · mute all', silent: 'SFX · moves only', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
     },
     audioReady() {
       return !!(this.wsState && this.wsState.header && this.wsState.header.audio);
@@ -209,7 +217,7 @@
           this._patchAudio(patch);
           let msg = this.sfxBtnLabel();
           if (mode === 'off') {
-            msg = 'SFX mute all · volume 0%';
+            msg = 'Mute all audio · vol 0% (announce & chat silent until SFX on)';
           } else if (j.volume_restored && j.volume_pct != null) {
             msg = this.sfxBtnLabel() + ' · vol ' + j.volume_pct + '%';
           }
@@ -284,6 +292,18 @@
   connectWS();
   window.addEventListener('keydown', (e) => this.onGlobalKey(e));
 ">
+  <script>
+  /* Global token-aware fetch for nested Alpine on Settings pages (auth enforce). */
+  window.reachyUrl = function (p) {
+    try {
+      var u = new URL(p, location.origin);
+      var t = new URLSearchParams(location.search).get('token');
+      if (t && !u.searchParams.has('token')) u.searchParams.set('token', t);
+      return u.toString();
+    } catch (e) { return p; }
+  };
+  window.reachyFetch = function (p, init) { return fetch(window.reachyUrl(p), init); };
+  </script>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <header>
     <div class="brand">
@@ -400,8 +420,8 @@
                   :aria-checked="sfxMode() === 'off' ? 'true' : 'false'"
                   :class="sfxMode() === 'off' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('off')">
-            All off
-            <span class="muted">no motion sounds · volume 0% until SFX returns</span>
+            Mute all (vol 0%)
+            <span class="muted">speakers silent — announce, chat &amp; SFX until restored</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-silent"
@@ -473,8 +493,9 @@
       <button type="button" class="btn-estop"
               data-testid="topbar-terminate-motors"
               :disabled="killBusy"
+              :aria-busy="killBusy ? 'true' : 'false'"
               @click="killMotors()"
-              aria-label="Terminate motors immediately"
+              :aria-label="killBusy ? 'Terminating motors…' : 'Terminate motors immediately'"
               title="Disable motors immediately — no animation (e-stop · E)">
         <span class="estop-dot" aria-hidden="true"></span>
         <span class="estop-label-full" x-text="killBusy ? 'terminating…' : 'Terminate motors'"></span>
@@ -501,6 +522,10 @@
                 title="Quiet mode active — click to clear (Q)"
                 aria-label="Clear quiet mode">quiet</button>
       </template>
+      <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
+            title="Keyboard shortcuts when not typing">
+        E stop · H hangup · 1–4 modes · N announce · X sfx · Q quiet · B notifs
+      </span>
     </div>
   </header>
 

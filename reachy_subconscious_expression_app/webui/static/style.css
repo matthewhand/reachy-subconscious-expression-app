@@ -39,6 +39,8 @@ header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--bg-2);
   flex-wrap: wrap; gap: 8px;
+  /* Keep e-stop / dual-audio reachable while scrolling long Puppet/Guard panels. */
+  position: sticky; top: 0; z-index: 1000;
 }
 .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
 .brand .version { color: var(--muted); font-size: 12px; margin-left: 6px; font-family: var(--mono); }
@@ -48,6 +50,9 @@ header {
 .ws-dot--down { background: var(--blocked); box-shadow: 0 0 8px var(--blocked);
   animation: none; }
 @keyframes pulse { 50% { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) {
+  .ws-dot, .noise-dot--loud { animation: none; }
+}
 
 /* header live-state chips */
 .chip {
@@ -1064,9 +1069,17 @@ summary.collapsible__summary:hover .collapsible__title { color: #fff; }
     min-width: 44px; min-height: 44px; height: 44px; max-width: none;
   }
   .topbar-audio-btn { flex: 1 1 auto; justify-content: center; }
+  .btn-estop {
+    flex: 1 1 100%; justify-content: center; order: 99;
+  }
   .btn-estop .estop-label-full { display: none; }
   .btn-estop .estop-label-short { display: inline; }
+  .btn, button, .btn--small, .btn-group__btn { min-height: 44px; }
+  .notif-btn { min-width: 44px; min-height: 44px; }
+  .chip--quiet { min-height: 44px; padding: 10px 12px; }
+  .chip--hotkeys { display: none; }
   .noise-ticker { display: none; }
+  .puppet-tts-input[aria-busy="true"] { opacity: 0.7; pointer-events: none; }
   nav.subnav {
     flex-wrap: nowrap; overflow-x: auto;
     -webkit-overflow-scrolling: touch; gap: 4px;

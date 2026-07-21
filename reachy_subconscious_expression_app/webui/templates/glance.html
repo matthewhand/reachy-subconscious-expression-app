@@ -72,9 +72,8 @@
     <p class="mode-shell__status" data-testid="mode-status-strip"
        role="status" aria-live="polite"
        x-text="statusLine() || modeStatusStrip()"></p>
-    <p class="muted mode-shell__msg" data-testid="glance-mode-msg"
-       role="status" aria-live="polite"
-       x-show="false" x-cloak></p>
+    <p class="muted mode-shell__consequence text-meta" data-testid="mode-consequence"
+       x-text="consequenceLine()"></p>
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
@@ -82,7 +81,7 @@
           Motors at rest. Wake-word only — or tap <strong>Active</strong> to chat.
         </p>
         <div class="mode-panel__routing" data-testid="sleep-routing">
-          <span class="field-label">Wake listen</span>
+          <span class="field-label">Wake listen · routes = setup, not health</span>
           {{ routing_chips(routing, ROUTING_SLEEP_ENGINES,
                            routing_note=routing_note or '',
                            board_testid='sleep-routing-board',
@@ -102,7 +101,7 @@
         </div>
         <p class="muted mode-panel__hint text-meta"
            data-testid="active-routing-legend">
-          Configured routes (not live health).
+          Routes = setup, not live health.
         </p>
 
         <div class="mode-panel__routing" data-testid="active-routing">
@@ -215,7 +214,7 @@
             <figure class="guard-thumbs__cell" data-testid="guard-thumb-latest">
               <figcaption class="guard-thumbs__cap muted">Latest</figcaption>
               <img x-show="guardLatest && guardLatest.url" x-cloak
-                   :src="guardLatest ? guardLatest.url : ''"
+                   :src="guardLatest && guardLatest.url ? _url(guardLatest.url) : ''"
                    :alt="guardLatestTitle()"
                    :title="guardLatestTitle()"
                    class="guard-thumbs__img">
@@ -224,7 +223,7 @@
             <figure class="guard-thumbs__cell" data-testid="guard-thumb-detection">
               <figcaption class="guard-thumbs__cap muted">With detection</figcaption>
               <img x-show="guardLatestDet && guardLatestDet.url" x-cloak
-                   :src="guardLatestDet ? guardLatestDet.url : ''"
+                   :src="guardLatestDet && guardLatestDet.url ? _url(guardLatestDet.url) : ''"
                    :alt="guardDetTitle()"
                    :title="guardDetTitle()"
                    class="guard-thumbs__img">
@@ -235,14 +234,27 @@
 
         <div data-testid="guard-zone-controls" id="guard-pan-controls" class="stack-row">
           <button type="button" class="btn" @click="pan('left')" data-testid="guard-pan-left"
-                  :disabled="!guardEngaged || panBusy" title="Turns base left — clear sweep path">Pan ←</button>
+                  :disabled="!guardEngaged || panBusy" title="Queues left turn for next patrol step — clear path">Pan ←</button>
           <button type="button" class="btn" @click="pan('center')" data-testid="guard-pan-center"
-                  :disabled="!guardEngaged || panBusy" title="Center base">Center</button>
+                  :disabled="!guardEngaged || panBusy" title="Queues center for next patrol step">Center</button>
           <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right"
-                  :disabled="!guardEngaged || panBusy" title="Turns base right — clear sweep path">Pan →</button>
+                  :disabled="!guardEngaged || panBusy" title="Queues right turn for next patrol step — clear path">Pan →</button>
           <span class="muted text-meta" data-testid="guard-pan-msg"
                 x-show="panMsg || !guardEngaged"
                 x-text="!guardEngaged ? 'Pan when engaged' : (panMsg || '')"></span>
+        </div>
+
+        <div data-testid="guard-patrol-hold" class="stack-row" style="margin-top:10px">
+          <span class="field-label" style="margin:0" title="Hold stops auto-sweep; pan still works">Auto-patrol</span>
+          <div class="btn-group" role="group" aria-label="Auto-patrol">
+            <button type="button" class="btn btn-group__btn" data-testid="guard-patrol-on"
+                    :class="patrolEnabled ? 'btn-group__btn--selected' : ''"
+                    :disabled="!guardEngaged || patrolBusy" @click="setPatrolEnabled(true)">Sweep</button>
+            <button type="button" class="btn btn-group__btn" data-testid="guard-patrol-off"
+                    :class="!patrolEnabled ? 'btn-group__btn--selected' : ''"
+                    :disabled="!guardEngaged || patrolBusy" @click="setPatrolEnabled(false)">Hold</button>
+          </div>
+          <span class="muted text-meta" role="status" aria-live="polite" x-show="patrolMsg" x-cloak x-text="patrolMsg"></span>
         </div>
 
         <div data-testid="guard-notify-toggle" class="stack-row" style="margin-top:10px">
@@ -270,11 +282,11 @@
         </p>
         <ul class="mode-panel__facts muted">
           <li><strong>Fire</strong> = physical motion · <strong>Preview</strong> = sequence only</li>
-          <li>♪ = SFX plays · (sfx off) = muted · policy on top-bar SFX</li>
+          <li>♪ = SFX plays · (sfx off) = muted · Mute all also zeros speaker volume</li>
         </ul>
 
         <div class="mode-panel__routing" data-testid="puppet-routing">
-          <span class="field-label">TTS route (configured)</span>
+          <span class="field-label">TTS route · setup, not health</span>
           {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
                            routing_note=routing_note or '',
                            board_testid='puppet-routing-board',
@@ -287,22 +299,18 @@
               — will turn Announce on for this speak</span>
           </div>
           <div class="stack-row">
-            <div class="puppet-tts-input catalog-search"
-                 contenteditable="true"
-                 role="textbox"
-                 aria-label="TTS text to speak"
-                 data-testid="puppet-tts-input"
-                 data-placeholder="Type text to speak…"
-                 x-ref="puppetTtsInput"
-                 @blur="normalizeTtsField()"
+            <div class="puppet-tts-input catalog-search" contenteditable="plaintext-only"
+                 role="textbox" aria-multiline="false" aria-label="TTS text to speak"
+                 aria-describedby="puppet-tts-result" :aria-busy="ttsBusy ? 'true' : 'false'"
+                 data-testid="puppet-tts-input" data-placeholder="Type text to speak…"
+                 x-ref="puppetTtsInput" @blur="normalizeTtsField()"
                  @keydown.enter.prevent="playTts()"></div>
             <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
-                    :disabled="ttsBusy" @click="playTts()"
+                    :disabled="ttsBusy || busy || isPending()" @click="playTts()"
                     title="Speak via announcement TTS">Speak</button>
           </div>
-          <span class="text-meta" role="status" aria-live="polite"
-                data-testid="puppet-tts-result"
-                :class="ttsOk===false ? 't-danger' : 'muted'"
+          <span class="text-meta" role="status" aria-live="polite" id="puppet-tts-result"
+                data-testid="puppet-tts-result" :class="ttsOk===false ? 't-danger' : 'muted'"
                 x-text="ttsRes"></span>
         </div>
 
@@ -359,10 +367,10 @@
         </p>
         <div class="stack-row">
           <button type="button" class="btn btn--primary" data-testid="express-fire-btn"
-                  :disabled="!name || fireBusy" @click="play('fire')"
+                  :disabled="!name || fireBusy || busy || isPending()" @click="play('fire')"
                   title="Play on robot — physical motion">Fire</button>
           <button type="button" class="btn" data-testid="express-preview-btn"
-                  :disabled="!name || previewBusy" @click="play('preview')"
+                  :disabled="!name || previewBusy || busy" @click="play('preview')"
                   title="Preview sequence only">Preview</button>
           <span class="muted text-meta" data-testid="express-selected"
                 x-text="name ? ('selected: ' + name) : 'Select a move first'"></span>
@@ -377,19 +385,23 @@
           </div>
           <div class="stack-row">
             <button type="button" class="btn" data-testid="puppet-reset-head"
-                    @click="resetHead()">Reset head</button>
+                    :disabled="busy || isPending() || guardEngaged || liveMode==='guard'"
+                    @click="resetHead()" title="Blocked while Guard holds motors">Reset head</button>
             <button type="button" class="btn" data-testid="puppet-stand"
-                    @click="stand()">Stand straight</button>
+                    :disabled="busy || isPending() || guardEngaged || liveMode==='guard'"
+                    @click="stand()" title="Blocked while Guard holds motors">Stand straight</button>
           </div>
           <div class="puppet-sim mode-panel__section" data-testid="puppet-sim">
             <div style="font-size:12px;margin-bottom:4px"><strong>Inject (live)</strong>
-              <span class="muted text-meta"> — real control, not dry-run</span>
+              <span class="muted text-meta"> — real control · can open chat</span>
             </div>
             <div class="stack-row">
               <button type="button" class="btn btn--ghost" data-testid="simulate-wake-btn"
-                      @click="simulateWake()" title="Inject wake via live control">Inject wake (real)</button>
+                      :disabled="busy || isPending()" @click="simulateWake()"
+                      title="Inject wake via live control — may start conversation">Inject wake (real)</button>
               <button type="button" class="btn btn--ghost" data-testid="simulate-text-btn"
-                      @click="simulateText()" title="Prompts for text · live control">Inject text (real)</button>
+                      :disabled="busy || isPending()" @click="simulateText()"
+                      title="Prompts for text · live control">Inject text (real)</button>
             </div>
           </div>
           <div class="muted text-meta" role="status" aria-live="polite" x-text="motorRes"
@@ -478,8 +490,10 @@ function expressLive(cat) {
         this.ttsOk = !!(r.ok && b.ok);
         if (this.ttsOk) {
           if (b.announce_armed) this._patchAnnounceOn();
+          const a = (window.__lastWsState && window.__lastWsState.header && window.__lastWsState.header.audio) || null;
           this.ttsRes = 'Spoke via ' + (b.engine_id || 'tts')
-            + (b.announce_armed ? ' · Announce turned on' : '');
+            + (b.announce_armed ? ' · Announce turned on' : '')
+            + ((a && a.animation_sound_enabled === false) ? ' · speakers may be at 0% (SFX mute all)' : '');
         } else {
           this.ttsRes = b.error || b.hint || 'Speak failed — check Voice engine';
         }
@@ -531,23 +545,27 @@ function expressLive(cat) {
           });
           b = await r.json();
           this.fireOk = !!(r.ok && b.ok);
-          this.res = this.fireOk ? 'queued on robot ✓' : (b.error || 'fire failed');
+          this.res = this.fireOk
+            ? 'queued (plays when motors free)'
+            : (b.error || 'fire failed');
         }
       } catch (e) {
         this.fireOk = false;
-        this.res = 'err';
+        this.res = 'network/HTTP failed';
       } finally {
         this.fireBusy = false;
         this.previewBusy = false;
       }
     },
     async resetHead() {
+      if (this.guardEngaged || this.liveMode === 'guard') { this.motorRes = 'Exit Guard first — patrol holds motors'; return; }
       const r = await this._fetch('/control/reset_head', { method: 'POST' });
-      this.motorRes = (await r.json()).ok ? 'reset head ok' : 'reset head err';
+      this.motorRes = (await r.json()).ok ? 'reset head requested' : 'reset head err';
     },
     async stand() {
+      if (this.guardEngaged || this.liveMode === 'guard') { this.motorRes = 'Exit Guard first — patrol holds motors'; return; }
       const r = await this._fetch('/control/stand_up_straight', { method: 'POST' });
-      this.motorRes = (await r.json()).ok ? 'stand ok' : 'stand err';
+      this.motorRes = (await r.json()).ok ? 'stand requested' : 'stand err';
     },
     async simulateWake() {
       const fd = new FormData(); fd.append('model', 'okay_nabu');
@@ -601,6 +619,9 @@ function operatingMode(cat, initialMode, modePinned) {
     trackedLabel: null,
     panBusy: false,
     panMsg: null,
+    patrolEnabled: true,
+    patrolBusy: false,
+    patrolMsg: null,
     notifyExpression: true,
     notifyExpressionBusy: false,
     notifyExpressionMsg: null,
@@ -644,7 +665,9 @@ function operatingMode(cat, initialMode, modePinned) {
       try {
         const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
         const b = await r.json().catch(() => ({}));
-        this.msg = (r.ok && b.ok !== false) ? 'Chat hung up · robot stays awake' : (b.error || 'Hang up failed');
+        this.msg = (r.ok && b.ok !== false)
+          ? 'Hang-up requested · robot stays awake'
+          : (b.error || 'Hang up failed');
       } catch (e) {
         this.msg = 'Hang up failed';
       }
@@ -885,9 +908,31 @@ function operatingMode(cat, initialMode, modePinned) {
         this.guardEngaged = eng;
         this.lockedOn = !!(s.locked_on);
         this.trackedLabel = s.tracked_label || null;
+        if (s.patrol_enabled !== undefined && s.patrol_enabled !== null) {
+          this.patrolEnabled = !!s.patrol_enabled;
+        }
         if (this.guardEngaged) this.liveMode = 'guard';
       } catch (e) {}
       await this.loadGuardCaptures();
+    },
+    async setPatrolEnabled(on) {
+      if (!this.guardEngaged || this.patrolBusy) return;
+      const prev = this.patrolEnabled;
+      this.patrolEnabled = !!on; this.patrolBusy = true; this.patrolMsg = null;
+      try {
+        const r = await this._fetch('/guard/patrol', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.patrolEnabled = prev; this.patrolMsg = j.error || 'Patrol toggle failed'; return;
+        }
+        this.patrolEnabled = j.patrol_enabled !== undefined ? !!j.patrol_enabled : !!on;
+        this.patrolMsg = this.patrolEnabled ? 'Auto-sweep on' : 'Hold — pan still works';
+        setTimeout(() => { this.patrolMsg = null; }, 2500);
+      } catch (e) { this.patrolEnabled = prev; this.patrolMsg = String(e); }
+      finally { this.patrolBusy = false; }
     },
     async loadGuardCaptures() {
       try {
@@ -940,7 +985,7 @@ function operatingMode(cat, initialMode, modePinned) {
         if (r.ok && j.ok !== false) {
           this.panMsg = (j.engaged === false)
             ? ('Pan ' + d + ' queued — not engaged')
-            : ('Pan ' + d + ' — turning now');
+            : ('Pan ' + d + ' queued for next patrol step');
         } else {
           this.panMsg = j.error || ('Pan ' + d + ' failed');
         }
@@ -962,7 +1007,8 @@ function operatingMode(cat, initialMode, modePinned) {
         return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
       }
       if (view === 'puppet') {
-        return 'Tools pad · robot is ' + robot;
+        const rLabel = robot.charAt(0).toUpperCase() + robot.slice(1);
+        return 'Viewing tools · robot: ' + rLabel;
       }
       if (view === robot) {
         return view.charAt(0).toUpperCase() + view.slice(1) + ' · now';
@@ -986,40 +1032,51 @@ function operatingMode(cat, initialMode, modePinned) {
         return;
       }
       this.applyMode(m, true);
-      if (m === 'puppet') {
-        this.desiredMode = null;
+      this.busy = true;
+      try {
+        if (m === 'puppet') {
+          this.desiredMode = null;
+          this.msg = null;
+          if (this.guardEngaged || this.liveMode === 'guard') {
+            if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
+              return;
+            }
+          }
+          if (!(await this.requestTransition('/wake', 'Wake for puppet', null, {
+            conversation: false, reason: 'puppet',
+          }, true))) {
+            return;
+          }
+          try {
+            await this._fetch('/control/terminate_conversation', { method: 'POST' });
+          } catch (e) {}
+          this.applyMode('puppet', true);
+          this.msg = 'Chat ended · tools pad open';
+          return;
+        }
+        this.desiredMode = m;
         this.msg = null;
-        if (this.guardEngaged || this.liveMode === 'guard') {
-          await this.requestTransition('/guard/exit', 'Exit guard', null);
+        if (m === 'sleep') {
+          await this.requestTransition('/sleep', 'Sleep', 'sleep', null, true);
+        } else if (m === 'active') {
+          if (this.guardEngaged || this.liveMode === 'guard') {
+            if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
+              return;
+            }
+          }
+          await this.requestTransition('/wake', 'Active', 'active', {
+            conversation: true, reason: 'active',
+          }, true);
+        } else if (m === 'guard') {
+          await this.requestTransition('/guard/enter', 'Enter guard', 'guard', null, true);
         }
-        await this.requestTransition('/wake', 'Wake for puppet', null, {
-          conversation: false, reason: 'puppet',
-        });
-        try {
-          await this._fetch('/control/terminate_conversation', { method: 'POST' });
-        } catch (e) {}
-        this.applyMode('puppet', true);
-        this.msg = 'Chat ended · tools pad open';
-        return;
-      }
-      this.desiredMode = m;
-      this.msg = null;
-      if (m === 'sleep') {
-        await this.requestTransition('/sleep', 'Sleep', 'sleep');
-      } else if (m === 'active') {
-        if (this.guardEngaged || this.liveMode === 'guard') {
-          await this.requestTransition('/guard/exit', 'Exit guard', null);
-        }
-        await this.requestTransition('/wake', 'Active', 'active', {
-          conversation: true, reason: 'active',
-        });
-      } else if (m === 'guard') {
-        await this.requestTransition('/guard/enter', 'Enter guard', 'guard');
+      } finally {
+        this.busy = false;
       }
     },
-    async requestTransition(path, label, desiredOnOk, formBody) {
-      if (this.busy) return false;
-      this.busy = true;
+    async requestTransition(path, label, desiredOnOk, formBody, outerBusy) {
+      if (this.busy && !outerBusy) return false;
+      if (!outerBusy) this.busy = true;
       this.msg = null;
       try {
         const opts = { method: 'POST' };
@@ -1055,7 +1112,7 @@ function operatingMode(cat, initialMode, modePinned) {
         this._clearPendingWatch();
         return false;
       } finally {
-        this.busy = false;
+        if (!outerBusy) this.busy = false;
       }
     },
   };

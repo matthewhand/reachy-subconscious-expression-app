@@ -76,6 +76,14 @@ def test_base_chrome_has_audio_topbar_controls(client):
     assert 'aria-pressed' in html
     assert 'aria-haspopup="menu"' in html
     assert 'href="/animation_audio"' in html
+    # Honesty: mute-all is full speaker silence (vol 0%), not motion-SFX only
+    assert "Mute all (vol 0%)" in html
+    assert "E-stop requested" in html
+    assert "window.reachyFetch" in html or "window.reachyUrl" in html
+    assert 'data-testid="topbar-hotkey-legend"' in html
+    assert 'data-testid="mode-consequence"' in html
+    # Notif modal must cloak to avoid full-screen FOUC
+    assert 'x-show="showNotifModal" x-cloak' in html
     # Legacy overview sound strip + status chips removed
     assert 'data-testid="overview-audio-status"' not in html
     assert 'data-testid="chip-announce-tts"' not in html

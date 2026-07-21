@@ -397,7 +397,7 @@
                 display:flex;align-items:center;justify-content:center;z-index:1000">
       <div @click.outside="tokenModal = null"
            style="background:var(--bg-2);border:1px solid var(--border);
-                  padding:20px;min-width:420px;max-width:90vw">
+                  padding:20px;min-width:0;width:min(420px,92vw);max-width:92vw">
         <h4 style="margin-top:0">Set <code x-text="tokenModal"></code></h4>
         <p class="muted" style="font-size:12px;margin:4px 0 12px">
           Stored masked in the .env. Overwrites any current value — the old
@@ -635,7 +635,7 @@
                 display:flex;align-items:center;justify-content:center;z-index:1000">
       <div @click.outside="tokenModal = null"
            style="background:var(--bg-2);border:1px solid var(--border);
-                  padding:20px;min-width:420px;max-width:90vw">
+                  padding:20px;min-width:0;width:min(420px,92vw);max-width:92vw">
         <h4 style="margin-top:0">Set <code x-text="tokenModal"></code></h4>
         <p class="muted" style="font-size:12px;margin:4px 0 12px">
           Stored masked in the .env. Overwrites any current value.
