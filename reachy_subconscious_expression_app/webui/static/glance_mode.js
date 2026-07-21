@@ -62,19 +62,14 @@ function expressLive(cat) {
         this.ttsRes = 'Enter text to speak';
         return;
       }
-      const a0 = (window.__lastWsState && window.__lastWsState.header && window.__lastWsState.header.audio) || null;
-      const muteLatch = !!(a0 && a0.animation_sound_enabled === false
-        && a0.animation_pick_label && String(a0.animation_pick_label).indexOf('off') >= 0);
-      // pre_silent_volume not always on WS — warn when master SFX off after mute-all path
-      if (a0 && a0.animation_sound_enabled === false) {
-        this.ttsOk = null;
-        this.ttsRes = 'Warning: SFX master off — if Mute all was used, speakers may be at 0%';
+      if (this.speakersMutedNow()) {
+        this.ttsOk = false;
+        this.ttsRes = 'Speakers muted (vol 0%) — turn SFX on before Speak';
+        return;
       }
       this.ttsBusy = true;
       this.ttsOk = null;
-      if (!this.ttsRes || this.ttsRes.indexOf('Warning') !== 0) {
-        this.ttsRes = this.announceOn ? 'Speaking…' : 'Enabling Announce + speaking…';
-      }
+      this.ttsRes = this.announceOn ? 'Speaking…' : 'Enabling Announce + speaking…';
       try {
         // arm=1 turns announce gate on when default-off (tools pad one-click).
         const fd = new FormData();
@@ -173,11 +168,23 @@ function expressLive(cat) {
       this.motorRes = (await r.json()).ok ? 'stand requested' : 'stand err';
     },
     motorsRestBlocked() {
+      /* Fire blocked when motors de-energized or e-stop still pending confirm. */
       try {
         const st = window.__lastWsState;
         if (!st || !st.subconscious) return false;
         if (!st.subconscious.alive) return false;
-        return !!st.subconscious.motors_at_rest;
+        if (st.subconscious.motors_at_rest) return true;
+        try {
+          if (window.Alpine && Alpine.$data(document.body).killPending) return true;
+        } catch (e2) {}
+        return false;
+      } catch (e) { return false; }
+    },
+    speakersMutedNow() {
+      try {
+        const a = window.__lastWsState && window.__lastWsState.header
+          && window.__lastWsState.header.audio;
+        return !!(a && (a.speakers_muted || (a.animation_sound_enabled === false && a.pre_silent_volume != null)));
       } catch (e) { return false; }
     },
     async simulateWake() {

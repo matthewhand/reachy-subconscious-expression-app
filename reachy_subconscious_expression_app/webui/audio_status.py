@@ -35,6 +35,8 @@ def build_audio_status() -> dict[str, Any]:
     except Exception:
         announce_on = False
     sfx_master_on = True
+    speakers_muted = False  # mute-all vol 0% latch (not mere master-off default)
+    pre_silent_volume = None
     try:
         from ..expression import animation_audio as aa
         pick_filter = aa.pick_filter()
@@ -42,6 +44,12 @@ def build_audio_status() -> dict[str, Any]:
             sfx_master_on = bool(aa.sound_enabled())
         except Exception:
             sfx_master_on = True
+        try:
+            pre_silent_volume = aa.pre_silent_volume()
+            speakers_muted = (not sfx_master_on) and (pre_silent_volume is not None)
+        except Exception:
+            speakers_muted = False
+            pre_silent_volume = None
         # Never call aa.catalog() here — it builds full entry lists and used to
         # hit SDK move.get() per emotion, pegging the webui event loop so
         # /state and /ws/state stop answering. counts_summary is disk-cached.
@@ -55,7 +63,10 @@ def build_audio_status() -> dict[str, Any]:
     # Chip labels — distinct from conversation "voice" chip (engine id).
     tts_label = "announce: on" if announce_on else "announce: off"
     filt = str(pick_filter or "all")
-    if not sfx_master_on:
+    if speakers_muted:
+        pick_label = "sfx: mute all (vol 0%)"
+        anim_state = "mute_all"
+    elif not sfx_master_on:
         pick_label = "sfx: off"
         anim_state = "off"
     elif filt == "silent":
@@ -94,12 +105,13 @@ def build_audio_status() -> dict[str, Any]:
             "state": anim_state,
             "label": pick_label,
             "note": (
-                "Motion sidecar .ogg/.wav. Master off mutes all; "
-                "pick filter still applies when master is on."
+                "Motion sidecar .ogg/.wav. Master off = no sidecars; "
+                "Mute all also latches speaker vol 0% (speakers_muted)."
             ),
             "href": "/animation_audio",
             "counts": counts,
             "enabled": sfx_master_on,
+            "speakers_muted": speakers_muted,
         },
     }
 
@@ -110,6 +122,8 @@ def build_audio_status() -> dict[str, Any]:
         "animation_pick_filter": filt,
         "animation_pick_label": pick_label,
         "animation_counts": counts,
+        "speakers_muted": speakers_muted,
+        "pre_silent_volume": pre_silent_volume,
         "layers": layers,
         # Convenience for Overview one-liner
         "summary": f"{tts_label} · {pick_label}",

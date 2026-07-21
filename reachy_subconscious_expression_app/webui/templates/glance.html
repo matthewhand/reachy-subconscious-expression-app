@@ -180,7 +180,7 @@
                   data-testid="guard-lockon"
                   x-text="'LOCKED ON' + (trackedLabel ? (': ' + trackedLabel) : '')"></span>
             <span class="muted text-meta" x-show="!guardEngaged"
-                  x-text="isPending() && desiredMode==='guard' ? 'Engaging…' : (mode==='guard' ? 'Waiting for engage' : 'Select Guard to engage')"></span>
+                  x-text="isPending() && desiredMode==='guard' ? 'Engaging… stream starts when live' : (mode==='guard' ? 'Standby — stream/pan off until ENGAGED' : 'Select Guard to engage')"></span>
           </div>
           <span data-testid="guard-stream-img">
             <img class="guard-stream-img" x-show="guardEngaged && mode==='guard'" x-cloak
@@ -300,7 +300,7 @@
                  x-ref="puppetTtsInput" @blur="normalizeTtsField()"
                  @keydown.enter.prevent="playTts()"></div>
             <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
-                    :disabled="ttsBusy || busy || isPending()" @click="playTts()"
+                    :disabled="ttsBusy || busy || isPending() || speakersMutedNow()" @click="playTts()"
                     title="Speak via announcement TTS">Speak</button>
           </div>
           <span class="text-meta" role="status" aria-live="polite" id="puppet-tts-result"

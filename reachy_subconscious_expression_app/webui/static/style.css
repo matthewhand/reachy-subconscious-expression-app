@@ -70,6 +70,16 @@ header {
 .chip--guard { color: var(--wip); border-color: #5f4a30; }
 .chip--quiet-off { opacity: 0.65; cursor: pointer; }
 .chip--quiet { cursor: pointer; }
+.chip--estop-pending {
+  background: color-mix(in srgb, var(--blocked, #ff6b7a) 22%, transparent);
+  border-color: var(--blocked, #ff6b7a);
+  color: var(--blocked, #ff6b7a);
+  animation: estop-pending-pulse 1.2s ease-in-out infinite;
+}
+@keyframes estop-pending-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
 .chip--estop {
   color: var(--blocked); border-color: #5a2d2d; background: #2a1518;
   font-weight: 600;

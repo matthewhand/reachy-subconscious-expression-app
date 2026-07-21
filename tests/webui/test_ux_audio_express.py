@@ -59,6 +59,11 @@ def test_state_exposes_audio_status(client):
     assert "conversation" in audio["layers"]
     assert audio["announce_tts_label"].startswith("announce:")
     assert audio["animation_pick_label"].startswith("sfx:")
+    # Dual-audio honesty: cold master-off ≠ mute-all latch
+    assert "speakers_muted" in audio
+    assert "pre_silent_volume" in audio
+    assert audio["speakers_muted"] is False
+    assert audio["pre_silent_volume"] is None
 
 
 def test_base_chrome_has_audio_topbar_controls(client):
@@ -81,6 +86,8 @@ def test_base_chrome_has_audio_topbar_controls(client):
     assert "E-stop requested" in html
     assert "cycleSfx" in html
     assert "order = ['silent', 'sound']" in html or "Never one-tap into mute-all" in html
+    assert "mute_all" in html  # distinct SFX mode from cold master-off
+    assert 'data-testid="topbar-estop-pending"' in html
     assert "window.reachyFetch" in html or "window.reachyUrl" in html
     assert 'data-testid="topbar-hotkey-legend"' in html
     assert 'data-testid="mode-consequence"' in html

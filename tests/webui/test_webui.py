@@ -1233,8 +1233,10 @@ def test_puppet_panel_has_tts_input_and_play(client):
     # Live-page policy forbids <input>; contenteditable is the allowed field.
     assert "contenteditable=" in t
     assert 'contenteditable="false"' not in t
-    # Speak stays clickable except while busy / mode switch (not hard-disabled on announce)
-    assert ':disabled="ttsBusy || busy || isPending()"' in t
+    # Speak clickable unless busy / mode switch / speakers mute-all latch
+    # (not hard-disabled merely because announce gate is off — arm=1 handles that)
+    assert 'speakersMutedNow()' in t
+    assert ':disabled="ttsBusy || busy || isPending() || speakersMutedNow()"' in t
     assert "arm" in t and "announce" in t.lower()
 
 

@@ -60,3 +60,20 @@ def test_build_audio_status_master_sfx_off():
     assert st["animation_pick_label"] == "sfx: off"
     assert st["layers"]["animation"]["state"] == "off"
     assert st["layers"]["animation"]["enabled"] is False
+    # Cold default: master off without ALSA latch is not "mute all"
+    assert st["speakers_muted"] is False
+    assert st["pre_silent_volume"] is None
+    assert st["layers"]["animation"]["speakers_muted"] is False
+
+
+def test_build_audio_status_mute_all_latch(monkeypatch):
+    """Mute-all path: master off + pre_silent_volume latch → distinct label."""
+    assert aa.sound_enabled() is False
+    monkeypatch.setattr(aa, "pre_silent_volume", lambda: 72)
+    st = audio_status.build_audio_status()
+    assert st["animation_sound_enabled"] is False
+    assert st["speakers_muted"] is True
+    assert st["pre_silent_volume"] == 72
+    assert st["animation_pick_label"] == "sfx: mute all (vol 0%)"
+    assert st["layers"]["animation"]["state"] == "mute_all"
+    assert st["layers"]["animation"]["speakers_muted"] is True

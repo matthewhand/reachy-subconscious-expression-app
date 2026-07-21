@@ -6,9 +6,9 @@
     <div>Quick expressions — fire a one-shot move. Markers: <strong>♪</strong> plays SFX · <span class="muted">(sfx off)</span> has audio but muted.</div>
     <div class="muted">
       <strong>Chat</strong> voice is separate ·
-      <strong>Announce</strong> TTS → <a href="/voice" data-testid="express-link-voice">Voice</a> ·
-      <strong>SFX</strong> filter → <a href="/animation_audio" data-testid="express-link-animation-audio">Animation audio</a> ·
-      <a href="/settings">Settings</a>
+      <strong>Announce</strong> TTS → <a :href="_url('/voice')" href="/voice" data-testid="express-link-voice">Voice</a> ·
+      <strong>SFX</strong> filter → <a :href="_url('/animation_audio')" href="/animation_audio" data-testid="express-link-animation-audio">Animation audio</a> ·
+      <a :href="_url('/settings')" href="/settings">Settings</a>
     </div>
   </div>
 
@@ -25,8 +25,8 @@
     <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger" style="font-size:12px;margin:8px 0;line-height:1.45">
       Catalog empty or degraded — emotion/dance libraries failed to load.
       Check guardian logs; retry after restart.
-      <a href="/animation_audio" data-testid="express-empty-link-animation-audio">Animation audio</a>
-      · <a href="/voice" data-testid="express-empty-link-voice">Voice</a>
+      <a :href="_url('/animation_audio')" href="/animation_audio" data-testid="express-empty-link-animation-audio">Animation audio</a>
+      · <a :href="_url('/voice')" href="/voice" data-testid="express-empty-link-voice">Voice</a>
     </div>
 
     <div x-show="!degraded" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
@@ -64,7 +64,7 @@
         No primitives match this filter.
         <span x-show="libraryEmptyAfterPick()" data-testid="express-pick-filter-empty">
           Ambient pick filter is <strong x-text="pickFilter"></strong> —
-          <a href="/animation_audio">change in Animation audio</a>.
+          <a :href="_url('/animation_audio')" href="/animation_audio">change in Animation audio</a>.
         </span>
       </span>
     </div>

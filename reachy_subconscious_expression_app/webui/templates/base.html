@@ -95,8 +95,8 @@
       // Never one-tap into mute-all (vol 0%) — that is menu-only.
       const order = ['silent', 'sound'];
       const cur = this.sfxMode();
-      // If currently mute-all (off), click goes to moves-only first.
-      if (cur === 'off') { this.setSfxMode('silent'); return; }
+      // mute_all / cold master-off → moves-only first (safe exit from silence).
+      if (cur === 'off' || cur === 'mute_all') { this.setSfxMode('silent'); return; }
       const i = Math.max(0, order.indexOf(cur));
       this.setSfxMode(order[(i + 1) % order.length]);
     },
@@ -148,16 +148,28 @@
       return true;
     },
     sfxMode() {
-      /* off = completely silent | silent = no SFX | sound = sound effects */
+      /* mute_all = vol 0% latch | off = master off no latch | silent | sound */
       const a = this._audio();
-      if (!a || !a.animation_sound_enabled) return 'off';
+      if (!a) return 'off';
+      if (a.speakers_muted || (a.animation_sound_enabled === false && a.pre_silent_volume != null)) {
+        return 'mute_all';
+      }
+      if (!a.animation_sound_enabled) return 'off';
       const f = a.animation_pick_filter || 'all';
       if (f === 'silent') return 'silent';
       return 'sound';
     },
     sfxBtnLabel() {
-      // off = master gate off (may or may not be vol 0% latch — menu Mute all is explicit)
-      return ({ off: 'SFX · off', silent: 'SFX · moves only', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
+      return ({
+        mute_all: 'SFX · mute all',
+        off: 'SFX · off',
+        silent: 'SFX · moves only',
+        sound: 'SFX · on',
+      })[this.sfxMode()] || 'SFX';
+    },
+    speakersMuted() {
+      const a = this._audio();
+      return !!(a && (a.speakers_muted || (a.animation_sound_enabled === false && a.pre_silent_volume != null)));
     },
     audioReady() {
       return !!(this.wsState && this.wsState.header && this.wsState.header.audio);
@@ -214,16 +226,19 @@
       this.audioBusy = true;
       let body = {};
       let patch = {};
-      if (mode === 'off') {
+      if (mode === 'off' || mode === 'mute_all') {
         body = { enabled: false };
         patch = {
           animation_sound_enabled: false,
-          animation_pick_label: 'sfx: off',
+          speakers_muted: true,
+          animation_pick_label: 'sfx: mute all (vol 0%)',
         };
       } else if (mode === 'silent') {
         body = { enabled: true, pick_filter: 'silent' };
         patch = {
           animation_sound_enabled: true,
+          speakers_muted: false,
+          pre_silent_volume: null,
           animation_pick_filter: 'silent',
           animation_pick_label: 'sfx: silent',
         };
@@ -235,6 +250,8 @@
         body = { enabled: true, pick_filter: nextF };
         patch = {
           animation_sound_enabled: true,
+          speakers_muted: false,
+          pre_silent_volume: null,
           animation_pick_filter: nextF,
           animation_pick_label: 'sfx: on',
         };
@@ -247,9 +264,13 @@
         });
         const j = await r.json().catch(() => ({}));
         if (r.ok && j.ok !== false) {
+          if (j.pre_silent_volume != null) patch.pre_silent_volume = j.pre_silent_volume;
+          if (j.volume_pct != null && (mode === 'silent' || mode === 'sound')) {
+            patch.pre_silent_volume = null;
+          }
           this._patchAudio(patch);
           let msg = this.sfxBtnLabel();
-          if (mode === 'off') {
+          if (mode === 'off' || mode === 'mute_all') {
             msg = 'Mute all audio · vol 0% (announce & chat silent until SFX on)';
           } else if (j.volume_restored && j.volume_pct != null) {
             msg = this.sfxBtnLabel() + ' · vol ' + j.volume_pct + '%';
@@ -450,11 +471,11 @@
              aria-labelledby="topbar-sfx-toggle-btn">
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-off"
-                  :aria-checked="sfxMode() === 'off' ? 'true' : 'false'"
-                  :class="sfxMode() === 'off' ? 'topbar-sfx__item--active' : ''"
+                  :aria-checked="(sfxMode() === 'off' || sfxMode() === 'mute_all') ? 'true' : 'false'"
+                  :class="(sfxMode() === 'off' || sfxMode() === 'mute_all') ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('off')">
             Mute all speakers (vol 0%)
-            <span class="muted">explicit silence — not the same as SFX off (sidecars only)</span>
+            <span class="muted">latches silence — announce &amp; chat silent until SFX on</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-silent"
@@ -565,6 +586,10 @@
                 @click="toggleQuiet()"
                 title="Quiet 30 min — batch non-critical announces (Q)"
                 aria-label="Enable quiet mode 30 minutes">Quiet 30m</button>
+      </template>
+      <template x-if="killPending && !motorsAtRestChip()">
+        <span class="chip chip--estop-pending" data-testid="topbar-estop-pending"
+              title="E-stop requested — waiting for motors_at_rest confirmation">e-stop pending</span>
       </template>
       <template x-if="motorsAtRestChip()">
         <span class="chip chip--estop" data-testid="topbar-estop-latch"
