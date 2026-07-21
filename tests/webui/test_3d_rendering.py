@@ -251,10 +251,33 @@ def test_signals_includes_3d_canvas_and_passes_live_contract(client):
     html = fetch_live(client, "signals")
     assert "reachy-3d" in html
     assert "robot_3d.js" in html  # script present for live monitoring
+    # Bare 'three' imports in OrbitControls/URDFLoader need the importmap.
+    assert 'type="importmap"' in html
+    assert '"three"' in html or '"three":' in html
+    assert "/static/vendor/three/three.module.min.js" in html
+    # Overlay element robot_3d.js toggles on first frame / failure.
+    assert 'id="reachy-3d-overlay"' in html
+    assert "r3d-panel" in html
+    # slim live: no full 2D HUD part boxes on Signals
+    assert "hud-box-" not in html
     # drive real shipped JS for init proof (not just filename)
     js_path = Path("reachy_subconscious_expression_app/webui/static/robot_3d.js")
     js = js_path.read_text(encoding="utf-8") if js_path.exists() else ""
     assert "URDFLoader" in js and "requestRender" in js, "3d JS must contain real init/execution"
     assert_live_contract("signals", html)
     assert contract.check("signals", html) == []
+
+
+def test_signals_importmap_maps_three_and_examples(client):
+    """Static assert: production 3D dies without importmap for bare 'three'."""
+    from tests.webui.live_slug_helpers import fetch_live
+    html = fetch_live(client, "signals")
+    assert 'type="importmap"' in html
+    # Vendor paths used by OrbitControls + URDFLoader + STL/Collada loaders.
+    for needle in (
+        "/static/vendor/three/three.module.min.js",
+        "three/examples/jsm/",
+        "three/addons/",
+    ):
+        assert needle in html, f"importmap missing mapping for {needle}"
 

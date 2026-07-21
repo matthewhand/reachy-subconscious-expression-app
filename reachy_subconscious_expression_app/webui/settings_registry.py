@@ -644,11 +644,10 @@ REGISTRY: list[Setting] = [
     Setting(
         key="hud_2d",
         label="2D HUD",
-        help=("When on (default), the Signals tab shows the M92 2D HUD — a "
-              "schematic of the robot with callout boxes (head, antennas, "
-              "Stewart neck, body-yaw base, camera, mic, speaker) that light "
-              "up while their part is in use and fade out afterwards. Turn "
-              "off to hide the HUD (the 3D widget stays either way)."),
+        help=("Reserved toggle for the M92 2D HUD schematic (part callouts). "
+              "The slim Signals monitoring page does not show this HUD — the "
+              "toggle is not wired to live Signals. Default on; change only "
+              "if a future layout re-attaches the widget."),
         fields=[Field("enabled", "bool", "2D HUD")],
         get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
         section="display",

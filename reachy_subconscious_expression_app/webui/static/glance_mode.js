@@ -1,0 +1,759 @@
+function expressLive(cat) {
+  cat = cat || { dances: [], emotions: [], audio_pick_filter: 'all', degraded: true, counts: {} };
+  return {
+    catalog: cat,
+    kind: (cat.emotions && cat.emotions.length) ? 'emotion' : 'dance',
+    name: '',
+    listFilter: 'all',
+    pickFilter: cat.audio_pick_filter || 'all',
+    degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length && !(cat.counts && cat.counts.library_total))),
+    fireBusy: false,
+    previewBusy: false,
+    fireOk: null,
+    res: '',
+    motorRes: '',
+    ttsBusy: false,
+    ttsOk: null,
+    ttsRes: '',
+    announceOn: false,
+    _url(p) {
+      try {
+        const u = new URL(p, location.origin);
+        const t = new URLSearchParams(location.search).get('token');
+        if (t && !u.searchParams.has('token')) u.searchParams.set('token', t);
+        return u.toString();
+      } catch (e) { return p; }
+    },
+    _fetch(p, init) { return fetch(this._url(p), init); },
+    pool() {
+      return (this.kind === 'dance' ? this.catalog.dances : this.catalog.emotions) || [];
+    },
+    syncAnnounceFromWs(st) {
+      const a = st && st.header && st.header.audio;
+      if (a && typeof a.announce_tts_enabled === 'boolean') {
+        this.announceOn = !!a.announce_tts_enabled;
+      }
+    },
+    normalizeTtsField() {
+      const el = this.$refs && this.$refs.puppetTtsInput;
+      if (!el) return;
+      const t = (el.innerText || el.textContent || '').replace(/\u00a0/g, ' ').trim();
+      if (!t) el.innerHTML = '';
+    },
+    _patchAnnounceOn() {
+      this.announceOn = true;
+      if (!window.__lastWsState) window.__lastWsState = {};
+      if (!window.__lastWsState.header) window.__lastWsState.header = {};
+      const cur = Object.assign({}, window.__lastWsState.header.audio || {});
+      window.__lastWsState.header.audio = Object.assign(cur, {
+        announce_tts_enabled: true,
+        announce_tts_label: 'announce: on',
+      });
+      window.dispatchEvent(new CustomEvent('ws-state-update', {
+        detail: window.__lastWsState,
+      }));
+    },
+    async playTts() {
+      this.normalizeTtsField();
+      const el = this.$refs && this.$refs.puppetTtsInput;
+      const text = ((el && (el.innerText || el.textContent)) || '').replace(/\u00a0/g, ' ').trim();
+      if (!text) {
+        this.ttsOk = false;
+        this.ttsRes = 'Enter text to speak';
+        return;
+      }
+      const a0 = (window.__lastWsState && window.__lastWsState.header && window.__lastWsState.header.audio) || null;
+      const muteLatch = !!(a0 && a0.animation_sound_enabled === false
+        && a0.animation_pick_label && String(a0.animation_pick_label).indexOf('off') >= 0);
+      // pre_silent_volume not always on WS — warn when master SFX off after mute-all path
+      if (a0 && a0.animation_sound_enabled === false) {
+        this.ttsOk = null;
+        this.ttsRes = 'Warning: SFX master off — if Mute all was used, speakers may be at 0%';
+      }
+      this.ttsBusy = true;
+      this.ttsOk = null;
+      if (!this.ttsRes || this.ttsRes.indexOf('Warning') !== 0) {
+        this.ttsRes = this.announceOn ? 'Speaking…' : 'Enabling Announce + speaking…';
+      }
+      try {
+        // arm=1 turns announce gate on when default-off (tools pad one-click).
+        const fd = new FormData();
+        fd.append('text', text);
+        fd.append('arm', '1');
+        const r = await this._fetch('/voice/preview', { method: 'POST', body: fd });
+        const b = await r.json().catch(() => ({}));
+        this.ttsOk = !!(r.ok && b.ok);
+        if (this.ttsOk) {
+          if (b.announce_armed) this._patchAnnounceOn();
+          const a = (window.__lastWsState && window.__lastWsState.header && window.__lastWsState.header.audio) || null;
+          this.ttsRes = 'Spoke via ' + (b.engine_id || 'tts')
+            + (b.announce_armed ? ' · Announce turned on' : '')
+            + ((a && a.animation_sound_enabled === false) ? ' · may be inaudible if Mute all (vol 0%)' : '');
+        } else {
+          this.ttsRes = b.error || b.hint || 'Speak failed — check Voice engine';
+        }
+      } catch (e) {
+        this.ttsOk = false;
+        this.ttsRes = 'Speak failed';
+      } finally {
+        this.ttsBusy = false;
+      }
+    },
+    visible() {
+      // Filter by asset presence (has_sound), not current plays_sound which
+      // collapses to all-silent when master SFX is muted.
+      const all = this.pool();
+      if (this.listFilter === 'silent') return all.filter(e => !e.has_sound);
+      if (this.listFilter === 'sound') return all.filter(e => e.has_sound);
+      return all;
+    },
+    pick(e) { this.name = e.name; this.res = ''; this.fireOk = null; },
+    async play(mode) {
+      if (!this.name) return;
+      if (this.busy || this.isPending()) {
+        this.res = 'Wait for mode switch to finish'; return;
+      }
+      const isPreview = mode === 'preview';
+      if (!isPreview && (this.fireBusy || this.previewBusy)) return;
+      if (!isPreview && (this.guardEngaged || this.liveMode === 'guard')) {
+        this.fireOk = false;
+        this.res = 'Exit Guard first — motors are held by patrol';
+        return;
+      }
+      if (!isPreview && (this.liveMode === 'sleep' || this.robotState === 'sleeping')) {
+        this.fireOk = false; this.res = 'Wake or Active first — motors at rest in Sleep'; return;
+      }
+      if (!isPreview && this.motorsRestBlocked()) {
+        this.fireOk = false; this.res = 'Motors at rest / e-stop — wake or Active first'; return;
+      }
+      if (isPreview) this.previewBusy = true; else this.fireBusy = true;
+      this.res = ''; this.fireOk = null;
+      try {
+        let r, b;
+        if (isPreview) {
+          r = await this._fetch('/express/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              intent: 'acknowledge', prosody: 'calm',
+              primitives: [this.name], intensity: 0.5,
+            }),
+          });
+          b = await r.json();
+          this.fireOk = !!(r.ok && b.ok);
+          this.res = this.fireOk ? ('preview: ' + (b.sequence || [this.name]).join(' → ')) : (b.error || 'preview failed');
+        } else {
+          r = await this._fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prosody: 'calm', intensity: 0.5 }),
+          });
+          b = await r.json();
+          this.fireOk = !!(r.ok && b.ok);
+          this.res = this.fireOk
+            ? 'queued (plays when motors free)'
+            : (b.error || 'fire failed');
+        }
+      } catch (e) {
+        this.fireOk = false;
+        this.res = 'network/HTTP failed';
+      } finally {
+        this.fireBusy = false;
+        this.previewBusy = false;
+      }
+    },
+    async resetHead() {
+      if (this.guardEngaged || this.liveMode === 'guard') { this.motorRes = 'Exit Guard first — patrol holds motors'; return; }
+      const r = await this._fetch('/control/reset_head', { method: 'POST' });
+      this.motorRes = (await r.json()).ok ? 'reset head requested' : 'reset head err';
+    },
+    async stand() {
+      if (this.guardEngaged || this.liveMode === 'guard') { this.motorRes = 'Exit Guard first — patrol holds motors'; return; }
+      const r = await this._fetch('/control/stand_up_straight', { method: 'POST' });
+      this.motorRes = (await r.json()).ok ? 'stand requested' : 'stand err';
+    },
+    motorsRestBlocked() {
+      try {
+        const st = window.__lastWsState;
+        if (!st || !st.subconscious) return false;
+        if (!st.subconscious.alive) return false;
+        return !!st.subconscious.motors_at_rest;
+      } catch (e) { return false; }
+    },
+    async simulateWake() {
+      try {
+        if (!window.confirm('Inject LIVE wake? This can start a real conversation on the robot.')) {
+          this.motorRes = 'inject cancelled'; return;
+        }
+      } catch (e) {}
+      const fd = new FormData(); fd.append('model', 'okay_nabu');
+      const r = await this._fetch('/simulate/wake', { method: 'POST', body: fd });
+      const b = await r.json().catch(() => ({}));
+      this.motorRes = (r.ok && b.ok) ? 'inject wake ok (live — may open chat)' : 'inject wake fail';
+    },
+    async simulateText() {
+      let text = 'hello from puppet';
+      try {
+        const typed = window.prompt('Inject text (live control channel)', text);
+        if (typed === null) { this.motorRes = 'inject cancelled'; return; }
+        text = (typed || '').trim() || text;
+      } catch (e) {}
+      const fd = new FormData();
+      fd.append('text', text); fd.append('role', 'user');
+      const r = await this._fetch('/simulate/text', { method: 'POST', body: fd });
+      const b = await r.json().catch(() => ({}));
+      this.motorRes = (r.ok && b.ok) ? 'inject text ok (live)' : 'inject text fail';
+    },
+  };
+}
+
+function operatingMode(cat, initialMode, modePinned) {
+  const puppet = expressLive(cat);
+  const start = initialMode || 'active';
+  return {
+    ...puppet,
+    mode: start,
+    liveMode: (start !== 'puppet') ? start : 'active',
+    desiredMode: null,
+    modePinned: !!modePinned,
+    busy: false,
+    msg: null,
+    robotState: null,
+    personaName: null,
+    personaId: null,
+    personaBusy: false,
+    personaMsg: null,
+    personaPickerOpen: false,
+    personaList: [],
+    personaListErr: null,
+    guardEngaged: false,
+    guardStreamKey: 0,
+    guardStreamErr: false,
+    guardLatest: null,
+    guardLatestDet: null,
+    guardPoll: null,
+    _guardFrameId: null,
+    lockedOn: false,
+    trackedLabel: null,
+    panBusy: false,
+    panMsg: null,
+    patrolEnabled: true,
+    patrolBusy: false,
+    patrolMsg: null,
+    headPitch: null,
+    pitchBusy: false,
+    pitchMsg: null,
+    notifyExpression: true,
+    notifyExpressionBusy: false,
+    notifyExpressionMsg: null,
+    _pendingSince: null,
+    _pendingTimer: null,
+    init() {
+      this.hydrateFromWs();
+      this.syncAnnounceFromWs(window.__lastWsState);
+      this.startGuardPollIfNeeded();
+      if (!window.__lastWsState) this.refreshFromState();
+      this.loadCurrentPersona();
+      this.loadNotifyExpression();
+    },
+    destroy() {
+      this.stopGuardPoll();
+      this._clearPendingWatch();
+    },
+    guardStreamSrc() {
+      if (!this.guardEngaged || this.mode !== 'guard') return '';
+      return this._url('/guard/stream?t=' + this.guardStreamKey);
+    },
+    reloadStream() {
+      this.guardStreamErr = false;
+      this.guardStreamKey = Date.now();
+    },
+    onModeHotkey(detail) {
+      if (this.busy || this.isPending()) return;
+      const map = { '1': 'sleep', '2': 'active', '3': 'guard', '4': 'puppet' };
+      const m = detail && map[detail.key];
+      if (m) this.selectMode(m);
+    },
+    consequenceLine() {
+      const m = this.mode;
+      if (m === 'sleep') return 'Sleep: de-energizes motors · ends chat · wake-word only';
+      if (m === 'active') return 'Active: wake + open conversation · chat lives here only';
+      if (m === 'guard') return 'Guard: camera patrol · ends chat · base may pan';
+      if (m === 'puppet') return 'Puppet tools: ends chat · frees motors for Fire (not a lifecycle)';
+      return '';
+    },
+    hangBusyOuter() {
+      try { return !!(Alpine.$data(document.body).hangBusy); } catch (e) { return false; }
+    },
+    _clearHangMsg() {
+      clearTimeout(this._hangMsgT);
+      this._hangMsgT = setTimeout(() => {
+        if (this.msg && this.msg.indexOf('Hang-up') === 0) this.msg = null;
+      }, 4000);
+    },
+    async hangUpChat() {
+      try {
+        const root = Alpine.$data(document.body);
+        if (root && typeof root.hangUpChat === 'function') {
+          const ok = await root.hangUpChat();
+          this.msg = ok ? 'Hang-up requested · robot stays awake' : 'Hang up failed';
+          this._clearHangMsg(); return;
+        }
+      } catch (e) {}
+      try {
+        const r = await this._fetch('/control/terminate_conversation', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.msg = (r.ok && b.ok !== false) ? 'Hang-up requested · robot stays awake' : (b.error || 'Hang up failed');
+      } catch (e) { this.msg = 'Hang up failed'; }
+      this._clearHangMsg();
+    },
+    _armPendingWatch(desired) {
+      this._pendingSince = Date.now();
+      if (this._pendingTimer) clearTimeout(this._pendingTimer);
+      this._pendingTimer = setTimeout(() => {
+        if (this.desiredMode && this.desiredMode === desired && this.desiredMode !== this.liveMode) {
+          this.msg = 'Still waiting for robot — may not have received request. Retry mode tab or check offline chip.';
+        }
+      }, 10000);
+    },
+    _clearPendingWatch() {
+      this._pendingSince = null;
+      if (this._pendingTimer) { clearTimeout(this._pendingTimer); this._pendingTimer = null; }
+    },
+    hydrateFromWs() {
+      if (window.__lastWsState) this.onWs(window.__lastWsState);
+    },
+    async refreshFromState() {
+      try {
+        const st = await (await this._fetch('/state')).json();
+        this.applyLiveFromPayload(st);
+      } catch (e) {}
+    },
+    isPending() {
+      return !!(this.desiredMode && this.desiredMode !== this.liveMode);
+    },
+    tabClass(m) {
+      return {
+        'mode-tab--active': this.mode === m,
+        'mode-tab--live': this.liveMode === m,
+        'mode-tab--pending': this.desiredMode === m && this.desiredMode !== this.liveMode,
+      };
+    },
+    badgeFor(m) {
+      if (this.desiredMode === m && this.desiredMode !== this.liveMode) return 'switching';
+      if (this.liveMode === m) return 'now';
+      return '';
+    },
+    badgeTitle(m) {
+      if (this.desiredMode === m && this.desiredMode !== this.liveMode) {
+        return 'Switching — waiting for robot';
+      }
+      if (this.liveMode === m) return 'Robot is in this mode now';
+      return '';
+    },
+    statusLine() {
+      if (this.msg) return this.msg;
+      if (this.isPending()) {
+        return 'Going to ' + this.desiredMode + '… (now: ' + (this.liveMode || '?') + ')';
+      }
+      return null;
+    },
+    modeFromLive(st) {
+      if (!st) return null;
+      const sig = st.signals || {};
+      const guard = !!(sig.guard_mode_engaged
+        || (st.guard && st.guard.engaged)
+        || (st.guard_frame && st.guard_frame.engaged)
+        || (st.guardian && st.guardian.guard_mode_engaged));
+      if (guard) return 'guard';
+      const s = (sig.current_state
+        || (st.guardian && st.guardian.state)
+        || '').toString().toLowerCase();
+      if (s === 'sleeping') return 'sleep';
+      if (s) return 'active';
+      return null;
+    },
+    applyLiveFromPayload(st) {
+      if (!st) return;
+      const sig = st.signals || {};
+      this.robotState = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase() || null;
+      const p = (st.header && st.header.persona) || st.persona || st.current_persona;
+      if (p) {
+        this.personaName = p.name || p.id || p;
+        this.personaId = p.id || null;
+      }
+      const gFromState = (sig.guard_mode_engaged
+        || (st.guard && st.guard.engaged)
+        || (st.guard_frame && st.guard_frame.engaged)
+        || (st.guardian && st.guardian.guard_mode_engaged));
+      if (gFromState !== undefined && gFromState !== null
+          && (sig.guard_mode_engaged != null
+              || (st.guard && st.guard.engaged != null)
+              || (st.guard_frame && st.guard_frame.engaged != null)
+              || (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'guard_mode_engaged')))) {
+        this.guardEngaged = !!gFromState;
+      }
+      const live = this.modeFromLive(st);
+      if (!live) return;
+      this.liveMode = live;
+      if (this.mode === 'puppet' && this.modePinned) {
+        if (this.desiredMode && this.desiredMode === live) {
+          this.desiredMode = null;
+          this.msg = null;
+        }
+        return;
+      }
+      if (this.desiredMode && this.desiredMode === live) {
+        this.desiredMode = null;
+        this.modePinned = false;
+        this._clearPendingWatch();
+        if (live === 'active') this.msg = 'Conversation starting…';
+        else if (live === 'sleep') this.msg = 'Sleeping — wake-word armed';
+        else if (live === 'guard') this.msg = 'Guard engaged';
+        else this.msg = null;
+        this.applyMode(live, false);
+        return;
+      }
+      if (this.desiredMode && this.desiredMode !== live) {
+        this.applyMode(this.desiredMode, true);
+        return;
+      }
+      if (!this.modePinned) this.applyMode(live, false);
+    },
+    onWs(st) {
+      this.applyLiveFromPayload(st);
+      this.syncAnnounceFromWs(st);
+      const gf = st && st.guard_frame;
+      if (gf && gf.id && gf.id !== this._guardFrameId) {
+        this._guardFrameId = gf.id;
+        if (this.mode === 'guard') this.loadGuardCaptures();
+      }
+    },
+    async loadCurrentPersona() {
+      try {
+        const j = await (await this._fetch('/personas/current')).json();
+        if (j && (j.name || j.id)) {
+          this.personaName = j.name || j.id;
+          this.personaId = j.id || null;
+        }
+      } catch (e) {}
+    },
+    async openPersonaPicker() {
+      this._personaReturn = document.activeElement;
+      this.personaPickerOpen = true; this.personaListErr = null; this.personaMsg = null;
+      this.$nextTick(() => { if (this.$refs.personaClose) this.$refs.personaClose.focus(); });
+      if (!this.personaList.length) {
+        try {
+          const j = await (await this._fetch('/personas/list')).json();
+          this.personaList = j.personas || [];
+          if (!this.personaList.length) this.personaListErr = 'No personas found';
+        } catch (e) { this.personaListErr = 'Could not load personas'; }
+      }
+    },
+    closePersonaPicker() {
+      this.personaPickerOpen = false;
+      this.$nextTick(() => {
+        try { if (this._personaReturn && this._personaReturn.focus) this._personaReturn.focus(); } catch (e) {}
+        this._personaReturn = null;
+      });
+    },
+    async selectPersona(p) {
+      if (!p || this.personaBusy) return;
+      this.personaBusy = true;
+      this.personaMsg = null;
+      try {
+        const fd = new FormData();
+        fd.append('name', p.name || p.id);
+        const r = await this._fetch('/personas/select', { method: 'POST', body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.personaMsg = j.error || 'Select failed';
+        } else {
+          this.personaName = j.name || p.name;
+          this.personaId = j.id || p.id;
+          this.personaMsg = 'Persona → ' + this.personaName;
+          this.closePersonaPicker();
+          setTimeout(() => { if (this.personaMsg && this.personaMsg.indexOf('Persona') === 0) this.personaMsg = null; }, 2500);
+        }
+      } catch (e) {
+        this.personaMsg = String(e);
+      } finally {
+        this.personaBusy = false;
+      }
+    },
+    applyMode(m, pin) {
+      this.mode = m;
+      if (pin) this.modePinned = true;
+      if (m !== 'active') this.closePersonaPicker();
+      if (m === 'guard') this.startGuardPoll();
+      else this.stopGuardPoll();
+    },
+    startGuardPollIfNeeded() {
+      if (this.mode === 'guard') this.startGuardPoll();
+    },
+    startGuardPoll() {
+      this.loadGuard();
+      this.loadNotifyExpression();
+      if (this.guardPoll) return;
+      this.guardPoll = setInterval(() => this.loadGuard(), 4000);
+    },
+    async loadNotifyExpression() {
+      try {
+        const j = await (await this._fetch('/notify/expression')).json();
+        this.notifyExpression = j.enabled !== false;
+      } catch (e) {}
+    },
+    async setNotifyExpression(on) {
+      if (this.notifyExpressionBusy) return;
+      const prev = this.notifyExpression;
+      this.notifyExpression = !!on;
+      this.notifyExpressionBusy = true;
+      this.notifyExpressionMsg = null;
+      try {
+        const r = await this._fetch('/notify/expression', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.notifyExpression = prev;
+          this.notifyExpressionMsg = j.error || 'Save failed';
+          return;
+        }
+        this.notifyExpression = !!on;
+        this.notifyExpressionMsg = on ? 'gestures on' : 'speech only';
+        setTimeout(() => { this.notifyExpressionMsg = null; }, 2500);
+      } catch (e) {
+        this.notifyExpression = prev;
+        this.notifyExpressionMsg = String(e);
+      } finally {
+        this.notifyExpressionBusy = false;
+      }
+    },
+    stopGuardPoll() {
+      if (this.guardPoll) { clearInterval(this.guardPoll); this.guardPoll = null; }
+    },
+    async loadGuard() {
+      try {
+        const s = await (await this._fetch('/guard/status')).json();
+        const eng = !!(s.engaged || s.guard_mode_engaged);
+        if (eng && !this.guardEngaged) this.guardStreamKey = Date.now();
+        this.guardEngaged = eng;
+        this.lockedOn = !!(s.locked_on);
+        this.trackedLabel = s.tracked_label || null;
+        if (s.patrol_enabled !== undefined && s.patrol_enabled !== null) {
+          this.patrolEnabled = !!s.patrol_enabled;
+        }
+        if (Object.prototype.hasOwnProperty.call(s, 'head_pitch')) this.headPitch = s.head_pitch;
+        if (this.guardEngaged) this.liveMode = 'guard';
+      } catch (e) {}
+      await this.loadGuardCaptures();
+    },
+    async setHeadPitch(deg) {
+      if (!this.guardEngaged || this.pitchBusy) return;
+      this.pitchBusy = true; this.pitchMsg = null;
+      try {
+        const r = await this._fetch('/guard/head_pitch', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ pitch: deg }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) { this.pitchMsg = j.error || j.hint || 'Head pitch failed'; return; }
+        this.headPitch = (j.pitch === undefined) ? deg : j.pitch;
+        this.pitchMsg = deg === null ? 'Head follows sweep' : ('Head ' + this.headPitch + '° queued');
+        setTimeout(() => { this.pitchMsg = null; }, 2500);
+      } catch (e) { this.pitchMsg = String(e); }
+      finally { this.pitchBusy = false; }
+    },
+    async setPatrolEnabled(on) {
+      if (!this.guardEngaged || this.patrolBusy) return;
+      const prev = this.patrolEnabled;
+      this.patrolEnabled = !!on; this.patrolBusy = true; this.patrolMsg = null;
+      try {
+        const r = await this._fetch('/guard/patrol', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.patrolEnabled = prev; this.patrolMsg = j.error || 'Patrol toggle failed'; return;
+        }
+        this.patrolEnabled = j.enabled !== undefined ? !!j.enabled
+          : (j.patrol_enabled !== undefined ? !!j.patrol_enabled : !!on);
+        this.patrolMsg = this.patrolEnabled ? 'Auto-sweep on' : 'Hold — pan still works';
+        setTimeout(() => { this.patrolMsg = null; }, 2500);
+      } catch (e) { this.patrolEnabled = prev; this.patrolMsg = String(e); }
+      finally { this.patrolBusy = false; }
+    },
+    async loadGuardCaptures() {
+      try {
+        const r = await this._fetch('/guard/latest_capture');
+        if (!r.ok) { this.guardLatest = null; }
+        else {
+          const b = await r.json();
+          this.guardLatest = (b && b.ok) ? b : null;
+        }
+      } catch (e) { this.guardLatest = null; }
+      try {
+        const r = await this._fetch('/guard/latest_capture?prefer_detection=1');
+        if (!r.ok) { this.guardLatestDet = null; }
+        else {
+          const b = await r.json();
+          this.guardLatestDet = (b && b.ok && b.via_detection) ? b : null;
+        }
+      } catch (e) { this.guardLatestDet = null; }
+    },
+    guardLatestTitle() {
+      if (!this.guardLatest) return '';
+      const when = new Date((this.guardLatest.ts || 0) * 1000).toLocaleString();
+      return 'Latest capture · ' + when;
+    },
+    guardDetTitle() {
+      if (!this.guardLatestDet) return '';
+      const when = new Date((this.guardLatestDet.ts || 0) * 1000).toLocaleString();
+      const det = (this.guardLatestDet.detections && this.guardLatestDet.detections.length)
+        ? this.guardLatestDet.detections.join(', ')
+        : 'detected';
+      return 'Detection · ' + det + ' · ' + when;
+    },
+    async pan(d) {
+      if (!this.guardEngaged) {
+        this.panMsg = 'Pan requires Guard ENGAGED';
+        return;
+      }
+      if (this.panBusy) return;
+      this.panBusy = true;
+      this.panMsg = 'Queue pan ' + d + '…';
+      try {
+        const r = await this._fetch('/guard/pan', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ direction: d }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) {
+          this.panMsg = (j.engaged === false)
+            ? ('Pan ' + d + ' queued — not engaged')
+            : ('Pan ' + d + ' queued for next patrol step');
+        } else {
+          this.panMsg = j.error || ('Pan ' + d + ' failed');
+        }
+        clearTimeout(this._panMsgT);
+        this._panMsgT = setTimeout(() => { this.panMsg = null; }, 3000);
+      } catch (e) {
+        this.panMsg = 'Pan failed: ' + e;
+      } finally {
+        this.panBusy = false;
+      }
+      this.loadGuard();
+    },
+    modeStatusStrip() {
+      const view = this.mode || '?', robot = this.liveMode || '?';
+      if (this.isPending()) return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
+      if (view === 'puppet') return 'Viewing tools · robot: ' + robot.charAt(0).toUpperCase() + robot.slice(1);
+      if (view === robot) return view.charAt(0).toUpperCase() + view.slice(1) + ' · now';
+      return 'Panel: ' + view + ' · robot: ' + robot;
+    },
+    async selectMode(m) {
+      if (this.busy) {
+        this.msg = 'Mode switch in progress…';
+        return;
+      }
+      if (m !== 'puppet' && m === this.liveMode && !this.isPending() && !this.busy) {
+        this.applyMode(m, true);
+        this.desiredMode = null;
+        this.msg = 'Already ' + m + ' — showing panel only';
+        return;
+      }
+      if (m === 'puppet' && this.mode === 'puppet'
+          && !this.guardEngaged && this.liveMode !== 'sleep' && !this.busy) {
+        this.msg = 'Tools pad already open · robot ' + (this.liveMode || '?');
+        return;
+      }
+      this.applyMode(m, true);
+      this.busy = true;
+      try {
+        if (m === 'puppet') {
+          this.desiredMode = null;
+          this.msg = null;
+          if (this.guardEngaged || this.liveMode === 'guard') {
+            if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
+              return;
+            }
+          }
+          if (!(await this.requestTransition('/wake', 'Wake for puppet', null, {
+            conversation: false, reason: 'puppet',
+          }, true))) {
+            return;
+          }
+          try {
+            await this._fetch('/control/terminate_conversation', { method: 'POST' });
+          } catch (e) {}
+          this.applyMode('puppet', true);
+          this.msg = 'Chat ended · tools pad open';
+          return;
+        }
+        this.desiredMode = m;
+        this.msg = null;
+        if (m === 'sleep') {
+          await this.requestTransition('/sleep', 'Sleep', 'sleep', null, true);
+        } else if (m === 'active') {
+          if (this.guardEngaged || this.liveMode === 'guard') {
+            if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
+              return;
+            }
+          }
+          await this.requestTransition('/wake', 'Active', 'active', {
+            conversation: true, reason: 'active',
+          }, true);
+        } else if (m === 'guard') {
+          await this.requestTransition('/guard/enter', 'Enter guard', 'guard', null, true);
+        }
+      } finally {
+        this.busy = false;
+      }
+    },
+    async requestTransition(path, label, desiredOnOk, formBody, outerBusy) {
+      if (this.busy && !outerBusy) return false;
+      if (!outerBusy) this.busy = true;
+      this.msg = null;
+      try {
+        const opts = { method: 'POST' };
+        if (formBody && typeof formBody === 'object') {
+          const params = new URLSearchParams();
+          Object.keys(formBody).forEach(function (k) {
+            params.set(k, String(formBody[k]));
+          });
+          opts.headers = { 'content-type': 'application/x-www-form-urlencoded' };
+          opts.body = params.toString();
+        }
+        const r = await this._fetch(path, opts);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.msg = j.error || (label + ' failed (' + r.status + ')');
+          this.desiredMode = null;
+          this._clearPendingWatch();
+          return false;
+        }
+        if (desiredOnOk) {
+          this.desiredMode = desiredOnOk;
+          this.applyMode(desiredOnOk, true);
+          this.msg = label + ' requested — waiting for robot…';
+          this._armPendingWatch(desiredOnOk);
+        } else {
+          this.msg = label + ' requested';
+        }
+        if (path.indexOf('/guard/') === 0) this.loadGuard();
+        return true;
+      } catch (e) {
+        this.msg = String(e);
+        this.desiredMode = null;
+        this._clearPendingWatch();
+        return false;
+      } finally {
+        if (!outerBusy) this.busy = false;
+      }
+    },
+  };
+}

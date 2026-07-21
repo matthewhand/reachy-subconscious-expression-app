@@ -1490,8 +1490,11 @@ from .routers.primitives import (  # noqa: E402,F401
 
 
 # ============================================================
-# Debug Endpoints (always available under /api/debug)
+# Debug Endpoints (under /api/debug; auth-gated — not LAN-public)
 # ============================================================
+# Status is FAMILY; force-sleep / force-awake / trigger routes are ADMIN
+# so LAN clients in enforce mode cannot sleep/wake/trigger without a token.
+# Loopback + TestClient still bypass via auth.is_loopback.
 
 from fastapi import APIRouter
 import logging
@@ -1500,7 +1503,7 @@ log = logging.getLogger(__name__)
 
 debug_router = APIRouter(prefix="/api/debug", tags=["debug"])
 
-@debug_router.get("/status")
+@debug_router.get("/status", dependencies=_FAMILY)
 async def debug_status():
     try:
         from reachy_subconscious_expression_app.behaviours import active_mode, idle_mode
@@ -1521,7 +1524,7 @@ async def debug_status():
         log.exception("[DEBUG] Failed to get status")
         return {"error": str(e)}
 
-@debug_router.post("/active-mode/trigger-noise-breach")
+@debug_router.post("/active-mode/trigger-noise-breach", dependencies=_ADMIN)
 async def debug_trigger_noise_breach():
     log.warning("[DEBUG][NOISE-BREACH] Endpoint called — simulating upward noise breach")
     try:
@@ -1544,7 +1547,7 @@ async def debug_trigger_noise_breach():
         log.exception("[DEBUG][NOISE-BREACH] Failed")
         return {"success": False, "error": str(e)}
 
-@debug_router.post("/force-sleep")
+@debug_router.post("/force-sleep", dependencies=_ADMIN)
 async def debug_force_sleep():
     log.warning("[DEBUG] /force-sleep called")
     try:
@@ -1555,7 +1558,7 @@ async def debug_force_sleep():
         log.warning(f"[DEBUG] force-sleep failed: {e}")
         return {"success": False, "error": str(e)}
 
-@debug_router.post("/force-awake")
+@debug_router.post("/force-awake", dependencies=_ADMIN)
 async def debug_force_awake():
     log.warning("[DEBUG] /force-awake called")
     try:
@@ -1566,7 +1569,7 @@ async def debug_force_awake():
         log.warning(f"[DEBUG] force-awake failed: {e}")
         return {"success": False, "error": str(e)}
 
-@debug_router.post("/trigger-animation")
+@debug_router.post("/trigger-animation", dependencies=_ADMIN)
 async def debug_trigger_animation():
     log.warning("[DEBUG] /trigger-animation called")
     try:

@@ -9,6 +9,13 @@ from fastapi.testclient import TestClient
 from reachy_subconscious_expression_app.webui import server, state_source as src
 
 
+def _glance_logic_src(html: str = "") -> str:
+    """Template HTML plus extracted Alpine logic (static/glance_mode.js)."""
+    from pathlib import Path
+    js = Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text()
+    return html + "\n" + js
+
+
 @pytest.fixture
 def client():
     return TestClient(server.app)
@@ -232,7 +239,7 @@ def _guard_html_text(client) -> str:
     """Guard operator surface lives under Operating Mode Guard panel."""
     r = client.get("/glance?mode=guard")
     assert r.status_code == 200
-    return r.text
+    return _glance_logic_src(r.text)
 
 
 def test_guard_url_redirects_to_operating_mode(client):
@@ -1156,7 +1163,7 @@ def test_glance_is_home_not_a_tab(client):
 
 def test_glance_has_mode_switcher_buttons(client):
     """Operating Mode: compact tabs + attached details panel per mode."""
-    t = client.get("/glance").text
+    t = _glance_logic_src(client.get("/glance").text)
     assert 'data-testid="mode-tabs"' in t
     assert 'role="tablist"' in t
     for tid in ("mode-sleep", "mode-wake", "mode-guard", "mode-puppet"):
@@ -1193,7 +1200,7 @@ def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
     """Without ?mode=, pad opens on guardian lifecycle (sleep/active/guard)."""
     from reachy_subconscious_expression_app.webui.routers import glance as glance_mod
     monkeypatch.setattr(glance_mod, "resolve_live_mode", lambda: "sleep")
-    t = client.get("/glance").text
+    t = _glance_logic_src(client.get("/glance").text)
     assert "initial_mode" in t or "sleep" in t
     # Server-rendered pin false → client may follow WS; initial is sleep
     assert 'operatingMode(' in t
@@ -1202,7 +1209,7 @@ def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
 
 def test_glance_query_mode_pins_panel(client):
     """?mode=puppet deep-link shows puppet specifics (legacy /express)."""
-    t = client.get("/glance?mode=puppet").text
+    t = _glance_logic_src(client.get("/glance?mode=puppet").text)
     assert 'data-testid="panel-puppet"' in t
     assert "modePinned" in t
     # Puppet stays open while pinned — lifecycle WS must not bounce to Active
@@ -1216,7 +1223,7 @@ def test_glance_query_mode_pins_panel(client):
 
 def test_puppet_panel_has_tts_input_and_play(client):
     """Puppet tools pad: TTS text field + Speak → /voice/preview."""
-    t = client.get("/glance?mode=puppet").text
+    t = _glance_logic_src(client.get("/glance?mode=puppet").text)
     assert 'data-testid="puppet-tts"' in t
     assert 'data-testid="puppet-tts-input"' in t
     assert 'data-testid="puppet-tts-play"' in t
@@ -1233,7 +1240,7 @@ def test_puppet_panel_has_tts_input_and_play(client):
 
 def test_active_panel_has_persona_picker(client):
     """Persona is Active-mode only: current chip + picker modal wiring."""
-    t = client.get("/glance?mode=active").text
+    t = _glance_logic_src(client.get("/glance?mode=active").text)
     assert 'data-testid="panel-active"' in t
     assert 'data-testid="active-persona"' in t
     assert 'data-testid="active-persona-current"' in t

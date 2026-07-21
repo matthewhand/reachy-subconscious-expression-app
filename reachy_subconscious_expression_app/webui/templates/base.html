@@ -11,6 +11,7 @@
     wsState: null,
     killBusy: false,
     killMsg: null,
+    killPending: false,
     hangBusy: false,
     audioBusy: false,
     audioMsg: null,
@@ -30,9 +31,15 @@
         const b = await r.json().catch(() => ({}));
         this.killMsg = (r.ok && b.ok !== false)
           ? (this.wsConnected
-              ? 'E-stop requested · Guard exits · wake/Active clears latch'
+              ? 'E-stop requested · awaiting motors rest · wake/Active clears'
               : 'E-stop requested · offline — may not run until guardian is up')
           : ('failed: ' + (b.error || r.status || '?'));
+        // Prefer error styling until we see motors_at_rest (request ≠ kill confirmed)
+        if (r.ok && b.ok !== false && this.wsConnected) {
+          this.killPending = true;
+          clearTimeout(this._killPendingT);
+          this._killPendingT = setTimeout(() => { this.killPending = false; }, 15000);
+        }
       } catch (e) { this.killMsg = 'failed: ' + e; }
       finally {
         this.killBusy = false;
@@ -85,8 +92,11 @@
       }
     },
     cycleSfx() {
-      const order = ['off', 'silent', 'sound'];
+      // Never one-tap into mute-all (vol 0%) — that is menu-only.
+      const order = ['silent', 'sound'];
       const cur = this.sfxMode();
+      // If currently mute-all (off), click goes to moves-only first.
+      if (cur === 'off') { this.setSfxMode('silent'); return; }
       const i = Math.max(0, order.indexOf(cur));
       this.setSfxMode(order[(i + 1) % order.length]);
     },
@@ -127,15 +137,14 @@
       return !!(a && a.announce_tts_enabled);
     },
     motorsAtRestChip() {
-      /* Proxy for e-stop / de-energized: motors_at_rest while not SLEEPING.
-         True estop_latched is process-local; this is the honest published signal. */
+      /* Only show when subconscious motor-state is alive AND at rest (not sleep).
+         Missing/stale file used to default rest=true and lie. */
       const st = this.wsState;
-      if (!st) return false;
-      const rest = !!(st.subconscious && st.subconscious.motors_at_rest)
-        || !!(st.signals && st.signals.motor_controller && st.signals.motor_controller.motors_at_rest);
-      if (!rest) return false;
+      if (!st || !st.subconscious || !st.subconscious.alive) return false;
+      if (!st.subconscious.motors_at_rest) return false;
       const sig = (st.signals && st.signals.current_state) || '';
       if (String(sig).toUpperCase() === 'SLEEPING') return false;
+      if (this.killPending) this.killPending = false;
       return true;
     },
     sfxMode() {
@@ -147,7 +156,8 @@
       return 'sound';
     },
     sfxBtnLabel() {
-      return ({ off: 'SFX · mute all', silent: 'SFX · moves only', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
+      // off = master gate off (may or may not be vol 0% latch — menu Mute all is explicit)
+      return ({ off: 'SFX · off', silent: 'SFX · moves only', sound: 'SFX · on' })[this.sfxMode()] || 'SFX';
     },
     audioReady() {
       return !!(this.wsState && this.wsState.header && this.wsState.header.audio);
@@ -443,8 +453,8 @@
                   :aria-checked="sfxMode() === 'off' ? 'true' : 'false'"
                   :class="sfxMode() === 'off' ? 'topbar-sfx__item--active' : ''"
                   @click="setSfxMode('off')">
-            Mute all (vol 0%)
-            <span class="muted">speakers silent — announce, chat &amp; SFX until restored</span>
+            Mute all speakers (vol 0%)
+            <span class="muted">explicit silence — not the same as SFX off (sidecars only)</span>
           </button>
           <button type="button" role="menuitemradio" class="topbar-sfx__item"
                   data-testid="topbar-sfx-silent"
@@ -491,7 +501,7 @@
               x-text="wsState.queue.pending"
               :title="'pending: ' + (wsState.queue.pending||0) + ' (urgent: ' + (wsState.queue.urgent_pending||0) + ')'"></span>
       </button>
-      <button type="button" class="btn topbar-icon-btn"
+      <button type="button" class="btn topbar-icon-btn topbar-hangup-btn"
               data-testid="topbar-hangup"
               :disabled="hangBusy"
               :aria-busy="hangBusy ? 'true' : 'false'"
@@ -499,6 +509,7 @@
               aria-label="Hang up conversation"
               title="End conversation, keep awake (H)">
         <span aria-hidden="true">📵</span>
+        <span class="topbar-icon-label">Hang up</span>
       </button>
       {# Activity diary — dedicated history page, not a main tab. #}
       <a :href="_url('/diary')" href="/diary" class="btn topbar-icon-btn{{ ' active' if page == 'diary' else '' }}"
@@ -514,6 +525,7 @@
          aria-label="Settings"
          {% if in_settings %}aria-current="page"{% endif %}>
         <span aria-hidden="true">⚙</span>
+        <span class="topbar-icon-label">Settings</span>
       </a>
       <button type="button" class="btn-estop"
               data-testid="topbar-terminate-motors"
@@ -528,7 +540,7 @@
       </button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
-            :class="(killMsg && killMsg.indexOf('fail') >= 0) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
+            :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
     </div>
 
     {# Compact live chips: lifecycle + quiet (no voice/announce dump). #}
@@ -552,7 +564,7 @@
                 data-testid="topbar-quiet-enable"
                 @click="toggleQuiet()"
                 title="Quiet 30 min — batch non-critical announces (Q)"
-                aria-label="Enable quiet mode 30 minutes">quiet?</button>
+                aria-label="Enable quiet mode 30 minutes">Quiet 30m</button>
       </template>
       <template x-if="motorsAtRestChip()">
         <span class="chip chip--estop" data-testid="topbar-estop-latch"

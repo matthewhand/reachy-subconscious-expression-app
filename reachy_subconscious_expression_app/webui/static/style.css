@@ -74,6 +74,12 @@ header {
   color: var(--blocked); border-color: #5a2d2d; background: #2a1518;
   font-weight: 600;
 }
+.topbar-icon-label { display: none; }
+.notif-badge {
+  color: #111 !important;
+  background: var(--wip) !important;
+  font-weight: 700;
+}
 
 /* Settings Guard event gallery (not on live glance) */
 .guard-gallery-grid {
@@ -1092,6 +1098,16 @@ summary.collapsible__summary:hover .collapsible__title { color: #fff; }
   .topbar-audio-btn { flex: 1 1 auto; justify-content: center; }
   .btn-estop {
     flex: 1 1 100%; justify-content: center; order: 99;
+  }
+  /* Always-visible emergency STOP strip on phones */
+  .topbar-actions .btn-estop {
+    position: sticky; bottom: 0;
+    z-index: 1001;
+    min-height: 48px;
+    box-shadow: 0 -4px 16px rgba(0,0,0,0.45);
+  }
+  .topbar-icon-label {
+    display: inline; font-size: 11px; margin-left: 4px; font-weight: 600;
   }
   .btn-estop .estop-label-full { display: none; }
   .btn-estop .estop-label-short { display: inline; }

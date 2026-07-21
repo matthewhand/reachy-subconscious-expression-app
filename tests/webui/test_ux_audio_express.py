@@ -76,9 +76,11 @@ def test_base_chrome_has_audio_topbar_controls(client):
     assert 'aria-pressed' in html
     assert 'aria-haspopup="menu"' in html
     assert 'href="/animation_audio"' in html
-    # Honesty: mute-all is full speaker silence (vol 0%), not motion-SFX only
-    assert "Mute all (vol 0%)" in html
+    # Honesty: menu Mute all = speakers vol 0% (not one-tap cycle)
+    assert "Mute all speakers (vol 0%)" in html or "Mute all (vol 0%)" in html
     assert "E-stop requested" in html
+    assert "cycleSfx" in html
+    assert "order = ['silent', 'sound']" in html or "Never one-tap into mute-all" in html
     assert "window.reachyFetch" in html or "window.reachyUrl" in html
     assert 'data-testid="topbar-hotkey-legend"' in html
     assert 'data-testid="mode-consequence"' in html
