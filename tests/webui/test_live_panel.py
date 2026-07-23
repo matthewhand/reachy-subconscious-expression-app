@@ -163,10 +163,18 @@ def test_state_isolated_when_guardian_helper_raises(client, monkeypatch):
 
 def test_signals_tab_renders_m59_panels(client):
     html = client.get("/signals").text
-    # badges moved/hidden in slim live; core lightweight markers remain (ambient, motor, 3d)
+    # badges moved/hidden in slim live; core lightweight markers remain (ambient, motor)
     assert "ambient-chart" in html
     assert "motor_controller" in html
+    # Live 3D moved to Operating Mode → Puppet
+    assert "reachy-3d" not in html
+
+
+def test_puppet_panel_hosts_3d_canvas(client):
+    html = client.get("/glance?mode=puppet").text
+    assert 'data-testid="panel-puppet"' in html
     assert "reachy-3d" in html
+    assert "robot_3d.js" in html
 
 
 def test_motors_tab_renders_m59_estops(client):

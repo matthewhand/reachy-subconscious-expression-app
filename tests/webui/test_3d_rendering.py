@@ -1,12 +1,12 @@
-"""M41 — contract tests for the 3D Reachy Mini rendering in the Signals tab.
+"""M41 — contract tests for the 3D Reachy Mini rendering in Operating Mode → Puppet.
 
 Covers:
   - vendored assets exist on disk (URDF + at least 5 STL meshes + JS libs)
   - HTTP routes serve the URDF + three.js bundle (200 + non-empty)
   - /ws/state payload includes a `joint_positions` field (None is OK when
     the watchdog isn't running)
-  - signals.html includes the `<canvas id="reachy-3d">` element and the four
-    script-tag entrypoints the page wires up
+  - glance.html (Puppet panel) includes the `<canvas id="reachy-3d">` element
+    and the importmap + robot_3d.js entrypoints the page wires up
 
 The tests are pure contract — they don't spin up a browser or render WebGL.
 The screenshot e2e test under tests/e2e/test_capture_screenshots.py is the
@@ -238,19 +238,21 @@ def test_tick_writes_head_pose_via_daemon_fallback(monkeypatch, tmp_path):
     assert f.exists()
 
 
-# NOTE: removed weak conditional-or theater per strategist; single contract-driven below covers functional 3d on signals (asserts both id and script present)
-# (theater tests replaced by fetch + reachy-3d + robot_3d.js assert in the live contract test)
+# NOTE: removed weak conditional-or theater per strategist; single contract-driven
+# below covers functional 3d on Puppet (asserts both id and script present).
 
 
-def test_signals_includes_3d_canvas_and_passes_live_contract(client):
-    """Contract-driven functional test (per strategist): fetch /signals and verify both reachy-3d id AND robot_3d.js script + JS init code are present (drives shipped, failure if stub). No weak cond-or theater.
+def test_puppet_includes_3d_canvas_and_passes_live_contract(client):
+    """Contract-driven: fetch Operating Mode and verify reachy-3d + robot_3d.js
+    + importmap + JS init markers ship for Puppet. No weak cond-or theater.
     """
-    from tests.webui.live_slug_helpers import fetch_live, assert_live_contract
     from reachy_subconscious_expression_app.webui import live_page_contract as contract
     from pathlib import Path
-    html = fetch_live(client, "signals")
+    # Puppet is a mode panel on /glance — not a separate route.
+    html = client.get("/glance?mode=puppet").text
     assert "reachy-3d" in html
     assert "robot_3d.js" in html  # script present for live monitoring
+    assert 'data-testid="panel-puppet"' in html
     # Bare 'three' imports in OrbitControls/URDFLoader need the importmap.
     assert 'type="importmap"' in html
     assert '"three"' in html or '"three":' in html
@@ -258,20 +260,28 @@ def test_signals_includes_3d_canvas_and_passes_live_contract(client):
     # Overlay element robot_3d.js toggles on first frame / failure.
     assert 'id="reachy-3d-overlay"' in html
     assert "r3d-panel" in html
-    # slim live: no full 2D HUD part boxes on Signals
-    assert "hud-box-" not in html
     # drive real shipped JS for init proof (not just filename)
     js_path = Path("reachy_subconscious_expression_app/webui/static/robot_3d.js")
     js = js_path.read_text(encoding="utf-8") if js_path.exists() else ""
     assert "URDFLoader" in js and "requestRender" in js, "3d JS must contain real init/execution"
-    assert_live_contract("signals", html)
-    assert contract.check("signals", html) == []
+    # contract.check includes glance_mode.js companions for data-wiring patterns
+    assert contract.check("glance", html) == []
+    # Source template itself must host the 3D canvas (not only a partial)
+    tmpl = Path("reachy_subconscious_expression_app/webui/templates/glance.html")
+    src = tmpl.read_text(encoding="utf-8")
+    assert 'id="reachy-3d"' in src and "robot_3d.js" in src
 
 
-def test_signals_importmap_maps_three_and_examples(client):
+def test_signals_no_longer_hosts_3d_canvas(client):
+    """3D moved to Puppet; Settings → Signals stays ambient-only."""
+    html = client.get("/signals").text
+    assert "reachy-3d" not in html
+    assert "robot_3d.js" not in html
+
+
+def test_puppet_importmap_maps_three_and_examples(client):
     """Static assert: production 3D dies without importmap for bare 'three'."""
-    from tests.webui.live_slug_helpers import fetch_live
-    html = fetch_live(client, "signals")
+    html = client.get("/glance?mode=puppet").text
     assert 'type="importmap"' in html
     # Vendor paths used by OrbitControls + URDFLoader + STL/Collada loaders.
     for needle in (

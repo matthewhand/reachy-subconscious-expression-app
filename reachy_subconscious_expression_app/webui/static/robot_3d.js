@@ -1,6 +1,6 @@
-// M41 — live 3D Reachy Mini in the Signals tab.
+// M41 — live 3D Reachy Mini in Operating Mode → Puppet.
 //
-// Vanilla ES module (loaded with <script type="module"> from signals.html),
+// Vanilla ES module (loaded with <script type="module"> from glance.html),
 // no React, no build step. Pulls three.js + urdf-loader from /static/vendor
 // via the page's <script type="importmap">.
 //
@@ -135,7 +135,7 @@ function resetAllJoints(robot) {
 
 function bootRobot(canvas) {
   const width = canvas.width || canvas.clientWidth || 640;
-  const height = canvas.height || canvas.clientHeight || 240;
+  const height = canvas.height || canvas.clientHeight || 480;
 
   // `preserveDrawingBuffer: true` keeps the rendered frame readable from
   // canvas.toDataURL() / drawImage(). It's a small perf hit (~5%) but means

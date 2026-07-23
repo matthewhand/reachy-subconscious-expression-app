@@ -346,23 +346,39 @@ function operatingMode(cat, initialMode, modePinned) {
       return !!(this.desiredMode && this.desiredMode !== this.liveMode);
     },
     tabClass(m) {
+      // "live" highlight only when the selected panel IS that lifecycle mode.
+      // Puppet is a tools pad: robot often stays Active — don't paint Active as
+      // "you are still here" while the operator is looking at Puppet.
+      const robotHere = this.liveMode === m;
+      const viewingThis = this.mode === m;
       return {
-        'mode-tab--active': this.mode === m,
-        'mode-tab--live': this.liveMode === m,
+        'mode-tab--active': viewingThis,
+        'mode-tab--live': robotHere && viewingThis,
+        'mode-tab--robot-awake': robotHere && !viewingThis,
         'mode-tab--pending': this.desiredMode === m && this.desiredMode !== this.liveMode,
       };
     },
     badgeFor(m) {
       if (this.desiredMode === m && this.desiredMode !== this.liveMode) return 'switching';
-      if (this.liveMode === m) return 'now';
-      return '';
+      if (this.liveMode !== m) return '';
+      // Robot is in this lifecycle. "now" only when the pad is on that panel too.
+      if (this.mode === m) return 'now';
+      // Operator is on Puppet (or another panel) while robot lifecycle is here.
+      if (m === 'active') return 'awake';
+      if (m === 'sleep') return 'asleep';
+      if (m === 'guard') return 'patrol';
+      return 'live';
     },
     badgeTitle(m) {
       if (this.desiredMode === m && this.desiredMode !== this.liveMode) {
         return 'Switching — waiting for robot';
       }
-      if (this.liveMode === m) return 'Robot is in this mode now';
-      return '';
+      if (this.liveMode !== m) return '';
+      if (this.mode === m) return 'Robot is in this mode now';
+      if (this.mode === 'puppet') {
+        return 'Robot lifecycle is ' + m + ' (Puppet is tools only — not a lifecycle)';
+      }
+      return 'Robot is in ' + m + ' while you view another panel';
     },
     statusLine() {
       if (this.msg) return this.msg;
@@ -497,6 +513,7 @@ function operatingMode(cat, initialMode, modePinned) {
     applyMode(m, pin) {
       this.mode = m;
       if (pin) this.modePinned = true;
+      if (pin) this._syncModeUrl(m);
       if (m !== 'active') this.closePersonaPicker();
       if (m === 'guard') this.startGuardPoll();
       else this.stopGuardPoll();
@@ -663,10 +680,23 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     modeStatusStrip() {
       const view = this.mode || '?', robot = this.liveMode || '?';
+      const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
       if (this.isPending()) return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
-      if (view === 'puppet') return 'Viewing tools · robot: ' + robot.charAt(0).toUpperCase() + robot.slice(1);
-      if (view === robot) return view.charAt(0).toUpperCase() + view.slice(1) + ' · now';
+      // Puppet is not a robot lifecycle — say so so "Active / now" is not misread.
+      if (view === 'puppet') {
+        return 'Puppet tools open · robot lifecycle: ' + cap(robot) + ' (tools only)';
+      }
+      if (view === robot) return cap(view) + ' · now';
       return 'Panel: ' + view + ' · robot: ' + robot;
+    },
+    _syncModeUrl(m) {
+      // Keep ?mode= in the address bar so refresh / share match the open panel.
+      try {
+        const u = new URL(location.href);
+        if (m) u.searchParams.set('mode', m);
+        else u.searchParams.delete('mode');
+        history.replaceState(null, '', u.pathname + u.search + u.hash);
+      } catch (e) { /* noop */ }
     },
     async selectMode(m) {
       if (this.busy || this.isPending()) {
@@ -681,7 +711,7 @@ function operatingMode(cat, initialMode, modePinned) {
       }
       if (m === 'puppet' && this.mode === 'puppet'
           && !this.guardEngaged && this.liveMode !== 'sleep' && !this.busy) {
-        this.msg = 'Tools pad already open · robot ' + (this.liveMode || '?');
+        this.msg = 'Puppet tools already open · robot lifecycle: ' + (this.liveMode || '?');
         return;
       }
       this.applyMode(m, true);
@@ -704,7 +734,8 @@ function operatingMode(cat, initialMode, modePinned) {
             await this._fetch('/control/terminate_conversation', { method: 'POST' });
           } catch (e) {}
           this.applyMode('puppet', true);
-          this.msg = 'Chat ended · tools pad open';
+          this.msg = 'Puppet tools open · chat ended · robot lifecycle: '
+            + (this.liveMode || 'active') + ' (not a mode switch)';
           return;
         }
         this.desiredMode = m;

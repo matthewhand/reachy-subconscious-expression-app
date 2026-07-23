@@ -21,10 +21,10 @@ rotation is left to the on-robot visual inspection (see caveats).
 
 Note on the route: the M49.4 GET /state aggregator (StateResponse) does NOT
 carry signals.joint_positions — that block is surfaced via signals_snapshot()
-over the WebSocket /ws/state (and the /signals HTML page). So the head_pose
-round-trip is asserted against the real live WebSocket, which is the exact
-channel robot_3d.js subscribes to. We additionally hit GET /signals + the
-served /static/robot_3d.js to prove the consumer ships.
+over the WebSocket /ws/state. So the head_pose round-trip is asserted against
+the real live WebSocket, which is the exact channel robot_3d.js subscribes to.
+We additionally hit GET /glance?mode=puppet + the served /static/robot_3d.js
+to prove the consumer ships (3D widget lives under Operating Mode → Puppet).
 """
 
 from __future__ import annotations
@@ -119,16 +119,16 @@ def test_head_pose_round_trips_to_live_ws(live_server, hermetic_joints_file):
     assert jp["antennas"] == pytest.approx(_ANTENNAS)
 
 
-def test_signals_page_ships_direct_head_pose_consumer(live_server, page):
-    """Assertion 2: GET /signals serves 200 and the page wires in
+def test_puppet_page_ships_direct_head_pose_consumer(live_server, page):
+    """Assertion 2: GET /glance?mode=puppet serves 200 and the page wires in
     /static/robot_3d.js, whose served source contains the direct head-pose
     consumer — proving the code that animates the head from the streamed pose
     is actually shipped to the browser.
     """
-    resp = page.goto(f"{live_server}/signals")
+    resp = page.goto(f"{live_server}/glance?mode=puppet")
     assert resp is not None and resp.status == 200
     html = page.content()
-    assert "/static/robot_3d.js" in html, "signals page does not load robot_3d.js"
+    assert "/static/robot_3d.js" in html, "puppet mode does not load robot_3d.js"
 
     # Fetch the served JS through the same stack (rides uvicorn, not the disk).
     js_resp = page.request.get(f"{live_server}/static/robot_3d.js")

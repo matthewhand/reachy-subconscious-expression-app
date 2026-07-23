@@ -79,7 +79,8 @@ def test_signals_renders_hud_with_all_part_boxes(client):
     html = fetch_live(client, "signals")
     # per slim Live + strategy: no hud part boxes in live signals (config in Settings)
     assert 'hud-box-' not in html  # not rendered in live
-    assert 'reachy-3d' in html
+    # Live 3D lives under Operating Mode → Puppet, not Signals
+    assert 'reachy-3d' not in html
     assert 'motor' in html.lower()  # slim live content
 
 

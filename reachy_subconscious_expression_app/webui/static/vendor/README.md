@@ -1,7 +1,7 @@
 # WebUI vendor — third-party JS
 
 Frozen copies of the libraries needed by the WebUI base layout (HTMX + Alpine)
-and by `static/robot_3d.js` (the Signals tab 3D widget, M41). No build step,
+and by `static/robot_3d.js` (the Operating Mode → Puppet 3D widget, M41). No build step,
 no `npm install` — every file here is fetched verbatim from a public CDN and
 committed to the repo so the LAN-first robot works fully offline.
 
@@ -24,7 +24,7 @@ committed to the repo so the LAN-first robot works fully offline.
 
 `three.min.js`, `STLLoader.js`, and `urdf-loader.js` at this directory's root
 are thin re-exports of the canonical paths above. They exist so the script
-tags in `templates/signals.html` can use short paths like
+tags in `templates/glance.html` (Puppet 3D) can use short paths like
 `/static/vendor/three.min.js` even though every library is now ESM-only.
 
 ## Why ESM, not UMD
@@ -33,7 +33,7 @@ Three.js dropped the UMD `build/three.min.js` bundle entirely in r161 (was
 deprecated since r150). 0.181 only ships `build/three.module.min.js` (ESM).
 `urdf-loader@0.12.6` is also ESM-only and uses bare imports like
 `import * as THREE from 'three'`. The browser resolves these via an
-`<script type="importmap">` declared in the page (see `signals.html`); no
+`<script type="importmap">` declared in the page (see `glance.html`); no
 bundler is involved.
 
 ## Refresh procedure

@@ -13,9 +13,11 @@ from typing import List, Dict
 # This is the work queue for atomic per-slug passes (template + ALL its tests).
 # Do not touch a slug until you have rewritten its entire sibling cluster.
 SLUG_SIBLING_TESTS: Dict[str, List[str]] = {
-    "glance": ["tests/webui/test_webui.py"],
-    "overview": [
+    "glance": [
         "tests/webui/test_3d_rendering.py",
+        "tests/webui/test_webui.py",
+    ],
+    "overview": [
         "tests/webui/test_auth_tiers.py",
         "tests/webui/test_express_picker.py",
         "tests/webui/test_motors_tab.py",
@@ -27,7 +29,6 @@ SLUG_SIBLING_TESTS: Dict[str, List[str]] = {
         "tests/webui/test_webui.py",
     ],
     "signals": [
-        "tests/webui/test_3d_rendering.py",
         "tests/webui/test_activations_timeline.py",
         "tests/webui/test_hud_2d.py",
         "tests/webui/test_live_panel.py",
@@ -139,7 +140,14 @@ CONTRACTS: Dict[str, dict] = {
             r'glance_mode\.js',
             r"/personas/select",
             r'data-testid="active-hangup"',
+            # Live 3D Reachy Mini (moved from Settings → Signals)
+            r'data-testid="reachy-3d"',
+            r'id="reachy-3d"',
+            r'robot_3d\.js',
+            r'type="importmap"',
         ],
+        # If the canvas id is present, the live 3d script must load (not a dead placeholder)
+        "required_script_if_id": {"reachy-3d": "robot_3d.js"},
     },
     # Express tab removed — Puppet lives under Operating Mode; keep a stub
     # contract only if template still exists for partials (optional).
@@ -158,8 +166,7 @@ CONTRACTS: Dict[str, dict] = {
             r'snap.*motor_controller|motor_controller',  # real snap binding for motor
             r'Auto-quiet history',
         ],
-        # per strategy: if reachy-3d id present, must load the live 3d script (functional monitoring, not dead placeholder)
-        "required_script_if_id": {"reachy-3d": "robot_3d.js"},
+        # Live 3D moved to Operating Mode → Puppet (glance.html); keep Signals slim.
     },
     # Motors page retired (redirects to Puppet). Keep stub contract so legacy
     # template file, if present, is not gated as a live page.
@@ -304,7 +311,7 @@ def check(slug: str, text: str) -> List[str]:
         for pat in pats:
             if not _has_pattern(wiring_src, pat):
                 errs.append(f"missing required data-wiring pattern: {pat}")
-    # per-slug required script if id present (e.g. signals reachy-3d requires robot_3d.js)
+    # per-slug required script if id present (e.g. glance reachy-3d requires robot_3d.js)
     # Also verify the JS actually contains init/execution code (not dead module)
     req = c.get("required_script_if_id", {})
     for id_val, script_name in req.items():
