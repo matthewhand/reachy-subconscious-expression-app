@@ -111,7 +111,7 @@ def test_overview_shows_state_badge_routing_and_persona_map(client):
     assert 'data-testid="routing-row-tts"' in html
     assert 'data-testid="routing-row-expression_llm"' in html
     assert 'data-testid="mode-status-strip"' in html
-    assert 'modeStatusStrip' in html
+    assert 'unifiedStatus' in html  # mode tips folded into unified status strip
     assert 'data-testid="guard-gallery-caption"' in html
     assert 'tools pad' in html.lower() or 'Tools pad' in html
     assert 'data-testid="top-nav"' not in html
