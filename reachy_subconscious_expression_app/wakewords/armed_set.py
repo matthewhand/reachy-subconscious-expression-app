@@ -249,8 +249,11 @@ def set_armed(armed: list[str], default: str | None = None,
                 f"{STOP_WORD_NAME!r} is the always-on stop-word, not an "
                 "armable wake model")
         if known and name not in known:
-            log.warning("dropping %r from armed (not in library=%s)", name, target_lib)
-            cleaned.remove(name)
+            # Hard-reject unknown names on the write path (WebUI / POST) so
+            # typos surface as 400s. File-read path still drops unknown names
+            # forgivingly so a hand-edited store cannot brick wake routing.
+            raise ValueError(
+                f"unknown wake model {name!r} (not in library={target_lib})")
     if not cleaned:
         raise ValueError(
             f"after filtering for library={target_lib}, no armed models left")

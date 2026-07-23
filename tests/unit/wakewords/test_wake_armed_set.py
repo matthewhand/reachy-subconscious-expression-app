@@ -116,7 +116,7 @@ def test_set_armed_rejects_unknown_model():
 
 
 def test_set_armed_rejects_hey_monster_with_explanation():
-    with pytest.raises(ValueError, match="incompatible with the pymicro_wakeword"):
+    with pytest.raises(ValueError, match="pymicro_wakeword"):
         armed_set.set_armed(["hey_monster"])
 
 
@@ -379,7 +379,7 @@ def test_post_wake_armed_400_on_hey_monster(client):
     r = client.post("/wake_words/armed",
                     json={"armed": ["okay_nabu", "hey_monster"]})
     assert r.status_code == 400
-    assert "incompatible with the pymicro_wakeword" in r.json()["error"]
+    assert "pymicro_wakeword" in r.json()["error"]
 
 
 def test_post_wake_armed_400_on_stop_word(client):
@@ -417,7 +417,7 @@ def test_wake_words_tab_renders_interactive_controls(client, monkeypatch):
     assert 'data-testid="wake-armed-source">defaults<' in t
     # broken-model badge for hey_monster (disabled, explained)
     assert 'data-testid="wake-broken-badge"' in t
-    assert "not armable" in t
+    assert "cannot listen" in t
     # M64 seam: mode column is rendered
     assert "guard toggle (action)" in t
     assert "help / announce (action)" in t

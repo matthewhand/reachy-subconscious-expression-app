@@ -1196,6 +1196,91 @@ def test_glance_has_mode_switcher_buttons(client):
     assert '/static/mode-poses/puppet.jpg' in t
 
 
+def test_sleep_panel_hosts_wake_word_pad(client):
+    """Sleep tab surfaces arm/default + mic listen (not only routing chips)."""
+    t = _glance_logic_src(client.get("/glance?mode=sleep").text)
+    assert 'data-testid="panel-sleep"' in t
+    assert 'data-testid="sleep-wake-pad"' in t
+    assert 'data-testid="sleep-listening"' in t
+    assert 'data-testid="sleep-wake-list"' in t
+    assert 'data-testid="sleep-wake-save"' in t
+    assert 'data-testid="sleep-wake-inject"' in t
+    assert 'data-testid="sleep-wake-settings-link"' in t
+    # Per-word arm toggles use Listening / Not listening (not off/armed jargon)
+    assert "Not listening" in t
+    assert "Listening" in t
+    assert "sleep-wake-arm__idle" in t
+    assert "sleep-wake-arm__live" in t
+    # Route legend + labels: action words (guard/help) vs chat
+    assert 'data-testid="sleep-wake-route-legend"' in t
+    assert "Not every word opens chat" in t
+    assert "wakeRouteShort" in t or "wakeRoute" in t
+    assert "sleep-wake-route" in t
+    assert "Guard toggle" in t
+    assert "wakeActionWords" in t
+    # Logic lives in glance_mode.js companion
+    assert "loadWakePad" in t
+    assert "wakeSave" in t
+    assert "/wake_words/armed" in t
+    assert "setWakeListening" in t
+    assert "/listening" in t
+    # Live-page policy: arm toggles are buttons, not form checkboxes
+    from pathlib import Path
+    glance_src = Path(
+        "reachy_subconscious_expression_app/webui/templates/glance.html"
+    ).read_text()
+    assert 'type="checkbox"' not in glance_src
+    assert "<select" not in glance_src
+    # Per-word primary button labels are Listening / Not listening, not Off/Armed
+    arm_block_start = glance_src.find("sleep-wake-arm__idle")
+    arm_block_end = glance_src.find("sleep-wake-name", arm_block_start)
+    assert arm_block_start > 0 and arm_block_end > arm_block_start
+    arm_block = glance_src[arm_block_start:arm_block_end]
+    assert "Not listening" in arm_block
+    assert "Listening" in arm_block
+    # Avoid old jargon as the visible primary labels on per-word toggles
+    assert ">Off<" not in arm_block and ">Armed<" not in arm_block
+    assert ">off<" not in arm_block and ">armed<" not in arm_block
+
+
+def test_wake_armed_payload_includes_route_labels(client):
+    """GET /wake_words/armed exposes per-word action/chat routing for Sleep pad."""
+    r = client.get("/wake_words/armed")
+    assert r.status_code == 200
+    body = r.json()
+    assert "routes" in body
+    assert "action_words" in body
+    assert body["action_words"].get("guard")  # e.g. alexa
+    assert body["action_words"].get("help")   # e.g. okay_computer
+    routes = body["routes"]
+    assert isinstance(routes, dict) and routes
+    # Every route entry carries kind + operator labels for the Sleep pad
+    for name, meta in routes.items():
+        assert isinstance(meta, dict), name
+        assert "kind" in meta and meta["kind"], f"{name} missing kind"
+        assert "short" in meta and meta["short"], f"{name} missing short"
+        assert "label" in meta, f"{name} missing label"
+    guard_id = body["action_words"]["guard"]
+    help_id = body["action_words"]["help"]
+    if guard_id in routes:
+        assert routes[guard_id]["kind"] == "guard"
+        assert "guard" in routes[guard_id]["short"].lower()
+    if help_id in routes:
+        assert routes[help_id]["kind"] == "help"
+    # Chat-like models (persona chat) expose kind=chat when present in library
+    chat_routes = {
+        n: meta for n, meta in routes.items() if meta.get("kind") == "chat"
+    }
+    if chat_routes:
+        for n, meta in chat_routes.items():
+            assert meta["kind"] == "chat"
+            assert "chat" in (meta.get("label") or "").lower()
+            assert meta.get("short")
+    else:
+        # Library with zero chat models is unusual; still require non-empty routes
+        assert routes
+
+
 def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
     """Without ?mode=, pad opens on guardian lifecycle (sleep/active/guard)."""
     from reachy_subconscious_expression_app.webui.routers import glance as glance_mod

@@ -180,6 +180,24 @@ def test_uat_glance_mode_panels_present(client):
         assert f'data-testid="{tid}"' in t, tid
 
 
+def test_uat_sleep_mode_hosts_wake_word_pad(client):
+    """Sleep operator surface: wake-word pad + listening labels + route legend."""
+    t = client.get("/glance?mode=sleep").text
+    for tid in (
+        "sleep-wake-pad",
+        "sleep-wake-list",
+        "sleep-wake-route-legend",
+        "sleep-listening",
+        "sleep-wake-save",
+    ):
+        assert f'data-testid="{tid}"' in t, tid
+    # Per-word state labels (not off/armed jargon as primary button text)
+    assert "Not listening" in t
+    assert "Listening" in t
+    # Pad wired via companion script (API path lives there, not in HTML)
+    assert "glance_mode.js" in t
+
+
 def test_uat_topbar_safety_chrome(client):
     t = client.get("/glance").text
     for tid in ("topbar-terminate-motors", "topbar-hangup", "topbar-estop-latch",

@@ -256,6 +256,21 @@ function operatingMode(cat, initialMode, modePinned) {
     notifyExpression: true,
     notifyExpressionBusy: false,
     notifyExpressionMsg: null,
+    // Sleep-panel wake-word pad (armed set + mic master). Full engine/threshold
+    // editor stays on Settings → Wake words (live pages forbid form controls).
+    wakeArmed: [],
+    wakeAvailable: [],
+    wakeDefault: null,
+    wakeLibrary: null,
+    wakeSource: null,
+    wakeBroken: {},
+    wakeStopWord: 'stop',
+    wakeRoutes: {},       // name -> {kind, label, short}
+    wakeActionWords: {},  // {help, guard} model ids
+    wakeListening: true,
+    wakeBusy: false,
+    wakeMsg: null,
+    wakeOk: null,
     _pendingSince: null,
     _pendingTimer: null,
     init() {
@@ -265,6 +280,7 @@ function operatingMode(cat, initialMode, modePinned) {
       if (!window.__lastWsState) this.refreshFromState();
       this.loadCurrentPersona();
       this.loadNotifyExpression();
+      this.loadWakePad();
     },
     destroy() {
       this.stopGuardPoll();
@@ -517,6 +533,153 @@ function operatingMode(cat, initialMode, modePinned) {
       if (m !== 'active') this.closePersonaPicker();
       if (m === 'guard') this.startGuardPoll();
       else this.stopGuardPoll();
+      if (m === 'sleep') this.loadWakePad();
+    },
+    // ---- Sleep wake-word pad ------------------------------------------------
+    wakeModels() {
+      const stop = this.wakeStopWord || 'stop';
+      return (this.wakeAvailable || []).filter((n) => n && n !== stop);
+    },
+    wakeIsArmed(n) {
+      return (this.wakeArmed || []).indexOf(n) >= 0;
+    },
+    wakeIsBroken(n) {
+      return !!(this.wakeBroken && this.wakeBroken[n]);
+    },
+    wakeRoute(n) {
+      const r = (this.wakeRoutes && this.wakeRoutes[n]) || null;
+      return r || { kind: 'other', label: '…', short: '…' };
+    },
+    wakeRouteShort(n) {
+      return this.wakeRoute(n).short || this.wakeRoute(n).label || '…';
+    },
+    wakeRouteKind(n) {
+      return this.wakeRoute(n).kind || 'other';
+    },
+    wakeArmedCountLabel() {
+      const a = (this.wakeArmed || []).length;
+      const t = this.wakeModels().length;
+      if (!t && !a) return this.wakeBusy ? ' · loading…' : '';
+      return ' · listening for ' + a + ' of ' + t;
+    },
+    async loadWakePad() {
+      try {
+        const [armedR, listenR] = await Promise.all([
+          this._fetch('/wake_words/armed'),
+          this._fetch('/listening'),
+        ]);
+        if (armedR.ok) {
+          const j = await armedR.json();
+          this.wakeArmed = Array.isArray(j.armed) ? j.armed.slice() : [];
+          this.wakeAvailable = Array.isArray(j.available) ? j.available.slice() : [];
+          this.wakeDefault = j.default || null;
+          this.wakeLibrary = j.library || null;
+          this.wakeSource = j.source || null;
+          this.wakeBroken = (j.broken && typeof j.broken === 'object') ? j.broken : {};
+          this.wakeStopWord = j.stop_word || 'stop';
+          this.wakeRoutes = (j.routes && typeof j.routes === 'object') ? j.routes : {};
+          this.wakeActionWords = (j.action_words && typeof j.action_words === 'object')
+            ? j.action_words : {};
+        }
+        if (listenR.ok) {
+          const lj = await listenR.json();
+          if (lj && typeof lj.enabled === 'boolean') this.wakeListening = lj.enabled;
+        }
+      } catch (e) {
+        this.wakeOk = false;
+        this.wakeMsg = 'Could not load wake words';
+      }
+    },
+    wakeToggle(n) {
+      if (!n || this.wakeBusy || this.wakeIsBroken(n)) return;
+      if (this.wakeIsArmed(n)) {
+        if (this.wakeArmed.length <= 1) {
+          this.wakeOk = false;
+          this.wakeMsg = 'Keep at least one word on Listening';
+          return;
+        }
+        this.wakeArmed = this.wakeArmed.filter((x) => x !== n);
+        if (this.wakeDefault === n) this.wakeDefault = this.wakeArmed[0] || null;
+      } else {
+        this.wakeArmed = this.wakeArmed.concat([n]);
+        if (!this.wakeDefault) this.wakeDefault = n;
+      }
+      this.wakeMsg = 'Unsaved — click Save listening set';
+      this.wakeOk = null;
+    },
+    wakeSetDefault(n) {
+      if (!n || !this.wakeIsArmed(n) || this.wakeIsBroken(n)) return;
+      this.wakeDefault = n;
+      this.wakeMsg = 'Unsaved — click Save listening set';
+      this.wakeOk = null;
+    },
+    async wakeSave() {
+      if (this.wakeBusy) return;
+      if (!this.wakeArmed.length) {
+        this.wakeOk = false;
+        this.wakeMsg = 'Keep at least one word on Listening';
+        return;
+      }
+      this.wakeBusy = true;
+      this.wakeMsg = null;
+      this.wakeOk = null;
+      try {
+        const r = await this._fetch('/wake_words/armed', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            armed: this.wakeArmed,
+            default: this.wakeDefault || null,
+            library: this.wakeLibrary || null,
+          }),
+        });
+        const b = await r.json().catch(() => ({}));
+        this.wakeOk = !!(r.ok && b.ok !== false);
+        this.wakeMsg = this.wakeOk
+          ? 'Saved ✓ — mic will listen for these words within ~2 s'
+          : (b.error || ('Save failed (' + r.status + ')'));
+        if (this.wakeOk) {
+          if (Array.isArray(b.armed)) this.wakeArmed = b.armed.slice();
+          if (b.default) this.wakeDefault = b.default;
+          if (b.library) this.wakeLibrary = b.library;
+          if (b.source) this.wakeSource = b.source;
+          if (b.broken && typeof b.broken === 'object') this.wakeBroken = b.broken;
+        }
+      } catch (e) {
+        this.wakeOk = false;
+        this.wakeMsg = 'Save failed: ' + e;
+      } finally {
+        this.wakeBusy = false;
+      }
+    },
+    async setWakeListening(on) {
+      if (this.wakeBusy) return;
+      const prev = this.wakeListening;
+      this.wakeListening = !!on;
+      this.wakeBusy = true;
+      this.wakeMsg = null;
+      try {
+        const r = await this._fetch('/listening', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const b = await r.json().catch(() => ({}));
+        if (!r.ok || b.ok === false) {
+          this.wakeListening = prev;
+          this.wakeOk = false;
+          this.wakeMsg = b.error || 'Mic toggle failed';
+        } else {
+          this.wakeOk = true;
+          this.wakeMsg = on ? 'Mic listen on' : 'Mic listen off — voice wake paused';
+        }
+      } catch (e) {
+        this.wakeListening = prev;
+        this.wakeOk = false;
+        this.wakeMsg = 'Mic toggle failed: ' + e;
+      } finally {
+        this.wakeBusy = false;
+      }
     },
     startGuardPollIfNeeded() {
       if (this.mode === 'guard') this.startGuardPoll();

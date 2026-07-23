@@ -159,6 +159,97 @@ header {
   margin-top: 14px; padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+
+/* Sleep-panel wake-word pad — clear Listening? / Word / Does / Default columns.
+   Arm control is a two-state group ("Not listening" | "Listening"), not "off/armed". */
+.sleep-wake-list {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 8px 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.sleep-wake-head {
+  display: none; /* shown ≥720px as column headers */
+  gap: 8px; padding: 0 8px 2px;
+  color: var(--muted); font-size: 10px; text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.sleep-wake-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+.sleep-wake-row--armed {
+  border-color: rgba(132, 214, 138, 0.5);
+  background: rgba(132, 214, 138, 0.07);
+}
+.sleep-wake-row--idle {
+  opacity: 0.78;
+}
+.sleep-wake-arm {
+  flex: 0 0 auto;
+}
+.sleep-wake-arm .btn-group__btn {
+  min-height: 32px; font-size: 11px; padding: 4px 8px;
+}
+/* Selected state colors: idle = muted, listening = green success */
+.sleep-wake-arm__idle--on {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: var(--muted) !important;
+  font-weight: 600;
+}
+.sleep-wake-arm__live--on {
+  background: rgba(132, 214, 138, 0.22) !important;
+  color: var(--ok) !important;
+  font-weight: 700;
+}
+.sleep-wake-name {
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
+  flex: 0 1 auto; min-width: 5em;
+}
+.sleep-wake-route {
+  font-size: 12px; font-weight: 600;
+  color: var(--muted);
+  flex: 1 1 10em;
+  min-width: 0;
+}
+.sleep-wake-route--chat { color: var(--accent, #7eb6ff); }
+.sleep-wake-route--guard { color: var(--ok); }
+.sleep-wake-route--help { color: var(--wip, #e6c07b); }
+.sleep-wake-route--ha_assist { color: var(--muted); font-style: italic; }
+.sleep-wake-default {
+  flex: 0 0 auto; min-width: 5.5em;
+  display: flex; align-items: center; justify-content: flex-end;
+}
+.sleep-wake-default-badge {
+  display: inline-block;
+  font-size: 11px; font-weight: 700;
+  color: var(--accent, #7eb6ff);
+  letter-spacing: 0.02em;
+}
+.sleep-wake-row--guard.sleep-wake-row--armed {
+  border-color: rgba(132, 214, 138, 0.65);
+}
+.sleep-wake-row--help.sleep-wake-row--armed {
+  border-color: rgba(230, 192, 123, 0.55);
+}
+.sleep-wake-row--action .sleep-wake-name { font-weight: 700; }
+@media (min-width: 720px) {
+  .sleep-wake-head {
+    display: grid;
+    grid-template-columns: minmax(11em, 12.5em) minmax(6em, 1fr) minmax(8em, 1.4fr) 6em;
+    align-items: end;
+  }
+  .sleep-wake-row {
+    display: grid;
+    grid-template-columns: minmax(11em, 12.5em) minmax(6em, 1fr) minmax(8em, 1.4fr) 6em;
+    align-items: center;
+    gap: 8px;
+  }
+  .sleep-wake-default { justify-content: flex-start; }
+}
 .btn-group {
   display: inline-flex; flex-wrap: wrap; gap: 0;
   border: 1px solid var(--border); border-radius: var(--radius-sm);

@@ -179,6 +179,30 @@ def register(app) -> None:
         lib = armed_set.effective_library()
         lib_source = "file" if armed_set.library_override() is not None else "default"
         names = sorted(list_models(library=lib).keys())
+        # What saying each word *does* (action words + chat/ha_assist routing).
+        # Presentation via capabilities.wake_mode_for — same seam as the Wake
+        # Words settings table. Action words (help / guard) are NOT in modes.
+        from reachy_subconscious_expression_app.core.capabilities import (
+            GUARD_WAKE_MODEL,
+            HELP_WAKE_MODEL,
+            wake_mode_for,
+        )
+        routes: dict[str, dict] = {}
+        for n in names:
+            label = wake_mode_for(n)
+            if n == HELP_WAKE_MODEL:
+                kind, short = "help", "Help / announce"
+            elif n == GUARD_WAKE_MODEL:
+                kind, short = "guard", "Guard toggle"
+            elif n == STOP_WORD_NAME:
+                kind, short = "stop", "Stop word"
+            elif "ha_assist" in label.lower() or "falls back" in label.lower():
+                kind, short = "ha_assist", "HA assist → chat"
+            elif label.startswith("chat"):
+                kind, short = "chat", label  # "chat — Persona"
+            else:
+                kind, short = "other", label or "unassigned"
+            routes[n] = {"kind": kind, "label": label, "short": short}
         return {
             "armed": resolved,
             "default": default,
@@ -193,6 +217,14 @@ def register(app) -> None:
             # before mode resolution and cannot be re-pointed.
             "modes": mode_map.effective_modes(),
             "mode_options": list(mode_map.MODES),
+            # Full operator-facing "what does this word do?" map (includes
+            # action words). Sleep pad + any consumer of /wake_words/armed.
+            "routes": routes,
+            # Known action bindings so UIs can highlight them without hardcoding.
+            "action_words": {
+                "help": HELP_WAKE_MODEL,
+                "guard": GUARD_WAKE_MODEL,
+            },
             "thresholds": {},
         }
 
@@ -248,8 +280,21 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.wakewords import armed_set
 
         try:
-            armed_set.set_armed(body.armed, default=body.default, library=body.library,
-                                thresholds=body.thresholds)
+            # set_armed validates + persists armed/default/library. Per-model
+            # thresholds are accepted on the body for forward-compat with the
+            # Settings table, but are not yet a first-class armed_set field —
+            # pass them only when the writer supports them (never TypeError).
+            kwargs: dict = {
+                "default": body.default,
+                "library": body.library,
+            }
+            import inspect as _inspect
+            if (
+                body.thresholds is not None
+                and "thresholds" in _inspect.signature(armed_set.set_armed).parameters
+            ):
+                kwargs["thresholds"] = body.thresholds
+            armed_set.set_armed(body.armed, **kwargs)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)

@@ -91,8 +91,147 @@
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">
-          Motors at rest. Wake-word only — or tap <strong>Active</strong> to chat.
+          Motors at rest. <strong>Wake words</strong> below are what can bring the robot back —
+          or tap <strong>Active</strong> to chat without a voice cue.
         </p>
+
+        <div class="mode-panel__section" data-testid="sleep-wake-pad" style="margin-top:8px;padding-top:0;border-top:0">
+          <div class="stack-row" style="justify-content:space-between">
+            <div>
+              <strong style="font-size:12px">Wake words</strong>
+              <span class="muted text-meta" data-testid="sleep-wake-count"
+                    x-text="wakeArmedCountLabel()"></span>
+            </div>
+            <a class="mode-panel__config-link text-meta" data-testid="sleep-wake-settings-link"
+               :href="_url('/wake_words')" href="/wake_words"
+               title="Engine, thresholds, per-word mode routing">Full settings</a>
+          </div>
+
+          <div class="stack-row" data-testid="sleep-listening" style="margin-top:8px">
+            <span class="field-label" style="margin:0" title="Master mic switch — off ignores all wake words without forgetting the armed set">Mic listen</span>
+            <div class="btn-group" role="group" aria-label="Wake-word mic">
+              <button type="button" class="btn btn-group__btn" data-testid="sleep-listening-off"
+                      :class="!wakeListening ? 'btn-group__btn--selected' : ''"
+                      :disabled="wakeBusy"
+                      @click="setWakeListening(false)">Off</button>
+              <button type="button" class="btn btn-group__btn" data-testid="sleep-listening-on"
+                      :class="wakeListening ? 'btn-group__btn--selected' : ''"
+                      :disabled="wakeBusy"
+                      @click="setWakeListening(true)">On</button>
+            </div>
+            <span class="muted text-meta" x-show="!wakeListening" x-cloak data-testid="sleep-listening-hint">
+              Mic paused — use Active tab or Inject wake
+            </span>
+          </div>
+
+          <div class="meta text-meta" style="margin:6px 0" data-testid="sleep-wake-meta"
+               x-show="wakeLibrary || wakeSource" x-cloak>
+            Engine <strong x-text="wakeLibrary || '…'"></strong>
+            · source <span x-text="wakeSource || '…'"></span>
+            · default <code x-text="wakeDefault || '—'"></code>
+          </div>
+          <p class="muted text-meta" data-testid="sleep-wake-route-legend" style="margin:0 0 6px">
+            Not every word opens chat.
+            <span x-show="wakeActionWords.guard" x-cloak>
+              <code x-text="wakeActionWords.guard"></code> → <strong>Guard toggle</strong> ·
+            </span>
+            <span x-show="wakeActionWords.help" x-cloak>
+              <code x-text="wakeActionWords.help"></code> → <strong>Help / announce</strong> ·
+            </span>
+            others → chat (persona) or HA assist. No voice path into Puppet (tools pad only).
+          </p>
+
+          <div class="sleep-wake-list" data-testid="sleep-wake-list">
+            <div class="sleep-wake-head text-meta" aria-hidden="true">
+              <span class="sleep-wake-head__listen">Listening?</span>
+              <span class="sleep-wake-head__word">Word</span>
+              <span class="sleep-wake-head__route">What it does</span>
+              <span class="sleep-wake-head__default">Default</span>
+            </div>
+            <template x-for="n in wakeModels()" :key="n">
+              <div class="sleep-wake-row"
+                   :class="{
+                     'sleep-wake-row--armed': wakeIsArmed(n),
+                     'sleep-wake-row--idle': !wakeIsArmed(n),
+                     'sleep-wake-row--guard': wakeRouteKind(n)==='guard',
+                     'sleep-wake-row--help': wakeRouteKind(n)==='help',
+                     'sleep-wake-row--action': wakeRouteKind(n)==='guard' || wakeRouteKind(n)==='help',
+                   }"
+                   :data-name="n"
+                   :data-route-kind="wakeRouteKind(n)"
+                   :data-armed="wakeIsArmed(n) ? '1' : '0'">
+                {# Two-way state toggle — "Not listening" | "Listening" (not off/armed jargon) #}
+                <div class="btn-group sleep-wake-arm" role="group"
+                     :aria-label="'Listening for ' + n">
+                  <button type="button" class="btn btn-group__btn sleep-wake-arm__idle"
+                          :class="!wakeIsArmed(n) ? 'btn-group__btn--selected sleep-wake-arm__idle--on' : ''"
+                          :disabled="wakeBusy || wakeIsBroken(n)"
+                          :aria-pressed="(!wakeIsArmed(n)).toString()"
+                          :data-testid="'sleep-wake-disarm-' + n"
+                          @click="wakeIsArmed(n) && wakeToggle(n)"
+                          title="Stop listening for this word">
+                    Not listening
+                  </button>
+                  <button type="button" class="btn btn-group__btn sleep-wake-arm__live"
+                          :class="wakeIsArmed(n) ? 'btn-group__btn--selected sleep-wake-arm__live--on' : ''"
+                          :disabled="wakeBusy || wakeIsBroken(n)"
+                          :aria-pressed="wakeIsArmed(n).toString()"
+                          :data-testid="'sleep-wake-arm-' + n"
+                          @click="!wakeIsArmed(n) && wakeToggle(n)"
+                          title="Listen for this word on the mic">
+                    Listening
+                  </button>
+                </div>
+                <span class="sleep-wake-name" x-text="n"></span>
+                <span class="sleep-wake-route"
+                      :class="'sleep-wake-route--' + wakeRouteKind(n)"
+                      :data-testid="'sleep-wake-route-' + n"
+                      :title="wakeRoute(n).label || ''"
+                      x-text="wakeRouteShort(n)"></span>
+                <div class="sleep-wake-default">
+                  <span class="sleep-wake-default-badge" x-show="wakeDefault === n" x-cloak
+                        :data-testid="'sleep-wake-default-badge-' + n"
+                        title="This is the default wake word">★ Default</span>
+                  <button type="button" class="btn btn--small btn--ghost"
+                          x-show="wakeIsArmed(n) && wakeDefault !== n" x-cloak
+                          :disabled="wakeBusy || wakeIsBroken(n)"
+                          :data-testid="'sleep-wake-default-' + n"
+                          @click="wakeSetDefault(n)"
+                          title="Prefer this word when a default is needed">
+                    Make default
+                  </button>
+                  <span class="muted text-meta" x-show="!wakeIsArmed(n)" x-cloak>—</span>
+                </div>
+                <span class="chip chip--blocked text-meta" x-show="wakeIsBroken(n)" x-cloak
+                      x-text="'broken — cannot arm'"></span>
+              </div>
+            </template>
+            <div class="muted text-meta" x-show="!wakeModels().length && !wakeBusy" x-cloak
+                 data-testid="sleep-wake-empty">No models for this engine — open Full settings.</div>
+          </div>
+
+          <div class="stack-row" style="margin-top:8px">
+            <button type="button" class="btn btn--primary" data-testid="sleep-wake-save"
+                    :disabled="wakeBusy || !wakeArmed.length"
+                    @click="wakeSave()"
+                    title="Apply which words the mic listens for — takes ~2s">Save listening set</button>
+            <button type="button" class="btn btn--ghost" data-testid="sleep-wake-inject"
+                    :disabled="wakeBusy || busy || isPending()"
+                    @click="simulateWake()"
+                    title="LIVE: may start a real conversation">Inject wake (test)</button>
+            <button type="button" class="btn" data-testid="sleep-wake-refresh"
+                    :disabled="wakeBusy"
+                    @click="loadWakePad()">Refresh</button>
+          </div>
+          <div class="text-meta" role="status" aria-live="polite" data-testid="sleep-wake-msg"
+               :class="wakeOk===false ? 't-danger' : 'muted'"
+               x-text="wakeMsg"></div>
+          <p class="muted text-meta" style="margin:6px 0 0">
+            At least one model must stay armed. Thresholds, engine (micro/open), and per-word mode
+            routing live under <a class="mode-panel__config-link" :href="_url('/wake_words')" href="/wake_words">Settings → Wake words</a>.
+          </p>
+        </div>
+
         <div class="mode-panel__routing" data-testid="sleep-routing">
           <span class="field-label">Wake listen · routes = setup, not health</span>
           {{ routing_chips(routing, ROUTING_SLEEP_ENGINES,

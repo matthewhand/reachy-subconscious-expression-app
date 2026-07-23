@@ -4,18 +4,22 @@
 
 <section>
   <h2>Wake words</h2>
-  <p class="muted">Bundled on-device wake-word models (engine configurable via selector above: pymicro_wakeword TFLite or pyopen_wakeword ONNX). The guardian's listener loads every armed model simultaneously and any of them can wake the robot.</p>
+  <p class="muted">Bundled on-device wake-word models (engine configurable via selector above: pymicro_wakeword TFLite or pyopen_wakeword ONNX). The guardian's listener loads every Listening model simultaneously and any of them can wake the robot.</p>
   <p class="muted">
-    Arm/disarm models, pick default, choose engine, and tune per-model detection threshold (higher = stricter/less sensitive; default 0.98 very high bar).
-    Saves persist to the file-backed armed-set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian re-arms the
-    listener live (typically &lt;2&nbsp;s, no restart). Thresholds are the new base the sleep curve raises from. Precedence for armed: this page's saved set
+    Toggle Listening on/off per word, pick default, choose engine, and tune per-model detection threshold (higher = stricter/less sensitive; default 0.98 very high bar).
+    Saves persist to the file-backed listening set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian reloads the
+    listener live (typically &lt;2&nbsp;s, no restart). Thresholds are the new base the sleep curve raises from. Precedence for the listening set: this page's saved set
     &gt; the <code>REACHY_WAKE_MODELS</code> env var &gt; the built-in default set.
-    Library pref saved with it. Current armed source: <code data-testid="wake-armed-source">{{ armed_source }}</code>.
-    <code>stop</code> is always loaded as the stop-word, never armable.
+    Library pref saved with it. Current listening source: <code data-testid="wake-armed-source">{{ armed_source }}</code>.
+    <code>stop</code> is always loaded as the stop-word, never toggleable.
+  </p>
+  <p class="muted" style="font-size:12px" data-testid="wake-route-legend">
+    Not every word opens chat. Some words are actions (Guard toggle, Help announce), not chat —
+    others route to a chat persona (or HA assist). Full per-word routing is in the table below.
   </p>
 </section>
 
-<!-- M67 — interactive armed-set editor. State lives in this Alpine component
+<!-- M67 — interactive listening-set editor. State lives in this Alpine component
      (seeded server-side); Save POSTs the whole set to /wake_words/armed with
      merge-free replace semantics. At least one model must stay armed (the
      server 400s otherwise); the default radio is constrained to armed rows
@@ -48,7 +52,7 @@
           body: JSON.stringify({ armed: this.armed, default: this.def || null, library: this.library || null, thresholds: this.thresholds }) });
         const b = await r.json();
         this.ok = r.ok && b.ok;
-        this.msg = this.ok ? 'saved ✓ — listener re-arms within ~2 s'
+        this.msg = this.ok ? 'saved ✓ — listener updates within ~2 s'
                            : (b.error || 'rejected');
         if (this.ok && b.library) this.library = b.library;
         if (this.ok && b.armed) this.armed = b.armed;
@@ -76,7 +80,7 @@
   }">
   <div class="meta" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
     <strong data-testid="wake-armed-count"
-            x-text="armed.length + ' of {{ words | selectattr('is_stop', 'false') | list | length }} models armed'"></strong>
+            x-text="armed.length + ' of {{ words | selectattr('is_stop', 'false') | list | length }} listening'"></strong>
     <span class="muted" style="font-size:12px">default: <code x-text="def || '—'"></code></span>
     <span class="muted" style="font-size:11px">engine: <code x-text="library || '—'"></code> <span x-text="'(source: ' + library_source + ')'"></span></span>
   </div>
@@ -95,7 +99,7 @@
   <div class="scroll-x">
   <table class="wake-words">
     <thead>
-      <tr><th>Armed</th><th>Default</th><th>Wake word</th><th>Persona</th><th>Mode</th><th>Library</th><th>Threshold</th><th>Status</th></tr>
+      <tr><th>Listening?</th><th>Default</th><th>Wake word</th><th>Persona</th><th>What it does</th><th>Library</th><th>Threshold</th><th>Status</th></tr>
     </thead>
     <tbody>
       {% for w in words %}
@@ -178,12 +182,12 @@
           </td>
           <td>
             {% if w.broken %}
-              {{ state_badge('error', 'broken — not armable', testid='wake-broken-badge') }}
+              {{ state_badge('error', 'broken — cannot listen', testid='wake-broken-badge') }}
             {% elif w.is_stop %}
               {{ state_badge('active', 'stop-word (always on)') }}
             {% else %}
               <span class="badge on-device">🤖</span>
-              <span x-text="isArmed('{{ w.name }}') ? 'armed' : 'available'"></span>
+              <span x-text="isArmed('{{ w.name }}') ? 'Listening' : 'Not listening'"></span>
             {% endif %}
           </td>
         </tr>
@@ -197,37 +201,37 @@
   <div class="actions">
     <button type="button" class="btn btn--primary" @click="save()"
             :disabled="armed.length === 0"
-            :title="armed.length === 0 ? 'Arm at least one wake word first' : ''"
-            data-testid="wake-save">Save armed set</button>
+            :title="armed.length === 0 ? 'Keep at least one word on Listening' : ''"
+            data-testid="wake-save">Save listening set</button>
     <span class="t-danger" style="font-size:12px" x-show="armed.length === 0"
-          data-testid="wake-empty-warn">At least one wake word must stay armed.</span>
+          data-testid="wake-empty-warn">Keep at least one word on Listening</span>
     <span data-testid="wake-save-msg" x-show="msg" x-transition
           :class="ok ? 't-ok' : 't-danger'" style="font-size:12px"
           x-text="msg" aria-live="polite"></span>
   </div>
   <p class="muted" style="font-size:11px">
-    At least one model must stay armed. <code>hey_monster</code> (Boris) is
+    Keep at least one word on Listening. <code>hey_monster</code> (Boris) is
     known-broken — its bundled .tflite is incompatible with the
-    microWakeWord (pymicro_wakeword) runtime — and cannot be armed until a replacement model
+    microWakeWord (pymicro_wakeword) runtime — and cannot be set to Listening until a replacement model
     ships; the Boris persona stays selectable on the Personas tab. The
-    <em>Mode</em> column is LIVE: each non-action wake-word routes to a
+    <em>What it does</em> column is LIVE: each non-action wake-word routes to a
     mode — <code>expressive_chat</code> (the realtime-LLM conversation) or
     <code>ha_assist</code> (Home-Assistant assist — selectable now but not yet
     available: falls back to chat). Changes persist to
     <code>~/.local/state/reachy/wake-modes.json</code> and apply on the next
     wake — no restart. The help and guard ACTION words dispatch before mode
-    resolution and cannot be re-pointed. The engine (micro vs open) is configurable above; saved with armed set.
+    resolution and cannot be re-pointed. The engine (micro vs open) is configurable above; saved with the listening set.
   </p>
 </section>
 
 {% call collapsible('Background', 'wake-background', open=False) %}
-  <p>Two on-device libraries, same abstraction (choice is configurable via the selector above / in armed-set file):</p>
+  <p>Two on-device libraries, same abstraction (choice is configurable via the selector above / in the listening-set file):</p>
   <ul>
     <li><strong><code>pymicro_wakeword</code></strong> — TFLite, designed for embedded/Pi. Default.</li>
     <li><strong><code>pyopen_wakeword</code></strong> — ONNX, higher accuracy, more CPU.</li>
   </ul>
   <p>The models in the table above are bundled in this app's own data dir at
-     <code>reachy_subconscious_expression_app/wakewords/models/</code> (no external dependency on the HA refs). Library per model is tagged in its .json "type"; global preference filters the UI and is stored with the armed set.</p>
+     <code>reachy_subconscious_expression_app/wakewords/models/</code> (no external dependency on the HA refs). Library per model is tagged in its .json "type"; global preference filters the UI and is stored with the listening set.</p>
 {% endcall %}
 
 {{ collapsible_persist_script() }}
