@@ -29,9 +29,6 @@
     def: '{{ default_name }}',
     library: '{{ current_library }}',
     library_source: '{{ library_source }}',
-    thresholds: {
-      {% for w in words %}{% if not w.is_stop %}'{{ w.name }}': 0.98,{% endif %}{% endfor %}
-    },
     msg: '',
     ok: null,
     isArmed(n) { return this.armed.includes(n) },
@@ -47,23 +44,49 @@
     async save() {
       this.msg = ''; this.ok = null;
       try {
+        // Thresholds are NOT persisted yet — do not POST them or claim they apply.
         const r = await reachyFetch('/wake_words/armed', { method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ armed: this.armed, default: this.def || null, library: this.library || null, thresholds: this.thresholds }) });
+          body: JSON.stringify({ armed: this.armed, default: this.def || null, library: this.library || null }) });
         const b = await r.json();
         this.ok = r.ok && b.ok;
-        this.msg = this.ok ? 'saved ✓ — listener updates within ~2 s'
-                           : (b.error || 'rejected');
+        this.msg = this.ok
+          ? 'saved ✓ — listening set applies within ~2 s (thresholds not stored yet)'
+          : (b.error || 'rejected');
         if (this.ok && b.library) this.library = b.library;
         if (this.ok && b.armed) this.armed = b.armed;
         if (this.ok && b.default) this.def = b.default;
         if (this.ok && b.library_source) this.library_source = b.library_source;
-        if (this.ok && b.thresholds && Object.keys(b.thresholds).length) this.thresholds = b.thresholds;
         if (this.ok && b.library && b.library !== '{{ current_library }}') {
-          // lib changed, re-render table for new lib's models
           window.location.reload();
         }
       } catch (e) { this.ok = false; this.msg = 'save failed'; }
+    },
+    async changeLibrary(ev) {
+      const next = (ev && ev.target && ev.target.value) || this.library;
+      const prev = this.library;
+      this.library = next;
+      this.msg = ''; this.ok = null;
+      try {
+        const r = await reachyFetch('/wake_words/armed', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ armed: this.armed, default: this.def || null, library: next }) });
+        const b = await r.json();
+        this.ok = r.ok && b.ok;
+        if (!this.ok) {
+          this.library = prev;
+          if (ev && ev.target) ev.target.value = prev;
+          this.msg = b.error || 'engine change rejected';
+          return;
+        }
+        this.msg = 'engine saved ✓ — reloading models…';
+        if (b.library) this.library = b.library;
+        window.location.reload();
+      } catch (e) {
+        this.library = prev;
+        if (ev && ev.target) ev.target.value = prev;
+        this.ok = false; this.msg = 'engine change failed';
+      }
     },
     async setMode(n, m) {
       this.msg = ''; this.ok = null;
@@ -88,9 +111,10 @@
   <!-- Library / backend choice (configurable) -->
   <div style="margin: 8px 0; font-size:12px">
     <label style="margin-right:8px">Wakeword engine:</label>
-    <select x-model="library" @change="save()" title="pymicro (TFLite, efficient) vs pyopen (ONNX, higher accuracy)">
+    <select :value="library" @change="changeLibrary($event)"
+            title="pymicro (TFLite, efficient) vs pyopen (ONNX, higher accuracy)">
       {% for lib in supported_libraries %}
-      <option value="{{ lib }}">{{ lib }} ({{ 'default, Pi-friendly' if lib == 'microWakeWord' else 'higher accuracy, more CPU' }})</option>
+      <option value="{{ lib }}" {% if lib == current_library %}selected{% endif %}>{{ lib }} ({{ 'default, Pi-friendly' if lib == 'microWakeWord' else 'higher accuracy, more CPU' }})</option>
       {% endfor %}
     </select>
     <span class="muted" style="font-size:10px">Affects which models can be used (per-model type in JSON must match or be compatible).</span>
@@ -143,7 +167,7 @@
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select data-testid="wake-mode-{{ w.name }}"
                         title="{{ w.mode }}"
-                        :disabled="!$root.armed.includes('{{ w.name }}')"
+                        :disabled="!isArmed('{{ w.name }}')"
                         @change="async (e) => {
                           modeMsg = ''; modeOk = null;
                           try {
@@ -173,12 +197,10 @@
           </td>
           <td>{{ w.library }}</td>
           <td>
-            <input type="number" step="0.01" min="0" max="0.999" style="width:5.2em;font-family:monospace"
-                   :value="thresholds['{{ w.name }}'] || 0.98"
-                   @input="thresholds['{{ w.name }}'] = parseFloat($event.target.value) || 0.98"
-                   :disabled="!isArmed('{{ w.name }}')"
-                   data-testid="wake-threshold-{{ w.name }}"
-                   title="Base detection threshold (probability/score). Higher = much harder to wake (less sensitive). Default is 0.98 (very strict). Sensitivity schedule raises it further after sleep.">
+            {# Read-only until armed_set persists thresholds into the listener. #}
+            <code class="muted" data-testid="wake-threshold-{{ w.name }}"
+                  title="Not editable yet — model default / sleep curve only. Save does not store thresholds.">0.98</code>
+            <div class="muted" style="font-size:10px">not stored</div>
           </td>
           <td>
             {% if w.broken %}

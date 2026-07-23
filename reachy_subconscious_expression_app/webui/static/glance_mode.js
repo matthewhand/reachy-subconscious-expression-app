@@ -306,6 +306,7 @@ function operatingMode(cat, initialMode, modePinned) {
     _wakeLoadGen: 0,
     _pendingSince: null,
     _pendingTimer: null,
+    _wakeBeforeUnload: null,
     init() {
       this.hydrateFromWs();
       this.syncAnnounceFromWs(window.__lastWsState);
@@ -314,10 +315,21 @@ function operatingMode(cat, initialMode, modePinned) {
       this.loadCurrentPersona();
       this.loadNotifyExpression();
       this.loadWakePad();
+      // Dirty listening-set: warn on full page leave (mode tabs use selectMode confirm).
+      this._wakeBeforeUnload = (e) => {
+        if (!this.wakeDirty) return;
+        e.preventDefault();
+        e.returnValue = '';
+      };
+      try { window.addEventListener('beforeunload', this._wakeBeforeUnload); } catch (e) {}
     },
     destroy() {
       this.stopGuardPoll();
       this._clearPendingWatch();
+      if (this._wakeBeforeUnload) {
+        try { window.removeEventListener('beforeunload', this._wakeBeforeUnload); } catch (e) {}
+        this._wakeBeforeUnload = null;
+      }
     },
     guardStreamSrc() {
       if (!this.guardEngaged || this.mode !== 'guard') return '';
@@ -1043,6 +1055,19 @@ function operatingMode(cat, initialMode, modePinned) {
         this.msg = 'Puppet tools already open · robot lifecycle: ' + (this.liveMode || '?');
         return;
       }
+      // Snapshot panel before optimistic switch so API failure can revert
+      // (pinned panels would otherwise never snap back to liveMode).
+      const prevMode = this.mode;
+      const prevPinned = this.modePinned;
+      const revertPanel = () => {
+        this.mode = prevMode;
+        this.modePinned = prevPinned;
+        this.desiredMode = null;
+        this._clearPendingWatch();
+        if (prevMode === 'guard') this.startGuardPoll();
+        else this.stopGuardPoll();
+        this._syncModeUrl(prevMode);
+      };
       this.applyMode(m, true);
       this.busy = true;
       try {
@@ -1051,12 +1076,14 @@ function operatingMode(cat, initialMode, modePinned) {
           this.msg = null;
           if (this.guardEngaged || this.liveMode === 'guard') {
             if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
+              revertPanel();
               return;
             }
           }
           if (!(await this.requestTransition('/wake', 'Wake for puppet', null, {
             conversation: false, reason: 'puppet',
           }, true))) {
+            revertPanel();
             return;
           }
           try {
@@ -1070,18 +1097,25 @@ function operatingMode(cat, initialMode, modePinned) {
         this.desiredMode = m;
         this.msg = null;
         if (m === 'sleep') {
-          await this.requestTransition('/sleep', 'Sleep', 'sleep', null, true);
+          if (!(await this.requestTransition('/sleep', 'Sleep', 'sleep', null, true))) {
+            revertPanel();
+          }
         } else if (m === 'active') {
           if (this.guardEngaged || this.liveMode === 'guard') {
             if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
+              revertPanel();
               return;
             }
           }
-          await this.requestTransition('/wake', 'Active', 'active', {
+          if (!(await this.requestTransition('/wake', 'Active', 'active', {
             conversation: true, reason: 'active',
-          }, true);
+          }, true))) {
+            revertPanel();
+          }
         } else if (m === 'guard') {
-          await this.requestTransition('/guard/enter', 'Enter guard', 'guard', null, true);
+          if (!(await this.requestTransition('/guard/enter', 'Enter guard', 'guard', null, true))) {
+            revertPanel();
+          }
         }
       } finally {
         this.busy = false;

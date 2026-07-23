@@ -425,10 +425,13 @@ def test_wake_words_tab_renders_interactive_controls(client, monkeypatch):
     # broken-model badge for hey_monster (disabled, explained)
     assert 'data-testid="wake-broken-badge"' in t
     assert "cannot listen" in t
-    # Threshold seed is a literal 0.98 (WakeWord has no .threshold field)
-    assert "'okay_nabu': 0.98" in t or "': 0.98," in t
+    # Thresholds are display-only honesty (not stored / not POSTed)
     assert "w.threshold" not in t
-    assert "Object.keys(b.thresholds).length" in t
+    assert "thresholds: this.thresholds" not in t
+    assert "not stored" in t.lower()
+    assert "isArmed(" in t
+    assert "$root.armed" not in t
+    assert "changeLibrary" in t
     # M64 seam: mode column is rendered
     assert "guard toggle (action)" in t
     assert "help / announce (action)" in t

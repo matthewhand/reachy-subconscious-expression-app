@@ -280,25 +280,22 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.wakewords import armed_set
 
         try:
-            # set_armed validates + persists armed/default/library. Per-model
-            # thresholds are accepted on the body for forward-compat with the
-            # Settings table, but are not yet a first-class armed_set field —
-            # pass them only when the writer supports them (never TypeError).
-            kwargs: dict = {
-                "default": body.default,
-                "library": body.library,
-            }
-            import inspect as _inspect
-            if (
-                body.thresholds is not None
-                and "thresholds" in _inspect.signature(armed_set.set_armed).parameters
-            ):
-                kwargs["thresholds"] = body.thresholds
-            armed_set.set_armed(body.armed, **kwargs)
+            # Persist armed/default/library only. Thresholds are accepted on the
+            # body for older clients but are NOT stored or applied until
+            # armed_set + listener support them — never pretend they were.
+            armed_set.set_armed(
+                body.armed, default=body.default, library=body.library,
+            )
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)},
                                 status_code=400)
-        return JSONResponse({"ok": True, **_wake_armed_payload()})
+        out = {"ok": True, **_wake_armed_payload()}
+        if body.thresholds is not None:
+            out["thresholds_ignored"] = True
+            out["thresholds_note"] = (
+                "per-model thresholds are not stored yet; listening set saved only"
+            )
+        return JSONResponse(out)
 
     @app.post("/wake_words/mode", tags=["control"], dependencies=_FAMILY,
               responses={400: _ERR_400})

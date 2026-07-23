@@ -1468,3 +1468,33 @@ def test_fire_block_reason_includes_busy_mode_switch():
     block = js[i:i + 400]
     assert "this.busy" in block
     assert "Wait for mode switch to finish" in block
+
+
+def test_select_mode_reverts_panel_on_control_failure():
+    """Optimistic applyMode must be undone if /sleep|/wake|/guard fails."""
+    from pathlib import Path
+    js = Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(
+        encoding="utf-8"
+    )
+    i = js.find("async selectMode")
+    assert i > 0
+    block = js[i:i + 2200]
+    assert "revertPanel" in block
+    assert "prevMode" in block
+    assert "prevPinned" in block
+
+
+def test_wake_words_thresholds_not_editable_lie():
+    """Settings must not claim threshold save until armed_set stores them."""
+    from pathlib import Path
+    html = Path(
+        "reachy_subconscious_expression_app/webui/templates/wake_words.html"
+    ).read_text(encoding="utf-8")
+    assert "not stored" in html.lower() or "not stored yet" in html.lower()
+    assert "thresholds: this.thresholds" not in html
+    assert ":disabled=\"!$root.armed" not in html
+    assert "isArmed(" in html
+    assert "changeLibrary" in html
+    assert "beforeunload" in Path(
+        "reachy_subconscious_expression_app/webui/static/glance_mode.js"
+    ).read_text(encoding="utf-8")
