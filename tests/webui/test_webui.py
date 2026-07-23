@@ -1248,8 +1248,14 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     assert "wakeDirty" in t
     assert "_wakeLoadGen" in t
     assert "wakeDefault || armed[0]" in t or "wakeDefault || (this.wakeArmed" in t
-    # Refresh must force-reload (discard dirty)
-    assert "loadWakePad({force: true})" in glance_src or "loadWakePad({force:true})" in glance_src
+    # Refresh confirms when dirty, then force-reloads and clears wakeDirty
+    assert "refreshWakePad" in t
+    assert "refreshWakePad()" in glance_src
+    assert "Discard unsaved listening-set" in t
+    # Force path must clear dirty after successful armed apply (no lying Save ★)
+    assert "if (force)" in t and "wakeDirty = false" in t
+    # Mid-edit invalidates in-flight loads (toggle/default bump gen)
+    assert "this._wakeLoadGen++" in t or "this._wakeLoadGen += 1" in t
     # Leave-Sleep dirty confirm
     assert "Unsaved listening-set" in t or "wakeDirty" in t
 

@@ -687,6 +687,7 @@ function operatingMode(cat, initialMode, modePinned) {
           this._fetch('/listening'),
         ]);
         // Ignore stale responses if a newer load started (or user edited mid-flight).
+        // Edits bump _wakeLoadGen so force-refresh cannot clobber a later toggle.
         if (gen !== this._wakeLoadGen) return;
         if (this.wakeDirty && !force) return;
         if (armedR.ok) {
@@ -701,6 +702,15 @@ function operatingMode(cat, initialMode, modePinned) {
           this.wakeRoutes = (j.routes && typeof j.routes === 'object') ? j.routes : {};
           this.wakeActionWords = (j.action_words && typeof j.action_words === 'object')
             ? j.action_words : {};
+          // Force path replaces local pad state — clear dirty so Save ★ / leave
+          // confirm do not lie after a successful reload from server.
+          if (force) {
+            this.wakeDirty = false;
+            if (this.wakeMsg && /Unsaved/i.test(String(this.wakeMsg))) {
+              this.wakeMsg = null;
+              this.wakeOk = null;
+            }
+          }
         }
         if (gen !== this._wakeLoadGen) return;
         if (listenR.ok) {
@@ -712,6 +722,21 @@ function operatingMode(cat, initialMode, modePinned) {
         this.wakeOk = false;
         this.wakeMsg = 'Could not load wake words';
       }
+    },
+    async refreshWakePad() {
+      // Explicit Refresh discards pad edits — confirm when dirty (parity with leave-Sleep).
+      if (this.wakeDirty) {
+        let ok = true;
+        try {
+          ok = window.confirm(
+            'Discard unsaved listening-set edits and reload from server?'
+          );
+        } catch (e) { ok = true; }
+        if (!ok) return;
+        this.wakeDirty = false;
+        this.wakeMsg = null;
+      }
+      await this.loadWakePad({ force: true });
     },
     wakeToggle(n) {
       if (!n || this.wakeBusy || this.wakeIsBroken(n)) return;
@@ -728,6 +753,8 @@ function operatingMode(cat, initialMode, modePinned) {
         if (!this.wakeDefault) this.wakeDefault = n;
       }
       this.wakeDirty = true;
+      // Invalidate in-flight loadWakePad so a late force response cannot wipe this edit.
+      this._wakeLoadGen++;
       this.wakeMsg = 'Unsaved — click Save listening set';
       this.wakeOk = null;
     },
@@ -735,6 +762,7 @@ function operatingMode(cat, initialMode, modePinned) {
       if (!n || !this.wakeIsArmed(n) || this.wakeIsBroken(n)) return;
       this.wakeDefault = n;
       this.wakeDirty = true;
+      this._wakeLoadGen++;
       this.wakeMsg = 'Unsaved — click Save listening set';
       this.wakeOk = null;
     },

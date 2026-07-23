@@ -226,7 +226,7 @@
                     title="LIVE: may start a real conversation">Inject wake (test)</button>
             <button type="button" class="btn" data-testid="sleep-wake-refresh"
                     :disabled="wakeBusy"
-                    @click="loadWakePad({force: true})"
+                    @click="refreshWakePad()"
                     title="Reload from server (discards unsaved listening edits)">Refresh</button>
           </div>
           <div class="text-meta" role="status" aria-live="polite" data-testid="sleep-wake-msg"
