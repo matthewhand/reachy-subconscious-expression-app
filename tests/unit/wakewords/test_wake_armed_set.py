@@ -115,6 +115,13 @@ def test_set_armed_rejects_unknown_model():
         armed_set.set_armed(["okay_nabu", "ghost"])
 
 
+def test_set_armed_refuses_when_known_empty():
+    """Write path hard-rejects when the available-model list is empty
+    (registry failure / empty available=) — never write unverified names."""
+    with pytest.raises(ValueError, match="no known models available"):
+        armed_set.set_armed(["okay_nabu"], available={})
+
+
 def test_set_armed_rejects_hey_monster_with_explanation():
     with pytest.raises(ValueError, match="pymicro_wakeword"):
         armed_set.set_armed(["hey_monster"])
@@ -418,6 +425,10 @@ def test_wake_words_tab_renders_interactive_controls(client, monkeypatch):
     # broken-model badge for hey_monster (disabled, explained)
     assert 'data-testid="wake-broken-badge"' in t
     assert "cannot listen" in t
+    # Threshold seed is a literal 0.98 (WakeWord has no .threshold field)
+    assert "'okay_nabu': 0.98" in t or "': 0.98," in t
+    assert "w.threshold" not in t
+    assert "Object.keys(b.thresholds).length" in t
     # M64 seam: mode column is rendered
     assert "guard toggle (action)" in t
     assert "help / announce (action)" in t

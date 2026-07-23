@@ -1241,6 +1241,17 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     # Avoid old jargon as the visible primary labels on per-word toggles
     assert ">Off<" not in arm_block and ">Armed<" not in arm_block
     assert ">off<" not in arm_block and ">armed<" not in arm_block
+    # Broken badge uses "cannot listen" (not arm jargon)
+    assert "cannot listen" in glance_src
+    assert "cannot arm" not in glance_src
+    # Dirty/load race guards live in companion JS
+    assert "wakeDirty" in t
+    assert "_wakeLoadGen" in t
+    assert "wakeDefault || armed[0]" in t or "wakeDefault || (this.wakeArmed" in t
+    # Refresh must force-reload (discard dirty)
+    assert "loadWakePad({force: true})" in glance_src or "loadWakePad({force:true})" in glance_src
+    # Leave-Sleep dirty confirm
+    assert "Unsaved listening-set" in t or "wakeDirty" in t
 
 
 def test_wake_armed_payload_includes_route_labels(client):

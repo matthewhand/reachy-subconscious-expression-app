@@ -84,9 +84,11 @@
 
     <p class="mode-shell__status" data-testid="mode-status-strip"
        role="status" aria-live="polite"
-       x-text="statusLine() || modeStatusStrip()"></p>
+       :class="'mode-shell__status--' + statusTone()"
+       x-text="unifiedStatus()"></p>
+    {# Tips folded into unifiedStatus(); keep testid for back-compat, always hidden. #}
     <p class="muted mode-shell__consequence text-meta" data-testid="mode-consequence"
-       x-text="consequenceLine()"></p>
+       hidden aria-hidden="true" x-show="false"></p>
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
@@ -203,7 +205,7 @@
                   <span class="muted text-meta" x-show="!wakeIsArmed(n)" x-cloak>—</span>
                 </div>
                 <span class="chip chip--blocked text-meta" x-show="wakeIsBroken(n)" x-cloak
-                      x-text="'broken — cannot arm'"></span>
+                      x-text="'broken — cannot listen'"></span>
               </div>
             </template>
             <div class="muted text-meta" x-show="!wakeModels().length && !wakeBusy" x-cloak
@@ -212,22 +214,26 @@
 
           <div class="stack-row" style="margin-top:8px">
             <button type="button" class="btn btn--primary" data-testid="sleep-wake-save"
+                    :class="wakeDirty ? 'btn--warn-unsaved' : ''"
                     :disabled="wakeBusy || !wakeArmed.length"
                     @click="wakeSave()"
-                    title="Apply which words the mic listens for — takes ~2s">Save listening set</button>
+                    title="Apply which words the mic listens for — takes ~2s">
+              <span x-text="wakeDirty ? 'Save listening set ★' : 'Save listening set'"></span>
+            </button>
             <button type="button" class="btn btn--ghost" data-testid="sleep-wake-inject"
                     :disabled="wakeBusy || busy || isPending()"
                     @click="simulateWake()"
                     title="LIVE: may start a real conversation">Inject wake (test)</button>
             <button type="button" class="btn" data-testid="sleep-wake-refresh"
                     :disabled="wakeBusy"
-                    @click="loadWakePad()">Refresh</button>
+                    @click="loadWakePad({force: true})"
+                    title="Reload from server (discards unsaved listening edits)">Refresh</button>
           </div>
           <div class="text-meta" role="status" aria-live="polite" data-testid="sleep-wake-msg"
                :class="wakeOk===false ? 't-danger' : 'muted'"
                x-text="wakeMsg"></div>
           <p class="muted text-meta" style="margin:6px 0 0">
-            At least one model must stay armed. Thresholds, engine (micro/open), and per-word mode
+            Keep at least one word on Listening. Thresholds, engine (micro/open), and per-word mode
             routing live under <a class="mode-panel__config-link" :href="_url('/wake_words')" href="/wake_words">Settings → Wake words</a>.
           </p>
         </div>
@@ -246,12 +252,45 @@
           <strong>Active = wake + conversation.</strong>
           Sleep / Guard / Puppet end chat.
         </p>
-        <div class="stack-row" style="margin:8px 0">
-          <button type="button" class="btn" data-testid="active-hangup"
-                  :disabled="hangBusyOuter()"
-                  @click="hangUpChat()"
-                  title="End conversation, keep awake (H)">Hang up chat</button>
+
+        <div class="active-live" data-testid="active-live-card">
+          <div class="active-live__row stack-row">
+            <span class="chip" data-testid="active-live-state"
+                  :class="chatLive() ? 'chip--awake chip--state-listening' : 'chip--awake'"
+                  x-text="activeStateLabel()"></span>
+            <span class="chip chip--persona" data-testid="active-live-persona"
+                  x-text="personaName || '…'"></span>
+            <span class="muted text-meta active-live__hint" data-testid="active-live-hint"
+                  x-text="activeHint()"></span>
+          </div>
+          <div class="active-live__actions stack-row" style="margin-top:8px">
+            <button type="button" class="btn" data-testid="active-hangup"
+                    :disabled="hangBusyOuter()"
+                    @click="hangUpChat()"
+                    title="End conversation, keep awake (H)">Hang up chat</button>
+            <button type="button" class="btn"
+                    data-testid="active-persona-current"
+                    :disabled="personaBusy"
+                    @click="openPersonaPicker()"
+                    title="Change persona">
+              <span x-text="personaName || '…'"></span>
+              <span class="muted" style="font-size:11px;margin-left:6px">change ▾</span>
+            </button>
+            <span class="muted text-meta" role="status" aria-live="polite"
+                  x-show="personaMsg" x-text="personaMsg" x-cloak></span>
+          </div>
+          <div class="empty-state empty-state--compact" style="margin-top:8px"
+               data-testid="active-live-empty"
+               x-show="!chatLive() && (liveMode==='active' || robotState==='idle')"
+               x-cloak>
+            Awake — not chatting. Speak when ready, or change persona above.
+          </div>
         </div>
+
+        <div class="mode-panel__persona" data-testid="active-persona" hidden aria-hidden="true">
+          {# Persona control moved into active-live card; keep testid for contracts. #}
+        </div>
+
         <p class="muted mode-panel__hint text-meta"
            data-testid="active-routing-legend">
           Routes = setup, not live health.
@@ -263,20 +302,6 @@
                            routing_note=routing_note or '',
                            board_testid='active-routing-board',
                            with_sr_badge=true) }}
-        </div>
-
-        <div class="mode-panel__persona" data-testid="active-persona">
-          <span class="field-label">Persona</span>
-          <button type="button" class="btn"
-                  data-testid="active-persona-current"
-                  :disabled="personaBusy"
-                  @click="openPersonaPicker()"
-                  title="Change persona">
-            <span x-text="personaName || '…'"></span>
-            <span class="muted" style="font-size:11px;margin-left:6px">change ▾</span>
-          </button>
-          <span class="muted text-meta" role="status" aria-live="polite"
-                x-show="personaMsg" x-text="personaMsg" x-cloak></span>
         </div>
         <div x-show="personaPickerOpen" x-cloak
              data-testid="persona-picker-modal"
@@ -350,7 +375,10 @@
         </div>
         <div data-testid="guard-zone-gallery" class="guard-thumbs">
           <p class="muted text-meta" style="margin:0 0 6px" data-testid="guard-gallery-caption">
-            Saved captures — not live. Browse/pin under Settings (Vision).
+            Saved captures — not live.
+            <a class="mode-panel__config-link" data-testid="guard-gallery-settings-link"
+               :href="_url('/settings#guard-gallery-browser')"
+               href="/settings#guard-gallery-browser">Full gallery →</a>
           </p>
           <div data-testid="guard-recent-strip" class="guard-thumbs__row">
             <figure class="guard-thumbs__cell" data-testid="guard-thumb-latest">
@@ -501,6 +529,12 @@
               </div>
             </div>
 
+            <div x-show="!degraded" class="catalog-search" contenteditable="plaintext-only"
+                 role="searchbox" aria-label="Filter expressions by name"
+                 data-testid="express-catalog-filter"
+                 data-placeholder="Filter expressions…"
+                 @input="catalogQuery = ($event.target.innerText || '').trim()"></div>
+
             <div x-show="!degraded" class="express-catalog" data-testid="express-catalog">
               <template x-for="e in visible()" :key="e.name">
                 <button type="button" class="btn"
@@ -521,6 +555,8 @@
             <p class="text-meta muted" data-testid="express-action-legend">
               <strong>Fire</strong> = motion on robot · <strong>Preview</strong> = sequence only · dblclick Fire
             </p>
+            <div class="banner banner--warn" data-testid="express-fire-blocked"
+                 x-show="fireBlockReason()" x-cloak x-text="fireBlockReason()"></div>
             <div class="stack-row">
               <button type="button" class="btn btn--primary" data-testid="express-fire-btn"
                       :disabled="!name || fireBusy || busy || isPending() || liveMode==='sleep' || liveMode==='guard' || guardEngaged || motorsRestBlocked()"

@@ -5,6 +5,7 @@ function expressLive(cat) {
     kind: (cat.emotions && cat.emotions.length) ? 'emotion' : 'dance',
     name: '',
     listFilter: 'all',
+    catalogQuery: '',
     pickFilter: cat.audio_pick_filter || 'all',
     degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length && !(cat.counts && cat.counts.library_total))),
     fireBusy: false,
@@ -99,10 +100,13 @@ function expressLive(cat) {
     },
     visible() {
       // Filter by asset presence (has_sound), not current plays_sound which
-      // collapses to all-silent when master SFX is muted.
-      const all = this.pool();
-      if (this.listFilter === 'silent') return all.filter(e => !e.has_sound);
-      if (this.listFilter === 'sound') return all.filter(e => e.has_sound);
+      // collapses to all-silent when master SFX is muted. Optional name
+      // substring via catalogQuery (contenteditable filter; live pages forbid <input>).
+      let all = this.pool();
+      if (this.listFilter === 'silent') all = all.filter(e => !e.has_sound);
+      else if (this.listFilter === 'sound') all = all.filter(e => e.has_sound);
+      const q = (this.catalogQuery || '').trim().toLowerCase();
+      if (q) all = all.filter(e => ((e && e.name) || '').toLowerCase().includes(q));
       return all;
     },
     pick(e) { this.name = e.name; this.res = ''; this.fireOk = null; },
@@ -170,6 +174,24 @@ function expressLive(cat) {
       const r = await this._fetch('/control/stand_up_straight', { method: 'POST' });
       this.motorRes = (await r.json()).ok ? 'stand requested' : 'stand err';
     },
+    fireBlockReason() {
+      /* Why Fire is disabled: pending mode switch, guard, sleep, motors rest. */
+      try {
+        if (typeof this.isPending === 'function' && this.isPending()) {
+          return 'Wait for mode switch to finish';
+        }
+        if (this.guardEngaged || this.liveMode === 'guard') {
+          return 'Exit Guard first — motors are held by patrol';
+        }
+        if (this.liveMode === 'sleep' || this.robotState === 'sleeping') {
+          return 'Wake or Active first — motors at rest in Sleep';
+        }
+        if (typeof this.motorsRestBlocked === 'function' && this.motorsRestBlocked()) {
+          return 'Motors at rest / e-stop — wake or Active first';
+        }
+      } catch (e) {}
+      return '';
+    },
     motorsRestBlocked() {
       /* Fire blocked when motors de-energized or e-stop still pending confirm. */
       try {
@@ -193,13 +215,22 @@ function expressLive(cat) {
     async simulateWake() {
       try {
         if (!window.confirm('Inject LIVE wake? This can start a real conversation on the robot.')) {
-          this.motorRes = 'inject cancelled'; return;
+          this.motorRes = 'inject cancelled';
+          this.wakeMsg = 'inject cancelled';
+          this.wakeOk = false;
+          return;
         }
       } catch (e) {}
-      const fd = new FormData(); fd.append('model', 'okay_nabu');
+      // Prefer Sleep-pad default / first listening word; empty → server picks armed head.
+      const armed = Array.isArray(this.wakeArmed) ? this.wakeArmed : [];
+      const model = this.wakeDefault || armed[0] || '';
+      const fd = new FormData(); fd.append('model', model);
       const r = await this._fetch('/simulate/wake', { method: 'POST', body: fd });
       const b = await r.json().catch(() => ({}));
-      this.motorRes = (r.ok && b.ok) ? 'inject wake ok (live — may open chat)' : 'inject wake fail';
+      const ok = !!(r.ok && b.ok);
+      this.motorRes = ok ? 'inject wake ok (live — may open chat)' : 'inject wake fail';
+      this.wakeOk = ok;
+      this.wakeMsg = this.motorRes;
     },
     async simulateText() {
       let text = 'hello from puppet';
@@ -271,6 +302,8 @@ function operatingMode(cat, initialMode, modePinned) {
     wakeBusy: false,
     wakeMsg: null,
     wakeOk: null,
+    wakeDirty: false,
+    _wakeLoadGen: 0,
     _pendingSince: null,
     _pendingTimer: null,
     init() {
@@ -301,12 +334,85 @@ function operatingMode(cat, initialMode, modePinned) {
       if (m) this.selectMode(m);
     },
     consequenceLine() {
+      // Tips folded into unifiedStatus(); kept for callers / tests.
       const m = this.mode;
       if (m === 'sleep') return 'Sleep: de-energizes motors · ends chat · wake-word only';
       if (m === 'active') return 'Active: wake + open conversation · chat lives here only';
       if (m === 'guard') return 'Guard: camera patrol · ends chat · base may pan';
       if (m === 'puppet') return 'Puppet tools: ends chat · frees motors for Fire (not a lifecycle)';
       return '';
+    },
+    /* Priority: error → switching → context (tip folded in). */
+    statusTone() {
+      if (this.msg) {
+        const m = String(this.msg);
+        if (/fail|error|err\b|could not|rejected|blocked|offline/i.test(m)
+            && !/requested|waiting|starting|switching|hang-up requested/i.test(m)) {
+          return 'error';
+        }
+      }
+      if (this.busy || this.isPending()) return 'switching';
+      if (this.msg && /fail|error|err\b|could not|rejected/i.test(String(this.msg))) return 'error';
+      return 'context';
+    },
+    unifiedStatus() {
+      // error / operator msg first
+      if (this.msg) return this.msg;
+      // switching
+      if (this.isPending()) {
+        return 'Going to ' + this.desiredMode + '… (now: ' + (this.liveMode || '?') + ')';
+      }
+      if (this.busy) return 'Mode switch in progress…';
+      // context: panel/robot strip + mode tip
+      const strip = this.modeStatusStrip();
+      const tip = this.consequenceLine();
+      if (strip && tip) {
+        // Avoid repeating the mode name twice when strip already names it.
+        if (tip.toLowerCase().indexOf((this.mode || '').toLowerCase()) === 0) {
+          const rest = tip.replace(/^[^:]+:\s*/, '');
+          if (rest && strip.toLowerCase().indexOf(rest.toLowerCase()) < 0) {
+            return strip + ' · ' + rest;
+          }
+        }
+        return strip + ' · ' + tip;
+      }
+      return strip || tip || '';
+    },
+    chatLive() {
+      const s = (this.robotState || '').toLowerCase();
+      return s === 'listening' || s === 'thinking' || s === 'speaking'
+        || s === 'muted' || s === 'conversing';
+    },
+    activeStateLabel() {
+      if (this.guardEngaged || this.liveMode === 'guard') return 'guard';
+      const s = (this.robotState || '').toLowerCase();
+      if (!s) {
+        if (this.liveMode === 'sleep') return 'sleeping';
+        if (this.liveMode === 'active') return 'awake';
+        return this.liveMode || '…';
+      }
+      if (s === 'idle') return 'awake';
+      if (s === 'sleeping') return 'sleeping';
+      if (s === 'listening') return 'listening';
+      if (s === 'thinking' || s === 'conversing') return 'thinking';
+      if (s === 'speaking') return 'speaking';
+      if (s === 'muted') return 'muted';
+      return s;
+    },
+    activeHint() {
+      if (this.chatLive()) {
+        return 'In conversation — Hang up ends chat, robot stays awake';
+      }
+      if (this.guardEngaged || this.liveMode === 'guard') {
+        return 'Guard holds chat — exit Guard or stay here after Active';
+      }
+      if (this.liveMode === 'sleep' || this.robotState === 'sleeping') {
+        return 'Sleeping — use Active tab or a wake word';
+      }
+      if (this.liveMode === 'active' || this.robotState === 'idle') {
+        return 'Awake, not chatting — speak when ready; Hang up is idle until a chat starts';
+      }
+      return 'Conversation controls for the Active lifecycle';
     },
     hangBusyOuter() {
       try { return !!(Alpine.$data(document.body).hangBusy); } catch (e) { return false; }
@@ -397,6 +503,7 @@ function operatingMode(cat, initialMode, modePinned) {
       return 'Robot is in ' + m + ' while you view another panel';
     },
     statusLine() {
+      // Legacy helper — unifiedStatus() is the strip source of truth.
       if (this.msg) return this.msg;
       if (this.isPending()) {
         return 'Going to ' + this.desiredMode + '… (now: ' + (this.liveMode || '?') + ')';
@@ -460,7 +567,11 @@ function operatingMode(cat, initialMode, modePinned) {
         return;
       }
       if (this.desiredMode && this.desiredMode !== live) {
-        this.applyMode(this.desiredMode, true);
+        // Already showing the desired mode — do not re-applyMode thrash
+        // (would re-loadWakePad and fight unsaved pad edits).
+        if (this.mode !== this.desiredMode) {
+          this.applyMode(this.desiredMode, true);
+        }
         return;
       }
       if (!this.modePinned) this.applyMode(live, false);
@@ -527,13 +638,15 @@ function operatingMode(cat, initialMode, modePinned) {
       }
     },
     applyMode(m, pin) {
+      const prev = this.mode;
       this.mode = m;
       if (pin) this.modePinned = true;
       if (pin) this._syncModeUrl(m);
       if (m !== 'active') this.closePersonaPicker();
       if (m === 'guard') this.startGuardPoll();
       else this.stopGuardPoll();
-      if (m === 'sleep') this.loadWakePad();
+      // Only (re)load the pad when *entering* sleep — not every re-apply.
+      if (m === 'sleep' && prev !== 'sleep') this.loadWakePad();
     },
     // ---- Sleep wake-word pad ------------------------------------------------
     wakeModels() {
@@ -562,12 +675,20 @@ function operatingMode(cat, initialMode, modePinned) {
       if (!t && !a) return this.wakeBusy ? ' · loading…' : '';
       return ' · listening for ' + a + ' of ' + t;
     },
-    async loadWakePad() {
+    async loadWakePad(opts) {
+      const force = !!(opts && opts.force);
+      // Skip server refresh while the operator has unsaved pad edits
+      // (unless force, e.g. after a successful save or explicit refresh).
+      if (this.wakeDirty && !force) return;
+      const gen = ++this._wakeLoadGen;
       try {
         const [armedR, listenR] = await Promise.all([
           this._fetch('/wake_words/armed'),
           this._fetch('/listening'),
         ]);
+        // Ignore stale responses if a newer load started (or user edited mid-flight).
+        if (gen !== this._wakeLoadGen) return;
+        if (this.wakeDirty && !force) return;
         if (armedR.ok) {
           const j = await armedR.json();
           this.wakeArmed = Array.isArray(j.armed) ? j.armed.slice() : [];
@@ -581,11 +702,13 @@ function operatingMode(cat, initialMode, modePinned) {
           this.wakeActionWords = (j.action_words && typeof j.action_words === 'object')
             ? j.action_words : {};
         }
+        if (gen !== this._wakeLoadGen) return;
         if (listenR.ok) {
           const lj = await listenR.json();
           if (lj && typeof lj.enabled === 'boolean') this.wakeListening = lj.enabled;
         }
       } catch (e) {
+        if (gen !== this._wakeLoadGen) return;
         this.wakeOk = false;
         this.wakeMsg = 'Could not load wake words';
       }
@@ -604,12 +727,14 @@ function operatingMode(cat, initialMode, modePinned) {
         this.wakeArmed = this.wakeArmed.concat([n]);
         if (!this.wakeDefault) this.wakeDefault = n;
       }
+      this.wakeDirty = true;
       this.wakeMsg = 'Unsaved — click Save listening set';
       this.wakeOk = null;
     },
     wakeSetDefault(n) {
       if (!n || !this.wakeIsArmed(n) || this.wakeIsBroken(n)) return;
       this.wakeDefault = n;
+      this.wakeDirty = true;
       this.wakeMsg = 'Unsaved — click Save listening set';
       this.wakeOk = null;
     },
@@ -639,6 +764,7 @@ function operatingMode(cat, initialMode, modePinned) {
           ? 'Saved ✓ — mic will listen for these words within ~2 s'
           : (b.error || ('Save failed (' + r.status + ')'));
         if (this.wakeOk) {
+          this.wakeDirty = false;
           if (Array.isArray(b.armed)) this.wakeArmed = b.armed.slice();
           if (b.default) this.wakeDefault = b.default;
           if (b.library) this.wakeLibrary = b.library;
@@ -865,6 +991,18 @@ function operatingMode(cat, initialMode, modePinned) {
       if (this.busy || this.isPending()) {
         this.msg = this.busy ? 'Mode switch in progress…' : 'Still switching — wait or retry after unlock';
         return;
+      }
+      // Leaving Sleep with unsaved listening edits — confirm or stay.
+      if (this.mode === 'sleep' && m !== 'sleep' && this.wakeDirty) {
+        let ok = true;
+        try {
+          ok = window.confirm(
+            'Unsaved listening-set edits on Sleep. Leave and discard them?'
+          );
+        } catch (e) { ok = true; }
+        if (!ok) return;
+        this.wakeDirty = false;
+        this.wakeMsg = null;
       }
       if (m !== 'puppet' && m === this.liveMode && !this.isPending() && !this.busy) {
         this.applyMode(m, true);

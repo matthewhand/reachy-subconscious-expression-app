@@ -81,7 +81,8 @@
           if (!this.wsState.header) this.wsState.header = {};
           this.wsState.header.quiet_mode = {
             active: !active,
-            remaining_s: active ? 0 : 1800,
+            until: active ? null : (Date.now() / 1000 + 1800),
+            seconds_remaining: active ? 0 : 1800,
           };
           this._flashAudio(active ? 'Quiet cleared' : 'Quiet 30 min', true);
         } else {
@@ -135,6 +136,36 @@
     announceOn() {
       const a = this._audio();
       return !!(a && a.announce_tts_enabled);
+    },
+    /* Ambient topbar chips — persona / last announce / quiet remaining.
+       Real fields only: header.persona | current_persona, signals.last_announce,
+       header.quiet_mode.{active,until,seconds_remaining}. */
+    personaName() {
+      const st = this.wsState;
+      if (!st) return '';
+      const p = (st.header && st.header.persona) || st.current_persona;
+      if (!p) return '';
+      const n = (p.name || p.id || '').toString().trim();
+      return n;
+    },
+    lastAnnounceText() {
+      const ann = this.wsState && this.wsState.signals && this.wsState.signals.last_announce;
+      if (!ann) return '';
+      const m = (ann.message || '').toString().trim();
+      return m;
+    },
+    quietChipLabel() {
+      const q = this.wsState && this.wsState.header && this.wsState.header.quiet_mode;
+      if (!q || !q.active) return 'quiet';
+      let secs = q.seconds_remaining;
+      if (secs == null && q.remaining_s != null) secs = q.remaining_s;
+      if (secs == null && q.until != null) {
+        secs = Math.max(0, Math.round(Number(q.until) - Date.now() / 1000));
+      }
+      secs = Number(secs);
+      if (!isFinite(secs) || secs <= 0) return 'quiet';
+      if (secs < 60) return 'quiet · ' + Math.round(secs) + 's';
+      return 'quiet · ' + Math.max(1, Math.round(secs / 60)) + 'm';
     },
     motorsAtRestChip() {
       /* Only show when subconscious motor-state is alive AND at rest (not sleep).
@@ -426,20 +457,26 @@
         <span aria-hidden="true">🤖</span>
       </a>
 
-      {# Dual-audio: announcement TTS toggle + SFX (click cycles; ▾ opens menu). #}
-      <button type="button" class="btn topbar-audio-btn"
-              data-testid="topbar-announce-toggle"
-              :class="announceOn() ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
-              :disabled="audioBusy || !audioReady()"
-              :aria-pressed="announceOn() ? 'true' : 'false'"
-              :aria-busy="audioBusy ? 'true' : 'false'"
-              aria-label="Announcement speech"
-              :title="announceOn()
-                ? 'Announce speech on — notifications & greets speak (N to toggle)'
-                : 'Announce speech off — notifications silent (N to toggle)'"
-              @click="toggleAnnounce()">
-        <span x-text="!audioReady() ? 'Announce · …' : (announceOn() ? 'Announce · on' : 'Announce · off')"></span>
-      </button>
+      {# Dual-audio: announcement TTS toggle (+ light Voice deep link) + SFX. #}
+      <div class="topbar-announce" data-testid="topbar-announce">
+        <button type="button" class="btn topbar-audio-btn"
+                data-testid="topbar-announce-toggle"
+                :class="announceOn() ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
+                :disabled="audioBusy || !audioReady()"
+                :aria-pressed="announceOn() ? 'true' : 'false'"
+                :aria-busy="audioBusy ? 'true' : 'false'"
+                aria-label="Announcement speech"
+                :title="announceOn()
+                  ? 'Announce speech on — notifications & greets speak (N). Voice settings via link.'
+                  : 'Announce speech off — notifications silent (N). Voice settings via link.'"
+                @click="toggleAnnounce()">
+          <span x-text="!audioReady() ? 'Announce · …' : (announceOn() ? 'Announce · on' : 'Announce · off')"></span>
+        </button>
+        <a :href="_url('/voice')" href="/voice" class="btn topbar-audio-btn topbar-announce__voice"
+           data-testid="topbar-announce-voice"
+           title="Voice settings — TTS engines & announce voice"
+           aria-label="Voice settings">Voice</a>
+      </div>
       <div class="topbar-sfx" data-testid="topbar-sfx"
            @keydown.escape.window="sfxMenuOpen = false"
            @click.outside="sfxMenuOpen = false">
@@ -565,7 +602,7 @@
             :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
     </div>
 
-    {# Compact live chips: lifecycle + quiet (no voice/announce dump). #}
+    {# Compact live chips: lifecycle + persona + last announce + quiet. #}
     <div class="live-state" x-cloak x-show="wsState">
       <span class="ws-dot" :class="wsConnected ? '' : 'ws-dot--down'"
             :title="wsConnected ? 'live' : 'offline'"></span>
@@ -574,12 +611,27 @@
               :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
               x-text="wsState.signals.current_state.toLowerCase()"></span>
       </template>
+      <template x-if="personaName()">
+        <a :href="_url('/glance?mode=active')" href="/glance?mode=active"
+           class="chip chip--persona"
+           data-testid="topbar-persona-chip"
+           :title="'Persona: ' + personaName() + ' — open Active'"
+           :aria-label="'Persona ' + personaName()"
+           x-text="personaName()"></a>
+      </template>
+      <template x-if="lastAnnounceText()">
+        <span class="chip chip--last-announce"
+              data-testid="topbar-last-announce"
+              :title="'Last announce: ' + lastAnnounceText()"
+              x-text="lastAnnounceText()"></span>
+      </template>
       <template x-if="wsState && wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active">
         <button type="button" class="chip chip--quiet"
                 data-testid="topbar-quiet-chip"
                 @click="toggleQuiet()"
-                title="Quiet mode active — click to clear (Q)"
-                aria-label="Clear quiet mode">quiet</button>
+                :title="'Quiet mode active — ' + quietChipLabel() + ' — click to clear (Q)'"
+                :aria-label="'Clear quiet mode: ' + quietChipLabel()"
+                x-text="quietChipLabel()"></button>
       </template>
       <template x-if="wsState && !(wsState.header && wsState.header.quiet_mode && wsState.header.quiet_mode.active)">
         <button type="button" class="chip chip--quiet-off"

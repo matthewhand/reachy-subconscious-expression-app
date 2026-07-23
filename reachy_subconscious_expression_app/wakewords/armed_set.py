@@ -240,6 +240,10 @@ def set_armed(armed: list[str], default: str | None = None,
             "armed or the robot cannot be woken by voice")
     target_lib = library or effective_library()
     known = _available_names(available, library=target_lib)
+    if not known:
+        raise ValueError(
+            f"refusing to write armed set: no known models available "
+            f"for library={target_lib!r} — cannot validate names")
     for name in list(cleaned):
         if name in BROKEN_MODELS:
             raise ValueError(

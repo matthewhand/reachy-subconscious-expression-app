@@ -134,8 +134,9 @@ function resetAllJoints(robot) {
 }
 
 function bootRobot(canvas) {
-  const width = canvas.width || canvas.clientWidth || 640;
-  const height = canvas.height || canvas.clientHeight || 480;
+  // Prefer client dimensions at boot when the layout has already sized the canvas.
+  const width = canvas.clientWidth || canvas.width || 640;
+  const height = canvas.clientHeight || canvas.height || 480;
 
   // `preserveDrawingBuffer: true` keeps the rendered frame readable from
   // canvas.toDataURL() / drawImage(). It's a small perf hit (~5%) but means
@@ -282,8 +283,9 @@ function bootRobot(canvas) {
     if (!document.hidden) requestRender();
   });
 
-  // Handle resize.
-  window.addEventListener('resize', () => {
+  // Resize: prefer canvas client box; ResizeObserver catches CSS layout changes
+  // (mobile stack, panel show) that window.resize alone can miss.
+  function applyCanvasSize() {
     const w = canvas.clientWidth || width;
     const h = canvas.clientHeight || height;
     if (w > 0 && h > 0) {
@@ -292,8 +294,14 @@ function bootRobot(canvas) {
       camera.updateProjectionMatrix();
       requestRender();
     }
-  });
+  }
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => applyCanvasSize());
+    ro.observe(canvas);
+  }
+  window.addEventListener('resize', applyCanvasSize);
 }
+
 
 function init() {
   const canvas = document.getElementById('reachy-3d');

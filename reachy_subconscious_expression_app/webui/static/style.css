@@ -80,6 +80,12 @@ header {
 .chip--sleeping { color: var(--muted); }
 .chip--quiet { color: var(--accent); border-color: var(--accent-dim); }
 .chip--persona { color: var(--info); border-color: var(--info-dim); }
+.chip--persona, .chip--last-announce {
+  max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-decoration: none; vertical-align: middle;
+}
+a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
+.chip--last-announce { color: var(--muted); border-color: var(--border); max-width: 14em; }
 .chip--voice { color: var(--fg); }
 .chip--milestone { color: var(--wip); border-color: #5f4a30; }
 .chip--guard { color: var(--wip); border-color: #5f4a30; }
@@ -269,6 +275,15 @@ header {
   width: 100%; min-height: 40px; padding: 8px 10px;
   border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--bg-3); color: var(--fg); font: inherit; font-size: 13px;
+  outline: none; cursor: text; margin: 8px 0 0;
+}
+.catalog-search:empty:before {
+  content: attr(data-placeholder);
+  color: var(--muted); pointer-events: none;
+}
+.catalog-search:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent); outline-offset: 1px;
 }
 /* Puppet TTS field — contenteditable (live pages forbid bare <input>). */
 .puppet-tts-input {
@@ -297,6 +312,16 @@ header {
   margin: 6px 0 0; padding: 4px 10px;
   color: var(--muted); font-size: 11px;
 }
+.active-live {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+.active-live__row { align-items: center; flex-wrap: wrap; gap: 8px; }
+.active-live__hint { flex: 1 1 140px; min-width: 0; }
+.active-live__actions { flex-wrap: wrap; gap: 8px; align-items: center; }
 .mode-shell__settings-hint {
   margin: 4px 0 0; padding: 0 2px;
 }
@@ -358,6 +383,16 @@ header {
 }
 .topbar-audio-msg--ok { color: var(--ok); }
 .topbar-audio-msg--err { color: var(--blocked, #ff6b7a); }
+.topbar-announce { position: relative; display: inline-flex; align-items: stretch; gap: 0; }
+.topbar-announce__voice {
+  font-size: 10px; padding: 8px 8px; line-height: 1.2;
+  font-family: var(--mono); white-space: nowrap; min-height: 44px;
+  opacity: 0.85; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0;
+  color: var(--accent, #7eb6ff); text-decoration: none;
+}
+.topbar-announce .topbar-audio-btn:first-child {
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+}
 .topbar-sfx { position: relative; display: inline-flex; }
 .topbar-sfx__caret { font-size: 9px; opacity: 0.75; margin-left: 2px; }
 .topbar-sfx__menu {
@@ -475,6 +510,16 @@ header {
   border: 1px solid var(--border);
   font-family: var(--mono); font-size: 10px;
   max-width: 100%;
+}
+a.routing-chip--link {
+  color: inherit; text-decoration: none; cursor: pointer;
+}
+a.routing-chip--link:hover {
+  border-color: var(--accent);
+  background: rgba(255, 184, 108, 0.10);
+}
+a.routing-chip--link:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
 }
 .routing-chip__eng { color: var(--muted); text-transform: lowercase; }
 .routing-chip__be {
@@ -735,6 +780,17 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   color: var(--fg); padding: 6px 10px; border-radius: 6px;
   background: var(--bg-2); border: 1px solid var(--border);
 }
+.mode-shell__status--error {
+  color: var(--blocked); border-color: #5a2d2d;
+  background: rgba(214, 132, 132, 0.10);
+}
+.mode-shell__status--switching {
+  color: var(--wip); border-color: #5f4a30;
+  background: rgba(255, 184, 108, 0.10);
+}
+.mode-shell__status--context {
+  /* default strip — panel + tip context */
+}
 .mode-panel__config-link { color: var(--accent, #7eb6ff); text-decoration: underline; }
 .mode-panel__config-link:hover { color: var(--fg); }
 .mode-panel__links a { color: var(--accent, #7eb6ff); }
@@ -793,6 +849,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 /* Robot is actually here AND this is the open panel. */
 .mode-tab--live:not(.mode-tab--active) {
   color: var(--ok);
+  box-shadow: inset 0 -2px 0 var(--ok);
+}
+.mode-tab--active.mode-tab--live {
   box-shadow: inset 0 -2px 0 var(--ok);
 }
 /* Robot lifecycle is here, but operator is on another panel (e.g. Puppet tools).
@@ -1000,6 +1059,23 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .t-ok { color: var(--ok); }
 .t-warn { color: var(--warn); }
 .t-danger { color: var(--blocked); }
+
+.banner--warn {
+  margin: 8px 0; padding: 8px 10px; border-radius: 6px;
+  border: 1px solid var(--wip); background: rgba(230,192,123,.1);
+  color: var(--wip); font-size: 12px;
+}
+.btn--warn-unsaved {
+  outline: 1px dashed var(--wip);
+  outline-offset: 1px;
+}
+/* Routing chips that deep-link to Settings keep chip look */
+a.routing-chip--link {
+  text-decoration: none; color: inherit; cursor: pointer;
+}
+a.routing-chip--link:hover {
+  border-color: var(--accent, #7eb6ff);
+}
 .t-muted { color: var(--muted); }
 
 /* ---------- Puppet layout: 3D + controls side-by-side ----------
@@ -1028,6 +1104,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
     flex: 1 1 calc(50% - 8px);
     max-width: calc(50% - 8px);
   }
+}
+
+/* Mobile: controls first, smaller 3D viewport */
+@media (max-width: 899px) {
+  .puppet-layout__controls { order: 1; }
+  .puppet-layout__viz { order: 2; }
+  .r3d-panel { min-height: 0; }
+  .r3d-panel canvas { min-height: 200px; max-height: 36vh; aspect-ratio: 4/3; }
 }
 
 /* ---------- 3D viewport panel (UX pass) ----------

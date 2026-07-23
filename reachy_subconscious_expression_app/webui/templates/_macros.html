@@ -48,19 +48,43 @@
   'tts': 'Announce voice',
 } -%}
 
+{#- Deep-link map: chip → settings surface for that engine. Relative paths keep
+    the same origin; auth token is usually cookie/loopback (query token optional). -#}
+{%- set ROUTING_ENGINE_HREFS = {
+  'wakeword_stt': '/wake_words',
+  'conversation': '/backends',
+  'mcp_bridges': '/mcp_bridges',
+  'agents': '/agents',
+  'tts': '/voice',
+  'expression_llm': '/backends',
+} -%}
+
 {%- macro routing_chip(row, routing_note='', with_sr_badge=false) -%}
-  {# One service-routing chip (M61). Same markup as the overview strip. #}
+  {# One service-routing chip (M61). Linked when a known settings path exists. #}
   {%- set kind = row.kind or 'unknown' -%}
   {%- set sev = row.severity or 'info' -%}
   {%- set dstate = 'active' if (sev == 'info' and kind in ('local', 'network')) else ('unconfigured' if sev == 'info' else 'error') -%}
   {%- set eng_label = ROUTING_ENGINE_LABELS.get(row.engine, row.engine) -%}
+  {%- set href = ROUTING_ENGINE_HREFS.get(row.engine) -%}
+  {%- set title = row.engine ~ ' · ' ~ (row.detail or '') ~ ' · ' ~ (routing_note or 'configured route; not a health check') -%}
+  {%- if href -%}
+  <a class="routing-chip routing-chip--link" href="{{ href }}"
+     data-testid="routing-row-{{ row.engine }}"
+     data-state="{{ dstate }}"
+     title="{{ title }} — open settings">
+    <span class="routing-chip__eng">{{ eng_label }}</span>
+    <span class="routing-chip__be">{{ row.active_backend or 'unknown' }}</span>
+    <span class="routing-chip__dot" data-state="{{ dstate }}" aria-hidden="true"></span>
+  </a>
+  {%- else -%}
   <div class="routing-chip" data-testid="routing-row-{{ row.engine }}"
        data-state="{{ dstate }}"
-       title="{{ row.engine }} · {{ row.detail or '' }} · {{ routing_note or 'configured route; not a health check' }}">
+       title="{{ title }}">
     <span class="routing-chip__eng">{{ eng_label }}</span>
     <span class="routing-chip__be">{{ row.active_backend or 'unknown' }}</span>
     <span class="routing-chip__dot" data-state="{{ dstate }}" aria-hidden="true"></span>
   </div>
+  {%- endif -%}
   {%- if with_sr_badge -%}
   <span id="routing-badge-{{ row.engine }}" class="routing-badge-sr"
         data-testid="routing-badge-{{ row.engine }}"
@@ -192,11 +216,16 @@
       if (!id) return null;
       var target = document.getElementById(id);
       if (!target) return null;
+      // Open any ancestor <details> (collapsible + settings-section accordions).
       var d = target.closest('details');
       while (d) {
         if (!d.open) d.open = true;
         d = d.parentElement ? d.parentElement.closest('details') : null;
       }
+      // Settings page sections use details.settings-section — ensure parent opens
+      // even if the id sits outside nested details but inside the section body.
+      var sec = target.closest('details.settings-section');
+      if (sec && !sec.open) sec.open = true;
       return target;
     }
     document.addEventListener('click', function (e) {

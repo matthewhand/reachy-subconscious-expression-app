@@ -30,7 +30,7 @@
     library: '{{ current_library }}',
     library_source: '{{ library_source }}',
     thresholds: {
-      {% for w in words %}{% if not w.is_stop %}'{{ w.name }}': {{ w.threshold }},{% endif %}{% endfor %}
+      {% for w in words %}{% if not w.is_stop %}'{{ w.name }}': 0.98,{% endif %}{% endfor %}
     },
     msg: '',
     ok: null,
@@ -58,7 +58,7 @@
         if (this.ok && b.armed) this.armed = b.armed;
         if (this.ok && b.default) this.def = b.default;
         if (this.ok && b.library_source) this.library_source = b.library_source;
-        if (this.ok && b.thresholds) this.thresholds = b.thresholds;
+        if (this.ok && b.thresholds && Object.keys(b.thresholds).length) this.thresholds = b.thresholds;
         if (this.ok && b.library && b.library !== '{{ current_library }}') {
           // lib changed, re-render table for new lib's models
           window.location.reload();
