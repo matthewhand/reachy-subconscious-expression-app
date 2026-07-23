@@ -1455,3 +1455,16 @@ def test_glance_has_no_detection_filler_panel(client):
     assert 'data-testid="glance-detection"' not in t
     assert 'Detection present' not in t
     assert 'See full in Signals' not in t
+
+
+def test_fire_block_reason_includes_busy_mode_switch():
+    """Fire banner must match disabled state during busy (not only isPending)."""
+    from pathlib import Path
+    js = Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(
+        encoding="utf-8"
+    )
+    i = js.find("fireBlockReason")
+    assert i > 0
+    block = js[i:i + 400]
+    assert "this.busy" in block
+    assert "Wait for mode switch to finish" in block

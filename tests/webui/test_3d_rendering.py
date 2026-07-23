@@ -176,6 +176,20 @@ def test_robot_3d_js_has_direct_head_pose_path():
         assert len(js) > 100
 
 
+
+def test_robot_3d_defers_boot_until_canvas_laid_out():
+    """Puppet panel is often display:none at first paint — must not boot WebGL
+    on a 0×0 client box (or on global keydown while panel hidden).
+    """
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "clientWidth > 0" in js and "clientHeight > 0" in js
+    assert "canvasLaidOut" in js or "clientWidth > 0" in js
+    # No document-level keydown boot (1–4 / H would start WebGL while hidden)
+    assert "document.addEventListener('keydown'" not in js
+    assert "document.addEventListener(\"keydown\"" not in js
+    # ResizeObserver retries when panel becomes visible
+    assert "ResizeObserver" in js
+
 def test_watchdog_read_head_pose_decomposes_matrix(monkeypatch, tmp_path):
     from reachy_subconscious_expression_app.subconscious import motor_state as ms
     f = tmp_path / "pose.json"

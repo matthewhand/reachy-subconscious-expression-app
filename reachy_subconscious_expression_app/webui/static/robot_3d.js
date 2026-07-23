@@ -308,39 +308,74 @@ function init() {
   if (!canvas) return;
 
   let booted = false;
+  let bootTimer = null;
+
+  // Puppet panel is often display:none at first paint (x-show). Booting WebGL
+  // then yields a 0×0 client box and a black/stale view until a lucky resize.
+  // Wait until the canvas has a real layout size AND (intersecting OR explicit
+  // pointer intent on the canvas). Do NOT boot on global keydown — mode keys
+  // 1–4 / H hangup would spin WebGL while the panel is still hidden.
+  function canvasLaidOut() {
+    return !!(canvas.clientWidth > 0 && canvas.clientHeight > 0);
+  }
+
   function boot() {
     if (booted) return;
+    if (!canvasLaidOut()) return false;
     booted = true;
+    if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
     try {
       bootRobot(canvas);
     } catch (e) {
       console.error('[robot_3d] init failed:', e);
       overlayShowFailure();
     }
+    return true;
   }
 
-  // 1) Boot on first user interaction (mouse, touch, keyboard, scroll).
-  const onInteract = () => boot();
-  canvas.addEventListener('pointerenter', onInteract, { once: true });
-  canvas.addEventListener('click', onInteract, { once: true });
-  document.addEventListener('keydown', onInteract, { once: true });
+  function scheduleBoot() {
+    if (booted) return;
+    if (bootTimer) return;
+    bootTimer = setTimeout(() => {
+      bootTimer = null;
+      if (!boot() && !booted) {
+        // Still zero-size (panel hidden) — ResizeObserver / IO will retry.
+      }
+    }, BOOT_DELAY_MS);
+  }
 
-  // 2) Boot once the canvas scrolls into view (IntersectionObserver).
+  // 1) Boot on pointer intent against the canvas itself (not document keys).
+  const onCanvasInteract = () => {
+    if (canvasLaidOut()) boot();
+    else scheduleBoot();
+  };
+  canvas.addEventListener('pointerenter', onCanvasInteract, { once: true });
+  canvas.addEventListener('click', onCanvasInteract, { once: true });
+
+  // 2) Boot once the canvas is laid out and intersecting (panel shown).
   if (typeof IntersectionObserver === 'function') {
     const io = new IntersectionObserver((entries) => {
       for (const e of entries) {
-        if (e.isIntersecting) {
-          io.disconnect();
-          // Defer a beat to let the page settle before we spin up WebGL.
-          setTimeout(boot, BOOT_DELAY_MS);
+        if (e.isIntersecting && canvasLaidOut()) {
+          scheduleBoot();
           return;
         }
       }
     });
     io.observe(canvas);
-  } else {
-    // Fallback: simple timer.
-    setTimeout(boot, BOOT_DELAY_MS);
+  }
+
+  // 3) When Puppet opens (display:none → block), size flips 0 → positive.
+  // ResizeObserver catches that even if IntersectionObserver already fired false.
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => {
+      if (booted) return;
+      if (canvasLaidOut()) scheduleBoot();
+    });
+    ro.observe(canvas);
+  } else if (typeof IntersectionObserver !== 'function') {
+    // Last-resort timer (no IO, no RO).
+    setTimeout(() => { if (canvasLaidOut()) boot(); }, BOOT_DELAY_MS);
   }
 }
 

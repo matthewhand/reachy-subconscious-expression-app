@@ -49,7 +49,7 @@
 } -%}
 
 {#- Deep-link map: chip → settings surface for that engine. Relative paths keep
-    the same origin; auth token is usually cookie/loopback (query token optional). -#}
+    the same origin. Alpine :href="_url(...)" preserves ?token= under enforce. -#}
 {%- set ROUTING_ENGINE_HREFS = {
   'wakeword_stt': '/wake_words',
   'conversation': '/backends',
@@ -68,7 +68,10 @@
   {%- set href = ROUTING_ENGINE_HREFS.get(row.engine) -%}
   {%- set title = row.engine ~ ' · ' ~ (row.detail or '') ~ ' · ' ~ (routing_note or 'configured route; not a health check') -%}
   {%- if href -%}
+  {# Inside operatingMode x-data: :href uses Alpine _url so ?token= survives
+     under auth enforce (plain href alone drops the query token). #}
   <a class="routing-chip routing-chip--link" href="{{ href }}"
+     :href="_url('{{ href }}')"
      data-testid="routing-row-{{ row.engine }}"
      data-state="{{ dstate }}"
      title="{{ title }} — open settings">

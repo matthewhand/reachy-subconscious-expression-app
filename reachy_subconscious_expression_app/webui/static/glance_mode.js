@@ -175,9 +175,9 @@ function expressLive(cat) {
       this.motorRes = (await r.json()).ok ? 'stand requested' : 'stand err';
     },
     fireBlockReason() {
-      /* Why Fire is disabled: pending mode switch, guard, sleep, motors rest. */
+      /* Why Fire is disabled: pending/busy mode switch, guard, sleep, motors rest. */
       try {
-        if (typeof this.isPending === 'function' && this.isPending()) {
+        if (this.busy || (typeof this.isPending === 'function' && this.isPending())) {
           return 'Wait for mode switch to finish';
         }
         if (this.guardEngaged || this.liveMode === 'guard') {

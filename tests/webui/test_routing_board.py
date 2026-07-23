@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from pathlib import Path
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.core import live_contracts
@@ -455,6 +456,27 @@ def test_overview_renders_routing_board_with_testids():
     # Puppet pane: TTS
     assert 'data-testid="puppet-routing"' in html
     assert 'data-testid="routing-row-tts"' in html
+
+
+def test_routing_chip_links_preserve_token_via_alpine_url():
+    """Deep-link chips must bind Alpine _url so ?token= survives under enforce.
+
+    Plain href="/wake_words" drops the query token when the operator is on a
+    LAN session authenticated via ?token= — chip click then 401s.
+    """
+    html = client.get("/glance").text
+    assert "routing-chip--link" in html
+    assert 'href="/wake_words"' in html
+    assert 'href="/backends"' in html
+    assert 'href="/voice"' in html
+    # Alpine :href="_url('/…')" on every linked chip
+    assert ":href=\"_url('/wake_words')\"" in html
+    assert ":href=\"_url('/backends')\"" in html
+    assert ":href=\"_url('/voice')\"" in html
+    macros = Path("reachy_subconscious_expression_app/webui/templates/_macros.html").read_text(
+        encoding="utf-8"
+    )
+    assert ':href="_url(' in macros
 
 
 def test_overview_renders_even_with_broken_probe(monkeypatch):
