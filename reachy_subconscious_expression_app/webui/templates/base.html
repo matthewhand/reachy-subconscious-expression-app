@@ -270,11 +270,13 @@
           if (j.unmuted_from_mute_all) msg += ' · unmuted';
           this._flashAudio(msg, true);
         } else {
-          this._flashAudio(j.error || 'Volume set failed', false);
+          // Surface real failure mode (404 = stale webui process, 401 = auth, …)
+          const detail = j.error || j.detail || ('HTTP ' + r.status);
+          this._flashAudio('Volume failed: ' + detail, false);
           await this.loadVolume();
         }
       } catch (e) {
-        this._flashAudio('Volume set failed', false);
+        this._flashAudio('Volume failed: network', false);
         await this.loadVolume();
       } finally {
         this.volumeBusy = false;
