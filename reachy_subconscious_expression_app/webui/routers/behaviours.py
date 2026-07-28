@@ -81,6 +81,12 @@ class _NightVolumeBody(BaseModel):
     quiet_notifications: bool | None = None  # also hold notifications overnight
 
 
+class _SpeakerVolumeBody(BaseModel):
+    """POST /audio/volume — set ALSA playback percent (topbar volume)."""
+    model_config = ConfigDict(extra="forbid")
+    volume_pct: int  # 0..100
+
+
 def register(app) -> None:
     from .. import server as S
 
@@ -134,6 +140,47 @@ def register(app) -> None:
                 {"ok": False, "error": "target must be in (0, 1]"},
                 status_code=400)
         return JSONResponse({"ok": True, "enabled": body.enabled, "target": body.target})
+
+    # ---------- speaker volume (ALSA PCM; topbar slider) -----------------
+    #
+    # Distinct from SFX mute-all (policy latch) and night-volume schedule.
+    # GET is public (read-only level); POST is FAMILY.
+
+    @app.get("/audio/volume", tags=["control"])
+    async def get_audio_volume() -> dict:
+        """Current ALSA playback percent + mute-all honesty fields."""
+        from reachy_subconscious_expression_app.expression import animation_audio as aa
+
+        return aa.current_playback_volume()
+
+    @app.post("/audio/volume", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400})
+    async def set_audio_volume(body: _SpeakerVolumeBody) -> JSONResponse:
+        """Set ALSA playback percent (0..100). FAMILY.
+
+        Raising volume while mute-all is latched exits mute-all and applies
+        the operator level. Setting 0 alone does not create a mute-all latch
+        (use the SFX menu for that).
+        """
+        from reachy_subconscious_expression_app.expression import animation_audio as aa
+
+        try:
+            pct = int(body.volume_pct)
+        except (TypeError, ValueError):
+            return JSONResponse(
+                {"ok": False, "error": "volume_pct must be an integer 0..100"},
+                status_code=400)
+        if pct < 0 or pct > 100:
+            return JSONResponse(
+                {"ok": False, "error": "volume_pct must be in 0..100"},
+                status_code=400)
+        info = aa.set_playback_volume(pct)
+        if not info.get("ok", False):
+            return JSONResponse(
+                {"ok": False, "error": info.get("error") or "volume set failed",
+                 **{k: v for k, v in info.items() if k != "ok"}},
+                status_code=500)
+        return JSONResponse({"ok": True, **info})
 
     @app.get("/night_volume", tags=["control"])
     async def get_night_volume() -> dict:

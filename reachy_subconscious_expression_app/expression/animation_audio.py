@@ -413,6 +413,105 @@ def rewrite_pre_silent_volume(pct: int) -> bool:
     return True
 
 
+def set_playback_volume(pct: int, *, volume_ctl: object | None = None) -> dict:
+    """Set ALSA playback % for the topbar volume control.
+
+    * Always clamps to 0..100.
+    * If mute-all is active (master off + latched ``pre_silent_volume``) and
+      the operator picks a level **> 0**, exit mute-all (master on, clear
+      latch) and apply the *operator* level — not the old latch.
+    * Setting 0 alone does **not** create a mute-all latch (that remains a
+      deliberate SFX menu action).
+    * Never raises; returns a status dict for the WebUI.
+    """
+    try:
+        target = max(0, min(100, int(pct)))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "volume_pct must be an integer 0..100"}
+
+    ctl = volume_ctl if volume_ctl is not None else _default_volume_controller()
+    pol = _read_policy()
+    master_on = bool(pol.get("enabled", False))
+    latch = pol.get("pre_silent_volume")
+    mute_all = (not master_on) and (latch is not None)
+    info: dict = {
+        "ok": True,
+        "volume_pct": target,
+        "speakers_muted": False,
+        "unmuted_from_mute_all": False,
+        "animation_sound_enabled": master_on,
+        "pre_silent_volume": latch,
+    }
+
+    if mute_all and target > 0:
+        pol["enabled"] = True
+        pol["pre_silent_volume"] = None
+        _write_policy(pol)
+        info["unmuted_from_mute_all"] = True
+        info["animation_sound_enabled"] = True
+        info["pre_silent_volume"] = None
+        info["speakers_muted"] = False
+        try:
+            ok = bool(ctl.set_percent(target))  # type: ignore[attr-defined]
+        except Exception:
+            log.debug("set_playback_volume after unmute failed", exc_info=True)
+            ok = False
+        info["ok"] = ok
+        if not ok:
+            info["error"] = "amixer set failed"
+        return info
+
+    if mute_all and target == 0:
+        # Stay latched silent; re-assert 0%.
+        try:
+            ctl.set_percent(0)  # type: ignore[attr-defined]
+        except Exception:
+            log.debug("set_playback_volume reassert 0 failed", exc_info=True)
+        info["speakers_muted"] = True
+        info["animation_sound_enabled"] = False
+        info["pre_silent_volume"] = latch
+        return info
+
+    try:
+        ok = bool(ctl.set_percent(target))  # type: ignore[attr-defined]
+    except Exception:
+        log.debug("set_playback_volume failed", exc_info=True)
+        ok = False
+    info["ok"] = ok
+    if not ok:
+        info["error"] = "amixer set failed"
+    # Master-off without latch is rare; leave policy alone.
+    info["speakers_muted"] = False
+    info["animation_sound_enabled"] = master_on
+    return info
+
+
+def current_playback_volume(*, volume_ctl: object | None = None) -> dict:
+    """Read ALSA % + mute-all honesty fields. Never raises."""
+    ctl = volume_ctl if volume_ctl is not None else _default_volume_controller()
+    pct = None
+    try:
+        pct = ctl.current_percent()  # type: ignore[attr-defined]
+    except Exception:
+        log.debug("current_playback_volume read failed", exc_info=True)
+        pct = None
+    if pct is not None:
+        try:
+            pct = max(0, min(100, int(pct)))
+        except (TypeError, ValueError):
+            pct = None
+    master_on = bool(sound_enabled())
+    latch = pre_silent_volume()
+    speakers_muted = (not master_on) and (latch is not None)
+    return {
+        "volume_pct": pct,
+        "speakers_muted": speakers_muted,
+        "animation_sound_enabled": master_on,
+        "pre_silent_volume": latch,
+        "control": getattr(ctl, "control", None),
+    }
+
+
 def set_sound_enabled(on: bool, *, volume_ctl: object | None = None) -> dict:
     """Persist the global animation-SFX master toggle.
 

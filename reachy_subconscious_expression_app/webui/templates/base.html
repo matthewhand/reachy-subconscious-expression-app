@@ -16,6 +16,9 @@
     audioBusy: false,
     audioMsg: null,
     sfxMenuOpen: false,
+    volumePct: null,
+    volumeDrag: null,
+    volumeBusy: false,
     wsConnected: false,
     _wsEverOk: false,
     /* M75 — always-on top-bar e-stop. Posts the same kill_motors verb the
@@ -204,8 +207,78 @@
       const a = this._audio();
       return !!(a && (a.speakers_muted || (a.animation_sound_enabled === false && a.pre_silent_volume != null)));
     },
+    volumeDisplay() {
+      if (this.volumeDrag != null) return this.volumeDrag;
+      if (this.volumePct != null) return this.volumePct;
+      return 0;
+    },
+    volumeLabel() {
+      if (this.volumePct == null && this.volumeDrag == null) return 'Vol · …';
+      return 'Vol · ' + this.volumeDisplay() + '%';
+    },
     audioReady() {
       return !!(this.wsState && this.wsState.header && this.wsState.header.audio);
+    },
+    async loadVolume() {
+      try {
+        const r = await this._fetch('/audio/volume');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.volume_pct != null) {
+          this.volumePct = Math.max(0, Math.min(100, Number(j.volume_pct)));
+          this.volumeDrag = null;
+          if (j.speakers_muted != null || j.animation_sound_enabled != null) {
+            this._patchAudio({
+              speakers_muted: !!j.speakers_muted,
+              animation_sound_enabled: j.animation_sound_enabled,
+              pre_silent_volume: j.pre_silent_volume,
+            });
+          }
+        }
+      } catch (e) { /* non-fatal — slider stays at last known */ }
+    },
+    async setVolume(raw) {
+      if (this.volumeBusy) return;
+      let pct;
+      try { pct = Math.max(0, Math.min(100, Math.round(Number(raw)))); }
+      catch (e) { return; }
+      if (Number.isNaN(pct)) return;
+      this.volumeBusy = true;
+      this.volumeDrag = pct;
+      try {
+        const r = await this._fetch('/audio/volume', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ volume_pct: pct }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) {
+          this.volumePct = (j.volume_pct != null) ? j.volume_pct : pct;
+          this.volumeDrag = null;
+          const patch = {};
+          if (j.speakers_muted != null) patch.speakers_muted = !!j.speakers_muted;
+          if (j.animation_sound_enabled != null) {
+            patch.animation_sound_enabled = !!j.animation_sound_enabled;
+          }
+          if (j.unmuted_from_mute_all) {
+            patch.speakers_muted = false;
+            patch.pre_silent_volume = null;
+            patch.animation_sound_enabled = true;
+            patch.animation_pick_label = 'sfx: on';
+          }
+          if (Object.keys(patch).length) this._patchAudio(patch);
+          let msg = 'Volume ' + this.volumePct + '%';
+          if (j.unmuted_from_mute_all) msg += ' · unmuted';
+          this._flashAudio(msg, true);
+        } else {
+          this._flashAudio(j.error || 'Volume set failed', false);
+          await this.loadVolume();
+        }
+      } catch (e) {
+        this._flashAudio('Volume set failed', false);
+        await this.loadVolume();
+      } finally {
+        this.volumeBusy = false;
+      }
     },
     _flashAudio(msg, ok) {
       this.audioMsg = msg;
@@ -305,8 +378,14 @@
           let msg = this.sfxBtnLabel();
           if (mode === 'off' || mode === 'mute_all') {
             msg = 'Mute all audio · vol 0% (announce & chat silent until SFX on)';
+            this.volumePct = 0;
+            this.volumeDrag = null;
           } else if (j.volume_restored && j.volume_pct != null) {
             msg = this.sfxBtnLabel() + ' · vol ' + j.volume_pct + '%';
+            this.volumePct = j.volume_pct;
+            this.volumeDrag = null;
+          } else {
+            this.loadVolume();
           }
           this._flashAudio(msg, true);
         } else {
@@ -378,6 +457,8 @@
     };
   };
   connectWS();
+  this.loadVolume();
+  this._volumePoll = setInterval(() => { if (!this.volumeBusy) this.loadVolume(); }, 15000);
   window.addEventListener('keydown', (e) => this.onGlobalKey(e));
 ">
   <script>
@@ -537,6 +618,24 @@
              data-testid="topbar-sfx-settings"
              @click="sfxMenuOpen = false">Per-move sound list…</a>
         </div>
+      </div>
+      {# Speaker PCM volume (ALSA). Distinct from SFX mute-all / night schedule. #}
+      <div class="topbar-volume" data-testid="topbar-volume"
+           :title="'Speaker volume (ALSA) — ' + volumeLabel() + (speakersMuted() ? ' · mute-all latched' : '')">
+        <label class="topbar-volume__label" for="topbar-volume-slider"
+               data-testid="topbar-volume-label"
+               x-text="volumeLabel()"></label>
+        <input type="range" class="topbar-volume__slider setting-control"
+               id="topbar-volume-slider"
+               data-testid="topbar-volume-slider"
+               min="0" max="100" step="5"
+               :value="volumeDisplay()"
+               :disabled="volumeBusy"
+               :aria-valuenow="volumeDisplay()"
+               aria-valuemin="0" aria-valuemax="100"
+               aria-label="Speaker volume percent"
+               @input="volumeDrag = Math.max(0, Math.min(100, Math.round(Number($event.target.value))))"
+               @change="setVolume($event.target.value)" />
       </div>
       <span class="topbar-audio-msg" data-testid="topbar-audio-msg" role="status" aria-live="polite"
             x-show="audioMsg" x-cloak

@@ -96,6 +96,8 @@ def test_overview_strip_on_every_page(client):
         # Announce / SFX are topbar toggles (not overview sound strip)
         assert 'data-testid="topbar-announce-toggle"' in html, path
         assert 'data-testid="topbar-sfx-toggle"' in html, path
+        assert 'data-testid="topbar-volume"' in html, path
+        assert 'data-testid="topbar-volume-slider"' in html, path
         assert 'data-testid="overview-audio-status"' not in html, path
         # Settings still via gear
         assert 'data-testid="topbar-settings"' in html

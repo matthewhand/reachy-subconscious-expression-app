@@ -395,6 +395,22 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   border-top-right-radius: 0; border-bottom-right-radius: 0;
 }
 .topbar-sfx { position: relative; display: inline-flex; }
+.topbar-volume {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 4px 8px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-2, #1a1d24);
+}
+.topbar-volume__label {
+  font-family: var(--mono); font-size: 10px; color: var(--muted);
+  white-space: nowrap; min-width: 4.5em; cursor: default;
+}
+.topbar-volume__slider {
+  width: 88px; min-width: 72px; max-width: 120px;
+  min-height: 28px; padding: 0; margin: 0;
+  accent-color: var(--ok, #84d68a);
+  cursor: pointer;
+}
 .topbar-sfx__caret { font-size: 9px; opacity: 0.75; margin-left: 2px; }
 .topbar-sfx__menu {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 80;
@@ -1381,6 +1397,8 @@ select.setting-control {
     min-width: 44px; min-height: 44px; height: 44px; max-width: none;
   }
   .topbar-audio-btn { flex: 1 1 auto; justify-content: center; }
+  .topbar-volume { flex: 1 1 auto; min-width: 140px; }
+  .topbar-volume__slider { flex: 1 1 auto; width: auto; max-width: none; min-height: 44px; }
   .btn-estop {
     flex: 1 1 100%; justify-content: center; order: 99;
   }

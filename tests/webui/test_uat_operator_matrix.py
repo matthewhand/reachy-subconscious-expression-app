@@ -27,7 +27,8 @@ def client():
 OPERATOR_PAGES = [
     ("/glance", ["mode-tabs", "data-testid=\"mode-sleep\"", "data-testid=\"mode-wake\"",
                  "data-testid=\"mode-guard\"", "data-testid=\"mode-puppet\"",
-                 "topbar-terminate-motors", "topbar-announce-toggle", "topbar-sfx-toggle"]),
+                 "topbar-terminate-motors", "topbar-announce-toggle",
+                 "topbar-sfx-toggle", "topbar-volume", "topbar-volume-slider"]),
     ("/settings", ["settings-section-vision", "guard-gallery-browser", "guardGalleryBrowser"]),
     ("/voice", ["voice", "preview", "arm"]),  # Speak preview path
     ("/animation_audio", ["animation-audio", "animation-sound-master"]),
