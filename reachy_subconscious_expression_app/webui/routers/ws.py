@@ -1,7 +1,10 @@
-"""Live state feed websocket (``/ws/state``).
+"""Live state feed websockets (``/ws/state``, ``/ws/joints``).
 
 M53 — extracted verbatim from ``webui/server.py`` (PURE re-org, ZERO
-behaviour change).
+behaviour change) for ``/ws/state``.
+
+``/ws/joints`` is a lightweight high-rate feed for the Puppet 3D widget so
+head/antenna motion is not capped at the 1 Hz dashboard snapshot rate.
 
 ``state_source`` is imported here as the SAME module object server.py uses
 (``src``), so tests that patch ``src.<fn>`` on the shared module are
@@ -14,11 +17,23 @@ pattern as ``routers/guard_stream.py``.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 
 from fastapi import WebSocket, WebSocketDisconnect
 
 from .. import state_source as src
+
+
+def _joints_ws_interval_s() -> float:
+    """Period for /ws/joints pushes. Default ~15 Hz; env REACHY_JOINTS_WS_HZ."""
+    raw = os.environ.get("REACHY_JOINTS_WS_HZ", "15")
+    try:
+        hz = float(raw)
+    except (TypeError, ValueError):
+        hz = 15.0
+    hz = max(1.0, min(30.0, hz))
+    return 1.0 / hz
 
 
 def _diary_recent_safe() -> list:
@@ -85,3 +100,31 @@ def register(app) -> None:
                 await asyncio.sleep(1.0)
         except WebSocketDisconnect:
             log.info("ws client disconnected")
+
+    @app.websocket("/ws/joints")
+    async def ws_joints(ws: WebSocket) -> None:
+        """High-rate joint feed for Puppet 3D (default ~15 Hz).
+
+        Payload is deliberately small — only ``joint_positions`` from the
+        motor-watchdog file — so the dashboard ``/ws/state`` can stay at 1 Hz
+        without starving live head motion. Missing/offline joints →
+        ``joint_positions: null`` (widget keeps last pose / neutral).
+        """
+        await ws.accept()
+        log.info("ws joints client connected")
+        interval = _joints_ws_interval_s()
+        try:
+            while True:
+                jp = None
+                try:
+                    from ...subconscious.motor_state import read_joint_positions
+                    jp = read_joint_positions()
+                except Exception:
+                    jp = None
+                await ws.send_json({
+                    "ts": time.time(),
+                    "joint_positions": jp,
+                })
+                await asyncio.sleep(interval)
+        except WebSocketDisconnect:
+            log.info("ws joints client disconnected")

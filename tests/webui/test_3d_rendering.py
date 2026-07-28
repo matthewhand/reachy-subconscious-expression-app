@@ -176,6 +176,42 @@ def test_robot_3d_js_has_direct_head_pose_path():
         assert len(js) > 100
 
 
+def test_robot_3d_js_uses_high_rate_joints_socket():
+    """Puppet 3D must not ride the 1 Hz dashboard /ws/state for poses."""
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "/ws/joints" in js
+    # Prefer dedicated feed; allow legacy signals.joint_positions as fallback parser.
+    assert "joint_positions" in js
+
+
+def test_ws_joints_pushes_joint_positions(client, monkeypatch, tmp_path):
+    """/ws/joints is a lightweight high-rate pose channel for the 3D widget."""
+    f = tmp_path / "joints-ws.json"
+    payload = {
+        "head": [0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "antennas": [0.0, 0.0],
+        "head_pose": {"pos": [0.0, 0.0, 0.0], "quat": [0.0, 0.0, 0.0, 1.0]},
+    }
+    f.write_text(json.dumps(payload))
+    monkeypatch.setenv("REACHY_JOINT_POSITIONS_FILE", str(f))
+    monkeypatch.setenv("REACHY_JOINTS_WS_HZ", "20")
+    with client.websocket_connect("/ws/joints") as ws:
+        msg = ws.receive_json()
+    assert "ts" in msg
+    assert "joint_positions" in msg
+    jp = msg["joint_positions"]
+    assert jp is not None
+    assert "head" in jp
+    assert "head_pose" in jp
+
+
+def test_ws_joints_null_when_file_absent(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("REACHY_JOINT_POSITIONS_FILE", str(tmp_path / "missing.json"))
+    monkeypatch.setenv("REACHY_JOINTS_WS_HZ", "20")
+    with client.websocket_connect("/ws/joints") as ws:
+        msg = ws.receive_json()
+    assert msg.get("joint_positions") is None
+
 
 def test_robot_3d_defers_boot_until_canvas_laid_out():
     """Puppet panel is often display:none at first paint — must not boot WebGL

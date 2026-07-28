@@ -29,7 +29,8 @@ import { OrbitControls } from '/static/vendor/three/examples/jsm/controls/OrbitC
 import URDFLoader from '/static/vendor/urdf-loader.js';
 
 const URDF_URL = '/static/robot-3d/reachy-mini.urdf';
-const WS_PATH = '/ws/state';
+// Dedicated high-rate joint feed (not the 1 Hz dashboard /ws/state).
+const WS_PATH = '/ws/joints';
 const BOOT_DELAY_MS = 1500;
 
 const STEWART_NAMES = ['stewart_1', 'stewart_2', 'stewart_3', 'stewart_4', 'stewart_5', 'stewart_6'];
@@ -250,9 +251,10 @@ function bootRobot(canvas) {
       if (!robot) return;
       let data;
       try { data = JSON.parse(ev.data); } catch (e) { return; }
-      const signals = data && data.signals;
-      if (!signals) return;
-      const jp = signals.joint_positions;
+      // /ws/joints: { joint_positions }  |  legacy /ws/state: { signals.joint_positions }
+      const jp = (data && data.joint_positions)
+        || (data && data.signals && data.signals.joint_positions)
+        || null;
       if (!jp) return; // watchdog absent → stay at neutral pose
       // Prefer the direct head pose (correct head motion). Fall back to the
       // legacy leg-angle path only if no pose is streamed (older watchdog).

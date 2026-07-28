@@ -29,7 +29,18 @@ log = logging.getLogger("motor_watchdog")
 
 
 POSITION_EPS = 0.01  # radians; anything below is "no movement"
-POLL_INTERVAL_S = 0.5  # check positions every 500ms
+# Joint publish rate for Puppet 3D (/ws/joints). Default 10 Hz (was 2 Hz).
+# Env override for slow boxes: REACHY_MOTOR_WATCHDOG_POLL_S=0.5
+def _poll_interval_s() -> float:
+    raw = os.environ.get("REACHY_MOTOR_WATCHDOG_POLL_S", "0.1")
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        v = 0.1
+    return max(0.05, min(2.0, v))
+
+
+POLL_INTERVAL_S = _poll_interval_s()
 SILENT_FAIL_THRESHOLD_S = 2.5  # if commanded but no movement for this long → warn
 SILENT_FAIL_WINDOW_S = 10.0    # stop looking for silent fail after this much time
                                 # has passed since the command (else we keep
@@ -38,12 +49,15 @@ SILENT_FAIL_WINDOW_S = 10.0    # stop looking for silent fail after this much ti
 # M84 head_pose fallback: when the SDK's 4x4 getter is unavailable on this
 # deployment, read the head pose as euler {x,y,z,roll,pitch,yaw} straight off
 # the daemon's HTTP state endpoint. Localhost — the watchdog runs on the same
-# Pi as the daemon. Short timeout: this is on the 500 ms poll path and must
+# Pi as the daemon. Short timeout: this is on the joint-poll path and must
 # never stall the loop. Env-overridable so tests can point elsewhere / disable.
+# HTTP fallback is rate-limited (see MotorWatchdog) so 10 Hz joint polls do
+# not hammer the daemon when the SDK pose path is unavailable.
 DAEMON_STATE_URL = os.environ.get(
     "REACHY_DAEMON_STATE_URL", "http://localhost:8000/api/state/full"
 )
 DAEMON_STATE_TIMEOUT_S = 0.4
+HTTP_POSE_MIN_INTERVAL_S = 0.25
 
 
 class ReachyLike(Protocol):
@@ -74,6 +88,8 @@ class MotorWatchdog:
         self._thread: threading.Thread | None = None
         # Used by the executor to tell us "I just commanded motion".
         self._lock = threading.Lock()
+        self._http_pose_cache: dict | None = None
+        self._http_pose_ts: float = 0.0
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -254,17 +270,30 @@ class MotorWatchdog:
         ``head_pose: {x,y,z,roll,pitch,yaw}`` into the same pos+quat the widget
         expects. Best-effort: any failure (daemon down, network, missing/garbled
         field) yields ``None``. Short timeout so it never stalls the poll loop.
+        Cached for ``HTTP_POSE_MIN_INTERVAL_S`` so a 10 Hz joint poll does not
+        open a new HTTP request every tick when the SDK pose path is down.
         """
+        now = time.monotonic()
+        if (
+            self._http_pose_cache is not None
+            and (now - self._http_pose_ts) < HTTP_POSE_MIN_INTERVAL_S
+        ):
+            return self._http_pose_cache
         try:
             import requests
 
             rsp = requests.get(DAEMON_STATE_URL, timeout=DAEMON_STATE_TIMEOUT_S)
             rsp.raise_for_status()
             euler = rsp.json().get("head_pose")
-            return _euler_head_pose_to_pos_quat(euler)
+            pose = _euler_head_pose_to_pos_quat(euler)
+            self._http_pose_cache = pose
+            self._http_pose_ts = now
+            return pose
         except Exception:
             log.debug("_head_pose_from_daemon_euler failed", exc_info=True)
-            return None
+            # Keep last good pose briefly rather than clearing every failure.
+            self._http_pose_ts = now
+            return self._http_pose_cache
 
 
 def _euler_head_pose_to_pos_quat(euler: object) -> dict[str, list[float]] | None:
