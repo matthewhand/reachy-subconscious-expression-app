@@ -32,13 +32,13 @@ is tiered (`webui/auth.py`): **public** / **family** / **admin**, modes
 |--------|-------------|--------|
 | **Home** | `/` → `/glance` (Operating Mode) | Mode tabs + specifics (default page) |
 | **Chrome** | always on | Overview strip, noise ticker, notif 🔔, diary 📓, settings ⚙, e-stop |
-| **Settings** | header ⚙ | Behaviour (incl. Signals), identity, integrations |
+| **Settings** | header ⚙ | Core hub + Signals + identity + integrations |
 
 **Settings sub-nav** (`SETTINGS_NAV`) appears only when `page ∈ SETTINGS_SLUGS`:
 
 | Sub-group | Pages |
 |-----------|--------|
-| Behaviour | Core & behaviour (`/settings`) |
+| Core | Core (`/settings` — multi-domain hub; H2 **Settings — Core**), Signals (`/signals`) |
 | Identity & models | Personas, Wake words, Credentials, Backends, **Voice (WIP)**, Prompts |
 | Extend & integrations | Tools, Skills, Agents, MCP Bridges, Integrations |
 
@@ -81,10 +81,13 @@ Always-on strip above the tab bar (`_overview_strip.html` via `base.html`):
 sound layers with deep links to Voice / Animation audio. Answer: “what is this
 robot wired to right now?” without leaving the page you’re on.
 
-#### Signals (`/signals` — under Settings)
-Ambient + history (noise class/RMS, auto-quiet history, motor primitive,
-optional 3D). Opened from Settings sub-nav (Behaviour → Signals), not a main
-tab. Optional **2D HUD** (M92) gated by `hud_2d` setting.
+#### Signals (`/signals` — under Settings → Core group)
+Slim **monitoring only**: ambient chip (shows `muted: conv active` when the
+conversation owns the mic), auto-quiet history, ambient history chart (window
+pills capped at **5 h**), motor primitive line. Opened from Settings sub-nav
+(Core → Signals), not a main Live tab. **No 2D HUD** on this page (M92 toggle
+under Settings → Display is reserved/dead until product re-attaches it).
+Class thresholds are **API-only** (`/ambient_noise/thresholds`).
 
 #### Guard / Motors / Express (retired top-level tabs)
 **Guard**, **Motors**, and **Express** are no longer top-nav tabs.
@@ -101,21 +104,22 @@ log with filter / show-all / load-more.
 
 ### 1.4 Configure / Settings pages
 
-#### Core & behaviour (`/settings`)
-Registry-driven cards (`GET /config` snapshot) grouped by domain sections:
+#### Core hub (`/settings` — H2 **Settings — Core**)
+Registry-driven cards (`GET /config` snapshot) grouped by domain sections
+(accordion labels — “Behaviour” is one section among five, not the page scope):
 
 | Section | Keys (representative) |
 |---------|------------------------|
 | **Audio & voice** | `antenna`, `micro_expr_mood`, `tts_enabled` (WIP master gate), `audio_normalize` |
-| **Vision & guard** | `guard_on_boot`, pan interval/angle, express-on-detection, stand-up-straight, gallery rotate, recent count, panorama mode |
+| **Vision & guard** | `guard_on_boot`, pan interval/angle, express-on-detection (enabled bool only in UI), stand-up-straight, gallery rotate, recent count, panorama mode |
 | **Behaviour** | `idle_mode`, `active_mode`, `autosleep`, notify batch/interpret/intro-pool, `boot_announce`, `notify_expression` |
 | **Integrations** | `mcp_in_conversation` |
-| **Display** | `hud_2d`, `topbar_thumb` |
+| **Display** | `hud_2d` (**reserved / not wired to Signals**), `topbar_thumb` |
 
 **Bespoke panels** (not pure registry cards):
 
-- **Quiet mode** — timed window; enable/disable; batches non-critical notifies.
-- **Night-time volume** — schedule + target % for quieter nights.
+- **Quiet mode** — timed window; non-critical held; critical drains; spoken only if Announcement TTS on.
+- **Night-time volume** — schedule + target %; badge claims “dimmed” only when dim was applied.
 
 #### Personas (`/personas`)
 Pick active persona (voice/attitude/role). Active badge; attitude expand;
@@ -408,7 +412,7 @@ OFF** (`tts/gate.py`, Settings `tts_enabled`, Voice tab banner).
 
 | Mechanism | Behaviour | Source |
 |-----------|-----------|--------|
-| **Quiet mode** | Non-critical wait; critical always speaks; batch on expiry | `notifications/quiet.py` |
+| **Quiet mode** | Non-critical held; critical still drains; **spoken** only if Announcement TTS master gate is on; batch on expiry | `notifications/quiet.py`, `tts/gate.py` |
 | **Silent signal** | Low/medium: soft emotion, no TTS; text into conv pre-prompt | `notifications/silent.py` |
 | **notify_expression OFF** | Speech without gesture | settings registry |
 | **Backpressure** | Drainer can hold when overloaded (with quiet) | `notifications/drainer.py` |

@@ -288,34 +288,32 @@ Retitled /settings hub: H2 is 'Settings — Core', SETTINGS_NAV link/group is Co
 - tests: python -m pytest tests/webui/test_settings_page.py::test_settings_hub_title_is_core_not_behaviour_scope -q --tb=short; python -m pytest tests/webui/test_settings_page.py -q --tb=short
 - files: tests/webui/test_settings_page.py,reachy_subconscious_expression_app/webui/templates/settings.html,reachy_subconscious_expression_app/webui/server.py,reachy_subconscious_expression_app/webui/routers/settings.py
 
-## Skeptic panel
-### regression-and-tests — **pass_with_residuals**
-Re-ran claimed work-item tests: lifecycle, ambient/motor, window pills, settings page/registry, glance mobile font, UAT matrix, x-data integrity green except signals blurb (2 red). P1 glance lifecycle honesty appears real in code+tests. Primary residual is incomplete blurb vs green claim; do not treat that work item as done until pytest is green.
-- residual **P2**: Signals blurb rewrite incomplete; test_signals_blurb_ia red — IMPLEMENT claimed signals-copy-ia-hierarchy-1 fixed, but git diff on signals.html has no blurb change. GET /signals still renders data-testid=signals-blurb: 'Thresholds and 2D HUD toggle live under Settings → Core & behaviour'. pytest: 2 failed (test_signals_blurb_does_not_claim_thresholds_under_core_behaviour, test_signals_blurb_2d_hud_points_to_display_not_behaviour). Antenna registry help was updated; blurb was not.
-- residual **P3**: lifecycleConfirmed only gates never-connected WS, not mid-session offline — glance_mode.js lifecycleConfirmed returns false only when body.wsConnected===false && body._wsEverOk===false; after a successful connect, disconnect can leave liveMode/robotState stale so badgeFor may still emit 'now'. Work item listed full presence gating as optional; no test covers disconnect.
-- residual **P3**: UAT/docs still overclaim quiet critical speech vs TTS gate — docs/UAT_PLAN.md D4: 'critical still plays' with no Announcement TTS caveat; Settings quiet help and notifications quiet docstrings were fixed. Regression suite does not pin UAT doc text.
-- residual **P3**: JS honesty contracts are static source pins, not executed Alpine — test_glance_lifecycle_honesty.py asserts modeFromLive/badgeFor/activeHint via file regex windows; no jsdom/playwright evaluates badgeFor('active') under robotState='unknown'. Other suites similar for CSS font-size.
+## Skeptic panel (as-run) → **post-follow-up closed**
 
-### operator-honesty-safety — **pass_with_residuals**
-P1 glance lifecycle honesty is real in code: missing guardian → resolve_live_mode None, SSR operatingMode(..., 'active', false, null), modeFromLive/badgeFor/modeStatusStrip/activeHint refuse NOW/Awake for unknown; overview onWs matches applyLiveFromPayload robotState. signals_snapshot current_state='unknown' (WS path); GET /state has no signals key but guardian.state='unknown' fallback works. Ambient suppressed/motor idle/6h pill/quiet TTS/night applied_phase/guard_express/mobile 16px/settings Core retitle verified. 29/31 focused honesty tests green; 2 blurb failures only. Mute-all/e-stop not regressed by this diff. No ship-stopper blockers; do not close signals-copy-ia-hierarchy-1 until blurb + tests green.
-- residual **P2**: Signals blurb still misroutes thresholds/2D HUD to Core & behaviour — IMPLEMENT claims signals-copy-ia-hierarchy-1 fixed, but templates/signals.html lines 5-10 still say thresholds and 2D HUD live under Settings → Core & behaviour. Runtime GET /signals blurb matches. pytest tests/webui/test_signals_blurb_ia.py::test_signals_blurb_does_not_claim_thresholds_under_core_behaviour and ::test_signals_blurb_2d_hud_points_to_display_not_behaviour FAIL. Antenna help in settings_registry.py was updated; blurb was not.
-- residual **P2**: lifecycleConfirmed WS gate is dead (_wsEverOk never set) — glance_mode.js lifecycleConfirmed() only downgrades when body.wsConnected===false && body._wsEverOk===false. Grep shows _wsEverOk only in that one line; base.html never sets it. So never-connected and post-disconnect offline do not clear confirmed lifecycle; stale liveMode/robotState can keep badgeFor 'now' and Awake copy while topbar shows offline.
-- residual **P3**: Topbar lifecycle chip paints chip--awake for unknown — base.html live-state template: current_state === 'SLEEPING' ? chip--sleeping : chip--awake. After signals_snapshot emits 'unknown', topbar can show a green awake-styled 'unknown' chip—contradicts glance neutral-unknown work.
-- residual **P3**: UAT screenshots predate fixes (not post-iteration proof) — screenshots/glance.png shows OFFLINE + Active NOW + green unknown + Awake empty; signals.png still has 6 h pill and Motor: None; settings.png still Settings — Behaviour, Quiet ALWAYS bypasses, NIGHT — dimmed. Code/tests show those are fixed except blurb—screenshots are baseline/stale.
+The live workflow skeptics originally reported **pass_with_residuals** (signals
+blurb not landed, offline WS gate incomplete, UAT_PLAN D4 overclaim, etc.).
+**After the follow-up commit those P2 residuals are closed in code + tests.**
 
-### alpine-xdata-cloak-html — **pass_with_residuals**
-test_template_xdata_integrity.py: 40 passed. Rendered /glance /settings /signals: no unclosed tags, no x-data brace/quote breaks, no JS marker leaks into element text. glance active-live-empty correctly x-show+x-text+x-cloak with empty SSR body (no false Awake). operatingMode 4th arg null-safe; server setdefault initial_live_mode. settings night-volume x-data phaseLabel/applied_phase quote-safe. signals ambient x-text and motorPrim|tojson quote-safe. [x-cloak] rule present. Out of dimension: signals blurb IA rewrite claimed fixed but not landed (test_signals_blurb_ia still fails); not an Alpine attribute integrity issue.
-- residual **P3**: signals() poll cleanup still uses invalid @destroy — reachy_subconscious_expression_app/webui/templates/signals.html line 14: @destroy="clearInterval(poll)" on the x-data="signals()" root this iteration extended with motorPrim + 3s load(). Repo convention elsewhere is alpine:destroy (glance.html x-init, _overview_strip.html, static/topbar_thumb.js). Alpine 3 will not run @destroy, so the interval may survive component teardown.
+| Residual (as-run) | Post-follow-up |
+|-------------------|----------------|
+| Signals blurb Core & behaviour | **Fixed** — API-only thresholds; HUD → Display |
+| Offline `lifecycleConfirmed` | **Fixed** — any `wsConnected === false` refuses NOW |
+| `_wsEverOk` never set | **Fixed** — set on first WS message |
+| UAT_PLAN D4 critical plays | **Fixed** — drains + Announcement TTS caveat |
+| Topbar unknown as chip--awake | **Fixed** — neutral class for unknown |
+| Signals `@destroy` | **Fixed** — `@alpine:destroy` |
 
-### uat-matrix-alignment — **pass_with_residuals**
-test_uat_operator_matrix.py: 41 passed (no regression to pages, control verbs, guard, speak-arm, token redirects, signals chart mount, topbar e-stop/quiet). P1 glance lifecycle honesty tests green; quiet TTS, night applied_phase, guard_express help, settings hub Core title, ambient 6h pill removal green. Only red honesty suite is signals blurb IA (claimed fixed, not). UAT automation aligned; live UAT_PLAN D4 + signals blurb are the main matrix/doc honesty residuals.
-- residual **P2**: signals blurb still claims thresholds/HUD under Core & behaviour — IMPLEMENT claimed signals-copy-ia-hierarchy-1 fixed + test_signals_blurb_ia green; live templates/signals.html lines 5–10 still: 'Thresholds and 2D HUD toggle live under Settings → Core & behaviour'. pytest: test_signals_blurb_does_not_claim_thresholds_under_core_behaviour and test_signals_blurb_2d_hud_points_to_display_not_behaviour FAIL. Antenna registry help is honest (API-only); page blurb is not.
-- residual **P2**: UAT_PLAN D4 still promises critical 'plays' without TTS caveat — docs/UAT_PLAN.md §D4 pass criteria: 'Non-critical held; critical still plays'. Settings quiet help now: critical drains during quiet; 'Spoken output requires Announcement TTS on' (settings.html). C22 documents TTS gate default OFF. Live checklist can fail operators when quiet+critical and announce gate off.
-- residual **P3**: Stale 'Core & behaviour' IA after Settings hub retitle — server.py SETTINGS_NAV is ('Core', [('settings','Core')...]); H2 is 'Settings — Core'. Remaining 'Core & behaviour' in signals.html blurb, behavior.html redirect copy, docs/UI_UX_BEHAVIOUR_REPORT.md. UAT matrix does not pin the old label; operator docs/templates still can.
-- residual **P3**: lifecycleConfirmed WS arm uses unset _wsEverOk — glance_mode.js lifecycleConfirmed checks body.wsConnected===false && body._wsEverOk===false; base.html body x-data defines wsConnected but never _wsEverOk (grep only hits glance_mode.js). Unknown/empty robotState still gates 'now'/Awake; optional offline arm is dead code.
+**Still open (honest backlog, not false “fixed” claims):**
+
+- External `USER_GUIDE.md` full rewrite (honesty **banner** added 2026-07-29)
+- Per-toggle / guide-claim screenshot matrix
+- 2D HUD product decision (remove vs re-wire)
+- P3 polish: chart Y-scale, sleep-wake 44px, Integrations naming
+- Re-capture PNGs so docs screenshots match post-honesty UI
+- Optional runtime (Playwright) evaluation of Alpine honesty helpers
 
 ## Next iteration
-1. Review git diff; run `python -m pytest tests/webui/ -q` if not already green.
-2. Re-capture screenshots if UI changed: `REACHY_CAPTURE_SCREENSHOTS=1 pytest tests/e2e/test_capture_screenshots.py`.
-3. Re-run workflow `/ui-screenshot-iterate` (or workflow tool name `ui-screenshot-iterate`) for another pass.
-4. Optional args: `#{ recapture: true, max_fixes: 8, implement: true, pages: ["glance","settings"] }`.
+1. Re-capture screenshots after UI changes.
+2. Full USER_GUIDE rewrite to glance-first IA.
+3. Re-run `/ui-screenshot-iterate` with optional guide-claim lens.
+4. Product call on 2D HUD toggle.

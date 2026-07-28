@@ -1,22 +1,19 @@
-"""M92 — persistent toggle for the 2D HUD widget on the Signals tab.
+"""M92 — persistent toggle for the 2D HUD schematic (currently unwired).
 
-The HUD is a hand-authored SVG schematic of the robot (head, antennas,
+The HUD *was* a hand-authored SVG schematic of the robot (head, antennas,
 Stewart-platform neck, body-yaw base, camera, mic, speaker) with callout
-boxes that light up while their part is engaged and fade out afterwards
-(see ``templates/signals.html`` + ``static/hud_2d.js``).
+boxes. Assets may still exist under ``templates/_hud2d_svg.html`` /
+``static/hud_2d.js``, but the slim Signals page **does not render** them.
 
-This module is ONLY the on/off switch: a persistent, default-ON bool,
-following the same file-backed pattern as :mod:`..antenna` (the closest
-registry-bool precedent) but with the default inverted — a missing or
-unreadable file means **on**, so the HUD shows up out of the box and an
-operator's explicit "off" survives a reboot.
+This module is ONLY the on/off switch: a persistent, default-ON bool
+(file-backed; missing file means ON). Settings → Display exposes the
+toggle via the settings registry so the preference survives reboots, but
+flipping it has **no live UI effect** until a future layout re-attaches
+the widget (or the toggle is removed).
 
-Consumed in two places:
-  * ``webui/settings_registry.py`` — the "2D HUD" entry on the Settings
-    page (generic registry UI + ``/config/hud_2d`` API, for free).
-  * ``webui/routers/config_tabs.py`` — the ``/signals`` page handler
-    passes ``hud_2d=enabled()`` so the template only renders the HUD
-    markup while the toggle is on.
+Consumed today:
+  * ``webui/settings_registry.py`` — "2D HUD" Settings → Display card +
+    ``/config/hud_2d`` API.
 """
 
 from __future__ import annotations
@@ -35,9 +32,10 @@ HUD_2D_FILE: Path = persistent_path("REACHY_HUD_2D_FILE", "hud-2d")
 
 
 def enabled() -> bool:
-    """Whether the 2D HUD renders on the Signals tab. Default-ON: a
-    missing/unreadable file means ON — the HUD ships visible and the
-    operator opts out from the Settings page."""
+    """Stored preference for the 2D HUD (default ON if file missing).
+
+    Note: Signals no longer mounts the HUD; this flag is reserved for a
+    future re-attach (or for operators who already flipped it off)."""
     try:
         raw = HUD_2D_FILE.read_text().strip().lower()
     except FileNotFoundError:

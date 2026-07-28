@@ -1,10 +1,15 @@
 # DEVELOPER
 
+**Operator truth for “what ships today”:** root `STATUS.md` and `docs/UAT_PLAN.md`
+(updated 2026-07-29). Prefer those over older narrative in external
+`reachy-boot/USER_GUIDE.md` (which carries an IA honesty banner).
+
 ## Repo layout (high level)
 - `reachy_subconscious_expression_app/` — package (guardian, subconscious, conscious, webui, tts, expression, …)
-- `docs/` — operational modes, state machine, ephemeral paths, debt, voice unification, UI/UX report
+- `docs/` — operational modes, state machine, ephemeral paths, debt, voice unification, UI/UX report, UAT, screenshot-iterate report
 - `tests/` — unit + webui; hermetic via `tests/conftest.py` (tmp paths, announce marker isolation)
 - `systemd/` — unit examples for guardian + webui
+- `.grok/workflows/` — multi-agent workflows (e.g. `ui-screenshot-iterate`)
 
 ## Services
 ```bash

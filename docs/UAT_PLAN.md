@@ -1,9 +1,9 @@
 # 100% UAT Plan — Documented vs Working
 
-**Last executed:** 2026-07-22  
-**Code tip:** see git log  
-**Automated suite:** `tests/webui/test_uat_operator_matrix.py`  
-**Investigation scratch:** fan-out scouts (docs / API / UI / coverage)
+**Last executed:** 2026-07-29 (honesty pass + UAT matrix recheck)  
+**Code tip:** see `git log` / `STATUS.md`  
+**Automated suite:** `tests/webui/test_uat_operator_matrix.py` (+ honesty suites under `tests/webui/test_glance_*`, `test_signals_*`)  
+**Screenshot iterate:** `docs/UI_SCREENSHOT_ITERATE_LATEST.md`
 
 This is the operator acceptance plan for production. **100% UAT** means:
 every claimed operator capability is either (a) proven by automation, or
@@ -38,7 +38,7 @@ every claimed operator capability is either (a) proven by automation, or
 | C12 | Stream 403 when not engaged | Yes | `test_guard_stream` | Confirm no MJPEG idle |
 | C16 | Notif bell + ack | Partial auto | UI+API | Trigger notify; ACK |
 | C22 | TTS gate default OFF | Yes (product) | gate unit tests | Speak arms gate |
-| C25 | Quiet mode | Yes | auto_quiet tests | Q / quiet chip |
+| C25 | Quiet mode | Yes | auto_quiet + Settings help | Q / quiet chip; critical drains; speech needs Announcement TTS |
 | C27 | Persona switch | Yes on glance Active | personas select API | Change persona |
 | C28 | Secondary active persona | **NOT available** | DEBT D5; honest UI | Expect directory only |
 | C30 | ha_assist wake | **Stub** | DEBT D8–10 | Do not select |
@@ -48,6 +48,9 @@ every claimed operator capability is either (a) proven by automation, or
 | — | Panorama stitch | Yes Settings | panorama unit | Stitch panorama |
 | — | Patrol hold / head pitch | Yes glance Guard | unit + UAT | Hold + pitch |
 | — | Redirect keeps `?token=` | Yes after fix | UAT redirects | Bookmark `/?token=` |
+| — | Glance offline lifecycle honesty | Yes after 2026-07-29 | `test_glance_lifecycle_honesty` | Offline/unknown must not claim NOW/Awake |
+| — | Signals ambient suppressed / motor idle | Yes after 2026-07-29 | `test_signals_ambient_motor_honesty` | Conv-active mute chip; never `Motor: None` |
+| — | Ambient chart window pills | Yes (≤5 h) | `test_ambient_chart_window_pills` | No 6 h pill (422) |
 
 ### Explicit non-working / WIP (do not fail UAT for these)
 
@@ -55,9 +58,11 @@ every claimed operator capability is either (a) proven by automation, or
 |------|------------|
 | Chat/announce voice parity | Phase 3 not claimed |
 | MQTT generic event bus | Planned not shipping |
-| README “12 tabs / Overview tab” | **Stale IA** — Home is `/glance` |
+| External USER_GUIDE Overview/Guard/Motors Live tabs | **Stale IA** — Home is `/glance`; mode pad holds Guard/Puppet |
 | Secondary active persona | Scope-reverted |
-| Signals 2D HUD / ambient chart mount | **Partial/broken UI** vs claims |
+| Signals 2D HUD schematic | **Not on page** — Settings → Display toggle is dead/reserved (do not expect callouts) |
+| Ambient threshold WebUI editor | **API only** — no Signals/Settings form |
+| Per-toggle screenshot matrix for the guide | **Not built** — capture is one full-page PNG per route |
 
 ---
 

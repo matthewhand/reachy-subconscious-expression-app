@@ -246,7 +246,8 @@ class NightVolumeScheduler:
         # that expires at the window end — so non-critical notifications are
         # batched overnight and delivered in one morning summary. Refreshed every
         # tick so it survives a mid-night restart and never lapses early.
-        # Critical urgency always bypasses quiet mode. Best-effort.
+        # Critical urgency still drains during quiet (batching bypass). Spoken
+        # delivery still requires Announcement TTS. Best-effort.
         if night and cfg.get("quiet_notifications") and self.quiet_fn is not None:
             try:
                 self.quiet_fn(self._seconds_until_end(t, cfg["end"]))

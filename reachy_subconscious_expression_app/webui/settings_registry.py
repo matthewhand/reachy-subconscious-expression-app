@@ -691,7 +691,8 @@ REGISTRY: list[Setting] = [
         label="Top-bar capture thumbnail (M94)",
         help=("When on (default), the top bar on every page shows the most "
               "recent guard-camera capture as a small thumbnail (click "
-              "through to the Guard tab gallery). \"Prefer CV detections\" "
+              "through to the Settings gallery / Guard mode capture strip). "
+              "\"Prefer CV detections\" "
               "(also default on) picks the newest capture in which computer "
               "vision identified something over the plain newest frame, "
               "falling back to newest when nothing was identified. Same "
