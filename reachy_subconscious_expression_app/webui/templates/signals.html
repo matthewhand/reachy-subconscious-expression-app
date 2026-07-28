@@ -5,16 +5,18 @@
   <p class="muted text-meta" style="margin:0 0 8px;font-size:11px" data-testid="signals-blurb">
     Ambient noise, auto-quiet history, and motor primitive.
     Live 3D pose lives under Operating Mode → Puppet.
-    Thresholds and 2D HUD toggle live under
-    <a :href="_url('/settings')" href="/settings">Settings → Core &amp; behaviour</a>
-    (not re-drawn here — slim monitoring only).
+    Ambient class thresholds are API-only
+    (<code>GET/POST /ambient_noise/thresholds</code>) — no WebUI editor on this slim page.
+    2D HUD toggle lives under
+    <a :href="_url('/settings')" href="/settings">Settings → Display</a>
+    (not rendered here — monitoring only).
   </p>
 
   <div x-data="signals()" x-init="load(); poll=setInterval(load,3000)"
-       @destroy="clearInterval(poll)">
+       @alpine:destroy="clearInterval(poll)">
     <div class="stack-row" style="margin:8px 0" data-testid="signals-ambient-live">
       <span class="chip" x-show="amb" x-cloak
-            x-text="amb ? (amb.classification + ' · RMS ' + (amb.rms_now||0).toFixed(3)) : ''"></span>
+            x-text="amb ? (amb.suppressed ? 'muted: conv active' : ((amb.classification||'') + (amb.rms_now == null ? '' : (' · RMS ' + Number(amb.rms_now).toFixed(3))))) : ''"></span>
       <span class="muted text-meta" x-show="!amb" x-cloak>Room audio waiting…</span>
     </div>
 
@@ -36,7 +38,8 @@
 
     <div style="margin-top:10px" data-testid="signals-motor">
       Motor:
-      <span class="motor_controller">{{ (snap.motor_controller or {}).get('current_primitive', 'idle') if snap else 'n/a' }}</span>
+      <span class="motor_controller"
+            x-text="motorPrim">{{ ((snap.motor_controller or {}).get('current_primitive')) or 'idle' if snap else 'n/a' }}</span>
     </div>
   </div>
 </section>
@@ -44,11 +47,16 @@
 function signals() {
   return {
     amb: null, hist: [],
+    motorPrim: {{ (((snap.motor_controller or {}).get('current_primitive')) or 'idle' if snap else 'n/a') | tojson }},
     async load() {
       try {
         const s = await (await reachyFetch('/state')).json();
         this.amb = s.ambient_noise || null;
         this.hist = s.auto_quiet_history || [];
+        const prim = (s.subconscious && s.subconscious.current_primitive)
+          || (s.motor_controller && s.motor_controller.current_primitive)
+          || null;
+        this.motorPrim = prim || 'idle';
       } catch (e) {}
     },
   };

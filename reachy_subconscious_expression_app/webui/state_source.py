@@ -400,7 +400,9 @@ def signals_snapshot() -> dict:
         last_announce = None
 
     # Live guardian lifecycle (replaces the old "M5+ not yet wired" placeholder).
-    current_state: str | None = None
+    # Match _state_guardian: missing/empty → "unknown" (never null), so WS
+    # signals.current_state and GET /state guardian.state stay one truth.
+    current_state: str | None = "unknown"
     try:
         from reachy_subconscious_expression_app.core.live_contracts import (
             read_guardian_state,
@@ -408,8 +410,10 @@ def signals_snapshot() -> dict:
         gs = read_guardian_state()
         if isinstance(gs, dict) and gs.get("state"):
             current_state = str(gs["state"])
+        else:
+            current_state = "unknown"
     except Exception:
-        current_state = None
+        current_state = "unknown"
 
     # M27 v2 — live mood (valence/arousal/engagement) + top categories
     mood_block: dict | None = None

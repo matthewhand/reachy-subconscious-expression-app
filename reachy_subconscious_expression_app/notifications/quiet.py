@@ -5,8 +5,9 @@ change.
 
 When quiet mode is active, the drainer SKIPS non-critical notifications
 (low/medium/high urgency) without marking them delivered. They accumulate
-in the queue. Critical urgency ALWAYS bypasses quiet mode — emergencies
-(fire/leak/alarm) must reach the human immediately.
+in the queue. Critical urgency still drains during quiet (bypasses quiet
+batching) so emergencies (fire/leak/alarm) are not held. Spoken output
+still requires Announcement TTS (master gate); drain ≠ guaranteed speech.
 
 When the quiet window EXPIRES, the next drainer tick collects the still-
 pending notifications and (if 2+) builds ONE batched-summary MotionDesire

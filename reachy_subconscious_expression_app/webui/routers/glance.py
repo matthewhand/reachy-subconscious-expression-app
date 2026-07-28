@@ -14,24 +14,38 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from ...core.ephemeral_paths import path_for
 
 _VALID_MODES = frozenset({"sleep", "active", "guard", "puppet"})
+# Guardian lifecycle tokens that mean "robot is in Active" (not unknown/offline).
+_ACTIVE_LIFECYCLE = frozenset({
+    "IDLE", "LISTENING", "THINKING", "SPEAKING", "MUTED", "CONVERSING",
+})
 
 
-def resolve_live_mode() -> str:
-    """Map guardian lifecycle → Operating Mode pad: sleep | active | guard.
+def resolve_live_mode() -> str | None:
+    """Map guardian lifecycle → confirmed Operating Mode: sleep | active | guard.
 
+    Returns None when guardian is missing/unknown — that is *not* a confirmed
+    active lifecycle. SSR panel default (open Active) is separate; callers must
+    not treat None as liveMode='active'.
     Puppet is operator-only (never inferred from live state).
     """
     try:
         from ...core import live_contracts
-        gs = live_contracts.read_guardian_state() or {}
+        gs = live_contracts.read_guardian_state()
+        if not isinstance(gs, dict):
+            return None
         if gs.get("guard_mode_engaged"):
             return "guard"
-        st = str(gs.get("state") or "").upper()
+        st = str(gs.get("state") or "").strip().upper()
+        if not st or st == "UNKNOWN":
+            return None
         if st == "SLEEPING":
             return "sleep"
+        if st in _ACTIVE_LIFECYCLE:
+            return "active"
+        # Unrecognised token → unconfirmed (do not guess active).
+        return None
     except Exception:
-        pass
-    return "active"
+        return None
 
 
 def register(app) -> None:
@@ -41,13 +55,15 @@ def register(app) -> None:
     @app.get("/glance", response_class=HTMLResponse, tags=["webui"])
     async def glance(request: Request) -> HTMLResponse:
         # Explicit ?mode= wins (deep links from /motors, /express, /guard).
-        # Otherwise open on the robot's current lifecycle mode.
+        # Otherwise open on the robot's current lifecycle mode when confirmed;
+        # panel defaults to Active when unconfirmed (liveMode seed stays null).
         raw = (request.query_params.get("mode") or "").strip().lower()
+        live = resolve_live_mode()
         if raw in _VALID_MODES:
             mode = raw
             mode_pinned = True
         else:
-            mode = resolve_live_mode()
+            mode = live if live in _VALID_MODES else "active"
             mode_pinned = False
         cat = catalog_snapshot()
         return S._render(
@@ -55,6 +71,7 @@ def register(app) -> None:
             catalog=cat,
             initial_mode=mode,
             mode_pinned=mode_pinned,
+            initial_live_mode=live,
         )
 
     @app.get("/active/last_detection", tags=["webui"])

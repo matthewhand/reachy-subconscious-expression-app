@@ -116,7 +116,7 @@ python -m pytest tests/webui/ tests/unit/guard/ tests/unit/core/test_live_contra
 | D1 | Announce off by default | N toggle works |
 | D2 | Puppet Speak with announce off | Speaks; arms Announce |
 | D3 | Voice page Speak | arms gate if off |
-| D4 | Quiet 30m | Non-critical held; critical still plays |
+| D4 | Quiet 30m | Non-critical held; critical still drains (spoken only if Announcement TTS on) |
 
 ### E. Settings / auth
 | # | Step | Pass criteria |

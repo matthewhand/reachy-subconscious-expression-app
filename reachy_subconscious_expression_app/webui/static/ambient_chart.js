@@ -14,8 +14,9 @@ function _reachyFetch(p, init) { return fetch(_reachyUrl(p), init); }
 //
 // Replaces M50.3's client-side 5-min sparkline (which lost its trend on
 // every page reload) with a server-backed chart: data comes from
-// GET /ambient_noise/history?since_s=<n>, so the full 1h/6h/5h window
-// survives reload + browser switches.
+// GET /ambient_noise/history?since_s=<n>, so the full 1h–5h window
+// survives reload + browser switches. Server max since_s is 18000 (5 h);
+// larger values are rejected with 422 (not clamped).
 //
 // Renders inline SVG so it works without a bundler and inherits the
 // page's dark theme. Threshold bands use the M50.3 badge palette so the
@@ -29,11 +30,12 @@ function _reachyFetch(p, init) { return fetch(_reachyUrl(p), init); }
 // The mount returns nothing; the renderer self-manages a 5 s refresh
 // timer and a window-pill toolbar.
 
+// Server Query le=18000 (5 h). Values above that 422 — do not offer them.
+const MAX_SINCE_S = 18000;
 const WINDOW_PILLS = [
-  { label: '5 min',  s: 300 },
-  { label: '30 min', s: 1800 },
-  { label: '1 h',    s: 3600 },
-  { label: '6 h',    s: 21600 },   // capped server-side at 18000 == 5h
+  { label: '5 min',   s: 300 },
+  { label: '30 min',  s: 1800 },
+  { label: '1 h',     s: 3600 },
   { label: '5 h max', s: 18000 },
 ];
 
@@ -267,7 +269,7 @@ function renderMeta(data) {
  */
 export function mount(container, options = {}) {
   if (!container) return;
-  let sinceS = options.sinceS || 3600;
+  let sinceS = Math.min(options.sinceS || 3600, MAX_SINCE_S);
   const refreshMs = options.refreshMs || REFRESH_MS;
 
   // Internal slots so re-render only swaps the chart node + meta, not
@@ -286,7 +288,7 @@ export function mount(container, options = {}) {
   function renderPillsBar() {
     pillsSlot.innerHTML = '';
     pillsSlot.appendChild(renderPills(sinceS, (s) => {
-      sinceS = s;
+      sinceS = Math.min(s, MAX_SINCE_S);
       renderPillsBar();
       fetchAndRender();
     }));
@@ -296,7 +298,9 @@ export function mount(container, options = {}) {
     if (inFlight) return;
     inFlight = true;
     try {
-      const r = await _reachyFetch(`/ambient_noise/history?since_s=${sinceS}`);
+      // Clamp so a stale caller / bad option never 422s the chart fetch.
+      const q = Math.min(sinceS, MAX_SINCE_S);
+      const r = await _reachyFetch(`/ambient_noise/history?since_s=${q}`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const data = await r.json();
       chartSlot.innerHTML = '';

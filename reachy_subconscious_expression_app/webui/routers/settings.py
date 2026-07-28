@@ -1,11 +1,12 @@
-"""Settings — Behaviour section (the `/settings` page).
+"""Settings — Core hub (the `/settings` page).
 
-The Settings area owns all configuration: `/settings` itself renders the
-Behaviour section (every registry-driven toggle plus the quiet-mode /
-notification-LLM controls), and the other sections (backends, voice,
-personas, …) keep their existing routes, rendered under the Settings tab
-with the ``SETTINGS_NAV`` sub-navigation (see ``server.py`` / ``base.html``).
-The old Behaviours tab redirects here.
+The Settings area owns all configuration: `/settings` is the Core hub —
+five domain accordions (audio, vision, behaviour, integrations, display)
+with registry-driven toggles plus bespoke panels (quiet mode, night volume,
+power, vision LLM). Other sections (backends, voice, personas, …) keep
+their existing routes, rendered under Settings with the ``SETTINGS_NAV``
+sub-navigation (see ``server.py`` / ``base.html``). The old Behaviours tab
+redirects here.
 
 M53 ``register(app)`` pattern: shared ``_render``/``_FAMILY`` are captured from
 the live ``server`` module inside ``register``.

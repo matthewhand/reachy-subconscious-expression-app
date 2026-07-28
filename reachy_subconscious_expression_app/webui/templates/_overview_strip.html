@@ -35,7 +35,8 @@ function overviewStrip() {
     onWs(st) {
       if (!st) return;
       const sig = st.signals || {};
-      this.robotState = (sig.current_state || '').toLowerCase() || null;
+      // Same expression as glance_mode.applyLiveFromPayload (one robotState truth).
+      this.robotState = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase() || null;
       this.guardEngaged = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
@@ -56,7 +57,7 @@ function overviewStrip() {
     },
     stateChipClass() {
       const s = this.stateLabel();
-      if (s === '…') return '';
+      if (s === '…' || s === 'unknown') return ''; // neutral — not chip--awake
       if (s === 'sleeping') return 'chip--sleeping chip--state-sleeping';
       if (s === 'listening') return 'chip--awake chip--state-listening';
       if (s === 'conversing' || s === 'thinking') return 'chip--awake chip--state-conversing';
@@ -71,6 +72,7 @@ function overviewStrip() {
       }
       const s = this.robotState;
       if (!s) return 'Connecting…';
+      if (s === 'unknown') return 'Lifecycle unknown — waiting for guardian';
       if (s === 'sleeping') {
         return onHome ? 'Sleeping — wake word or Active tab' : 'Sleeping — wake word or Home → Active';
       }

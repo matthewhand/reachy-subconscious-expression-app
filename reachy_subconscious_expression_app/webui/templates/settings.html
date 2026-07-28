@@ -57,7 +57,7 @@
 <div class="settings-page">
 
 <section>
-  <h2>Settings — Behaviour</h2>
+  <h2>Settings — Core</h2>
   <div class="settings-start-here info-card" data-testid="settings-start-here"
        style="margin:0 0 14px">
     <strong style="font-size:13px">Start here (most operators)</strong>
@@ -174,19 +174,18 @@
                        style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
                        :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
                   <span x-text="f.label"></span>
-                  <input type="number" :min="f.min" :step="f.step || 1"
+                  <input type="number" class="setting-control setting-control--narrow"
+                         :min="f.min" :step="f.step || 1"
                          x-model.number="s.value[f.name]"
                          :disabled="f.enabled_by && !s.value[f.enabled_by]"
-                         :data-testid="s.key + '-' + f.name"
-                         style="width:80px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+                         :data-testid="s.key + '-' + f.name">
                 </label>
                 <label x-show="f.type === 'choice'"
                        style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
                   <span x-text="f.label"></span>
-                  <select x-model="s.value[f.name]"
+                  <select class="setting-control" x-model="s.value[f.name]"
                           @change="s.auto_save && save(s)"
-                          :data-testid="s.key + '-' + f.name"
-                          style="background:#1a1a1a;color:#eee;border:1px solid #333;border-radius:4px;padding:3px 6px;font-size:12px">
+                          :data-testid="s.key + '-' + f.name">
                     <template x-for="o in (f.options || [])" :key="o">
                       <option :value="o" x-text="o" :selected="s.value[f.name] === o"></option>
                     </template>
@@ -261,7 +260,8 @@
       <p class="muted" style="font-size:11px">
         Suppresses spoken notification announcements for a set time and batches
         them into one summary announcement after the window expires. Critical
-        urgency (alarms/leaks/fire) ALWAYS bypasses quiet mode. Auto-expires.
+        urgency (alarms/leaks/fire) still drains during quiet (bypasses quiet
+        batching). Spoken output requires Announcement TTS on. Auto-expires.
         Off by default.
       </p>
     </div>
@@ -275,8 +275,8 @@
       </div>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
         minutes
-        <input type="number" min="1" step="1" x-model="minutes" data-testid="quiet-minutes"
-               style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+        <input type="number" class="setting-control setting-control--narrow" min="1" step="1"
+               x-model="minutes" data-testid="quiet-minutes">
       </label>
       <button type="button" class="btn" @click="enable()" data-testid="quiet-enable"
               :disabled="quietBusy"
@@ -295,6 +295,7 @@
        scheduler re-reads the file every minute, so edits apply live. -->
   <div class="settings-card setting-row" style="margin-top:16px" x-data="{
       phase: null,
+      applied_phase: null,
       pre_night: null,
       enabled: true,
       start: '22:00',
@@ -306,6 +307,7 @@
         try {
           const b = await (await reachyFetch('/night_volume')).json();
           this.phase = b.phase;
+          this.applied_phase = b.applied_phase;
           this.pre_night = b.pre_night_volume;
           if (full) {
             this.enabled = !!b.enabled;
@@ -327,12 +329,23 @@
             this.msg = 'saved ✓';
             setTimeout(() => { if (this.msg === 'saved ✓') this.msg = ''; }, 4000);
             this.phase = b.phase || this.phase;
+            if ('applied_phase' in b) this.applied_phase = b.applied_phase;
             await this.load(true);
           } else { this.msg = b.error || 'rejected'; }
         } catch (e) { this.msg = 'save failed'; }
       },
       phaseClass(p) {
         return { day:'badge badge--state badge--active', night:'badge badge--state badge--idle', disabled:'badge badge--state badge--off' }[p] || 'badge badge--state badge--unconfigured';
+      },
+      phaseLabel() {
+        // Honesty: only claim 'dimmed' when the scheduler has applied night.
+        // Clock phase alone can be night while applied_phase is still pending.
+        if (this.phase === 'night') {
+          return this.applied_phase === 'night' ? 'NIGHT — dimmed' : 'NIGHT — pending';
+        }
+        if (this.phase === 'day') return 'Day';
+        if (this.phase === 'disabled') return 'Disabled';
+        return '…';
       },
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
      data-testid="night-volume-panel">
@@ -350,9 +363,9 @@
       <div class="setting-row__status">
         <span data-testid="night-volume-phase"
               :class="phaseClass(phase)"
-              x-text="phase === 'night' ? 'NIGHT — dimmed' : phase === 'day' ? 'Day' : phase === 'disabled' ? 'Disabled' : '…'"></span>
+              x-text="phaseLabel()"></span>
         <span class="muted" style="font-size:11px"
-              x-show="phase === 'night' && pre_night != null"
+              x-show="applied_phase === 'night' && pre_night != null"
               x-text="'day level ' + pre_night + '% restores at end of window'"></span>
       </div>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
@@ -362,23 +375,21 @@
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
              :style="!enabled ? 'opacity:0.5' : ''">
         from
-        <input type="time" x-model="start" :disabled="!enabled"
-               data-testid="night-volume-start"
-               style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+        <input type="time" class="setting-control" x-model="start" :disabled="!enabled"
+               data-testid="night-volume-start">
       </label>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
              :style="!enabled ? 'opacity:0.5' : ''">
         to
-        <input type="time" x-model="end" :disabled="!enabled"
-               data-testid="night-volume-end"
-               style="background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+        <input type="time" class="setting-control" x-model="end" :disabled="!enabled"
+               data-testid="night-volume-end">
       </label>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
              :style="!enabled ? 'opacity:0.5' : ''">
         night volume %
-        <input type="number" min="0" max="100" step="5" x-model.number="volume_pct"
-               :disabled="!enabled" data-testid="night-volume-pct"
-               style="width:70px;background:#111;border:1px solid #333;color:#eee;border-radius:4px;padding:3px 6px">
+        <input type="number" class="setting-control setting-control--narrow"
+               min="0" max="100" step="5" x-model.number="volume_pct"
+               :disabled="!enabled" data-testid="night-volume-pct">
       </label>
       <button type="button" class="btn" @click="save()" data-testid="night-volume-save">Save</button>
       <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg" aria-live="polite"></span>

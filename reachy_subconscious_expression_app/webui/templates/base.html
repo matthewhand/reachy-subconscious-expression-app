@@ -17,6 +17,7 @@
     audioMsg: null,
     sfxMenuOpen: false,
     wsConnected: false,
+    _wsEverOk: false,
     /* M75 — always-on top-bar e-stop. Posts the same kill_motors verb the
        signals-tab button uses; the guardian executes it on the motor owner
        thread (no animation). No confirm dialog: this is an e-stop, it must
@@ -363,6 +364,7 @@
     ws.onmessage = e => {
       this.wsState = JSON.parse(e.data);
       this.wsConnected = true;
+      this._wsEverOk = true;
       window.__lastWsState = this.wsState;
       // Dispatch so overview strip / glance / panels can react without
       // waiting for their own poll interval.
@@ -608,7 +610,7 @@
             :title="wsConnected ? 'live' : 'offline'"></span>
       <template x-if="wsState && wsState.signals && wsState.signals.current_state">
         <span class="chip"
-              :class="wsState.signals.current_state === 'SLEEPING' ? 'chip--sleeping' : 'chip--awake'"
+              :class="(() => { const s = String(wsState.signals.current_state).toUpperCase(); if (s === 'SLEEPING') return 'chip--sleeping'; if (!s || s === 'UNKNOWN') return ''; return 'chip--awake'; })()"
               x-text="wsState.signals.current_state.toLowerCase()"></span>
       </template>
       <template x-if="personaName()">

@@ -248,13 +248,17 @@ function expressLive(cat) {
   };
 }
 
-function operatingMode(cat, initialMode, modePinned) {
+function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
   const puppet = expressLive(cat);
   const start = initialMode || 'active';
+  // Confirmed lifecycle only (null when guardian missing/unknown). Panel
+  // default (start) is separate — never seed liveMode from panel alone.
+  const liveSeed = (initialLiveMode === 'sleep' || initialLiveMode === 'active'
+    || initialLiveMode === 'guard') ? initialLiveMode : null;
   return {
     ...puppet,
     mode: start,
-    liveMode: (start !== 'puppet') ? start : 'active',
+    liveMode: liveSeed,
     desiredMode: null,
     modePinned: !!modePinned,
     busy: false,
@@ -395,14 +399,31 @@ function operatingMode(cat, initialMode, modePinned) {
       return s === 'listening' || s === 'thinking' || s === 'speaking'
         || s === 'muted' || s === 'conversing';
     },
+    /** Confirmed live lifecycle (not unknown/empty/offline). */
+    lifecycleConfirmed() {
+      const s = (this.robotState || '').toLowerCase();
+      if (!s || s === 'unknown') return false;
+      if (!this.liveMode) return false;
+      try {
+        const body = Alpine.$data(document.body);
+        // No live WS → never paint NOW / confirmed lifecycle (stale snapshot).
+        // _wsEverOk distinguishes never-connected vs reconnecting for copy only.
+        if (body && body.wsConnected === false) return false;
+      } catch (e) {}
+      return true;
+    },
+    activeLiveChipClass() {
+      if (this.chatLive()) return 'chip--awake chip--state-listening';
+      const s = (this.robotState || '').toLowerCase();
+      if (!s || s === 'unknown' || !this.liveMode) return ''; // neutral, not chip--awake
+      if (s === 'sleeping' || this.liveMode === 'sleep') return 'chip--sleeping';
+      if (this.guardEngaged || this.liveMode === 'guard') return 'chip--guard';
+      return 'chip--awake';
+    },
     activeStateLabel() {
       if (this.guardEngaged || this.liveMode === 'guard') return 'guard';
       const s = (this.robotState || '').toLowerCase();
-      if (!s) {
-        if (this.liveMode === 'sleep') return 'sleeping';
-        if (this.liveMode === 'active') return 'awake';
-        return this.liveMode || '…';
-      }
+      if (!s || s === 'unknown') return s || 'unknown';
       if (s === 'idle') return 'awake';
       if (s === 'sleeping') return 'sleeping';
       if (s === 'listening') return 'listening';
@@ -412,19 +433,37 @@ function operatingMode(cat, initialMode, modePinned) {
       return s;
     },
     activeHint() {
+      const s = (this.robotState || '').toLowerCase();
+      // Unknown/offline before any Awake copy (honesty).
+      if (!s || s === 'unknown' || !this.liveMode) {
+        return 'Lifecycle unknown/offline — waiting for guardian';
+      }
       if (this.chatLive()) {
         return 'In conversation — Hang up ends chat, robot stays awake';
       }
       if (this.guardEngaged || this.liveMode === 'guard') {
         return 'Guard holds chat — exit Guard or stay here after Active';
       }
-      if (this.liveMode === 'sleep' || this.robotState === 'sleeping') {
+      if (this.liveMode === 'sleep' || s === 'sleeping') {
         return 'Sleeping — use Active tab or a wake word';
       }
-      if (this.liveMode === 'active' || this.robotState === 'idle') {
+      if (this.liveMode === 'active' || s === 'idle') {
         return 'Awake, not chatting — speak when ready; Hang up is idle until a chat starts';
       }
       return 'Conversation controls for the Active lifecycle';
+    },
+    activeLiveEmptyVisible() {
+      if (this.chatLive()) return false;
+      const s = (this.robotState || '').toLowerCase();
+      if (!s || s === 'unknown' || !this.liveMode) return true;
+      return this.liveMode === 'active' || s === 'idle';
+    },
+    activeLiveEmptyCopy() {
+      const s = (this.robotState || '').toLowerCase();
+      if (!s || s === 'unknown' || !this.liveMode) {
+        return 'Lifecycle unknown/offline — not confirmed awake. Waiting for guardian.';
+      }
+      return 'Awake — not chatting. Speak when ready, or change persona above.';
     },
     hangBusyOuter() {
       try { return !!(Alpine.$data(document.body).hangBusy); } catch (e) { return false; }
@@ -494,7 +533,8 @@ function operatingMode(cat, initialMode, modePinned) {
     },
     badgeFor(m) {
       if (this.desiredMode === m && this.desiredMode !== this.liveMode) return 'switching';
-      if (this.liveMode !== m) return '';
+      // No "now"/awake badges when lifecycle unconfirmed (unknown/offline).
+      if (!this.lifecycleConfirmed() || this.liveMode !== m) return '';
       // Robot is in this lifecycle. "now" only when the pad is on that panel too.
       if (this.mode === m) return 'now';
       // Operator is on Puppet (or another panel) while robot lifecycle is here.
@@ -507,7 +547,7 @@ function operatingMode(cat, initialMode, modePinned) {
       if (this.desiredMode === m && this.desiredMode !== this.liveMode) {
         return 'Switching — waiting for robot';
       }
-      if (this.liveMode !== m) return '';
+      if (!this.lifecycleConfirmed() || this.liveMode !== m) return '';
       if (this.mode === m) return 'Robot is in this mode now';
       if (this.mode === 'puppet') {
         return 'Robot lifecycle is ' + m + ' (Puppet is tools only — not a lifecycle)';
@@ -533,8 +573,14 @@ function operatingMode(cat, initialMode, modePinned) {
       const s = (sig.current_state
         || (st.guardian && st.guardian.state)
         || '').toString().toLowerCase();
+      // Empty / unknown are not confirmed Active (do not set liveMode).
+      if (!s || s === 'unknown') return null;
       if (s === 'sleeping') return 'sleep';
-      if (s) return 'active';
+      // Only real active-lifecycle tokens → 'active'
+      if (s === 'idle' || s === 'listening' || s === 'thinking'
+          || s === 'speaking' || s === 'muted' || s === 'conversing') {
+        return 'active';
+      }
       return null;
     },
     applyLiveFromPayload(st) {
@@ -558,7 +604,12 @@ function operatingMode(cat, initialMode, modePinned) {
         this.guardEngaged = !!gFromState;
       }
       const live = this.modeFromLive(st);
-      if (!live) return;
+      if (!live) {
+        // Explicit unknown/empty clears confirmed liveMode (no stale "now").
+        const s = (this.robotState || '').toLowerCase();
+        if (!s || s === 'unknown') this.liveMode = null;
+        return;
+      }
       this.liveMode = live;
       if (this.mode === 'puppet' && this.modePinned) {
         if (this.desiredMode && this.desiredMode === live) {
@@ -1008,9 +1059,20 @@ function operatingMode(cat, initialMode, modePinned) {
       this.loadGuard();
     },
     modeStatusStrip() {
-      const view = this.mode || '?', robot = this.liveMode || '?';
+      const view = this.mode || '?';
       const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-      if (this.isPending()) return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
+      if (this.isPending()) {
+        const robot = this.liveMode || '?';
+        return 'Switching → ' + this.desiredMode + '… (now ' + robot + ')';
+      }
+      // No bare "now" when link/state unconfirmed (unknown/offline).
+      if (!this.lifecycleConfirmed()) {
+        if (view === 'puppet') {
+          return 'Puppet tools open · robot lifecycle: unconfirmed';
+        }
+        return 'Panel: ' + view + ' · robot: unconfirmed';
+      }
+      const robot = this.liveMode || '?';
       // Puppet is not a robot lifecycle — say so so "Active / now" is not misread.
       if (view === 'puppet') {
         return 'Puppet tools open · robot lifecycle: ' + cap(robot) + ' (tools only)';

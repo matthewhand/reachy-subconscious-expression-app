@@ -147,6 +147,52 @@ def test_guard_express_put_empty_payload_rejected():
     assert ok is False and err
 
 
+def test_guard_express_help_matches_exposed_fields():
+    """Honesty: help must not claim a Guard-tab emotion/order picker unless
+    those knobs are actually exposed as registry fields (Settings UI only
+    renders ``fields``). Defaults for pool/order may still be described."""
+    ex = reg.by_key("guard_express")
+    assert ex is not None
+    field_names = {f.name for f in ex.fields}
+    help_l = ex.help.lower()
+    if "emotions" not in field_names and "order" not in field_names:
+        # No picker/order controls on Settings → do not claim them.
+        assert "guard tab" not in help_l
+        assert "eligible" not in help_l
+        assert "pick which" not in help_l
+    # Card always exposes at least the enabled toggle today.
+    assert "enabled" in field_names
+
+
+def test_guard_express_settings_page_exposes_enabled_only():
+    """GET /config (what /settings cards load) has enabled only unless product
+    chooses to expose emotions/order knobs; page template binds field testids
+    from registry fields (no hard-coded guard_express-emotions/order)."""
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app.webui import server
+
+    c = TestClient(server.app)
+    cfg = c.get("/config")
+    assert cfg.status_code == 200
+    body = next(s for s in cfg.json()["settings"] if s["key"] == "guard_express")
+    names = [f["name"] for f in body["fields"]]
+    assert names == ["enabled"]
+    assert "emotions" not in names and "order" not in names
+    # Help shipped to the browser must match the same honesty rule.
+    help_l = body["help"].lower()
+    assert "guard tab" not in help_l
+    assert "eligible" not in help_l
+
+    page = c.get("/settings")
+    assert page.status_code == 200
+    # Generic card stamps testids from field names — no bespoke emotion/order
+    # controls hard-coded for this key.
+    assert "guard_express-emotions" not in page.text
+    assert "guard_express-order" not in page.text
+    assert "'setting-' + s.key" in page.text
+    assert "s.key + '-' + f.name" in page.text
+
+
 def test_guard_gallery_rotate_put_roundtrip():
     gr = reg.by_key("guard_gallery_rotate_unidentified")
     assert gr.put({"enabled": False})[0] is True

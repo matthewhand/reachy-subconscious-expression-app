@@ -218,9 +218,12 @@ def _guard_express_get() -> dict:
 
 
 def _guard_express_put(v: dict) -> tuple[bool, str]:
-    """Accepts any subset of {enabled, emotions, order} so the bespoke guard UI
-    (toggle / checkbox list / order radio) and the generic Settings toggle can
-    both write through the same setting."""
+    """Accepts any subset of {enabled, emotions, order}.
+
+    Settings exposes the enabled toggle only; emotions/order remain API-writable
+    with defaults (full alert pool, random) until optional knobs are added to
+    the registry fields list.
+    """
     from ..guard import settings as gs
     kw: dict = {}
     if "enabled" in v:
@@ -573,9 +576,9 @@ REGISTRY: list[Setting] = [
         label="Express on person detection",
         help=("When on, the robot plays an expressive emotion the moment it "
               "identifies a person or animal (in addition to announcing and "
-              "head-tracking them). Pick which emotions are eligible and whether "
-              "they're chosen at random or in sequence on the Guard tab. On by "
-              "default."),
+              "head-tracking them). This toggle turns that reaction on or off; "
+              "by default the full alert-emotion pool is used in random order. "
+              "On by default."),
         fields=[Field("enabled", "bool", "Express on person detection")],
         get=_guard_express_get, put=_guard_express_put,
         tier="family", auto_save=True, section="vision",
@@ -636,7 +639,8 @@ REGISTRY: list[Setting] = [
         label="Antennas follow noise",
         help=("The antennas rest at 50 % and step up through the noise classes "
               "as the room gets louder (and stand down during a conversation). "
-              "Off by default. Tune the class thresholds on the Signals tab."),
+              "Off by default. Class thresholds are API-only "
+              "(GET/POST /ambient_noise/thresholds)."),
         fields=[Field("enabled", "bool", "Antennas follow noise")],
         get=_antenna_get, put=_antenna_put, tier="family", auto_save=True,
         section="audio",

@@ -1,7 +1,10 @@
-"""Tests for the Settings area: the `/settings` Behaviour page, the
-settings sub-navigation, and the Behaviours-tab redirect."""
+"""Tests for the Settings area: the `/settings` hub (core config + five
+domain accordions), the settings sub-navigation, and the Behaviours-tab
+redirect."""
 
 from __future__ import annotations
+
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +12,7 @@ from fastapi.testclient import TestClient
 from reachy_subconscious_expression_app.webui import server
 from reachy_subconscious_expression_app.webui import live_template_policy as policy
 from reachy_subconscious_expression_app.webui import live_page_contract as contract
+from reachy_subconscious_expression_app.webui import settings_registry as reg
 
 
 @pytest.fixture
@@ -17,8 +21,8 @@ def client():
 
 
 def test_settings_page_renders_behaviour_section(client):
-    """`/settings` is the Behaviour section: the registry-driven settings
-    cards plus the timed quiet-mode panel."""
+    """`/settings` hub still hosts registry-driven cards + quiet-mode panel
+    (Behaviour is one accordion among five, not the whole page)."""
     r = client.get("/settings")
     assert r.status_code == 200
     # registry cards pull from the unified config API
@@ -40,6 +44,104 @@ def test_settings_page_renders_behaviour_section(client):
     assert "/notify/intro_pool_mode" not in r.text
 
 
+def test_settings_hub_title_is_core_not_behaviour_scope(client):
+    """IA hierarchy: `/settings` is the Core hub, not a Behaviour-only page.
+
+    H2 must frame the hub (Settings / Core); Behaviour remains one of five
+    peer accordion section labels. The active settings-subnav link must not
+    be labeled solely 'Behaviour'.
+    """
+    r = client.get("/settings")
+    assert r.status_code == 200
+    t = r.text
+
+    h2_match = re.search(r"<h2[^>]*>(.*?)</h2>", t, re.I | re.S)
+    assert h2_match, "settings page must have an H2 hub title"
+    h2 = re.sub(r"\s+", " ", h2_match.group(1)).strip()
+    h2_lower = h2.lower()
+
+    # Hub title: Settings / Core framing, not Behaviour-as-page-scope
+    assert "settings" in h2_lower or "core" in h2_lower, h2
+    assert h2_lower not in ("behaviour", "behavior"), h2
+    assert not re.fullmatch(r"settings\s*[—\-–:]\s*behaviou?r", h2_lower), (
+        f"H2 must not scope the whole page as Behaviour only: {h2!r}"
+    )
+    assert "core" in h2_lower, f"H2 should name Core hub: {h2!r}"
+
+    # All five SECTIONS accordion labels still present
+    for sec in reg.SECTIONS:
+        assert sec.label in t, sec.label
+
+    # Active subnav link for slug settings is not labeled solely 'Behaviour'
+    link_m = re.search(
+        r'data-testid="settings-link-settings"[^>]*>(.*?)</a>',
+        t,
+        re.I | re.S,
+    )
+    assert link_m, "settings-subnav must include settings-link-settings"
+    link_label = re.sub(r"\s+", " ", link_m.group(1)).strip()
+    assert link_label.lower() not in ("behaviour", "behavior"), link_label
+    assert "core" in link_label.lower(), link_label
+
+    # Same string must not be both sole H2 scope word and a peer accordion label.
+    # Extract H2 scope tail after Settings — / Settings - etc.; if that tail
+    # equals a SECTIONS label, the hub is mis-scoped as that section alone.
+    scope_m = re.match(r"settings\s*[—\-–:]\s*(.+)$", h2_lower)
+    if scope_m:
+        scope_tail = scope_m.group(1).strip()
+        peer_labels = {s.label.lower() for s in reg.SECTIONS}
+        assert scope_tail not in peer_labels, (
+            f"H2 scope {scope_tail!r} collides with a peer accordion label"
+        )
+
+
+def test_quiet_mode_help_honest_about_tts_gate(client):
+    """Quiet help must not promise unconditional spoken delivery for critical.
+
+    Critical urgency still drains / bypasses quiet batching, but spoken
+    output requires Announcement TTS (master gate, default OFF). Copy that
+    says critical ALWAYS speaks (or ALWAYS bypasses without a TTS caveat)
+    misleads operators when the gate is off.
+    """
+    r = client.get("/settings")
+    assert r.status_code == 200
+    text = r.text
+    # Anchor on the quiet panel controls, then take the preceding <h3>Quiet
+    # mode</h3> help block (page intro also says "quiet" in other places).
+    enable_pos = text.index('data-testid="quiet-enable"')
+    quiet_h = text.rfind("<h3>Quiet mode</h3>", 0, enable_pos)
+    assert quiet_h != -1
+    help_start = text.index("<p", quiet_h)
+    help_end = text.index("</p>", help_start)
+    help_html = text[help_start:help_end]
+    help_l = help_html.lower()
+
+    # Still documents critical drain / quiet-batch bypass.
+    assert "critical" in help_l
+    assert (
+        "bypass" in help_l
+        or "drain" in help_l
+        or "batch" in help_l
+    ), help_html
+
+    # Must not claim unconditional spoken delivery.
+    assert "always bypasses" not in help_l
+    assert "always speaks" not in help_l
+    assert "always spoken" not in help_l
+    # Absolute "ALWAYS" next to critical is the old dishonest contract.
+    if "always" in help_l:
+        always_idx = help_l.index("always")
+        window = help_l[max(0, always_idx - 40): always_idx + 40]
+        assert "critical" not in window, window
+
+    # Must mention that spoken output depends on Announcement TTS (or equiv).
+    assert (
+        "announcement tts" in help_l
+        or "tts" in help_l
+        or "spoken only when" in help_l
+    ), help_html
+
+
 # --------------------------------------------------------------------------
 # M106 — collapsible domain sections. The Settings page groups the registry
 # cards + bespoke panels into five <details> accordions, each remembering its
@@ -47,8 +149,6 @@ def test_settings_page_renders_behaviour_section(client):
 # markup, the per-section testids + counts, the localStorage wiring, and that
 # every pre-existing setting/panel still renders inside the new structure.
 # --------------------------------------------------------------------------
-
-from reachy_subconscious_expression_app.webui import settings_registry as reg
 
 
 def test_settings_page_renders_five_collapsible_sections(client):
@@ -166,7 +266,7 @@ def test_tabless_shell_home_is_operating_mode(client):
 
 
 def test_signals_is_settings_section(client):
-    """Signals moved into Settings sub-nav (Behaviour)."""
+    """Signals moved into Settings sub-nav (core group)."""
     r = client.get("/signals")
     assert r.status_code == 200
     assert 'data-testid="settings-subnav"' in r.text
@@ -191,7 +291,7 @@ def test_behaviours_redirects_to_settings(client):
     r = client.get("/behaviours", follow_redirects=False)
     assert r.status_code == 307
     assert r.headers["location"] == "/settings"
-    # and following it lands on the Behaviour section
+    # and following it lands on the Settings core hub
     r = client.get("/behaviours")
     assert r.status_code == 200
     assert "Quiet mode" in r.text
@@ -306,6 +406,58 @@ def test_night_volume_panel_validation_error_surfaces(client, nv_isolated):
     assert got["start"] == "22:00"
 
 
+def test_night_volume_badge_dimmed_only_when_applied_phase_night(client, nv_isolated):
+    """Honesty: badge must not claim 'dimmed' from clock phase alone.
+
+    Clock phase can be night while the scheduler has not yet applied the dim
+    (applied_phase is None). The panel must load applied_phase from
+    GET /night_volume and bind dimmed wording only when applied_phase==='night';
+    night + not applied → pending (or not applied); day → Day.
+    """
+    from reachy_subconscious_expression_app.audio import night_volume as nv
+    from datetime import datetime
+
+    # Fresh state: no applied transition persisted.
+    nv.set_config(enabled=True, start="22:00", end="07:00", volume_pct=20)
+    assert nv._read_state_file().get("applied_phase") is None
+
+    # Force a night clock phase without any applied_phase.
+    night_status = nv.status(datetime(2024, 1, 15, 23, 30))
+    assert night_status["phase"] == "night"
+    assert night_status["applied_phase"] is None
+
+    # GET /night_volume must expose both fields (panel payload contract).
+    # Under real wall clock phase may be day or night; applied_phase stays None
+    # until the scheduler ticks. Pin via status() shape + live GET fields.
+    got = client.get("/night_volume").json()
+    assert "phase" in got and "applied_phase" in got
+    assert got["applied_phase"] is None
+
+    t = client.get("/settings").text
+    # Panel JS must load and hold applied_phase (not only phase).
+    assert "applied_phase" in t
+    assert "this.applied_phase" in t or "applied_phase:" in t
+    assert "b.applied_phase" in t
+
+    # Badge must not map clock phase alone to 'NIGHT — dimmed'.
+    # Broken contract: ternary on phase only, e.g.
+    #   x-text="phase === 'night' ? 'NIGHT — dimmed' : ..."
+    # Use a regex so applied_phase === 'night' is not a false positive.
+    import re
+    broken = re.search(
+        r"(?<![\w.])phase\s*===\s*['\"]night['\"]\s*\?\s*['\"]NIGHT — dimmed['\"]",
+        t,
+    )
+    assert broken is None, (
+        "badge still claims dimmed from clock phase alone; bind to applied_phase"
+    )
+    # Dimmed only when the applied phase is night.
+    assert re.search(r"applied_phase\s*===\s*['\"]night['\"]", t)
+    assert "NIGHT — dimmed" in t
+    # Pending / not-applied wording when clock is night but dim not applied.
+    assert "NIGHT — pending" in t or "not applied" in t.lower()
+
+
 def test_settings_is_gear_not_tab(client):
     """Settings opens as dedicated area: subnav + back, no operational top-nav."""
     r = client.get("/settings")
@@ -325,3 +477,177 @@ def test_settings_is_gear_not_tab(client):
     assert 'data-testid="top-nav"' not in live  # tabless home
     assert 'data-testid="settings-subnav"' not in live
     assert 'data-testid="operating-mode-page"' in live
+
+
+# --------------------------------------------------------------------------
+# Mobile a11y — number/time/select touch targets on /settings
+# iOS zooms inputs with font-size <16px; 44px min height is the touch target
+# floor. Controls must share .setting-control (not fragile padding:3px 6px
+# with sub-16px fonts) and CSS must guarantee sizes at least under
+# @media (max-width: 600px).
+# --------------------------------------------------------------------------
+
+
+def _css_rule_block(css: str, selector: str) -> str:
+    """Return the first `{...}` block body after `selector` (brace-balanced)."""
+    i = css.find(selector)
+    assert i >= 0, f"selector not found: {selector!r}"
+    brace = css.find("{", i)
+    assert brace >= 0, f"no opening brace after {selector!r}"
+    depth = 0
+    for j in range(brace, len(css)):
+        if css[j] == "{":
+            depth += 1
+        elif css[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return css[brace + 1:j]
+    raise AssertionError(f"unbalanced braces for {selector!r}")
+
+
+def _px(decl_value: str) -> float:
+    """Parse a CSS length like '16px' into a float; reject non-px for tests."""
+    v = decl_value.strip().rstrip(";")
+    assert v.endswith("px"), f"expected px unit, got {v!r}"
+    return float(v[:-2])
+
+
+def test_settings_number_time_select_touch_friendly(client):
+    """Settings number/time/select: shared .setting-control, ≥16px text,
+    ≥44px min-height (at least in the mobile media query)."""
+    from pathlib import Path
+    import re
+
+    r = client.get("/settings")
+    assert r.status_code == 200
+    t = r.text
+
+    # Anchor controls the work item names
+    assert 'data-testid="quiet-minutes"' in t
+    for tid in ("night-volume-start", "night-volume-end", "night-volume-pct"):
+        assert f'data-testid="{tid}"' in t, tid
+
+    # Shared class on the quiet minutes number + night volume time/number
+    # and on the generic registry number/choice renderers.
+    for needle in (
+        'data-testid="quiet-minutes"',
+        'data-testid="night-volume-start"',
+        'data-testid="night-volume-end"',
+        'data-testid="night-volume-pct"',
+        'type="number"',
+        "f.type === 'choice'",
+    ):
+        assert needle in t
+
+    # Each named control must carry setting-control on its input/select tag.
+    for tid in ("quiet-minutes", "night-volume-start",
+                "night-volume-end", "night-volume-pct"):
+        tag_m = re.search(
+            rf'<(?:input|select)\b[^>]*data-testid="{re.escape(tid)}"[^>]*/?>',
+            t,
+        )
+        assert tag_m, f"control tag for {tid} not found"
+        tag = tag_m.group(0)
+        assert "setting-control" in tag, (
+            f"{tid} must use class setting-control; got {tag}"
+        )
+
+    # Registry-driven number + select must use the shared class (template source)
+    assert 'class="setting-control"' in t or "setting-control" in t
+    # number field in the generic renderer
+    assert re.search(
+        r'type="number"[^>]*setting-control|setting-control[^>]*type="number"',
+        t,
+    )
+    # choice/select in the generic renderer
+    assert re.search(
+        r'<select[^>]*setting-control|setting-control[^>]*>[\s\S]*?</select>'
+        r'|<select[^>]*class="[^"]*setting-control',
+        t,
+    )
+
+    # Must not ship the fragile compact inline size on these controls
+    # (padding:3px 6px alone with no shared class was the a11y bug).
+    fragile = re.findall(
+        r'<(?:input|select)\b[^>]*padding:\s*3px\s+6px[^>]*>',
+        t,
+    )
+    assert not fragile, (
+        "settings number/time/select must not use padding:3px 6px inline; "
+        f"found {len(fragile)}: {fragile[:2]!r}"
+    )
+
+    css_path = Path(server.__file__).resolve().parent / "static" / "style.css"
+    css = css_path.read_text()
+    assert ".setting-control" in css
+
+    # Prefer mobile media rules; fall back to base .setting-control if it
+    # already meets the floor (always-on touch sizing is fine).
+    mobile = re.search(
+        r"@media\s*\(\s*max-width:\s*600px\s*\)\s*\{",
+        css,
+    )
+    assert mobile, "expected @media (max-width: 600px) in style.css"
+    # Slice from media open to a reasonable window; find .setting-control inside
+    media_start = mobile.start()
+    # brace-balance the media block
+    brace = css.find("{", media_start)
+    depth = 0
+    media_end = len(css)
+    for j in range(brace, len(css)):
+        if css[j] == "{":
+            depth += 1
+        elif css[j] == "}":
+            depth -= 1
+            if depth == 0:
+                media_end = j
+                break
+    media_body = css[brace + 1:media_end]
+
+    def _props_for(block: str) -> dict[str, str]:
+        props = {}
+        for part in block.split(";"):
+            if ":" not in part:
+                continue
+            k, v = part.split(":", 1)
+            props[k.strip()] = v.strip()
+        return props
+
+    base_block = _css_rule_block(css, ".setting-control")
+    base_props = _props_for(base_block)
+
+    mobile_props: dict[str, str] = {}
+    if ".setting-control" in media_body:
+        # extract first .setting-control rule inside media
+        mi = media_body.find(".setting-control")
+        mb = media_body.find("{", mi)
+        depth = 0
+        for j in range(mb, len(media_body)):
+            if media_body[j] == "{":
+                depth += 1
+            elif media_body[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    mobile_props = _props_for(media_body[mb + 1:j])
+                    break
+
+    # Effective mobile = base overridden by media
+    effective = {**base_props, **mobile_props}
+    assert "font-size" in effective, (
+        ".setting-control must set font-size (base or mobile media)"
+    )
+    assert "min-height" in effective, (
+        ".setting-control must set min-height (base or mobile media)"
+    )
+    assert _px(effective["font-size"]) >= 16.0, effective["font-size"]
+    assert _px(effective["min-height"]) >= 44.0, effective["min-height"]
+    # padding floor: at least 8px vertical / 12px horizontal when declared
+    if "padding" in effective:
+        pad = effective["padding"]
+        # accept "8px 12px" or similar
+        nums = [float(x) for x in re.findall(r"([\d.]+)px", pad)]
+        assert nums, f"padding should use px: {pad!r}"
+        if len(nums) == 1:
+            assert nums[0] >= 8.0, pad
+        else:
+            assert nums[0] >= 8.0 and nums[1] >= 12.0, pad

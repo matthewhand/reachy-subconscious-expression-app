@@ -330,7 +330,8 @@ def register(app) -> None:
         notifications + batch them into one summary announcement when the
         window expires.
 
-        Critical urgency ALWAYS bypasses quiet mode.
+        Critical urgency still drains during quiet (bypasses quiet batching).
+        Spoken delivery still requires Announcement TTS (master gate).
 
         M49.1 — `req` is bound through `QuietRequest` so the requestBody schema
         lands in `components/schemas`. `seconds` is constrained to `>= 1` via

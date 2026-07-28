@@ -17,8 +17,10 @@
 <section data-testid="operating-mode-page">
   {% set _im = initial_mode if initial_mode is defined and initial_mode else 'active' %}
   {% set _pin = mode_pinned if mode_pinned is defined else false %}
+  {# initial_live_mode: confirmed lifecycle only (null when guardian unknown) #}
+  {% set _live = initial_live_mode if initial_live_mode is defined else none %}
   <div class="mode-shell" data-testid="glance-mode"
-       x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }})'
+       x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }}, {{ _live|tojson }})'
        x-init="init(); $el.addEventListener('alpine:destroy', () => destroy())"
        @ws-state-update.window="onWs($event.detail)"
        @mode-hotkey.window="onModeHotkey($event.detail)">
@@ -256,7 +258,7 @@
         <div class="active-live" data-testid="active-live-card">
           <div class="active-live__row stack-row">
             <span class="chip" data-testid="active-live-state"
-                  :class="chatLive() ? 'chip--awake chip--state-listening' : 'chip--awake'"
+                  :class="activeLiveChipClass()"
                   x-text="activeStateLabel()"></span>
             <span class="chip chip--persona" data-testid="active-live-persona"
                   x-text="personaName || '…'"></span>
@@ -281,9 +283,9 @@
           </div>
           <div class="empty-state empty-state--compact" style="margin-top:8px"
                data-testid="active-live-empty"
-               x-show="!chatLive() && (liveMode==='active' || robotState==='idle')"
+               x-show="activeLiveEmptyVisible()"
+               x-text="activeLiveEmptyCopy()"
                x-cloak>
-            Awake — not chatting. Speak when ready, or change persona above.
           </div>
         </div>
 

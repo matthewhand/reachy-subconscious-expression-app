@@ -399,8 +399,8 @@ NAV = [item for _, items in NAV_GROUPS for item in items]
 
 # Settings-area sections (gear ⚙). Includes ambient Signals (was a live tab).
 SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
-    ("Behaviour", [
-        ("settings", "Core & behaviour"),
+    ("Core", [
+        ("settings", "Core"),
         ("signals", "Signals"),
     ]),
     ("Identity & models", [
@@ -493,6 +493,7 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     if template == "glance":
         ctx.setdefault("initial_mode", "active")
         ctx.setdefault("mode_pinned", False)
+        ctx.setdefault("initial_live_mode", None)
         ctx.setdefault("catalog", {
             "dances": [], "emotions": [], "audio_pick_filter": "all",
             "degraded": True, "counts": {},
