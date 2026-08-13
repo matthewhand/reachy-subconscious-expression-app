@@ -137,10 +137,12 @@ def test_puppet_page_ships_direct_head_pose_consumer(live_server, page):
 
     # The pose-handling path: it must read signals.joint_positions, branch on
     # head_pose, call applyHeadPose, and reparent the xl_330 head-plate link.
+    # HEAD_Z_OFFSET lifts command-frame z=0 to kinematics home (0.177 m).
     assert "joint_positions" in js
     assert "head_pose" in js, "served JS lacks the head_pose consumer branch"
     assert "applyHeadPose" in js
     assert "xl_330" in js, "served JS lacks the xl_330 reparent target"
+    assert "HEAD_Z_OFFSET" in js, "served JS lacks kinematics home height offset"
 
 
 def test_snapshot_without_head_pose_is_backward_compatible(

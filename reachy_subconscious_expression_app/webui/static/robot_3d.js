@@ -56,6 +56,115 @@ function overlayShowFailure() {
   el.textContent = '3D view unavailable';
 }
 
+// Brief non-blocking status on the same overlay (pointer-events: none).
+let _statusTimer = null;
+function flashStatus(msg, { failed = false } = {}) {
+  const el = document.getElementById(OVERLAY_ID);
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('r3d-hidden');
+  if (failed) el.classList.add('r3d-failed');
+  else el.classList.remove('r3d-failed');
+  if (_statusTimer) clearTimeout(_statusTimer);
+  _statusTimer = setTimeout(() => {
+    _statusTimer = null;
+    // Only re-hide when we're not in a hard-failure state without a robot frame.
+    if (!el.classList.contains('r3d-failed') || el.textContent !== '3D view unavailable') {
+      el.classList.add('r3d-hidden');
+      el.classList.remove('r3d-failed');
+    }
+  }, 2800);
+}
+
+function reachyFetch(path, init) {
+  if (typeof window !== 'undefined' && typeof window.reachyFetch === 'function') {
+    return window.reachyFetch(path, init);
+  }
+  try {
+    const u = new URL(path, location.origin);
+    const tok = new URLSearchParams(location.search).get('token');
+    if (tok && !u.searchParams.has('token')) u.searchParams.set('token', tok);
+    return fetch(u.toString(), init);
+  } catch (_) {
+    return fetch(path, init);
+  }
+}
+
+// ---- click avatar → random animation --------------------------------------
+// Single click (not orbit-drag) on the robot mesh POSTs a random dance or
+// emotion via the same /express/{kind}/{name} path as Fire. Catalog is
+// GET /primitives, cached after first click.
+let _catalogCache = null;
+let _fireInFlight = false;
+
+async function loadPrimitiveCatalog() {
+  if (_catalogCache) return _catalogCache;
+  const r = await reachyFetch('/primitives');
+  if (!r.ok) throw new Error('catalog HTTP ' + r.status);
+  const b = await r.json();
+  const dances = (b.dances || []).map((e) => ({ kind: 'dance', name: e.name })).filter((e) => e.name);
+  const emotions = (b.emotions || []).map((e) => ({ kind: 'emotion', name: e.name })).filter((e) => e.name);
+  _catalogCache = dances.concat(emotions);
+  return _catalogCache;
+}
+
+function fireBlockedReason() {
+  // Mirror glance_mode.js Fire gates (sleep / guard / motors rest).
+  try {
+    const st = window.__lastWsState;
+    const g = st && st.guardian;
+    if (g && (g.guard_mode_engaged || g.mode === 'guard')) {
+      return 'Exit Guard first — patrol holds motors';
+    }
+    if (g && (g.mode === 'sleep' || g.robot_state === 'sleeping')) {
+      return 'Wake or Active first — motors at rest in Sleep';
+    }
+    const sub = st && st.subconscious;
+    if (sub && sub.alive && (sub.motors_at_rest || sub.estop_pending)) {
+      return 'Motors at rest / e-stop — wake or Active first';
+    }
+  } catch (_) { /* offline WS — let the server decide */ }
+  return '';
+}
+
+async function fireRandomAnimation() {
+  if (_fireInFlight) return;
+  const block = fireBlockedReason();
+  if (block) {
+    flashStatus(block, { failed: true });
+    return;
+  }
+  _fireInFlight = true;
+  try {
+    const pool = await loadPrimitiveCatalog();
+    if (!pool.length) {
+      flashStatus('No primitives in catalog', { failed: true });
+      return;
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    flashStatus('Queuing ' + pick.name + '…');
+    const r = await reachyFetch(
+      '/express/' + pick.kind + '/' + encodeURIComponent(pick.name),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prosody: 'calm', intensity: 0.5 }),
+      },
+    );
+    const b = await r.json().catch(() => ({}));
+    if (r.ok && b.ok) {
+      flashStatus('Queued ' + pick.name);
+    } else {
+      flashStatus(b.error || ('Fire failed (' + r.status + ')'), { failed: true });
+    }
+  } catch (e) {
+    flashStatus('Fire failed', { failed: true });
+    console.warn('[robot_3d] random animation failed', e);
+  } finally {
+    _fireInFlight = false;
+  }
+}
+
 function applyHeadJoints(robot, head) {
   if (!Array.isArray(head)) return;
   // Accept 6- or 7-tuple. If 6, treat as [stewart_1..6] with yaw=0.
@@ -89,15 +198,47 @@ function applyAntennaJoints(robot, antennas) {
 // quat:[x,y,z,w]}), which the daemon DOES expose cheaply.
 //
 // The head plate is reparented out of the leg chain onto `robotRoot` so its
-// transform is ours to set. The daemon pose is expressed in the head's HOME
-// frame (small cm-scale translations, identity at rest), so we apply it as a
-// delta on the captured rest transform: head_local = restLocal · P. The 6 leg
-// rods stay static — the long-deferred "leg rods float" cosmetic (M41).
+// transform is ours to set. The 6 leg rods stay static — the long-deferred
+// "leg rods float" cosmetic (M41).
+//
+// Pose frame (critical for height): the SDK/daemon report a *command* pose
+// where identity ≈ rest and z is relative to home. Physical/URDF world z is
+// cmd_z + HEAD_Z_OFFSET — same convention as AnalyticalKinematics
+// (`head_z_offset = 0.177`). We place the head at kinematics home height once
+// and LOCK that vertical: live `pos` (esp. z heave in dances/emotions) is NOT
+// applied, only the quaternion. Otherwise every animation bobs the mesh up and
+// down by centimetres even when the operator only cares about look direction.
 //
 // We target `xl_330`, the actual head-plate link: in the URDF both the `head`
 // link and the two antennas hang off xl_330, so reparenting it carries the head
 // shell, camera, and antennas together while the antenna joints keep rotating
-// relative to it.
+// relative to it. Daemon pose is for the `head` frame, so:
+//   T_xl = T_head_abs · inv(T_xl→head)   (fixed URDF joint head_frame)
+
+// Kinematics home height (metres). Keep in sync with
+// reachy_mini.kinematics (head_z_offset / kinematics_data.json).
+const HEAD_Z_OFFSET = 0.177;
+// When true, ignore streamed pos entirely (orientation only). When false,
+// apply pos.x/pos.y but still lock vertical to restZ.
+const HEAD_LOCK_TRANSLATION = true;
+
+// inv(T) for fixed URDF joint `head_frame` (parent xl_330 → child head):
+//   origin xyz="-0.00611127 0.00370522 0.0291364"
+//         rpy="1.70724 0.544115 -0.97213"
+// URDF rpy is fixed-axis roll/pitch/yaw (R = Rz·Ry·Rx). THREE.Euler orders
+// do not match that convention, so the 4x4 is precomputed (column-major,
+// THREE.Matrix4.fromArray layout) rather than rebuilt from euler angles.
+const INV_HEAD_FRAME_ELEMENTS = [
+  0.48215786083054574, 0.17664703625971512, -0.858090683913985, 0,
+  -0.7067890653204324, -0.5003124359757887, -0.5001366648741538, 0,
+  -0.5176610999319741, 0.8476339369023818, -0.11637738022737704, 0,
+  0.020648186722822433, -0.021763696061853435, -8.957920105932126e-08, 1,
+];
+
+function makeInvHeadFrameMatrix() {
+  return new THREE.Matrix4().fromArray(INV_HEAD_FRAME_ELEMENTS);
+}
+
 function findHeadLink(robot) {
   const names = ['xl_330', 'head'];
   for (const n of names) {
@@ -112,16 +253,28 @@ function applyHeadPose(headState, pose) {
   if (!headState || !pose) return;
   const pos = pose.pos;
   const quat = pose.quat;
-  if (!Array.isArray(pos) || pos.length < 3) return;
   if (!Array.isArray(quat) || quat.length < 4) return;
+  // Capture rest translation once (kinematics home height). Never follow
+  // streamed z — dances/emotions heave several cm and read as "bobbing".
+  if (headState.restZ == null) {
+    headState.restZ = HEAD_Z_OFFSET;
+  }
+  let px = 0;
+  let py = 0;
+  const pz = headState.restZ;
+  if (!HEAD_LOCK_TRANSLATION && Array.isArray(pos) && pos.length >= 3) {
+    px = pos[0];
+    py = pos[1];
+    // pos[2] deliberately ignored — vertical stays at restZ
+  }
   const P = headState._scratchP;
   P.compose(
-    headState._scratchV.set(pos[0], pos[1], pos[2]),
+    headState._scratchV.set(px, py, pz),
     headState._scratchQ.set(quat[0], quat[1], quat[2], quat[3]),
     headState._scratchS.set(1, 1, 1),
   );
-  // head_local = restLocal · P
-  headState._scratchM.multiplyMatrices(headState.restLocal, P);
+  // T_xl = T_head_abs · inv(T_xl→head)
+  headState._scratchM.multiplyMatrices(P, headState.invHeadFrame);
   headState.link.matrix.copy(headState._scratchM);
   headState.link.updateMatrixWorld(true);
 }
@@ -199,6 +352,52 @@ function bootRobot(canvas) {
   let robot = null;
   let headState = null;
 
+  // ---- single-click avatar → random animation (not orbit drag) ------------
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  const CLICK_MAX_MOVE_PX = 6;
+  const CLICK_MAX_MS = 500;
+  let pointerDown = null;
+
+  function hitRobot(clientX, clientY) {
+    if (!robot) return false;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    // Head is reparented onto robotRoot — include it so a face-click counts.
+    const roots = [robot];
+    if (headState && headState.link) roots.push(headState.link);
+    const hits = raycaster.intersectObjects(roots, true);
+    return hits.length > 0;
+  }
+
+  canvas.style.cursor = 'grab';
+  canvas.title = 'Drag to orbit · click robot for a random animation';
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    pointerDown = { x: ev.clientX, y: ev.clientY, t: performance.now() };
+    canvas.style.cursor = 'grabbing';
+  });
+  canvas.addEventListener('pointerup', (ev) => {
+    canvas.style.cursor = 'grab';
+    if (!pointerDown || ev.button !== 0) { pointerDown = null; return; }
+    const dx = ev.clientX - pointerDown.x;
+    const dy = ev.clientY - pointerDown.y;
+    const dt = performance.now() - pointerDown.t;
+    pointerDown = null;
+    if (dx * dx + dy * dy > CLICK_MAX_MOVE_PX * CLICK_MAX_MOVE_PX) return;
+    if (dt > CLICK_MAX_MS) return;
+    if (!hitRobot(ev.clientX, ev.clientY)) return;
+    fireRandomAnimation();
+  });
+  canvas.addEventListener('pointerleave', () => {
+    pointerDown = null;
+    canvas.style.cursor = 'grab';
+  });
+
   const loader = new URDFLoader();
   // URDF references meshes by `meshes/foo.stl` — resolve those against our
   // static dir.
@@ -209,22 +408,24 @@ function bootRobot(canvas) {
     robotRoot.add(robot);
 
     // Reparent the head link onto robotRoot so we can pose it directly from the
-    // streamed head_pose (see applyHeadPose). `.attach()` preserves the head's
-    // world transform; we then capture that as its rest matrix relative to
-    // robotRoot. Manual matrix control from here on.
+    // streamed head_pose (see applyHeadPose). Manual matrix control from here
+    // on. Place at kinematics home immediately — the URDF tree at joint-zero is
+    // ~2.7 cm lower than AnalyticalKinematics home (HEAD_Z_OFFSET).
     const headLink = findHeadLink(robot);
     if (headLink) {
       robotRoot.attach(headLink);
       headLink.matrixAutoUpdate = false;
       headState = {
         link: headLink,
-        restLocal: headLink.matrix.clone(),
+        invHeadFrame: makeInvHeadFrameMatrix(),
+        restZ: HEAD_Z_OFFSET, // locked vertical (URDF +Z / scene up after root rot)
         _scratchP: new THREE.Matrix4(),
         _scratchM: new THREE.Matrix4(),
         _scratchV: new THREE.Vector3(),
         _scratchQ: new THREE.Quaternion(),
         _scratchS: new THREE.Vector3(1, 1, 1),
       };
+      applyHeadPose(headState, { pos: [0, 0, 0], quat: [0, 0, 0, 1] });
     } else {
       console.warn('[robot_3d] head link not found; head will not animate');
     }

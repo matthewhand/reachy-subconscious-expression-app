@@ -176,12 +176,41 @@ def test_robot_3d_js_has_direct_head_pose_path():
         assert len(js) > 100
 
 
+def test_robot_3d_js_applies_kinematics_head_z_offset():
+    """Command-frame head sits at AnalyticalKinematics home (0.177 m).
+
+    Without HEAD_Z_OFFSET the URDF joint-zero tree parks the plate ~2.7 cm low.
+    Live pos.z is locked out (restZ) so dances don't heave the mesh.
+    """
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "HEAD_Z_OFFSET" in js
+    assert "0.177" in js
+    assert "invHeadFrame" in js or "inv(T_xl" in js
+    assert "applyHeadPose" in js
+    assert "restZ" in js
+    assert "HEAD_LOCK_TRANSLATION" in js
+    # Absolute placement, not restLocal · P (the old path that baked in tree-zero height).
+    assert "restLocal" not in js
+
+
 def test_robot_3d_js_uses_high_rate_joints_socket():
     """Puppet 3D must not ride the 1 Hz dashboard /ws/state for poses."""
     js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
     assert "/ws/joints" in js
     # Prefer dedicated feed; allow legacy signals.joint_positions as fallback parser.
     assert "joint_positions" in js
+
+
+def test_robot_3d_js_click_fires_random_animation():
+    """Single-click on the avatar queues a random dance/emotion via /express."""
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "fireRandomAnimation" in js
+    assert "/primitives" in js
+    assert "/express/" in js
+    assert "Raycaster" in js
+    # Click vs orbit-drag: movement threshold, not raw click alone.
+    assert "CLICK_MAX_MOVE_PX" in js
+    assert "intersectObjects" in js
 
 
 def test_ws_joints_pushes_joint_positions(client, monkeypatch, tmp_path):
