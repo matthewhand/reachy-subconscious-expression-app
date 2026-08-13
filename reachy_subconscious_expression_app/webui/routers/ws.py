@@ -96,6 +96,8 @@ def register(app) -> None:
                     "guardian": S._safe(S._state_guardian),
                     "current_persona": S._safe(S._state_persona),
                     "diary_recent": _diary_recent_safe(),
+                    # Notification bell badge (base.html) reads wsState.queue.pending.
+                    "queue": S._safe(S._state_queue),
                 })
                 await asyncio.sleep(1.0)
         except WebSocketDisconnect:

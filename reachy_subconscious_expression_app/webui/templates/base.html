@@ -15,6 +15,7 @@
     hangBusy: false,
     audioBusy: false,
     audioMsg: null,
+    audioMsgOk: false,
     sfxMenuOpen: false,
     volumePct: null,
     volumeDrag: null,
@@ -438,31 +439,30 @@
         this.notifItems = (j && j.items) || [];
       } catch (e) {}
     },
-  }" x-init="
-  const connectWS = () => {
-    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    const ws = new WebSocket(`${proto}${location.host}/ws/state`);
-    ws.onmessage = e => {
-      this.wsState = JSON.parse(e.data);
-      this.wsConnected = true;
-      this._wsEverOk = true;
-      window.__lastWsState = this.wsState;
-      // Dispatch so overview strip / glance / panels can react without
-      // waiting for their own poll interval.
-      window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
-    };
-    ws.onerror = () => console.warn('ws error');
-    ws.onclose = () => {
-      // Keep last snapshot so chips/Announce/SFX stay usable during reconnect.
-      this.wsConnected = false;
-      setTimeout(connectWS, 3000);
-    };
-  };
-  connectWS();
-  this.loadVolume();
-  this._volumePoll = setInterval(() => { if (!this.volumeBusy) this.loadVolume(); }, 15000);
-  window.addEventListener('keydown', (e) => this.onGlobalKey(e));
-">
+    /* Alpine binds this for init()/methods; attribute-style init eval uses window. */
+    init() {
+      const connectWS = () => {
+        const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+        const sock = new WebSocket(proto + location.host + '/ws/state');
+        sock.onmessage = (e) => {
+          this.wsState = JSON.parse(e.data);
+          this.wsConnected = true;
+          this._wsEverOk = true;
+          window.__lastWsState = this.wsState;
+          window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
+        };
+        sock.onerror = () => console.warn('ws error');
+        sock.onclose = () => {
+          this.wsConnected = false;
+          setTimeout(connectWS, 3000);
+        };
+      };
+      connectWS();
+      this.loadVolume();
+      this._volumePoll = setInterval(() => { if (!this.volumeBusy) this.loadVolume(); }, 15000);
+      window.addEventListener('keydown', (e) => this.onGlobalKey(e));
+    },
+  }">
   <script>
   /* Global token-aware fetch for nested Alpine on Settings pages (auth enforce). */
   window.reachyUrl = function (p) {
@@ -660,8 +660,8 @@
         <span aria-hidden="true">🔔</span>
         <span x-show="wsState && wsState.queue && wsState.queue.pending > 0"
               class="notif-badge"
-              x-text="wsState.queue.pending"
-              :title="'pending: ' + (wsState.queue.pending||0) + ' (urgent: ' + (wsState.queue.urgent_pending||0) + ')'"></span>
+              x-text="(wsState && wsState.queue && wsState.queue.pending) || 0"
+              :title="'pending: ' + ((wsState && wsState.queue && wsState.queue.pending)||0) + ' (urgent: ' + ((wsState && wsState.queue && wsState.queue.urgent_pending)||0) + ')'"></span>
       </button>
       <button type="button" class="btn topbar-icon-btn topbar-hangup-btn"
               data-testid="topbar-hangup"
