@@ -1,6 +1,10 @@
-# WebUI makeover spike (`feat/webui-makeover`)
+# WebUI makeover spike (started on `feat/webui-makeover`)
 
-Investigation branch. First pass is **visual only** — no mode/motor/WS behavior change.
+Squash-merged to local **`master`** as `1fa6ba0`. Later kiosk/overlay work is uncommitted on that tree. **Not pushed.**
+
+This file is a **spike log**. Early sections are historical. Current operator truth is `STATUS.md`.
+
+Investigation branch. First pass was **visual only** — look-at, Wake-up toggle, seek, and later kiosk/overlay behaviour landed after that.
 
 ## Why
 
@@ -76,7 +80,7 @@ Viewport (wait LIVE): `/settings` → `/tmp/makeover-afternoon/settings.png`; `/
 
 ## Spike 5 landed (Simple / Operate / Setup)
 
-Home is a **spectrum**, not one density. A 3-segment control in the identity island (`data-testid="ui-density"`) persists `reachy-ui-density` in localStorage (`simple` | `operate` | `setup`). New visitors default to **Simple**. `?density=operate` overrides for Playwright / e2e.
+Home is a **spectrum**, not one density. A single header chip (`data-testid="ui-density"` / `ui-density-simple`) flips Simple ↔ Full in place and persists `reachy-ui-density` in localStorage (`simple` | `operate` | `setup`). Hidden Full/Setup buttons keep the old testids. New visitors default to **Simple**. `?density=operate` overrides for Playwright / e2e.
 
 - **Simple** — identity, live LED, E-STOP, four mode tiles, status line, one primary action. Operator chrome (sound island, bell, hangup, diary, settings gear, wake-word table, service routes, camera thumb, cheatsheet) stays in the DOM and is hidden with `body[data-ui-density="simple"]` CSS.
 - **Operate** — today’s makeover HUD (sound, notifs, wake table on Sleep, routes).
@@ -102,10 +106,13 @@ query is set.
 - **faceplate** — full-bleed live 3D under the HUD; four mode tiles as a chin
   bezel; Wake-up / Hang up as a hardware rocker on the plate.
 - **cockpit** — 3D left ~65%; right rail is tiles + status + one action.
-- **kiosk** (Simple default) — camera poster if 3D is dead within ~1.5s, large
-  Sleep↔Active switch, density as a tiny edge LED cluster. Hang up only while a
-  call is live. No Home icon, no ACTIVE·NOW / NOW stickers, no hover-reveal of
-  Operate chrome (kitchen phone).
+- **kiosk** (Simple default) — camera poster as the stage, **live 3D pose as a
+  translucent HUD pip** (right rail; drag off-rail to enlarge). Sleep↔Active
+  switch, Guard/Puppet, Settings gear. Hang up only while a call is live.
+  **Guard** opens a frosted pan/sweep dock. **Puppet is an overlay**, not a
+  lifecycle; Simple hides catalog / second stream. No Home icon, no
+  ACTIVE·NOW / NOW stickers, no hover-reveal of Operate chrome. Spectra +
+  Volume sit under the stream (RMS/class — not FFT).
 
 Canvas moved out of Puppet `x-show` (still one `#reachy-3d`) so the hero can
 lay out while Sleep/Active/Guard are showing. Without a stage (Operate/Setup),

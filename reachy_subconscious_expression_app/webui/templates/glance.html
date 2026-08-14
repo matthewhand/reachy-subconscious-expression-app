@@ -3,8 +3,9 @@
 {% block content %}
 {# Import map MUST appear before robot_3d (type=module). Bare 'three' /
    three/examples/* come from OrbitControls + URDFLoader; vendor is ESM-only
-   (static/vendor/README.md). Live 3D is #reachy-3d on glance; Puppet tools
-   still use it. Simple home defaults to kiosk; ?stage=faceplate|cockpit override. #}
+   (static/vendor/README.md). Live 3D is #reachy-3d on glance. Simple kiosk
+   shows it as a HUD pip over the camera poster; Puppet / faceplate /
+   cockpit keep the full viewport. ?stage=faceplate|cockpit override. #}
 <script type="importmap">
 {
   "imports": {
@@ -28,7 +29,12 @@
        @mode-hotkey.window="onModeHotkey($event.detail)">
 
     <div class="mode-tabs mode-tabs--pad" role="tablist" aria-label="Operating mode"
-         data-testid="mode-tabs">
+         data-testid="mode-tabs"
+         data-overlay-drag="modes" data-overlay-resize
+         data-overlay-handle="[data-testid='modes-drag-handle']"
+         title="Drag the bar to move">
+      <div class="overlay-drag-handle overlay-drag-handle--bar" data-testid="modes-drag-handle"
+           role="presentation" title="Drag to move"></div>
       <button type="button"
               class="mode-tab{% if _im == 'sleep' %} mode-tab--active{% endif %}"
               role="tab" data-testid="mode-sleep"
@@ -80,7 +86,8 @@
               :class="tabClass('puppet')"
               :aria-selected="mode==='puppet' ? 'true' : 'false'"
               :disabled="busy || isPending()"
-              title="Puppet tools (4) — ends chat · frees motors for Fire"
+              title="Puppet tools (4) — overlay · usable in any mode"
+              :aria-pressed="puppetToolsOpen ? 'true' : 'false'"
               @click="selectMode('puppet')">
         <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-puppet">
@@ -102,8 +109,56 @@
         <img class="glance-stage__poster" id="reachy-stage-poster"
              data-testid="glance-stage-poster" alt=""
              src="/camera/latest.jpg">
-        <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
-        <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
+        <div class="r3d-hud" id="reachy-3d-hud" data-testid="r3d-hud"
+             data-overlay-drag="r3d-hud" title="Drag to move">
+          <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
+          <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
+        </div>
+      </div>
+    </div>
+    <div class="sensor-strip" data-testid="sensor-strip">
+      <div class="sensor-strip__pane">
+        <div class="sensor-strip__head">
+          <span class="sensor-strip__label">Spectra</span>
+          <span class="sensor-strip__meta" data-testid="sensor-spec-meta">energy bands</span>
+        </div>
+        <canvas class="sensor-strip__canvas" data-testid="sensor-spec"
+                width="480" height="88" aria-label="Room energy spectrograph"></canvas>
+      </div>
+      <div class="sensor-strip__pane">
+        <div class="sensor-strip__head">
+          <span class="sensor-strip__label">Volume</span>
+          <span class="sensor-strip__meta" data-testid="sensor-vol-meta">rms</span>
+        </div>
+        <canvas class="sensor-strip__canvas" data-testid="sensor-vol"
+                width="480" height="88" aria-label="Audible volume timeline"></canvas>
+      </div>
+    </div>
+    <div class="sleep-wakeup" data-testid="sleep-wakeup-toggle"
+         data-overlay-drag="wakeup" data-overlay-resize
+         data-overlay-handle="[data-testid='wakeup-drag-handle']"
+         title="Drag to move">
+      <div class="sleep-wakeup__copy overlay-drag-handle" data-testid="wakeup-drag-handle"
+           aria-label="Drag wake-up">
+        <strong class="sleep-wakeup__title">Wake-up</strong>
+        <span class="sleep-wakeup__help muted text-meta">Off = stay asleep. No wake word, no night noise.</span>
+      </div>
+      <div class="stack-row sleep-wakeup__controls" data-testid="sleep-listening" style="margin:0">
+        <div class="btn-group" role="group" aria-label="Wake-up">
+          <button type="button" class="btn btn-group__btn"
+                  data-testid="sleep-wakeup-off"
+                  :class="!wakeListening ? 'btn-group__btn--selected' : ''"
+                  :disabled="wakeBusy"
+                  @click="setWakeListening(false)">Off</button>
+          <button type="button" class="btn btn-group__btn"
+                  data-testid="sleep-wakeup-on"
+                  :class="wakeListening ? 'btn-group__btn--selected' : ''"
+                  :disabled="wakeBusy"
+                  @click="setWakeListening(true)">On</button>
+        </div>
+        <span class="muted text-meta" x-show="!wakeListening" x-cloak data-testid="sleep-listening-hint">
+          Stay asleep
+        </span>
       </div>
     </div>
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
@@ -112,30 +167,6 @@
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
            x-text="wakeListening ? 'asleep — say a wake word or tap Active' : 'asleep — Wake-up Off. Silent until you turn it On or tap Active'">asleep — Wake-up Off. Silent until you turn it On or tap Active</p>
-
-        <div class="sleep-wakeup" data-testid="sleep-wakeup-toggle">
-          <div class="sleep-wakeup__copy">
-            <strong class="sleep-wakeup__title">Wake-up</strong>
-            <span class="sleep-wakeup__help muted text-meta">Off = stay asleep. No wake word, no night noise.</span>
-          </div>
-          <div class="stack-row sleep-wakeup__controls" data-testid="sleep-listening" style="margin:0">
-            <div class="btn-group" role="group" aria-label="Wake-up">
-              <button type="button" class="btn btn-group__btn"
-                      data-testid="sleep-wakeup-off"
-                      :class="!wakeListening ? 'btn-group__btn--selected' : ''"
-                      :disabled="wakeBusy"
-                      @click="setWakeListening(false)">Off</button>
-              <button type="button" class="btn btn-group__btn"
-                      data-testid="sleep-wakeup-on"
-                      :class="wakeListening ? 'btn-group__btn--selected' : ''"
-                      :disabled="wakeBusy"
-                      @click="setWakeListening(true)">On</button>
-            </div>
-            <span class="muted text-meta" x-show="!wakeListening" x-cloak data-testid="sleep-listening-hint">
-              Stay asleep
-            </span>
-          </div>
-        </div>
 
         <div class="mode-panel__section" data-testid="sleep-wake-pad" style="margin-top:8px;padding-top:0;border-top:0">
           <div class="stack-row" style="justify-content:space-between">
@@ -430,11 +461,11 @@
 
         <div data-testid="guard-zone-controls" id="guard-pan-controls" class="stack-row">
           <button type="button" class="btn" @click="pan('left')" data-testid="guard-pan-left"
-                  :disabled="!guardEngaged || panBusy" title="Queue left for next patrol step — clear path">Queue ←</button>
+                  :disabled="!guardEngaged || panBusy" title="Look left">Left</button>
           <button type="button" class="btn" @click="pan('center')" data-testid="guard-pan-center"
-                  :disabled="!guardEngaged || panBusy" title="Queue center for next patrol step">Queue center</button>
+                  :disabled="!guardEngaged || panBusy" title="Look center">Center</button>
           <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right"
-                  :disabled="!guardEngaged || panBusy" title="Queue right for next patrol step — clear path">Queue →</button>
+                  :disabled="!guardEngaged || panBusy" title="Look right">Right</button>
           <span class="muted text-meta" data-testid="guard-pan-msg"
                 x-show="panMsg || !guardEngaged"
                 x-text="!guardEngaged ? 'Pan when engaged' : (panMsg || '')"></span>
@@ -478,12 +509,15 @@
                 x-show="notifyExpressionMsg" x-cloak x-text="notifyExpressionMsg"></span>
         </div>
       </div>
-      <div x-show="mode==='puppet'" data-testid="panel-puppet"
-           {% if _im != 'puppet' %}x-cloak style="display:none"{% endif %}>
+      </div>
+    <div class="puppet-overlay" data-testid="panel-puppet"
+         data-overlay-drag="puppet" data-overlay-resize
+         data-overlay-handle="[data-testid='puppet-drag-handle']">
+        <div class="overlay-drag-handle" data-testid="puppet-drag-handle"
+             title="Drag to move" aria-label="Drag puppet tools">Puppet</div>
         <p class="mode-panel__blurb">
-          Operator <strong>tools pad</strong> (not a lifecycle). Chat ends; motors free for Fire.
-          <strong>Fire</strong> = motion · <strong>Preview</strong> = sequence only · Mute all = vol 0%.
-          <span class="muted">Click the 3D robot for a random animation (drag to orbit).</span>
+          Puppet is an overlay, not a mode — works in Sleep, Active, or Guard.
+          Motors run one job at a time (queued if busy). E-stop still wins.
         </p>
 
         {# Desktop: 3D (50%) + form controls (50%) side-by-side; stacks on narrow. #}
@@ -587,9 +621,9 @@
                  x-show="fireBlockReason()" x-cloak x-text="fireBlockReason()"></div>
             <div class="stack-row">
               <button type="button" class="btn btn--primary" data-testid="express-fire-btn"
-                      :disabled="!name || fireBusy || busy || isPending() || liveMode==='sleep' || liveMode==='guard' || guardEngaged || motorsRestBlocked()"
+                      :disabled="fireBusy || motorsRestBlocked()"
                       @click="play('fire')"
-                      title="Play on robot — blocked in Sleep/Guard / motors rest">Fire</button>
+                      title="Play on robot — queues if Guard/Active hold motors. Random if nothing selected. Blocked in Sleep / e-stop">Fire</button>
               <button type="button" class="btn" data-testid="express-preview-btn"
                       :disabled="!name || previewBusy || busy || isPending()" @click="play('preview')"
                       title="Preview sequence only">Preview</button>
@@ -631,10 +665,10 @@
           </div>
         </div>
       </div>
-
-    </div>
   </div>
 </section>
+<script src="/static/overlay_drag.js"></script>
+<script src="/static/sensor_strip.js"></script>
 <script type="module" src="/static/robot_3d.js"></script>
 <script defer src="/static/glance_mode.js"></script>
 {% endblock %}

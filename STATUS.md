@@ -11,21 +11,22 @@ Last updated: 2026-08-14
 
 | Git | State |
 |-----|--------|
-| Branch | **`feat/webui-makeover`** (stay here — do not switch to `master`) |
+| Branch | **`master`** (makeover was squash-merged here as `1fa6ba0`; later kiosk/overlay work is **uncommitted** on this working tree) |
 | Remote | `github` → private `matthewhand/reachy-subconscious-expression-app` |
 | Auth | Working (`gh` HTTPS credential helper) |
-| Tip (this host, makeover) | look-at one-shot + kiosk live camera + conv zombie restart (after `a0d660f`) |
-| Local `master` | `9d6bad2` docs(status): 2026-08-13 live badge, glance-first guide, makeover next |
-| GitHub | **Not pushed.** `github/master` still `6b8ee64`. Makeover branch is local-only. |
+| Tip (committed) | `1fa6ba0` feat(webui): makeover — kiosk Simple, look-at seek, antenna hold |
+| Working tree | Overlay drag/resize, sensor strip, leave-Sleep look-ahead, compact exclusive popups — **not committed** |
+| GitHub | **Not pushed.** `github/master` still `6b8ee64`. |
 
 ## Operator WebUI (truthful IA)
 
 | Surface | Reality |
 |---------|---------|
 | Home | `/glance` — Simple defaults to **kiosk** (`data-stage=kiosk` without `?stage=`) |
-| Spectrum | Simple \| Operate \| Setup (`reachy-ui-density`, default simple) |
-| Hero | Camera poster on Simple kiosk (live `/camera/latest.jpg` when a frame is fresh); 3D is Operate/Puppet/faceplate |
-| Sleep | One Sleep↔Active control; **Wake-up Off/On** (`sleep-wakeup-toggle`). Off = no wake word / no mic |
+| Spectrum | One header chip flips Simple ↔ Full in place (`reachy-ui-density`; Full is the old Operate HUD). Setup is the gear — no 3-segment popup |
+| Hero | Camera poster on Simple kiosk (fresh `/camera/latest.jpg` when there is one) **plus** a 3D pose HUD (right rail; drag off-rail to enlarge). Spectra + Volume strip under the stream (RMS/class bands — not FFT). Full 3D in Operate / Puppet-as-stage / faceplate |
+| Sleep | Sleep↔Active on the mode strip; **Wake-up Off/On** is an optional overlay (`sleep-wakeup-toggle`). Off = no wake word / no mic. Leaving Sleep stands Mini upright, looking ahead |
+| Simple Guard/Puppet | Mode strip is Sleep / Active / Guard (same size). Puppet is navbar overlay only (marionette icon), not a fourth tile. Simple kiosk hides catalog / second stream / inject-sim. Gallery stays Operate/Settings |
 | Hang up | Only while `conscious.alive` / session / speaking — not mere LISTENING |
 | E-STOP | Always. Red only for kill. `killMotors` unchanged |
 | Overview tab | **Retired** — strip in chrome only |
@@ -35,12 +36,63 @@ Last updated: 2026-08-14
 
 ## Recent milestones
 
+### 2026-08-14 — Leave Sleep looking ahead
+- Exiting Sleep (Active / Guard / Puppet) stands Mini upright, facing forward (SDK home, yaw 0). Not the chin-down cradle, not the 20° wake-up roll. Avatar rises the same way.
+
+### 2026-08-14 — Sensor strip under the stream
+- Kiosk home shows Spectra (class-band energy waterfall) beside Volume (RMS timeline) under the camera. Uses `/ambient_noise/history` + `/ws/state` — no browser mic, no fake FFT.
+
+### 2026-08-14 — Compact: one tool popup
+- Under 900px, Wake-up / Puppet / Guard tools / avatar are exclusive. Sleep opens Wake-up, Guard opens guard actions, Active opens Puppet. If Puppet is already open it stays open in Sleep or Guard until you dismiss it. Mode strip stays available.
+
+### 2026-08-14 — Every overlay is optional
+- Navbar has matching icon toggles for modes, Wake-up, Puppet, and the 3D avatar. Off hides that popup; on brings it back. Defaults: modes / wake-up / avatar on, Puppet off until you open it.
+
+### 2026-08-14 — Wake-up, Puppet, and modes move and rescale
+- Mode strip, Wake-up, and Puppet drag around the window (grab the bar / title; mode buttons and Off/On / Fire still click). Corner grip resizes; size and place persist.
+
+### 2026-08-14 — Kiosk stream uses the window
+- Camera contain-fits the full stage (left-aligned). Overlays stay window-fixed in leftover right space. No reserved rail column that cropped the frame.
+
+### 2026-08-14 — Simple/Full chip stays put
+- Density is one pill. Tap flips the label Simple ↔ Full. Full/Setup segments stay in the DOM (hidden) so testids and `?density=` still work. No expanding overlay.
+
+### 2026-08-14 — Avatar pops large off the rail
+- 3D pip stays small in the right bar. Drag it onto the stream and it wobbly-expands (~280px). Drag back to shrink. Bottom-right corner resizes. Size/place persist.
+
+### 2026-08-14 — Draggable overlays
+- 3D pip and Puppet tools can be dragged around the window (touch + mouse). Avatar orbit is off so a drag moves the card; tap the robot still fires. Positions persist in localStorage.
+
+### 2026-08-14 — Puppet is an overlay, not a mode
+- Puppet tools (key 4) open over Sleep / Active / Guard. Opening them does not change lifecycle. Fire / reset / stand enqueue; one motor owner. Sleep wakes body-only so the desire can run. Guard holds the move until patrol yields. E-stop still refuses.
+
+### 2026-08-14 — Simple chrome sticks to the window
+- Kiosk stream contain-fits the full window (left-aligned). Overlays stay `position: fixed` and sit in leftover right space. Mode + Wake-up stay vertical. No reserved column that shrinks/crops the camera.
+
+### 2026-08-14 — 3D sleep: center then drop
+- Avatar matches Mini `goto_sleep`: lerp to home (~1s), then to `SLEEP_HEAD_POSE` (head down, antennas folded, ~2s). Holds until wake. E-stop does not play this.
+
+### 2026-08-14 — Puppet Fire queues while motors are busy
+- Fire / 3D-click enqueue even during Guard or Active. The subconscious holds the move (speaks any announce immediately) and plays it when Guard/look-at releases motors. Sleep / e-stop still refuse.
+
+### 2026-08-14 — Simple stays simple
+- Default home is camera + pose pip + Sleep/Active. Guard/Puppet open a one-row strip (status + pan/sweep; Fire + reset/stand) — no catalog, no second stream. Header chip reads **Simple** and toggles to **Full** features; Settings gear is Setup.
+
+### 2026-08-14 — 3D HUD: no label, antennas in frame, navbar toggle
+- Dropped the `pose` caption. Camera target lowered so antennas sit in the pip. Topbar cube toggles the overlay (`reachy-r3d-hud`, default on). Puppet full-stage 3D is unchanged.
+
+### 2026-08-14 — Simple Guard / Puppet tool docks
+- Clicking Guard or Puppet in Simple unhides the live controls in a frosted dock (Guard: stream, ENGAGED, pan, sweep/hold, head pitch. Puppet: TTS, catalog, Fire, reset/stand). Gallery, notify-gestures, and inject-sim stay hidden. Sleep/Active stay one-control.
+
+### 2026-08-14 — Simple kiosk live 3D HUD
+- Ultra-simple home keeps the camera poster as the stage and boots `#reachy-3d` as a translucent pose HUD (top-left pip). Puppet / Operate / faceplate stay full-viewport. E-STOP / density / Wake-up unchanged.
+
 ### 2026-08-14 — look-at one-shot + kiosk camera + conv restart
 - `POST /look_at {"query":"robot tank"}` writes `look_at:<query>`; guardian captures a live frame, open-vocab locates (YOLO-World / person Haar→YOLO / optional vision-LLM box), then `look_at_image` + small clamped body pan. Guard engaged → patrol contract, no second driver. E-STOP wins. Honest `{ok:false, reason}` if nothing found / sleeping / no frame.
 - `GET /look_at`, `GET /camera/latest.jpg`, `POST /camera/capture` (frame only, no motors).
 - Simple kiosk poster prefers a **fresh** camera frame over `/guard/latest_capture` (hours-stale gallery).
 - `InProcessConsciousHook.start()` restarts a thread that is alive but has no conv-alive heartbeat (the previous `/wake conversation=true` no-op). Vendor `run()` returning after a failed session.update now retries.
-- Antenna deadband (`bf33875`) is **in git**; it is only live after a guardian restart.
+- Antenna deadband (`bf33875`) is **in git** and is live on this host (guardian was restarted after leave-Sleep look-ahead).
 
 ### 2026-08-13 — WebUI makeover on `feat/webui-makeover`
 - `6c85526` Simple / Operate / Setup density
@@ -75,5 +127,6 @@ GitHub still behind. **Not pushed** (Matthew did not ask).
 2. `docs/WEBUI_MAKEOVER.md` — spike log (now includes look-at + live camera)
 3. `docs/UAT_PLAN.md` — acceptance matrix
 4. `docs/OPERATIONAL_MODES.md` / `docs/STATE_MACHINE.md`
-5. External `reachy-boot/USER_GUIDE.md` — glance-first; remaining workflow prose may still mix old Live-tab IA
-6. App `README.md` — publish-facing; glance-first; not yet looking-at-published
+5. External `reachy-boot/USER_GUIDE.md` — glance-first banner; remaining workflow prose may still mix old Live-tab IA
+6. App `README.md` — publish-facing; glance-first + look-at; still reads as if conversation is live (it is **not** reliably speaking). Branch line may lag this working tree
+7. `docs/WEBUI_MAKEOVER.md` — spike **log**. Early spikes are historical (3D was Puppet-only; pip was top-left). Current kiosk is the later sections + this STATUS file

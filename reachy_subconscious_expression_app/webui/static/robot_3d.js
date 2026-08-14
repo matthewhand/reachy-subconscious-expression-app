@@ -50,7 +50,9 @@ function overlayHideFirstFrame() {
     el.classList.add('r3d-hidden');
     el.classList.remove('r3d-poster-fallback');
   }
-  hidePoster();
+  // Kiosk HUD keeps the camera poster as the stage; only hide it when the
+  // 3D canvas is the hero (Puppet / Operate / faceplate / cockpit).
+  if (!kioskHud()) hidePoster();
 }
 
 function overlayShowFailure() {
@@ -78,16 +80,44 @@ function kioskHero() {
 }
 
 function puppetOpen() {
-  const shell = document.querySelector('[data-testid="glance-mode"]');
-  return !!(shell && shell.getAttribute('data-mode') === 'puppet');
+  // Puppet is an overlay, not a lifecycle. Never expand the 3D pip to
+  // full-stage just because tools are open.
+  return false;
+}
+
+function kioskHud() {
+  // Ultra-simple home: camera poster is the stage; live URDF is a HUD pip.
+  return kioskHero() && !puppetOpen();
 }
 
 function shouldBoot3d() {
-  // Keep WebGL for Puppet / Operate / faceplate / cockpit.
-  // Simple kiosk Active/Sleep/Guard: camera poster, don't spin a dead URDF.
-  if (puppetOpen()) return true;
-  if (!kioskHero()) return true;
-  return false;
+  // Always boot. Simple kiosk used to skip WebGL and show only a camera
+  // poster; the poster stays, but live pose now sits on it as a translucent
+  // HUD. Puppet / Operate / faceplate / cockpit still use the full viewport.
+  return true;
+}
+
+function r3dPanel() {
+  const img = posterEl();
+  return (img && img.closest('.r3d-panel'))
+    || document.querySelector('[data-testid="r3d-panel"]');
+}
+
+function syncKioskHud() {
+  const panel = r3dPanel();
+  if (!panel) return;
+  const hud = kioskHud();
+  panel.classList.toggle('r3d-panel--hud', hud);
+  if (hud) {
+    panel.setAttribute('data-r3d-hud', 'true');
+    const img = posterEl();
+    if (!img || !img.classList.contains('glance-stage__poster--on')) {
+      loadPosterSrc().then(showPoster).catch(() => showPoster(tokenUrl(POSTER_POSE)));
+    }
+  } else {
+    panel.removeAttribute('data-r3d-hud');
+    hidePoster();
+  }
 }
 
 function posterEl() {
@@ -173,16 +203,17 @@ async function loadPosterSrc() {
 let _posterPoll = null;
 
 function armPosterFallback() {
-  const delay = (kioskHero() && !puppetOpen()) ? 0 : POSTER_FALLBACK_MS;
-  if (kioskHero() && !puppetOpen()) {
+  const delay = kioskHud() ? 0 : POSTER_FALLBACK_MS;
+  if (kioskHud()) {
     requestLiveCapture();
   }
   loadPosterSrc().then((src) => {
     const wait = delay;
     setTimeout(() => {
       const ov = document.getElementById(OVERLAY_ID);
-      // Real robot frame already painted — leave the canvas.
-      if (ov && ov.classList.contains('r3d-hidden') && !ov.classList.contains('r3d-poster-fallback')) {
+      // Real robot frame already painted as the hero — leave the canvas.
+      // Kiosk HUD still wants the poster behind the pip.
+      if (!kioskHud() && ov && ov.classList.contains('r3d-hidden') && !ov.classList.contains('r3d-poster-fallback')) {
         return;
       }
       showPoster(src);
@@ -190,9 +221,9 @@ function armPosterFallback() {
   }).catch(() => {
     showPoster(tokenUrl(POSTER_POSE));
   });
-  if (kioskHero() && !puppetOpen() && !_posterPoll) {
+  if (kioskHud() && !_posterPoll) {
     _posterPoll = setInterval(() => {
-      if (!kioskHero() || puppetOpen()) return;
+      if (!kioskHud()) return;
       loadPosterSrc().then((src) => {
         const img = posterEl();
         if (img && img.classList.contains('glance-stage__poster--on')) {
@@ -254,22 +285,37 @@ async function loadPrimitiveCatalog() {
 }
 
 function fireBlockedReason() {
-  // Mirror glance_mode.js Fire gates (sleep / guard / motors rest).
+  // E-stop only. Sleep wakes body-only; Guard queues the move.
   try {
     const st = window.__lastWsState;
-    const g = st && st.guardian;
-    if (g && (g.guard_mode_engaged || g.mode === 'guard')) {
-      return 'Exit Guard first — patrol holds motors';
-    }
-    if (g && (g.mode === 'sleep' || g.robot_state === 'sleeping')) {
-      return 'Wake or Active first — motors at rest in Sleep';
-    }
     const sub = st && st.subconscious;
-    if (sub && sub.alive && (sub.motors_at_rest || sub.estop_pending)) {
-      return 'Motors at rest / e-stop — wake or Active first';
+    if (sub && sub.estop_pending) return 'E-stop — clear before motion';
+    if (window.Alpine && Alpine.$data(document.body).killPending) {
+      return 'E-stop — clear before motion';
     }
   } catch (_) { /* offline WS — let the server decide */ }
   return '';
+}
+
+async function ensureAwakeForMotion() {
+  try {
+    const st = window.__lastWsState;
+    const g = st && st.guardian;
+    const sleeping = (g && (String(g.state || '').toLowerCase() === 'sleeping'
+      || g.mode === 'sleep'))
+      || (st && st.signals && String(st.signals.current_state || '').toLowerCase() === 'sleeping');
+    if (!sleeping) return true;
+    const body = new URLSearchParams({ conversation: 'false', reason: 'puppet' });
+    const r = await reachyFetch('/wake', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    const j = await r.json().catch(() => ({}));
+    return !!(r.ok && j.ok !== false);
+  } catch (e) {
+    return false;
+  }
 }
 
 async function fireRandomAnimation() {
@@ -277,6 +323,10 @@ async function fireRandomAnimation() {
   const block = fireBlockedReason();
   if (block) {
     flashStatus(block, { failed: true });
+    return;
+  }
+  if (!(await ensureAwakeForMotion())) {
+    flashStatus('Could not wake motors for puppet', { failed: true });
     return;
   }
   _fireInFlight = true;
@@ -367,6 +417,19 @@ const HEAD_Z_OFFSET = 0.177;
 // apply pos.x/pos.y but still lock vertical to restZ.
 const HEAD_LOCK_TRANSLATION = true;
 
+// Reachy Mini SDK sleep (reachy_mini.goto_sleep): if far from home, go to
+// INIT_HEAD_POSE (~1s), then SLEEP_HEAD_POSE + folded antennas (~2s).
+const INIT_HEAD_POSE = { pos: [0, 0, 0], quat: [0, 0, 0, 1] };
+const INIT_ANTENNAS = [-0.1745, 0.1745];
+const SLEEP_HEAD_POSE = {
+  pos: [-0.021, 0.001, -0.044],
+  quat: [0, 0.211214165, -0.002060221, 0.977437636],
+};
+const SLEEP_ANTENNAS = [-3.05, 3.05];
+const SLEEP_CENTER_MS = 1000;
+const SLEEP_DROP_MS = 2000;
+const SLEEP_WAKE_MS = 2000;
+
 // inv(T) for fixed URDF joint `head_frame` (parent xl_330 → child head):
 //   origin xyz="-0.00611127 0.00370522 0.0291364"
 //         rpy="1.70724 0.544115 -0.97213"
@@ -394,23 +457,25 @@ function findHeadLink(robot) {
   return found;
 }
 
-function applyHeadPose(headState, pose) {
+function applyHeadPose(headState, pose, opts) {
   if (!headState || !pose) return;
   const pos = pose.pos;
   const quat = pose.quat;
   if (!Array.isArray(quat) || quat.length < 4) return;
   // Capture rest translation once (kinematics home height). Never follow
   // streamed z — dances/emotions heave several cm and read as "bobbing".
+  // Sleep is the exception: followPos applies cmd xyz (z is a 4 cm drop).
   if (headState.restZ == null) {
     headState.restZ = HEAD_Z_OFFSET;
   }
+  const followPos = !!(opts && opts.followPos) || !HEAD_LOCK_TRANSLATION;
   let px = 0;
   let py = 0;
-  const pz = headState.restZ;
-  if (!HEAD_LOCK_TRANSLATION && Array.isArray(pos) && pos.length >= 3) {
+  let pz = headState.restZ;
+  if (followPos && Array.isArray(pos) && pos.length >= 3) {
     px = pos[0];
     py = pos[1];
-    // pos[2] deliberately ignored — vertical stays at restZ
+    pz = headState.restZ + pos[2];
   }
   const P = headState._scratchP;
   P.compose(
@@ -422,6 +487,25 @@ function applyHeadPose(headState, pose) {
   headState._scratchM.multiplyMatrices(P, headState.invHeadFrame);
   headState.link.matrix.copy(headState._scratchM);
   headState.link.updateMatrixWorld(true);
+}
+
+function copyPose(p) {
+  const pos = (p && p.pos) ? p.pos : [0, 0, 0];
+  const quat = (p && p.quat) ? p.quat : [0, 0, 0, 1];
+  return { pos: [pos[0] || 0, pos[1] || 0, pos[2] || 0], quat: [quat[0] || 0, quat[1] || 0, quat[2] || 0, quat[3] || 1] };
+}
+
+function robotIsSleeping() {
+  try {
+    const shell = document.querySelector('[data-testid="glance-mode"]');
+    if (shell && shell.getAttribute('data-mode') === 'sleep') return true;
+    const st = window.__lastWsState;
+    const s = ((st && st.signals && st.signals.current_state)
+      || (st && st.guardian && st.guardian.state) || '').toString().toLowerCase();
+    return s === 'sleeping';
+  } catch (e) {
+    return false;
+  }
 }
 
 function resetAllJoints(robot) {
@@ -449,13 +533,21 @@ function bootRobot(canvas) {
   });
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   renderer.setSize(width, height, false);
-  renderer.setClearColor(0x111317, 1);
+  function applyClear() {
+    // HUD pip: translucent so the camera poster reads through the glass.
+    // Full viewport: opaque house background.
+    if (kioskHud()) renderer.setClearColor(0x07080c, 0.38);
+    else renderer.setClearColor(0x111317, 1);
+  }
+  applyClear();
 
   const scene = new THREE.Scene();
 
   const camera = new THREE.PerspectiveCamera(35, width / height, 0.05, 50);
-  camera.position.set(0.6, 0.4, 0.8);
-  camera.lookAt(0, 0.1, 0);
+  // Pulled back 3/4 so the full Mini (and the sleep drop) stays in the pip.
+  // A high look-at is a top-down blob; a camera inside the mesh is empty.
+  camera.position.set(0.72, 0.30, 0.92);
+  camera.lookAt(0, 0.14, 0);
 
   // Lights — soft three-point.
   scene.add(new THREE.AmbientLight(0xffffff, 0.55));
@@ -474,6 +566,7 @@ function bootRobot(canvas) {
     renderPending = true;
     requestAnimationFrame(() => {
       renderPending = false;
+      applyClear();
       renderer.render(scene, camera);
       if (robot) overlayHideFirstFrame(); // first frame with the robot in it
     });
@@ -482,10 +575,12 @@ function bootRobot(canvas) {
   // OrbitControls (touch + mouse drag to look around).
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
+  controls.enableRotate = false; // overlay drag moves the pip, not the camera
+  controls.enableZoom = false;
   controls.enableDamping = false;
   controls.minDistance = 0.3;
   controls.maxDistance = 2.5;
-  controls.target.set(0, 0.1, 0);
+  controls.target.set(0, 0.14, 0);
   controls.update();
   controls.addEventListener('change', requestRender);
 
@@ -519,7 +614,7 @@ function bootRobot(canvas) {
   }
 
   canvas.style.cursor = 'grab';
-  canvas.title = 'Drag to orbit · click robot for a random animation';
+  canvas.title = 'Drag to move · tap robot to play';
 
   canvas.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0) return;
@@ -581,7 +676,112 @@ function bootRobot(canvas) {
     overlayShowFailure();
   });
 
-  // ---- WebSocket: /ws/state ------------------------------------------------
+  // ---- sleep: center (home) then drop — matches SDK goto_sleep ------------
+  let lastLivePose = copyPose(INIT_HEAD_POSE);
+  let lastLiveAnt = INIT_ANTENNAS.slice();
+  let sleepPhase = null; // null | 'center' | 'drop' | 'hold'
+  let sleepT0 = 0;
+  let sleepFrom = copyPose(INIT_HEAD_POSE);
+  let sleepFromAnt = INIT_ANTENNAS.slice();
+  const _sleepQa = new THREE.Quaternion();
+  const _sleepQb = new THREE.Quaternion();
+  const _sleepPose = { pos: [0, 0, 0], quat: [0, 0, 0, 1] };
+
+  function easeSmooth(t) {
+    const x = Math.max(0, Math.min(1, t));
+    return x * x * (3 - 2 * x);
+  }
+
+  function mixPose(a, b, t, out) {
+    const u = easeSmooth(t);
+    out.pos[0] = a.pos[0] + (b.pos[0] - a.pos[0]) * u;
+    out.pos[1] = a.pos[1] + (b.pos[1] - a.pos[1]) * u;
+    out.pos[2] = a.pos[2] + (b.pos[2] - a.pos[2]) * u;
+    _sleepQa.set(a.quat[0], a.quat[1], a.quat[2], a.quat[3]);
+    _sleepQb.set(b.quat[0], b.quat[1], b.quat[2], b.quat[3]);
+    _sleepQa.slerp(_sleepQb, u);
+    out.quat[0] = _sleepQa.x;
+    out.quat[1] = _sleepQa.y;
+    out.quat[2] = _sleepQa.z;
+    out.quat[3] = _sleepQa.w;
+    return out;
+  }
+
+  function mixAnt(a, b, t) {
+    const u = easeSmooth(t);
+    return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+  }
+
+  function applySleepSample(pose, ant) {
+    if (headState) applyHeadPose(headState, pose, { followPos: true });
+    if (robot) applyAntennaJoints(robot, ant);
+    requestRender();
+  }
+
+  function tickSleep() {
+    if (!sleepPhase || sleepPhase === 'hold') return;
+    const now = performance.now();
+    if (sleepPhase === 'center') {
+      const t = (now - sleepT0) / SLEEP_CENTER_MS;
+      applySleepSample(
+        mixPose(sleepFrom, INIT_HEAD_POSE, t, _sleepPose),
+        mixAnt(sleepFromAnt, INIT_ANTENNAS, t),
+      );
+      if (t >= 1) {
+        sleepPhase = 'drop';
+        sleepT0 = now;
+        sleepFrom = copyPose(INIT_HEAD_POSE);
+        sleepFromAnt = INIT_ANTENNAS.slice();
+      }
+    } else if (sleepPhase === 'drop') {
+      const t = (now - sleepT0) / SLEEP_DROP_MS;
+      applySleepSample(
+        mixPose(sleepFrom, SLEEP_HEAD_POSE, t, _sleepPose),
+        mixAnt(sleepFromAnt, SLEEP_ANTENNAS, t),
+      );
+      if (t >= 1) sleepPhase = 'hold';
+    } else if (sleepPhase === 'wake') {
+      const t = (now - sleepT0) / SLEEP_WAKE_MS;
+      applySleepSample(
+        mixPose(sleepFrom, INIT_HEAD_POSE, t, _sleepPose),
+        mixAnt(sleepFromAnt, INIT_ANTENNAS, t),
+      );
+      if (t >= 1) sleepPhase = null;
+    }
+    if (sleepPhase && sleepPhase !== 'hold') requestAnimationFrame(tickSleep);
+  }
+
+  function startWakeAnim() {
+    if (sleepPhase === 'center' || sleepPhase === 'wake') {
+      if (sleepPhase === 'center') sleepPhase = null;
+      return;
+    }
+    sleepFrom = copyPose(_sleepPose);
+    sleepFromAnt = (sleepPhase === 'drop' || sleepPhase === 'hold')
+      ? SLEEP_ANTENNAS.slice()
+      : INIT_ANTENNAS.slice();
+    sleepPhase = 'wake';
+    sleepT0 = performance.now();
+    requestAnimationFrame(tickSleep);
+  }
+
+  function startSleepAnim() {
+    sleepFrom = copyPose(lastLivePose);
+    sleepFromAnt = lastLiveAnt.slice();
+    sleepPhase = 'center';
+    sleepT0 = performance.now();
+    requestAnimationFrame(tickSleep);
+  }
+
+  function syncSleep() {
+    if (robotIsSleeping()) {
+      if (!sleepPhase || sleepPhase === 'wake') startSleepAnim();
+    } else if (sleepPhase && sleepPhase !== 'wake') {
+      startWakeAnim();
+    }
+  }
+
+  // ---- WebSocket: /ws/joints ------------------------------------------------
   let ws = null;
   function connectWs() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -602,6 +802,12 @@ function bootRobot(canvas) {
         || (data && data.signals && data.signals.joint_positions)
         || null;
       if (!jp) return; // watchdog absent → stay at neutral pose
+      if (jp.head_pose) lastLivePose = copyPose(jp.head_pose);
+      if (Array.isArray(jp.antennas) && jp.antennas.length >= 2) {
+        lastLiveAnt = [jp.antennas[0], jp.antennas[1]];
+      }
+      // Sleep owns the head: don't fight the center-then-drop with live joints.
+      if (sleepPhase) return;
       // Prefer the direct head pose (correct head motion). Fall back to the
       // legacy leg-angle path only if no pose is streamed (older watchdog).
       if (jp.head_pose && headState) {
@@ -622,6 +828,18 @@ function bootRobot(canvas) {
     });
   }
   connectWs();
+
+  window.addEventListener('ws-state-update', syncSleep);
+  try {
+    const shell = document.querySelector('[data-testid="glance-mode"]');
+    if (shell) {
+      new MutationObserver(syncSleep).observe(shell, {
+        attributes: true, attributeFilter: ['data-mode'],
+      });
+    }
+  } catch (e) {}
+  setInterval(syncSleep, 400);
+  syncSleep();
 
   // First paint — clear color shows immediately.
   requestRender();
@@ -695,6 +913,9 @@ function init() {
   }
 
   // Camera poster if the robot mesh isn't on screen in ~1.5s (kiosk: immediately).
+  // Size the canvas as a HUD pip *before* layout/boot so clientWidth is 228px,
+  // not the full-bleed stage.
+  syncKioskHud();
   armPosterFallback();
 
   // 1) Boot on pointer intent against the canvas itself (not document keys).
@@ -732,8 +953,11 @@ function init() {
     setTimeout(() => { if (canvasLaidOut() && shouldBoot3d()) boot(); }, BOOT_DELAY_MS);
   }
 
-  // Leave Simple kiosk (Operate/Setup / faceplate / Puppet) → start WebGL.
-  const watchBoot = () => { if (!booted && shouldBoot3d()) scheduleBoot(); };
+  // Density / stage / mode flips: keep HUD vs full-viewport in sync, then boot.
+  const watchBoot = () => {
+    syncKioskHud();
+    if (!booted && shouldBoot3d()) scheduleBoot();
+  };
   try {
     new MutationObserver(watchBoot).observe(document.documentElement, {
       attributes: true, attributeFilter: ['data-stage', 'data-ui-density'],

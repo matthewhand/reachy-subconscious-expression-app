@@ -1,4 +1,8 @@
-"""The subconscious must survive a slow daemon confirming ``wake_up()``.
+"""The subconscious must survive a slow daemon confirming the wake pose.
+
+Look-ahead uses ``goto_target`` (SDK home). This fake has no INIT import path
+that succeeds as a full goto, so we fall back to ``wake_up()``; that call
+must still swallow TimeoutError.
 
 ``ReachyMini.wake_up()`` waits only ~1.2 s for the daemon to confirm its pose
 goto; under load it raises TimeoutError. Motors are already energized, so that
@@ -15,6 +19,9 @@ class _Reachy:
     def __init__(self, exc=None):
         self.exc = exc
         self.calls = 0
+
+    def goto_target(self, *a, **k):
+        raise AttributeError("no INIT in this fake")
 
     def wake_up(self):
         self.calls += 1
@@ -38,3 +45,21 @@ def test_passes_through_on_success():
     r = _Reachy()
     service._safe_wake_up(r)
     assert r.calls == 1
+
+
+def test_look_ahead_uses_goto_home(monkeypatch):
+    class Fake:
+        def __init__(self):
+            self.kw = None
+        def goto_target(self, **kw):
+            self.kw = kw
+        def wake_up(self):
+            raise AssertionError("wake_up should not run when goto works")
+
+    monkeypatch.setattr(service, "_look_ahead_upright", lambda r: r.goto_target(
+        head="HOME", antennas=[-0.1745, 0.1745], body_yaw=0.0, duration=2.0))
+    r = Fake()
+    service._safe_wake_up(r)
+    assert r.kw is not None
+    assert r.kw.get("body_yaw") == 0.0
+    assert r.kw.get("duration") == 2.0

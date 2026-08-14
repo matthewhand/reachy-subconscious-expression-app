@@ -1216,6 +1216,12 @@ class Guardian:
             except Exception:
                 log.debug("clear_estop on wake failed (non-fatal)", exc_info=True)
             self._spawn_subconscious()
+            # Rise from the sleep cradle to upright / looking ahead BEFORE
+            # any greet or flick so a mode tab out of Sleep is not chin-down.
+            try:
+                self._enqueue_look_ahead()
+            except Exception:
+                log.debug("look-ahead enqueue failed (non-fatal)", exc_info=True)
             # 3. enqueue a wake intent so the user knows we heard them — gesture
             # PLUS a short varied utterance. The greeting cycles through
             # WAKE_GREETINGS so adjacent wakes don't repeat the same line. Pre-fix
@@ -1378,6 +1384,19 @@ class Guardian:
                 log.info("wake switched persona -> %s (wake=%s)", p.name, model_name)
         except Exception:
             log.exception("could not switch persona on wake (model=%s)", model_name)
+
+    def _enqueue_look_ahead(self) -> None:
+        """Leave Sleep into the SDK home posture: upright, looking ahead."""
+        log.info("enqueue look-ahead upright (exit sleep)")
+        self.queue.enqueue(MotionDesire(
+            source="reaction",
+            intent="calm",
+            prosody="calm",
+            intensity=0.2,
+            duration_hint_s=2.0,
+            interruptible=True,
+            primitives=["stand_up_straight"],
+        ))
 
     def _enqueue_wake_ack_flick(self) -> None:
         """M55.1: tiny gesture-only desire that fires within ~100ms of wake-word
@@ -1594,6 +1613,11 @@ class Guardian:
                 # us) and the guard enter/exit announces below are spoken — make
                 # them audible. Best-effort; cancels any in-flight fade.
                 self._restore_volume_on_wake()
+                try:
+                    self._enqueue_look_ahead()
+                except Exception:
+                    log.debug("guard look-ahead enqueue failed (non-fatal)",
+                              exc_info=True)
             if not self._guard_mode_active:
                 self._enter_guard_mode(model_name)
             else:
@@ -2023,6 +2047,14 @@ class Guardian:
         reachy = self._reachy
         log.info("guard patrol loop started (reachy=%s)",
                  "shared" if reachy is not None else "none")
+        # Leave Sleep (or any dipped pose) standing upright, looking ahead,
+        # before the first sweep. Best-effort; never wedge the patrol.
+        if reachy is not None:
+            try:
+                from ..subconscious.service import _look_ahead_upright
+                _look_ahead_upright(reachy)
+            except Exception:
+                log.debug("patrol look-ahead failed (non-fatal)", exc_info=True)
 
         # M86.3 — automatic body yaw is DISABLED for the duration of the patrol.
         # The SDK constructs ReachyMini with automatic_body_yaw=True (its

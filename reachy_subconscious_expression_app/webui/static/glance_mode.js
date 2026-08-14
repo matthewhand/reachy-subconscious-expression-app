@@ -110,23 +110,53 @@ function expressLive(cat) {
       return all;
     },
     pick(e) { this.name = e.name; this.res = ''; this.fireOk = null; },
+    async ensureAwakeForMotion() {
+      // Sleep stops the subconscious; wake body-only so a queued desire can
+      // run. Guard stays engaged — the desire is held until patrol yields.
+      try {
+        if (window.Alpine && Alpine.$data(document.body).killPending) return false;
+      } catch (e) {}
+      const sleeping = this.liveMode === 'sleep' || this.robotState === 'sleeping';
+      if (!sleeping) return true;
+      try {
+        const params = new URLSearchParams({ conversation: 'false', reason: 'puppet' });
+        const r = await this._fetch('/wake', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: params.toString(),
+        });
+        const j = await r.json().catch(() => ({}));
+        return !!(r.ok && j.ok !== false);
+      } catch (e) {
+        return false;
+      }
+    },
+    pickRandom() {
+      const pool = this.visible();
+      if (!pool.length) return null;
+      return pool[Math.floor(Math.random() * pool.length)];
+    },
     async play(mode) {
-      if (!this.name) return;
-      if (this.busy || this.isPending()) {
-        this.res = 'Wait for mode switch to finish'; return;
+      if (!this.name) {
+        if (mode === 'preview') return;
+        const e = this.pickRandom();
+        if (!e || !e.name) { this.res = 'No primitives'; return; }
+        this.name = e.name;
       }
       const isPreview = mode === 'preview';
+      if (isPreview && (this.busy || this.isPending())) {
+        this.res = 'Wait for mode switch to finish'; return;
+      }
       if (!isPreview && (this.fireBusy || this.previewBusy)) return;
-      if (!isPreview && (this.guardEngaged || this.liveMode === 'guard')) {
-        this.fireOk = false;
-        this.res = 'Exit Guard first — motors are held by patrol';
-        return;
-      }
-      if (!isPreview && (this.liveMode === 'sleep' || this.robotState === 'sleeping')) {
-        this.fireOk = false; this.res = 'Wake or Active first — motors at rest in Sleep'; return;
-      }
+      // One motor owner: enqueue. Guard holds the move; Sleep wakes body-only
+      // first so the subconscious can drain. E-stop still refuses.
       if (!isPreview && this.motorsRestBlocked()) {
-        this.fireOk = false; this.res = 'Motors at rest / e-stop — wake or Active first'; return;
+        this.fireOk = false; this.res = 'E-stop — clear before motion'; return;
+      }
+      if (!isPreview && !(await this.ensureAwakeForMotion())) {
+        this.fireOk = false;
+        this.res = this.res || 'Could not wake motors for puppet';
+        return;
       }
       if (isPreview) this.previewBusy = true; else this.fireBusy = true;
       this.res = ''; this.fireOk = null;
@@ -153,7 +183,9 @@ function expressLive(cat) {
           b = await r.json();
           this.fireOk = !!(r.ok && b.ok);
           this.res = this.fireOk
-            ? 'queued (plays when motors free)'
+            ? ((this.guardEngaged || this.liveMode === 'guard')
+                ? 'queued — plays when Guard releases motors'
+                : 'queued (plays when motors free)')
             : (b.error || 'fire failed');
         }
       } catch (e) {
@@ -165,44 +197,41 @@ function expressLive(cat) {
       }
     },
     async resetHead() {
-      if (this.guardEngaged || this.liveMode === 'guard') { this.motorRes = 'Exit Guard first — patrol holds motors'; return; }
+      if (this.motorsRestBlocked()) { this.motorRes = 'E-stop — clear before motion'; return; }
+      if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
       const r = await this._fetch('/control/reset_head', { method: 'POST' });
-      this.motorRes = (await r.json()).ok ? 'reset head requested' : 'reset head err';
+      const ok = (await r.json()).ok;
+      this.motorRes = ok
+        ? ((this.guardEngaged || this.liveMode === 'guard')
+            ? 'reset queued — plays when Guard releases'
+            : 'reset head queued')
+        : 'reset head err';
     },
     async stand() {
-      if (this.guardEngaged || this.liveMode === 'guard') { this.motorRes = 'Exit Guard first — patrol holds motors'; return; }
+      if (this.motorsRestBlocked()) { this.motorRes = 'E-stop — clear before motion'; return; }
+      if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
       const r = await this._fetch('/control/stand_up_straight', { method: 'POST' });
-      this.motorRes = (await r.json()).ok ? 'stand requested' : 'stand err';
+      const ok = (await r.json()).ok;
+      this.motorRes = ok
+        ? ((this.guardEngaged || this.liveMode === 'guard')
+            ? 'stand queued — plays when Guard releases'
+            : 'stand queued')
+        : 'stand err';
     },
     fireBlockReason() {
-      /* Why Fire is disabled: pending/busy mode switch, guard, sleep, motors rest. */
       try {
-        if (this.busy || (typeof this.isPending === 'function' && this.isPending())) {
-          return 'Wait for mode switch to finish';
-        }
-        if (this.guardEngaged || this.liveMode === 'guard') {
-          return 'Exit Guard first — motors are held by patrol';
-        }
-        if (this.liveMode === 'sleep' || this.robotState === 'sleeping') {
-          return 'Wake or Active first — motors at rest in Sleep';
-        }
         if (typeof this.motorsRestBlocked === 'function' && this.motorsRestBlocked()) {
-          return 'Motors at rest / e-stop — wake or Active first';
+          return 'E-stop — clear before motion';
         }
       } catch (e) {}
       return '';
     },
     motorsRestBlocked() {
-      /* Fire blocked when motors de-energized or e-stop still pending confirm. */
+      /* Only e-stop refuses. Sleep wakes body-only; Guard queues. */
       try {
+        if (window.Alpine && Alpine.$data(document.body).killPending) return true;
         const st = window.__lastWsState;
-        if (!st || !st.subconscious) return false;
-        if (!st.subconscious.alive) return false;
-        if (st.subconscious.motors_at_rest) return true;
-        try {
-          if (window.Alpine && Alpine.$data(document.body).killPending) return true;
-        } catch (e2) {}
-        return false;
+        return !!(st && st.subconscious && st.subconscious.estop_pending);
       } catch (e) { return false; }
     },
     speakersMutedNow() {
@@ -257,7 +286,8 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     || initialLiveMode === 'guard') ? initialLiveMode : null;
   return {
     ...puppet,
-    mode: start,
+    mode: start === 'puppet' ? (liveSeed || 'active') : start,
+    puppetToolsOpen: start === 'puppet' || (typeof reachyOverlay !== 'undefined' && reachyOverlay.isOn('puppet')),
     liveMode: liveSeed,
     desiredMode: null,
     modePinned: !!modePinned,
@@ -326,6 +356,18 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         e.returnValue = '';
       };
       try { window.addEventListener('beforeunload', this._wakeBeforeUnload); } catch (e) {}
+      this._onOverlay = (ev) => {
+        if (!ev || !ev.detail) return;
+        if (ev.detail.name === 'puppet') {
+          this.puppetToolsOpen = !!ev.detail.on;
+          if (!ev.detail.on) this.syncCompactOverlay(this.mode, { dismiss: true });
+        }
+      };
+      try { window.addEventListener('reachy-overlay', this._onOverlay); } catch (e) {}
+      if (start === 'puppet') {
+        try { if (window.reachyOverlay) window.reachyOverlay.set('puppet', true); } catch (e) {}
+      }
+      this.syncCompactOverlay(this.mode);
     },
     destroy() {
       this.stopGuardPoll();
@@ -333,6 +375,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (this._wakeBeforeUnload) {
         try { window.removeEventListener('beforeunload', this._wakeBeforeUnload); } catch (e) {}
         this._wakeBeforeUnload = null;
+      }
+      if (this._onOverlay) {
+        try { window.removeEventListener('reachy-overlay', this._onOverlay); } catch (e) {}
+        this._onOverlay = null;
       }
     },
     guardStreamSrc() {
@@ -344,10 +390,46 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.guardStreamKey = Date.now();
     },
     onModeHotkey(detail) {
+      if (detail && detail.key === '4') {
+        this.togglePuppetTools();
+        return;
+      }
       if (this.busy || this.isPending()) return;
-      const map = { '1': 'sleep', '2': 'active', '3': 'guard', '4': 'puppet' };
+      const map = { '1': 'sleep', '2': 'active', '3': 'guard' };
       const m = detail && map[detail.key];
       if (m) this.selectMode(m);
+    },
+    syncCompactOverlay(mode, opts) {
+      const ov = window.reachyOverlay;
+      if (!ov || typeof ov.isCompact !== 'function' || !ov.isCompact()) return;
+      const dismiss = !!(opts && opts.dismiss);
+      const m = mode || this.mode;
+      const puppetOpen = !dismiss && (!!this.puppetToolsOpen || ov.focus() === 'puppet');
+      if (puppetOpen) {
+        this.puppetToolsOpen = true;
+        ov.set('puppet', true, { auto: true });
+        return;
+      }
+      if (m === 'sleep') ov.set('wakeup', true, { auto: true });
+      else if (m === 'guard') ov.set('guard', true, { auto: true });
+      else if (m === 'active' && !dismiss) {
+        this.puppetToolsOpen = true;
+        ov.set('puppet', true, { auto: true });
+      }
+    },
+    togglePuppetTools() {
+      const next = !this.puppetToolsOpen;
+      this.puppetToolsOpen = next;
+      try {
+        if (window.reachyOverlay) window.reachyOverlay.set('puppet', next);
+      } catch (e) {}
+      if (!next) this.syncCompactOverlay(this.mode, { dismiss: true });
+      this.$nextTick(() => {
+        const el = document.querySelector('[data-testid="panel-puppet"]');
+        if (el && typeof window.reachyMakeDraggable === 'function') {
+          window.reachyMakeDraggable(el);
+        }
+      });
     },
     consequenceLine() {
       // Tips folded into unifiedStatus(); kept for callers / tests.
@@ -527,9 +609,15 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return !!(this.desiredMode && this.desiredMode !== this.liveMode);
     },
     tabClass(m) {
+      if (m === 'puppet') {
+        return {
+          'mode-tab--active': !!this.puppetToolsOpen,
+          'mode-tab--live': false,
+          'mode-tab--robot-awake': false,
+          'mode-tab--pending': false,
+        };
+      }
       // "live" highlight only when the selected panel IS that lifecycle mode.
-      // Puppet is a tools pad: robot often stays Active — don't paint Active as
-      // "you are still here" while the operator is looking at Puppet.
       const robotHere = this.liveMode === m;
       const viewingThis = this.mode === m;
       return {
@@ -619,13 +707,6 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         return;
       }
       this.liveMode = live;
-      if (this.mode === 'puppet' && this.modePinned) {
-        if (this.desiredMode && this.desiredMode === live) {
-          this.desiredMode = null;
-          this.msg = null;
-        }
-        return;
-      }
       if (this.desiredMode && this.desiredMode === live) {
         this.desiredMode = null;
         this.modePinned = false;
@@ -709,6 +790,13 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
     },
     applyMode(m, pin) {
+      if (m === 'puppet') {
+        this.puppetToolsOpen = true;
+        try {
+          if (window.reachyOverlay) window.reachyOverlay.set('puppet', true);
+        } catch (e) {}
+        return;
+      }
       const prev = this.mode;
       this.mode = m;
       if (pin) this.modePinned = true;
@@ -718,6 +806,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       else this.stopGuardPoll();
       // Only (re)load the pad when *entering* sleep — not every re-apply.
       if (m === 'sleep' && prev !== 'sleep') this.loadWakePad();
+      this.syncCompactOverlay(m);
     },
     // ---- Sleep wake-word pad ------------------------------------------------
     wakeModels() {
@@ -1118,6 +1207,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       } catch (e) { /* noop */ }
     },
     async selectMode(m) {
+      if (m === 'puppet') {
+        this.togglePuppetTools();
+        return;
+      }
       if (this.busy || this.isPending()) {
         this.msg = this.busy ? 'Mode switch in progress…' : 'Still switching — wait or retry after unlock';
         return;
@@ -1134,15 +1227,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.wakeDirty = false;
         this.wakeMsg = null;
       }
-      if (m !== 'puppet' && m === this.liveMode && !this.isPending() && !this.busy) {
+      if (m === this.liveMode && !this.isPending() && !this.busy) {
         this.applyMode(m, true);
         this.desiredMode = null;
         this.msg = 'Already ' + m + ' — showing panel only';
-        return;
-      }
-      if (m === 'puppet' && this.mode === 'puppet'
-          && !this.guardEngaged && this.liveMode !== 'sleep' && !this.busy) {
-        this.msg = 'Puppet tools already open · robot lifecycle: ' + (this.liveMode || '?');
         return;
       }
       // Snapshot panel before optimistic switch so API failure can revert
@@ -1161,29 +1249,6 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.applyMode(m, true);
       this.busy = true;
       try {
-        if (m === 'puppet') {
-          this.desiredMode = null;
-          this.msg = null;
-          if (this.guardEngaged || this.liveMode === 'guard') {
-            if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
-              revertPanel();
-              return;
-            }
-          }
-          if (!(await this.requestTransition('/wake', 'Wake for puppet', null, {
-            conversation: false, reason: 'puppet',
-          }, true))) {
-            revertPanel();
-            return;
-          }
-          try {
-            await this._fetch('/control/terminate_conversation', { method: 'POST' });
-          } catch (e) {}
-          this.applyMode('puppet', true);
-          this.msg = 'Puppet tools open · chat ended · robot lifecycle: '
-            + (this.liveMode || 'active') + ' (not a mode switch)';
-          return;
-        }
         this.desiredMode = m;
         this.msg = null;
         if (m === 'sleep') {

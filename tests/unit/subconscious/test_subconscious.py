@@ -587,7 +587,7 @@ def test_run_injected_skips_lock_and_uses_shared_handle(monkeypatch):
     reachy_cls.assert_not_called()
     assert wait_calls["n"] == 0
     injected.enable_motors.assert_called()
-    injected.wake_up.assert_called()
+    assert injected.goto_target.called or injected.wake_up.called
 
 
 # ---- M86.1 — ambient-motion suppression during a guard patrol -------------
@@ -696,7 +696,7 @@ def test_run_not_paused_energizes_normally(monkeypatch):
 
     assert rc == 0
     injected.enable_motors.assert_called()
-    injected.wake_up.assert_called()
+    assert injected.goto_target.called or injected.wake_up.called
 
 
 def test_run_survives_watchdog_start_failure(monkeypatch):
@@ -765,7 +765,7 @@ def test_run_shutdown_does_not_disengage_while_paused(monkeypatch):
     assert rc == 0
     # Energized at connect (first predicate read was False).
     injected.enable_motors.assert_called()
-    injected.wake_up.assert_called()
+    assert injected.goto_target.called or injected.wake_up.called
     # But shutdown saw paused=True → must NOT disengage (no fight with patrol).
     injected.goto_sleep.assert_not_called()
     injected.disable_motors.assert_not_called()
@@ -928,3 +928,54 @@ def test_run_downgrades_to_tts_only_when_guard_engages_in_read_set_gap(monkeypat
     assert rc == 0
     assert calls == [True], "guard engaged in the read->set gap -> desire must run tts_only"
     assert busy.is_set() is False, "busy must be released, not left blocking the patrol"
+
+
+def test_desire_has_held_motion_for_express_fire():
+    """Puppet Fire / named primitives are held; hermetic string tokens are not."""
+    from reachy_subconscious_expression_app.subconscious.service import (
+        desire_has_held_motion,
+        motion_only_copy,
+    )
+    d = MotionDesire(source="tool_call", intent="acknowledge", primitives=["happy"])
+    assert desire_has_held_motion(d) is True
+    assert desire_has_held_motion("d1") is False
+    quiet = MotionDesire(source="ambient", intent="calm", intensity=0.0)
+    assert desire_has_held_motion(quiet) is False
+    stripped = motion_only_copy(d)
+    assert stripped.announce_text is None
+    assert stripped.primitives == ["happy"]
+
+
+def test_run_holds_express_motion_until_guard_releases(monkeypatch):
+    """Fire during Guard speaks (tts_only) then plays the move after pause lifts."""
+    _neutralise_run_deps(monkeypatch)
+    monkeypatch.setattr(_svc, "drain_notifications_to_desires", lambda **k: None)
+
+    desire = MotionDesire(source="tool_call", intent="acknowledge", primitives=["happy"])
+    paused = {"on": True}
+    q = MagicMock()
+    q.drain.side_effect = lambda: [desire] if paused["on"] else []
+
+    svc = _svc.SubconsciousService(
+        queue=q,
+        state_machine=StateMachine(initial=State.IDLE),
+        reachy=MagicMock(),
+        motor_paused_fn=lambda: paused["on"],
+    )
+
+    calls: list[bool] = []
+
+    def _fake_execute(d, reachy, registry, *, tts_only, **kw):
+        calls.append(tts_only)
+        if len(calls) == 1:
+            paused["on"] = False
+        if len(calls) >= 2:
+            svc._stop.set()
+
+    monkeypatch.setattr(_svc, "execute_desire", _fake_execute)
+
+    rc = svc.run()
+
+    assert rc == 0
+    assert calls == [True, False]
+    assert svc._held_motion_desires == []

@@ -205,6 +205,24 @@ def test_robot_3d_js_click_fires_random_animation():
     """Single-click on the avatar queues a random dance/emotion via /express."""
     js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
     assert "fireRandomAnimation" in js
+
+
+def test_robot_3d_js_sleep_centers_then_drops():
+    """Sleep matches SDK goto_sleep: home (center) then SLEEP_HEAD_POSE drop."""
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "SLEEP_HEAD_POSE" in js
+    assert "SLEEP_CENTER_MS" in js
+    assert "SLEEP_DROP_MS" in js
+    assert "SLEEP_WAKE_MS" in js
+    assert "startSleepAnim" in js
+    assert "startWakeAnim" in js
+    assert "robotIsSleeping" in js
+    assert "followPos" in js
+    assert "-0.044" in js
+    assert "3.05" in js
+    center = js.find("sleepPhase === 'center'")
+    drop = js.find("sleepPhase === 'drop'")
+    assert 0 < center < drop
     assert "/primitives" in js
     assert "/express/" in js
     assert "Raycaster" in js

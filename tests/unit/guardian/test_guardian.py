@@ -211,11 +211,12 @@ def test_wake_enqueues_greeting_desire(queue):
                  queue=queue, conscious=RecordingHook())
     g._spawn_subconscious = lambda: None
     g.wake("mic")
-    # Queue file should now contain exactly one desire
+    # Look-ahead upright first, then the spoken greet.
     drained = queue.drain()
-    assert len(drained) == 1
-    assert drained[0].intent == "greet"
-    assert drained[0].source == "reaction"
+    assert len(drained) == 2
+    assert drained[0].primitives == ["stand_up_straight"]
+    assert drained[1].intent == "greet"
+    assert drained[1].source == "reaction"
 
 
 def test_wake_calls_conscious_start(queue):
@@ -284,8 +285,9 @@ def test_wake_from_sleeping_enqueues_ack_then_greet(queue):
     g._spawn_subconscious = lambda: None
     g._on_wake_event("okay_nabu", 0.97)
     drained = queue.drain()
-    assert len(drained) == 2
-    ack, greet = drained
+    assert len(drained) == 3
+    ack, look, greet = drained
+    assert look.primitives == ["stand_up_straight"]
     # Ack: tiny gesture-only, antenna-leading primitive, interruptible
     assert ack.source == "reaction"
     assert ack.intent == "alert"

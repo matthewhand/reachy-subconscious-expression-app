@@ -18,6 +18,10 @@ def test_overview_strip_and_modes_cover_quick_actions():
     home = client.get("/glance").text
     assert 'data-testid="overview-strip"' in home
     assert 'data-testid="topbar-settings"' in home
+    assert 'data-testid="topbar-r3d-hud"' in home
+    assert 'data-testid="topbar-overlay-modes"' in home
+    assert 'data-testid="topbar-overlay-wakeup"' in home
+    assert 'data-testid="topbar-overlay-puppet"' in home
     assert 'data-testid="mode-sleep"' in home
     assert 'data-testid="mode-wake"' in home
 

@@ -26,8 +26,8 @@ watch, and keep it easy to extend.
 **Operator home is `/glance`** (Sleep / Active / Guard / Puppet). Simple
 density is the kiosk default. There is no Overview tab and no 12 Live
 tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
-Guard lock-on). This tree is on `feat/webui-makeover` and is **not
-pushed**.
+Guard lock-on). This tree is local **`master`** (`1fa6ba0` plus uncommitted kiosk/overlay
+work) and is **not pushed**.
 
 ## What's different vs. the stock conversation app
 

@@ -1316,17 +1316,15 @@ def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
 
 
 def test_glance_query_mode_pins_panel(client):
-    """?mode=puppet deep-link shows puppet specifics (legacy /express)."""
+    """?mode=puppet deep-link opens the puppet overlay, not a lifecycle."""
     t = _glance_logic_src(client.get("/glance?mode=puppet").text)
     assert 'data-testid="panel-puppet"' in t
-    assert "modePinned" in t
-    # Puppet stays open while pinned — lifecycle WS must not bounce to Active
-    assert "mode === 'puppet' && this.modePinned" in t
-    assert "desiredMode = null" in t
-    assert "selectMode('puppet')" in t
-    # Leaving Guard when opening Puppet so tools are not blocked by patrol
-    assert "requestTransition('/guard/exit'" in t
-    assert "Wake for puppet" in t
+    assert "puppetToolsOpen" in t
+    assert "togglePuppetTools" in t
+    assert "puppet-overlay" in t
+    # Overlay must not exit Guard or force a wake just to open tools.
+    assert "Wake for puppet" not in t
+    assert "m === 'puppet'" in t  # selectMode still accepts the alias
 
 
 def test_puppet_panel_has_tts_input_and_play(client):
@@ -1463,17 +1461,58 @@ def test_glance_has_no_detection_filler_panel(client):
     assert 'See full in Signals' not in t
 
 
-def test_fire_block_reason_includes_busy_mode_switch():
-    """Fire banner must match disabled state during busy (not only isPending)."""
+def test_fire_queues_when_motors_engaged():
+    """Fire enqueues during Guard/Active/Sleep; only e-stop refuses."""
     from pathlib import Path
     js = Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(
         encoding="utf-8"
     )
     i = js.find("fireBlockReason")
     assert i > 0
-    block = js[i:i + 400]
-    assert "this.busy" in block
-    assert "Wait for mode switch to finish" in block
+    block = js[i:i + 700]
+    assert "Exit Guard first" not in block
+    assert "motors at rest in Sleep" not in block
+    assert "E-stop" in block
+    play = js[js.find("async play(mode)"): js.find("async resetHead")]
+    assert "Exit Guard first" not in play
+    assert "ensureAwakeForMotion" in play
+    assert "queued — plays when Guard releases motors" in play
+    html = Path(
+        "reachy_subconscious_expression_app/webui/templates/glance.html"
+    ).read_text(encoding="utf-8")
+    fire = html[html.find("express-fire-btn"): html.find("express-preview-btn")]
+    assert "guardEngaged" not in fire
+    assert "liveMode==='guard'" not in fire
+    assert "puppet-overlay" in html
+    assert "togglePuppetTools" in js
+    assert "selectMode('puppet')" in html
+    assert "overlay_drag.js" in html
+    assert 'data-overlay-drag="r3d-hud"' in html
+    assert 'data-overlay-drag="puppet"' in html
+    assert 'data-overlay-drag="wakeup"' in html
+    assert 'data-overlay-drag="modes"' in html
+    assert 'data-overlay-resize' in html
+    assert 'data-testid="wakeup-drag-handle"' in html
+    assert 'data-testid="modes-drag-handle"' in html
+    r3d = Path(
+        "reachy_subconscious_expression_app/webui/static/robot_3d.js"
+    ).read_text(encoding="utf-8")
+    assert "enableRotate = false" in r3d
+    drag = Path(
+        "reachy_subconscious_expression_app/webui/static/overlay_drag.js"
+    ).read_text(encoding="utf-8")
+    assert "reachyMakeDraggable" in drag
+    assert "HUD_FREE" in drag
+    assert "r3d-hud--pop" in drag
+    assert "overlay-resize" in drag
+    assert "applyBox" in drag
+    assert "wakeup:" in drag
+    assert "puppet:" in drag
+    assert "modes:" in drag
+    assert "syncCompactOverlay" in js
+    assert "ov.set('wakeup', true, { auto: true })" in js
+    assert "ov.set('guard', true, { auto: true })" in js
+    assert "puppetOpen" in js
 
 
 def test_select_mode_reverts_panel_on_control_failure():
@@ -1506,7 +1545,7 @@ def test_wake_words_thresholds_not_editable_lie():
     ).read_text(encoding="utf-8")
 
 def test_ui_density_spectrum_control(client):
-    """Simple/Operate/Setup control is in the HUD; wake table stays in the DOM."""
+    """Simple/Full chip is in the HUD; wake table stays in the DOM."""
     from pathlib import Path
     t = client.get("/glance").text
     assert 'data-testid="ui-density"' in t
@@ -1599,6 +1638,19 @@ def test_simple_kiosk_refined():
 
     assert 'data-testid="glance-stage-poster"' in glance
     assert 'id="reachy-stage-poster"' in glance
+    assert 'data-testid="sensor-strip"' in glance
+    assert 'data-testid="sensor-spec"' in glance
+    assert 'data-testid="sensor-vol"' in glance
+    assert "sensor_strip.js" in glance
+    strip = Path(
+        "reachy_subconscious_expression_app/webui/static/sensor_strip.js"
+    ).read_text(encoding="utf-8")
+    assert "wake_armed" in strip
+    assert 'label: "silent"' in strip
+    assert 'label: "loud"' in strip
+    assert "CLASS_RGB" in strip
+    assert "--kiosk-sensors" in css
+    assert 'html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip' in css
     assert glance.count('<canvas id="reachy-3d"') == 1
     assert "armPosterFallback" in r3d
     assert "POSTER_FALLBACK_MS" in r3d
@@ -1608,6 +1660,19 @@ def test_simple_kiosk_refined():
     assert "topbar-thumb-img" in r3d
     assert "shouldBoot3d" in r3d
     assert "kioskHero" in r3d
+    assert "kioskHud" in r3d
+    assert "syncKioskHud" in r3d
+    assert "r3d-panel--hud" in r3d
+    boot_fn = r3d[r3d.find("function shouldBoot3d"): r3d.find("function r3dPanel")]
+    assert "return true" in boot_fn
+    assert "return false" not in boot_fn
+    assert "--r3d-hud-size" in css
+    hud_css = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d'
+    )
+    assert hud_css > 0
+    assert "var(--r3d-hud-size)" in css[hud_css: hud_css + 700]
+    assert ".r3d-panel--poster:not(.r3d-panel--hud) canvas#reachy-3d" in css
 
     chat = gm[gm.find("chatLive()"): gm.find("lifecycleConfirmed()")]
     assert "c.alive" in chat
@@ -1626,6 +1691,30 @@ def test_simple_kiosk_refined():
     hide_at = css.find('html[data-ui-density="simple"] .hud-island--sound')
     hide_end = css.find("display: none !important;", hide_at)
     assert "topbar-settings" not in css[hide_at: hide_end]
+    assert "topbar-r3d-hud" not in css[hide_at: hide_end]
+    assert 'data-testid="topbar-r3d-hud"' in base
+    assert 'data-testid="topbar-overlay-modes"' in base
+    assert 'data-testid="topbar-overlay-wakeup"' in base
+    assert 'data-testid="topbar-overlay-puppet"' in base
+    assert "toggleR3dHud" in base
+    assert "toggleOverlay" in base
+    assert "reachy-r3d-hud" in base
+    assert "reachy-overlay-modes" in base
+    assert "reachy-overlay-wakeup" in base
+    assert "reachy-overlay-puppet" in base
+    assert "data-overlay-focus" in base
+    assert "isCompact" in base
+    assert "EXCLUSIVE" in base
+    assert 'content: "pose"' not in css
+    assert "lookAt(0, 0.14, 0)" in r3d
+    assert 'html[data-r3d-hud="off"]' in css
+    assert 'html[data-overlay-modes="off"]' in css
+    assert 'html[data-overlay-wakeup="off"]' in css
+    assert 'html[data-overlay-puppet="off"]' in css
+    assert 'html[data-compact="on"]' in css
+    assert 'data-overlay-focus="wakeup"' in css
+    assert 'data-overlay-focus="puppet"' in css
+    assert 'data-overlay-focus="guard"' in css
 
     home = css.find('html[data-ui-density="simple"] [data-testid="topbar-home"]')
     assert home > 0
@@ -1634,7 +1723,29 @@ def test_simple_kiosk_refined():
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"]'
     )
     assert guard > 0
-    assert "min-height: 44px" in css[guard: guard + 600]
+    assert "min-height: 48px" in css[guard: guard + 600]
+    assert ".mode-tabs [data-testid=\"mode-puppet\"]" in css
+    assert "--kiosk-rail" in css
+    poster = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage__poster'
+    )
+    assert poster > 0
+    poster_block = css[poster: poster + 520]
+    assert "object-fit: contain" in poster_block
+    assert "object-position: left center" in poster_block
+    assert "max-height: 100%" in poster_block
+    stage = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {\n'
+        '  position: absolute;'
+    )
+    assert stage > 0
+    stage_block = css[stage: stage + 280]
+    assert "bottom: var(--kiosk-sensors)" in stage_block
+    assert "right: var(--kiosk-rail)" not in stage_block
+    tabs = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {')
+    assert tabs > 0
+    assert "flex-direction: column" in css[tabs: tabs + 400]
+    assert "position: fixed" in css[tabs: tabs + 200]
 
     kiosk_status = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell__status'
@@ -1649,3 +1760,38 @@ def test_simple_kiosk_refined():
     assert 'data-testid="sleep-wakeup-toggle"' in glance
     assert 'data-testid="ui-density-operate"' in base
     assert 'data-testid="ui-density-setup"' in base
+    assert "x-text=\"uiDensity === 'simple' ? 'Simple' : 'Full'\"" in base
+    assert "setUiDensity(uiDensity === 'simple' ? 'operate' : 'simple')" in base
+    assert ">Operate</button>" not in base
+    assert ".ui-density [data-testid=\"ui-density-operate\"]" in css
+    hide_ops = css.find('.ui-density [data-testid="ui-density-operate"]')
+    assert hide_ops > 0
+    assert "display: none" in css[hide_ops: hide_ops + 220]
+
+    # Simple still hides gallery / inject-sim, but Guard/Puppet tools stay.
+    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
+    hide_end = css.find("display: none !important;", hide_at)
+    hide_block = css[hide_at:hide_end]
+    assert "guard-zone-gallery" in hide_block
+    assert "puppet-sim" in hide_block
+    assert "guard-zone-controls" not in hide_block
+    assert "guard-patrol-hold" not in hide_block
+    assert "guard-head-pitch" not in hide_block
+    assert "puppet-layout-controls" not in hide_block
+    assert 'data-mode="guard"] .mode-panel' in css
+    assert 'data-mode="puppet"] .mode-panel' in css
+    assert 'data-testid="guard-zone-live"' in glance
+    assert 'data-testid="puppet-layout-controls"' in glance
+    assert 'data-testid="express-catalog"' in glance
+    assert 'data-testid="express-fire-btn"' in glance
+    # Simple kiosk: no catalog / second camera / density billboard.
+    assert "pickRandom" in gm
+    kiosk_cat = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"]'
+    )
+    assert kiosk_cat > 0
+    assert "display: none" in css[kiosk_cat: kiosk_cat + 1800]
+    assert 'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-simple"]' in css
+    dens = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .ui-density')
+    # Prefer header chip over the old right-edge LED stack.
+    assert dens > 0 or 'html[data-ui-density="simple"] .ui-density' in css

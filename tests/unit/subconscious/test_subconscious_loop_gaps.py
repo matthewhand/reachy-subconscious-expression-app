@@ -186,11 +186,13 @@ def test_desire_after_rest_reenergizes_motors(quiet_loop, monkeypatch):
     # from the boot-time enable.
     ok = _run_until(
         svc,
-        lambda: slept.is_set() and reachy.wake_up.call_count >= 2,
+        lambda: slept.is_set() and (
+            reachy.wake_up.call_count + reachy.goto_target.call_count) >= 2,
         deadline_s=15.0,
     )
     assert ok, ("desire after auto-sleep never re-energized the motors "
-                f"(wake_up calls: {reachy.wake_up.call_count})")
+                f"(wake_up={reachy.wake_up.call_count} "
+                f"goto={reachy.goto_target.call_count})")
 
 
 # ---- SIGTERM handler -------------------------------------------------------------

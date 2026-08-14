@@ -41,6 +41,34 @@ from .state_machine import State, StateMachine
 
 log = logging.getLogger("subconscious")
 
+# Max puppet/express moves kept while Guard / look-at owns motors.
+_HELD_MOTION_CAP = 16
+
+
+def desire_has_held_motion(desire) -> bool:
+    """True when a drained desire should play later, not be dropped as tts_only.
+
+    Explicit primitives (Fire / express) and tool_call sources are held.
+    Strings used by hermetic loop tests have neither and return False.
+    """
+    if getattr(desire, "intent", None) == "calm" and getattr(desire, "intensity", None) == 0.0:
+        return False
+    if getattr(desire, "primitives", None):
+        return True
+    return getattr(desire, "source", None) == "tool_call"
+
+
+def motion_only_copy(desire):
+    """Same move, no announce — we already spoke (if anything) under tts_only."""
+    if hasattr(desire, "model_copy"):
+        return desire.model_copy(update={
+            "announce_text": None,
+            "announce_voice": None,
+            "announce_engine": None,
+            "announce_instructions": None,
+        })
+    return desire
+
 
 # Idle motor-sleep window. Tuned conservative: long enough that conversational
 # back-and-forth doesn't disengage between turns, short enough that the robot
@@ -101,18 +129,46 @@ DAEMON_WAIT_INITIAL_DELAY_S = float(
 DAEMON_WAIT_MAX_DELAY_S = float(os.environ.get("REACHY_DAEMON_WAIT_MAX_S", "5"))
 
 
-def _safe_wake_up(reachy) -> None:
-    """Energize-pose the robot, surviving a slow daemon confirmation.
+# SDK home antennas (±10°) — keep in sync with reachy_mini INIT_ANTENNAS.
+_INIT_ANTENNAS = (-0.1745, 0.1745)
 
-    ``ReachyMini.wake_up()`` issues a 0.2 s goto and waits only ``duration + 1.0``
-    (~1.2 s) for the daemon to confirm completion; under load the daemon often
-    confirms later and the SDK raises ``TimeoutError`` ("Task did not complete in
-    time"). The move itself still runs — and the caller has ALREADY enabled the
-    motors — so a timeout here must NOT crash the subconscious. Previously it did:
-    the supervisor respawned the thread, which re-energized and re-posed, and that
-    repeated snap-to-pose is what reads as a "violent" wake. We swallow a slow /
-    failed pose confirmation and carry on.
+
+def _look_ahead_upright(reachy) -> None:
+    """Go to SDK home: head level, looking forward, antennas init, body yaw 0.
+
+    This is the posture leaving Sleep should land in — not the chin-down sleep
+    pose, and not the ``wake_up()`` 20° roll emote.
     """
+    from reachy_mini import INIT_HEAD_POSE
+    try:
+        reachy.goto_target(
+            head=INIT_HEAD_POSE,
+            antennas=list(_INIT_ANTENNAS),
+            body_yaw=0.0,
+            duration=2.0,
+        )
+    except TypeError:
+        reachy.goto_target(
+            INIT_HEAD_POSE, antennas=list(_INIT_ANTENNAS), duration=2.0)
+
+
+def _safe_wake_up(reachy) -> None:
+    """Bring the robot upright looking ahead, surviving a slow daemon.
+
+    Prefer a direct home ``goto_target`` (level head, yaw 0). Fall back to
+    ``ReachyMini.wake_up()`` if the SDK import or goto fails. ``wake_up()``
+    waits only ``duration + 1.0`` and often raises ``TimeoutError`` under load;
+    motors are already enabled, so a timeout must NOT crash the subconscious
+    (a crash respawns and re-poses — the "violent" wake).
+    """
+    try:
+        _look_ahead_upright(reachy)
+        return
+    except Exception:
+        log.debug(
+            "look-ahead upright failed; falling back to wake_up()",
+            exc_info=True,
+        )
     try:
         reachy.wake_up()
     except Exception:
@@ -302,6 +358,10 @@ class SubconsciousService:
         # the M77 supervisor WHILE guard is engaged comes up paused. Default =>
         # always False, so behaviour is byte-for-byte unchanged outside guard.
         self._motor_paused_fn = motor_paused_fn or (lambda: False)
+        # Puppet / express Fire while Guard (or look-at) owns the motors:
+        # speak now if there is an announce, keep the motion and play it
+        # when the pause lifts. Caps so a patrol cannot grow this forever.
+        self._held_motion_desires: list = []
         # M24/bug1 — the guard ENTER-race handshake. The guardian owns a
         # threading.Event and injects it here; we SET it around an in-flight
         # non-tts_only execute_desire (i.e. when we ACTUALLY drive motors) and
@@ -704,7 +764,7 @@ class SubconsciousService:
                         log.info("waking motors for new desire(s)")
                         try:
                             reachy.enable_motors()
-                            reachy.wake_up()
+                            _safe_wake_up(reachy)
                             motors_at_rest = False
                         except Exception:
                             log.exception("wake_up on activity failed")
@@ -777,7 +837,13 @@ class SubconsciousService:
                         # the (seconds-long, blocking) executor.
                         motor_paused = self._motor_paused_fn()
 
-                        desires = self.queue.drain()
+                        desires = list(self.queue.drain() or [])
+                        # Play puppet/express moves that arrived while Guard
+                        # (or look-at) owned the motors, in the order they
+                        # were Fired, before anything new this tick.
+                        if not self._motor_paused_fn() and self._held_motion_desires:
+                            desires = list(self._held_motion_desires) + desires
+                            self._held_motion_desires = []
                         if desires:
                             for i, d in enumerate(desires):
                                 if self._stop.is_set():
@@ -792,6 +858,28 @@ class SubconsciousService:
                                 desire_motor_paused = self._motor_paused_fn()
                                 # Remaining queue depth = items still after this one.
                                 remaining = len(desires) - i - 1
+                                # Guard / look-at owns motors: speak now, keep
+                                # the move for when Puppet/Active gets the body.
+                                if desire_motor_paused and desire_has_held_motion(d):
+                                    try:
+                                        execute_desire(
+                                            d, reachy, self.registry,
+                                            wake_motors_fn=_wake_motors,
+                                            motors_at_rest=motors_at_rest,
+                                            queue_depth=remaining,
+                                            tts_only=True,
+                                        )
+                                    except Exception:
+                                        log.exception("execute_desire (held) raised; continuing")
+                                    if len(self._held_motion_desires) >= _HELD_MOTION_CAP:
+                                        self._held_motion_desires.pop(0)
+                                    self._held_motion_desires.append(motion_only_copy(d))
+                                    log.info(
+                                        "held motion desire %s until motors free (held=%d)",
+                                        getattr(d, "id", "?"),
+                                        len(self._held_motion_desires),
+                                    )
+                                    continue
                                 # M24/bug1 (+ Wave-2 TOCTOU hardening) — when this
                                 # desire ACTUALLY drives motors (NOT tts_only),
                                 # flag the guardian's motor-busy Event for the whole

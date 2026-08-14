@@ -1209,8 +1209,10 @@ a.routing-chip--link:hover {
 .r3d-panel--poster .glance-stage__poster {
   display: block;
 }
-.r3d-panel--poster .r3d-overlay { opacity: 0; visibility: hidden; }
-.r3d-panel--poster canvas#reachy-3d { opacity: 0; }
+/* Poster-only fallback (3D failed / not booted): hide the dead canvas.
+   Kiosk HUD keeps both — poster as stage, live mesh as a pip. */
+.r3d-panel--poster:not(.r3d-panel--hud) .r3d-overlay { opacity: 0; visibility: hidden; }
+.r3d-panel--poster:not(.r3d-panel--hud) canvas#reachy-3d { opacity: 0; }
 
 /* ---------- Signals quick-nav (UX pass) ----------
    Anchor chips at the top of the Signals tab, one per card. Sticky within
@@ -2097,7 +2099,7 @@ nav.subnav[data-testid="settings-subnav"] .nav-back {
 
 .mode-shell--stage .mode-tabs.mode-tabs--pad {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   padding: 10px;
   margin: 0;
@@ -2471,37 +2473,45 @@ nav.subnav[data-testid="settings-subnav"] .nav-sep {
 
 
 /* ========== feat/webui-makeover — Simple / Operate / Setup density ========== */
+/* One chip. Label flips Simple ↔ Full in place — no 3-segment popup. */
 .ui-density {
   display: inline-flex;
-  align-items: stretch;
-  flex: 1 1 100%;
-  margin: 2px 0 0;
-  padding: 1px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, #000);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  align-items: center;
+  flex: none;
+  margin: 0 0 0 8px;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
 }
+.ui-density [data-testid="ui-density-operate"],
+.ui-density [data-testid="ui-density-setup"] {
+  display: none;
+}
 .ui-density__btn {
-  flex: 1 1 0;
-  min-height: 22px;
-  min-width: 0;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
+  flex: none;
+  min-height: 28px;
+  min-width: 68px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, #0a0c10 45%, transparent);
   color: var(--muted);
   font-size: 10px;
   font-weight: 550;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   cursor: pointer;
-  line-height: 1.2;
+  line-height: 1;
 }
 .ui-density__btn:hover {
   color: var(--fg);
 }
-.ui-density__btn--on {
+.ui-density__btn--on,
+.ui-density__btn--toggle {
   color: var(--ember, var(--accent));
   background: color-mix(in srgb, var(--ember, var(--accent)) 16%, transparent);
 }
@@ -2552,18 +2562,14 @@ html[data-ui-density="simple"] [data-testid="active-live-card"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="active-live-card"],
 html[data-ui-density="simple"] [data-testid="guard-zone-gallery"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="guard-zone-gallery"],
-html[data-ui-density="simple"] [data-testid="guard-zone-controls"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="guard-zone-controls"],
-html[data-ui-density="simple"] [data-testid="guard-patrol-hold"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="guard-patrol-hold"],
-html[data-ui-density="simple"] [data-testid="guard-head-pitch"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="guard-head-pitch"],
-html[data-ui-density="simple"] [data-testid="guard-stream-waiting"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="guard-stream-waiting"],
 html[data-ui-density="simple"] [data-testid="guard-notify-toggle"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="guard-notify-toggle"],
-html[data-ui-density="simple"] [data-testid="puppet-layout-controls"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="puppet-layout-controls"],
+html[data-ui-density="simple"] [data-testid="puppet-sim"],
+html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="puppet-sim"],
+html[data-ui-density="simple"] [data-testid="express-audio-meta"],
+html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="express-audio-meta"],
+html[data-ui-density="simple"] [data-testid="express-action-legend"],
+html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="express-action-legend"],
 html[data-ui-density="simple"] [data-testid="settings-start-here"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="settings-start-here"] {
   display: none !important;
@@ -2685,17 +2691,9 @@ html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz {
   display: none;
 }
 
-/* Hide operator essays; keep Wake-up / Hang up / mode tabs / E-STOP. */
-html[data-ui-density="simple"][data-stage="faceplate"] [data-testid="guard-zone-live"],
-html[data-ui-density="simple"][data-stage="cockpit"] [data-testid="guard-zone-live"],
-html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="guard-zone-live"],
-html[data-ui-density="simple"][data-stage="faceplate"] [data-testid="puppet-layout-controls"],
-html[data-ui-density="simple"][data-stage="cockpit"] [data-testid="puppet-layout-controls"],
-html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="puppet-layout-controls"],
-html[data-ui-density="simple"][data-stage="faceplate"] [data-testid="express-catalog"],
-html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="express-catalog"] {
-  display: none !important;
-}
+/* Guard / Puppet in Simple: show the live tools (stream, pan, sweep,
+   catalog, Fire, TTS). Gallery / notify-gestures / inject-sim stay hidden
+   via the density hide list. Sleep/Active stay one-control. */
 
 /* Hardware rocker: Wake-up Off|On and Hang up sit on the plate. */
 html[data-ui-density="simple"][data-stage="faceplate"] .sleep-wakeup,
@@ -2864,30 +2862,247 @@ html[data-ui-density="simple"][data-stage="cockpit"] .mode-panel__blurb {
   display: none !important;
 }
 
-/* ========== KIOSK: poster 3D, Sleep↔Active switch, density as edge LED ========== */
+/* ========== KIOSK: stream contain-fits the whole window. Overlays are
+   window-fixed and land in leftover space on the right — they do not
+   reserve a layout column that crops the camera. ========== */
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   position: relative;
   min-height: calc(100vh - 64px);
   margin: 0;
+  --kiosk-rail: 124px;
+  --kiosk-sensors: 104px;
+  --r3d-hud-size: 100px;
+  --r3d-hud-inset: 12px;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {
   position: absolute;
-  inset: 0;
-  z-index: 0;
-  width: 100%;
-  right: 0;
+  top: 0;
   left: 0;
+  right: 0;
+  bottom: var(--kiosk-sensors);
+  z-index: 0;
+  width: auto;
+  display: block;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .r3d-panel,
 html[data-ui-density="simple"][data-stage="kiosk"] .r3d-panel--poster {
   width: 100%;
   height: 100%;
   min-height: 100%;
+  overflow: hidden;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage__poster {
   display: block;
-  object-fit: cover;
-  object-position: center center;
+  box-sizing: border-box;
+  position: absolute;
+  inset: auto;
+  left: 0;
+  top: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translateY(-50%);
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.sensor-strip { display: none; }
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--kiosk-sensors);
+  z-index: 3;
+  box-sizing: border-box;
+  padding: 6px 10px 8px;
+  background:
+    linear-gradient(180deg, transparent, color-mix(in srgb, #07080c 82%, transparent) 18%),
+    color-mix(in srgb, #07080c 88%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  backdrop-filter: blur(10px);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 3px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__label {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__meta {
+  font-size: 10px;
+  font-family: var(--mono, ui-monospace, monospace);
+  color: color-mix(in srgb, var(--ember, var(--accent)) 80%, #fff);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 56px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+
+/* Live pose pip: window-fixed in the right rail (not on the webcam). */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud {
+  position: fixed;
+  top: 72px;
+  right: calc((var(--kiosk-rail) - var(--r3d-hud-size)) / 2);
+  left: auto;
+  z-index: 8;
+  width: var(--r3d-hud-size);
+  height: var(--r3d-hud-size);
+  min-width: 88px;
+  min-height: 88px;
+  max-width: min(90vw, 90vh, 520px);
+  max-height: min(90vw, 90vh, 520px);
+  aspect-ratio: 1;
+  border-radius: 16px;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  transform-origin: center center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] #reachy-3d-hud.r3d-hud--free {
+  border-radius: 22px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 22px 60px rgba(0, 0, 0, 0.55);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] #reachy-3d-hud.r3d-hud--pop {
+  animation: r3d-wobble 0.55s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+@keyframes r3d-wobble {
+  0% { transform: scale(0.72) rotate(-3deg); }
+  35% { transform: scale(1.1) rotate(2deg); }
+  58% { transform: scale(0.95) rotate(-1deg); }
+  78% { transform: scale(1.03) rotate(0.4deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+.overlay-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  z-index: 6;
+  padding: 0;
+  border: 0;
+  border-radius: 10px 0 14px 0;
+  background:
+    linear-gradient(135deg, transparent 46%, color-mix(in srgb, #fff 55%, transparent) 48%,
+      color-mix(in srgb, #fff 55%, transparent) 52%, transparent 54%),
+    linear-gradient(135deg, transparent 62%, color-mix(in srgb, #fff 35%, transparent) 64%,
+      color-mix(in srgb, #fff 35%, transparent) 68%, transparent 70%);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.overlay-draggable.is-resizing { cursor: nwse-resize; }
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud #reachy-3d {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  opacity: 0.96;
+  background: color-mix(in srgb, #0a0c10 42%, transparent);
+  border: 0;
+  border-radius: 0;
+  pointer-events: auto;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud .r3d-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: color-mix(in srgb, #0a0c10 45%, transparent);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] #reachy-3d-hud {
+  display: none !important;
+}
+html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
+  top: 72px;
+}
+html[data-overlay-modes="off"] .mode-tabs.mode-tabs--pad {
+  display: none !important;
+}
+html[data-overlay-wakeup="off"] .sleep-wakeup,
+html[data-overlay-wakeup="off"] [data-testid="sleep-wakeup-toggle"] {
+  display: none !important;
+}
+html[data-overlay-puppet="off"] .puppet-overlay,
+html[data-overlay-puppet="off"] [data-testid="panel-puppet"] {
+  display: none !important;
+}
+html:not([data-stage="kiosk"]) .mode-shell--stage:not([data-mode="sleep"]) .sleep-wakeup {
+  display: none;
+}
+
+/* Compact: one tool popup at a time. Modes strip stays available. */
+html[data-compact="on"] .sleep-wakeup,
+html[data-compact="on"] .puppet-overlay,
+html[data-compact="on"] [data-testid="panel-puppet"],
+html[data-compact="on"] #reachy-3d-hud {
+  display: none !important;
+}
+html[data-compact="on"][data-overlay-focus="wakeup"] .sleep-wakeup,
+html[data-compact="on"][data-overlay-focus="wakeup"] [data-testid="sleep-wakeup-toggle"] {
+  display: flex !important;
+}
+html[data-compact="on"][data-overlay-focus="puppet"] .puppet-overlay,
+html[data-compact="on"][data-overlay-focus="puppet"] [data-testid="panel-puppet"] {
+  display: block !important;
+}
+html[data-compact="on"][data-overlay-focus="avatar"] #reachy-3d-hud {
+  display: block !important;
+}
+html[data-compact="on"] .mode-shell--stage[data-mode="guard"] .mode-panel {
+  display: none !important;
+}
+html[data-compact="on"][data-overlay-focus="guard"] .mode-shell--stage[data-mode="guard"] .mode-panel {
+  display: block !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .glance-stage__poster {
+  display: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] #reachy-3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  opacity: 1;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #07080c;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] footer,
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage::after {
@@ -2900,84 +3115,116 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-tab__badge--now {
   display: none !important;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
-  position: absolute;
-  left: 50%;
-  bottom: 36px;
-  transform: translateX(-50%);
+  position: fixed;
+  right: 8px;
+  top: 184px;
+  left: auto;
+  bottom: auto;
+  transform: none;
   z-index: 4;
   display: flex;
-  width: auto;
+  flex-direction: column;
+  align-items: stretch;
+  width: calc(var(--kiosk-rail) - 16px);
+  min-width: 88px;
+  min-height: 160px;
+  box-sizing: border-box;
+  overflow: hidden;
   margin: 0;
-  padding: 6px;
+  padding: 4px 6px 18px;
   gap: 4px;
-  border-radius: 999px;
+  border-radius: 16px;
   background: color-mix(in srgb, #0a0c10 78%, transparent);
   backdrop-filter: blur(12px);
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  touch-action: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab {
+  width: 100%;
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.overlay-drag-handle--bar {
+  flex: 0 0 14px;
+  height: 14px;
+  padding: 0;
+  margin: 0 0 2px;
+  border-radius: 8px;
+  background:
+    radial-gradient(circle, currentColor 1.15px, transparent 1.35px) center / 11px 6px repeat-x;
+  opacity: 0.4;
+}
+.mode-tabs [data-testid="mode-puppet"] {
+  display: none !important;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-sleep"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-wake"] {
-  min-width: 148px;
-  min-height: 56px;
-  padding: 8px 22px;
-  border-radius: 999px;
-  font-size: 14px;
-  letter-spacing: 0.14em;
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-wake"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"] {
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 6px;
+  border-radius: 12px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
   opacity: 0.88;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-wake"].mode-tab--active,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-sleep"].mode-tab--active {
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-sleep"].mode-tab--active,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"].mode-tab--active {
   opacity: 1;
   background: color-mix(in srgb, var(--ember, var(--accent)) 22%, #1a140c);
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-puppet"] {
-  position: relative;
-  min-width: 44px;
-  min-height: 44px;
-  width: 52px;
-  padding: 4px 2px;
-  margin: 0 2px;
-  border-radius: 12px;
-  opacity: 0.92;
-  align-self: center;
-  flex-direction: column;
-  gap: 2px;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"] .mode-tab__icon,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-puppet"] .mode-tab__icon {
-  display: block;
-  width: 18px;
-  height: 18px;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"] .mode-tab__label,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-puppet"] .mode-tab__label {
-  display: block;
-  font-size: 8px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"] .mode-tab__pose,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-puppet"] .mode-tab__pose,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"] .mode-tab__badge,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-puppet"] .mode-tab__badge {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-}
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel {
-  position: absolute;
-  left: 24px;
-  bottom: 36px;
+  position: fixed;
+  right: 8px;
+  bottom: 16px;
+  left: auto;
   z-index: 5;
   margin: 0;
   padding: 0;
-  width: auto;
+  width: calc(var(--kiosk-rail) - 16px);
   background: transparent;
   border: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] {
+  position: fixed;
+  left: 16px;
+  right: calc(var(--kiosk-rail) + 16px);
+  bottom: calc(var(--kiosk-sensors) + 16px);
+  z-index: 6;
+  width: auto;
+  min-width: 220px;
+  min-height: 72px;
+  max-width: min(1400px, calc(100vw - 24px));
+  max-height: min(720px, calc(100vh - 80px));
+  box-sizing: border-box;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px 18px;
+  border-radius: 16px;
+  background: color-mix(in srgb, #0a0c10 78%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  touch-action: none;
+}
+.overlay-drag-handle {
+  cursor: grab;
+  user-select: none;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 4px 2px 8px;
+}
+.overlay-draggable.is-dragging,
+.overlay-draggable.is-dragging .overlay-drag-handle {
+  cursor: grabbing;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-puppet"] {
+  bottom: 64px;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel__blurb,
 html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-sleep"],
@@ -2986,6 +3233,138 @@ html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-active"] {
   margin: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-listening-hint"] {
+  display: none;
+}
+
+/* Wake-up: vertical Off / On, window-fixed so it can drag/resize. */
+html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup {
+  position: fixed;
+  right: 8px;
+  bottom: 16px;
+  left: auto;
+  top: auto;
+  z-index: 7;
+  width: calc(var(--kiosk-rail) - 16px);
+  min-width: 96px;
+  min-height: 112px;
+  box-sizing: border-box;
+  overflow: hidden;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 8px 6px 18px;
+  border-radius: 14px;
+  touch-action: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup__copy {
+  text-align: center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup__controls,
+html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 4px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group {
+  flex: 1 1 auto;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group__btn {
+  width: 100%;
+  min-height: 36px;
+  flex: 1 1 auto;
+}
+
+/* Guard / Puppet tools sit on the stream (left of the rail), not in the rail. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
+  left: 16px;
+  right: calc(var(--kiosk-rail, 124px) + 16px);
+  bottom: calc(var(--kiosk-sensors, 104px) + 16px);
+  transform: none;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #0a0c10 78%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] .mode-panel,
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
+  left: 16px;
+  right: calc(var(--kiosk-rail, 124px) + 16px);
+  bottom: 16px;
+  transform: none;
+  width: auto;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #0a0c10 78%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-live"],
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-live"] {
+  margin: 0 8px 0 0 !important;
+  display: inline-flex;
+  align-items: center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-live"] .stack-row,
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-live"] .stack-row {
+  margin: 0 !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .guard-stream-img,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-stream-img"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-stream-waiting"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-stream-error"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-head-pitch"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-pan-msg"],
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] .guard-stream-img,
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-stream-waiting"],
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-head-pitch"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-guard"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="panel-puppet"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="puppet-layout"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-layout"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-layout-controls"] {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog-filter"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-empty"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-preview-btn"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-selected"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-result"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-motors"] > div:first-child,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-motors-result"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .puppet-layout__controls .stack-row:has([data-testid="express-kind-emotion"]),
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"],
+html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-controls"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-patrol-hold"] {
+  margin: 0 !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .field-label,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"] {
+  display: none;
 }
 
 /* Simple: density is a quiet edge LED cluster, not a labeled billboard.
@@ -3000,48 +3379,83 @@ html[data-ui-density="simple"] .hud-island--id {
 }
 html[data-ui-density="simple"] .ui-density,
 html[data-ui-density="simple"][data-stage="kiosk"] .ui-density {
-  position: fixed;
-  right: 8px;
-  bottom: 112px;
+  position: static;
+  right: auto;
+  bottom: auto;
   top: auto;
   transform: none;
-  z-index: 1200;
+  z-index: auto;
   flex: none;
-  flex-direction: column;
-  align-items: stretch;
-  width: 56px;
-  min-width: 56px;
-  margin: 0;
-  padding: 4px 3px;
-  gap: 2px;
-  border-radius: 14px;
-  background: color-mix(in srgb, #0a0c10 72%, transparent);
-  border-color: color-mix(in srgb, var(--border) 55%, transparent);
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+  min-width: 0;
+  margin: 0 0 0 8px;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-operate"],
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-setup"] {
+  display: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-simple"] {
+  min-width: 68px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--ember, var(--accent)) 16%, transparent);
+  font-size: 10px;
 }
 html[data-ui-density="simple"] .ui-density__btn,
 html[data-ui-density="simple"][data-stage="kiosk"] .ui-density__btn {
   position: relative;
-  font-size: 8px;
+  font-size: 10px;
   line-height: 1;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--ember, var(--accent));
   width: auto;
   height: 28px;
   min-height: 28px;
-  min-width: 0;
-  padding: 0 2px;
+  min-width: 68px;
+  padding: 0 10px;
   flex: none;
-  border-radius: 8px;
-  background: transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ember, var(--accent)) 16%, transparent);
 }
 html[data-ui-density="simple"] .ui-density__btn--on,
 html[data-ui-density="simple"][data-stage="kiosk"] .ui-density__btn--on {
   color: var(--ember, var(--accent));
   background: color-mix(in srgb, var(--ember, var(--accent)) 16%, transparent);
 }
-html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-settings"] {
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-settings"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlays"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-r3d-hud"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-modes"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-wakeup"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-puppet"] {
   display: inline-flex !important;
+}
+.topbar-overlays {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+[data-testid="topbar-r3d-hud"][aria-pressed="true"],
+[data-testid="topbar-overlay-modes"][aria-pressed="true"],
+[data-testid="topbar-overlay-wakeup"][aria-pressed="true"],
+[data-testid="topbar-overlay-puppet"][aria-pressed="true"] {
+  color: var(--ember, var(--accent));
+}
+[data-testid="topbar-r3d-hud"][aria-pressed="false"],
+[data-testid="topbar-overlay-modes"][aria-pressed="false"],
+[data-testid="topbar-overlay-wakeup"][aria-pressed="false"],
+[data-testid="topbar-overlay-puppet"][aria-pressed="false"] {
+  opacity: 0.5;
 }
 
 @media (max-width: 900px) {
@@ -3057,10 +3471,27 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-settings
   html[data-ui-density="simple"][data-stage="cockpit"] .glance-stage {
     min-height: 42vh;
   }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
+    --kiosk-rail: 96px;
+    --kiosk-sensors: 84px;
+    --r3d-hud-size: 80px;
+    --r3d-hud-inset: 8px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
+    top: 160px;
+  }
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-sleep"],
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-wake"] {
-    min-width: 110px;
-    min-height: 48px;
-    font-size: 12px;
+    min-width: 0;
+    min-height: 40px;
+    font-size: 11px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
+    left: 8px;
+    right: calc(var(--kiosk-rail) + 8px);
+    bottom: 12px;
+    max-height: none;
+    padding: 6px 8px;
   }
 }

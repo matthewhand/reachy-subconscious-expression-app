@@ -1,0 +1,270 @@
+// Drag / resize position:fixed overlays (3D pip, modes, Wake-up, Puppet).
+// Pointer events cover mouse + touch. Positions persist in localStorage.
+// The 3D pip pops to a large size when dragged off the right rail.
+(function () {
+  const STORE = "reachy-overlay-pos";
+  const HUD_KEY = "r3d-hud";
+  const HUD_DOCK = 108;
+  const HUD_FREE = 280;
+  const HUD_MIN = 88;
+  const HUD_MAX = 520;
+  const PRESETS = {
+    "r3d-hud": { square: true, minW: HUD_MIN, maxW: HUD_MAX, minH: HUD_MIN, maxH: HUD_MAX },
+    wakeup: { square: false, minW: 96, maxW: 420, minH: 112, maxH: 560 },
+    puppet: { square: false, minW: 220, maxW: 1400, minH: 72, maxH: 720 },
+    modes: { square: false, minW: 88, maxW: 360, minH: 160, maxH: 640 },
+  };
+
+  function loadAll() {
+    try { return JSON.parse(localStorage.getItem(STORE) || "{}") || {}; }
+    catch (e) { return {}; }
+  }
+  function save(key, pos) {
+    const all = loadAll();
+    all[key] = Object.assign({}, all[key] || {}, pos);
+    try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) {}
+  }
+
+  function specFor(key) {
+    return PRESETS[key] || { square: false, minW: 88, maxW: 1400, minH: 72, maxH: 800 };
+  }
+
+  function railLeft() {
+    const shell = document.querySelector(".mode-shell--stage");
+    let rail = 124;
+    if (shell) {
+      const v = parseFloat(getComputedStyle(shell).getPropertyValue("--kiosk-rail"));
+      if (v > 0) rail = v;
+    }
+    return window.innerWidth - rail;
+  }
+
+  function overRail(el) {
+    const r = el.getBoundingClientRect();
+    return (r.left + r.width * 0.55) >= railLeft();
+  }
+
+  function clampPos(el, left, top) {
+    const w = el.offsetWidth || 0;
+    const h = el.offsetHeight || 0;
+    const maxL = Math.max(0, window.innerWidth - w);
+    const maxT = Math.max(0, window.innerHeight - h);
+    return {
+      left: Math.min(maxL, Math.max(0, left)),
+      top: Math.min(maxT, Math.max(0, top)),
+    };
+  }
+
+  function applyPos(el, pos) {
+    el.style.position = "fixed";
+    el.style.left = pos.left + "px";
+    el.style.top = pos.top + "px";
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+  }
+
+  function applySize(el, size) {
+    const s = Math.round(size);
+    el.style.position = "fixed";
+    el.style.width = s + "px";
+    el.style.height = s + "px";
+    el.style.minWidth = s + "px";
+    el.style.minHeight = s + "px";
+    el.style.maxWidth = s + "px";
+    el.style.maxHeight = s + "px";
+  }
+
+  function applyBox(el, w, h, spec) {
+    const width = Math.round(Math.min(spec.maxW, Math.max(spec.minW, w)));
+    const height = spec.square
+      ? width
+      : Math.round(Math.min(spec.maxH, Math.max(spec.minH, h)));
+    el.style.position = "fixed";
+    el.style.width = width + "px";
+    el.style.height = height + "px";
+    el.style.maxWidth = "none";
+    el.style.maxHeight = "none";
+    el.style.minWidth = spec.minW + "px";
+    el.style.minHeight = spec.minH + "px";
+    return { width: width, height: height };
+  }
+
+  function popWobble(el) {
+    el.classList.remove("r3d-hud--pop");
+    void el.offsetWidth;
+    el.classList.add("r3d-hud--pop");
+    window.setTimeout(function () { el.classList.remove("r3d-hud--pop"); }, 600);
+  }
+
+  function setHudMode(el, free, opts) {
+    const expand = !(opts && opts.silent);
+    const next = free ? HUD_FREE : HUD_DOCK;
+    const r = el.getBoundingClientRect();
+    applySize(el, next);
+    el.classList.toggle("r3d-hud--free", !!free);
+    el.classList.toggle("r3d-hud--docked", !free);
+    const pos = clampPos(el, r.left, r.top);
+    applyPos(el, pos);
+    save(HUD_KEY, { left: pos.left, top: pos.top, free: !!free, size: next });
+    if (expand) popWobble(el);
+  }
+
+  function persistBox(el, key, extra) {
+    const r = el.getBoundingClientRect();
+    const pos = clampPos(el, r.left, r.top);
+    applyPos(el, pos);
+    const rec = Object.assign({
+      left: pos.left,
+      top: pos.top,
+      width: r.width,
+      height: r.height,
+    }, extra || {});
+    save(key, rec);
+    return rec;
+  }
+
+  function makeDraggable(el, opts) {
+    if (!el || el._reachyDrag) return;
+    const key = (opts && opts.storageKey) || el.getAttribute("data-overlay-drag") || el.id;
+    const handleSel = (opts && opts.handle) || el.getAttribute("data-overlay-handle") || "";
+    const spec = specFor(key);
+    const resizable = key === HUD_KEY || el.hasAttribute("data-overlay-resize");
+    el._reachyDrag = true;
+    el.classList.add("overlay-draggable");
+    if (resizable) el.classList.add("overlay-draggable--resize");
+
+    const saved = loadAll()[key];
+    if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
+      applyPos(el, saved);
+    }
+    if (key === HUD_KEY) {
+      const free = saved && saved.free === true;
+      const size = (saved && saved.size) ? saved.size : (free ? HUD_FREE : HUD_DOCK);
+      applySize(el, size);
+      el.classList.toggle("r3d-hud--free", !!free);
+      el.classList.toggle("r3d-hud--docked", !free);
+    } else if (saved && saved.width && saved.height) {
+      applyBox(el, saved.width, saved.height, spec);
+    }
+
+    let grip = el.querySelector(".overlay-resize");
+    if (resizable && !grip) {
+      grip = document.createElement("button");
+      grip.type = "button";
+      grip.className = "overlay-resize";
+      grip.setAttribute("data-testid", key === HUD_KEY ? "r3d-resize" : (key + "-resize"));
+      grip.setAttribute("aria-label", "Resize");
+      grip.title = "Resize";
+      el.appendChild(grip);
+    }
+
+    let drag = null;
+    let resize = null;
+
+    function onDown(ev) {
+      if (ev.button != null && ev.button !== 0) return;
+      if (ev.target.closest(".overlay-resize")) {
+        const rect = el.getBoundingClientRect();
+        resize = { x: ev.clientX, y: ev.clientY, w: rect.width, h: rect.height };
+        el.classList.add("is-resizing");
+        try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+      if (handleSel && !ev.target.closest(handleSel)) return;
+      if (ev.target.closest("button, a, input, select, textarea, [contenteditable]")) return;
+      const rect = el.getBoundingClientRect();
+      drag = {
+        dx: ev.clientX - rect.left,
+        dy: ev.clientY - rect.top,
+        wasRail: key === HUD_KEY ? overRail(el) : null,
+      };
+      el.classList.add("is-dragging");
+      try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+      ev.preventDefault();
+    }
+
+    function onMove(ev) {
+      if (resize) {
+        const nextW = resize.w + (ev.clientX - resize.x);
+        const nextH = spec.square
+          ? nextW
+          : resize.h + (ev.clientY - resize.y);
+        if (spec.square) {
+          applySize(el, Math.min(spec.maxW, Math.max(spec.minW, nextW)));
+          el.classList.add("r3d-hud--free");
+          el.classList.remove("r3d-hud--docked");
+        } else {
+          applyBox(el, nextW, nextH, spec);
+        }
+        applyPos(el, clampPos(el, el.getBoundingClientRect().left, el.getBoundingClientRect().top));
+        return;
+      }
+      if (!drag) return;
+      applyPos(el, clampPos(el, ev.clientX - drag.dx, ev.clientY - drag.dy));
+      if (key === HUD_KEY) {
+        const nowRail = overRail(el);
+        if (drag.wasRail && !nowRail && !el.classList.contains("r3d-hud--free")) {
+          setHudMode(el, true);
+          drag.wasRail = false;
+        }
+      }
+    }
+
+    function onUp(ev) {
+      if (resize) {
+        resize = null;
+        el.classList.remove("is-resizing");
+        try { el.releasePointerCapture(ev.pointerId); } catch (e) {}
+        const extra = key === HUD_KEY ? { free: true, size: el.getBoundingClientRect().width } : {};
+        persistBox(el, key, extra);
+        return;
+      }
+      if (!drag) return;
+      const leaving = drag.wasRail === true;
+      drag = null;
+      el.classList.remove("is-dragging");
+      try { el.releasePointerCapture(ev.pointerId); } catch (e) {}
+      if (key === HUD_KEY) {
+        const nowRail = overRail(el);
+        if (nowRail && el.classList.contains("r3d-hud--free")) {
+          setHudMode(el, false);
+        } else if (!nowRail && leaving && !el.classList.contains("r3d-hud--free")) {
+          setHudMode(el, true);
+        } else {
+          persistBox(el, key, {
+            free: el.classList.contains("r3d-hud--free"),
+            size: el.getBoundingClientRect().width,
+          });
+        }
+        return;
+      }
+      persistBox(el, key);
+    }
+
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+
+    window.addEventListener("resize", function () {
+      const r = el.getBoundingClientRect();
+      if (!el.style.left || r.width < 2 || r.height < 2) return;
+      applyPos(el, clampPos(el, r.left, r.top));
+    });
+  }
+
+  function boot() {
+    document.querySelectorAll("[data-overlay-drag]").forEach(function (el) {
+      makeDraggable(el);
+    });
+  }
+
+  window.reachyMakeDraggable = makeDraggable;
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
+})();
