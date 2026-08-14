@@ -458,6 +458,11 @@ class PatrolController:
     #   sweep is byte-for-byte unchanged. A failure here must NEVER wedge the
     #   sweep, so the call is wrapped + swallowed.
     consume_pan_request: Optional[Callable[[], Optional[str]]] = None
+    # One-shot free-text look-at (POST /look_at while Guard owns motors).
+    # consume_look_at_request() -> query str | None; on_look_at(query) runs
+    # capture + locate + look_at_image on THIS patrol thread. None = ignore.
+    consume_look_at_request: Optional[Callable[[], Optional[str]]] = None
+    on_look_at: Optional[Callable[[str], None]] = None
 
     # ---- patrol on/off toggle (WebUI guard controls) ---------------------
     # patrol_enabled_get — best-effort hook the patrol calls each sweep step to
@@ -577,10 +582,33 @@ class PatrolController:
         detections enter tracking mode, otherwise the patrol advances and the
         backoff/idle counters tick.
         """
+        if self._maybe_run_look_at():
+            return
         if self.tracking:
             self._step_tracking()
         else:
             self._step_sweep()
+
+    def _maybe_run_look_at(self) -> bool:
+        """Consume one pending look-at query and run it on the patrol thread.
+
+        Returns True if a look-at ran (caller should skip this sweep/track
+        tick). Best-effort: a hook failure never wedges the patrol.
+        """
+        if self.consume_look_at_request is None or self.on_look_at is None:
+            return False
+        try:
+            query = self.consume_look_at_request()
+        except Exception:
+            log.debug("consume_look_at_request raised; ignoring", exc_info=True)
+            return False
+        if not query:
+            return False
+        try:
+            self.on_look_at(str(query))
+        except Exception:
+            log.debug("on_look_at raised; ignoring", exc_info=True)
+        return True
 
     @property
     def current_position(self) -> LookPosition:

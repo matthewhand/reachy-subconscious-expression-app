@@ -117,6 +117,10 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     # llm.health) would otherwise write the LIVE robot's health file and make
     # the dashboard chip show stale test outcomes. Redirect per-test.
     monkeypatch.setenv("REACHY_LLM_HEALTH_FILE", str(tmp_path / "llm-health.json"))
+    monkeypatch.setenv("REACHY_LOOK_AT_RESULT_FILE", str(tmp_path / "look-at-result.json"))
+    monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-at-request.json"))
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "camera-frame.jpg"))
+    monkeypatch.setenv("REACHY_CONV_ALIVE_FILE", str(tmp_path / "conv-alive"))
 
 
 @pytest.fixture(autouse=True)

@@ -75,10 +75,13 @@ EXPRESS_MIN_THROTTLE_S = float(os.environ.get("EXPRESS_MIN_THROTTLE_S", "2.0"))
 START_ASLEEP = (os.environ.get("REACHY_START_ASLEEP", "0").lower()
                 in ("1", "true", "yes", "on"))
 
-# M69 — how often to refresh the antenna-listening pose. The motor loop ticks
-# every 100 ms but re-reading the ambient file + re-commanding antennas that
-# often is wasteful and twitchy; ~1 s reads as a slow, deliberate "lean-in".
-ANTENNA_UPDATE_S = float(os.environ.get("REACHY_ANTENNA_UPDATE_S", "1.0"))
+# M69 — antenna-listening pose cadence. The motor loop ticks every 100 ms
+# (POLL_INTERVAL_S) for e-stop / queue drain; that cadence must NOT drive
+# antenna set_target calls — re-commanding a held XL330 pose makes it hunt
+# around a stiff point. Policy lives on the antenna controller: 5 s while a
+# new pose is in flight, 20 s once inside the pose deadband.
+ANTENNA_UPDATE_S = antenna_mod.update_interval_s()
+ANTENNA_HOLD_S = antenna_mod.hold_interval_s()
 
 # M77 — daemon-readiness gate. The Reachy Mini daemon's SDK WebSocket
 # (ws://<host>:<port>/ws/sdk) is not always accepting connections the instant
@@ -636,6 +639,7 @@ class SubconsciousService:
                 # pose is only ever applied below on THIS (motor-owner) thread.
                 antenna_listener = antenna_mod.AntennaListener()
                 antenna_last_ts = 0.0
+                antenna_interval = ANTENNA_UPDATE_S
 
                 # M87 — time-based micro-expression layer. Keeps the robot
                 # subtly alive (a small "I'm-listening" tic on a fixed minimum
@@ -839,12 +843,13 @@ class SubconsciousService:
                             # M69 — antenna-listening idle animation. Only while
                             # motors are awake, the toggle is on (default), and
                             # the active power profile allows it (AC; off on
-                            # battery to save energy). Throttled to ANTENNA_UPDATE_S.
+                            # battery to save energy). Throttled to antenna_interval
+                            # (5 s moving / 20 s inside the pose deadband).
                             now_mono = time.monotonic()
                             if (
                                 not motors_at_rest
                                 and not self._estop_latched
-                                and (now_mono - antenna_last_ts) >= ANTENNA_UPDATE_S
+                                and (now_mono - antenna_last_ts) >= antenna_interval
                                 and antenna_mod.enabled()
                                 and power_mod.profile_from_contract().antenna_listening
                                 # M86.1/M86.2 — stand down while the guard patrol
@@ -864,14 +869,40 @@ class SubconsciousService:
                             ):
                                 antenna_last_ts = now_mono
                                 antenna_pose = antenna_listener.pose_for_current_noise()
-                                if antenna_pose is not None:
+                                current_ant = None
+                                try:
+                                    got = reachy.get_current_joint_positions()
+                                    if (isinstance(got, (tuple, list)) and len(got) >= 2
+                                            and isinstance(got[1], (tuple, list))
+                                            and len(got[1]) >= 2):
+                                        current_ant = [float(got[1][0]), float(got[1][1])]
+                                except Exception:
+                                    current_ant = None
+                                last_sent = getattr(antenna_listener, "last_sent_pose", None)
+                                if not isinstance(last_sent, (list, tuple)):
+                                    last_sent = None
+                                near = (
+                                    antenna_pose is None
+                                    or not antenna_mod.should_command_pose(
+                                        antenna_pose,
+                                        current=current_ant,
+                                        last_sent=last_sent,
+                                    )
+                                )
+                                if not near:
                                     try:
                                         reachy.set_target(antennas=antenna_pose)
+                                        mark = getattr(antenna_listener, "mark_sent", None)
+                                        if callable(mark):
+                                            mark(antenna_pose)
                                     except Exception:
                                         log.debug(
                                             "antenna-listening set_target failed",
                                             exc_info=True,
                                         )
+                                        near = True
+                                antenna_interval = antenna_mod.poll_interval_s(
+                                    near_target=near)
                             # M87 — time-based micro-expression. Only while
                             # motors are awake (off when asleep); the emitter
                             # itself enforces the conversation gate, the M86.1

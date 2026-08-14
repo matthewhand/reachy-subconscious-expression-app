@@ -158,9 +158,15 @@ VERB_SIMULATE_WAKE = "simulate_wake"
 # behaviour when guard mode is off.
 VERB_ENTER_GUARD = "enter_guard"
 VERB_EXIT_GUARD = "exit_guard"
+# One-shot: capture + open-vocab locate + look_at_image / body pan.
+# Arg is the free-text query (e.g. look_at:robot tank).
+VERB_LOOK_AT = "look_at"
+# Capture-only: publish one live JPEG to the camera-frame contract. No motors.
+VERB_CAPTURE = "capture"
 KNOWN_VERBS = frozenset(
     {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
-     VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD}
+     VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
+     VERB_LOOK_AT, VERB_CAPTURE}
 )
 
 # M102 — the three manual-pan directions the WebUI may request and the guard
@@ -202,6 +208,14 @@ def guardian_request_file() -> Path:
 
 def camera_frame_file() -> Path:
     return path_for("camera_frame")
+
+
+def look_at_request_file() -> Path:
+    return path_for("look_at_request")
+
+
+def look_at_result_file() -> Path:
+    return path_for("look_at_result")
 
 
 def pan_request_file() -> Path:
@@ -766,6 +780,69 @@ def read_camera_frame(path: Path | None = None) -> bytes | None:
         return p.read_bytes()
     except OSError:
         return None
+
+
+def camera_frame_age_s(path: Path | None = None) -> float | None:
+    """Age of the live camera JPEG in seconds, or None if missing."""
+    p = path or camera_frame_file()
+    try:
+        if not p.exists():
+            return None
+        return max(0.0, time.time() - p.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def write_look_at_request(query: str, *, path: Path | None = None) -> bool:
+    """Queue a look-at query for the motor owner (guardian oneshot or patrol)."""
+    q = (query or "").strip()
+    if not q:
+        return False
+    return _atomic_write_json(path or look_at_request_file(), {
+        "query": q,
+        "ts": time.time(),
+    })
+
+
+def consume_look_at_request(path: Path | None = None) -> str | None:
+    """Read + delete the pending look-at query. None if absent/malformed."""
+    p = path or look_at_request_file()
+    try:
+        if not p.exists():
+            return None
+        raw = p.read_text(encoding="utf-8")
+        p.unlink(missing_ok=True)
+    except OSError:
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        # Bare query string is also accepted.
+        q = (raw or "").strip()
+        return q or None
+    if isinstance(data, dict):
+        q = str(data.get("query") or "").strip()
+        return q or None
+    return None
+
+
+def write_look_at_result(payload: dict[str, Any], *, path: Path | None = None) -> bool:
+    """Publish the last look-at outcome for POST /look_at to poll."""
+    body = dict(payload)
+    body.setdefault("ts", time.time())
+    return _atomic_write_json(path or look_at_result_file(), body)
+
+
+def read_look_at_result(path: Path | None = None) -> dict[str, Any] | None:
+    """Best-effort last look-at outcome. None if missing/unreadable."""
+    p = path or look_at_result_file()
+    try:
+        if not p.exists():
+            return None
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 # --- manual pan request (Guard mode WebUI controls, M102) ---------------

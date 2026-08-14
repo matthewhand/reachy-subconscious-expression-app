@@ -2,11 +2,11 @@
 
 ## Now
 
-1. **WebUI makeover spike** (`feat/webui-makeover`) — glance as a stage (robot hero), compact topbar, one color language, copy diet. No behavior change in the first pass.
-2. **App README honesty** — glance-first landing (not Overview / 12 tabs) before any public publish.
-3. **Guide-aligned capture matrix** — Playwright scenarios beyond one PNG per tab (Settings toggles, mode states, Guard engage); optional claim↔UI verifier in `ui-screenshot-iterate`.
-4. **D3 consolidate** — after live counts accumulate in `agent-tool-usage.json`, pick A/B/C for Hermes tools.
-5. Voice Phase 3 only when chat/announce parity criteria are met (WIP banner stays until then).
+1. **WebUI makeover** (`feat/webui-makeover`, **not pushed**) — Simple kiosk default, Wake-up toggle, look-at one-shot, live camera poster. Stay on this branch.
+2. **Conversation actually live** — HF realtime `session.update` has been aborting; hook now retries a dead session. LiteLLM classify is 401. Confirm `/transcript` after a real session, not just `POST /simulate/text` `{ok:true}`.
+3. **Guide-aligned capture matrix** — Playwright beyond one PNG per tab.
+4. **D3 consolidate** — after live `agent-tool-usage.json` counts.
+5. Voice Phase 3 only when chat/announce parity criteria are met (WIP banner stays).
 
 ## Next
 
@@ -37,3 +37,6 @@
 - **Topbar LIVE badge** — Alpine `init()` bind + `/ws/state` `queue` (`c2787e6`, 2026-08-13)
 - **Guide screenshots recaptured LIVE** (`reachy-boot` `9b63410`)
 - **Screenshot-iterate honesty pass** — lifecycle/Signals/Settings honesty + TDD (2026-07-29; `docs/UI_SCREENSHOT_ITERATE_LATEST.md`)
+- **Look-at one-shot** — `POST /look_at` free-text / allow-list; YOLO-World if weights on disk (2026-08-14)
+- **Simple kiosk live camera** — `/camera/latest.jpg` over stale gallery (2026-08-14)
+- **Sleep Wake-up Off/On** + antenna deadband in git (`bf33875`; live after guardian restart)

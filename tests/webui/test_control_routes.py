@@ -75,6 +75,16 @@ def test_route_writes_exact_verb(client, verbs, path, verb, extra):
     assert [w[0] for w in verbs] == [verb]
 
 
+def test_sleep_does_not_force_listening_on(client, verbs, monkeypatch):
+    """POST /sleep must not flip the /listening master switch on (overnight deaf)."""
+    from reachy_subconscious_expression_app.behaviours import listening
+    calls = []
+    monkeypatch.setattr(listening, "set_enabled", lambda v: calls.append(v))
+    r = client.post("/sleep")
+    assert r.status_code == 200
+    assert calls == []
+
+
 @pytest.mark.parametrize("path", [
     "/sleep", "/wake",
     "/control/terminate_motors", "/control/terminate_conversation",
@@ -179,6 +189,97 @@ def test_simulate_text_rejects_empty(client, inject_spy):
     r = client.post("/simulate/text", data={"text": "   "})
     assert r.status_code == 400
     assert inject_spy == []
+
+
+# ---- /look_at + /camera ----------------------------------------------------
+
+
+def test_look_at_writes_verb_and_returns_accepted(client, verbs, monkeypatch):
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+
+    def _write(verb, arg=None):
+        verbs.append((verb, arg))
+        return True
+
+    monkeypatch.setattr(lc, "write_guardian_request", _write)
+    r = client.post("/look_at", json={"query": "robot tank"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["accepted"] is True
+    assert body["status"] == "pending"
+    assert body["query"] == "robot tank"
+    assert body["poll"] == "/look_at"
+    assert verbs == [(lc.VERB_LOOK_AT, "robot tank")]
+
+
+def test_look_at_wait_polls_until_done(client, verbs, monkeypatch):
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+
+    def _write(verb, arg=None):
+        verbs.append((verb, arg))
+        lc.write_look_at_result({
+            "ok": True, "reason": "centered", "status": "done",
+            "query": arg, "bbox": [10, 20, 30, 40],
+        })
+        return True
+
+    monkeypatch.setattr(lc, "write_guardian_request", _write)
+    r = client.post("/look_at?wait=5", json={"query": "robot tank"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["reason"] == "centered"
+    assert verbs == [(lc.VERB_LOOK_AT, "robot tank")]
+
+
+def test_look_at_rejects_empty(client, verbs):
+    r = client.post("/look_at", json={"query": "  "})
+    assert r.status_code == 400
+    assert r.json()["reason"] == "empty_query"
+    assert verbs == []
+
+
+def test_look_at_accepts_label_alias(client, verbs, monkeypatch):
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+
+    def _write(verb, arg=None):
+        verbs.append((verb, arg))
+        lc.write_look_at_result({"ok": False, "reason": "not_found", "query": arg})
+        return True
+
+    monkeypatch.setattr(lc, "write_guardian_request", _write)
+    r = client.post("/look_at?wait=5", json={"label": "person"})
+    assert r.status_code == 200
+    assert r.json()["reason"] == "not_found"
+    assert verbs == [(lc.VERB_LOOK_AT, "person")]
+
+
+def test_look_at_500s_when_write_fails(client, write_fails):
+    r = client.post("/look_at", json={"query": "tank"})
+    assert r.status_code == 500
+    assert r.json()["ok"] is False
+
+
+def test_look_at_get_none(client):
+    r = client.get("/look_at")
+    assert r.status_code == 200
+    assert r.json()["reason"] in ("none", "pending") or r.json().get("ok") is False
+
+
+def test_camera_latest_404_when_empty(client, monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "nope.jpg"))
+    r = client.get("/camera/latest.jpg")
+    assert r.status_code == 404
+
+
+def test_camera_capture_writes_verb(client, verbs):
+    r = client.post("/camera/capture")
+    # timeout is ok in unit tests — guardian is not running
+    assert r.status_code == 200
+    assert verbs == [(live_contracts.VERB_CAPTURE, None)]
+    assert r.json()["ok"] in (True, False)
 
 
 def test_simulate_text_500s_on_inject_failure(client, monkeypatch):

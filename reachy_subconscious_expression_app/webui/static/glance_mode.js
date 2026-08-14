@@ -395,9 +395,17 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return strip || tip || '';
     },
     chatLive() {
+      // In-call only. LISTENING is Active idle-listen, not a live conversation.
+      // conscious.alive / session_id is the conv-app heartbeat (Alpine wsState).
+      try {
+        const st = window.__lastWsState
+          || (window.Alpine && Alpine.$data(document.body)
+              && Alpine.$data(document.body).wsState);
+        const c = st && st.conscious;
+        if (c && (c.alive || c.session_id)) return true;
+      } catch (e) {}
       const s = (this.robotState || '').toLowerCase();
-      return s === 'listening' || s === 'thinking' || s === 'speaking'
-        || s === 'muted' || s === 'conversing';
+      return s === 'thinking' || s === 'speaking' || s === 'conversing' || s === 'muted';
     },
     /** Confirmed live lifecycle (not unknown/empty/offline). */
     lifecycleConfirmed() {
@@ -623,7 +631,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.modePinned = false;
         this._clearPendingWatch();
         if (live === 'active') this.msg = 'Conversation starting…';
-        else if (live === 'sleep') this.msg = 'Sleeping — wake-word armed';
+        else if (live === 'sleep') this.msg = this.wakeListening ? 'Sleeping — wake-word armed' : 'Sleeping — Wake-up off';
         else if (live === 'guard') this.msg = 'Guard engaged';
         else this.msg = null;
         this.applyMode(live, false);
@@ -876,6 +884,24 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.wakeBusy = true;
       this.wakeMsg = null;
       try {
+        // Off: only flip /listening enabled=false — never wipe the armed list
+        // so morning On still has words. On: if the pad is empty, restore the
+        // previous armed set from GET (do not POST armed []).
+        if (on) {
+          const local = Array.isArray(this.wakeArmed) ? this.wakeArmed : [];
+          if (!local.length) {
+            try {
+              const ar = await this._fetch('/wake_words/armed');
+              if (ar.ok) {
+                const aj = await ar.json();
+                if (Array.isArray(aj.armed) && aj.armed.length) {
+                  this.wakeArmed = aj.armed.slice();
+                  if (aj.default) this.wakeDefault = aj.default;
+                }
+              }
+            } catch (e) { /* keep local pad */ }
+          }
+        }
         const r = await this._fetch('/listening', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -885,15 +911,17 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         if (!r.ok || b.ok === false) {
           this.wakeListening = prev;
           this.wakeOk = false;
-          this.wakeMsg = b.error || 'Mic toggle failed';
+          this.wakeMsg = b.error || 'Wake-up toggle failed';
         } else {
           this.wakeOk = true;
-          this.wakeMsg = on ? 'Mic listen on' : 'Mic listen off — voice wake paused';
+          this.wakeMsg = on
+            ? 'Wake-up on — voice wake armed'
+            : 'Wake-up off — stay asleep, no night noise';
         }
       } catch (e) {
         this.wakeListening = prev;
         this.wakeOk = false;
-        this.wakeMsg = 'Mic toggle failed: ' + e;
+        this.wakeMsg = 'Wake-up toggle failed: ' + e;
       } finally {
         this.wakeBusy = false;
       }

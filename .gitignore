@@ -25,6 +25,8 @@ external_profiles/subconscious_expression/agent_state.json
 
 # Large binary model files
 *.tflite
+# YOLO-World weights live in ~/reachy-boot (symlink only if present)
+yolov8s-worldv2.pt
 
 # 3D mesh files (sourced from original Reachy repo)
 *.stl

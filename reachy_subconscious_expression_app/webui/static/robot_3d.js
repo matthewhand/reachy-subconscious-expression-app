@@ -46,7 +46,11 @@ const OVERLAY_ID = 'reachy-3d-overlay';
 
 function overlayHideFirstFrame() {
   const el = document.getElementById(OVERLAY_ID);
-  if (el) el.classList.add('r3d-hidden');
+  if (el) {
+    el.classList.add('r3d-hidden');
+    el.classList.remove('r3d-poster-fallback');
+  }
+  hidePoster();
 }
 
 function overlayShowFailure() {
@@ -54,10 +58,151 @@ function overlayShowFailure() {
   if (!el || el.classList.contains('r3d-hidden')) return; // a frame made it
   el.classList.add('r3d-failed');
   el.textContent = '3D view unavailable';
+  armPosterFallback();
 }
 
 // Brief non-blocking status on the same overlay (pointer-events: none).
 let _statusTimer = null;
+
+const POSTER_ID = 'reachy-stage-poster';
+const POSTER_FALLBACK_MS = 1500;
+const POSTER_POSE = '/static/mode-poses/active.jpg';
+
+function kioskHero() {
+  try {
+    const html = document.documentElement;
+    const dens = html.getAttribute('data-ui-density') || 'simple';
+    const stage = html.getAttribute('data-stage') || '';
+    return dens === 'simple' && stage === 'kiosk';
+  } catch (e) { return false; }
+}
+
+function puppetOpen() {
+  const shell = document.querySelector('[data-testid="glance-mode"]');
+  return !!(shell && shell.getAttribute('data-mode') === 'puppet');
+}
+
+function shouldBoot3d() {
+  // Keep WebGL for Puppet / Operate / faceplate / cockpit.
+  // Simple kiosk Active/Sleep/Guard: camera poster, don't spin a dead URDF.
+  if (puppetOpen()) return true;
+  if (!kioskHero()) return true;
+  return false;
+}
+
+function posterEl() {
+  return document.getElementById(POSTER_ID);
+}
+
+function hidePoster() {
+  const img = posterEl();
+  if (!img) return;
+  img.hidden = true;
+  img.classList.remove('glance-stage__poster--on');
+  const panel = img.closest('.r3d-panel');
+  if (panel) panel.classList.remove('r3d-panel--poster');
+}
+
+function showPoster(src) {
+  const img = posterEl();
+  if (!img || !src) return;
+  img.src = src;
+  img.hidden = false;
+  img.removeAttribute('hidden');
+  img.classList.add('glance-stage__poster--on');
+  const panel = img.closest('.r3d-panel');
+  if (panel) panel.classList.add('r3d-panel--poster');
+  const ov = document.getElementById(OVERLAY_ID);
+  if (ov) {
+    ov.classList.add('r3d-hidden');
+    ov.classList.add('r3d-poster-fallback');
+  }
+}
+
+function tokenUrl(path) {
+  if (typeof window !== 'undefined' && typeof window.reachyUrl === 'function') {
+    return window.reachyUrl(path);
+  }
+  try {
+    const u = new URL(path, location.origin);
+    const tok = new URLSearchParams(location.search).get('token');
+    if (tok && !u.searchParams.has('token')) u.searchParams.set('token', tok);
+    return u.toString();
+  } catch (_) { return path; }
+}
+
+function bust(url) {
+  const join = url.indexOf('?') >= 0 ? '&' : '?';
+  return url + join + 't=' + Date.now();
+}
+
+async function requestLiveCapture() {
+  try {
+    await reachyFetch('/camera/capture', { method: 'POST' });
+  } catch (e) {}
+}
+
+async function loadPosterSrc() {
+  // Prefer a live/recent camera frame over a hours-old gallery JPEG.
+  try {
+    const meta = await reachyFetch('/camera/latest');
+    if (meta.ok) {
+      const b = await meta.json();
+      if (b && b.ok && b.url && b.stale !== true) {
+        return tokenUrl(bust(b.url));
+      }
+    }
+  } catch (e) {}
+  try {
+    const r = await reachyFetch('/camera/latest.jpg', { method: 'GET' });
+    if (r.ok) return tokenUrl(bust('/camera/latest.jpg'));
+  } catch (e) {}
+  try {
+    const r = await reachyFetch('/guard/latest_capture');
+    if (r.ok) {
+      const b = await r.json();
+      if (b && b.ok && b.url) return tokenUrl(b.url);
+    }
+  } catch (e) {}
+  const thumb = document.querySelector('[data-testid="topbar-thumb-img"]');
+  const thumbSrc = thumb && (thumb.currentSrc || thumb.getAttribute('src'));
+  if (thumbSrc) return thumbSrc;
+  return tokenUrl(POSTER_POSE);
+}
+
+let _posterPoll = null;
+
+function armPosterFallback() {
+  const delay = (kioskHero() && !puppetOpen()) ? 0 : POSTER_FALLBACK_MS;
+  if (kioskHero() && !puppetOpen()) {
+    requestLiveCapture();
+  }
+  loadPosterSrc().then((src) => {
+    const wait = delay;
+    setTimeout(() => {
+      const ov = document.getElementById(OVERLAY_ID);
+      // Real robot frame already painted — leave the canvas.
+      if (ov && ov.classList.contains('r3d-hidden') && !ov.classList.contains('r3d-poster-fallback')) {
+        return;
+      }
+      showPoster(src);
+    }, wait);
+  }).catch(() => {
+    showPoster(tokenUrl(POSTER_POSE));
+  });
+  if (kioskHero() && !puppetOpen() && !_posterPoll) {
+    _posterPoll = setInterval(() => {
+      if (!kioskHero() || puppetOpen()) return;
+      loadPosterSrc().then((src) => {
+        const img = posterEl();
+        if (img && img.classList.contains('glance-stage__poster--on')) {
+          showPoster(src);
+        }
+      }).catch(() => {});
+    }, 4000);
+  }
+}
+
 function flashStatus(msg, { failed = false } = {}) {
   const el = document.getElementById(OVERLAY_ID);
   if (!el) return;
@@ -524,6 +669,7 @@ function init() {
 
   function boot() {
     if (booted) return;
+    if (!shouldBoot3d()) return false;
     if (!canvasLaidOut()) return false;
     booted = true;
     if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
@@ -538,6 +684,7 @@ function init() {
 
   function scheduleBoot() {
     if (booted) return;
+    if (!shouldBoot3d()) return;
     if (bootTimer) return;
     bootTimer = setTimeout(() => {
       bootTimer = null;
@@ -547,8 +694,12 @@ function init() {
     }, BOOT_DELAY_MS);
   }
 
+  // Camera poster if the robot mesh isn't on screen in ~1.5s (kiosk: immediately).
+  armPosterFallback();
+
   // 1) Boot on pointer intent against the canvas itself (not document keys).
   const onCanvasInteract = () => {
+    if (!shouldBoot3d()) return;
     if (canvasLaidOut()) boot();
     else scheduleBoot();
   };
@@ -559,7 +710,7 @@ function init() {
   if (typeof IntersectionObserver === 'function') {
     const io = new IntersectionObserver((entries) => {
       for (const e of entries) {
-        if (e.isIntersecting && canvasLaidOut()) {
+        if (e.isIntersecting && canvasLaidOut() && shouldBoot3d()) {
           scheduleBoot();
           return;
         }
@@ -573,13 +724,27 @@ function init() {
   if (typeof ResizeObserver === 'function') {
     const ro = new ResizeObserver(() => {
       if (booted) return;
-      if (canvasLaidOut()) scheduleBoot();
+      if (canvasLaidOut() && shouldBoot3d()) scheduleBoot();
     });
     ro.observe(canvas);
   } else if (typeof IntersectionObserver !== 'function') {
     // Last-resort timer (no IO, no RO).
-    setTimeout(() => { if (canvasLaidOut()) boot(); }, BOOT_DELAY_MS);
+    setTimeout(() => { if (canvasLaidOut() && shouldBoot3d()) boot(); }, BOOT_DELAY_MS);
   }
+
+  // Leave Simple kiosk (Operate/Setup / faceplate / Puppet) → start WebGL.
+  const watchBoot = () => { if (!booted && shouldBoot3d()) scheduleBoot(); };
+  try {
+    new MutationObserver(watchBoot).observe(document.documentElement, {
+      attributes: true, attributeFilter: ['data-stage', 'data-ui-density'],
+    });
+    const shell = document.querySelector('[data-testid="glance-mode"]');
+    if (shell) {
+      new MutationObserver(watchBoot).observe(shell, {
+        attributes: true, attributeFilter: ['data-mode'],
+      });
+    }
+  } catch (e) {}
 }
 
 if (document.readyState === 'loading') {

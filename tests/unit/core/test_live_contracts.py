@@ -23,6 +23,9 @@ def _isolate_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_CONV_BACKEND_FILE", str(tmp_path / "conv.json"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "req.txt"))
+    monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-req.json"))
+    monkeypatch.setenv("REACHY_LOOK_AT_RESULT_FILE", str(tmp_path / "look-res.json"))
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "cam.jpg"))
     yield
 
 
@@ -300,3 +303,37 @@ def test_concurrent_append_no_event_lost(tmp_path, monkeypatch):
         f"expected {2 * N} events, got {len(events)}; "
         f"missing: {({f'A-{i}' for i in range(N)} | {f'B-{i}' for i in range(N)}) - texts}"
     )
+
+
+# --- look-at / camera -------------------------------------------------------
+
+
+def test_look_at_verbs_are_known():
+    assert lc.VERB_LOOK_AT in lc.KNOWN_VERBS
+    assert lc.VERB_CAPTURE in lc.KNOWN_VERBS
+
+
+def test_look_at_request_roundtrip():
+    assert lc.consume_look_at_request() is None
+    assert lc.write_look_at_request("robot tank") is True
+    assert lc.consume_look_at_request() == "robot tank"
+    assert lc.consume_look_at_request() is None
+
+
+def test_look_at_request_rejects_empty():
+    assert lc.write_look_at_request("   ") is False
+    assert lc.consume_look_at_request() is None
+
+
+def test_look_at_result_roundtrip():
+    assert lc.read_look_at_result() is None
+    assert lc.write_look_at_result({"ok": True, "reason": "centered", "query": "tank"})
+    got = lc.read_look_at_result()
+    assert got["ok"] is True
+    assert got["reason"] == "centered"
+    assert "ts" in got
+
+
+def test_camera_frame_age_none_when_missing():
+    assert lc.read_camera_frame() is None
+    assert lc.camera_frame_age_s() is None

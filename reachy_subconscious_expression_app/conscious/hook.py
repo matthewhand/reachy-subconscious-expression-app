@@ -28,6 +28,12 @@ log = logging.getLogger("conscious.hook")
 import os as _os
 _AWAKE_POSTURE_TIMEOUT_S = float(
     _os.environ.get("REACHY_CONV_AWAKE_POSTURE_TIMEOUT_S", "8.0"))
+# Thread-alive is not session-alive. After a failed realtime startup the
+# conv thread can sit in the retry loop forever; start() used to ignore
+# that zombie so POST /wake conversation=true was a no-op. Grace covers
+# the first handshake so a double-start during boot stays idempotent.
+_SESSION_LIVE_S = 30.0
+_START_GRACE_S = 45.0
 
 
 class InProcessConsciousHook(ConsciousHook):
@@ -50,6 +56,7 @@ class InProcessConsciousHook(ConsciousHook):
         self._lock = threading.Lock()
         self._manager: ConvManager | None = None
         self._thread: threading.Thread | None = None
+        self._started_at: float = 0.0
 
         # Sanitize (unset OPENAI_* etc) then force HF handler class replacement
         # *before* the first stock import of openai_realtime in this process.
@@ -69,7 +76,38 @@ class InProcessConsciousHook(ConsciousHook):
         except Exception:
             logging.getLogger("conscious.hook").debug("hook-level HF force failed", exc_info=True)
 
+    def _session_is_live(self) -> bool:
+        """True iff the conv-alive heartbeat is fresh (a realtime session exists)."""
+        try:
+            from ..core.ephemeral_paths import path_for
+            p = path_for("conv_alive")
+            age = time.time() - p.stat().st_mtime
+            return age <= _SESSION_LIVE_S
+        except OSError:
+            return False
+
     def start(self) -> None:
+        restart_mgr = None
+        restart_thread = None
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                age = time.time() - (self._started_at or 0.0)
+                if self._session_is_live() or age < _START_GRACE_S:
+                    log.info("conv already running — start() ignored")
+                    return
+                log.warning(
+                    "conv thread alive but session dead (age=%.0fs) — restarting",
+                    age)
+                restart_mgr, restart_thread = self._manager, self._thread
+                self._manager = None
+                self._thread = None
+        if restart_mgr is not None:
+            try:
+                restart_mgr.stop_event.set()
+            except Exception:
+                pass
+            if restart_thread is not None:
+                restart_thread.join(timeout=self._join_timeout_s)
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 log.info("conv already running — start() ignored")
@@ -87,6 +125,7 @@ class InProcessConsciousHook(ConsciousHook):
             )
             self._manager = mgr
             self._thread = t
+            self._started_at = time.time()
             t.start()
             log.info("conv loop thread started")
 
@@ -95,10 +134,14 @@ class InProcessConsciousHook(ConsciousHook):
             try:
                 self._wait_for_awake_posture(mgr)
                 mgr.run()
-                break  # normal exit
+                if mgr.stop_event.is_set():
+                    break
+                # Vendor abort (session.update failed) often returns, not raises.
+                # Retry so start() is not left owning a dead thread.
+                log.warning("conv run() returned without stop — retry in 5s")
+                time.sleep(5)
             except Exception:
                 log.exception("conv loop crashed; will retry in 5s if not stopped")
-                import time
                 time.sleep(5)  # backoff before retry, to avoid tight loop on persistent error like 403
                 # recreate a fresh manager for retry? but for simplicity, just loop; the stop will exit
                 # Note: the outer thread will keep 'alive' so conscious reports as running

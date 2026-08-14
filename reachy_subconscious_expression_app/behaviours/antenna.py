@@ -35,7 +35,7 @@ import os
 import random
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from ..core.ephemeral_paths import path_for
 from ..core.state_paths import persistent_path
@@ -100,6 +100,89 @@ NOISE_CEIL = float(os.environ.get("REACHY_ANTENNA_NOISE_CEIL", "0.30"))
 MAX_ANGLE = float(os.environ.get("REACHY_ANTENNA_MAX_ANGLE", "1.0"))
 # Treat the ambient file as stale (and hold at rest) after this many seconds.
 STALE_AFTER_S = float(os.environ.get("REACHY_ANTENNA_STALE_S", "30"))
+
+# Skip re-commanding when the live joints (or last commanded pose) are within
+# this many radians of the new target. XL330 antennas hunt around a mechanical
+# stiff / high-torque region if we keep poking a held pose; ~0.08 rad (~4.6°)
+# swallows compliance-drift without swallowing a full noise-band step
+# (0.125 rad at MAX_ANGLE=1.0).
+POSE_DEADBAND_RAD = float(os.environ.get("REACHY_ANTENNA_DEADBAND_RAD", "0.08"))
+
+# Motor-loop poll while a NEW pose is in flight. The subconscious loop itself
+# ticks every 0.1 s (e-stop / queue drain) — that cadence must NOT drive
+# antenna set_target calls.
+DEFAULT_UPDATE_S = 5.0
+# Back-off once we are inside the deadband of the target (settled or hunting
+# around a stiff point). Env floors at UPDATE so hold is never faster.
+DEFAULT_HOLD_S = 20.0
+
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def update_interval_s() -> float:
+    """Seconds between antenna polls while a pose change is in flight."""
+    return max(0.5, _env_float("REACHY_ANTENNA_UPDATE_S", DEFAULT_UPDATE_S))
+
+
+def hold_interval_s() -> float:
+    """Seconds between antenna polls once inside the target deadband."""
+    return max(update_interval_s(), _env_float("REACHY_ANTENNA_HOLD_S", DEFAULT_HOLD_S))
+
+
+def poll_interval_s(*, near_target: bool) -> float:
+    """Adaptive tick: slow while moving, much slower when holding / hunting."""
+    return hold_interval_s() if near_target else update_interval_s()
+
+
+def pose_max_delta(a: Sequence[float], b: Sequence[float]) -> float:
+    """Largest absolute per-joint delta between two antenna poses."""
+    n = min(len(a), len(b))
+    if n == 0 or len(a) != len(b):
+        return float("inf")
+    return max(abs(float(a[i]) - float(b[i])) for i in range(n))
+
+
+def within_deadband(
+    target: Optional[Sequence[float]],
+    reference: Optional[Sequence[float]],
+    *,
+    deadband: Optional[float] = None,
+) -> bool:
+    """True when every joint of ``target`` is within ``deadband`` of ``reference``."""
+    if target is None or reference is None:
+        return False
+    if len(target) != len(reference) or not target:
+        return False
+    db = POSE_DEADBAND_RAD if deadband is None else float(deadband)
+    return pose_max_delta(target, reference) <= db
+
+
+def should_command_pose(
+    target: Optional[Sequence[float]],
+    *,
+    current: Optional[Sequence[float]] = None,
+    last_sent: Optional[Sequence[float]] = None,
+    deadband: Optional[float] = None,
+) -> bool:
+    """Whether to issue ``set_target(antennas=target)``.
+
+    Skip when the live joints (preferred — hunting around a stiff point) or
+    the last commanded pose already sit within the deadband of ``target``.
+    Re-sending a held pose is what makes the XL330s visibly wobble.
+    """
+    if target is None:
+        return False
+    if current is not None and within_deadband(target, current, deadband=deadband):
+        return False
+    if last_sent is not None and within_deadband(target, last_sent, deadband=deadband):
+        return False
+    return True
 
 
 def _read_avg_rms(now: Optional[float] = None) -> Optional[float]:
@@ -242,11 +325,21 @@ class AntennaListener:
         self._pending: Optional[str] = None
         self._pending_n = 0
         self._sent_band: Optional[str] = None  # last band we actually sent a motor command for
+        self._sent_pose: Optional[List[float]] = None
 
     @property
     def band(self) -> str:
         """The class the antenna is currently committed to (post-debounce)."""
         return self._band
+
+    @property
+    def last_sent_pose(self) -> Optional[List[float]]:
+        """Last pose returned for a motor command, or None after reset."""
+        return None if self._sent_pose is None else list(self._sent_pose)
+
+    def mark_sent(self, pose: List[float]) -> None:
+        """Record a pose the motor owner actually issued (deadband reference)."""
+        self._sent_pose = list(pose)
 
     def reset(self) -> None:
         """Drop back to the listening baseline. Called on a wake / activity
@@ -255,6 +348,7 @@ class AntennaListener:
         self._pending = None
         self._pending_n = 0
         self._sent_band = None  # force a motor command on next poll
+        self._sent_pose = None
 
     def _commit(self, raw: str) -> str:
         """Apply debounce hysteresis to a freshly-read class; return the
@@ -300,7 +394,12 @@ class AntennaListener:
         raw = _read_classification(now)
         raw = raw if raw in BAND_ORDER else "silent"
         committed = self._commit(raw)
-        if committed == self._sent_band:
+        pose = self.pose_for_band(committed)
+        # Same band, or the new band's angles sit inside the last command's
+        # deadband: skip — re-sending is what hunts around a stiff point.
+        if committed == self._sent_band or within_deadband(pose, self._sent_pose):
+            self._sent_band = committed
             return None
         self._sent_band = committed
-        return self.pose_for_band(committed)
+        self._sent_pose = list(pose)
+        return pose

@@ -1204,6 +1204,10 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     assert 'data-testid="panel-sleep"' in t
     assert 'data-testid="sleep-wake-pad"' in t
     assert 'data-testid="sleep-listening"' in t
+    assert 'data-testid="sleep-wakeup-toggle"' in t
+    assert 'data-testid="sleep-wakeup-off"' in t
+    assert 'data-testid="sleep-wakeup-on"' in t
+    assert "Off = stay asleep. No wake word, no night noise." in t
     assert 'data-testid="sleep-wake-list"' in t
     assert 'data-testid="sleep-wake-save"' in t
     assert 'data-testid="sleep-wake-inject"' in t
@@ -1500,3 +1504,148 @@ def test_wake_words_thresholds_not_editable_lie():
     assert "beforeunload" in Path(
         "reachy_subconscious_expression_app/webui/static/glance_mode.js"
     ).read_text(encoding="utf-8")
+
+def test_ui_density_spectrum_control(client):
+    """Simple/Operate/Setup control is in the HUD; wake table stays in the DOM."""
+    from pathlib import Path
+    t = client.get("/glance").text
+    assert 'data-testid="ui-density"' in t
+    assert 'data-testid="ui-density-simple"' in t
+    assert 'data-testid="ui-density-operate"' in t
+    assert 'data-testid="ui-density-setup"' in t
+    assert "reachy-ui-density" in t
+    assert "setUiDensity" in t
+    assert 'data-ui-density="simple"' in t
+    # Wake-word table remains in markup (Simple hides via CSS, not details)
+    assert 'data-testid="sleep-wake-list"' in t
+    assert 'data-testid="sleep-wake-pad"' in t
+    # Overnight Wake-up toggle is in markup and must NOT be Simple-hidden
+    assert 'data-testid="sleep-wakeup-toggle"' in t
+    css = Path(
+        "reachy_subconscious_expression_app/webui/static/style.css"
+    ).read_text(encoding="utf-8")
+    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
+    assert hide_at > 0
+    hide_end = css.find("display: none !important;", hide_at)
+    hide_block = css[hide_at:hide_end]
+    assert "sleep-wakeup-toggle" not in hide_block
+    assert "sleep-wakeup-off" not in hide_block
+    assert "<details" in t  # service routes still use details; table is not inside one
+    # E-stop / 3D / killMotors contracts untouched
+    assert 'data-testid="topbar-terminate-motors"' in t
+    assert "killMotors" in t
+    puppet = client.get("/glance?mode=puppet").text
+    assert 'id="reachy-3d"' in puppet
+    settings = client.get("/settings").text
+    assert 'data-testid="ui-density"' in settings
+    assert 'data-testid="settings-subnav"' in settings
+
+
+def test_glance_3d_stage_variants():
+    """Simple defaults to kiosk without ?stage=; faceplate/cockpit stay overrides."""
+    from pathlib import Path
+    base = Path(
+        "reachy_subconscious_expression_app/webui/templates/base.html"
+    ).read_text(encoding="utf-8")
+    glance = Path(
+        "reachy_subconscious_expression_app/webui/templates/glance.html"
+    ).read_text(encoding="utf-8")
+    css = Path(
+        "reachy_subconscious_expression_app/webui/static/style.css"
+    ).read_text(encoding="utf-8")
+    assert 'get("stage")' in base or "get('stage')" in base
+    assert ":data-stage=" in base
+    # Absent ?stage= + Simple density -> kiosk (FOUC + Alpine + density switch)
+    assert 'if (d === "simple") v = "kiosk"' in base
+    assert "return 'kiosk'" in base
+    assert "level === 'simple' ? 'kiosk' : ''" in base
+    # Operate/Setup must not inherit kiosk when the query is absent
+    assert "if (d === 'operate' || d === 'setup') return ''" in base
+    assert 'data-testid="glance-stage"' in glance
+    assert glance.count('<canvas id="reachy-3d"') == 1
+    assert "robot_3d.js" in glance
+    for name in ("faceplate", "cockpit", "kiosk"):
+        assert f'data-stage="{name}"' in css
+    assert 'data-testid="topbar-terminate-motors"' in base
+    assert "killMotors" in base
+    assert 'data-testid="sleep-wakeup-toggle"' in glance
+    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
+    hide_end = css.find("display: none !important;", hide_at)
+    assert "sleep-wakeup-toggle" not in css[hide_at:hide_end]
+
+
+
+def test_simple_kiosk_refined():
+    """Kiosk Simple: camera poster, Hang up only in-call, quiet chrome."""
+    from pathlib import Path
+    base = Path(
+        "reachy_subconscious_expression_app/webui/templates/base.html"
+    ).read_text(encoding="utf-8")
+    glance = Path(
+        "reachy_subconscious_expression_app/webui/templates/glance.html"
+    ).read_text(encoding="utf-8")
+    css = Path(
+        "reachy_subconscious_expression_app/webui/static/style.css"
+    ).read_text(encoding="utf-8")
+    r3d = Path(
+        "reachy_subconscious_expression_app/webui/static/robot_3d.js"
+    ).read_text(encoding="utf-8")
+    gm = Path(
+        "reachy_subconscious_expression_app/webui/static/glance_mode.js"
+    ).read_text(encoding="utf-8")
+
+    assert 'if (d === "simple") v = "kiosk"' in base
+    assert "return 'kiosk'" in base
+
+    assert 'data-testid="glance-stage-poster"' in glance
+    assert 'id="reachy-stage-poster"' in glance
+    assert glance.count('<canvas id="reachy-3d"') == 1
+    assert "armPosterFallback" in r3d
+    assert "POSTER_FALLBACK_MS" in r3d
+    assert "/guard/latest_capture" in r3d
+    assert "/camera/latest" in r3d
+    assert "/camera/capture" in r3d
+    assert "topbar-thumb-img" in r3d
+    assert "shouldBoot3d" in r3d
+    assert "kioskHero" in r3d
+
+    chat = gm[gm.find("chatLive()"): gm.find("lifecycleConfirmed()")]
+    assert "c.alive" in chat
+    assert "session_id" in chat
+    assert "s === 'listening'" not in chat
+    assert 'data-testid="simple-primary-active"' in glance
+    prim = glance.split("simple-primary-active", 1)[1][:500]
+    assert 'x-show="chatLive()"' in prim
+
+    assert 'data-testid="ui-density"' in base
+    assert 'html[data-ui-density="simple"] .ui-density' in css
+    btn = css.find('html[data-ui-density="simple"] .ui-density__btn')
+    assert btn > 0
+    assert "text-transform: uppercase" in css[btn: btn + 500]
+    assert 'header.hud-bar:hover [data-testid="topbar-settings"]' not in css
+    hide_at = css.find('html[data-ui-density="simple"] .hud-island--sound')
+    hide_end = css.find("display: none !important;", hide_at)
+    assert "topbar-settings" not in css[hide_at: hide_end]
+
+    home = css.find('html[data-ui-density="simple"] [data-testid="topbar-home"]')
+    assert home > 0
+    assert "display: none" in css[home: home + 280]
+    guard = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-guard"]'
+    )
+    assert guard > 0
+    assert "min-height: 44px" in css[guard: guard + 600]
+
+    kiosk_status = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell__status'
+    )
+    assert kiosk_status > 0
+    assert "display: none" in css[kiosk_status: kiosk_status + 180]
+    assert "mode-tab__badge--now" in css
+    assert 'class="brand__product"' in base
+
+    assert 'data-testid="topbar-terminate-motors"' in base
+    assert "killMotors" in base
+    assert 'data-testid="sleep-wakeup-toggle"' in glance
+    assert 'data-testid="ui-density-operate"' in base
+    assert 'data-testid="ui-density-setup"' in base

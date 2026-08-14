@@ -22,8 +22,8 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from fastapi import Form
-from fastapi.responses import JSONResponse
+from fastapi import Form, Request
+from fastapi.responses import JSONResponse, Response
 
 # NOTE: three dots — live_contracts is a top-level module of the app package
 # (reachy_subconscious_expression_app.live_contracts), the SAME module object
@@ -334,3 +334,151 @@ def register(app) -> None:
         except Exception as e:
             log.exception("simulate_text request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    # ---------- look-at / live camera (sidecar → guardian verb) --------------
+
+    async def _read_look_at_query(request: Request) -> str:
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ctype:
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            if isinstance(body, dict):
+                return str(body.get("query") or body.get("label") or "")
+        try:
+            form = await request.form()
+            return str(form.get("query") or form.get("label") or "")
+        except Exception:
+            return ""
+
+    @app.post("/look_at", tags=["control"], dependencies=_FAMILY,
+              responses={400: _ERR_400,
+                         500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def look_at(request: Request) -> JSONResponse:
+        """Locate ``query``: current frame, then a yaw/pitch seek if needed.
+
+        The WebUI never drives motors. Writes ``look_at:<query>`` for the
+        guardian (or patrol, if Guard owns motors) and polls the result file
+        until status is ``done`` (or timeout).
+        """
+        query = (await _read_look_at_query(request)).strip()
+        if not query:
+            return JSONResponse(
+                {"ok": False, "reason": "empty_query",
+                 "error": "query must not be empty"},
+                status_code=400)
+        started = time.time()
+        live_contracts.write_look_at_result({
+            "ok": False, "reason": "pending", "status": "pending",
+            "query": query, "ts": started,
+        })
+        try:
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_LOOK_AT, arg=query)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+        except Exception as e:
+            log.exception("look_at request write failed")
+            return JSONResponse({"ok": False, "reason": "queue_failed",
+                                 "error": str(e), "query": query},
+                                status_code=500)
+        _write_activity_marker(f"UI: look at {query}")
+        # Default wait=0: return as soon as the verb is queued so this
+        # worker is not pinned for a 2-minute seek (GET /look_at stays live).
+        # wait=1 (or a positive seconds budget) polls until status=done.
+        wait_raw = request.query_params.get("wait", "0")
+        try:
+            wait_s = float(wait_raw)
+        except (TypeError, ValueError):
+            wait_s = 0.0
+        if wait_s <= 0:
+            return JSONResponse({
+                "ok": True, "accepted": True, "status": "pending",
+                "query": query, "poll": "/look_at",
+            })
+        deadline = time.monotonic() + min(180.0, max(0.2, wait_s))
+        last = None
+        _busy = ("pending", "seeking", "loading")
+        while time.monotonic() < deadline:
+            last = live_contracts.read_look_at_result()
+            if isinstance(last, dict):
+                ts = float(last.get("ts") or 0.0)
+                status = str(last.get("status") or "")
+                reason = str(last.get("reason") or "")
+                in_flight = status in _busy or reason in _busy
+                if ts >= started - 0.05 and not in_flight:
+                    last.setdefault("query", query)
+                    return JSONResponse(last)
+            time.sleep(0.2)
+        body = last if isinstance(last, dict) else {}
+        body.update({"ok": False, "reason": "timeout", "query": query})
+        return JSONResponse(body)
+
+    @app.get("/look_at", tags=["control"], dependencies=_FAMILY)
+    async def look_at_last() -> JSONResponse:
+        """Last look-at outcome (may be stale)."""
+        got = live_contracts.read_look_at_result()
+        if not got:
+            return JSONResponse({"ok": False, "reason": "none"})
+        return JSONResponse(got)
+
+    @app.get("/camera/latest.jpg", tags=["control"], dependencies=_FAMILY)
+    async def camera_latest_jpg() -> Response:
+        """Latest published camera JPEG (look-at / capture / guard)."""
+        frame = live_contracts.read_camera_frame()
+        if not frame:
+            return JSONResponse(
+                {"ok": False, "reason": "no_frame"}, status_code=404)
+        age = live_contracts.camera_frame_age_s()
+        headers = {"Cache-Control": "no-store"}
+        if age is not None:
+            headers["X-Frame-Age-S"] = f"{age:.1f}"
+        return Response(content=frame, media_type="image/jpeg", headers=headers)
+
+    @app.get("/camera/latest", tags=["control"], dependencies=_FAMILY)
+    async def camera_latest_meta() -> JSONResponse:
+        age = live_contracts.camera_frame_age_s()
+        frame = live_contracts.read_camera_frame()
+        return JSONResponse({
+            "ok": frame is not None,
+            "age_s": age,
+            "stale": (age is None) or (age > 15.0),
+            "bytes": len(frame) if frame else 0,
+            "url": "/camera/latest.jpg",
+        })
+
+    @app.post("/camera/capture", tags=["control"], dependencies=_FAMILY)
+    async def camera_capture() -> JSONResponse:
+        """Ask the guardian to publish one live frame. No motors."""
+        before = live_contracts.camera_frame_age_s()
+        before_t = time.time()
+        try:
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_CAPTURE)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+        except Exception as e:
+            return JSONResponse(
+                {"ok": False, "error": str(e)}, status_code=500)
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            age = live_contracts.camera_frame_age_s()
+            if age is not None and age < 3.0:
+                # Prefer a frame newer than this request.
+                p = live_contracts.camera_frame_file()
+                try:
+                    if p.stat().st_mtime >= before_t - 0.2:
+                        return JSONResponse({
+                            "ok": True, "age_s": age,
+                            "url": "/camera/latest.jpg",
+                        })
+                except OSError:
+                    pass
+            time.sleep(0.2)
+        return JSONResponse({
+            "ok": False, "reason": "timeout",
+            "age_s": live_contracts.camera_frame_age_s(),
+            "url": "/camera/latest.jpg",
+        })

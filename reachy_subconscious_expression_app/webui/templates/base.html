@@ -6,9 +6,82 @@
   <title>Reachy Subconscious Expression — {{ page_label or (page|capitalize) }}</title>
   <link rel="stylesheet" href="/static/style.css">
   <style>[data-is-simple-live="true"] .settings-only { display: none !important; }</style>
+  <script>
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("density");
+      var v = (q === "simple" || q === "operate" || q === "setup") ? q : null;
+      if (!v) {
+        try { v = localStorage.getItem("reachy-ui-density"); } catch (e2) { v = null; }
+      }
+      if (v !== "simple" && v !== "operate" && v !== "setup") v = "simple";
+      document.documentElement.setAttribute("data-ui-density", v);
+    } catch (e) {
+      document.documentElement.setAttribute("data-ui-density", "simple");
+    }
+  })();
+  </script>
+  <script>
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("stage");
+      var v = (q === "faceplate" || q === "cockpit" || q === "kiosk") ? q : "";
+      if (!v) {
+        var d = document.documentElement.getAttribute("data-ui-density") || "simple";
+        if (d === "simple") v = "kiosk";
+      }
+      if (v) document.documentElement.setAttribute("data-stage", v);
+    } catch (e) {}
+  })();
+  </script>
 </head>
-<body data-is-simple-live="{{ 'true' if is_simple_live else 'false' }}" x-data="{
+<body data-is-simple-live="{{ 'true' if is_simple_live else 'false' }}" data-in-settings="{{ 'true' if in_settings else 'false' }}" data-ui-density="simple" :data-ui-density="uiDensity" :data-stage="uiStage || false" x-data="{
     wsState: null,
+    uiDensity: (function () {
+      try {
+        var q = new URLSearchParams(location.search).get('density');
+        if (q === 'simple' || q === 'operate' || q === 'setup') return q;
+        var s = localStorage.getItem('reachy-ui-density');
+        if (s === 'simple' || s === 'operate' || s === 'setup') return s;
+      } catch (e) {}
+      return 'simple';
+    })(),
+    uiStage: (function () {
+      try {
+        var q = new URLSearchParams(location.search).get('stage');
+        if (q === 'faceplate' || q === 'cockpit' || q === 'kiosk') return q;
+      } catch (e) {}
+      try {
+        var d = new URLSearchParams(location.search).get('density');
+        if (d !== 'simple' && d !== 'operate' && d !== 'setup') {
+          d = localStorage.getItem('reachy-ui-density');
+        }
+        if (d === 'operate' || d === 'setup') return '';
+      } catch (e) {}
+      return 'kiosk';
+    })(),
+    setUiDensity(level) {
+      if (level !== 'simple' && level !== 'operate' && level !== 'setup') return;
+      this.uiDensity = level;
+      try { localStorage.setItem('reachy-ui-density', level); } catch (e) {}
+      try { document.documentElement.setAttribute('data-ui-density', level); } catch (e) {}
+      try {
+        var q = new URLSearchParams(location.search).get('stage');
+        var forced = (q === 'faceplate' || q === 'cockpit' || q === 'kiosk') ? q : '';
+        var stage = forced || (level === 'simple' ? 'kiosk' : '');
+        this.uiStage = stage;
+        if (stage) document.documentElement.setAttribute('data-stage', stage);
+        else document.documentElement.removeAttribute('data-stage');
+      } catch (e) {}
+      var path = location.pathname || '/';
+      if (level === 'setup' && path !== '/settings') {
+        location.href = this._url('/settings');
+        return;
+      }
+      if ((level === 'simple' || level === 'operate') && document.body.getAttribute('data-in-settings') === 'true') {
+        location.href = this._url('/glance');
+      }
+    },
     killBusy: false,
     killMsg: null,
     killPending: false,
@@ -476,23 +549,30 @@
   window.reachyFetch = function (p, init) { return fetch(window.reachyUrl(p), init); };
   </script>
   <a class="skip-link" href="#main-content">Skip to main content</a>
-  <header>
-    <div class="brand" title="Reachy Subconscious Expression">
-      <h1>Reachy Subconscious Expression</h1>
-      <span class="version">v0.0.1</span>
+  <header class="hud-bar">
+    <div class="hud-island hud-island--id">
+    <div class="brand" title="Reachy">
+      <h1>
+        <span class="brand__product">Reachy</span>
+        <span class="brand__rest" x-cloak
+              x-show="personaName() || (wsState && wsState.signals && wsState.signals.current_state)">
+          <span class="brand__persona" x-text="personaName() || '—'"></span>
+          <span class="brand__sep" aria-hidden="true">·</span>
+          <span class="brand__state"
+                x-text="(wsState && wsState.signals && wsState.signals.current_state)
+                  ? String(wsState.signals.current_state).toLowerCase()
+                  : '…'"></span>
+        </span>
+      </h1>
+      <span class="version sr-only">v0.0.1</span>
     </div>
-
-    <!-- M75 — global quick-access bar: live noise ticker + always-on e-stop.
-         Present on every page (lives in base.html), so the kill is one click
-         away no matter where the operator is. -->
-    {# Do not x-cloak the whole bar — e-stop/home must paint before Alpine. #}
-    <div class="topbar-actions">
       <span class="topbar-ws" x-cloak
             data-testid="topbar-ws-status"
             :class="wsConnected ? 'topbar-ws--ok' : 'topbar-ws--down'"
             :title="wsConnected ? 'Live WebSocket connected' : 'Live WebSocket reconnecting…'"
-            :aria-label="wsConnected ? 'Live connection' : 'Offline, reconnecting'"
-            x-text="wsConnected ? 'live' : 'offline'"></span>
+            :aria-label="wsConnected ? 'Live connection' : 'Offline, reconnecting'">
+        <span class="sr-only" x-text="wsConnected ? 'live' : 'offline'"></span>
+      </span>
       {% if topbar_thumb %}
       <!-- M94 — most-recent guard-camera capture, polled gently (15 s) from
            the read-only /guard/latest_capture route; clicks through to the
@@ -514,34 +594,42 @@
       </a>
       <script defer src="/static/topbar_thumb.js"></script>
       {% endif %}
-      <span class="noise-ticker" x-cloak
-            data-testid="topbar-noise-ticker"
-            :class="(wsState && wsState.ambient_noise) ? '' : 'noise-ticker--empty'"
-            :style="(wsState && wsState.ambient_noise)
-              ? (`color:${noiseColor(wsState.ambient_noise.classification)}; border-color:${noiseColor(wsState.ambient_noise.classification)}`)
-              : ''"
-            :title="(wsState && wsState.ambient_noise)
-              ? ('Room audio · RMS ' + (wsState.ambient_noise.rms_now||0).toFixed(3)
-                 + ' · affects auto-quiet & announce timing')
-              : 'Room audio waiting for live state'">
-        <span class="noise-dot"
-              :class="(wsState && wsState.ambient_noise && wsState.ambient_noise.classification === 'loud') ? 'noise-dot--loud' : ''"
-              :style="(wsState && wsState.ambient_noise)
-                ? (`background:${noiseColor(wsState.ambient_noise.classification)}`)
-                : 'background:var(--muted)'"></span>
-        <span x-text="(wsState && wsState.ambient_noise)
-          ? ('Room: ' + wsState.ambient_noise.classification)
-          : 'Room: …'"></span>
-      </span>
       {# Home — Operating Mode (tabless shell; always one click away). #}
       <a :href="_url('/glance')" href="/glance" class="btn topbar-icon-btn{{ ' active' if page == 'glance' else '' }}"
          data-testid="topbar-home"
          title="Operating Mode — Sleep / Active / Guard / Puppet (keys 1–4)"
          aria-label="Operating Mode home"
          {% if page == 'glance' %}aria-current="page"{% endif %}>
-        <span aria-hidden="true">🤖</span>
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </a>
+      <div class="ui-density" data-testid="ui-density" role="group" aria-label="UI experience">
+        <button type="button" class="ui-density__btn"
+                data-testid="ui-density-simple"
+                :class="uiDensity === 'simple' ? 'ui-density__btn--on' : ''"
+                :aria-pressed="uiDensity === 'simple' ? 'true' : 'false'"
+                title="Simple home — identity, modes, one action"
+                @click="setUiDensity('simple')">Simple</button>
+        <button type="button" class="ui-density__btn"
+                data-testid="ui-density-operate"
+                :class="uiDensity === 'operate' ? 'ui-density__btn--on' : ''"
+                :aria-pressed="uiDensity === 'operate' ? 'true' : 'false'"
+                title="Operate — full operator HUD"
+                @click="setUiDensity('operate')">Operate</button>
+        <button type="button" class="ui-density__btn"
+                data-testid="ui-density-setup"
+                :class="uiDensity === 'setup' ? 'ui-density__btn--on' : ''"
+                :aria-pressed="uiDensity === 'setup' ? 'true' : 'false'"
+                title="Setup — settings"
+                @click="setUiDensity('setup')">Setup</button>
+      </div>
+    </div>
 
+    <!-- M75 — global quick-access bar: live noise ticker + always-on e-stop.
+         Present on every page (lives in base.html), so the kill is one click
+         away no matter where the operator is. -->
+    {# Do not x-cloak the whole bar — e-stop/home must paint before Alpine. #}
+    <div class="topbar-actions">
+      <div class="hud-island hud-island--sound">
       {# Dual-audio: announcement TTS toggle (+ light Voice deep link) + SFX. #}
       <div class="topbar-announce" data-testid="topbar-announce">
         <button type="button" class="btn topbar-audio-btn"
@@ -555,12 +643,13 @@
                   ? 'Announce speech on — notifications & greets speak (N). Voice settings via link.'
                   : 'Announce speech off — notifications silent (N). Voice settings via link.'"
                 @click="toggleAnnounce()">
-          <span x-text="!audioReady() ? 'Announce · …' : (announceOn() ? 'Announce · on' : 'Announce · off')"></span>
+          <span class="topbar-audio-btn__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg></span>
+          <span class="sr-only" x-text="!audioReady() ? 'Announce · …' : (announceOn() ? 'Announce · on' : 'Announce · off')"></span>
         </button>
         <a :href="_url('/voice')" href="/voice" class="btn topbar-audio-btn topbar-announce__voice"
            data-testid="topbar-announce-voice"
            title="Voice settings — TTS engines & announce voice"
-           aria-label="Voice settings">Voice</a>
+           aria-label="Voice settings"><span class="topbar-audio-btn__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></span><span class="sr-only">Voice</span></a>
       </div>
       <div class="topbar-sfx" data-testid="topbar-sfx"
            @keydown.escape.window="sfxMenuOpen = false"
@@ -575,7 +664,8 @@
                 aria-label="Animation sound effects — click to cycle"
                 :title="'Animation SFX — ' + sfxBtnLabel() + ' (click cycles · X · ▾ for menu)'"
                 @click="cycleSfx()">
-          <span x-text="!audioReady() ? 'SFX · …' : sfxBtnLabel()"></span>
+          <span class="topbar-audio-btn__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></span>
+          <span class="sr-only" x-text="!audioReady() ? 'SFX · …' : sfxBtnLabel()"></span>
         </button>
         <button type="button" class="btn topbar-audio-btn topbar-sfx__menu-btn"
                 data-testid="topbar-sfx-menu-btn"
@@ -586,7 +676,7 @@
                 title="SFX menu"
                 :disabled="audioBusy || !audioReady()"
                 @click="sfxMenuOpen = !sfxMenuOpen">
-          <span aria-hidden="true">▾</span>
+          <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div class="topbar-sfx__menu" x-show="sfxMenuOpen" x-cloak
              id="topbar-sfx-menu-el"
@@ -624,7 +714,8 @@
       {# Speaker PCM volume (ALSA). Distinct from SFX mute-all / night schedule. #}
       <div class="topbar-volume" data-testid="topbar-volume"
            :title="'Speaker volume (ALSA) — ' + volumeLabel() + (speakersMuted() ? ' · mute-all latched' : '')">
-        <label class="topbar-volume__label" for="topbar-volume-slider"
+        <span class="topbar-volume__icon" aria-hidden="true"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></span>
+        <label class="topbar-volume__label sr-only" for="topbar-volume-slider"
                data-testid="topbar-volume-label"
                x-text="volumeLabel()"></label>
         <input type="range" class="topbar-volume__slider setting-control"
@@ -643,7 +734,28 @@
             x-show="audioMsg" x-cloak
             :class="audioMsgOk ? 'topbar-audio-msg--ok' : 'topbar-audio-msg--err'"
             x-text="audioMsg"></span>
+      </div>
 
+      <div class="hud-island hud-island--safety">
+      <span class="noise-ticker" x-cloak
+            data-testid="topbar-noise-ticker"
+            :class="(wsState && wsState.ambient_noise) ? '' : 'noise-ticker--empty'"
+            :style="(wsState && wsState.ambient_noise)
+              ? (`color:${noiseColor(wsState.ambient_noise.classification)}; border-color:${noiseColor(wsState.ambient_noise.classification)}`)
+              : ''"
+            :title="(wsState && wsState.ambient_noise)
+              ? ('Room audio · RMS ' + (wsState.ambient_noise.rms_now||0).toFixed(3)
+                 + ' · affects auto-quiet & announce timing')
+              : 'Room audio waiting for live state'">
+        <span class="noise-dot"
+              :class="(wsState && wsState.ambient_noise && wsState.ambient_noise.classification === 'loud') ? 'noise-dot--loud' : ''"
+              :style="(wsState && wsState.ambient_noise)
+                ? (`background:${noiseColor(wsState.ambient_noise.classification)}`)
+                : 'background:var(--muted)'"></span>
+        <span class="noise-ticker__label" x-text="(wsState && wsState.ambient_noise)
+          ? ('Room: ' + wsState.ambient_noise.classification)
+          : 'Room: …'"></span>
+      </span>
       <!-- Notification bell with pending count sticker. Click opens list of
            recent/pending (upcoming) notifications from /notify/pending.
            Badge driven live from wsState.queue (which includes pending + urgent_pending). -->
@@ -657,7 +769,7 @@
               :title="(wsState && wsState.queue && (wsState.queue.pending||0) > 0)
                 ? ('Notifications — ' + wsState.queue.pending + ' pending (B)')
                 : 'Notifications — none pending (B)'">
-        <span aria-hidden="true">🔔</span>
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
         <span x-show="wsState && wsState.queue && wsState.queue.pending > 0"
               class="notif-badge"
               x-text="(wsState && wsState.queue && wsState.queue.pending) || 0"
@@ -670,7 +782,7 @@
               @click="hangUpChat()"
               aria-label="Hang up conversation"
               title="End conversation, keep awake (H)">
-        <span aria-hidden="true">📵</span>
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="22" x2="2" y1="2" y2="22"/></svg>
         <span class="topbar-icon-label">Hang up</span>
       </button>
       {# Activity diary — dedicated history page, not a main tab. #}
@@ -679,16 +791,23 @@
          title="Activity diary — expression history &amp; head-pose curation"
          aria-label="Activity diary"
          {% if page == 'diary' %}aria-current="page"{% endif %}>
-        <span aria-hidden="true">📓</span>
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
       </a>
       <a :href="_url('/settings')" href="/settings" class="btn topbar-icon-btn{{ ' active' if in_settings else '' }}"
          data-testid="topbar-settings"
          title="Settings"
          aria-label="Settings"
          {% if in_settings %}aria-current="page"{% endif %}>
-        <span aria-hidden="true">⚙</span>
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         <span class="topbar-icon-label">Settings</span>
       </a>
+      <details class="topbar-cheatsheet">
+        <summary class="btn topbar-icon-btn topbar-cheatsheet__sum" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></summary>
+        <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
+              title="Keyboard shortcuts when not typing (1–4 modes on Home only)">
+          E stop · H hangup · 1–4 Home · N announce · X sfx · Q quiet · B notifs
+        </span>
+      </details>
       <button type="button" class="btn-estop"
               data-testid="topbar-terminate-motors"
               :disabled="killBusy"
@@ -697,12 +816,13 @@
               :aria-label="killBusy ? 'Terminating motors…' : 'Terminate motors immediately'"
               title="Disable motors immediately — no animation (e-stop · E)">
         <span class="estop-dot" aria-hidden="true"></span>
-        <span class="estop-label-full" x-text="killBusy ? 'terminating…' : 'Terminate motors'"></span>
-        <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'STOP'"></span>
+        <span class="estop-label-full" x-text="killBusy ? '…' : 'E-STOP'"></span>
+        <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'E-STOP'"></span>
       </button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
             :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
+      </div>
     </div>
 
     {# Compact live chips: lifecycle + persona + last announce + quiet. #}
@@ -710,7 +830,7 @@
       <span class="ws-dot" :class="wsConnected ? '' : 'ws-dot--down'"
             :title="wsConnected ? 'live' : 'offline'"></span>
       <template x-if="wsState && wsState.signals && wsState.signals.current_state">
-        <span class="chip"
+        <span class="chip chip--lifecycle"
               :class="(() => { const s = String(wsState.signals.current_state).toUpperCase(); if (s === 'SLEEPING') return 'chip--sleeping'; if (!s || s === 'UNKNOWN') return ''; return 'chip--awake'; })()"
               x-text="wsState.signals.current_state.toLowerCase()"></span>
       </template>
@@ -751,10 +871,6 @@
         <span class="chip chip--estop" data-testid="topbar-estop-latch"
               title="Motors de-energized (e-stop or nap) — wake or Active re-energizes">motors off</span>
       </template>
-      <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
-            title="Keyboard shortcuts when not typing (1–4 modes on Home only)">
-        E stop · H hangup · 1–4 Home · N announce · X sfx · Q quiet · B notifs
-      </span>
     </div>
   </header>
 
@@ -768,11 +884,13 @@
        title="Back to Operating Mode">← Home</a>
     <span class="nav-sep">|</span>
     {% for group_label, group_items in settings_nav %}
-      <span class="nav-group-label">{{ group_label }}</span>
-      {% for slug, label in group_items %}
-        <a :href="_url('/{{ slug }}')" href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}"
-           data-testid="settings-link-{{ slug }}">{{ label }}</a>
-      {% endfor %}
+      <span class="nav-group">
+        <span class="nav-group-label">{{ group_label }}</span>
+        {% for slug, label in group_items %}
+          <a :href="_url('/{{ slug }}')" href="/{{ slug }}" class="{{ 'active' if page == slug else '' }}"
+             data-testid="settings-link-{{ slug }}">{{ label }}</a>
+        {% endfor %}
+      </span>
       {% if not loop.last %}<span class="nav-sep">|</span>{% endif %}
     {% endfor %}
   </nav>

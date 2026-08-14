@@ -81,6 +81,8 @@ def test_uat_body_xdata_has_no_double_quotes(client):
     # Find intended close }\" x-init
     i = m.start() + len('x-data="')
     close = body.find('}" x-init=', i)
+    if close < 0:
+        close = body.find('}">', i)
     assert close > i
     chunk = body[i:close + 1]
     assert '"' not in chunk, "double-quote inside body x-data breaks Alpine"
@@ -189,6 +191,9 @@ def test_uat_sleep_mode_hosts_wake_word_pad(client):
         "sleep-wake-list",
         "sleep-wake-route-legend",
         "sleep-listening",
+        "sleep-wakeup-toggle",
+        "sleep-wakeup-off",
+        "sleep-wakeup-on",
         "sleep-wake-save",
     ):
         assert f'data-testid="{tid}"' in t, tid

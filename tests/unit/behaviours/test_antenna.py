@@ -227,3 +227,73 @@ def test_pose_two_elements():
     lis = ant.AntennaListener()
     pose = lis.pose_for_current_noise()
     assert isinstance(pose, list) and len(pose) == 2
+
+# ---- deadband + adaptive tick (stiff-point hunting) ---------------------
+
+
+def test_repeat_pose_for_current_noise_skips_motor_command(ambient_file, monkeypatch):
+    monkeypatch.setenv("REACHY_ANTENNA_BAND_DEBOUNCE", "1")
+    _write_ambient(ambient_file, classification="loud")
+    lis = ant.AntennaListener()
+    first = lis.pose_for_current_noise()
+    assert first is not None and len(first) == 2
+    assert lis.pose_for_current_noise() is None
+    assert lis.pose_for_current_noise() is None
+
+
+def test_reset_allows_a_fresh_command(ambient_file, monkeypatch):
+    monkeypatch.setenv("REACHY_ANTENNA_BAND_DEBOUNCE", "1")
+    _write_ambient(ambient_file, classification="silent")
+    lis = ant.AntennaListener()
+    assert lis.pose_for_current_noise() is not None
+    assert lis.pose_for_current_noise() is None
+    lis.reset()
+    assert lis.pose_for_current_noise() is not None
+
+
+def test_within_deadband_true_at_and_inside_threshold(monkeypatch):
+    monkeypatch.setattr(ant, "POSE_DEADBAND_RAD", 0.08)
+    target = [-0.50, 0.50]
+    assert ant.within_deadband(target, [-0.50, 0.50]) is True
+    assert ant.within_deadband(target, [-0.55, 0.57]) is True  # max delta 0.07
+    assert ant.within_deadband(target, [-0.50, 0.59]) is False  # 0.09 > 0.08
+    assert ant.within_deadband(target, None) is False
+    assert ant.within_deadband(None, target) is False
+
+
+def test_should_command_pose_skips_when_current_near_target():
+    target = [-0.50, 0.50]
+    # Hunting around a stiff point: live joints chatter inside the deadband.
+    assert ant.should_command_pose(target, current=[-0.53, 0.54]) is False
+    # Far from target: must command.
+    assert ant.should_command_pose(target, current=[-0.10, 0.10]) is True
+    # Last-sent hold: don't poke the same pose again.
+    assert ant.should_command_pose(target, last_sent=[-0.50, 0.50]) is False
+    assert ant.should_command_pose(None, current=target) is False
+
+
+def test_should_command_pose_current_wins_over_stale_last_sent():
+    target = [-0.75, 0.75]
+    # last_sent is far (would command) but live joints are already there.
+    assert ant.should_command_pose(
+        target, current=[-0.76, 0.74], last_sent=[-0.50, 0.50]
+    ) is False
+
+
+def test_poll_interval_slows_when_near_target(monkeypatch):
+    monkeypatch.setenv("REACHY_ANTENNA_UPDATE_S", "5.0")
+    monkeypatch.setenv("REACHY_ANTENNA_HOLD_S", "20.0")
+    assert ant.poll_interval_s(near_target=False) == pytest.approx(5.0)
+    assert ant.poll_interval_s(near_target=True) == pytest.approx(20.0)
+    # Hold must never be faster than the move tick.
+    monkeypatch.setenv("REACHY_ANTENNA_HOLD_S", "1.0")
+    assert ant.poll_interval_s(near_target=True) == pytest.approx(5.0)
+
+
+def test_adjacent_bands_exceed_deadband_so_they_still_move(monkeypatch):
+    monkeypatch.setattr(ant, "MAX_ANGLE", 1.0)
+    monkeypatch.setattr(ant, "POSE_DEADBAND_RAD", 0.08)
+    lis = ant.AntennaListener()
+    silent = lis.pose_for_band("silent")
+    quiet = lis.pose_for_band("quiet")
+    assert ant.within_deadband(quiet, silent) is False

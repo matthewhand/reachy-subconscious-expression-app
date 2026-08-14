@@ -27,6 +27,13 @@ def test_active_detection_registered():
     )
 
 
+def test_look_at_paths_registered():
+    assert "look_at_request" in known_names()
+    assert "look_at_result" in known_names()
+    assert str(default_for("look_at_request")).endswith("look-at-request.json")
+    assert str(default_for("look_at_result")).endswith("look-at-result.json")
+
+
 def test_env_override_conv_alive(monkeypatch, tmp_path):
     p = tmp_path / "alive"
     monkeypatch.setenv("REACHY_CONV_ALIVE_FILE", str(p))

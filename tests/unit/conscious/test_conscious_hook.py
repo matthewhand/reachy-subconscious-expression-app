@@ -66,6 +66,19 @@ def test_double_start_is_idempotent(monkeypatch):
     h.stop()
 
 
+def test_start_restarts_zombie_session(monkeypatch, tmp_path):
+    """Thread alive but no conv-alive heartbeat past grace → restart."""
+    monkeypatch.setenv("REACHY_CONV_ALIVE_FILE", str(tmp_path / "conv-alive"))
+    monkeypatch.setattr(hook_mod, "_START_GRACE_S", 0.05)
+    h = _hook(monkeypatch)
+    h.start()
+    _FakeConvManager.instances[0].ran.wait(timeout=2.0)
+    time.sleep(0.08)
+    h.start()
+    assert len(_FakeConvManager.instances) == 2
+    h.stop()
+
+
 def test_stop_when_not_running_is_safe(monkeypatch):
     h = _hook(monkeypatch)
     h.stop()  # must not raise

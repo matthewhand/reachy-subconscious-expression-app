@@ -23,6 +23,12 @@ mic + speaker + motors + LLM** — but with a handful of key differences
 that make conversations feel snappier and richer, let the robot stand
 watch, and keep it easy to extend.
 
+**Operator home is `/glance`** (Sleep / Active / Guard / Puppet). Simple
+density is the kiosk default. There is no Overview tab and no 12 Live
+tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
+Guard lock-on). This tree is on `feat/webui-makeover` and is **not
+pushed**.
+
 ## What's different vs. the stock conversation app
 
 **1. Conversation feels snappier because motion is offloaded.** The stock
@@ -91,10 +97,11 @@ patrol stays the only thing driving the motors. Built for an unattended
 trip: if the camera ever stalls to black frames it **re-acquires the feed
 itself**, and the live view is **refreshed continuously** between pans so
 watching from afar stays smooth. **Privacy is gated by design:** the
-WebUI's live guard camera stream (on its own **Guard tab**, alongside the
-arm-on-boot switch and the gallery of everything the patrol saw) returns
-*nothing* — HTTP 403, re-checked on every single frame — unless guard mode
-is actually engaged. No watch, no video.
+WebUI's live guard camera stream (Glance → Guard on the mode pad — not a
+separate Live tab) returns *nothing* — HTTP 403, re-checked on every
+single frame — unless guard mode is actually engaged. No watch, no video.
+Recent captures sit on that same Guard panel; the full gallery lives
+under Settings.
 
 **4. Extensible without forking.** Plug-in surfaces, all configurable
 from the WebUI on port 8082:
@@ -128,11 +135,13 @@ from the WebUI on port 8082:
     --host 0.0.0.0 --port 8082
 ```
 
-Open `http://<robot-ip>:8082` — you'll land on the Overview tab (live 3D
-Reachy + the persona / wake-word map: who wakes from which word, in which
-voice). The
-[user guide in the docs repo](../reachy-boot/USER_GUIDE.md) walks all
-12 tabs with screenshots + common workflows.
+Open `http://<robot-ip>:8082` — you'll land on **Glance** (`/glance`): the
+Operating Mode pad (**Sleep / Active / Guard / Puppet**). The WebUI is
+glance-first. Deeper knobs live under **Settings — Core**. **Signals** is
+monitoring-only (ambient, auto-quiet history, motor line — the 2D HUD is
+not rendered). The
+[user guide in the docs repo](../reachy-boot/USER_GUIDE.md) is glance-first
+(banner + screenshot sweep) and walks common workflows.
 
 ## Two deploy modes
 
@@ -184,8 +193,9 @@ motor groups (base / head / antenna) each one drives, and the exclusivity
 rules that stop two threads commanding the same motor, see
 [docs/OPERATIONAL_MODES.md](docs/OPERATIONAL_MODES.md) (model +
 per-mode sequence diagrams; data lives in `motor_groups.py`). The WebUI
-**Diary** tab logs every expression/dance played with the head pose
-afterwards, so you can curate which moves leave the head facing down.
+**Diary** (topbar history — not a Live tab) logs every expression/dance
+played with the head pose afterwards, so you can curate which moves leave
+the head facing down.
 
 For status — what's working, what's planned, what's gated — see
 [ROADMAP.md in the docs repo](../reachy-boot/ROADMAP.md). For host

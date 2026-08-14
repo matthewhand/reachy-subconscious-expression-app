@@ -387,6 +387,9 @@ class Guardian:
         # while guard is engaged comes up motor-paused. Default False => zero
         # effect when guard mode is off.
         self._guard_motor_paused = False
+        # Cooperative look-at one-shot (POST /look_at): pause subconscious
+        # motor writes the same way Guard does, so we never second-drive.
+        self._look_at_busy = False
         # M24/bug1 — the ENTER-race handshake. _guard_motor_paused stops the
         # subconscious from STARTING new motor writes once guard engages, but an
         # ALREADY in-flight non-tts_only play_move (read the pause flag a moment
@@ -2921,6 +2924,8 @@ class Guardian:
                     # written by POST /guard/pan; reading it here is the patrol's
                     # only manual-pan surface (no second motor owner).
                     consume_pan_request=live_contracts.consume_pan_request,
+                    consume_look_at_request=live_contracts.consume_look_at_request,
+                    on_look_at=self._look_at_patrol_oneshot,
                     # Patrol on/off toggle (WebUI guard controls). Read the
                     # sticky flag each sweep step: when OFF the patrol holds
                     # position (still watches + honours manual pan) instead of
@@ -3136,7 +3141,9 @@ class Guardian:
                 # LIVE (closes over self) so a subconscious (re)spawned by the
                 # M77 supervisor WHILE guard is engaged comes up motor-paused —
                 # exactly the live-observed respawn-mid-patrol case.
-                motor_paused_fn=lambda: self._guard_motor_paused,
+                motor_paused_fn=lambda: (
+                    self._guard_motor_paused or self._look_at_busy
+                ),
                 # M24/bug1 — the ENTER-race handshake Event. The subconscious
                 # SETs it around an in-flight non-tts_only motor write and CLEARs
                 # it in a finally, so the patrol can bound-wait for an in-flight
@@ -4155,6 +4162,297 @@ class Guardian:
             except Exception:
                 log.exception("request poll iteration failed")
 
+    # ---- look-at / live camera one-shots --------------------------------
+
+    LOOK_AT_TIMEOUT_S = 130.0
+    LOOK_AT_YAW_CLAMP = 0.85
+    LOOK_AT_SETTLE_S = 0.55
+
+    def _handle_capture_verb(self) -> None:
+        """Publish one live JPEG. No motors. Best-effort."""
+        try:
+            jpeg = self._grab_live_jpeg()
+            if jpeg:
+                live_contracts.write_camera_frame(jpeg)
+                log.info("capture verb: published %d-byte frame", len(jpeg))
+            else:
+                log.warning("capture verb: no frame")
+        except Exception:
+            log.exception("capture verb failed")
+
+    def _handle_look_at_verb(self, query: str) -> None:
+        """Dispatch POST /look_at. Never raises into the request poll loop."""
+        q = (query or "").strip()
+        if not q:
+            live_contracts.write_look_at_result({
+                "ok": False, "reason": "empty_query", "query": "",
+            })
+            return
+        if self._motor_estop.is_set():
+            live_contracts.write_look_at_result({
+                "ok": False, "reason": "estop", "query": q,
+            })
+            return
+        if self.state.current == State.SLEEPING:
+            live_contracts.write_look_at_result({
+                "ok": False, "reason": "sleeping", "query": q,
+            })
+            return
+        if self._reachy is None:
+            live_contracts.write_look_at_result({
+                "ok": False, "reason": "no_robot", "query": q,
+            })
+            return
+        if self._guard_mode_active:
+            # Patrol owns motors — do not second-drive. Queue for the
+            # next sweep step (on_look_at runs on the patrol thread).
+            ok = live_contracts.write_look_at_request(q)
+            live_contracts.write_look_at_result({
+                "ok": False, "reason": "queued_for_patrol" if ok else "queue_failed",
+                "query": q, "status": "pending",
+            })
+            log.info("look_at: guard engaged — queued %r for patrol", q)
+            return
+        # Off the request-poll thread so a slow detector cannot wedge e-stop.
+        t = threading.Thread(
+            target=self._look_at_oneshot, args=(q,),
+            name="look-at-oneshot", daemon=True,
+        )
+        t.start()
+
+    def _look_at_patrol_oneshot(self, query: str) -> None:
+        """Patrol-thread look-at (Guard owns motors)."""
+        self._look_at_oneshot(query, via_patrol=True)
+
+    def _look_at_oneshot(self, query: str, *, via_patrol: bool = False) -> None:
+        """Current frame, then a yaw/pitch seek, then centre. Writes result."""
+        from ..guard import look_at as look_mod
+
+        q = (query or "").strip()
+        started = time.monotonic()
+        paused_here = False
+        looks_tried = 0
+        try:
+            if not via_patrol:
+                self._look_at_busy = True
+                paused_here = True
+                self._wait_subconscious_motor_idle(2.0)
+            if self._motor_estop.is_set():
+                self._look_at_finish(q, ok=False, reason="estop")
+                return
+
+            # Kick YOLO-World now so a current-frame miss can wait + seek.
+            try:
+                look_mod.infer_world  # attribute exists
+                look_mod._kick_world_load()
+            except Exception:
+                pass
+
+            live_contracts.write_look_at_result({
+                "ok": False, "reason": "seeking", "status": "seeking",
+                "query": q, "look": 0, "pitch": "current",
+                "image_url": "/camera/latest.jpg",
+            })
+
+            hit, fw, fh = self._look_at_try_frame(q, look_mod)
+            looks_tried = 1
+            # Do not sweep until the open-vocab model is up — otherwise we
+            # race through every look with empty detections.
+            if hit is None and (
+                look_mod.world_loading() or not look_mod.world_ready()
+            ):
+                live_contracts.write_look_at_result({
+                    "ok": False, "reason": "seeking", "status": "seeking",
+                    "query": q, "look": 0, "pitch": "loading_detector",
+                    "image_url": "/camera/latest.jpg",
+                })
+                self._look_at_wait_world(look_mod, started, budget_s=25.0)
+                hit, fw, fh = self._look_at_try_frame(q, look_mod)
+
+            if hit is None and look_mod.seek_enabled():
+                for look in look_mod.seek_plan():
+                    if self._motor_estop.is_set():
+                        self._look_at_finish(q, ok=False, reason="estop",
+                                             looks=looks_tried)
+                        return
+                    if time.monotonic() - started > self.LOOK_AT_TIMEOUT_S:
+                        self._look_at_finish(q, ok=False, reason="timeout",
+                                             looks=looks_tried, fw=fw, fh=fh)
+                        return
+                    yaw = float(look["yaw"])
+                    pitch = look["pitch"]
+                    looks_tried += 1
+                    live_contracts.write_look_at_result({
+                        "ok": False, "reason": "seeking", "status": "seeking",
+                        "query": q, "look": looks_tried,
+                        "yaw": yaw, "pitch": pitch,
+                        "image_url": "/camera/latest.jpg",
+                    })
+                    log.info("look_at: seek look=%d yaw=%.2f pitch=%s",
+                             looks_tried, yaw, pitch)
+                    if not self._look_at_goto(yaw, pitch):
+                        continue
+                    time.sleep(self.LOOK_AT_SETTLE_S)
+                    hit, fw, fh = self._look_at_try_frame(q, look_mod)
+                    if hit is not None:
+                        break
+
+            if hit is None:
+                reason = "not_found"
+                if look_mod.world_loading() and not look_mod.world_ready():
+                    reason = "loading_detector"
+                self._look_at_finish(
+                    q, ok=False, reason=reason, looks=looks_tried,
+                    fw=fw, fh=fh, extra={
+                        "world_available": look_mod.world_available(),
+                        "world_ready": look_mod.world_ready(),
+                    })
+                return
+
+            cx, cy = look_mod.frame_center(hit.bbox)
+            off = look_mod.horiz_offset(cx, fw)
+            self._apply_look_at_hit(hit, cx, cy, fw, off)
+            if time.monotonic() - started < self.LOOK_AT_TIMEOUT_S:
+                time.sleep(0.35)
+                _frame2, jpeg2 = self._grab_live_frame()
+                if jpeg2:
+                    live_contracts.write_camera_frame(jpeg2)
+            self._look_at_finish(
+                q, ok=True, reason="centered", looks=looks_tried,
+                fw=fw, fh=fh, extra={
+                    "label": hit.label,
+                    "source": hit.source,
+                    "confidence": hit.confidence,
+                    "bbox": list(hit.bbox),
+                    "cx": cx, "cy": cy,
+                    "offset_x": off,
+                    "via_patrol": via_patrol,
+                    "sought": looks_tried > 1,
+                })
+            log.info(
+                "look_at: centered on %r (%s conf=%.2f bbox=%s off=%.2f looks=%d)",
+                q, hit.label, hit.confidence, hit.bbox, off, looks_tried,
+            )
+        except Exception:
+            log.exception("look_at oneshot failed (query=%r)", q)
+            self._look_at_finish(q, ok=False, reason="error", looks=looks_tried)
+        finally:
+            if paused_here:
+                self._look_at_busy = False
+
+    def _look_at_try_frame(self, query: str, look_mod):
+        """Grab + publish + locate. Returns (hit|None, fw, fh)."""
+        frame, jpeg = self._grab_live_frame()
+        if jpeg:
+            live_contracts.write_camera_frame(jpeg)
+        if frame is None:
+            return None, 1280, 720
+        try:
+            fh, fw = int(frame.shape[0]), int(frame.shape[1])
+        except Exception:
+            fh, fw = 720, 1280
+        try:
+            hit = look_mod.locate_in_frame(frame, query, jpeg=jpeg)
+        except Exception:
+            log.warning("look_at: locate raised", exc_info=True)
+            hit = None
+        return hit, fw, fh
+
+    def _look_at_wait_world(self, look_mod, started: float, *, budget_s: float) -> None:
+        deadline = min(started + self.LOOK_AT_TIMEOUT_S,
+                       time.monotonic() + max(0.0, budget_s))
+        while time.monotonic() < deadline:
+            if look_mod.world_ready() or look_mod.world_available() is False:
+                return
+            if not look_mod.world_loading() and not look_mod.world_ready():
+                return
+            time.sleep(0.4)
+
+    def _look_at_goto(self, yaw: float, pitch) -> bool:
+        """Cooperative pan+nod. False if e-stop / no robot / goto failed."""
+        reachy = self._reachy
+        if reachy is None or self._motor_estop.is_set():
+            return False
+        yaw = max(-self.LOOK_AT_YAW_CLAMP, min(self.LOOK_AT_YAW_CLAMP, float(yaw)))
+        self._active_target_yaw = yaw
+        pose = self._guard_head_pose_for_hint(pitch)
+        kw = {"body_yaw": yaw, "duration": 0.75}
+        if pose is not None:
+            kw["head"] = pose
+        try:
+            reachy.goto_target(**kw)
+            return True
+        except Exception:
+            log.debug("look_at: seek goto failed", exc_info=True)
+            return False
+
+    def _look_at_finish(self, query: str, *, ok: bool, reason: str,
+                        looks: int = 0, fw: int = 1280, fh: int = 720,
+                        extra: dict | None = None) -> None:
+        body = {
+            "ok": ok, "reason": reason, "status": "done",
+            "query": query, "looks": looks,
+            "frame_w": fw, "frame_h": fh,
+            "image_url": "/camera/latest.jpg",
+        }
+        if extra:
+            body.update(extra)
+        live_contracts.write_look_at_result(body)
+
+    def _apply_look_at_hit(self, hit, cx: float, cy: float, frame_w: int,
+                           offset: float) -> None:
+        """look_at_image + a small clamped body pan. E-STOP still wins."""
+        reachy = self._reachy
+        if reachy is None or self._motor_estop.is_set():
+            return
+        try:
+            tx, ty = float(cx), float(cy)
+            if _guard_body_yaw_inverted():
+                tx = float(frame_w) - tx
+            reachy.look_at_image(tx, ty)
+        except Exception:
+            log.debug("look_at: look_at_image failed", exc_info=True)
+        if abs(offset) < 0.05:
+            return
+        # Same sense as _center_on_person: person on left (offset<0) → +app yaw.
+        app_step = max(-0.14, min(0.14, -offset * 0.35))
+        cur = float(getattr(self, "_active_target_yaw", 0.0) or 0.0)
+        new_yaw = max(-self.LOOK_AT_YAW_CLAMP,
+                      min(self.LOOK_AT_YAW_CLAMP, cur + app_step))
+        self._active_target_yaw = new_yaw
+        try:
+            sety = getattr(reachy, "set_target_body_yaw", None)
+            if callable(sety):
+                sety(new_yaw)
+            reachy.goto_target(body_yaw=new_yaw, duration=0.7)
+        except Exception:
+            log.debug("look_at: body pan failed", exc_info=True)
+
+    def _grab_live_frame(self):
+        """Return (bgr_frame | None, jpeg_bytes | None). Never raises."""
+        reachy = self._reachy
+        if reachy is None:
+            return None, None
+        try:
+            from ..subconscious.service import _acquire_media
+            _acquire_media(3.0)
+        except Exception:
+            pass
+        try:
+            media = getattr(reachy, "media", None)
+            frame = media.get_frame() if media is not None else None
+        except Exception:
+            log.debug("look_at: get_frame failed", exc_info=True)
+            return None, None
+        if frame is None:
+            return None, None
+        from ..guard.look_at import encode_jpeg
+        return frame, encode_jpeg(frame)
+
+    def _grab_live_jpeg(self) -> bytes | None:
+        _frame, jpeg = self._grab_live_frame()
+        return jpeg
+
     def _handle_request_verb(self, action: str, reason: str = "request",
                              *, arg: str | None = None) -> None:
         """Dispatch a single control verb. Never raises (caller is the loop)."""
@@ -4218,6 +4516,10 @@ class Guardian:
                     self._handle_guard_wake("webui")
                 else:
                     log.info("exit_guard verb: guard not active, no-op")
+            elif action == live_contracts.VERB_LOOK_AT:
+                self._handle_look_at_verb(arg or "")
+            elif action == live_contracts.VERB_CAPTURE:
+                self._handle_capture_verb()
             else:
                 log.warning("unknown guardian request action: %r", action)
         except Exception:

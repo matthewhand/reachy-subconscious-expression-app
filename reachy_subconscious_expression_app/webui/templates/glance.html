@@ -3,7 +3,8 @@
 {% block content %}
 {# Import map MUST appear before robot_3d (type=module). Bare 'three' /
    three/examples/* come from OrbitControls + URDFLoader; vendor is ESM-only
-   (static/vendor/README.md). Live 3D pose viewer lives in Puppet mode. #}
+   (static/vendor/README.md). Live 3D is #reachy-3d on glance; Puppet tools
+   still use it. Simple home defaults to kiosk; ?stage=faceplate|cockpit override. #}
 <script type="importmap">
 {
   "imports": {
@@ -19,13 +20,14 @@
   {% set _pin = mode_pinned if mode_pinned is defined else false %}
   {# initial_live_mode: confirmed lifecycle only (null when guardian unknown) #}
   {% set _live = initial_live_mode if initial_live_mode is defined else none %}
-  <div class="mode-shell" data-testid="glance-mode"
+  <div class="mode-shell mode-shell--stage" data-testid="glance-mode"
+       :data-mode="mode"
        x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }}, {{ _live|tojson }})'
        x-init="init(); $el.addEventListener('alpine:destroy', () => destroy())"
        @ws-state-update.window="onWs($event.detail)"
        @mode-hotkey.window="onModeHotkey($event.detail)">
 
-    <div class="mode-tabs" role="tablist" aria-label="Operating mode"
+    <div class="mode-tabs mode-tabs--pad" role="tablist" aria-label="Operating mode"
          data-testid="mode-tabs">
       <button type="button"
               class="mode-tab{% if _im == 'sleep' %} mode-tab--active{% endif %}"
@@ -37,8 +39,9 @@
               @click="selectMode('sleep')">
         <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-sleep">
+        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         <span class="mode-tab__label">Sleep</span>
-        <span class="mode-tab__badge" x-show="badgeFor('sleep')" x-cloak
+        <span class="mode-tab__badge mode-tab__badge--now" x-show="badgeFor('sleep')" x-cloak
               x-text="badgeFor('sleep')" :title="badgeTitle('sleep')"></span>
       </button>
       <button type="button"
@@ -51,8 +54,9 @@
               @click="selectMode('active')">
         <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-active">
+        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
         <span class="mode-tab__label">Active</span>
-        <span class="mode-tab__badge" x-show="badgeFor('active')" x-cloak
+        <span class="mode-tab__badge mode-tab__badge--now" x-show="badgeFor('active')" x-cloak
               x-text="badgeFor('active')" :title="badgeTitle('active')"></span>
       </button>
       <button type="button"
@@ -65,8 +69,9 @@
               @click="selectMode('guard')">
         <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-guard">
+        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
         <span class="mode-tab__label">Guard</span>
-        <span class="mode-tab__badge" x-show="badgeFor('guard')" x-cloak
+        <span class="mode-tab__badge mode-tab__badge--now" x-show="badgeFor('guard')" x-cloak
               x-text="badgeFor('guard')" :title="badgeTitle('guard')"></span>
       </button>
       <button type="button"
@@ -79,6 +84,7 @@
               @click="selectMode('puppet')">
         <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-puppet">
+        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         <span class="mode-tab__label">Puppet</span>
         <span class="mode-tab__badge mode-tab__badge--tools" aria-hidden="true">tools</span>
       </button>
@@ -87,17 +93,49 @@
     <p class="mode-shell__status" data-testid="mode-status-strip"
        role="status" aria-live="polite"
        :class="'mode-shell__status--' + statusTone()"
-       x-text="unifiedStatus()"></p>
+       x-text="(msg || busy || isPending()) ? unifiedStatus() : modeStatusStrip()"></p>
     {# Tips folded into unifiedStatus(); keep testid for back-compat, always hidden. #}
     <p class="muted mode-shell__consequence text-meta" data-testid="mode-consequence"
        hidden aria-hidden="true" x-show="false"></p>
+    <div class="glance-stage" data-testid="glance-stage">
+      <div class="r3d-panel glance-stage__hero" data-testid="r3d-panel">
+        <img class="glance-stage__poster" id="reachy-stage-poster"
+             data-testid="glance-stage-poster" alt=""
+             src="/camera/latest.jpg">
+        <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
+        <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
+      </div>
+    </div>
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
-        <p class="mode-panel__blurb">
-          Motors at rest. <strong>Wake words</strong> below are what can bring the robot back —
-          or tap <strong>Active</strong> to chat without a voice cue.
-        </p>
+        <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
+        <p class="simple-primary" data-testid="simple-primary-sleep"
+           x-text="wakeListening ? 'asleep — say a wake word or tap Active' : 'asleep — Wake-up Off. Silent until you turn it On or tap Active'">asleep — Wake-up Off. Silent until you turn it On or tap Active</p>
+
+        <div class="sleep-wakeup" data-testid="sleep-wakeup-toggle">
+          <div class="sleep-wakeup__copy">
+            <strong class="sleep-wakeup__title">Wake-up</strong>
+            <span class="sleep-wakeup__help muted text-meta">Off = stay asleep. No wake word, no night noise.</span>
+          </div>
+          <div class="stack-row sleep-wakeup__controls" data-testid="sleep-listening" style="margin:0">
+            <div class="btn-group" role="group" aria-label="Wake-up">
+              <button type="button" class="btn btn-group__btn"
+                      data-testid="sleep-wakeup-off"
+                      :class="!wakeListening ? 'btn-group__btn--selected' : ''"
+                      :disabled="wakeBusy"
+                      @click="setWakeListening(false)">Off</button>
+              <button type="button" class="btn btn-group__btn"
+                      data-testid="sleep-wakeup-on"
+                      :class="wakeListening ? 'btn-group__btn--selected' : ''"
+                      :disabled="wakeBusy"
+                      @click="setWakeListening(true)">On</button>
+            </div>
+            <span class="muted text-meta" x-show="!wakeListening" x-cloak data-testid="sleep-listening-hint">
+              Stay asleep
+            </span>
+          </div>
+        </div>
 
         <div class="mode-panel__section" data-testid="sleep-wake-pad" style="margin-top:8px;padding-top:0;border-top:0">
           <div class="stack-row" style="justify-content:space-between">
@@ -111,23 +149,6 @@
                title="Engine, thresholds, per-word mode routing">Full settings</a>
           </div>
 
-          <div class="stack-row" data-testid="sleep-listening" style="margin-top:8px">
-            <span class="field-label" style="margin:0" title="Master mic switch — off ignores all wake words without forgetting the armed set">Mic listen</span>
-            <div class="btn-group" role="group" aria-label="Wake-word mic">
-              <button type="button" class="btn btn-group__btn" data-testid="sleep-listening-off"
-                      :class="!wakeListening ? 'btn-group__btn--selected' : ''"
-                      :disabled="wakeBusy"
-                      @click="setWakeListening(false)">Off</button>
-              <button type="button" class="btn btn-group__btn" data-testid="sleep-listening-on"
-                      :class="wakeListening ? 'btn-group__btn--selected' : ''"
-                      :disabled="wakeBusy"
-                      @click="setWakeListening(true)">On</button>
-            </div>
-            <span class="muted text-meta" x-show="!wakeListening" x-cloak data-testid="sleep-listening-hint">
-              Mic paused — use Active tab or Inject wake
-            </span>
-          </div>
-
           <div class="meta text-meta" style="margin:6px 0" data-testid="sleep-wake-meta"
                x-show="wakeLibrary || wakeSource" x-cloak>
             Engine <strong x-text="wakeLibrary || '…'"></strong>
@@ -137,12 +158,11 @@
           <p class="muted text-meta" data-testid="sleep-wake-route-legend" style="margin:0 0 6px">
             Not every word opens chat.
             <span x-show="wakeActionWords.guard" x-cloak>
-              <code x-text="wakeActionWords.guard"></code> → <strong>Guard toggle</strong> ·
+              <code x-text="wakeActionWords.guard"></code> → <strong>Guard toggle</strong>
             </span>
             <span x-show="wakeActionWords.help" x-cloak>
-              <code x-text="wakeActionWords.help"></code> → <strong>Help / announce</strong> ·
+              · <code x-text="wakeActionWords.help"></code> → Help
             </span>
-            others → chat (persona) or HA assist. No voice path into Puppet (tools pad only).
           </p>
 
           <div class="sleep-wake-list" data-testid="sleep-wake-list">
@@ -234,26 +254,28 @@
           <div class="text-meta" role="status" aria-live="polite" data-testid="sleep-wake-msg"
                :class="wakeOk===false ? 't-danger' : 'muted'"
                x-text="wakeMsg"></div>
-          <p class="muted text-meta" style="margin:6px 0 0">
-            Keep at least one word on Listening. Thresholds, engine (micro/open), and per-word mode
-            routing live under <a class="mode-panel__config-link" :href="_url('/wake_words')" href="/wake_words">Settings → Wake words</a>.
-          </p>
         </div>
 
-        <div class="mode-panel__routing" data-testid="sleep-routing">
-          <span class="field-label">Wake listen · routes = setup, not health</span>
-          {{ routing_chips(routing, ROUTING_SLEEP_ENGINES,
-                           routing_note=routing_note or '',
-                           board_testid='sleep-routing-board',
-                           with_sr_badge=true) }}
-        </div>
+        <details class="mode-panel__routes">
+          <summary class="mode-panel__routes-sum">Service routes</summary>
+          <div class="mode-panel__routing" data-testid="sleep-routing">
+            <span class="field-label">Wake listen · routes = setup, not health</span>
+            {{ routing_chips(routing, ROUTING_SLEEP_ENGINES,
+                             routing_note=routing_note or '',
+                             board_testid='sleep-routing-board',
+                             with_sr_badge=true) }}
+          </div>
+        </details>
       </div>
       <div x-show="mode==='active'" data-testid="panel-active"
            {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
-        <p class="mode-panel__blurb">
-          <strong>Active = wake + conversation.</strong>
-          Sleep / Guard / Puppet end chat.
-        </p>
+        <p class="mode-panel__blurb">Conversation lives here.</p>
+        <div class="simple-primary" data-testid="simple-primary-active"
+             x-show="chatLive()" x-cloak>
+          <button type="button" class="btn btn--primary"
+                  :disabled="hangBusyOuter()" @click="hangUpChat()"
+                  title="End conversation, keep awake">Hang up</button>
+        </div>
 
         <div class="active-live" data-testid="active-live-card">
           <div class="active-live__row stack-row">
@@ -293,18 +315,20 @@
           {# Persona control moved into active-live card; keep testid for contracts. #}
         </div>
 
-        <p class="muted mode-panel__hint text-meta"
-           data-testid="active-routing-legend">
-          Routes = setup, not live health.
-        </p>
-
-        <div class="mode-panel__routing" data-testid="active-routing">
-          <span class="field-label">Chat · APIs · Agents · Expression AI</span>
-          {{ routing_chips(routing, ROUTING_ACTIVE_ENGINES,
-                           routing_note=routing_note or '',
-                           board_testid='active-routing-board',
-                           with_sr_badge=true) }}
-        </div>
+        <details class="mode-panel__routes">
+          <summary class="mode-panel__routes-sum">Service routes</summary>
+          <p class="muted mode-panel__hint text-meta"
+             data-testid="active-routing-legend">
+            Routes = setup, not live health.
+          </p>
+          <div class="mode-panel__routing" data-testid="active-routing">
+            <span class="field-label">Chat · APIs · Agents · Expression AI</span>
+            {{ routing_chips(routing, ROUTING_ACTIVE_ENGINES,
+                             routing_note=routing_note or '',
+                             board_testid='active-routing-board',
+                             with_sr_badge=true) }}
+          </div>
+        </details>
         <div x-show="personaPickerOpen" x-cloak
              data-testid="persona-picker-modal"
              class="modal-overlay persona-picker-overlay"
@@ -346,9 +370,9 @@
       </div>
       <div x-show="mode==='guard'" data-testid="panel-guard"
            {% if _im != 'guard' %}x-cloak style="display:none"{% endif %}>
-        <p class="mode-panel__blurb">
-          Patrol / watch. Stream only while <strong>ENGAGED</strong>. Stills may predate this session.
-        </p>
+        <p class="mode-panel__blurb">Patrol. Stream while ENGAGED.</p>
+        <p class="simple-primary" data-testid="simple-primary-guard"
+           x-show="!guardEngaged" x-cloak>stream if engaged</p>
         <div data-testid="guard-zone-live" style="margin:8px 0">
           <div class="stack-row" style="margin-bottom:8px">
             <span class="guard-engaged-pill"
@@ -359,7 +383,7 @@
                   data-testid="guard-lockon"
                   x-text="'LOCKED ON' + (trackedLabel ? (': ' + trackedLabel) : '')"></span>
             <span class="muted text-meta" x-show="!guardEngaged"
-                  x-text="isPending() && desiredMode==='guard' ? 'Engaging… stream starts when live' : (mode==='guard' ? 'Standby — stream/pan off until ENGAGED' : 'Select Guard to engage')"></span>
+                  x-text="isPending() && desiredMode==='guard' ? 'Engaging…' : (mode==='guard' ? 'Standby' : '')"></span>
           </div>
           <span data-testid="guard-stream-img">
             <img class="guard-stream-img" x-show="guardEngaged && mode==='guard'" x-cloak
@@ -373,7 +397,7 @@
             Stream failed — <button type="button" class="btn btn--small" @click="reloadStream()">Retry</button>
           </div>
           <div x-show="!guardEngaged" class="empty-state empty-state--compact"
-               data-testid="guard-stream-waiting">Live stream off until engaged (privacy).</div>
+               data-testid="guard-stream-waiting">Stream off until engaged.</div>
         </div>
         <div data-testid="guard-zone-gallery" class="guard-thumbs">
           <p class="muted text-meta" style="margin:0 0 6px" data-testid="guard-gallery-caption">
@@ -465,20 +489,21 @@
         {# Desktop: 3D (50%) + form controls (50%) side-by-side; stacks on narrow. #}
         <div class="puppet-layout" data-testid="puppet-layout">
           <div class="puppet-layout__viz" data-testid="puppet-layout-viz">
-            <div class="r3d-panel" data-testid="r3d-panel">
-              <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
-              <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
-            </div>
+            {# 3D canvas lives in .glance-stage so Simple ?stage= can hero it
+               without duplicating #reachy-3d. Default CSS shows it in Puppet. #}
           </div>
 
           <div class="puppet-layout__controls" data-testid="puppet-layout-controls">
-            <div class="mode-panel__routing" data-testid="puppet-routing">
-              <span class="field-label">TTS route · setup, not health</span>
-              {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
-                               routing_note=routing_note or '',
-                               board_testid='puppet-routing-board',
-                               with_sr_badge=true) }}
-            </div>
+            <details class="mode-panel__routes">
+              <summary class="mode-panel__routes-sum">Service routes</summary>
+              <div class="mode-panel__routing" data-testid="puppet-routing">
+                <span class="field-label">TTS route · setup, not health</span>
+                {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
+                                 routing_note=routing_note or '',
+                                 board_testid='puppet-routing-board',
+                                 with_sr_badge=true) }}
+              </div>
+            </details>
 
             <div class="mode-panel__section" data-testid="puppet-tts">
               <div style="font-size:12px;margin-bottom:6px"><strong>TTS speak</strong>
@@ -605,11 +630,11 @@
             </div>
           </div>
         </div>
-        <script type="module" src="/static/robot_3d.js"></script>
       </div>
 
     </div>
   </div>
 </section>
+<script type="module" src="/static/robot_3d.js"></script>
 <script defer src="/static/glance_mode.js"></script>
 {% endblock %}
