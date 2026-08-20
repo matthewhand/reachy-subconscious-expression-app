@@ -94,7 +94,7 @@ Viewport 1280×900, wait LIVE: `/glance?density=simple` → `/tmp/makeover-spect
 
 ## Sleep wake-up toggle (deaf overnight)
 
-Simple Sleep now shows a prominent **Wake-up Off | On** control (`data-testid="sleep-wakeup-toggle"`) that POSTs `/listening`. Off = stay asleep: no wake word, no night greet, no night noise. The per-word wake table stays Operate-only (still hidden in Simple via `sleep-wake-pad`). Turning Off does not wipe the armed list; turning On restores it from GET if the pad is empty. POST `/sleep` does not force listening on — overnight deaf is the toggle, not a side effect of Sleep.
+Navbar **Wake-up Off | On** was removed. Wake is physical wake words (when `/listening` is already on) or operator Active. The per-word wake table stays Operate-only (hidden in Simple via `sleep-wake-pad`). POST `/sleep` does not force listening on.
 
 ## Spike 6 landed (Simple glance 3D stage)
 

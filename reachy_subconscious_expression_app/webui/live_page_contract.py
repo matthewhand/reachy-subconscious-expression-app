@@ -106,10 +106,8 @@ CONTRACTS: Dict[str, dict] = {
             r'data-testid="sleep-routing"',
             r'data-testid="panel-sleep"',
             r'wakeword_stt|ROUTING_SLEEP',
-            # Sleep-panel wake-word operator pad + overnight Wake-up toggle
+            # Sleep-panel wake-word operator pad (no navbar wake toggle)
             r'data-testid="sleep-wake-pad"',
-            r'data-testid="sleep-listening"',
-            r'data-testid="sleep-wakeup-toggle"',
             r'data-testid="sleep-wake-list"',
             r'data-testid="sleep-wake-save"',
             r'sleep-wake-route|wakeRouteShort|wakeActionWords',

@@ -1203,11 +1203,9 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     t = _glance_logic_src(client.get("/glance?mode=sleep").text)
     assert 'data-testid="panel-sleep"' in t
     assert 'data-testid="sleep-wake-pad"' in t
-    assert 'data-testid="sleep-listening"' in t
-    assert 'data-testid="sleep-wakeup-toggle"' in t
-    assert 'data-testid="sleep-wakeup-off"' in t
-    assert 'data-testid="sleep-wakeup-on"' in t
-    assert "Off = stay asleep. No wake word, no night noise." in t
+    assert 'data-testid="sleep-wakeup-toggle"' not in t
+    assert 'data-testid="sleep-wakeup-off"' not in t
+    assert 'data-testid="sleep-wakeup-on"' not in t
     assert 'data-testid="sleep-wake-list"' in t
     assert 'data-testid="sleep-wake-save"' in t
     assert 'data-testid="sleep-wake-inject"' in t
@@ -1488,7 +1486,9 @@ def test_fire_queues_when_motors_engaged():
     assert "selectMode('puppet')" in html
     assert "overlay_drag.js" in html
     assert 'data-overlay-drag="r3d-hud"' in html
-    assert 'data-overlay-drag="puppet"' in html
+    assert 'data-overlay-drag="puppet"' not in html
+    assert "puppet-slideout" in html
+    assert 'data-slideout-edge="left"' in html
     assert 'data-overlay-drag="wakeup"' not in html
     assert 'data-overlay-drag="modes"' in html
     assert 'data-overlay-resize' in html
@@ -1507,7 +1507,7 @@ def test_fire_queues_when_motors_engaged():
     assert "overlay-resize" in drag
     assert "applyBox" in drag
     assert "wakeup:" not in drag
-    assert "puppet:" in drag
+    assert "puppet:" not in drag
     assert "modes:" in drag
     assert "syncCompactOverlay" in js
     assert "ov.set('wakeup', true, { auto: true })" in js
@@ -1558,8 +1558,8 @@ def test_ui_density_spectrum_control(client):
     # Wake-word table remains in markup (Simple hides via CSS, not details)
     assert 'data-testid="sleep-wake-list"' in t
     assert 'data-testid="sleep-wake-pad"' in t
-    # Overnight Wake-up toggle is in markup and must NOT be Simple-hidden
-    assert 'data-testid="sleep-wakeup-toggle"' in t
+    # Navbar wake toggle is gone — no replacement control
+    assert 'data-testid="sleep-wakeup-toggle"' not in t
     css = Path(
         "reachy_subconscious_expression_app/webui/static/style.css"
     ).read_text(encoding="utf-8")
@@ -1607,7 +1607,7 @@ def test_glance_3d_stage_variants():
         assert f'data-stage="{name}"' in css
     assert 'data-testid="topbar-terminate-motors"' in base
     assert "killMotors" in base
-    assert 'data-testid="sleep-wakeup-toggle"' in base
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
     hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
     hide_end = css.find("display: none !important;", hide_at)
     assert "sleep-wakeup-toggle" not in css[hide_at:hide_end]
@@ -1694,7 +1694,7 @@ def test_simple_kiosk_refined():
     assert "topbar-r3d-hud" not in css[hide_at: hide_end]
     assert 'data-testid="topbar-r3d-hud"' in base
     assert 'data-testid="topbar-overlay-modes"' in base
-    assert 'data-testid="sleep-wakeup-toggle"' in base
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
     assert 'data-testid="topbar-overlay-wakeup"' not in base
     assert 'data-testid="topbar-overlay-puppet"' in base
     assert "toggleR3dHud" in base
@@ -1758,7 +1758,7 @@ def test_simple_kiosk_refined():
 
     assert 'data-testid="topbar-terminate-motors"' in base
     assert "killMotors" in base
-    assert 'data-testid="sleep-wakeup-toggle"' in base
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
     assert 'data-testid="ui-density-operate"' in base
     assert 'data-testid="ui-density-setup"' in base
     assert "x-text=\"uiDensity === 'simple' ? 'Simple' : 'Full'\"" in base

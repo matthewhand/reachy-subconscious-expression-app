@@ -144,13 +144,13 @@
                 width="480" height="88" aria-label="Audible volume timeline"></canvas>
       </div>
     </div>
-    {# Wake On/Off lives in the fixed navbar (base.html). Not a floating overlay. #}
+    {# No navbar wake toggle. Wake is physical wake words / operator Active. #}
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
-           x-text="wakeListening ? 'asleep — say a wake word or tap Active' : 'asleep — Wake-up Off. Silent until you turn it On or tap Active'">asleep — Wake-up Off. Silent until you turn it On or tap Active</p>
+           x-text="wakeListening ? 'asleep — say a wake word or tap Active' : 'asleep — silent until Active'">asleep — say a wake word or tap Active</p>
 
         <div class="mode-panel__section" data-testid="sleep-wake-pad" style="margin-top:8px;padding-top:0;border-top:0">
           <div class="stack-row" style="justify-content:space-between">
@@ -494,13 +494,11 @@
         </div>
       </div>
       </div>
-    <div class="puppet-overlay" data-testid="panel-puppet"
-         data-overlay-drag="puppet" data-overlay-resize
-         data-overlay-handle="[data-testid='puppet-drag-handle']">
-        <div class="overlay-drag-handle" data-testid="puppet-drag-handle"
-             title="Drag to move" aria-label="Drag puppet tools">Puppet</div>
+    <div class="puppet-overlay puppet-slideout" data-testid="panel-puppet"
+         data-slideout-edge="left">
+        <div class="puppet-slideout__head" data-testid="puppet-slideout-head">Puppet</div>
         <p class="mode-panel__blurb">
-          Puppet is an overlay, not a mode — works in Sleep, Active, or Guard.
+          Puppet is a left slideout, not a mode — works in Sleep, Active, or Guard.
           Motors run one job at a time (queued if busy). E-stop still wins.
         </p>
 

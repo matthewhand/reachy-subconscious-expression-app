@@ -1047,25 +1047,6 @@
                 @click="toggleOverlay('modes')">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         </button>
-        <div class="topbar-wake" data-testid="sleep-wakeup-toggle"
-             role="group" aria-label="Wake-up"
-             title="Off = stay asleep. No wake word, no night noise.">
-          <span class="topbar-wake__label">Wake</span>
-          <div class="btn-group topbar-wake__btns" data-testid="sleep-listening">
-            <button type="button" class="btn btn-group__btn"
-                    data-testid="sleep-wakeup-off"
-                    :class="!wakeListening ? 'btn-group__btn--selected' : ''"
-                    :disabled="wakeBusy"
-                    :aria-pressed="(!wakeListening).toString()"
-                    @click="setWakeListening(false)">Off</button>
-            <button type="button" class="btn btn-group__btn"
-                    data-testid="sleep-wakeup-on"
-                    :class="wakeListening ? 'btn-group__btn--selected' : ''"
-                    :disabled="wakeBusy"
-                    :aria-pressed="wakeListening.toString()"
-                    @click="setWakeListening(true)">On</button>
-          </div>
-        </div>
         <button type="button" class="btn topbar-icon-btn"
                 data-testid="topbar-overlay-puppet"
                 :class="overlayOn.puppet ? '' : 'topbar-icon-btn--off'"

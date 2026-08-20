@@ -1900,35 +1900,6 @@ header.hud-bar .topbar-actions {
 .hud-bar .topbar-chat-btn--off {
   opacity: 0.45;
 }
-.hud-bar .topbar-wake {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 4px;
-  padding: 2px 6px 2px 8px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  background: color-mix(in srgb, #0a0c10 35%, transparent);
-}
-.hud-bar .topbar-wake__label {
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.hud-bar .topbar-wake__btns {
-  display: inline-flex;
-  gap: 2px;
-}
-.hud-bar .topbar-wake .btn-group__btn {
-  min-height: 28px;
-  min-width: 36px;
-  padding: 0 8px;
-  font-size: 11px;
-}
-.hud-bar .topbar-wake .btn-group__btn--selected {
-  color: var(--ember, var(--accent));
-}
 .hud-bar .hud-island--safety .topbar-icon-btn:hover,
 .hud-bar .hud-island--id .topbar-icon-btn:hover {
   border-color: var(--border);
@@ -2646,12 +2617,7 @@ html:not([data-ui-density]) body[data-ui-density="simple"] .puppet-layout {
   grid-template-columns: 1fr;
 }
 
-/* Overnight Wake-up toggle MUST stay visible in Simple.
-   Do not add sleep-wakeup-toggle to the Simple hide list above. */
-html[data-ui-density="simple"] [data-testid="sleep-wakeup-toggle"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-wakeup-toggle"] {
-  display: flex !important;
-}
+/* Navbar wake toggle removed — no replacement control. */
 
 @media (max-width: 900px) {
   html[data-ui-density="simple"] header.hud-bar,
@@ -2665,7 +2631,7 @@ html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-w
    Simple density defaults to kiosk (data-stage on <html>) without ?stage=.
    ?stage=faceplate|cockpit|kiosk remain optional overrides.
    Operate/Setup stay denser (no stage) unless the query is set.
-   #reachy-3d is the home hero. E-STOP / killMotors / density / Wake-up stay. */
+   #reachy-3d is the home hero. E-STOP / killMotors / density stay. No navbar wake. */
 
 /* Canvas always lives in .glance-stage (out of Puppet x-show) so stage
    variants can lay it out. Without a stage (Operate/Setup), show it only in Puppet. */
@@ -3177,10 +3143,12 @@ html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] #reachy-3
 html[data-overlay-modes="off"] .mode-tabs.mode-tabs--pad {
   display: none !important;
 }
-/* Wake is docked in the navbar ? not a hideable overlay. */
+/* Navbar wake toggle removed. Physical wake words / operator Active remain. */
 html[data-overlay-puppet="off"] .puppet-overlay,
 html[data-overlay-puppet="off"] [data-testid="panel-puppet"] {
-  display: none !important;
+  transform: translateX(-110%);
+  pointer-events: none;
+  visibility: hidden;
 }
 
 /* Compact: one tool popup at a time. Modes strip stays available. */
@@ -3193,6 +3161,9 @@ html[data-compact="on"] .r3d-hud-dock {
 html[data-compact="on"][data-overlay-focus="puppet"] .puppet-overlay,
 html[data-compact="on"][data-overlay-focus="puppet"] [data-testid="panel-puppet"] {
   display: block !important;
+  transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
 }
 html[data-compact="on"][data-overlay-focus="avatar"] #reachy-3d-hud {
   display: block !important;
@@ -3306,28 +3277,50 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel {
   background: transparent;
   border: 0;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
-html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] {
+/* Puppet: left-edge slideout (right rail stays modes + avatar). */
+.puppet-overlay.puppet-slideout,
+[data-testid="panel-puppet"].puppet-slideout {
   position: fixed;
-  left: 16px;
-  right: calc(var(--kiosk-rail) + 16px);
-  bottom: calc(var(--kiosk-sensors) + 16px);
-  z-index: 6;
-  width: auto;
-  min-width: 220px;
-  min-height: 72px;
-  max-width: min(1400px, calc(100vw - 24px));
-  max-height: min(720px, calc(100vh - 80px));
+  top: 64px;
+  left: 0;
+  bottom: 0;
+  z-index: 16;
+  width: min(420px, 92vw);
+  max-width: min(420px, 92vw);
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
   box-sizing: border-box;
   overflow: auto;
   margin: 0;
-  padding: 8px 10px 18px;
-  border-radius: 16px;
-  background: color-mix(in srgb, #0a0c10 78%, transparent);
-  backdrop-filter: blur(12px);
+  padding: 10px 12px 18px;
+  border-radius: 0 16px 16px 0;
+  background: color-mix(in srgb, #0a0c10 88%, transparent);
+  backdrop-filter: blur(14px);
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
-  touch-action: none;
+  border-left: 0;
+  box-shadow: 12px 0 40px rgba(0, 0, 0, 0.45);
+  transform: translateX(0);
+  transition: transform 0.28s ease;
+  touch-action: auto;
+}
+html[data-overlay-puppet="off"] .puppet-overlay,
+html[data-overlay-puppet="off"] [data-testid="panel-puppet"] {
+  transform: translateX(-110%);
+  pointer-events: none;
+  visibility: hidden;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] {
+  top: 56px;
+  bottom: var(--kiosk-sensors, 104px);
+}
+.puppet-slideout__head {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 4px 2px 10px;
 }
 .overlay-drag-handle {
   cursor: grab;
@@ -3342,9 +3335,6 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] 
 .overlay-draggable.is-dragging .overlay-drag-handle {
   cursor: grabbing;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-puppet"] {
-  bottom: 64px;
-}
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel__blurb,
 html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-sleep"],
 html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-guard"] {
@@ -3357,7 +3347,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-listening
   display: none;
 }
 
-/* Wake-up Off/On is docked in header.hud-bar ? not a kiosk floater. */
+/* No floating wake control. */
 
 /* Guard / Puppet tools sit on the stream (left of the rail), not in the rail. */
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
@@ -3517,7 +3507,6 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-settings
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlays"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-r3d-hud"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-modes"],
-html[data-ui-density="simple"] .hud-island--safety [data-testid="sleep-wakeup-toggle"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-puppet"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"] {
   display: inline-flex !important;

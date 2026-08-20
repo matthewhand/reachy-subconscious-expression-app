@@ -25,7 +25,7 @@ Last updated: 2026-08-14
 | Home | `/glance` — Simple defaults to **kiosk** (`data-stage=kiosk` without `?stage=`) |
 | Spectrum | One header chip flips Simple ↔ Full in place (`reachy-ui-density`; Full is the old Operate HUD). Setup is the gear — no 3-segment popup |
 | Hero | Camera poster on Simple kiosk (fresh `/camera/latest.jpg` when there is one) **plus** a 3D pose HUD (right rail; drag off-rail to enlarge). Spectra + Volume strip under the stream (RMS/class bands — not FFT). Full 3D in Operate / Puppet-as-stage / faceplate |
-| Sleep | Sleep↔Active on the mode strip; **Wake-up Off/On** is an optional overlay (`sleep-wakeup-toggle`). Off = no wake word / no mic. Leaving Sleep stands Mini upright, looking ahead |
+| Sleep | Sleep↔Active on the mode strip. No navbar wake toggle. Wake = physical wake words (if listening) or operator Active. Leaving Sleep stands Mini upright, looking ahead |
 | Simple Guard/Puppet | Mode strip is Sleep / Active / Guard (same size). Puppet is navbar overlay only (marionette icon), not a fourth tile. Simple kiosk hides catalog / second stream / inject-sim. Gallery stays Operate/Settings |
 | Hang up | Only while `conscious.alive` / session / speaking — not mere LISTENING |
 | E-STOP | Always. Red only for kill. `killMotors` unchanged |
@@ -46,7 +46,7 @@ Last updated: 2026-08-14
 - Under 900px, Wake-up / Puppet / Guard tools / avatar are exclusive. Sleep opens Wake-up, Guard opens guard actions, Active opens Puppet. If Puppet is already open it stays open in Sleep or Guard until you dismiss it. Mode strip stays available.
 
 ### 2026-08-14 — Every overlay is optional
-- Navbar has matching icon toggles for modes, Wake-up, Puppet, and the 3D avatar. Off hides that popup; on brings it back. Defaults: modes / wake-up / avatar on, Puppet off until you open it.
+- Navbar has icon toggles for modes, Puppet (left slideout), and the 3D avatar. No wake toggle. Defaults: modes / avatar on, Puppet off until you open it.
 
 ### 2026-08-14 — Wake-up, Puppet, and modes move and rescale
 - Mode strip, Wake-up, and Puppet drag around the window (grab the bar / title; mode buttons and Off/On / Fire still click). Corner grip resizes; size and place persist.
