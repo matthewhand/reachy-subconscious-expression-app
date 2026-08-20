@@ -264,7 +264,7 @@
     },
     glanceOp() {
       try {
-        const el = document.querySelector('[data-testid="glance-mode"]');
+        const el = document.querySelector('[data-testid=glance-mode]');
         return (el && window.Alpine) ? Alpine.$data(el) : null;
       } catch (e) { return null; }
     },
