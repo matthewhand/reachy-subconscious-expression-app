@@ -85,6 +85,8 @@ class HuggingFaceRealtimeHandler(BaseRealtimeHandler):
 
     def _get_session_config(self, tool_specs: list[dict[str, Any]]) -> RealtimeSessionCreateRequestParam:
         """Return the Hugging Face OpenAI-compatible session config."""
+        names = [s.get("name") for s in tool_specs]
+        logger.info("HF session tools advertised: %s", names)
         return RealtimeSessionCreateRequestParam(
             type="realtime",
             instructions=self._get_session_instructions(),
