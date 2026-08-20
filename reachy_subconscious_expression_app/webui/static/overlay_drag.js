@@ -1,8 +1,10 @@
 // Drag / resize position:fixed overlays (3D pip, modes, Wake-up, Puppet).
 // Pointer events cover mouse + touch. Positions persist in localStorage.
-// The 3D pip pops to a large size when dragged off the right rail.
+// The 3D pip pops to a large size when dragged off the right rail, or via
+// the popout button (dock ghost stays in the rail slot).
 (function () {
   const STORE = "reachy-overlay-pos";
+  const POP_STORE = "reachy-r3d-popout";
   const HUD_KEY = "r3d-hud";
   const HUD_DOCK = 108;
   const HUD_FREE = 280;
@@ -19,9 +21,9 @@
     try { return JSON.parse(localStorage.getItem(STORE) || "{}") || {}; }
     catch (e) { return {}; }
   }
-  function save(key, pos) {
+  function save(key, pos, replace) {
     const all = loadAll();
-    all[key] = Object.assign({}, all[key] || {}, pos);
+    all[key] = replace ? Object.assign({}, pos) : Object.assign({}, all[key] || {}, pos);
     try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) {}
   }
 
@@ -96,6 +98,37 @@
     window.setTimeout(function () { el.classList.remove("r3d-hud--pop"); }, 600);
   }
 
+  function hudEl() {
+    return document.getElementById("reachy-3d-hud");
+  }
+
+  function isPopout() {
+    return document.documentElement.getAttribute("data-r3d-popout") === "on";
+  }
+
+  function setPopoutAttr(on) {
+    document.documentElement.setAttribute("data-r3d-popout", on ? "on" : "off");
+    try { localStorage.setItem(POP_STORE, on ? "on" : "off"); } catch (e) {}
+  }
+
+  function popoutSize() {
+    return Math.round(Math.min(HUD_MAX, Math.max(HUD_FREE,
+      Math.min(window.innerWidth * 0.48, window.innerHeight * 0.56))));
+  }
+
+  function clearHudInline(el) {
+    el.style.left = "";
+    el.style.top = "";
+    el.style.right = "";
+    el.style.bottom = "";
+    el.style.width = "";
+    el.style.height = "";
+    el.style.minWidth = "";
+    el.style.minHeight = "";
+    el.style.maxWidth = "";
+    el.style.maxHeight = "";
+  }
+
   function setHudMode(el, free, opts) {
     const expand = !(opts && opts.silent);
     const next = free ? HUD_FREE : HUD_DOCK;
@@ -103,10 +136,40 @@
     applySize(el, next);
     el.classList.toggle("r3d-hud--free", !!free);
     el.classList.toggle("r3d-hud--docked", !free);
+    if (!free) {
+      el.classList.remove("r3d-hud--popout");
+      setPopoutAttr(false);
+    }
     const pos = clampPos(el, r.left, r.top);
     applyPos(el, pos);
-    save(HUD_KEY, { left: pos.left, top: pos.top, free: !!free, size: next });
+    save(HUD_KEY, { left: pos.left, top: pos.top, free: !!free, size: next, popout: isPopout() });
     if (expand) popWobble(el);
+  }
+
+  function popoutHud(opts) {
+    const el = hudEl();
+    if (!el) return;
+    const silent = !!(opts && opts.silent);
+    const next = popoutSize();
+    applySize(el, next);
+    applyPos(el, clampPos(el, 24, 80));
+    el.classList.add("r3d-hud--free", "r3d-hud--popout");
+    el.classList.remove("r3d-hud--docked");
+    setPopoutAttr(true);
+    save(HUD_KEY, {
+      left: 24, top: 80, free: true, popout: true, size: next,
+    });
+    if (!silent) popWobble(el);
+  }
+
+  function dockHud() {
+    const el = hudEl();
+    if (!el) return;
+    clearHudInline(el);
+    el.classList.remove("r3d-hud--free", "r3d-hud--popout");
+    el.classList.add("r3d-hud--docked");
+    setPopoutAttr(false);
+    save(HUD_KEY, { popout: false, free: false }, true);
   }
 
   function persistBox(el, key, extra) {
@@ -134,17 +197,27 @@
     if (resizable) el.classList.add("overlay-draggable--resize");
 
     const saved = loadAll()[key];
-    if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
-      applyPos(el, saved);
-    }
-    if (key === HUD_KEY) {
-      const free = saved && saved.free === true;
-      const size = (saved && saved.size) ? saved.size : (free ? HUD_FREE : HUD_DOCK);
-      applySize(el, size);
-      el.classList.toggle("r3d-hud--free", !!free);
-      el.classList.toggle("r3d-hud--docked", !free);
-    } else if (saved && saved.width && saved.height) {
-      applyBox(el, saved.width, saved.height, spec);
+    let popout = false;
+    try { popout = localStorage.getItem(POP_STORE) === "on"; } catch (e) {}
+    if (saved && saved.popout === true) popout = true;
+
+    if (key === HUD_KEY && popout) {
+      popoutHud({ silent: true });
+    } else {
+      if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
+        applyPos(el, saved);
+      }
+      if (key === HUD_KEY) {
+        const free = saved && saved.free === true;
+        const size = (saved && saved.size) ? saved.size : (free ? HUD_FREE : HUD_DOCK);
+        applySize(el, size);
+        el.classList.toggle("r3d-hud--free", !!free);
+        el.classList.toggle("r3d-hud--docked", !free);
+        el.classList.remove("r3d-hud--popout");
+        setPopoutAttr(false);
+      } else if (saved && saved.width && saved.height) {
+        applyBox(el, saved.width, saved.height, spec);
+      }
     }
 
     let grip = el.querySelector(".overlay-resize");
@@ -217,7 +290,9 @@
         resize = null;
         el.classList.remove("is-resizing");
         try { el.releasePointerCapture(ev.pointerId); } catch (e) {}
-        const extra = key === HUD_KEY ? { free: true, size: el.getBoundingClientRect().width } : {};
+        const extra = key === HUD_KEY
+          ? { free: true, size: el.getBoundingClientRect().width, popout: isPopout() }
+          : {};
         persistBox(el, key, extra);
         return;
       }
@@ -228,13 +303,14 @@
       try { el.releasePointerCapture(ev.pointerId); } catch (e) {}
       if (key === HUD_KEY) {
         const nowRail = overRail(el);
-        if (nowRail && el.classList.contains("r3d-hud--free")) {
-          setHudMode(el, false);
+        if (nowRail && (el.classList.contains("r3d-hud--free") || isPopout())) {
+          dockHud();
         } else if (!nowRail && leaving && !el.classList.contains("r3d-hud--free")) {
           setHudMode(el, true);
         } else {
           persistBox(el, key, {
             free: el.classList.contains("r3d-hud--free"),
+            popout: isPopout(),
             size: el.getBoundingClientRect().width,
           });
         }
@@ -255,13 +331,49 @@
     });
   }
 
+  function bindHudButtons() {
+    document.querySelectorAll("[data-testid='r3d-popout']").forEach(function (btn) {
+      if (btn._reachyPop) return;
+      btn._reachyPop = true;
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        popoutHud();
+      });
+    });
+    document.querySelectorAll("[data-testid='r3d-dock']").forEach(function (btn) {
+      if (btn._reachyDock) return;
+      btn._reachyDock = true;
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        dockHud();
+      });
+    });
+    const ghost = document.getElementById("reachy-3d-dock");
+    if (ghost && !ghost._reachyDock) {
+      ghost._reachyDock = true;
+      ghost.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        dockHud();
+      });
+    }
+  }
+
   function boot() {
     document.querySelectorAll("[data-overlay-drag]").forEach(function (el) {
       makeDraggable(el);
     });
+    bindHudButtons();
   }
 
   window.reachyMakeDraggable = makeDraggable;
+  window.reachyHudPopout = {
+    pop: function () { popoutHud(); },
+    dock: function () { dockHud(); },
+    toggle: function () { if (isPopout()) dockHud(); else popoutHud(); },
+    isOn: isPopout,
+  };
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot, { once: true });
   } else {

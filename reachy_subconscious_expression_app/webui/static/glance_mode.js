@@ -476,6 +476,13 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       return strip || tip || '';
     },
+    _chatAllowed() {
+      try {
+        const b = window.Alpine && Alpine.$data(document.body);
+        if (b && b.chatEnabled === false) return false;
+      } catch (e) {}
+      return true;
+    },
     chatLive() {
       // In-call only. LISTENING is Active idle-listen, not a live conversation.
       // conscious.alive / session_id is the conv-app heartbeat (Alpine wsState).
@@ -1263,7 +1270,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
             }
           }
           if (!(await this.requestTransition('/wake', 'Active', 'active', {
-            conversation: true, reason: 'active',
+            conversation: this._chatAllowed(), reason: 'active',
           }, true))) {
             revertPanel();
           }

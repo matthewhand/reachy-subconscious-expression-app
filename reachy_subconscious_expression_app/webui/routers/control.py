@@ -24,12 +24,18 @@ from pathlib import Path
 
 from fastapi import Form, Request
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
 
 # NOTE: three dots — live_contracts is a top-level module of the app package
 # (reachy_subconscious_expression_app.live_contracts), the SAME module object
 # server.py imports as ``from ..core import live_contracts``. Routers live one
 # package deeper (webui.routers), hence ``...``.
 from ...core import live_contracts
+
+
+class _ConversationBody(BaseModel):
+    """Navbar chat on/off — host-only gate, does not wake."""
+    enabled: bool
 
 
 def _write_activity_marker(message: str) -> None:
@@ -128,6 +134,35 @@ def register(app) -> None:
         except Exception as e:
             log.exception("terminate_conversation request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.get("/control/conversation", tags=["control"])
+    async def get_conversation() -> dict:
+        """Host-only chat gate. Default ON. Does not wake."""
+        from ..chat_gate import enabled as chat_enabled
+        return {"enabled": chat_enabled()}
+
+    @app.post("/control/conversation", tags=["control"], dependencies=_FAMILY)
+    async def set_conversation(body: _ConversationBody) -> JSONResponse:
+        """Enable/disable starting conversation (FAMILY). Off hangs up any live
+        session via terminate_conv and does not POST /wake."""
+        from ..chat_gate import set_enabled as set_chat_enabled
+        set_chat_enabled(body.enabled)
+        hung_up = False
+        if not body.enabled:
+            try:
+                hung_up = bool(
+                    live_contracts.write_guardian_request(
+                        live_contracts.VERB_TERMINATE_CONV)
+                )
+                if hung_up:
+                    _write_activity_marker("UI: chat off")
+            except Exception:
+                hung_up = False
+        return JSONResponse({
+            "ok": True,
+            "enabled": body.enabled,
+            "hung_up": hung_up,
+        })
 
     # ---------- M86 — guard-mode enter/exit ----------------------------------
     #
@@ -252,6 +287,12 @@ def register(app) -> None:
             truthy = str(conversation).strip().lower() in (
                 "1", "true", "yes", "on", "",
             )
+            try:
+                from ..chat_gate import enabled as _chat_on
+                if not _chat_on():
+                    truthy = False
+            except Exception:
+                pass
             ok = live_contracts.write_guardian_request(
                 live_contracts.VERB_WAKE,
                 arg=None if truthy else "no_conv",

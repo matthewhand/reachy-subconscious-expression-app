@@ -140,6 +140,12 @@
     }
     syncCompactFlag();
     try {
+      var pop = localStorage.getItem("reachy-r3d-popout");
+      document.documentElement.setAttribute("data-r3d-popout", pop === "on" ? "on" : "off");
+    } catch (e) {
+      document.documentElement.setAttribute("data-r3d-popout", "off");
+    }
+    try {
       var mq = window.matchMedia(MQ);
       if (mq.addEventListener) mq.addEventListener("change", syncCompactFlag);
       else if (mq.addListener) mq.addListener(syncCompactFlag);
@@ -203,6 +209,8 @@
       puppet: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
     },
     r3dHudOn: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
+    chatEnabled: true,
+    chatBusy: false,
     toggleOverlay(name) {
       if (!name || !this.overlayOn) return;
       var next = !this.overlayOn[name];
@@ -253,6 +261,43 @@
       finally {
         this.killBusy = false;
         setTimeout(() => { this.killMsg = null; }, 20000);
+      }
+    },
+    chatLive() {
+      const st = this.wsState;
+      const c = st && st.conscious;
+      if (c && (c.alive || c.session_id)) return true;
+      const s = ((st && st.signals && st.signals.current_state) || '').toLowerCase();
+      return s === 'thinking' || s === 'speaking' || s === 'conversing' || s === 'muted';
+    },
+    async loadChatEnabled() {
+      try {
+        const r = await this._fetch('/control/conversation');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) this.chatEnabled = !!j.enabled;
+      } catch (e) {}
+    },
+    async toggleChat() {
+      if (this.chatBusy) return;
+      this.chatBusy = true;
+      const next = !this.chatEnabled;
+      try {
+        const r = await this._fetch('/control/conversation', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) {
+          this.chatEnabled = j.enabled != null ? !!j.enabled : next;
+          this._flashAudio(this.chatEnabled ? 'Chat on' : 'Chat off', true);
+        } else {
+          this._flashAudio(j.error || 'Chat toggle failed', false);
+        }
+      } catch (e) {
+        this._flashAudio('Chat toggle failed', false);
+      } finally {
+        this.chatBusy = false;
       }
     },
     async hangUpChat() {
@@ -663,6 +708,7 @@
       };
       connectWS();
       this.loadVolume();
+      this.loadChatEnabled();
       this._volumePoll = setInterval(() => { if (!this.volumeBusy) this.loadVolume(); }, 15000);
       window.addEventListener('keydown', (e) => this.onGlobalKey(e));
     },
@@ -906,6 +952,28 @@
               class="notif-badge"
               x-text="(wsState && wsState.queue && wsState.queue.pending) || 0"
               :title="'pending: ' + ((wsState && wsState.queue && wsState.queue.pending)||0) + ' (urgent: ' + ((wsState && wsState.queue && wsState.queue.urgent_pending)||0) + ')'"></span>
+      </button>
+      <button type="button" class="btn topbar-icon-btn topbar-chat-btn"
+              data-testid="topbar-chat"
+              :disabled="chatBusy"
+              :aria-busy="chatBusy ? 'true' : 'false'"
+              :aria-pressed="chatEnabled ? 'true' : 'false'"
+              :class="{
+                'topbar-icon-btn--off': !chatEnabled,
+                'topbar-chat-btn--live': chatEnabled && chatLive(),
+                'topbar-chat-btn--off': !chatEnabled
+              }"
+              @click="toggleChat()"
+              :aria-label="chatEnabled
+                ? (chatLive() ? 'Chat on, in conversation — click to disable' : 'Chat on — click to disable')
+                : 'Chat off — click to enable'"
+              :title="chatEnabled
+                ? (chatLive() ? 'Chat on · in conversation' : 'Chat on')
+                : 'Chat off'">
+        <svg class="hud-icon" x-show="chatEnabled" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+        <svg class="hud-icon" x-show="!chatEnabled" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.9A9 9 0 0 0 9.1 3.5"/><path d="m2 2 20 20"/><path d="M5.6 5.6A9 9 0 0 0 4 16.1L2 22l5.9-2A9 9 0 0 0 18.4 18.4"/></svg>
+        <span class="topbar-chat-dot" x-show="chatEnabled && chatLive()" x-cloak aria-hidden="true"></span>
+        <span class="topbar-icon-label" x-text="chatEnabled ? (chatLive() ? 'Chat · live' : 'Chat') : 'Chat off'"></span>
       </button>
       <button type="button" class="btn topbar-icon-btn topbar-hangup-btn"
               data-testid="topbar-hangup"
