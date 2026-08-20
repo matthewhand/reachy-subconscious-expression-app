@@ -60,6 +60,7 @@ def wake_mode_for(wake_id: str) -> str:
       * the guard word  -> "guard toggle (action)"
       * the stop word   -> "stop word"
       * mode ha_assist  -> ``HA_ASSIST_MODE_LABEL`` (stub falls back, M65)
+      * mode idle       -> "idle (no conversation)"
       * mode expressive_chat + persona -> "chat — <Persona>"
       * anything else   -> "unassigned"
     """
@@ -70,8 +71,11 @@ def wake_mode_for(wake_id: str) -> str:
     if wake_id == STOP_WORD:
         return "stop word"
     from ..wakewords import mode_map  # lazy: mode_map lazily imports us back
-    if mode_map.mode_for(wake_id) == mode_map.MODE_HA_ASSIST:
+    mode = mode_map.mode_for(wake_id)
+    if mode == mode_map.MODE_HA_ASSIST:
         return HA_ASSIST_MODE_LABEL
+    if mode == getattr(mode_map, "MODE_IDLE", "idle"):
+        return "idle (no conversation)"
     try:
         p = personas.persona_for_wake(wake_id)
     except Exception:

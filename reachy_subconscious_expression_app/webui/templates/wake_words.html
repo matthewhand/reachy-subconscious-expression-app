@@ -187,6 +187,8 @@
                           {% if modes[w.name] == 'expressive_chat' %}selected{% endif %}>expressive_chat</option>
                   <option value="ha_assist"
                           {% if modes[w.name] == 'ha_assist' %}selected{% endif %}>ha_assist (not yet available — falls back to chat)</option>
+                  <option value="idle"
+                          {% if modes[w.name] == 'idle' %}selected{% endif %}>idle (animate / listen, no chat)</option>
                 </select>
                 <span x-show="modeMsg" :class="modeOk ? 't-ok' : 't-danger'"
                       style="font-size:11px" x-text="modeMsg" aria-live="polite"></span>
@@ -237,7 +239,8 @@
     microWakeWord (pymicro_wakeword) runtime — and cannot be set to Listening until a replacement model
     ships; the Boris persona stays selectable on the Personas tab. The
     <em>What it does</em> column is LIVE: each non-action wake-word routes to a
-    mode — <code>expressive_chat</code> (the realtime-LLM conversation) or
+    mode — <code>expressive_chat</code> (the realtime-LLM conversation),
+    <code>idle</code> (wake to animated idle, no conversation), or
     <code>ha_assist</code> (Home-Assistant assist — selectable now but not yet
     available: falls back to chat). Changes persist to
     <code>~/.local/state/reachy/wake-modes.json</code> and apply on the next

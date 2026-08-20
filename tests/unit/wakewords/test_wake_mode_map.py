@@ -296,7 +296,7 @@ def test_get_wake_armed_includes_mode_map(client, monkeypatch):
     assert GUARD_WAKE_MODEL not in b["modes"]
     assert HELP_WAKE_MODEL not in b["modes"]
     assert "stop" not in b["modes"]
-    assert b["mode_options"] == ["expressive_chat", "ha_assist"]
+    assert b["mode_options"] == ["expressive_chat", "ha_assist", "idle"]
 
 
 def test_post_wake_mode_persists_and_routes(client):
@@ -398,3 +398,18 @@ def test_overview_copy_matches_the_alexa_reality(client, monkeypatch):
     assert "intentionally not armed" not in t
     # Guard is a first-class Operating Mode (panel + mode pad)
     assert 'data-testid="mode-guard"' in t or "Guard" in t
+
+
+def test_ok_nabu_alias_mode_for(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_WAKE_MODE_FILE", str(tmp_path / "wake-modes.json"))
+    assert mode_map.normalize_wake_model("ok nabu") == "okay_nabu"
+    assert mode_map.normalize_wake_model("OK_Nabu") == "okay_nabu"
+    assert mode_map.mode_for("ok nabu") == mode_map.MODE_EXPRESSIVE_CHAT
+
+
+def test_file_idle_mode_is_honoured(tmp_path, monkeypatch):
+    p = tmp_path / "wake-modes.json"
+    monkeypatch.setenv("REACHY_WAKE_MODE_FILE", str(p))
+    mode_map.set_mode("hey_luna", "idle")
+    assert mode_map.mode_for("hey_luna") == mode_map.MODE_IDLE
+    assert mode_map.mode_for("okay_nabu") == mode_map.MODE_EXPRESSIVE_CHAT
