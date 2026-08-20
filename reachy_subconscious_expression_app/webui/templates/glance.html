@@ -144,33 +144,7 @@
                 width="480" height="88" aria-label="Audible volume timeline"></canvas>
       </div>
     </div>
-    <div class="sleep-wakeup" data-testid="sleep-wakeup-toggle"
-         data-overlay-drag="wakeup" data-overlay-resize
-         data-overlay-handle="[data-testid='wakeup-drag-handle']"
-         title="Drag to move">
-      <div class="sleep-wakeup__copy overlay-drag-handle" data-testid="wakeup-drag-handle"
-           aria-label="Drag wake-up">
-        <strong class="sleep-wakeup__title">Wake-up</strong>
-        <span class="sleep-wakeup__help muted text-meta">Off = stay asleep. No wake word, no night noise.</span>
-      </div>
-      <div class="stack-row sleep-wakeup__controls" data-testid="sleep-listening" style="margin:0">
-        <div class="btn-group" role="group" aria-label="Wake-up">
-          <button type="button" class="btn btn-group__btn"
-                  data-testid="sleep-wakeup-off"
-                  :class="!wakeListening ? 'btn-group__btn--selected' : ''"
-                  :disabled="wakeBusy"
-                  @click="setWakeListening(false)">Off</button>
-          <button type="button" class="btn btn-group__btn"
-                  data-testid="sleep-wakeup-on"
-                  :class="wakeListening ? 'btn-group__btn--selected' : ''"
-                  :disabled="wakeBusy"
-                  @click="setWakeListening(true)">On</button>
-        </div>
-        <span class="muted text-meta" x-show="!wakeListening" x-cloak data-testid="sleep-listening-hint">
-          Stay asleep
-        </span>
-      </div>
-    </div>
+    {# Wake On/Off lives in the fixed navbar (base.html). Not a floating overlay. #}
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>

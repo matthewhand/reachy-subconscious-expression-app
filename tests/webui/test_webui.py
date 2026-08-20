@@ -1489,10 +1489,10 @@ def test_fire_queues_when_motors_engaged():
     assert "overlay_drag.js" in html
     assert 'data-overlay-drag="r3d-hud"' in html
     assert 'data-overlay-drag="puppet"' in html
-    assert 'data-overlay-drag="wakeup"' in html
+    assert 'data-overlay-drag="wakeup"' not in html
     assert 'data-overlay-drag="modes"' in html
     assert 'data-overlay-resize' in html
-    assert 'data-testid="wakeup-drag-handle"' in html
+    assert 'data-testid="wakeup-drag-handle"' not in html
     assert 'data-testid="modes-drag-handle"' in html
     r3d = Path(
         "reachy_subconscious_expression_app/webui/static/robot_3d.js"
@@ -1506,7 +1506,7 @@ def test_fire_queues_when_motors_engaged():
     assert "r3d-hud--pop" in drag
     assert "overlay-resize" in drag
     assert "applyBox" in drag
-    assert "wakeup:" in drag
+    assert "wakeup:" not in drag
     assert "puppet:" in drag
     assert "modes:" in drag
     assert "syncCompactOverlay" in js
@@ -1607,7 +1607,7 @@ def test_glance_3d_stage_variants():
         assert f'data-stage="{name}"' in css
     assert 'data-testid="topbar-terminate-motors"' in base
     assert "killMotors" in base
-    assert 'data-testid="sleep-wakeup-toggle"' in glance
+    assert 'data-testid="sleep-wakeup-toggle"' in base
     hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
     hide_end = css.find("display: none !important;", hide_at)
     assert "sleep-wakeup-toggle" not in css[hide_at:hide_end]
@@ -1694,13 +1694,14 @@ def test_simple_kiosk_refined():
     assert "topbar-r3d-hud" not in css[hide_at: hide_end]
     assert 'data-testid="topbar-r3d-hud"' in base
     assert 'data-testid="topbar-overlay-modes"' in base
-    assert 'data-testid="topbar-overlay-wakeup"' in base
+    assert 'data-testid="sleep-wakeup-toggle"' in base
+    assert 'data-testid="topbar-overlay-wakeup"' not in base
     assert 'data-testid="topbar-overlay-puppet"' in base
     assert "toggleR3dHud" in base
     assert "toggleOverlay" in base
     assert "reachy-r3d-hud" in base
     assert "reachy-overlay-modes" in base
-    assert "reachy-overlay-wakeup" in base
+    assert "reachy-overlay-wakeup" not in base
     assert "reachy-overlay-puppet" in base
     assert "data-overlay-focus" in base
     assert "isCompact" in base
@@ -1709,10 +1710,10 @@ def test_simple_kiosk_refined():
     assert "lookAt(0, 0.14, 0)" in r3d
     assert 'html[data-r3d-hud="off"]' in css
     assert 'html[data-overlay-modes="off"]' in css
-    assert 'html[data-overlay-wakeup="off"]' in css
+    assert 'html[data-overlay-wakeup="off"]' not in css
     assert 'html[data-overlay-puppet="off"]' in css
     assert 'html[data-compact="on"]' in css
-    assert 'data-overlay-focus="wakeup"' in css
+    assert 'data-overlay-focus="wakeup"' not in css
     assert 'data-overlay-focus="puppet"' in css
     assert 'data-overlay-focus="guard"' in css
 
@@ -1757,7 +1758,7 @@ def test_simple_kiosk_refined():
 
     assert 'data-testid="topbar-terminate-motors"' in base
     assert "killMotors" in base
-    assert 'data-testid="sleep-wakeup-toggle"' in glance
+    assert 'data-testid="sleep-wakeup-toggle"' in base
     assert 'data-testid="ui-density-operate"' in base
     assert 'data-testid="ui-density-setup"' in base
     assert "x-text=\"uiDensity === 'simple' ? 'Simple' : 'Full'\"" in base

@@ -1,4 +1,4 @@
-// Drag / resize position:fixed overlays (3D pip, modes, Wake-up, Puppet).
+// Drag / resize position:fixed overlays (3D avatar popout, modes, Puppet).
 // Pointer events cover mouse + touch. Positions persist in localStorage.
 // The 3D pip pops to a large size when dragged off the right rail, or via
 // the popout button (dock ghost stays in the rail slot).
@@ -12,7 +12,6 @@
   const HUD_MAX = 520;
   const PRESETS = {
     "r3d-hud": { square: true, minW: HUD_MIN, maxW: HUD_MAX, minH: HUD_MIN, maxH: HUD_MAX },
-    wakeup: { square: false, minW: 96, maxW: 420, minH: 112, maxH: 560 },
     puppet: { square: false, minW: 220, maxW: 1400, minH: 72, maxH: 720 },
     modes: { square: false, minW: 88, maxW: 360, minH: 160, maxH: 640 },
   };

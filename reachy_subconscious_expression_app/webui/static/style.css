@@ -1597,6 +1597,9 @@ select.setting-control {
    Robot hardware chrome: one ~60px row, three islands.
    No Alpine/e-stop/testid contract changes. */
 header.hud-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: grid;
   grid-template-columns: minmax(140px, 1fr) auto minmax(180px, 1fr);
   grid-template-rows: 64px;
@@ -1897,6 +1900,35 @@ header.hud-bar .topbar-actions {
 .hud-bar .topbar-chat-btn--off {
   opacity: 0.45;
 }
+.hud-bar .topbar-wake {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, #0a0c10 35%, transparent);
+}
+.hud-bar .topbar-wake__label {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hud-bar .topbar-wake__btns {
+  display: inline-flex;
+  gap: 2px;
+}
+.hud-bar .topbar-wake .btn-group__btn {
+  min-height: 28px;
+  min-width: 36px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.hud-bar .topbar-wake .btn-group__btn--selected {
+  color: var(--ember, var(--accent));
+}
 .hud-bar .hud-island--safety .topbar-icon-btn:hover,
 .hud-bar .hud-island--id .topbar-icon-btn:hover {
   border-color: var(--border);
@@ -1978,13 +2010,18 @@ header.hud-bar .topbar-actions {
 header.hud-bar .live-state {
   position: absolute;
   left: 12px;
-  top: calc(100% + 4px);
-  z-index: 900;
+  top: 8px;
+  z-index: 1;
   width: auto;
-  max-width: 55%;
+  max-width: 42%;
   background: transparent;
   gap: 6px;
   pointer-events: none;
+}
+html[data-stage="kiosk"] header.hud-bar .live-state {
+  /* stay inside the bar ? do not float over glance */
+  top: 8px;
+  max-width: 38%;
 }
 header.hud-bar .live-state .chip--quiet,
 header.hud-bar .live-state .chip--estop,
@@ -3140,29 +3177,18 @@ html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] #reachy-3
 html[data-overlay-modes="off"] .mode-tabs.mode-tabs--pad {
   display: none !important;
 }
-html[data-overlay-wakeup="off"] .sleep-wakeup,
-html[data-overlay-wakeup="off"] [data-testid="sleep-wakeup-toggle"] {
-  display: none !important;
-}
+/* Wake is docked in the navbar ? not a hideable overlay. */
 html[data-overlay-puppet="off"] .puppet-overlay,
 html[data-overlay-puppet="off"] [data-testid="panel-puppet"] {
   display: none !important;
 }
-html:not([data-stage="kiosk"]) .mode-shell--stage:not([data-mode="sleep"]) .sleep-wakeup {
-  display: none;
-}
 
 /* Compact: one tool popup at a time. Modes strip stays available. */
-html[data-compact="on"] .sleep-wakeup,
 html[data-compact="on"] .puppet-overlay,
 html[data-compact="on"] [data-testid="panel-puppet"],
 html[data-compact="on"] #reachy-3d-hud,
 html[data-compact="on"] .r3d-hud-dock {
   display: none !important;
-}
-html[data-compact="on"][data-overlay-focus="wakeup"] .sleep-wakeup,
-html[data-compact="on"][data-overlay-focus="wakeup"] [data-testid="sleep-wakeup-toggle"] {
-  display: flex !important;
 }
 html[data-compact="on"][data-overlay-focus="puppet"] .puppet-overlay,
 html[data-compact="on"][data-overlay-focus="puppet"] [data-testid="panel-puppet"] {
@@ -3331,45 +3357,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-listening
   display: none;
 }
 
-/* Wake-up: vertical Off / On, window-fixed so it can drag/resize. */
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup {
-  position: fixed;
-  right: 8px;
-  bottom: var(--kiosk-slot-action-bottom);
-  left: auto;
-  top: auto;
-  z-index: 7;
-  width: calc(var(--kiosk-rail) - 16px);
-  min-width: 96px;
-  min-height: 112px;
-  box-sizing: border-box;
-  overflow: hidden;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 6px;
-  padding: 8px 6px 18px;
-  border-radius: 14px;
-  touch-action: none;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup__copy {
-  text-align: center;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup__controls,
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  gap: 4px;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group {
-  flex: 1 1 auto;
-}
-html[data-ui-density="simple"][data-stage="kiosk"] .sleep-wakeup .btn-group__btn {
-  width: 100%;
-  min-height: 36px;
-  flex: 1 1 auto;
-}
+/* Wake-up Off/On is docked in header.hud-bar ? not a kiosk floater. */
 
 /* Guard / Puppet tools sit on the stream (left of the rail), not in the rail. */
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
@@ -3529,7 +3517,7 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-settings
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlays"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-r3d-hud"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-modes"],
-html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-wakeup"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="sleep-wakeup-toggle"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-puppet"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"] {
   display: inline-flex !important;
@@ -3541,13 +3529,11 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"] {
 }
 [data-testid="topbar-r3d-hud"][aria-pressed="true"],
 [data-testid="topbar-overlay-modes"][aria-pressed="true"],
-[data-testid="topbar-overlay-wakeup"][aria-pressed="true"],
 [data-testid="topbar-overlay-puppet"][aria-pressed="true"] {
   color: var(--ember, var(--accent));
 }
 [data-testid="topbar-r3d-hud"][aria-pressed="false"],
 [data-testid="topbar-overlay-modes"][aria-pressed="false"],
-[data-testid="topbar-overlay-wakeup"][aria-pressed="false"],
 [data-testid="topbar-overlay-puppet"][aria-pressed="false"] {
   opacity: 0.5;
 }

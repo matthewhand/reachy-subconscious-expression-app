@@ -20,7 +20,7 @@ def test_overview_strip_and_modes_cover_quick_actions():
     assert 'data-testid="topbar-settings"' in home
     assert 'data-testid="topbar-r3d-hud"' in home
     assert 'data-testid="topbar-overlay-modes"' in home
-    assert 'data-testid="topbar-overlay-wakeup"' in home
+    assert 'data-testid="sleep-wakeup-toggle"' in home
     assert 'data-testid="topbar-overlay-puppet"' in home
     assert 'data-testid="mode-sleep"' in home
     assert 'data-testid="mode-wake"' in home

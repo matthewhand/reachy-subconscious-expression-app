@@ -39,11 +39,10 @@
     var overlays = [
       { name: "avatar", store: "reachy-r3d-hud", attr: "data-r3d-hud", def: true },
       { name: "modes", store: "reachy-overlay-modes", attr: "data-overlay-modes", def: true },
-      { name: "wakeup", store: "reachy-overlay-wakeup", attr: "data-overlay-wakeup", def: true },
       { name: "puppet", store: "reachy-overlay-puppet", attr: "data-overlay-puppet", def: false },
       { name: "guard", store: "reachy-overlay-guard", attr: "data-overlay-guard", def: true }
     ];
-    var EXCLUSIVE = ["wakeup", "puppet", "guard", "avatar"];
+    var EXCLUSIVE = ["puppet", "guard", "avatar"];
     var MQ = "(max-width: 900px)";
     function byName(name) {
       for (var i = 0; i < overlays.length; i++) if (overlays[i].name === name) return overlays[i];
@@ -73,7 +72,6 @@
     function defaultFocus() {
       var mode = "active";
       try { mode = new URLSearchParams(location.search).get("mode") || "active"; } catch (e) {}
-      if (mode === "sleep") return "wakeup";
       if (mode === "guard") return "guard";
       return "puppet";
     }
@@ -205,12 +203,13 @@
     overlayOn: {
       avatar: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
       modes: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('modes') : true,
-      wakeup: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('wakeup') : true,
       puppet: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
     },
     r3dHudOn: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
     chatEnabled: true,
     chatBusy: false,
+    wakeListening: true,
+    wakeBusy: false,
     toggleOverlay(name) {
       if (!name || !this.overlayOn) return;
       var next = !this.overlayOn[name];
@@ -261,6 +260,50 @@
       finally {
         this.killBusy = false;
         setTimeout(() => { this.killMsg = null; }, 20000);
+      }
+    },
+    glanceOp() {
+      try {
+        const el = document.querySelector('[data-testid="glance-mode"]');
+        return (el && window.Alpine) ? Alpine.$data(el) : null;
+      } catch (e) { return null; }
+    },
+    async loadWakeListening() {
+      try {
+        const g = this.glanceOp();
+        if (g && g.wakeListening != null) {
+          this.wakeListening = !!g.wakeListening;
+          return;
+        }
+        const r = await this._fetch('/listening');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) this.wakeListening = !!j.enabled;
+      } catch (e) {}
+    },
+    async setWakeListening(on) {
+      const g = this.glanceOp();
+      if (g && typeof g.setWakeListening === 'function') {
+        await g.setWakeListening(on);
+        this.wakeListening = !!g.wakeListening;
+        this.wakeBusy = !!g.wakeBusy;
+        return;
+      }
+      if (this.wakeBusy) return;
+      const prev = this.wakeListening;
+      this.wakeListening = !!on;
+      this.wakeBusy = true;
+      try {
+        const r = await this._fetch('/listening', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!on }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) this.wakeListening = prev;
+      } catch (e) {
+        this.wakeListening = prev;
+      } finally {
+        this.wakeBusy = false;
       }
     },
     chatLive() {
@@ -709,6 +752,7 @@
       connectWS();
       this.loadVolume();
       this.loadChatEnabled();
+      this.loadWakeListening();
       this._volumePoll = setInterval(() => { if (!this.volumeBusy) this.loadVolume(); }, 15000);
       window.addEventListener('keydown', (e) => this.onGlobalKey(e));
     },
@@ -1003,15 +1047,25 @@
                 @click="toggleOverlay('modes')">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         </button>
-        <button type="button" class="btn topbar-icon-btn"
-                data-testid="topbar-overlay-wakeup"
-                :class="overlayOn.wakeup ? '' : 'topbar-icon-btn--off'"
-                :aria-pressed="overlayOn.wakeup ? 'true' : 'false'"
-                title="Wake-up overlay"
-                aria-label="Toggle wake-up overlay"
-                @click="toggleOverlay('wakeup')">
-          <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-        </button>
+        <div class="topbar-wake" data-testid="sleep-wakeup-toggle"
+             role="group" aria-label="Wake-up"
+             title="Off = stay asleep. No wake word, no night noise.">
+          <span class="topbar-wake__label">Wake</span>
+          <div class="btn-group topbar-wake__btns" data-testid="sleep-listening">
+            <button type="button" class="btn btn-group__btn"
+                    data-testid="sleep-wakeup-off"
+                    :class="!wakeListening ? 'btn-group__btn--selected' : ''"
+                    :disabled="wakeBusy"
+                    :aria-pressed="(!wakeListening).toString()"
+                    @click="setWakeListening(false)">Off</button>
+            <button type="button" class="btn btn-group__btn"
+                    data-testid="sleep-wakeup-on"
+                    :class="wakeListening ? 'btn-group__btn--selected' : ''"
+                    :disabled="wakeBusy"
+                    :aria-pressed="wakeListening.toString()"
+                    @click="setWakeListening(true)">On</button>
+          </div>
+        </div>
         <button type="button" class="btn topbar-icon-btn"
                 data-testid="topbar-overlay-puppet"
                 :class="overlayOn.puppet ? '' : 'topbar-icon-btn--off'"

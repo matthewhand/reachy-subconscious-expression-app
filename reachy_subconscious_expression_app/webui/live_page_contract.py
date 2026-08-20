@@ -314,6 +314,11 @@ def check(slug: str, text: str) -> List[str]:
             for name in ("glance_mode.js",):
                 if slug == "glance" and (static / name).exists():
                     companions += "\n" + (static / name).read_text(encoding="utf-8")
+            # Navbar-owned wake On/Off (no longer a glance floater).
+            if slug == "glance":
+                base = Path(__file__).parent / "templates" / "base.html"
+                if base.exists():
+                    companions += "\n" + base.read_text(encoding="utf-8")
         except Exception:
             pass
         wiring_src = src_text + companions
