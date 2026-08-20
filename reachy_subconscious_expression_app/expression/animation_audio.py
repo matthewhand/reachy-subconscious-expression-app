@@ -649,17 +649,51 @@ def set_sound_allowed_bulk(updates: dict[str, bool]) -> int:
     return n
 
 
-def play_sound_for(name: str) -> bool:
+_CHAT_STATES = frozenset({"LISTENING", "THINKING", "SPEAKING", "MUTED"})
+
+
+def _sfx_ok_for_lifecycle(*, context: str | None) -> bool:
+    """SFX only in Active-not-chat, or an explicit Guard detection play.
+
+    Chat (LISTENING/THINKING/SPEAKING/MUTED) always mutes sidecars so they
+    don't talk over the conversation. Sleep is silent. Guard patrol motion
+    is silent unless ``context='guard_detect'``. Missing guardian state
+    fails open so unit tests / offline playback keep prior behaviour.
+    """
+    if context == "guard_detect":
+        return True
+    try:
+        from ..core.live_contracts import read_guardian_state
+        gs = read_guardian_state()
+    except Exception:
+        return True
+    if not isinstance(gs, dict) or not gs.get("state"):
+        return True
+    state = str(gs.get("state") or "").upper()
+    if state in _CHAT_STATES:
+        return False
+    if gs.get("guard_mode_engaged"):
+        return False
+    if state == "SLEEPING":
+        return False
+    return True
+
+
+def play_sound_for(name: str, *, context: str | None = None) -> bool:
     """Whether ``play_move(..., sound=…)`` should pass True for this name.
 
-    True only when the master gate is on, the move **has** a sidecar, and
-    the operator has not disabled that name. Silent moves always False.
+    True only when the master gate is on, the move **has** a sidecar, the
+    operator has not disabled that name, and the lifecycle allows SFX
+    (Active not-chat, or ``context='guard_detect'``). Silent moves always
+    False.
     """
     if not sound_enabled():
         return False
     if not has_sound(name):
         return False
-    return sound_allowed(name)
+    if not sound_allowed(name):
+        return False
+    return _sfx_ok_for_lifecycle(context=context)
 
 
 # ---------- pick filter (reusable for random / UI) -------------------------

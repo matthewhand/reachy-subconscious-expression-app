@@ -22,6 +22,8 @@ from reachy_subconscious_expression_app.guard.gallery import (
     compute_consensus,
     has_detection,
     is_analyzed,
+    is_notify_worthy,
+    notify_min_confidence,
 )
 
 from reachy_subconscious_expression_app.guard import settings as guard_settings
@@ -88,6 +90,55 @@ def test_has_detection_rule():
     assert has_detection({"detections": []}) is False
     assert has_detection({}) is False
     assert has_detection(None) is False
+
+
+def test_notify_min_confidence_default_and_env(monkeypatch):
+    monkeypatch.delenv("REACHY_GUARD_NOTIFY_MIN_CONF", raising=False)
+    assert notify_min_confidence() == pytest.approx(0.70)
+    monkeypatch.setenv("REACHY_GUARD_NOTIFY_MIN_CONF", "0.80")
+    assert notify_min_confidence() == pytest.approx(0.80)
+    monkeypatch.setenv("REACHY_GUARD_NOTIFY_MIN_CONF", "nope")
+    assert notify_min_confidence() == pytest.approx(0.70)
+    monkeypatch.setenv("REACHY_GUARD_NOTIFY_MIN_CONF", "0")
+    assert notify_min_confidence() == pytest.approx(0.70)
+
+
+def test_is_notify_worthy_rejects_low_confidence_yolo_only():
+    # The live 2026-08-19 dog-on-blanket: 0.459 YOLO, no LLM. Gallery keeps
+    # it (has_detection) but Slack must not fire.
+    low = {"detections": [{"label": "dog", "confidence": 0.459, "source": "yolo"}],
+           "consensus": "preliminary"}
+    assert has_detection(low) is True
+    assert is_notify_worthy(low) is False
+    # Animals never notify, even above the confidence floor.
+    assert is_notify_worthy(low, min_conf=0.45) is False
+
+
+def test_is_notify_worthy_accepts_high_confidence_or_verified():
+    high = {"detections": [{"label": "person", "confidence": 0.91, "source": "yolo"}]}
+    assert is_notify_worthy(high) is True
+    # LLM-verified indoor hit (weapon) notifies; a verified dog does not.
+    verified = {
+        "detections": [{"label": "holding_weapon", "source": "llm"}],
+        "consensus": "verified",
+    }
+    assert is_notify_worthy(verified) is True
+    assert is_notify_worthy({
+        "detections": [{"label": "dog", "source": "llm"}],
+        "consensus": "verified",
+    }) is False
+    # Missing confidence fails closed (do not Slack an unlabeled box).
+    assert is_notify_worthy({"detections": [{"label": "person"}]}) is False
+    assert is_notify_worthy(
+        {"detections": [{"label": "person", "confidence": 0.9}],
+         "consensus": "disputed"}) is False
+    assert is_notify_worthy({}) is False
+    assert is_notify_worthy({"detections": []}) is False
+    # When the vision LLM is configured, only verified frames notify.
+    hi = {"detections": [{"label": "person", "confidence": 0.91}]}
+    assert is_notify_worthy(hi, require_verified=True) is False
+    hi_ok = {**hi, "consensus": "verified"}
+    assert is_notify_worthy(hi_ok, require_verified=True) is True
 
 
 def test_is_analyzed_rule():

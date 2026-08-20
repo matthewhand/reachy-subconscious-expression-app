@@ -150,11 +150,11 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     # Guard vision deep-pass (M99) — user-provided OpenAI-vision endpoint.
     CredentialSpec("VISION_LLM_URL", "Guard vision deep-pass URL",
                    "OpenAI-vision-compatible base URL for the guard deep pass "
-                   "(Ollama /v1, OpenRouter, or any OpenAI-vision API).",
-                   sensitive=False, example="http://10.0.0.30:11434/v1"),
+                   "(OpenAI, OpenRouter, or a LAN Ollama /v1).",
+                   sensitive=False, example="https://api.openai.com/v1"),
     CredentialSpec("VISION_LLM_MODEL", "Guard vision deep-pass model",
-                   "Vision model name at that endpoint (e.g. llava, qwen2-vl, "
-                   "gpt-4o-mini).", sensitive=False, example="llava"),
+                   "Vision model name at that endpoint (e.g. gpt-4o-mini, "
+                   "llava, qwen2-vl).", sensitive=False, example="gpt-4o-mini"),
     CredentialSpec("VISION_LLM_KEY", "Guard vision deep-pass key",
                    "Bearer for the deep-pass endpoint. Optional — a LAN Ollama "
                    "needs none; OpenRouter/OpenAI require one.",

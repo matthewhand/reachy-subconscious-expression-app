@@ -547,6 +547,40 @@ def test_phrase_without_placeholder_is_spoken_verbatim():
     assert rec.announces[0] == "Intruder detected. Red alert."
 
 
+def test_alert_text_uses_vision_spoken_line():
+    """Deep-pass spoken line (weapon / 2+ people) wins over the phrase pool."""
+    det = FakeDetection("person", 0.9)
+    spoken = "Two people entered without permission, calling for backup."
+
+    def _deep(dets):
+        return {"labels": ["person", "multiple_people"], "spoken": spoken}
+
+    ctrl, rec = make_controller(
+        frames=[[det]],
+        alert_phrases=["Halt — a {label} approaches."],
+        deep_pass=_deep,
+        deep_pass_per_sweep=3,
+    )
+    ctrl.step()
+    assert rec.announces[0] == spoken
+
+
+def test_alert_text_composes_from_verdict_labels_when_spoken_empty():
+    det = FakeDetection("person", 0.9)
+
+    def _deep(dets):
+        return {"labels": ["person", "holding_weapon"], "spoken": ""}
+
+    ctrl, rec = make_controller(
+        frames=[[det]],
+        alert_phrases=["generic {label}"],
+        deep_pass=_deep,
+        deep_pass_per_sweep=3,
+    )
+    ctrl.step()
+    assert "weapon" in rec.announces[0].lower()
+
+
 def test_on_detection_plays_a_random_alert_emotion():
     det = FakeDetection("person", 0.9)
     ctrl, rec = make_controller(

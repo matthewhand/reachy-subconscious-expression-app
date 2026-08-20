@@ -418,13 +418,18 @@
     <p class="muted" style="font-size:12px">
       The Pi is too weak to run an LLM-vision model locally, so the guard's deep
       pass calls an OpenAI-vision-compatible <code>/chat/completions</code> endpoint
-      you provide — a LAN <strong>Ollama</strong> (its <code>/v1</code> surface),
-      <strong>OpenRouter</strong>, or any OpenAI-vision API. On a person/animal
-      detection the frame is sent for a second opinion; the gallery records the
-      detector+LLM <em>consensus</em> (verified / preliminary / disputed). Stored in
-      <code>{{ env_path }}</code> — applies on the <strong>next sweep, no restart</strong>.
-      <strong>Default off</strong>: the guard stays detector-only until you set a
-      URL + model and tick <em>Enable deep pass</em>.
+      you provide. The usual default is <strong>OpenAI</strong>
+      (<code>https://api.openai.com/v1</code> + <code>gpt-4o-mini</code>); a LAN
+      Ollama or OpenRouter works the same way. URL, model, and key live in
+      <code>{{ env_path }}</code> (not in the repo) and apply on the
+      <strong>next sweep, no restart</strong>. Each frame is a set of yes/no
+      indoor questions (<code>person</code> / <code>holding_weapon</code> /
+      <code>multiple_people</code>) plus a short <code>spoken</code> line
+      for TTS and Slack (e.g. “Two people entered without permission,
+      calling for backup.”); the gallery records
+      detector+LLM <em>consensus</em> (verified / preliminary / disputed).
+      <strong>Default off</strong>: detector-only until you save a URL + model
+      and tick <em>Enable deep pass</em>.
     </p>
     <form @submit.prevent="
       busy = true; saved = false; error = null;
@@ -452,13 +457,13 @@
           <tr>
             <td style="white-space:nowrap"><code>URL</code></td>
             <td><input type="text" name="url" value="{{ vision_llm.url }}"
-                       placeholder="http://10.0.0.30:11434/v1"
+                       placeholder="https://api.openai.com/v1"
                        style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
           </tr>
           <tr>
             <td style="white-space:nowrap"><code>MODEL</code></td>
             <td><input type="text" name="model" value="{{ vision_llm.model }}"
-                       placeholder="llava (or qwen2-vl, gpt-4o-mini)"
+                       placeholder="gpt-4o-mini"
                        style="width:100%;box-sizing:border-box;padding:6px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);border-radius:4px"></td>
           </tr>
           <tr>

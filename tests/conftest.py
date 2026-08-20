@@ -77,6 +77,17 @@ def _isolate_tts_voice_file(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_chat_gate(monkeypatch, tmp_path):
+    """Redirect the host-only chat gate so tests never write the live file
+    and /wake conversation=true stays default ON."""
+    try:
+        from reachy_subconscious_expression_app.webui import chat_gate
+        monkeypatch.setattr(chat_gate, "CHAT_FILE", tmp_path / "chat-enabled")
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _isolate_live_contract_files(monkeypatch, tmp_path):
     """Redirect every ``live_contracts`` tmpfs path into the test's tmp dir.
 
@@ -364,3 +375,17 @@ def _isolate_ftp_integration(monkeypatch, tmp_path):
         "FTP_REMOTE_DIR", "FTP_TLS", "FTP_ENABLED",
     ):
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_feature_budget():
+    """Wakeword XOR vision token must not leak across tests.
+
+    Guardian sleep/wake now acquire the exclusive RAM stack. A leftover
+    ``WAKEWORD`` holder would make a later vision test skip YOLO.
+    """
+    from reachy_subconscious_expression_app.core import feature_budget
+
+    feature_budget.reset()
+    yield
+    feature_budget.reset()

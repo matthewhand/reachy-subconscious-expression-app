@@ -41,6 +41,14 @@ class RecordingHook(ConsciousHook):
         self.events.append("stop")
 
 
+@pytest.fixture(autouse=True)
+def _no_guard_alert_synth(monkeypatch):
+    """ENTER guard now ensures the pre-synth bank; do not invoke piper here."""
+    monkeypatch.setattr(
+        Guardian, "ensure_guard_alert_cache", lambda self: False,
+    )
+
+
 @pytest.fixture
 def queue(tmp_path):
     return DesiresQueue(path=tmp_path / "desires.jsonl")

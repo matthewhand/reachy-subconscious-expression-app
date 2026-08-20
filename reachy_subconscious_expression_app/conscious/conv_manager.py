@@ -54,6 +54,8 @@ from .conv_introspection_tool import (
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
 from .conv_silence_tool import install_silence_tool, remove_silence_tool
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
+from .conv_guard_tool import install_enter_guard_tool, remove_enter_guard_tool
+from .conv_ping_tool import install_ping_tool, remove_ping_tool
 from .conv_tools import restore_motion_tools, strip_motion_tools
 from .movement_bridge import ConvMovementBridge
 from .transcript_tap import install_transcript_tap, remove_transcript_tap
@@ -301,6 +303,8 @@ class ConvManager:
         self._tools_token = None
         self._prompt_token = None
         self._sleep_tool_token = None
+        self._guard_tool_token = None
+        self._ping_tool_token = None
         self._agent_tool_token = None
         self._submit_agent_tool_token = None
         self._camera_tool_token = None
@@ -375,10 +379,13 @@ class ConvManager:
                 import os
                 stock_config.HF_BACKEND = 'huggingface'
                 stock_config.BACKEND_PROVIDER = 'huggingface'
-                stock_config.HF_LOCAL_CONNECTION_MODE = os.getenv('HF_REALTIME_CONNECTION_MODE', 'deployed')
+                # 0.6.2 stock HF: do not overwrite HF_LOCAL_CONNECTION_MODE (it is
+                # the constant "local"). Keep get_hf_connection_selection compatible
+                # with HFConnectionSelection.has_target + session_url.
                 def _get_hf_direct_ws_url():
                     return os.getenv('HF_REALTIME_WS_URL')
-                stock_config.get_hf_direct_ws_url = _get_hf_direct_ws_url
+                if not hasattr(stock_config, "get_hf_direct_ws_url"):
+                    stock_config.get_hf_direct_ws_url = _get_hf_direct_ws_url
                 def _parse_hf_realtime_url(url):
                     from urllib.parse import urlparse, parse_qs
                     p = urlparse(url)
@@ -391,13 +398,32 @@ class ConvManager:
                         'base_url': base,
                         'websocket_base_url': ws_base,
                         'connect_query': parse_qs(p.query),
-                        'has_realtime_path': '/realtime' in (p.path or '')
+                        'has_realtime_path': '/realtime' in (p.path or ''),
+                        'host': p.hostname,
+                        'port': p.port,
                     })()
-                stock_config.parse_hf_realtime_url = _parse_hf_realtime_url
-                def _get_hf_connection_selection():
-                    mode = stock_config.HF_LOCAL_CONNECTION_MODE
-                    return type('Sel', (), {'mode': mode, 'session_url': None})()
-                stock_config.get_hf_connection_selection = _get_hf_connection_selection
+                stock_sel = getattr(stock_config, "get_hf_connection_selection", None)
+                stock_has_target = False
+                if callable(stock_sel):
+                    try:
+                        stock_has_target = hasattr(stock_sel(), "has_target")
+                    except Exception:
+                        stock_has_target = False
+                if not stock_has_target:
+                    stock_config.parse_hf_realtime_url = _parse_hf_realtime_url
+                    def _get_hf_connection_selection():
+                        mode = os.getenv('HF_REALTIME_CONNECTION_MODE', 'deployed')
+                        session_url = (
+                            getattr(stock_config, 'HF_REALTIME_SESSION_PROXY_URL', None)
+                            or getattr(getattr(stock_config, 'HF_DEFAULTS', None), 'session_url', None)
+                        )
+                        return type('Sel', (), {
+                            'mode': mode,
+                            'session_url': session_url,
+                            'has_target': bool(session_url),
+                            'direct_ws_url': os.getenv('HF_REALTIME_WS_URL'),
+                        })()
+                    stock_config.get_hf_connection_selection = _get_hf_connection_selection
                 hf_tok = _get_hf_token()
                 if hf_tok:
                     os.environ["HF_TOKEN"] = hf_tok
@@ -499,6 +525,12 @@ class ConvManager:
                 # control uses. Installed after the strip so the LIFO restore in finally
                 # (remove_sleep_tool before restore_motion_tools) unwinds cleanly.
                 self._sleep_tool_token = install_sleep_tool()
+                # Same seam as go_to_sleep: model can ask the guardian to
+                # enter Guard (WebUI /guard/enter verb). Chat ends; patrol starts.
+                self._guard_tool_token = install_enter_guard_tool()
+
+                # Proof tool: desk_ping must appear in the HF session tool list.
+                self._ping_tool_token = install_ping_tool()
 
                 # M83 — give the conv model a delegate_to_agent tool so it can hand a
                 # self-contained task to the background agent (Hermes) and relay the
@@ -669,6 +701,8 @@ class ConvManager:
                 remove_camera_tool(getattr(self, "_camera_tool_token", None))
                 remove_submit_agent_tool(getattr(self, "_submit_agent_tool_token", None))
                 remove_agent_tool(getattr(self, "_agent_tool_token", None))
+                remove_ping_tool(getattr(self, "_ping_tool_token", None))
+                remove_enter_guard_tool(getattr(self, "_guard_tool_token", None))
                 remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
                 restore_motion_tools(getattr(self, "_tools_token", None))
                 remove_inject_reader(getattr(self, "_inject_reader_token", None))

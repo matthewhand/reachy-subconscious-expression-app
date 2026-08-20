@@ -719,9 +719,37 @@ class SlackIntegration(Integration):
                       mode, labels)
             return
 
+        # Defense in depth: the feed already drops weak frames, but a direct
+        # on_event (or an older caller) must not Slack a 0.46 YOLO-only hit.
+        try:
+            from ..guard.gallery import is_notify_worthy
+            require_verified = False
+            try:
+                from ..guard.vision_llm import VisionLLMClient
+                require_verified = VisionLLMClient().is_configured()
+            except Exception:
+                require_verified = False
+            if not is_notify_worthy(event, require_verified=require_verified):
+                log.debug("slack: detection below notify floor (labels=%s)",
+                          labels)
+                return
+        except Exception:
+            log.debug("slack: notify-worthiness check failed (non-fatal)",
+                      exc_info=True)
+            return
+
         jpeg = _detection_frame_bytes(event)
         label_str = ", ".join(labels) if labels else "object"
-        caption = f"*Reachy detected:* {label_str}"
+        spoken = str(event.get("spoken") or event.get("description") or "").strip()
+        if not spoken:
+            try:
+                from ..guard.vision_llm import compose_alert_line
+                spoken = compose_alert_line(labels)
+            except Exception:
+                spoken = ""
+        caption = (
+            f"*Reachy:* {spoken}" if spoken else f"*Reachy detected:* {label_str}"
+        )
         channel = cfg["channel_id"]
         client = self._client()
 

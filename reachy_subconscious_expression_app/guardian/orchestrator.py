@@ -28,6 +28,7 @@ from .wake_router import (
     ROUTE_GUARD,
     ROUTE_HA_ASSIST,
     ROUTE_HELP,
+    ROUTE_IDLE,
     WakeRouter,
 )
 from ..core import live_contracts
@@ -199,8 +200,20 @@ def _get_guard_detector():
     global _guard_detector
     if _guard_detector is not None:
         return _guard_detector
+    try:
+        from ..core.feature_budget import VISION, can_load
+        if not can_load(VISION):
+            return _NullDetector()
+    except Exception:
+        pass
     with _guard_detector_lock:
         if _guard_detector is None:
+            try:
+                from ..core.feature_budget import VISION, can_load
+                if not can_load(VISION):
+                    return _NullDetector()
+            except Exception:
+                pass
             try:
                 from ..guard.vision import TieredDetector
                 _guard_detector = TieredDetector()
@@ -208,6 +221,29 @@ def _get_guard_detector():
                 log.exception("guard detector build failed; using null detector")
                 _guard_detector = _NullDetector()
     return _guard_detector
+
+
+def _release_guard_detector() -> None:
+    """Drop the patrol detector so Sleep can load wake-word models."""
+    global _guard_detector
+    with _guard_detector_lock:
+        det = _guard_detector
+        _guard_detector = None
+    if det is None:
+        return
+    rel = getattr(det, "release_yolo", None)
+    if callable(rel):
+        try:
+            rel()
+        except Exception:
+            log.debug("release guard detector YOLO failed (non-fatal)",
+                      exc_info=True)
+    try:
+        import gc
+        gc.collect()
+    except Exception:
+        pass
+    log.info("guard detector released (wakeword budget)")
 
 
 # M99 — module-level singleton VisionLLMClient for the guard deep pass. The
@@ -472,6 +508,71 @@ class Guardian:
             return False
         return self.state.current == State.SLEEPING
 
+    def _unload_wake_models(self) -> None:
+        """Drop TFLite/ONNX detectors so Active/Guard vision can load.
+
+        Falls back to pause() when the listener is a test double.
+        """
+        if self._listener is None:
+            return
+        try:
+            unload = getattr(self._listener, "unload_models", None)
+            if callable(unload):
+                unload()
+            else:
+                self._listener.pause()
+        except Exception:
+            log.debug("unload wake models failed (non-fatal)", exc_info=True)
+
+    def _load_wake_models(self) -> None:
+        """Ask the listener to hold detectors again (Sleep budget)."""
+        if self._listener is None:
+            return
+        try:
+            load = getattr(self._listener, "load_models", None)
+            if callable(load):
+                load()
+        except Exception:
+            log.debug("load wake models failed (non-fatal)", exc_info=True)
+
+    def _unload_vision(self) -> None:
+        """Drop YOLO-World + patrol YOLO before Sleep loads wake models."""
+        try:
+            from ..guard import look_at as look_mod
+            release = getattr(look_mod, "release_vision", None)
+            if callable(release):
+                release()
+            else:
+                unload = getattr(look_mod, "unload_world_model", None)
+                if callable(unload):
+                    unload()
+        except Exception:
+            log.debug("unload look-at vision failed (non-fatal)", exc_info=True)
+        try:
+            _release_guard_detector()
+        except Exception:
+            log.debug("unload guard detector failed (non-fatal)", exc_info=True)
+
+    def _prepare_vision_budget(self) -> None:
+        """Active / Guard / look-at: drop wake models, then claim vision RAM."""
+        self._disarm_wake_word()
+        self._unload_wake_models()
+        try:
+            from ..core.feature_budget import VISION, acquire
+            acquire(VISION)
+        except Exception:
+            log.debug("acquire vision budget failed (non-fatal)", exc_info=True)
+
+    def _prepare_wakeword_budget(self) -> None:
+        """Sleep: drop YOLO, then claim wake-word RAM and load detectors."""
+        self._unload_vision()
+        try:
+            from ..core.feature_budget import WAKEWORD, acquire
+            acquire(WAKEWORD)
+        except Exception:
+            log.debug("acquire wakeword budget failed (non-fatal)", exc_info=True)
+        self._load_wake_models()
+
     def _disarm_wake_word(self) -> None:
         """Pause the wake-word listener.
 
@@ -648,6 +749,15 @@ class Guardian:
                 )
                 if not old.is_armed():
                     new.pause()
+                wanted = getattr(old, "models_wanted", None)
+                if callable(wanted) and not wanted():
+                    unload = getattr(new, "unload_models", None)
+                    if callable(unload):
+                        unload()
+                elif not self._wake_word_allowed():
+                    unload = getattr(new, "unload_models", None)
+                    if callable(unload):
+                        unload()
                 old.stop()
                 self._listener = new
                 new.start()
@@ -878,12 +988,18 @@ class Guardian:
         """Blocking; runs until stopped."""
         log.info("guardian starting (initial state=%s)", self.state.current.value)
 
-        # Wake-word listener is always alive — even while SLEEPING. That's the
-        # mic-driven path back to IDLE. Pass the full list so all configured
-        # wake models load in parallel (default pair: okay_nabu + okay_computer).
+        # Listener thread is always alive (mic + ambient RMS). Detectors
+        # themselves are Sleep-only — Active/Guard unload them so YOLO can
+        # load. Pass the full list so all configured wake models load in
+        # parallel when Sleep holds the budget.
         self._listener = self._listener_factory(
             self.wake_models, on_detected=self._on_wake_event,
         )
+        if self._wake_word_allowed():
+            self._prepare_wakeword_budget()
+        else:
+            # Unload *before* start() so _loop never instantiates TFLite.
+            self._prepare_vision_budget()
         self._listener.start()
         # Wake-word is Sleep-only: if we boot awake (Active) or into Guard,
         # pause detection immediately so open-mic doesn't fire outside Sleep.
@@ -1125,8 +1241,10 @@ class Guardian:
             if not self.state.transition(State.SLEEPING, reason=f"sleep:{reason}"):
                 return False
             # 4. Sleep is the only mode with wake-word armed (mic path back).
+            # Drop YOLO first so the TFLite pool has RAM, then arm.
             # Re-publish after arm so wake_word_armed=True (transition publish
             # ran while still disarmed).
+            self._prepare_wakeword_budget()
             self._arm_wake_word()
             self._publish_state()
             # 4b. M89 — engage the sleep→wake sensitivity curve right after the
@@ -1206,6 +1324,9 @@ class Guardian:
             # 1. transition state first
             if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
                 return False
+            # 1b. Leaving Sleep: drop wake models BEFORE any vision (look-at,
+            # guard patrol, optional person-on-wake YOLO) can load.
+            self._prepare_vision_budget()
             # 2. respawn subconscious; motors will be re-energized on connect.
             # A prior e-stop freezes motor writers until the next wake.
             self._motor_estop.clear()
@@ -1645,11 +1766,20 @@ class Guardian:
         # Conversation is Active-only: hang up on every enter path (WebUI
         # Active→Guard, voice alexa, mid-interaction force). No-op when idle.
         self._stop_conversation(reason=f"enter_guard:{model_name}")
-        # Wake-word is Sleep-only — never listen for wake words while Guard.
+        # Pre-synth indoor alert lines (weapon / 2+ people / enter / exit)
+        # if the phrase bank or system voice changed since boot. Hits the
+        # same WAV cache the executor already plays; skip when current.
         try:
-            self._disarm_wake_word()
+            self.ensure_guard_alert_cache()
         except Exception:
-            log.debug("ENTER guard: disarm wake-word failed (non-fatal)",
+            log.debug("ENTER guard: alert-cache ensure failed (non-fatal)",
+                      exc_info=True)
+        # Wake-word is Sleep-only — drop the TFLite pool before patrol
+        # vision (Haar/YOLO) can load.
+        try:
+            self._prepare_vision_budget()
+        except Exception:
+            log.debug("ENTER guard: vision budget failed (non-fatal)",
                       exc_info=True)
         # Announce with primitive (gesture) so switching *to* guard plays a
         # visible animation/ack (persona wake_emotion + speech). The desire is
@@ -2536,7 +2666,7 @@ class Guardian:
                 log.debug("guard person lock-on gesture failed (non-fatal)",
                           exc_info=True)
 
-        def _deep_pass(detections) -> None:
+        def _deep_pass(detections):
             """M99 — run the LLM-vision deep pass on the last captured frame and
             write the detector+LLM CONSENSUS to that frame's gallery sidecar.
 
@@ -2553,13 +2683,13 @@ class Guardian:
             verdict (endpoint unconfigured / error / unparseable) the frame is
             stamped `preliminary` and the detector's detections are kept."""
             if gallery is None or not _glast.get("id"):
-                return
+                return None
             jpeg = _glast.get("jpeg")
             if not jpeg:
-                return
+                return None
             client = _get_guard_vision_llm()
             if client is None:
-                return
+                return None
             try:
                 yolo_dicts = [_det_to_dict(d) for d in detections]
                 verdict = client.verify(jpeg)  # None when unconfigured / failed
@@ -2571,8 +2701,10 @@ class Guardian:
                     llm_labels=llm_labels,
                     llm_description=llm_desc,
                 )
+                return verdict
             except Exception:
                 log.debug("guard deep pass failed (non-fatal)", exc_info=True)
+                return None
 
         def _announce(text: str) -> None:
             # TTS-ONLY (no body primitive): the subconscious speaks but does not
@@ -2769,7 +2901,7 @@ class Guardian:
                 move = build_move(name, kind)
                 try:
                     from ..expression.animation_audio import play_sound_for
-                    _sound = play_sound_for(name)
+                    _sound = play_sound_for(name, context="guard_detect")
                 except Exception:
                     _sound = True
                 try:
@@ -3319,6 +3451,8 @@ class Guardian:
             self._handle_guard_wake(model_name)
         elif route == ROUTE_HA_ASSIST:
             self._handle_ha_assist_wake(model_name, score)
+        elif route == ROUTE_IDLE:
+            self._handle_idle_wake(model_name, score)
         else:
             self._handle_expressive_chat_wake(model_name, score)
 
@@ -3400,6 +3534,44 @@ class Guardian:
                 log.exception("touch_activity failed in IDLE wake branch")
         # else: in LISTENING/THINKING/SPEAKING/MUTED — user is mid-interaction.
         # Don't interrupt; just log. Future M11 work can decide policy.
+
+    def _handle_idle_wake(self, model_name: str, score: float) -> None:
+        """Idle-only wake: energise / animate / listen, no conversation, no HF.
+
+        Used for every configured wake-word except okay_nabu (and close
+        nabu aliases). Does not start conv_manager / conscious, does not
+        enable antenna-noise, and does not touch the /listening master
+        switch. ``score`` kept for handler signature parity.
+        """
+        if self._guard_mode_active:
+            log.info(
+                "idle wake ignored — guard mode engaged (model=%s)",
+                model_name,
+            )
+            return
+        state0 = self.state.current
+        if state0 in (State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED):
+            log.info("idle wake ignored mid-interaction (state=%s model=%s)",
+                     state0.value, model_name)
+            return
+        log.info("idle wake (no conversation) model=%s score=%.2f state=%s",
+                 model_name, score, state0.value)
+        if state0 == State.SLEEPING:
+            self.wake(reason=f"wakeword-idle-only:{model_name}",
+                      start_conversation=False)
+        elif state0 == State.IDLE:
+            try:
+                self._enqueue_wake_ack_flick()
+            except Exception:
+                log.debug("idle-wake ack flick failed (non-fatal)", exc_info=True)
+            try:
+                self._play_idle_animation()
+            except Exception:
+                log.debug("idle-wake animation failed (non-fatal)", exc_info=True)
+        try:
+            self.touch_activity()
+        except Exception:
+            log.exception("touch_activity failed in idle wake")
 
     def _inactivity_loop(self) -> None:
         """**Inactivity timer**, not a liveness watchdog. Sleeps the system
@@ -4273,6 +4445,13 @@ class Guardian:
                 self._look_at_finish(q, ok=False, reason="estop")
                 return
 
+            # Exclusive RAM: unload wake models before the ~3 GB World load.
+            try:
+                self._prepare_vision_budget()
+            except Exception:
+                log.debug("look_at: vision budget failed (non-fatal)",
+                          exc_info=True)
+
             # Kick YOLO-World now so a current-frame miss can wait + seek.
             try:
                 look_mod.infer_world  # attribute exists
@@ -4737,9 +4916,61 @@ class Guardian:
             log.info("wake-cache prebuild starting (engine=%s voice=%s, %d phrases)",
                      engine_id, voice, len(WAKE_GREETINGS))
             _wake_cache.prebuild_wake_cache(WAKE_GREETINGS, voice, synth_fn=_synth)
+            # Same pass: indoor guard lines under the *system* voice (the
+            # lock-on / enter / exit announce path). Phrase-set edits are
+            # detected by fingerprint on the next boot or guard engage.
+            try:
+                self._prebuild_guard_alert_cache(synth_fn=_synth)
+            except Exception:
+                log.exception("guard-cache prebuild failed (degraded; "
+                              "lock-on will pay live-synth if needed)")
         except Exception:
             log.exception("wake-cache prebuild worker crashed (degraded; "
                           "first wakes will pay live-synth latency)")
+
+    def _prebuild_guard_alert_cache(self, *, synth_fn=None) -> None:
+        """Synth the current guard phrase bank under the system voice."""
+        from ..tts import guard_cache as gcache
+        from ..tts.announce_policy import system_capability_announce_voice
+        from ..tts.engines import get_engine
+
+        voice = system_capability_announce_voice()
+        if not voice:
+            return
+        if synth_fn is None:
+            _engine_id, eng = get_engine("piper")
+            synth_fn = lambda text, vid, _e=eng: _e.synthesize_to_wav(text, voice=vid)
+        phrases = gcache.cached_alert_phrases()
+        gcache.ensure_cached(phrases, voice, synth_fn=synth_fn)
+        self._last_guard_alert_fp = gcache.fingerprint(phrases, voice)
+
+    def ensure_guard_alert_cache(self) -> bool:
+        """Rebuild missing guard WAVs if phrases or system voice changed.
+
+        Called on boot (via the wake-cache worker) and again just before
+        guard engage so a settings edit is picked up before the first
+        lock-on. Returns True if any synth ran, False if the bank was
+        already current. Failures are swallowed by the caller.
+        """
+        from ..tts import guard_cache as gcache
+        from ..tts.announce_policy import system_capability_announce_voice
+
+        voice = system_capability_announce_voice()
+        if not voice:
+            return False
+        phrases = gcache.cached_alert_phrases()
+        fp = gcache.fingerprint(phrases, voice)
+        last = getattr(self, "_last_guard_alert_fp", None)
+        if last == fp and not gcache.missing_phrases(phrases, voice):
+            return False
+        if not gcache.phrases_changed(voice) and not gcache.missing_phrases(
+                phrases, voice):
+            self._last_guard_alert_fp = fp
+            return False
+        log.info("guard-cache: phrase bank or voice stale — ensuring %d line(s)",
+                 len(phrases))
+        self._prebuild_guard_alert_cache()
+        return True
 
     def _on_persona_changed(self, new_persona) -> None:
         """personas.on_persona_changed callback. Re-uses the lazy path."""
