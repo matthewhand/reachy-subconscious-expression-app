@@ -637,7 +637,9 @@ REGISTRY: list[Setting] = [
     Setting(
         key="antenna",
         label="Antennas follow noise",
-        help=("The antennas rest at 50 % and step up through the noise classes "
+        help=("Master antenna-motion gate. Off = no antenna writes at all "
+              "(noise-follow, wake home, recorded primitives, guard ticks). "
+              "The antennas rest at 50 % and step up through the noise classes "
               "as the room gets louder (and stand down during a conversation). "
               "Off by default. Class thresholds are API-only "
               "(GET/POST /ambient_noise/thresholds)."),

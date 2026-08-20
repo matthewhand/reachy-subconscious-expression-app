@@ -618,8 +618,11 @@ def execute_desire(
                 # head pitch up (degrees; 0 = level) + symmetric antenna splay
                 # [-a, +a] + facing forward (yaw 0) — one atomic goto_target.
                 pose = create_head_pose(pitch=gs.neutral_head_up(), degrees=True)
-                reachy.goto_target(
-                    head=pose, antennas=[-a, a], body_yaw=0.0, duration=1.0)
+                from ..behaviours import antenna as antenna_mod
+                _kw = {"head": pose, "body_yaw": 0.0, "duration": 1.0}
+                if antenna_mod.enabled():
+                    _kw["antennas"] = [-a, a]
+                reachy.goto_target(**_kw)
                 if wake_motors_fn:
                     wake_motors_fn()
                 log.info("stand_up_straight: neutral posture applied")

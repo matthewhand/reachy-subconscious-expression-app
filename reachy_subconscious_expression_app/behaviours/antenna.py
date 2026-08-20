@@ -87,6 +87,96 @@ def set_enabled(value: bool) -> None:
     log.info("antenna listening set to %s", v)
 
 
+# ---- single write gate (all antenna motor commands) ---------------------
+#
+# ``enabled()`` used to mean only the M69 noise-follow idle. Operators need
+# that same persistent file to silence EVERY antenna write: wake
+# ``goto_target(antennas=INIT_ANTENNAS)``, recorded-primitive play_move
+# frames, guard mic/CV ticks, stand_up_straight splay. When the file is
+# ``off`` (default), those paths must not command XL330s.
+
+def allow_writes() -> bool:
+    """Whether any antenna joint may be commanded. Same file as /antenna."""
+    return enabled()
+
+
+def filter_target_kwargs(kwargs: dict) -> dict:
+    """Drop ``antennas=`` when the persistent gate is off."""
+    if allow_writes() or "antennas" not in kwargs:
+        return kwargs
+    out = dict(kwargs)
+    out.pop("antennas", None)
+    return out
+
+
+def gate_reachy(reachy, *, hold_rest: bool = True):
+    """Wrap ``set_target`` / ``goto_target`` so antenna joints are skipped.
+
+    Installed once per handle. Recorded primitives call ``set_target`` per
+    frame with ``antennas=``; wake/home use ``goto_target(antennas=...)``.
+    One wrap covers both. When the gate is off, optionally hold rest once
+    via the *unwrapped* setter so a leftover wiggle stops.
+    """
+    if reachy is None or getattr(reachy, "_antenna_write_gate", False):
+        return reachy
+    orig_set = getattr(reachy, "set_target", None)
+    orig_goto = getattr(reachy, "goto_target", None)
+    orig_ant = getattr(reachy, "set_target_antenna_joint_positions", None)
+    orig_joints = getattr(reachy, "set_joint_positions", None)
+    orig_goto_j = getattr(reachy, "goto_joint_positions", None)
+
+    if callable(orig_set):
+        def set_target(*args, **kwargs):
+            return orig_set(*args, **filter_target_kwargs(kwargs))
+        reachy.set_target = set_target
+        reachy._antenna_ungated_set_target = orig_set
+    if callable(orig_goto):
+        def goto_target(*args, **kwargs):
+            return orig_goto(*args, **filter_target_kwargs(kwargs))
+        reachy.goto_target = goto_target
+        reachy._antenna_ungated_goto_target = orig_goto
+    # play_move evaluates frames then calls this — not set_target(antennas=).
+    if callable(orig_ant):
+        def set_target_antenna_joint_positions(antennas):
+            if not allow_writes():
+                return None
+            return orig_ant(antennas)
+        reachy.set_target_antenna_joint_positions = set_target_antenna_joint_positions
+    if callable(orig_joints):
+        def set_joint_positions(*args, **kwargs):
+            if not allow_writes():
+                kwargs = dict(kwargs)
+                kwargs.pop("antennas_joint_positions", None)
+            return orig_joints(*args, **kwargs)
+        reachy.set_joint_positions = set_joint_positions
+    if callable(orig_goto_j):
+        def goto_joint_positions(*args, **kwargs):
+            if not allow_writes():
+                kwargs = dict(kwargs)
+                kwargs.pop("antennas_joint_positions", None)
+            return orig_goto_j(*args, **kwargs)
+        reachy.goto_joint_positions = goto_joint_positions
+    reachy._antenna_write_gate = True
+    log.info("antenna write gate installed (enabled=%s)", enabled())
+    if hold_rest and not enabled():
+        held = False
+        if callable(orig_ant):
+            try:
+                orig_ant([REST_ANGLE, REST_ANGLE])
+                held = True
+            except Exception:
+                log.debug("antenna rest hold via set_target_antenna failed", exc_info=True)
+        if not held and callable(orig_set):
+            try:
+                orig_set(antennas=[REST_ANGLE, REST_ANGLE])
+                held = True
+            except Exception:
+                log.debug("antenna rest hold failed", exc_info=True)
+        if held:
+            log.info("antenna rest hold applied (writes disabled)")
+    return reachy
+
+
 # ---- noise -> angle mapping ---------------------------------------------
 
 # Ambient-noise file (M50.1). Stays on /tmp by design (re-published often).

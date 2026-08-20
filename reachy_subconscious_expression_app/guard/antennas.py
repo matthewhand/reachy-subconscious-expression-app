@@ -28,7 +28,16 @@ from typing import Callable, List, Optional, Sequence
 
 from ..core.ephemeral_paths import path_for
 
+from ..behaviours import antenna as antenna_mod
+
 log = logging.getLogger("guard.antennas")
+
+def _gated_set_antennas(set_t, pose):
+    """Apply antenna pose only when the persistent /antenna gate is on."""
+    if not antenna_mod.enabled():
+        return
+    set_t(antennas=pose)
+
 
 # Antenna indices matching behaviours.antenna / set_target(antennas=...).
 LEFT = 0   # mic level
@@ -231,9 +240,9 @@ class GuardAntennaController:
         rest = [-REST_ANGLE, REST_ANGLE]
         try:
             for _ in range(n):
-                set_t(antennas=up)
+                _gated_set_antennas(set_t, up)
                 _sleep(hold)
-                set_t(antennas=rest)
+                _gated_set_antennas(set_t, rest)
                 _sleep(hold)
         except Exception:
             log.debug("guard antenna lock-on flourish failed (non-fatal)",
@@ -257,7 +266,7 @@ class GuardAntennaController:
         if not callable(set_t):
             return False
         try:
-            set_t(antennas=pose)
+            _gated_set_antennas(set_t, pose)
             self._last_sent = list(pose)
             return True
         except Exception:
