@@ -99,6 +99,8 @@ def register(app) -> None:
         try:
             from reachy_subconscious_expression_app.agents.pending_runs import append
             append(handle.run_id, (input or "")[:120])
+            from reachy_subconscious_expression_app.agents.tracker import track_start
+            track_start(handle.run_id, agent.name, input, mode="async")
         except Exception as _e:
             log.warning("agents/submit: pending_runs.append failed: %s", _e)
 
@@ -139,3 +141,8 @@ def register(app) -> None:
             "elapsed_seconds": elapsed,
             "result": res,
         })
+
+    @app.get("/agents/live", tags=["admin"], dependencies=_ADMIN)
+    async def agents_live() -> JSONResponse:
+        """Return live snapshot of active and running background agents."""
+        return JSONResponse({"ok": True, "agents": S._state_agents()})

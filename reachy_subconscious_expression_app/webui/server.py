@@ -1582,3 +1582,19 @@ async def debug_trigger_animation():
         return {"success": False, "error": str(e)}
 
 app.include_router(debug_router)
+
+
+def _state_agents() -> dict:
+    try:
+        from reachy_subconscious_expression_app.agents.tracker import list_active_runs
+        from reachy_subconscious_expression_app.agents import registry as ag_reg
+        active = list_active_runs()
+        selected = ag_reg.selected_agent()
+        return {
+            "running_count": len(active),
+            "active_runs": active,
+            "selected_agent": getattr(selected, "name", "none"),
+            "running_names": list({r.get("agent", "hermes") for r in active}),
+        }
+    except Exception:
+        return {"running_count": 0, "active_runs": [], "selected_agent": "none", "running_names": []}

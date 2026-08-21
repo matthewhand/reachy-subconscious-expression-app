@@ -294,6 +294,8 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     busy: false,
     msg: null,
     robotState: null,
+    activeAgentRuns: [],
+    runningAgentsCount: 0,
     personaName: null,
     personaId: null,
     personaBusy: false,
@@ -690,6 +692,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (!st) return;
       const sig = st.signals || {};
       this.robotState = (sig.current_state || (st.guardian && st.guardian.state) || '').toString().toLowerCase() || null;
+      if (st.agents) { this.activeAgentRuns = st.agents.active_runs || []; this.runningAgentsCount = st.agents.running_count || 0; } else { this.activeAgentRuns = []; this.runningAgentsCount = 0; }
       const p = (st.header && st.header.persona) || st.persona || st.current_persona;
       if (p) {
         this.personaName = p.name || p.id || p;

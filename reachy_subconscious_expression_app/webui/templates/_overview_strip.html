@@ -14,8 +14,14 @@
       <span class="chip"
             :class="stateChipClass()"
             x-text="stateLabel()"></span>
-      <span class="chip chip--guard" x-show="guardEngaged" x-cloak
+            <span class="chip chip--guard" x-show="guardEngaged" x-cloak
             data-testid="overview-guard-chip">guard</span>
+      <template x-if="runningAgents && runningAgents.length > 0">
+        <span class="chip" data-testid="overview-agents-chip"
+              style="background:rgba(0,180,255,0.22);color:#00d4ff;border:1px solid #00d4ff;font-weight:600"
+              :title="runningAgentsTooltip()"
+              x-text="'⚡ ' + runningAgentsLabel()"></span>
+      </template>
     </div>
     <p class="overview-strip__hint text-meta" data-testid="overview-hint"
        role="status" aria-live="polite"

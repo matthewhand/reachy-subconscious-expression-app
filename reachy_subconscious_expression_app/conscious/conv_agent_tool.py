@@ -148,48 +148,53 @@ def _create_agent_runner(target_agent_name: str | None = None) -> Callable[[str]
                 "detail": f"Could not reach the background agent ({agent.name}).",
             }
 
+        from ..agents.tracker import track_start, track_finish
+        track_start(handle.run_id, agent.name, task, mode="voice")
         try:
-            await asyncio.wait_for(_consume_until_terminal(agent, handle.run_id), timeout=timeout)
-        except asyncio.TimeoutError:
-            pass
-
-        # Poll final() until status is terminal or deadline reached
-        final_data = {}
-        status = "running"
-        while time.time() < deadline:
             try:
-                final_data = await agent.final(handle.run_id)
-                status = final_data.get("status") or "unknown"
-                if status not in ("running", "started", "pending", "unknown"):
-                    break
-            except Exception:
+                await asyncio.wait_for(_consume_until_terminal(agent, handle.run_id), timeout=timeout)
+            except asyncio.TimeoutError:
                 pass
-            await asyncio.sleep(0.5)
 
-        if status in ("running", "started", "pending"):
-            log.warning("agent %s run %s timed out after %.0fs", agent.name, handle.run_id, timeout)
+            # Poll final() until status is terminal or deadline reached
+            final_data = {}
+            status = "running"
+            while time.time() < deadline:
+                try:
+                    final_data = await agent.final(handle.run_id)
+                    status = final_data.get("status") or "unknown"
+                    if status not in ("running", "started", "pending", "unknown"):
+                        break
+                except Exception:
+                    pass
+                await asyncio.sleep(0.5)
+
+            if status in ("running", "started", "pending"):
+                log.warning("agent %s run %s timed out after %.0fs", agent.name, handle.run_id, timeout)
+                return {
+                    "status": "working",
+                    "detail": "The agent is still working on your task. Tell the user you will update them once ready.",
+                }
+
+            _record_mood_for_status(status)
+
+            if status == "completed":
+                output = final_data.get("output") or final_data.get("result") or ""
+                if isinstance(output, dict):
+                    output_text = output.get("content") or output.get("text") or str(output)
+                elif isinstance(output, list):
+                    output_text = "\n".join(str(x) for x in output)
+                else:
+                    output_text = str(output)
+                return {"status": "done", "agent": agent.name, "output": output_text.strip() or "(empty response)"}
+
             return {
-                "status": "working",
-                "detail": "The agent is still working on your task. Tell the user you'll update them once ready.",
+                "status": status,
+                "agent": agent.name,
+                "detail": final_data.get("error") or f"Agent finished with status: {status}",
             }
-
-        _record_mood_for_status(status)
-
-        if status == "completed":
-            output = final_data.get("output") or final_data.get("result") or ""
-            if isinstance(output, dict):
-                output_text = output.get("content") or output.get("text") or str(output)
-            elif isinstance(output, list):
-                output_text = "\n".join(str(x) for x in output)
-            else:
-                output_text = str(output)
-            return {"status": "done", "agent": agent.name, "output": output_text.strip() or "(empty response)"}
-
-        return {
-            "status": status,
-            "agent": agent.name,
-            "detail": final_data.get("error") or f"Agent finished with status: {status}",
-        }
+        finally:
+            track_finish(handle.run_id)
 
     return _agent_runner
 
@@ -200,7 +205,6 @@ _secondary_agent_runner = _create_agent_runner("hermes_secondary")
 
 
 class DelegateToAgentTool:
-    """Generic delegation tool using currently selected agent."""
     name = DELEGATE_TOOL_NAME
     description = _DESCRIPTION_GENERIC
     parameters_schema = _PARAMETERS_SCHEMA
@@ -208,15 +212,10 @@ class DelegateToAgentTool:
     def __init__(self, runner: Callable[[str], Awaitable[Dict[str, Any]]] = _default_agent_runner) -> None:
         self._runner = runner
 
-    def spec(self) -> Dict[str, Any]:
-        return {"type": "function", "name": self.name, "description": self.description, "parameters": self.parameters_schema}
-
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
-        task = str(kwargs.get("task") or "").strip()
-        if not task:
-            return {"status": "error", "detail": "No task was provided."}
+        task = kwargs.get("task", "")
         try:
-            from .agent_tool_usage import record as _record_tool_choice
+            from .conscious_bridge import _record_tool_choice
             _record_tool_choice("sync")
         except Exception:
             pass
@@ -224,11 +223,10 @@ class DelegateToAgentTool:
             return await self._runner(task)
         except Exception:
             log.exception("delegate_to_agent runner raised")
-            return {"status": "error", "detail": "Could not execute task."}
+            return {"status": "error", "detail": "Could not reach the background agent."}
 
 
 class DelegateToCoreHermesTool:
-    """Explicit delegation tool for Hermes Core (10.0.0.30)."""
     name = DELEGATE_CORE_TOOL_NAME
     description = _DESCRIPTION_CORE
     parameters_schema = _PARAMETERS_SCHEMA
@@ -236,15 +234,10 @@ class DelegateToCoreHermesTool:
     def __init__(self, runner: Callable[[str], Awaitable[Dict[str, Any]]] = _core_agent_runner) -> None:
         self._runner = runner
 
-    def spec(self) -> Dict[str, Any]:
-        return {"type": "function", "name": self.name, "description": self.description, "parameters": self.parameters_schema}
-
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
-        task = str(kwargs.get("task") or "").strip()
-        if not task:
-            return {"status": "error", "detail": "No task was provided."}
+        task = kwargs.get("task", "")
         try:
-            from .agent_tool_usage import record as _record_tool_choice
+            from .conscious_bridge import _record_tool_choice
             _record_tool_choice("sync_core")
         except Exception:
             pass
@@ -252,11 +245,10 @@ class DelegateToCoreHermesTool:
             return await self._runner(task)
         except Exception:
             log.exception("delegate_to_hermes_core runner raised")
-            return {"status": "error", "detail": "Could not reach Hermes Core."}
+            return {"status": "error", "detail": "Could not reach Core Hermes."}
 
 
 class DelegateToSecondaryHermesTool:
-    """Explicit delegation tool for Hermes Secondary (10.0.0.36)."""
     name = DELEGATE_SECONDARY_TOOL_NAME
     description = _DESCRIPTION_SECONDARY
     parameters_schema = _PARAMETERS_SCHEMA
@@ -264,15 +256,10 @@ class DelegateToSecondaryHermesTool:
     def __init__(self, runner: Callable[[str], Awaitable[Dict[str, Any]]] = _secondary_agent_runner) -> None:
         self._runner = runner
 
-    def spec(self) -> Dict[str, Any]:
-        return {"type": "function", "name": self.name, "description": self.description, "parameters": self.parameters_schema}
-
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
-        task = str(kwargs.get("task") or "").strip()
-        if not task:
-            return {"status": "error", "detail": "No task was provided."}
+        task = kwargs.get("task", "")
         try:
-            from .agent_tool_usage import record as _record_tool_choice
+            from .conscious_bridge import _record_tool_choice
             _record_tool_choice("sync_secondary")
         except Exception:
             pass
@@ -286,6 +273,7 @@ class DelegateToSecondaryHermesTool:
 async def _default_submit_runner(task: str) -> Dict[str, Any]:
     from ..agents.registry import selected_agent
     from ..agents import pending_runs
+    from ..agents.tracker import track_start
     agent = selected_agent()
     if getattr(agent, "name", "none") == "none":
         return {
@@ -293,6 +281,7 @@ async def _default_submit_runner(task: str) -> Dict[str, Any]:
             "detail": "No background agent is configured. Tell the user you cannot submit tasks until configured.",
         }
     handle = await agent.submit(input=task)
+    track_start(handle.run_id, agent.name, task, mode="async")
     pending_runs.append(handle.run_id, task)
     log.info("submit_agent_task: run %s queued for async callback", handle.run_id)
     return {

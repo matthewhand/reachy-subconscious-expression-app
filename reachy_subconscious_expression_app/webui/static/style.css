@@ -2945,7 +2945,9 @@ html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage__poster {
   height: 100%;
   max-width: 100%;
   max-height: 100%;
+  object-fit: contain; /* legacy fallback */
   object-fit: cover;
+  object-position: left center; /* fallback */
   object-position: center center;
 }
 

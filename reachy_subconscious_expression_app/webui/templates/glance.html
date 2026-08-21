@@ -87,7 +87,7 @@
               :class="tabClass('puppet')"
               :aria-selected="mode==='puppet' ? 'true' : 'false'"
               :disabled="busy || isPending()"
-              title="Puppet tools (4) — overlay · usable in any mode"
+              title="Puppet tools pad (4) — overlay · usable in any mode"
               :aria-pressed="puppetToolsOpen ? 'true' : 'false'"
               @click="selectMode('puppet')">
         <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
@@ -356,7 +356,7 @@
                   x-text="isPending() && desiredMode==='guard' ? 'Engaging…' : (mode==='guard' ? 'Standby' : '')"></span>
           </div>
           <span data-testid="guard-stream-img">
-            <img class="guard-stream-img" x-show="guardEngaged && mode==='guard'" x-cloak
+            <img class="guard-stream-img" data-stream-url="/guard/stream" x-show="guardEngaged && mode==='guard'" x-cloak
                  :src="(guardEngaged && mode==='guard') ? guardStreamSrc() : false"
                  alt="Guard live camera (only while engaged and viewing Guard)"
                  @error="if (guardEngaged && mode==='guard') guardStreamErr = true"
@@ -406,8 +406,8 @@
           <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right"
                   :disabled="!guardEngaged || panBusy" title="Look right">Right</button>
           <span class="muted text-meta" data-testid="guard-pan-msg"
-                x-show="panMsg || !guardEngaged"
-                x-text="!guardEngaged ? 'Pan when engaged' : (panMsg || '')"></span>
+                x-show="panMsg || !guardEngaged || liveMode==='sleep'"
+                x-text="liveMode==='sleep' ? 'Wake or Active first — blocked in Sleep' : (!guardEngaged ? 'Pan when engaged' : (panMsg || ''))">Wake or Active first</span>
         </div>
 
         <div data-testid="guard-patrol-hold" class="stack-row" style="margin-top:10px">
@@ -658,3 +658,5 @@
 <script type="module" src="/static/robot_3d.js"></script>
 <script defer src="/static/glance_mode.js"></script>
 {% endblock %}
+
+
