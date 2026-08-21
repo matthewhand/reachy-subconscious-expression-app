@@ -2677,9 +2677,9 @@ html[data-ui-density="simple"][data-stage="kiosk"] body:has([data-testid="operat
   min-height: 100vh;
   overflow: hidden;
 }
-html[data-ui-density="simple"][data-stage="faceplate"] #main-content,
-html[data-ui-density="simple"][data-stage="cockpit"] #main-content,
-html[data-ui-density="simple"][data-stage="kiosk"] #main-content {
+html[data-ui-density="simple"][data-stage="faceplate"] body:has([data-testid="operating-mode-page"]) #main-content,
+html[data-ui-density="simple"][data-stage="cockpit"] body:has([data-testid="operating-mode-page"]) #main-content,
+html[data-ui-density="simple"][data-stage="kiosk"] body:has([data-testid="operating-mode-page"]) #main-content {
   padding: 0;
   margin: 0;
   min-height: calc(100vh - 64px);
@@ -2901,6 +2901,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   --kiosk-slot-avatar-top: var(--kiosk-slot-top);
   --kiosk-slot-modes-top: calc(var(--kiosk-slot-avatar-top) + var(--r3d-hud-size) + var(--kiosk-slot-gap));
   --kiosk-slot-action-bottom: calc(var(--kiosk-sensors) + 12px);
+  --puppet-slide: min(420px, 50vw);
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {
   position: absolute;
@@ -2911,6 +2912,17 @@ html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {
   z-index: 0;
   width: auto;
   display: block;
+  transition: left 0.28s ease;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .glance-stage,
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .sensor-strip {
+  left: var(--puppet-slide);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage,
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+    transition: none;
+  }
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .r3d-panel,
 html[data-ui-density="simple"][data-stage="kiosk"] .r3d-panel--poster {
@@ -2945,6 +2957,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
   position: fixed;
   left: 0;
   right: 0;
+  transition: left 0.28s ease;
   bottom: 0;
   height: var(--kiosk-sensors);
   z-index: 3;
@@ -3140,7 +3153,8 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-
 html[data-r3d-hud="off"][data-ui-density="simple"][data-stage="kiosk"] #reachy-3d-hud {
   display: none !important;
 }
-html[data-overlay-modes="off"] .mode-tabs.mode-tabs--pad {
+html[data-overlay-modes="off"] .mode-tabs.mode-tabs--pad,
+html[data-overlay-modes="off"] .mode-card {
   display: none !important;
 }
 /* Navbar wake toggle removed. Physical wake words / operator Active remain. */
@@ -3171,11 +3185,10 @@ html[data-compact="on"][data-overlay-focus="avatar"] #reachy-3d-hud {
 html[data-compact="on"][data-overlay-focus="avatar"][data-r3d-popout="on"] .r3d-hud-dock {
   display: block !important;
 }
-html[data-compact="on"] .mode-shell--stage[data-mode="guard"] .mode-panel {
-  display: none !important;
-}
-html[data-compact="on"][data-overlay-focus="guard"] .mode-shell--stage[data-mode="guard"] .mode-panel {
-  display: block !important;
+/* Guard actions live on the mode card; compact must not hide them.
+   Raise the card when compact focus is guard so pan/sweep stay tappable. */
+html[data-compact="on"][data-overlay-focus="guard"] .mode-card {
+  z-index: 6;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .glance-stage__poster {
   display: none;
@@ -3204,7 +3217,12 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell__status {
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tab__badge--now {
   display: none !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
+/* Operate: wrapper is transparent so tabs/panel stay grid children. */
+.mode-card { display: contents; }
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   position: fixed;
   right: 8px;
   top: var(--kiosk-slot-modes-top);
@@ -3212,17 +3230,16 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
   bottom: auto;
   transform: none;
   z-index: 4;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  width: calc(var(--kiosk-rail) - 16px);
-  min-width: 88px;
-  min-height: 160px;
+  width: 148px;
+  min-width: 108px;
+  max-width: min(280px, 72vw);
+  height: auto;
+  max-height: calc(100vh - var(--kiosk-slot-modes-top) - var(--kiosk-sensors, 104px) - 12px);
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: auto;
   margin: 0;
-  padding: 4px 6px 18px;
-  gap: 4px;
+  padding: 4px 6px 8px;
+  gap: 6px;
   border-radius: 16px;
   background: color-mix(in srgb, #0a0c10 78%, transparent);
   backdrop-filter: blur(12px);
@@ -3230,9 +3247,31 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
   touch-action: none;
 }
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [data-testid="modes-resize"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+  gap: 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab {
   width: 100%;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   justify-content: center;
 }
 .overlay-drag-handle--bar {
@@ -3266,16 +3305,13 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mo
   background: color-mix(in srgb, var(--ember, var(--accent)) 22%, #1a140c);
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel {
-  position: fixed;
-  right: 8px;
-  bottom: var(--kiosk-slot-action-bottom);
-  left: auto;
-  z-index: 5;
+  position: static;
   margin: 0;
-  padding: 0;
-  width: calc(var(--kiosk-rail) - 16px);
+  padding: 6px 2px 2px;
+  width: auto;
   background: transparent;
   border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
 }
 /* Puppet: left-edge slideout (right rail stays modes + avatar). */
 .puppet-overlay.puppet-slideout,
@@ -3314,6 +3350,8 @@ html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
 html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] {
   top: 56px;
   bottom: var(--kiosk-sensors, 104px);
+  width: var(--puppet-slide, min(420px, 50vw));
+  max-width: var(--puppet-slide, min(420px, 50vw));
 }
 .puppet-slideout__head {
   font-size: 11px;
@@ -3336,12 +3374,49 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] 
   cursor: grabbing;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-panel__blurb,
-html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-sleep"],
 html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-guard"] {
   display: none !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-active"] {
+html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-sleep"] {
+  display: block !important;
   margin: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .simple-primary[data-testid="simple-primary-active"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] {
+  display: block !important;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] .active-live__row,
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-empty"] {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] .active-live__actions {
+  margin: 0 !important;
+  gap: 4px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] .active-live__actions .btn {
+  min-height: 36px;
+  width: 100%;
+  justify-content: center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn-group__btn {
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-listening-hint"] {
   display: none;
@@ -3349,24 +3424,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-listening
 
 /* No floating wake control. */
 
-/* Guard / Puppet tools sit on the stream (left of the rail), not in the rail. */
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
-  left: 16px;
-  right: calc(var(--kiosk-rail, 124px) + 16px);
-  bottom: calc(var(--kiosk-sensors, 104px) + 16px);
-  transform: none;
-  width: auto;
-  max-width: none;
-  max-height: none;
-  overflow: visible;
-  padding: 6px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, #0a0c10 78%, transparent);
-  backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
-}
+/* Guard actions stay on the mode card (not a separate stream pill). */
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] .mode-panel,
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
   left: 16px;
@@ -3393,6 +3451,9 @@ html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-m
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-live"] .stack-row,
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-zone-live"] .stack-row {
   margin: 0 !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="guard-zone-live"] .stack-row > .muted {
+  display: none !important;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .guard-stream-img,
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-stream-img"],

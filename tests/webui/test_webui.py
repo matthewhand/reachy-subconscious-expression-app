@@ -1310,7 +1310,8 @@ def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
     assert "initial_mode" in t or "sleep" in t
     # Server-rendered pin false → client may follow WS; initial is sleep
     assert 'operatingMode(' in t
-    assert '"sleep"' in t
+    import html as _html
+    assert '"sleep"' in _html.unescape(t)
 
 
 def test_glance_query_mode_pins_panel(client):
@@ -1491,7 +1492,9 @@ def test_fire_queues_when_motors_engaged():
     assert 'data-slideout-edge="left"' in html
     assert 'data-overlay-drag="wakeup"' not in html
     assert 'data-overlay-drag="modes"' in html
-    assert 'data-overlay-resize' in html
+    assert 'data-testid="mode-card"' in html
+    modes_block = html[html.find('data-testid="mode-card"'): html.find('data-testid="mode-tabs"') + 80]
+    assert "data-overlay-resize" not in modes_block
     assert 'data-testid="wakeup-drag-handle"' not in html
     assert 'data-testid="modes-drag-handle"' in html
     r3d = Path(
@@ -1594,10 +1597,11 @@ def test_glance_3d_stage_variants():
     ).read_text(encoding="utf-8")
     assert 'get("stage")' in base or "get('stage')" in base
     assert ":data-stage=" in base
-    # Absent ?stage= + Simple density -> kiosk (FOUC + Alpine + density switch)
-    assert 'if (d === "simple") v = "kiosk"' in base
+    # Absent ?stage= + Simple density -> kiosk on glance only (FOUC + Alpine)
+    assert "reachyIsGlancePath" in base
+    assert 'if (d === "simple" && window.reachyIsGlancePath()) v = "kiosk"' in base
     assert "return 'kiosk'" in base
-    assert "level === 'simple' ? 'kiosk' : ''" in base
+    assert "level === 'simple' && onGlance ? 'kiosk' : ''" in base
     # Operate/Setup must not inherit kiosk when the query is absent
     assert "if (d === 'operate' || d === 'setup') return ''" in base
     assert 'data-testid="glance-stage"' in glance
@@ -1633,7 +1637,8 @@ def test_simple_kiosk_refined():
         "reachy_subconscious_expression_app/webui/static/glance_mode.js"
     ).read_text(encoding="utf-8")
 
-    assert 'if (d === "simple") v = "kiosk"' in base
+    assert "reachyIsGlancePath" in base
+    assert 'if (d === "simple" && window.reachyIsGlancePath()) v = "kiosk"' in base
     assert "return 'kiosk'" in base
 
     assert 'data-testid="glance-stage-poster"' in glance
@@ -1735,6 +1740,12 @@ def test_simple_kiosk_refined():
     assert "object-fit: contain" in poster_block
     assert "object-position: left center" in poster_block
     assert "max-height: 100%" in poster_block
+    assert "--puppet-slide" in css
+    puppet_fit = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .glance-stage'
+    )
+    assert puppet_fit > 0
+    assert "left: var(--puppet-slide)" in css[puppet_fit: puppet_fit + 280]
     stage = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {\n'
         '  position: absolute;'
@@ -1746,7 +1757,14 @@ def test_simple_kiosk_refined():
     tabs = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {')
     assert tabs > 0
     assert "flex-direction: column" in css[tabs: tabs + 400]
-    assert "position: fixed" in css[tabs: tabs + 200]
+    card = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {')
+    assert card > 0
+    assert "position: fixed" in css[card: card + 280]
+    live_card = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] {'
+    )
+    assert live_card > 0
+    assert "display: block !important" in css[live_card: live_card + 180]
 
     kiosk_status = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell__status'
@@ -1796,3 +1814,26 @@ def test_simple_kiosk_refined():
     dens = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .ui-density')
     # Prefer header chip over the old right-edge LED stack.
     assert dens > 0 or 'html[data-ui-density="simple"] .ui-density' in css
+
+
+def test_kiosk_main_padding_gated_to_glance():
+    """Kiosk must not zero #main-content padding on Settings/diary pages."""
+    from pathlib import Path
+    css = Path(
+        "reachy_subconscious_expression_app/webui/static/style.css"
+    ).read_text(encoding="utf-8")
+    base = Path(
+        "reachy_subconscious_expression_app/webui/templates/base.html"
+    ).read_text(encoding="utf-8")
+    # Ungated `kiosk] #main-content` would flush-left every Simple page.
+    assert (
+        'html[data-ui-density="simple"][data-stage="kiosk"] #main-content'
+        not in css
+    )
+    assert (
+        'html[data-ui-density="simple"][data-stage="kiosk"] '
+        'body:has([data-testid="operating-mode-page"]) #main-content'
+        in css
+    )
+    assert "reachyIsGlancePath" in base
+    assert "window.reachyIsGlancePath()" in base

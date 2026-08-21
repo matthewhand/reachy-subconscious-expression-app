@@ -29,14 +29,14 @@
       {% for s in servers %}
       <tbody x-data='{
             "enabled": {{ "true" if s.enabled else "false" }},
-            "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
+            "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson | forceescape }},
             "editing": false,
             "fragmentSaved": false,
             "fragmentError": "",
             "filterSaved": false,
             "filterError": "",
-            "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson }},
-            "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson }},
+            "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson | forceescape }},
+            "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson | forceescape }},
             "testing": false,
             "testResult": null,
             "confirmDelete": false,
@@ -217,7 +217,11 @@
                    server_id: '', display_name: '', description: '',
                    command: 'uvx', args: 'mcp-openapi-proxy',
                    env_json: '{\n  \042OPENAPI_SPEC_URL\042: \042https://...\042\n}',
-                   prompt_fragment: '' }"
+                   prompt_fragment: '',
+                   checkEnvJson(v) {
+                     try { JSON.parse(v || '{}'); this.envJsonErr = ''; }
+                     catch (e) { this.envJsonErr = e.message; }
+                   } }"
          class="info-card" style="margin-top:12px">
       <div class="section-header">
         <h3 style="margin:0">New custom bridge</h3>
@@ -254,7 +258,7 @@
       <div class="form-field" style="margin-top:12px">
         <label>Env <span class="muted">(JSON — use <code>${VAR}</code> for secrets)</span></label>
         <textarea x-model="env_json" rows="6"
-                  @input="try { JSON.parse($event.target.value || '{}'); envJsonErr='' } catch(e) { envJsonErr = e.message }"></textarea>
+                  @input="checkEnvJson($event.target.value)"></textarea>
         <p class="t-danger" style="font-size:11px;margin:2px 0 0" x-show="envJsonErr" x-text="envJsonErr"></p>
       </div>
 
@@ -309,6 +313,10 @@
     saved: false,
     error: null,
     jsonErr: '',
+    checkJson(v) {
+      try { JSON.parse(v); this.jsonErr = ''; }
+      catch (e) { this.jsonErr = e.message; }
+    },
     confirmClear: false,
     clearBusy: false,
     clearError: '',
@@ -338,7 +346,7 @@
         <textarea x-model="baseText" rows="14"
                   placeholder='{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"], "env": {}}}}'
                   style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"
-                  @input="try { JSON.parse($event.target.value); jsonErr='' } catch(e) { jsonErr = e.message }"></textarea>
+                  @input="checkJson($event.target.value)"></textarea>
         <p class="t-danger" style="font-size:11px;margin:4px 0 0" x-show="jsonErr" x-text="jsonErr"></p>
         <div class="actions" style="margin-top:4px">
           <button class="btn btn--primary" :disabled="!!jsonErr || saving" @click="

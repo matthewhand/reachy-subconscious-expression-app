@@ -213,7 +213,7 @@
         el.classList.toggle("r3d-hud--docked", !free);
         el.classList.remove("r3d-hud--popout");
         setPopoutAttr(false);
-      } else if (saved && saved.width && saved.height) {
+      } else if (key !== "modes" && saved && saved.width && saved.height) {
         applyBox(el, saved.width, saved.height, spec);
       }
     }
@@ -312,6 +312,13 @@
             size: el.getBoundingClientRect().width,
           });
         }
+        return;
+      }
+      if (key === "modes") {
+        const r = el.getBoundingClientRect();
+        const pos = clampPos(el, r.left, r.top);
+        applyPos(el, pos);
+        save(key, { left: pos.left, top: pos.top }, true);
         return;
       }
       persistBox(el, key);

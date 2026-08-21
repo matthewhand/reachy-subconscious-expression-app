@@ -23,16 +23,17 @@
   {% set _live = initial_live_mode if initial_live_mode is defined else none %}
   <div class="mode-shell mode-shell--stage" data-testid="glance-mode"
        :data-mode="mode"
-       x-data='operatingMode({{ catalog|tojson }}, {{ _im|tojson }}, {{ _pin|tojson }}, {{ _live|tojson }})'
+       x-data='operatingMode({{ catalog|tojson|forceescape }}, {{ _im|tojson|forceescape }}, {{ _pin|tojson|forceescape }}, {{ _live|tojson|forceescape }})'
        x-init="init(); $el.addEventListener('alpine:destroy', () => destroy())"
        @ws-state-update.window="onWs($event.detail)"
        @mode-hotkey.window="onModeHotkey($event.detail)">
 
-    <div class="mode-tabs mode-tabs--pad" role="tablist" aria-label="Operating mode"
-         data-testid="mode-tabs"
-         data-overlay-drag="modes" data-overlay-resize
+    <div class="mode-card" data-testid="mode-card"
+         data-overlay-drag="modes"
          data-overlay-handle="[data-testid='modes-drag-handle']"
          title="Drag the bar to move">
+    <div class="mode-tabs mode-tabs--pad" role="tablist" aria-label="Operating mode"
+         data-testid="mode-tabs">
       <div class="overlay-drag-handle overlay-drag-handle--bar" data-testid="modes-drag-handle"
            role="presentation" title="Drag to move"></div>
       <button type="button"
@@ -97,54 +98,8 @@
       </button>
     </div>
 
-    <p class="mode-shell__status" data-testid="mode-status-strip"
-       role="status" aria-live="polite"
-       :class="'mode-shell__status--' + statusTone()"
-       x-text="(msg || busy || isPending()) ? unifiedStatus() : modeStatusStrip()"></p>
-    {# Tips folded into unifiedStatus(); keep testid for back-compat, always hidden. #}
-    <p class="muted mode-shell__consequence text-meta" data-testid="mode-consequence"
-       hidden aria-hidden="true" x-show="false"></p>
-    <div class="glance-stage" data-testid="glance-stage">
-      <div class="r3d-panel glance-stage__hero" data-testid="r3d-panel">
-        <img class="glance-stage__poster" id="reachy-stage-poster"
-             data-testid="glance-stage-poster" alt=""
-             src="/camera/latest.jpg">
-        <div class="r3d-hud-dock" id="reachy-3d-dock" data-testid="r3d-hud-dock"
-             title="Dock avatar" role="button" tabindex="0" aria-label="Dock avatar"></div>
-        <div class="r3d-hud" id="reachy-3d-hud" data-testid="r3d-hud"
-             data-overlay-drag="r3d-hud" title="Drag to move">
-          <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
-          <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
-          <button type="button" class="r3d-hud-btn r3d-popout-btn" data-testid="r3d-popout"
-                  title="Pop out avatar" aria-label="Pop out avatar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
-          </button>
-          <button type="button" class="r3d-hud-btn r3d-dock-btn" data-testid="r3d-dock"
-                  title="Dock avatar" aria-label="Dock avatar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>
-          </button>
-        </div>
-      </div>
-    </div>
-    <div class="sensor-strip" data-testid="sensor-strip">
-      <div class="sensor-strip__pane">
-        <div class="sensor-strip__head">
-          <span class="sensor-strip__label">Spectra</span>
-          <span class="sensor-strip__meta" data-testid="sensor-spec-meta">energy bands</span>
-        </div>
-        <canvas class="sensor-strip__canvas" data-testid="sensor-spec"
-                width="480" height="88" aria-label="Room energy spectrograph"></canvas>
-      </div>
-      <div class="sensor-strip__pane">
-        <div class="sensor-strip__head">
-          <span class="sensor-strip__label">Volume</span>
-          <span class="sensor-strip__meta" data-testid="sensor-vol-meta">rms</span>
-        </div>
-        <canvas class="sensor-strip__canvas" data-testid="sensor-vol"
-                width="480" height="88" aria-label="Audible volume timeline"></canvas>
-      </div>
-    </div>
-    {# No navbar wake toggle. Wake is physical wake words / operator Active. #}
+    {# Panel is a sibling of the tabs inside .mode-card so kiosk shows
+       Sleep / Active / Guard actions on the same card. #}
     <div class="mode-panel" role="tabpanel" data-testid="mode-specifics">
       <div x-show="mode==='sleep'" data-testid="panel-sleep"
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
@@ -493,7 +448,56 @@
                 x-show="notifyExpressionMsg" x-cloak x-text="notifyExpressionMsg"></span>
         </div>
       </div>
+    </div>
+    </div>
+
+    <p class="mode-shell__status" data-testid="mode-status-strip"
+       role="status" aria-live="polite"
+       :class="'mode-shell__status--' + statusTone()"
+       x-text="(msg || busy || isPending()) ? unifiedStatus() : modeStatusStrip()"></p>
+    {# Tips folded into unifiedStatus(); keep testid for back-compat, always hidden. #}
+    <p class="muted mode-shell__consequence text-meta" data-testid="mode-consequence"
+       hidden aria-hidden="true" x-show="false"></p>
+    <div class="glance-stage" data-testid="glance-stage">
+      <div class="r3d-panel glance-stage__hero" data-testid="r3d-panel">
+        <img class="glance-stage__poster" id="reachy-stage-poster"
+             data-testid="glance-stage-poster" alt=""
+             src="/camera/latest.jpg">
+        <div class="r3d-hud-dock" id="reachy-3d-dock" data-testid="r3d-hud-dock"
+             title="Dock avatar" role="button" tabindex="0" aria-label="Dock avatar"></div>
+        <div class="r3d-hud" id="reachy-3d-hud" data-testid="r3d-hud"
+             data-overlay-drag="r3d-hud" title="Drag to move">
+          <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
+          <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
+          <button type="button" class="r3d-hud-btn r3d-popout-btn" data-testid="r3d-popout"
+                  title="Pop out avatar" aria-label="Pop out avatar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+          </button>
+          <button type="button" class="r3d-hud-btn r3d-dock-btn" data-testid="r3d-dock"
+                  title="Dock avatar" aria-label="Dock avatar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>
+          </button>
+        </div>
       </div>
+    </div>
+    <div class="sensor-strip" data-testid="sensor-strip">
+      <div class="sensor-strip__pane">
+        <div class="sensor-strip__head">
+          <span class="sensor-strip__label">Spectra</span>
+          <span class="sensor-strip__meta" data-testid="sensor-spec-meta">energy bands</span>
+        </div>
+        <canvas class="sensor-strip__canvas" data-testid="sensor-spec"
+                width="480" height="88" aria-label="Room energy spectrograph"></canvas>
+      </div>
+      <div class="sensor-strip__pane">
+        <div class="sensor-strip__head">
+          <span class="sensor-strip__label">Volume</span>
+          <span class="sensor-strip__meta" data-testid="sensor-vol-meta">rms</span>
+        </div>
+        <canvas class="sensor-strip__canvas" data-testid="sensor-vol"
+                width="480" height="88" aria-label="Audible volume timeline"></canvas>
+      </div>
+    </div>
     <div class="puppet-overlay puppet-slideout" data-testid="panel-puppet"
          data-slideout-edge="left">
         <div class="puppet-slideout__head" data-testid="puppet-slideout-head">Puppet</div>

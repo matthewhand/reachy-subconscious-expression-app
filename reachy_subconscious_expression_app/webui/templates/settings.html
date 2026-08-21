@@ -403,7 +403,7 @@
                  configured: {{ 'true' if vision_llm.configured else 'false' }},
                  enabled: {{ 'true' if vision_llm.enabled else 'false' }},
                  keySet: {{ 'true' if vision_llm.key_set else 'false' }},
-                 keyLast4: {{ vision_llm.key_last4|tojson }} }">
+                 keyLast4: {{ vision_llm.key_last4|tojson|forceescape }} }">
     <h3>
       Guard vision deep-pass
       {# M108: M99 vision status decides configured/enabled; this only re-skins

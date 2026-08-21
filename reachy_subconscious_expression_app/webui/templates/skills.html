@@ -31,7 +31,7 @@
   <h3>{{ skills | length }} skill(s) loaded</h3>
   {% for s in skills %}
     {% call collapsible(s.frontmatter.name, 'skill-' ~ s.frontmatter.name, hint=s.frontmatter.description, open=False, testid='skill-' ~ s.frontmatter.name) %}
-    <div x-data='{ "showBody": false, "body": null, "busy": false, "fetchError": "", "skillName": {{ s.frontmatter.name | tojson }} }'>
+    <div x-data='{ "showBody": false, "body": null, "busy": false, "fetchError": "", "skillName": {{ s.frontmatter.name | tojson | forceescape }} }'>
       <p class="muted" style="font-size:11px;font-weight:normal;margin:0 0 6px 0">
         <code>{{ s.frontmatter.name }}</code>
         v{{ s.frontmatter.version }}{% if s.frontmatter.author %} · {{ s.frontmatter.author }}{% endif %}

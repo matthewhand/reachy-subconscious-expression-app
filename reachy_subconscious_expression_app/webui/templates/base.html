@@ -8,6 +8,12 @@
   <style>[data-is-simple-live="true"] .settings-only { display: none !important; }</style>
   <script>
   (function () {
+    window.reachyIsGlancePath = function () {
+      try {
+        var p = (location.pathname || "/").replace(/\/+$/, "") || "/";
+        return p === "/" || p === "/glance";
+      } catch (e) { return false; }
+    };
     try {
       var q = new URLSearchParams(location.search).get("density");
       var v = (q === "simple" || q === "operate" || q === "setup") ? q : null;
@@ -28,7 +34,10 @@
       var v = (q === "faceplate" || q === "cockpit" || q === "kiosk") ? q : "";
       if (!v) {
         var d = document.documentElement.getAttribute("data-ui-density") || "simple";
-        if (d === "simple") v = "kiosk";
+        // Kiosk/faceplate/cockpit are glance-only. Settings/diary inherit
+        // Simple density by default; applying kiosk here zeroes #main-content
+        // padding and flush-lefts every admin page.
+        if (d === "simple" && window.reachyIsGlancePath()) v = "kiosk";
       }
       if (v) document.documentElement.setAttribute("data-stage", v);
     } catch (e) {}
@@ -176,6 +185,9 @@
         }
         if (d === 'operate' || d === 'setup') return '';
       } catch (e) {}
+      try {
+        if (!(window.reachyIsGlancePath && window.reachyIsGlancePath())) return '';
+      } catch (e) {}
       return 'kiosk';
     })(),
     setUiDensity(level) {
@@ -186,7 +198,8 @@
       try {
         var q = new URLSearchParams(location.search).get('stage');
         var forced = (q === 'faceplate' || q === 'cockpit' || q === 'kiosk') ? q : '';
-        var stage = forced || (level === 'simple' ? 'kiosk' : '');
+        var onGlance = window.reachyIsGlancePath && window.reachyIsGlancePath();
+        var stage = forced || (level === 'simple' && onGlance ? 'kiosk' : '');
         this.uiStage = stage;
         if (stage) document.documentElement.setAttribute('data-stage', stage);
         else document.documentElement.removeAttribute('data-stage');

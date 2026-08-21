@@ -48,7 +48,7 @@
 </div>
 
 <section class="form-wide" style="margin-top:32px" x-data='{
-  selected: {{ current_model | tojson }},
+  selected: {{ current_model | tojson | forceescape }},
   custom: "",
   saving: false,
   saved: false,

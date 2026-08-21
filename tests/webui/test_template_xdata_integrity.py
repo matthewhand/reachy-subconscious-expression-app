@@ -13,6 +13,7 @@ inside its attribute.
 from __future__ import annotations
 
 from html.parser import HTMLParser
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -90,6 +91,85 @@ def test_voice_no_leak_when_network_key_is_set(client):
         r = client.get("/voice")
     assert r.status_code == 200
     _assert_clean(r.text, "voice(key-set)")
+    _assert_xdata_attrs_complete(r.text, "voice(key-set)")
+    # |tojson of a string must be HTML-escaped inside double-quoted x-data
+    # or the attribute ends at keyLast4: " and Alpine sees Unexpected token '}'.
+    assert "keyLast4:" in r.text
+    assert "keyLast4: &quot;ab12&quot;" in r.text or "keyLast4: &#34;ab12&#34;" in r.text
+
+
+class _XDataParser(HTMLParser):
+    """Collect decoded x-data attribute values (browser-equivalent)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.values: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        for name, val in attrs:
+            if name == "x-data" and val:
+                self.values.append(val)
+
+
+def _assert_xdata_attrs_complete(html: str, page: str) -> None:
+    p = _XDataParser()
+    p.feed(html)
+    assert p.values, f"/{page}: expected at least one x-data attribute"
+    for val in p.values:
+        stripped = val.strip()
+        if stripped.startswith("{") or stripped.startswith("operatingMode(") or stripped.startswith("expressLive("):
+            assert stripped.count("{") == stripped.count("}"), (
+                f"/{page}: x-data braces unbalanced (likely |tojson "
+                f'double-quote closed the HTML attribute early): {stripped[:120]!r}'
+            )
+        assert not stripped.endswith("keyLast4:"), (
+            f"/{page}: x-data truncated at keyLast4: — HTML-escape |tojson"
+        )
+        assert not stripped.rstrip().endswith("engines: ["), (
+            f"/{page}: x-data truncated at engines: [ — HTML-escape |tojson"
+        )
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_xdata_attributes_are_complete(client, page):
+    """Decoded x-data attrs must not be cut short by |tojson quotes."""
+    try:
+        r = client.get("/" + page)
+    except Exception as exc:
+        pytest.skip(f"/{page} not renderable: {type(exc).__name__}")
+    if r.status_code != 200:
+        pytest.skip(f"/{page} -> HTTP {r.status_code}")
+    _assert_xdata_attrs_complete(r.text, page)
+
+
+def test_settings_xdata_complete_when_vision_key_is_set(client):
+    """settings.html embeds vision_llm.key_last4 the same way voice does."""
+    from reachy_subconscious_expression_app.guard import vision_llm as vl
+
+    class _Client:
+        def status(self):
+            return {
+                "configured": True, "enabled": True, "url": "http://x",
+                "model": "gpt-4o-mini", "key_set": True, "key_last4": "ab12",
+            }
+
+    with patch.object(vl, "VisionLLMClient", _Client):
+        r = client.get("/settings")
+    assert r.status_code == 200
+    _assert_clean(r.text, "settings(key-set)")
+    _assert_xdata_attrs_complete(r.text, "settings(key-set)")
+    assert "keyLast4:" in r.text
+    assert "keyLast4: &quot;ab12&quot;" in r.text or "keyLast4: &#34;ab12&#34;" in r.text
+
+
+def test_mcp_bridges_input_handlers_do_not_use_bare_try():
+    """Alpine wraps @input as `return <expr>`; a leading `try` is a SyntaxError."""
+    src = Path(
+        "reachy_subconscious_expression_app/webui/templates/mcp_bridges.html"
+    ).read_text(encoding="utf-8")
+    assert '@input="try {' not in src
+    assert "checkEnvJson($event.target.value)" in src
+    assert "checkJson($event.target.value)" in src
 
 
 # ---- source-level guard: no stray static double-quote inside an x-data attr ----

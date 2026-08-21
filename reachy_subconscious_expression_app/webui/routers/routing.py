@@ -258,11 +258,10 @@ def _probe_agents() -> dict:
                 "detail": f"selected but unconfigured "
                           f"(set {hermes_mod.HERMES_URL_ENV})",
                 "source": source, "severity": "warn"}
-    url = hermes_mod.hermes_url() if name == "hermes" else None
-    key_note = ("key set" if hermes_mod.hermes_key() else "no key") \
-        if name == "hermes" else ""
-    detail = f"url {url}" + (f"; {key_note}" if key_note else "") \
-        if url else "configured"
+    url = getattr(agent, "url", None) or (agent._url() if hasattr(agent, "_url") else None)
+    has_key = bool(getattr(agent, "api_key", None)) or (hasattr(agent, "_key") and bool(agent._key()))
+    key_note = "key set" if has_key else "no key"
+    detail = f"url {url}" + (f"; {key_note}" if key_note else "") if url else "configured"
     return {"engine": "agents", "active_backend": name,
             "kind": "network", "detail": detail, "source": source}
 

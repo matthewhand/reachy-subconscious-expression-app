@@ -98,7 +98,7 @@
                    testing: false, testResult: null,
                    available: {{ 'true' if network.available else 'false' }},
                    keySet: {{ 'true' if network.key_set else 'false' }},
-                   keyLast4: {{ network.key_last4|tojson }} }">
+                   keyLast4: {{ network.key_last4|tojson|forceescape }} }">
   <h3>
     Off-device TTS
     {# M108: M93 network_status decides availability (URL + key both set);
@@ -261,7 +261,7 @@
 <section class="prompt-card"
          data-testid="voice-optional-deps"
          x-data="{
-           engines: {{ optional_engines|tojson }},
+           engines: {{ optional_engines|tojson|forceescape }},
            busy: null,
            msg: null,
            err: null,

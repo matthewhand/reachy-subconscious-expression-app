@@ -207,6 +207,7 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/agents/select",
     "/agents/enabled",
     "/agents/submit",
+    "/agents/run_sync",
     "/sleep",
     "/wake",
     "/simulate/wake",   # M71 — form POST from the signals-tab Alpine controls
