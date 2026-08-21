@@ -1346,17 +1346,22 @@ def test_puppet_panel_has_tts_input_and_play(client):
 
 
 def test_active_panel_has_persona_picker(client):
-    """Persona is Active-mode only: current chip + picker modal wiring."""
-    t = _glance_logic_src(client.get("/glance?mode=active").text)
-    assert 'data-testid="panel-active"' in t
-    assert 'data-testid="active-persona"' in t
-    assert 'data-testid="active-persona-current"' in t
+    """Persona / wake-word change lives on Sleep; Active keeps a contract stub."""
+    t = _glance_logic_src(client.get("/glance?mode=sleep").text)
+    assert 'data-testid="panel-sleep"' in t
+    assert 'data-testid="sleep-persona"' in t
+    assert 'data-testid="sleep-persona-current"' in t
     assert 'data-testid="persona-picker-modal"' in t
     assert "openPersonaPicker" in t
     assert "/personas/select" in t
     assert "/personas/list" in t
+    # Hidden Active stub remains for older contracts
+    assert 'data-testid="active-persona"' in t
     # Not a global multi-persona list in overview chrome
     assert 'data-testid="overview-armed"' not in t
+    active = t[t.find('data-testid="panel-active"'): t.find('data-testid="panel-guard"')]
+    assert 'data-testid="sleep-persona-current"' not in active
+    assert "Hang up" in active
 
 
 def test_sleep_and_wake_reject_get_accept_post(client):
@@ -1676,7 +1681,8 @@ def test_simple_kiosk_refined():
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d'
     )
     assert hud_css > 0
-    assert "var(--r3d-hud-size)" in css[hud_css: hud_css + 700]
+    assert "r3d-hud--in-puppet" in css[hud_css: hud_css + 700]
+    assert ".puppet-layout__viz #reachy-3d" in css
     assert ".r3d-panel--poster:not(.r3d-panel--hud) canvas#reachy-3d" in css
 
     chat = gm[gm.find("chatLive()"): gm.find("lifecycleConfirmed()")]

@@ -161,7 +161,7 @@
   </script>
 </head>
 <body data-is-simple-live="{{ 'true' if is_simple_live else 'false' }}" data-in-settings="{{ 'true' if in_settings else 'false' }}" data-ui-density="simple" :data-ui-density="uiDensity" :data-stage="uiStage || false"
-      @reachy-overlay.window="if ($event.detail && overlayOn) { overlayOn[$event.detail.name] = !!$event.detail.on; if ($event.detail.name === 'avatar') r3dHudOn = !!$event.detail.on; }"
+      @reachy-overlay.window="if ($event.detail && overlayOn) { overlayOn[$event.detail.name] = !!$event.detail.on; if ($event.detail.name === 'puppet') r3dHudOn = !!$event.detail.on; }"
       x-data="{
     wsState: null,
     uiDensity: (function () {
@@ -218,7 +218,7 @@
       modes: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('modes') : true,
       puppet: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
     },
-    r3dHudOn: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
+    r3dHudOn: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
     chatEnabled: true,
     chatBusy: false,
     wakeListening: true,
@@ -227,11 +227,13 @@
       if (!name || !this.overlayOn) return;
       var next = !this.overlayOn[name];
       this.overlayOn[name] = next;
-      if (name === 'avatar') this.r3dHudOn = next;
+      if (name === 'puppet') this.r3dHudOn = next;
+      if (name === 'avatar') this.r3dHudOn = this.overlayOn.puppet;
       try { window.reachyOverlay.set(name, next); } catch (e) {}
     },
     toggleR3dHud() {
-      this.toggleOverlay('avatar');
+      // Cube opens the shared 3D + puppet pane (not a right-rail pip).
+      this.toggleOverlay('puppet');
     },
     killBusy: false,
     killMsg: null,
@@ -1073,8 +1075,8 @@
                 data-testid="topbar-r3d-hud"
                 :class="r3dHudOn ? '' : 'topbar-icon-btn--off'"
                 :aria-pressed="r3dHudOn ? 'true' : 'false'"
-                title="3D pose overlay"
-                aria-label="Toggle 3D pose overlay"
+                title="3D + puppet pane"
+                aria-label="Toggle 3D and puppet pane"
                 @click="toggleR3dHud()">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         </button>
@@ -1121,10 +1123,10 @@
               x-text="wsState.signals.current_state.toLowerCase()"></span>
       </template>
       <template x-if="personaName()">
-        <a :href="_url('/glance?mode=active')" href="/glance?mode=active"
+        <a :href="_url('/glance?mode=sleep')" href="/glance?mode=sleep"
            class="chip chip--persona"
            data-testid="topbar-persona-chip"
-           :title="'Persona: ' + personaName() + ' — open Active'"
+           :title="'Persona: ' + personaName() + ' — open Sleep wake-word / persona'"
            :aria-label="'Persona ' + personaName()"
            x-text="personaName()"></a>
       </template>

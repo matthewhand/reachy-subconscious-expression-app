@@ -1,7 +1,7 @@
 // Drag / resize position:fixed overlays (3D avatar popout, modes).
 // Pointer events cover mouse + touch. Positions persist in localStorage.
-// The 3D pip pops to a large size when dragged off the right rail, or via
-// the popout button (dock ghost stays in the rail slot).
+// 3D default is in-flow in the puppet pane. Popout still floats via the
+// popout button (dock returns it to the pane).
 (function () {
   const STORE = "reachy-overlay-pos";
   const POP_STORE = "reachy-r3d-popout";
@@ -201,19 +201,17 @@
 
     if (key === HUD_KEY && popout) {
       popoutHud({ silent: true });
+    } else if (key === HUD_KEY) {
+      // Stay in the puppet pane — do not force a right-rail pip box.
+      clearHudInline(el);
+      el.classList.remove("r3d-hud--free", "r3d-hud--popout");
+      el.classList.add("r3d-hud--docked");
+      setPopoutAttr(false);
     } else {
       if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
         applyPos(el, saved);
       }
-      if (key === HUD_KEY) {
-        const free = saved && saved.free === true;
-        const size = (saved && saved.size) ? saved.size : (free ? HUD_FREE : HUD_DOCK);
-        applySize(el, size);
-        el.classList.toggle("r3d-hud--free", !!free);
-        el.classList.toggle("r3d-hud--docked", !free);
-        el.classList.remove("r3d-hud--popout");
-        setPopoutAttr(false);
-      } else if (key !== "modes" && saved && saved.width && saved.height) {
+      if (key !== "modes" && saved && saved.width && saved.height) {
         applyBox(el, saved.width, saved.height, spec);
       }
     }
@@ -245,6 +243,7 @@
       }
       if (handleSel && !ev.target.closest(handleSel)) return;
       if (ev.target.closest("button, a, input, select, textarea, [contenteditable]")) return;
+      if (key === HUD_KEY && !isPopout()) return;
       const rect = el.getBoundingClientRect();
       drag = {
         dx: ev.clientX - rect.left,

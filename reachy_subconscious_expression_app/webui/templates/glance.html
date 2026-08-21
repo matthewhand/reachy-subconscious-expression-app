@@ -4,8 +4,8 @@
 {# Import map MUST appear before robot_3d (type=module). Bare 'three' /
    three/examples/* come from OrbitControls + URDFLoader; vendor is ESM-only
    (static/vendor/README.md). Live 3D is #reachy-3d on glance. Simple kiosk
-   shows it as a HUD pip over the camera poster; Puppet / faceplate /
-   cockpit keep the full viewport. ?stage=faceplate|cockpit override. #}
+   lives in the puppet slideout with the sliders; popout remains extra.
+   Camera poster stays the kiosk stage. ?stage=faceplate|cockpit override. #}
 <script type="importmap">
 {
   "imports": {
@@ -106,6 +106,19 @@
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
            x-text="wakeListening ? 'asleep — say a wake word or tap Active' : 'asleep — silent until Active'">asleep — say a wake word or tap Active</p>
+
+        <div class="stack-row" style="margin-top:8px" data-testid="sleep-persona">
+          <button type="button" class="btn"
+                  data-testid="sleep-persona-current"
+                  :disabled="personaBusy"
+                  @click="openPersonaPicker()"
+                  title="Change persona / wake-word">
+            <span x-text="personaName || '…'"></span>
+            <span class="muted" style="font-size:11px;margin-left:6px">change ▾</span>
+          </button>
+          <span class="muted text-meta" role="status" aria-live="polite"
+                x-show="personaMsg" x-text="personaMsg" x-cloak></span>
+        </div>
 
         <div class="mode-panel__section" data-testid="sleep-wake-pad" style="margin-top:8px;padding-top:0;border-top:0">
           <div class="stack-row" style="justify-content:space-between">
@@ -236,69 +249,6 @@
                              with_sr_badge=true) }}
           </div>
         </details>
-      </div>
-      <div x-show="mode==='active'" data-testid="panel-active"
-           {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
-        <p class="mode-panel__blurb">Conversation lives here.</p>
-        <div class="simple-primary" data-testid="simple-primary-active"
-             x-show="chatLive()" x-cloak>
-          <button type="button" class="btn btn--primary"
-                  :disabled="hangBusyOuter()" @click="hangUpChat()"
-                  title="End conversation, keep awake">Hang up</button>
-        </div>
-
-        <div class="active-live" data-testid="active-live-card">
-          <div class="active-live__row stack-row">
-            <span class="chip" data-testid="active-live-state"
-                  :class="activeLiveChipClass()"
-                  x-text="activeStateLabel()"></span>
-            <span class="chip chip--persona" data-testid="active-live-persona"
-                  x-text="personaName || '…'"></span>
-            <span class="muted text-meta active-live__hint" data-testid="active-live-hint"
-                  x-text="activeHint()"></span>
-          </div>
-          <div class="active-live__actions stack-row" style="margin-top:8px">
-            <button type="button" class="btn" data-testid="active-hangup"
-                    :disabled="hangBusyOuter()"
-                    @click="hangUpChat()"
-                    title="End conversation, keep awake (H)">Hang up chat</button>
-            <button type="button" class="btn"
-                    data-testid="active-persona-current"
-                    :disabled="personaBusy"
-                    @click="openPersonaPicker()"
-                    title="Change persona">
-              <span x-text="personaName || '…'"></span>
-              <span class="muted" style="font-size:11px;margin-left:6px">change ▾</span>
-            </button>
-            <span class="muted text-meta" role="status" aria-live="polite"
-                  x-show="personaMsg" x-text="personaMsg" x-cloak></span>
-          </div>
-          <div class="empty-state empty-state--compact" style="margin-top:8px"
-               data-testid="active-live-empty"
-               x-show="activeLiveEmptyVisible()"
-               x-text="activeLiveEmptyCopy()"
-               x-cloak>
-          </div>
-        </div>
-
-        <div class="mode-panel__persona" data-testid="active-persona" hidden aria-hidden="true">
-          {# Persona control moved into active-live card; keep testid for contracts. #}
-        </div>
-
-        <details class="mode-panel__routes">
-          <summary class="mode-panel__routes-sum">Service routes</summary>
-          <p class="muted mode-panel__hint text-meta"
-             data-testid="active-routing-legend">
-            Routes = setup, not live health.
-          </p>
-          <div class="mode-panel__routing" data-testid="active-routing">
-            <span class="field-label">Chat · APIs · Agents · Expression AI</span>
-            {{ routing_chips(routing, ROUTING_ACTIVE_ENGINES,
-                             routing_note=routing_note or '',
-                             board_testid='active-routing-board',
-                             with_sr_badge=true) }}
-          </div>
-        </details>
         <div x-show="personaPickerOpen" x-cloak
              data-testid="persona-picker-modal"
              class="modal-overlay persona-picker-overlay"
@@ -337,6 +287,59 @@
             </div>
           </div>
         </div>
+      </div>
+      <div x-show="mode==='active'" data-testid="panel-active"
+           {% if _im != 'active' %}x-cloak style="display:none"{% endif %}>
+        <p class="mode-panel__blurb">Conversation lives here.</p>
+        <div class="simple-primary" data-testid="simple-primary-active"
+             x-show="chatLive()" x-cloak>
+          <button type="button" class="btn btn--primary"
+                  :disabled="hangBusyOuter()" @click="hangUpChat()"
+                  title="End conversation, keep awake">Hang up</button>
+        </div>
+
+        <div class="active-live" data-testid="active-live-card">
+          <div class="active-live__row stack-row">
+            <span class="chip" data-testid="active-live-state"
+                  :class="activeLiveChipClass()"
+                  x-text="activeStateLabel()"></span>
+            <span class="chip chip--persona" data-testid="active-live-persona"
+                  x-text="personaName || '…'"></span>
+            <span class="muted text-meta active-live__hint" data-testid="active-live-hint"
+                  x-text="activeHint()"></span>
+          </div>
+          <div class="active-live__actions stack-row" style="margin-top:8px">
+            <button type="button" class="btn" data-testid="active-hangup"
+                    :disabled="hangBusyOuter()"
+                    @click="hangUpChat()"
+                    title="End conversation, keep awake (H)">Hang up chat</button>
+          </div>
+          <div class="empty-state empty-state--compact" style="margin-top:8px"
+               data-testid="active-live-empty"
+               x-show="activeLiveEmptyVisible()"
+               x-text="activeLiveEmptyCopy()"
+               x-cloak>
+          </div>
+        </div>
+
+        <div class="mode-panel__persona" data-testid="active-persona" hidden aria-hidden="true">
+          {# Persona change lives on Sleep with the wake-word set. #}
+        </div>
+
+        <details class="mode-panel__routes">
+          <summary class="mode-panel__routes-sum">Service routes</summary>
+          <p class="muted mode-panel__hint text-meta"
+             data-testid="active-routing-legend">
+            Routes = setup, not live health.
+          </p>
+          <div class="mode-panel__routing" data-testid="active-routing">
+            <span class="field-label">Chat · APIs · Agents · Expression AI</span>
+            {{ routing_chips(routing, ROUTING_ACTIVE_ENGINES,
+                             routing_note=routing_note or '',
+                             board_testid='active-routing-board',
+                             with_sr_badge=true) }}
+          </div>
+        </details>
       </div>
       <div x-show="mode==='guard'" data-testid="panel-guard"
            {% if _im != 'guard' %}x-cloak style="display:none"{% endif %}>
@@ -463,21 +466,6 @@
         <img class="glance-stage__poster" id="reachy-stage-poster"
              data-testid="glance-stage-poster" alt=""
              src="/camera/latest.jpg">
-        <div class="r3d-hud-dock" id="reachy-3d-dock" data-testid="r3d-hud-dock"
-             title="Dock avatar" role="button" tabindex="0" aria-label="Dock avatar"></div>
-        <div class="r3d-hud" id="reachy-3d-hud" data-testid="r3d-hud"
-             data-overlay-drag="r3d-hud" title="Drag to move">
-          <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
-          <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
-          <button type="button" class="r3d-hud-btn r3d-popout-btn" data-testid="r3d-popout"
-                  title="Pop out avatar" aria-label="Pop out avatar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
-          </button>
-          <button type="button" class="r3d-hud-btn r3d-dock-btn" data-testid="r3d-dock"
-                  title="Dock avatar" aria-label="Dock avatar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>
-          </button>
-        </div>
       </div>
     </div>
     <div class="sensor-strip" data-testid="sensor-strip">
@@ -509,8 +497,22 @@
         {# Desktop: 3D (50%) + form controls (50%) side-by-side; stacks on narrow. #}
         <div class="puppet-layout" data-testid="puppet-layout">
           <div class="puppet-layout__viz" data-testid="puppet-layout-viz">
-            {# 3D canvas lives in .glance-stage so Simple ?stage= can hero it
-               without duplicating #reachy-3d. Default CSS shows it in Puppet. #}
+            {# Default home for #reachy-3d: shared puppet slideout. Popout still floats. #}
+            <div class="r3d-hud r3d-hud--in-puppet" id="reachy-3d-hud" data-testid="r3d-hud"
+                 data-overlay-drag="r3d-hud" title="3D pose — pop out to float">
+              <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
+              <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
+              <button type="button" class="r3d-hud-btn r3d-popout-btn" data-testid="r3d-popout"
+                      title="Pop out avatar" aria-label="Pop out avatar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+              </button>
+              <button type="button" class="r3d-hud-btn r3d-dock-btn" data-testid="r3d-dock"
+                      title="Dock avatar" aria-label="Dock avatar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>
+              </button>
+            </div>
+            <div class="r3d-hud-dock" id="reachy-3d-dock" data-testid="r3d-hud-dock"
+                 title="Dock avatar" role="button" tabindex="0" aria-label="Dock avatar"></div>
           </div>
 
           <div class="puppet-layout__controls" data-testid="puppet-layout-controls">

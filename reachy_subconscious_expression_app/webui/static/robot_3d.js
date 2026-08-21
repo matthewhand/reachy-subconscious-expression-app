@@ -80,14 +80,15 @@ function kioskHero() {
 }
 
 function puppetOpen() {
-  // Puppet is an overlay, not a lifecycle. Never expand the 3D pip to
-  // full-stage just because tools are open.
-  return false;
+  // Puppet is an overlay, not a lifecycle. 3D lives inside that pane.
+  try {
+    return document.documentElement.getAttribute('data-overlay-puppet') === 'on';
+  } catch (e) { return false; }
 }
 
 function kioskHud() {
-  // Ultra-simple home: camera poster is the stage; live URDF is a HUD pip.
-  return kioskHero() && !puppetOpen();
+  // Camera poster is the stage. 3D lives in the puppet pane, not a rail pip.
+  return false;
 }
 
 function shouldBoot3d() {
@@ -106,17 +107,14 @@ function r3dPanel() {
 function syncKioskHud() {
   const panel = r3dPanel();
   if (!panel) return;
-  const hud = kioskHud();
-  panel.classList.toggle('r3d-panel--hud', hud);
-  if (hud) {
-    panel.setAttribute('data-r3d-hud', 'true');
+  // Camera stage stays the poster. Do not hide it when 3D is in the puppet pane.
+  panel.classList.remove('r3d-panel--hud');
+  panel.removeAttribute('data-r3d-hud');
+  if (kioskHero()) {
     const img = posterEl();
     if (!img || !img.classList.contains('glance-stage__poster--on')) {
       loadPosterSrc().then(showPoster).catch(() => showPoster(tokenUrl(POSTER_POSE)));
     }
-  } else {
-    panel.removeAttribute('data-r3d-hud');
-    hidePoster();
   }
 }
 
@@ -960,7 +958,7 @@ function init() {
   };
   try {
     new MutationObserver(watchBoot).observe(document.documentElement, {
-      attributes: true, attributeFilter: ['data-stage', 'data-ui-density'],
+      attributes: true, attributeFilter: ['data-stage', 'data-ui-density', 'data-overlay-puppet', 'data-r3d-popout'],
     });
     const shell = document.querySelector('[data-testid="glance-mode"]');
     if (shell) {
