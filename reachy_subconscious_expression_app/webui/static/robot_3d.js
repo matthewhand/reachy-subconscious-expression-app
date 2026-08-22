@@ -50,9 +50,9 @@ function overlayHideFirstFrame() {
     el.classList.add('r3d-hidden');
     el.classList.remove('r3d-poster-fallback');
   }
-  // Kiosk HUD keeps the camera poster as the stage; only hide it when the
+  // Kiosk glance keeps the camera poster as the stage; only hide it when the
   // 3D canvas is the hero (Puppet / Operate / faceplate / cockpit).
-  if (!kioskHud()) hidePoster();
+  if (!kioskHero()) hidePoster();
 }
 
 function overlayShowFailure() {
@@ -80,7 +80,7 @@ function kioskHero() {
 }
 
 function puppetOpen() {
-  // Puppet is an overlay, not a lifecycle. 3D lives inside that pane.
+  // Puppet is a left pane, not a lifecycle. 3D lives inside that pane.
   try {
     return document.documentElement.getAttribute('data-overlay-puppet') === 'on';
   } catch (e) { return false; }
@@ -89,6 +89,12 @@ function puppetOpen() {
 function kioskHud() {
   // Camera poster is the stage. 3D lives in the puppet pane, not a rail pip.
   return false;
+}
+
+function cameraStreamOn() {
+  try {
+    return document.documentElement.getAttribute('data-camera-stream') !== 'off';
+  } catch (e) { return true; }
 }
 
 function shouldBoot3d() {
@@ -110,12 +116,7 @@ function syncKioskHud() {
   // Camera stage stays the poster. Do not hide it when 3D is in the puppet pane.
   panel.classList.remove('r3d-panel--hud');
   panel.removeAttribute('data-r3d-hud');
-  if (kioskHero()) {
-    const img = posterEl();
-    if (!img || !img.classList.contains('glance-stage__poster--on')) {
-      loadPosterSrc().then(showPoster).catch(() => showPoster(tokenUrl(POSTER_POSE)));
-    }
-  }
+  if (kioskHero()) applyCameraStream();
 }
 
 function posterEl() {
@@ -127,6 +128,8 @@ function hidePoster() {
   if (!img) return;
   img.hidden = true;
   img.classList.remove('glance-stage__poster--on');
+  // Drop src so the browser stops fetching /camera/latest.jpg.
+  try { img.removeAttribute('src'); } catch (e) {}
   const panel = img.closest('.r3d-panel');
   if (panel) panel.classList.remove('r3d-panel--poster');
 }
@@ -164,13 +167,19 @@ function bust(url) {
   return url + join + 't=' + Date.now();
 }
 
+let _captureInFlight = false;
+
 async function requestLiveCapture() {
+  if (!cameraStreamOn() || _captureInFlight) return;
+  _captureInFlight = true;
   try {
     await reachyFetch('/camera/capture', { method: 'POST' });
   } catch (e) {}
+  _captureInFlight = false;
 }
 
 async function loadPosterSrc() {
+  if (!cameraStreamOn()) return null;
   // Prefer a live/recent camera frame over a hours-old gallery JPEG.
   try {
     const meta = await reachyFetch('/camera/latest');
@@ -200,36 +209,79 @@ async function loadPosterSrc() {
 
 let _posterPoll = null;
 
-function armPosterFallback() {
-  const delay = kioskHud() ? 0 : POSTER_FALLBACK_MS;
-  if (kioskHud()) {
-    requestLiveCapture();
+function stopPosterPoll() {
+  if (_posterPoll) {
+    clearInterval(_posterPoll);
+    _posterPoll = null;
   }
+}
+
+function startPosterPoll() {
+  if (!kioskHero() || !cameraStreamOn() || _posterPoll) return;
+  _posterPoll = setInterval(() => {
+    if (!kioskHero() || !cameraStreamOn()) {
+      stopPosterPoll();
+      hidePoster();
+      return;
+    }
+    loadPosterSrc().then((src) => {
+      if (!src || !cameraStreamOn()) return;
+      const img = posterEl();
+      if (img) showPoster(src);
+    }).catch(() => {});
+  }, 4000);
+}
+
+let _streamApplied = null;
+
+function applyCameraStream() {
+  const on = cameraStreamOn();
+  if (!on) {
+    stopPosterPoll();
+    hidePoster();
+    _streamApplied = false;
+    return;
+  }
+  if (!kioskHero()) {
+    _streamApplied = true;
+    return;
+  }
+  const turningOn = _streamApplied !== true;
+  _streamApplied = true;
+  if (turningOn) requestLiveCapture();
+  loadPosterSrc().then((src) => {
+    if (!cameraStreamOn() || !src) return;
+    showPoster(src);
+  }).catch(() => {
+    if (cameraStreamOn()) showPoster(tokenUrl(POSTER_POSE));
+  });
+  startPosterPoll();
+}
+
+function armPosterFallback() {
+  if (kioskHero() && !cameraStreamOn()) {
+    hidePoster();
+    return;
+  }
+  const delay = kioskHero() ? 0 : POSTER_FALLBACK_MS;
+  if (kioskHero()) requestLiveCapture();
   loadPosterSrc().then((src) => {
     const wait = delay;
     setTimeout(() => {
       const ov = document.getElementById(OVERLAY_ID);
       // Real robot frame already painted as the hero — leave the canvas.
-      // Kiosk HUD still wants the poster behind the pip.
-      if (!kioskHud() && ov && ov.classList.contains('r3d-hidden') && !ov.classList.contains('r3d-poster-fallback')) {
+      // Kiosk still wants the poster as the stage.
+      if (!kioskHero() && ov && ov.classList.contains('r3d-hidden') && !ov.classList.contains('r3d-poster-fallback')) {
         return;
       }
+      if (kioskHero() && !cameraStreamOn()) return;
       showPoster(src);
     }, wait);
   }).catch(() => {
+    if (kioskHero() && !cameraStreamOn()) return;
     showPoster(tokenUrl(POSTER_POSE));
   });
-  if (kioskHud() && !_posterPoll) {
-    _posterPoll = setInterval(() => {
-      if (!kioskHud()) return;
-      loadPosterSrc().then((src) => {
-        const img = posterEl();
-        if (img && img.classList.contains('glance-stage__poster--on')) {
-          showPoster(src);
-        }
-      }).catch(() => {});
-    }, 4000);
-  }
+  startPosterPoll();
 }
 
 function flashStatus(msg, { failed = false } = {}) {
@@ -494,12 +546,12 @@ function copyPose(p) {
 }
 
 function robotIsSleeping() {
+  // Live lifecycle only. The Sleep *tab* is the operator panel, not motors —
+  // treating data-mode=sleep as rest froze the avatar while the robot stood.
   try {
-    const shell = document.querySelector('[data-testid="glance-mode"]');
-    if (shell && shell.getAttribute('data-mode') === 'sleep') return true;
     const st = window.__lastWsState;
-    const s = ((st && st.signals && st.signals.current_state)
-      || (st && st.guardian && st.guardian.state) || '').toString().toLowerCase();
+    const s = ((st && st.guardian && st.guardian.state)
+      || (st && st.signals && st.signals.current_state) || '').toString().toLowerCase();
     return s === 'sleeping';
   } catch (e) {
     return false;
@@ -804,7 +856,9 @@ function bootRobot(canvas) {
       if (Array.isArray(jp.antennas) && jp.antennas.length >= 2) {
         lastLiveAnt = [jp.antennas[0], jp.antennas[1]];
       }
-      // Sleep owns the head: don't fight the center-then-drop with live joints.
+      // Live joints always win. A held rest pose used to ignore stand-up
+      // (Sleep tab or stale sleepPhase) while the physical robot was upright.
+      if (sleepPhase === 'hold' || sleepPhase === 'wake') sleepPhase = null;
       if (sleepPhase) return;
       // Prefer the direct head pose (correct head motion). Fall back to the
       // legacy leg-angle path only if no pose is streamed (older watchdog).
@@ -828,14 +882,6 @@ function bootRobot(canvas) {
   connectWs();
 
   window.addEventListener('ws-state-update', syncSleep);
-  try {
-    const shell = document.querySelector('[data-testid="glance-mode"]');
-    if (shell) {
-      new MutationObserver(syncSleep).observe(shell, {
-        attributes: true, attributeFilter: ['data-mode'],
-      });
-    }
-  } catch (e) {}
   setInterval(syncSleep, 400);
   syncSleep();
 
@@ -958,7 +1004,7 @@ function init() {
   };
   try {
     new MutationObserver(watchBoot).observe(document.documentElement, {
-      attributes: true, attributeFilter: ['data-stage', 'data-ui-density', 'data-overlay-puppet', 'data-r3d-popout'],
+      attributes: true, attributeFilter: ['data-stage', 'data-ui-density', 'data-overlay-puppet', 'data-r3d-popout', 'data-camera-stream'],
     });
     const shell = document.querySelector('[data-testid="glance-mode"]');
     if (shell) {
@@ -967,6 +1013,10 @@ function init() {
       });
     }
   } catch (e) {}
+}
+
+if (typeof window !== 'undefined') {
+  window.reachyApplyCameraStream = applyCameraStream;
 }
 
 if (document.readyState === 'loading') {

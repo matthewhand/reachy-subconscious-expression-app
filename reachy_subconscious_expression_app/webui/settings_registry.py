@@ -637,11 +637,11 @@ REGISTRY: list[Setting] = [
     Setting(
         key="antenna",
         label="Antennas follow noise",
-        help=("Master antenna-motion gate. Off = no antenna writes at all "
-              "(noise-follow, wake home, recorded primitives, guard ticks). "
-              "The antennas rest at 50 % and step up through the noise classes "
-              "as the room gets louder (and stand down during a conversation). "
-              "Off by default. Class thresholds are API-only "
+        help=("Master antenna-motion gate. Currently HARD-DISABLED in code "
+              "while we debug XL330 vibration — the dashboard toggle cannot "
+              "re-enable motors until that flag is flipped. Off = no antenna "
+              "writes (noise-follow, wake home, recorded primitives, guard "
+              "ticks). Class thresholds are API-only "
               "(GET/POST /ambient_noise/thresholds)."),
         fields=[Field("enabled", "bool", "Antennas follow noise")],
         get=_antenna_get, put=_antenna_put, tier="family", auto_save=True,

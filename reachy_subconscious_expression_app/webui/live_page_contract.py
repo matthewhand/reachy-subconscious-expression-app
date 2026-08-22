@@ -66,7 +66,7 @@ STRUCTURAL_FORBIDDEN: List[str] = [
     r'<form\b',
     r'<select\b',
     r'<textarea\b',
-    r'<input\b(?![^>]*\btype=["\']?(?:button|hidden)["\']?)',
+    r'<input\b(?![^>]*\btype=["\']?(?:button|hidden|range)["\']?)',
     r'x-model\s*=',
     r'/\*\s*config (deleted|fetch deleted)',
     r'// config (method )?deleted',

@@ -290,6 +290,10 @@
 
     window.addEventListener("ws-state-update", onWs);
     window.addEventListener("resize", redraw);
+    window.addEventListener("reachy-overlay", function () { setTimeout(redraw, 40); });
+    if (typeof ResizeObserver === "function") {
+      try { new ResizeObserver(redraw).observe(root); } catch (e) {}
+    }
     pullHistory();
     setInterval(pullHistory, POLL_MS);
     if (window.__lastWsState) onWs({ detail: window.__lastWsState });

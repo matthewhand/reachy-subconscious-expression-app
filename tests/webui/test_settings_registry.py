@@ -22,6 +22,7 @@ from reachy_subconscious_expression_app.conscious import conv_mcp_settings
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
+    monkeypatch.setattr(antenna, "HARD_DISABLE", False)
     monkeypatch.setattr(hud, "HUD_2D_FILE", tmp_path / "hud-2d")
     monkeypatch.setattr(
         conv_mcp_settings, "MCP_IN_CONV_FILE", tmp_path / "mcp-in-conversation")

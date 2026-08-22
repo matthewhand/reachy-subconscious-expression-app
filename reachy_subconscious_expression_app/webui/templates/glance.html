@@ -4,8 +4,8 @@
 {# Import map MUST appear before robot_3d (type=module). Bare 'three' /
    three/examples/* come from OrbitControls + URDFLoader; vendor is ESM-only
    (static/vendor/README.md). Live 3D is #reachy-3d on glance. Simple kiosk
-   lives in the puppet slideout with the sliders; popout remains extra.
-   Camera poster stays the kiosk stage. ?stage=faceplate|cockpit override. #}
+   is four panes: HUD / puppet+3D / modes / sensors. Camera is the center.
+   ?stage=faceplate|cockpit override. #}
 <script type="importmap">
 {
   "imports": {
@@ -31,7 +31,7 @@
     <div class="mode-card" data-testid="mode-card"
          data-overlay-drag="modes"
          data-overlay-handle="[data-testid='modes-drag-handle']"
-         title="Drag the bar to move">
+         title="Mode pane">
     <div class="mode-tabs mode-tabs--pad" role="tablist" aria-label="Operating mode"
          data-testid="mode-tabs">
       <div class="overlay-drag-handle overlay-drag-handle--bar" data-testid="modes-drag-handle"
@@ -464,11 +464,154 @@
     <div class="glance-stage" data-testid="glance-stage">
       <div class="r3d-panel glance-stage__hero" data-testid="r3d-panel">
         <img class="glance-stage__poster" id="reachy-stage-poster"
-             data-testid="glance-stage-poster" alt=""
-             src="/camera/latest.jpg">
+             data-testid="glance-stage-poster" alt="">
       </div>
+      <button type="button" class="pane-edge pane-edge--left"
+              data-testid="pane-toggle-puppet" data-pane-toggle="puppet"
+              aria-label="Show puppet pane" title="Show puppet pane">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 6l-6 6 6 6"/>
+        </svg>
+        <span class="pane-edge__label">Puppet</span>
+      </button>
+      <button type="button" class="pane-edge pane-edge--right"
+              data-testid="pane-toggle-modes" data-pane-toggle="modes"
+              aria-label="Hide modes pane" title="Hide modes pane">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 6l-6 6 6 6"/>
+        </svg>
+        <span class="pane-edge__label">Modes</span>
+      </button>
+      <button type="button" class="pane-edge pane-edge--bottom"
+              data-testid="pane-toggle-sensors" data-pane-toggle="sensors"
+              aria-label="Hide audio pane" title="Hide audio pane">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 6l-6 6 6 6"/>
+        </svg>
+        <span class="pane-edge__label">Audio</span>
+      </button>
     </div>
     <div class="sensor-strip" data-testid="sensor-strip">
+      <div class="sensor-strip__dock" data-testid="sensor-dock">
+        <div class="sensor-strip__dock-btns">
+          <button type="button" class="btn topbar-audio-btn"
+                  data-testid="dock-wake-toggle"
+                  :class="wakeListening ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
+                  :aria-pressed="wakeListening ? 'true' : 'false'"
+                  :disabled="wakeBusy"
+                  :aria-busy="wakeBusy ? 'true' : 'false'"
+                  aria-label="Wake-word listening"
+                  :title="wakeListening
+                    ? 'Wake-on — listening for wake words'
+                    : 'Wake-off — silent until Active'"
+                  @click="setWakeListening(!wakeListening)">
+            <span class="sensor-strip__dock-name">Wake</span>
+            <span class="sr-only" x-text="wakeListening ? 'Wake on' : 'Wake off'"></span>
+          </button>
+          <button type="button" class="btn topbar-audio-btn"
+                  data-testid="dock-announce-toggle"
+                  :class="hud().announceOn() ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
+                  :disabled="hud().audioBusy || !hud().audioReady()"
+                  :aria-pressed="hud().announceOn() ? 'true' : 'false'"
+                  :aria-busy="hud().audioBusy ? 'true' : 'false'"
+                  aria-label="Announcement speech"
+                  :title="hud().announceOn()
+                    ? 'Voice on — notifications & greets speak (N)'
+                    : 'Voice off — notifications silent (N)'"
+                  @click="hud().toggleAnnounce()">
+            <span class="sensor-strip__dock-name">Voice</span>
+            <span class="sr-only" x-text="!hud().audioReady() ? 'Voice · …' : (hud().announceOn() ? 'Voice on' : 'Voice off')"></span>
+          </button>
+          <a :href="hud()._url('/voice')" href="/voice"
+             class="btn topbar-audio-btn topbar-announce__voice"
+             data-testid="dock-announce-voice"
+             title="Voice settings — TTS engines & announce voice"
+             aria-label="Voice settings">
+            <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+            <span class="sr-only">Voice settings</span>
+          </a>
+          <div class="topbar-sfx" data-testid="dock-sfx"
+               @keydown.escape.window="hud().sfxMenuOpen = false"
+               @click.outside="hud().sfxMenuOpen = false">
+            <button type="button" class="btn topbar-audio-btn"
+                    data-testid="dock-sfx-toggle"
+                    :class="hud().sfxMode() === 'sound' ? 'topbar-audio-btn--on'
+                      : (hud().sfxMode() === 'silent' ? 'topbar-audio-btn--mid' : 'topbar-audio-btn--off')"
+                    :disabled="hud().audioBusy || !hud().audioReady()"
+                    :aria-busy="hud().audioBusy ? 'true' : 'false'"
+                    aria-label="Animation sound effects — click to cycle"
+                    :title="'SFX — ' + hud().sfxBtnLabel() + ' (click cycles · X)'"
+                    @click="hud().cycleSfx()">
+              <span class="sensor-strip__dock-name">SFX</span>
+              <span class="sr-only" x-text="!hud().audioReady() ? 'SFX · …' : hud().sfxBtnLabel()"></span>
+            </button>
+            <button type="button" class="btn topbar-audio-btn topbar-sfx__menu-btn"
+                    data-testid="dock-sfx-menu-btn"
+                    aria-haspopup="menu"
+                    aria-controls="dock-sfx-menu-el"
+                    :aria-expanded="hud().sfxMenuOpen ? 'true' : 'false'"
+                    aria-label="Open SFX menu"
+                    title="SFX menu"
+                    :disabled="hud().audioBusy || !hud().audioReady()"
+                    @click="hud().sfxMenuOpen = !hud().sfxMenuOpen">
+              <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="topbar-sfx__menu" x-show="hud().sfxMenuOpen" x-cloak
+                 id="dock-sfx-menu-el"
+                 data-testid="dock-sfx-menu" role="menu">
+              <button type="button" role="menuitemradio" class="topbar-sfx__item"
+                      data-testid="dock-sfx-off"
+                      :aria-checked="(hud().sfxMode() === 'off' || hud().sfxMode() === 'mute_all') ? 'true' : 'false'"
+                      :class="(hud().sfxMode() === 'off' || hud().sfxMode() === 'mute_all') ? 'topbar-sfx__item--active' : ''"
+                      @click="hud().setSfxMode('off')">
+                Mute all speakers (vol 0%)
+                <span class="muted">latches silence — announce &amp; chat silent until SFX on</span>
+              </button>
+              <button type="button" role="menuitemradio" class="topbar-sfx__item"
+                      data-testid="dock-sfx-silent"
+                      :aria-checked="hud().sfxMode() === 'silent' ? 'true' : 'false'"
+                      :class="hud().sfxMode() === 'silent' ? 'topbar-sfx__item--active' : ''"
+                      @click="hud().setSfxMode('silent')">
+                Moves only
+                <span class="muted">silent animations preferred</span>
+              </button>
+              <button type="button" role="menuitemradio" class="topbar-sfx__item"
+                      data-testid="dock-sfx-sound"
+                      :aria-checked="hud().sfxMode() === 'sound' ? 'true' : 'false'"
+                      :class="hud().sfxMode() === 'sound' ? 'topbar-sfx__item--active' : ''"
+                      @click="hud().setSfxMode('sound')">
+                SFX on
+                <span class="muted">motion sound effects allowed</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="sensor-strip__dock-volume" data-testid="dock-volume"
+             :title="'Speaker volume (ALSA) — ' + hud().volumeLabel() + (hud().speakersMuted() ? ' · mute-all latched' : '')">
+          <label class="sr-only" for="dock-volume-slider"
+                 data-testid="dock-volume-label"
+                 x-text="hud().volumeLabel()"></label>
+          <input type="range" class="topbar-volume__slider setting-control"
+                 id="dock-volume-slider"
+                 data-testid="dock-volume-slider"
+                 min="0" max="100" step="5"
+                 :value="hud().volumeDisplay()"
+                 :disabled="hud().volumeBusy"
+                 :aria-valuenow="hud().volumeDisplay()"
+                 aria-valuemin="0" aria-valuemax="100"
+                 aria-label="Speaker volume percent"
+                 @input="hud().volumeDrag = Math.max(0, Math.min(100, Math.round(Number($event.target.value))))"
+                 @change="hud().setVolume($event.target.value)" />
+          <span class="sensor-strip__dock-volpct" x-text="hud().volumeDisplay() + '%'"></span>
+        </div>
+        <span class="topbar-audio-msg" data-testid="dock-audio-msg" role="status" aria-live="polite"
+              x-show="hud().audioMsg" x-cloak
+              :class="hud().audioMsgOk ? 'topbar-audio-msg--ok' : 'topbar-audio-msg--err'"
+              x-text="hud().audioMsg"></span>
+      </div>
       <div class="sensor-strip__pane">
         <div class="sensor-strip__head">
           <span class="sensor-strip__label">Spectra</span>
@@ -490,29 +633,18 @@
          data-slideout-edge="left">
         <div class="puppet-slideout__head" data-testid="puppet-slideout-head">Puppet</div>
         <p class="mode-panel__blurb">
-          Puppet is a left slideout, not a mode — works in Sleep, Active, or Guard.
+          Puppet is the left pane, not a mode — works in Sleep, Active, or Guard.
           Motors run one job at a time (queued if busy). E-stop still wins.
         </p>
 
-        {# Desktop: 3D (50%) + form controls (50%) side-by-side; stacks on narrow. #}
         <div class="puppet-layout" data-testid="puppet-layout">
           <div class="puppet-layout__viz" data-testid="puppet-layout-viz">
-            {# Default home for #reachy-3d: shared puppet slideout. Popout still floats. #}
+            {# 3D stays in the left pane. No popout. #}
             <div class="r3d-hud r3d-hud--in-puppet" id="reachy-3d-hud" data-testid="r3d-hud"
-                 data-overlay-drag="r3d-hud" title="3D pose — pop out to float">
+                 title="3D pose">
               <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
               <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
-              <button type="button" class="r3d-hud-btn r3d-popout-btn" data-testid="r3d-popout"
-                      title="Pop out avatar" aria-label="Pop out avatar">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
-              </button>
-              <button type="button" class="r3d-hud-btn r3d-dock-btn" data-testid="r3d-dock"
-                      title="Dock avatar" aria-label="Dock avatar">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>
-              </button>
             </div>
-            <div class="r3d-hud-dock" id="reachy-3d-dock" data-testid="r3d-hud-dock"
-                 title="Dock avatar" role="button" tabindex="0" aria-label="Dock avatar"></div>
           </div>
 
           <div class="puppet-layout__controls" data-testid="puppet-layout-controls">

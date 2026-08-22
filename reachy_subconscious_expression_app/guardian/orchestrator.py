@@ -691,6 +691,27 @@ class Guardian:
             self._disarm_wake_word()
             self._publish_state()
 
+    def _reconcile_camera_stream(self) -> None:
+        """Keep the operator camera stream alive without a WebUI tab.
+
+        When the persistent stream toggle is on, publish a JPEG each tick
+        (unless Guard already owns the camera) and keep the RTSP publisher
+        matched to the toggle. Best-effort; never raises into the poll loop.
+        """
+        try:
+            from ..behaviours import camera_stream
+            on = camera_stream.enabled()
+            camera_stream.ensure_publisher()
+            if not on:
+                return
+            if getattr(self, "_guard_mode_active", False):
+                return
+            jpeg = self._grab_live_jpeg()
+            if jpeg:
+                live_contracts.write_camera_frame(jpeg)
+        except Exception:
+            log.debug("camera_stream reconcile failed", exc_info=True)
+
     # ---- M67 — live re-arm on armed-set file change -----------------------
 
     def _poll_wake_armed_set(self) -> bool:
@@ -2782,9 +2803,14 @@ class Guardian:
                 # Head (pitch up / level) + symmetric antenna splay [-a, +a] +
                 # facing forward (yaw 0), in one atomic goto_target.
                 pose = self._guard_head_pose_up(head_up)
-                reachy.goto_target(
-                    head=pose, antennas=[-antenna_angle, antenna_angle],
-                    body_yaw=0.0, duration=1.0)
+                _kw = {"head": pose, "body_yaw": 0.0, "duration": 1.0}
+                try:
+                    from ..behaviours import antenna as antenna_mod
+                    if antenna_mod.enabled():
+                        _kw["antennas"] = [-antenna_angle, antenna_angle]
+                except Exception:
+                    pass
+                reachy.goto_target(**_kw)
             except Exception:
                 log.debug("guard center-to-neutral failed (non-fatal)",
                           exc_info=True)
@@ -4333,6 +4359,10 @@ class Guardian:
                 self._reconcile_wake_word_sleep_only()
             except Exception:
                 log.debug("enforce wake-word sleep-only failed", exc_info=True)
+            try:
+                self._reconcile_camera_stream()
+            except Exception:
+                log.debug("camera_stream reconcile failed", exc_info=True)
             request_file = live_contracts.guardian_request_file()
             if not request_file.exists():
                 continue
@@ -4374,6 +4404,13 @@ class Guardian:
 
     def _handle_capture_verb(self) -> None:
         """Publish one live JPEG. No motors. Best-effort."""
+        try:
+            from ..behaviours import camera_stream
+            if not camera_stream.enabled():
+                log.info("capture verb ignored — camera stream off")
+                return
+        except Exception:
+            pass
         try:
             jpeg = self._grab_live_jpeg()
             if jpeg:

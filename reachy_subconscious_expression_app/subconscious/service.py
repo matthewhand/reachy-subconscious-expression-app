@@ -163,21 +163,29 @@ def _safe_wake_up(reachy) -> None:
     (a crash respawns and re-poses — the "violent" wake).
     """
     try:
-        _look_ahead_upright(reachy)
-        return
-    except Exception:
-        log.debug(
-            "look-ahead upright failed; falling back to wake_up()",
-            exc_info=True,
-        )
-    try:
-        reachy.wake_up()
-    except Exception:
-        log.warning(
-            "wake_up pose did not confirm in time (daemon slow) — motors "
-            "energized, continuing without crashing the subconscious",
-            exc_info=True,
-        )
+        try:
+            _look_ahead_upright(reachy)
+            return
+        except Exception:
+            log.debug(
+                "look-ahead upright failed; falling back to wake_up()",
+                exc_info=True,
+            )
+        try:
+            reachy.wake_up()
+        except Exception:
+            log.warning(
+                "wake_up pose did not confirm in time (daemon slow) — motors "
+                "energized, continuing without crashing the subconscious",
+                exc_info=True,
+            )
+    finally:
+        try:
+            if not antenna_mod.enabled():
+                antenna_mod.release_antennas(reachy)
+        except Exception:
+            log.debug("antenna torque off after wake failed (non-fatal)",
+                      exc_info=True)
 
 
 def wait_for_daemon(stop_event: threading.Event) -> bool:

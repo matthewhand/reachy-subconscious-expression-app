@@ -49,6 +49,7 @@
       { name: "avatar", store: "reachy-r3d-hud", attr: "data-r3d-hud", def: true },
       { name: "modes", store: "reachy-overlay-modes", attr: "data-overlay-modes", def: true },
       { name: "puppet", store: "reachy-overlay-puppet", attr: "data-overlay-puppet", def: false },
+      { name: "sensors", store: "reachy-overlay-sensors", attr: "data-overlay-sensors", def: true },
       { name: "guard", store: "reachy-overlay-guard", attr: "data-overlay-guard", def: true }
     ];
     var EXCLUSIVE = ["puppet", "guard", "avatar"];
@@ -70,6 +71,20 @@
     function emit(name, on) {
       try { window.dispatchEvent(new CustomEvent("reachy-overlay", { detail: { name: name, on: !!on } })); }
       catch (e) {}
+      syncPaneToggles();
+    }
+    function syncPaneToggles() {
+      document.querySelectorAll("[data-pane-toggle]").forEach(function (btn) {
+        var name = btn.getAttribute("data-pane-toggle");
+        if (!name) return;
+        var on = window.reachyOverlay ? window.reachyOverlay.isOn(name) : false;
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+        var labels = { modes: "modes", puppet: "puppet", sensors: "audio" };
+        var label = labels[name] || name;
+        var title = (on ? "Hide " : "Show ") + label + " pane";
+        btn.title = title;
+        btn.setAttribute("aria-label", title);
+      });
     }
     function getFocus() {
       return document.documentElement.getAttribute("data-overlay-focus") || "none";
@@ -146,11 +161,26 @@
       }
     }
     syncCompactFlag();
+    document.documentElement.setAttribute("data-r3d-popout", "off");
+    try { localStorage.setItem("reachy-r3d-popout", "off"); } catch (e) {}
     try {
-      var pop = localStorage.getItem("reachy-r3d-popout");
-      document.documentElement.setAttribute("data-r3d-popout", pop === "on" ? "on" : "off");
+      var cam = localStorage.getItem("reachy-camera-stream");
+      document.documentElement.setAttribute("data-camera-stream", cam === "off" ? "off" : "on");
     } catch (e) {
-      document.documentElement.setAttribute("data-r3d-popout", "off");
+      document.documentElement.setAttribute("data-camera-stream", "on");
+    }
+    document.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest && ev.target.closest("[data-pane-toggle]");
+      if (!btn) return;
+      var name = btn.getAttribute("data-pane-toggle");
+      if (!name || !window.reachyOverlay) return;
+      ev.preventDefault();
+      window.reachyOverlay.toggle(name);
+    });
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", syncPaneToggles, { once: true });
+    } else {
+      syncPaneToggles();
     }
     try {
       var mq = window.matchMedia(MQ);
@@ -217,6 +247,7 @@
       avatar: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('avatar') : true,
       modes: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('modes') : true,
       puppet: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
+      sensors: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('sensors') : true,
     },
     r3dHudOn: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
     chatEnabled: true,
@@ -234,6 +265,78 @@
     toggleR3dHud() {
       // Cube opens the shared 3D + puppet pane (not a right-rail pip).
       this.toggleOverlay('puppet');
+    },
+    cameraStreamOn: (function () {
+      try { return document.documentElement.getAttribute('data-camera-stream') !== 'off'; }
+      catch (e) { return true; }
+    })(),
+    cameraRtspUrl: null,
+    cameraStreamBusy: false,
+    _applyCameraStreamAttr() {
+      const v = this.cameraStreamOn ? 'on' : 'off';
+      try {
+        document.documentElement.setAttribute('data-camera-stream', v);
+      } catch (e) {}
+      try { localStorage.setItem('reachy-camera-stream', v); } catch (e) {}
+      try {
+        if (typeof window.reachyApplyCameraStream === 'function') {
+          window.reachyApplyCameraStream();
+        }
+      } catch (e) {}
+    },
+    async loadCameraStream() {
+      try {
+        const r = await this._fetch('/camera/stream');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) {
+          this.cameraStreamOn = !!j.enabled;
+          this.cameraRtspUrl = j.rtsp_url || null;
+          this._applyCameraStreamAttr();
+        }
+      } catch (e) {}
+    },
+    async toggleCameraStream() {
+      if (this.cameraStreamBusy) return;
+      this.cameraStreamBusy = true;
+      const prev = this.cameraStreamOn;
+      const next = !prev;
+      this.cameraStreamOn = next;
+      this._applyCameraStreamAttr();
+      try {
+        const r = await this._fetch('/camera/stream', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          if (r.status === 404) {
+            // Older process without /camera/stream: keep the local hide/show.
+            this._flashAudio(
+              this.cameraStreamOn ? 'Stream on' : 'Stream off',
+              true);
+          } else {
+            this.cameraStreamOn = prev;
+            this._applyCameraStreamAttr();
+            this._flashAudio(j.error || 'Stream toggle failed', false);
+          }
+        } else {
+          this.cameraStreamOn = j.enabled != null ? !!j.enabled : next;
+          this.cameraRtspUrl = j.rtsp_url || null;
+          this._applyCameraStreamAttr();
+          this._flashAudio(
+            this.cameraStreamOn
+              ? ('Stream on' + (this.cameraRtspUrl ? (' · ' + this.cameraRtspUrl) : ''))
+              : 'Stream off',
+            true);
+        }
+      } catch (e) {
+        this.cameraStreamOn = prev;
+        this._applyCameraStreamAttr();
+        this._flashAudio('Stream toggle failed', false);
+      } finally {
+        this.cameraStreamBusy = false;
+      }
     },
     killBusy: false,
     killMsg: null,
@@ -748,6 +851,7 @@
     },
     /* Alpine binds this for init()/methods; attribute-style init eval uses window. */
     init() {
+      window.reachyHud = this;
       const connectWS = () => {
         const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
         const sock = new WebSocket(proto + location.host + '/ws/state');
@@ -757,6 +861,12 @@
           this._wsEverOk = true;
           window.__lastWsState = this.wsState;
           window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
+          const cs = this.wsState && this.wsState.header && this.wsState.header.camera_stream;
+          if (cs && cs.enabled != null && !this.cameraStreamBusy) {
+            this.cameraStreamOn = !!cs.enabled;
+            this.cameraRtspUrl = cs.rtsp_url || null;
+            this._applyCameraStreamAttr();
+          }
         };
         sock.onerror = () => console.warn('ws error');
         sock.onclose = () => {
@@ -768,6 +878,7 @@
       this.loadVolume();
       this.loadChatEnabled();
       this.loadWakeListening();
+      this.loadCameraStream();
       this._volumePoll = setInterval(() => { if (!this.volumeBusy) this.loadVolume(); }, 15000);
       window.addEventListener('keydown', (e) => this.onGlobalKey(e));
     },
@@ -1034,6 +1145,23 @@
         <span class="topbar-chat-dot" x-show="chatEnabled && chatLive()" x-cloak aria-hidden="true"></span>
         <span class="topbar-icon-label" x-text="chatEnabled ? (chatLive() ? 'Chat · live' : 'Chat') : 'Chat off'"></span>
       </button>
+      <button type="button" class="btn topbar-icon-btn"
+              data-testid="topbar-camera-stream"
+              :class="cameraStreamOn ? '' : 'topbar-icon-btn--off'"
+              :aria-pressed="cameraStreamOn ? 'true' : 'false'"
+              @click="toggleCameraStream()"
+              :disabled="cameraStreamBusy"
+              :aria-busy="cameraStreamBusy ? 'true' : 'false'"
+              :title="cameraStreamOn
+                ? ('Camera stream on' + (cameraRtspUrl ? (' · ' + cameraRtspUrl) : '') + ' — click to disable')
+                : 'Camera stream off — click to enable'"
+              :aria-label="cameraStreamOn
+                ? 'Camera stream on — click to disable'
+                : 'Camera stream off — click to enable'">
+        <svg class="hud-icon" x-show="cameraStreamOn" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+        <svg class="hud-icon" x-show="!cameraStreamOn" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 5H14l2.5 3H20a2 2 0 0 1 2 2v9"/><path d="M2 2l20 20"/><path d="M6.7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16"/><path d="M9 13a3 3 0 0 0 3 3"/></svg>
+        <span class="topbar-icon-label" x-text="cameraStreamOn ? 'Stream' : 'Stream off'"></span>
+      </button>
       <button type="button" class="btn topbar-icon-btn topbar-hangup-btn"
               data-testid="topbar-hangup"
               :disabled="hangBusy"
@@ -1052,13 +1180,13 @@
          {% if page == 'diary' %}aria-current="page"{% endif %}>
         <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
       </a>
-      <div class="topbar-overlays" data-testid="topbar-overlays" role="group" aria-label="Overlay popups">
+      <div class="topbar-overlays" data-testid="topbar-overlays" role="group" aria-label="Pane toggles">
         <button type="button" class="btn topbar-icon-btn"
                 data-testid="topbar-overlay-modes"
                 :class="overlayOn.modes ? '' : 'topbar-icon-btn--off'"
                 :aria-pressed="overlayOn.modes ? 'true' : 'false'"
-                title="Mode selector overlay"
-                aria-label="Toggle mode selector"
+                title="Mode pane"
+                aria-label="Toggle mode pane"
                 @click="toggleOverlay('modes')">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         </button>
@@ -1066,8 +1194,8 @@
                 data-testid="topbar-overlay-puppet"
                 :class="overlayOn.puppet ? '' : 'topbar-icon-btn--off'"
                 :aria-pressed="overlayOn.puppet ? 'true' : 'false'"
-                title="Puppet tools overlay"
-                aria-label="Toggle puppet overlay"
+                title="Puppet pane"
+                aria-label="Toggle puppet pane"
                 @click="toggleOverlay('puppet')">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16"/><path d="M8 5V3"/><path d="M16 5V3"/><path d="M12 5v3"/><circle cx="12" cy="10.2" r="2"/><path d="M8 5l-1.2 6.2"/><path d="M16 5l1.2 6.2"/><path d="M10.2 12.2 8 16.5"/><path d="M13.8 12.2 16 16.5"/><path d="M11 12.4 9.6 21"/><path d="M13 12.4 14.4 21"/></svg>
         </button>

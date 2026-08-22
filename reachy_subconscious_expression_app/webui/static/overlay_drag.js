@@ -1,7 +1,6 @@
-// Drag / resize position:fixed overlays (3D avatar popout, modes).
+// Drag / resize position:fixed overlays (modes on Operate).
+// Kiosk glance is in-flow panes — skip drag and 3D popout there.
 // Pointer events cover mouse + touch. Positions persist in localStorage.
-// 3D default is in-flow in the puppet pane. Popout still floats via the
-// popout button (dock returns it to the pane).
 (function () {
   const STORE = "reachy-overlay-pos";
   const POP_STORE = "reachy-r3d-popout";
@@ -184,8 +183,14 @@
     return rec;
   }
 
+  function isKiosk() {
+    try { return document.documentElement.getAttribute("data-stage") === "kiosk"; }
+    catch (e) { return false; }
+  }
+
   function makeDraggable(el, opts) {
     if (!el || el._reachyDrag) return;
+    if (isKiosk()) return;
     const key = (opts && opts.storageKey) || el.getAttribute("data-overlay-drag") || el.id;
     const handleSel = (opts && opts.handle) || el.getAttribute("data-overlay-handle") || "";
     const spec = specFor(key);
@@ -365,6 +370,10 @@
   }
 
   function boot() {
+    if (isKiosk()) {
+      dockHud();
+      return;
+    }
     document.querySelectorAll("[data-overlay-drag]").forEach(function (el) {
       makeDraggable(el);
     });

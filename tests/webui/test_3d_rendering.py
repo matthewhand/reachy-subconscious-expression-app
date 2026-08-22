@@ -217,6 +217,10 @@ def test_robot_3d_js_sleep_centers_then_drops():
     assert "startSleepAnim" in js
     assert "startWakeAnim" in js
     assert "robotIsSleeping" in js
+    sleep_fn = js[js.find("function robotIsSleeping"): js.find("function resetAllJoints")]
+    assert "getAttribute('data-mode')" not in sleep_fn
+    assert "sleeping" in sleep_fn
+    assert "guardian" in sleep_fn
     assert "followPos" in js
     assert "-0.044" in js
     assert "3.05" in js

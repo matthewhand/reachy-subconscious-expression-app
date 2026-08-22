@@ -1209,6 +1209,23 @@ a.routing-chip--link:hover {
 .r3d-panel--poster .glance-stage__poster {
   display: block;
 }
+html[data-camera-stream="off"] .glance-stage__poster {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage::after {
+  content: "Stream off";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  pointer-events: none;
+}
 /* Poster-only fallback (3D failed / not booted): hide the dead canvas.
    Kiosk HUD keeps both — poster as stage, live mesh as a pip. */
 .r3d-panel--poster:not(.r3d-panel--hud) .r3d-overlay { opacity: 0; visibility: hidden; }
@@ -2617,7 +2634,7 @@ html:not([data-ui-density]) body[data-ui-density="simple"] .puppet-layout {
   grid-template-columns: 1fr;
 }
 
-/* Navbar wake toggle removed — no replacement control. */
+/* Navbar wake toggle stays gone. Kiosk wake-on lives in the bottom dock. */
 
 @media (max-width: 900px) {
   html[data-ui-density="simple"] header.hud-bar,
@@ -2682,6 +2699,8 @@ html[data-ui-density="simple"][data-stage="cockpit"] body:has([data-testid="oper
 html[data-ui-density="simple"][data-stage="kiosk"] body:has([data-testid="operating-mode-page"]) #main-content {
   padding: 0;
   margin: 0;
+  max-width: none;
+  width: 100%;
   min-height: calc(100vh - 64px);
 }
 html[data-ui-density="simple"][data-stage="faceplate"] .glance-stage,
@@ -2712,6 +2731,7 @@ html[data-ui-density="simple"][data-stage="faceplate"] .puppet-layout__viz,
 html[data-ui-density="simple"][data-stage="cockpit"] .puppet-layout__viz,
 html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz {
   display: block;
+  position: relative;
   flex: 0 0 auto;
   width: 100%;
   max-width: 100%;
@@ -2888,15 +2908,23 @@ html[data-ui-density="simple"][data-stage="cockpit"] .mode-panel__blurb {
   display: none !important;
 }
 
-/* ========== KIOSK: stream contain-fits the whole window. Overlays are
-   window-fixed and land in leftover space on the right — they do not
-   reserve a layout column that crops the camera. ========== */
+/* ========== KIOSK: four in-flow panes. HUD is the top bar. Left = puppet
+   + 3D, right = Sleep/Active/Guard, bottom = wake/voice/volume + Spectra,
+   center = camera. Left/right collapse; no floating overlays, no dead corner. ========== */
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   position: relative;
+  display: grid;
+  grid-template-columns: var(--kiosk-left) minmax(0, 1fr) var(--kiosk-right);
+  grid-template-rows: minmax(0, 1fr) var(--kiosk-sensors);
+  grid-template-areas:
+    "puppet camera modes"
+    "sensors sensors sensors";
+  height: calc(100vh - 64px);
   min-height: calc(100vh - 64px);
   margin: 0;
-  --kiosk-rail: 124px;
-  --kiosk-sensors: 104px;
+  overflow: hidden;
+  --kiosk-rail: 200px;
+  --kiosk-sensors: 132px;
   --r3d-hud-size: 100px;
   --r3d-hud-inset: 12px;
   --kiosk-slot-gap: 12px;
@@ -2904,28 +2932,40 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   --kiosk-slot-avatar-top: var(--kiosk-slot-top);
   --kiosk-slot-modes-top: var(--kiosk-slot-top);
   --kiosk-slot-action-bottom: calc(var(--kiosk-sensors) + 12px);
-  --puppet-slide: min(480px, 56vw);
+  --puppet-slide: 420px;
+  --kiosk-left: 0px;
+  --kiosk-right: var(--kiosk-rail);
+  width: 100%;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-shell--stage {
+  --kiosk-left: var(--puppet-slide);
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] .mode-shell--stage {
+  --kiosk-left: 0px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .mode-shell--stage {
+  --kiosk-right: 0px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="on"] .mode-shell--stage {
+  --kiosk-right: var(--kiosk-rail);
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .mode-shell--stage {
+  --kiosk-sensors: 0px;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: var(--kiosk-sensors);
+  grid-area: camera;
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  bottom: auto;
   z-index: 0;
   width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
   display: block;
-  transition: left 0.28s ease;
-}
-html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .glance-stage,
-html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .sensor-strip {
-  left: var(--puppet-slide);
-}
-@media (prefers-reduced-motion: reduce) {
-  html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage,
-  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
-    transition: none;
-  }
+  overflow: hidden;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage .r3d-panel,
 html[data-ui-density="simple"][data-stage="kiosk"] .r3d-panel--poster {
@@ -2953,18 +2993,102 @@ html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage__poster {
   object-position: left center; /* fallback */
   object-position: center center;
 }
+html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage__poster {
+  display: none !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 6;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 28px;
+  min-height: 56px;
+  padding: 10px 4px;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, #0a0c10 72%, transparent);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.88;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge:hover {
+  opacity: 1;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  transition: transform 0.2s ease;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--left {
+  left: 0;
+  border-radius: 0 10px 10px 0;
+  border-left: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--right {
+  right: 0;
+  border-radius: 10px 0 0 10px;
+  border-right: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom {
+  top: auto;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  flex-direction: row;
+  min-width: 72px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 10px 10px 0 0;
+  border-bottom: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge__label {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom .pane-edge__label {
+  writing-mode: horizontal-tb;
+  transform: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .pane-edge--left .pane-edge__label,
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="on"] .pane-edge--right .pane-edge__label,
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="on"] .pane-edge--bottom .pane-edge__label {
+  display: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--left svg { transform: none; }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] .pane-edge--left svg { transform: rotate(180deg); }
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--right svg { transform: rotate(180deg); }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .pane-edge--right svg { transform: none; }
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom svg { transform: rotate(-90deg); }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .pane-edge--bottom svg { transform: rotate(90deg); }
+.pane-edge { display: none; }
+html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge { display: inline-flex; }
 
 .sensor-strip { display: none; }
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .sensor-strip {
+  display: none !important;
+}
 html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+  grid-area: sensors;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(196px, 252px) minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
-  position: fixed;
-  left: 0;
-  right: 0;
-  transition: left 0.28s ease;
-  bottom: 0;
-  height: var(--kiosk-sensors);
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  height: 100%;
+  min-height: 0;
   z-index: 3;
   box-sizing: border-box;
   padding: 6px 10px 8px;
@@ -2973,6 +3097,91 @@ html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
     color-mix(in srgb, #07080c 88%, transparent);
   border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   backdrop-filter: blur(10px);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-btns {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-audio-btn {
+  min-height: 36px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0 8px;
+  justify-content: center;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-announce__voice {
+  flex: 0 0 28px;
+  min-width: 28px;
+  padding: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .hud-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx {
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx .topbar-audio-btn:first-child {
+  flex: 1 1 auto;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx__menu-btn {
+  flex: 0 0 28px;
+  min-width: 28px;
+  padding: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-sfx__menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: 0;
+  right: auto;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-name {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 2px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volume .topbar-volume__slider {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 28px;
+  accent-color: var(--ok, #84d68a);
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volpct {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-family: var(--mono, ui-monospace, monospace);
+  color: color-mix(in srgb, var(--ember, var(--accent)) 80%, #fff);
+  min-width: 2.6em;
+  text-align: right;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock .topbar-audio-msg {
+  font-size: 10px;
+  line-height: 1.2;
+  min-height: 0;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__pane {
   display: flex;
@@ -3007,8 +3216,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__canvas {
   border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
 
-/* 3D default home: puppet slideout (not a right-rail pip).
-   Popout still uses position:fixed via data-r3d-popout. */
+/* 3D default home: left puppet pane (not a right-rail pip). */
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud.r3d-hud--in-puppet {
   position: relative;
   top: auto;
@@ -3217,9 +3425,12 @@ html[data-compact="on"] .r3d-hud-dock {
 html[data-compact="on"][data-overlay-focus="puppet"] .puppet-overlay,
 html[data-compact="on"][data-overlay-focus="puppet"] [data-testid="panel-puppet"] {
   display: block !important;
-  transform: translateX(0);
+  transform: none;
   visibility: visible;
   pointer-events: auto;
+}
+html[data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card {
+  display: none !important;
 }
 html[data-compact="on"][data-overlay-focus="avatar"] #reachy-3d-hud {
   display: block !important;
@@ -3258,34 +3469,37 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-tab__badge--now {
 /* Operate: wrapper is transparent so tabs/panel stay grid children. */
 .mode-card { display: contents; }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  grid-area: modes;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  position: fixed;
-  right: 8px;
-  top: var(--kiosk-slot-modes-top);
+  position: relative;
+  right: auto;
+  top: auto;
   left: auto;
   bottom: auto;
   transform: none;
   z-index: 4;
-  width: 148px;
-  min-width: 108px;
-  max-width: min(280px, 72vw);
+  width: auto;
+  min-width: 0;
+  max-width: none;
   height: auto;
-  max-height: calc(100vh - var(--kiosk-slot-modes-top) - var(--kiosk-sensors, 104px) - 12px);
+  max-height: none;
   box-sizing: border-box;
   overflow: auto;
   margin: 0;
-  padding: 4px 6px 8px;
+  padding: 8px 8px 10px;
   gap: 6px;
-  border-radius: 16px;
-  background: color-mix(in srgb, #0a0c10 78%, transparent);
+  border-radius: 0;
+  background: color-mix(in srgb, #0a0c10 88%, transparent);
   backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-  touch-action: none;
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: none;
+  touch-action: auto;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [data-testid="modes-resize"] {
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [data-testid="modes-resize"],
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [data-testid="modes-drag-handle"] {
   display: none !important;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {
@@ -3386,10 +3600,40 @@ html[data-overlay-puppet="off"] [data-testid="panel-puppet"] {
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay,
 html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"] {
-  top: 56px;
-  bottom: var(--kiosk-sensors, 104px);
-  width: var(--puppet-slide, min(420px, 50vw));
-  max-width: var(--puppet-slide, min(420px, 50vw));
+  grid-area: puppet;
+  position: relative;
+  top: auto;
+  left: auto;
+  bottom: auto;
+  z-index: 2;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px 18px;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  box-shadow: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] .puppet-overlay,
+html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="off"] [data-testid="panel-puppet"] {
+  display: none !important;
+  transform: none;
+  visibility: hidden;
+  pointer-events: none;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-popout-btn,
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-dock-btn,
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-hud-dock {
+  display: none !important;
 }
 .puppet-slideout__head {
   font-size: 11px;
@@ -3504,26 +3748,12 @@ html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-m
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-head-pitch"] {
   display: none !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-guard"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="panel-puppet"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="puppet-layout"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-layout"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-layout-controls"] {
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="panel-guard"] {
   display: flex !important;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog-filter"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-empty"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-preview-btn"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-selected"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-result"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-motors"] > div:first-child,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-motors-result"],
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .puppet-layout__controls .stack-row:has([data-testid="express-kind-emotion"]),
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"],
 html[data-ui-density="simple"][data-stage="faceplate"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"] {
   display: none !important;
@@ -3532,8 +3762,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode=
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] [data-testid="guard-patrol-hold"] {
   margin: 0 !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .field-label,
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="puppet-tts"] {
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .field-label {
   display: none;
 }
 
@@ -3607,8 +3836,16 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlays
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-r3d-hud"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-modes"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-puppet"],
-html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"] {
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"],
+html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-camera-stream"] {
   display: inline-flex !important;
+}
+/* Kiosk: side/bottom panes use edge tabs. HUD overlay icons duplicate them. */
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-puppet"],
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-r3d-hud"],
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-modes"],
+html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays"] {
+  display: none !important;
 }
 .topbar-overlays {
   display: inline-flex;
@@ -3640,25 +3877,37 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"] {
     min-height: 42vh;
   }
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
-    --kiosk-rail: 96px;
-    --kiosk-sensors: 84px;
+    --kiosk-rail: 148px;
+    --kiosk-sensors: 148px;
     --r3d-hud-size: 80px;
     --r3d-hud-inset: 8px;
     --kiosk-slot-top: 72px;
     --kiosk-slot-gap: 8px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-btns {
+    flex: 1 1 auto;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__dock-volume {
+    flex: 1 1 140px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-shell--stage {
+    --kiosk-left: min(360px, 78vw);
+    --kiosk-right: 0px;
   }
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-sleep"],
   html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad .mode-tab[data-testid="mode-wake"] {
     min-width: 0;
     min-height: 40px;
     font-size: 11px;
-  }
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="guard"] .mode-panel,
-  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] .mode-panel {
-    left: 8px;
-    right: calc(var(--kiosk-rail) + 8px);
-    bottom: 12px;
-    max-height: none;
-    padding: 6px 8px;
   }
 }

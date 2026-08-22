@@ -19,11 +19,12 @@ are byte-identical (see ``routers/mcp_bridges.py`` for the pattern).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 
 from fastapi import Form, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 # NOTE: three dots — live_contracts is a top-level module of the app package
@@ -493,6 +494,10 @@ def register(app) -> None:
     @app.post("/camera/capture", tags=["control"], dependencies=_FAMILY)
     async def camera_capture() -> JSONResponse:
         """Ask the guardian to publish one live frame. No motors."""
+        from ...behaviours import camera_stream
+        if not camera_stream.enabled():
+            return JSONResponse(
+                {"ok": False, "error": "camera stream disabled"}, status_code=403)
         before = live_contracts.camera_frame_age_s()
         before_t = time.time()
         try:
@@ -517,9 +522,44 @@ def register(app) -> None:
                         })
                 except OSError:
                     pass
-            time.sleep(0.2)
+            await asyncio.sleep(0.2)
         return JSONResponse({
             "ok": False, "reason": "timeout",
             "age_s": live_contracts.camera_frame_age_s(),
             "url": "/camera/latest.jpg",
         })
+
+    _CAM_STREAM_BOUNDARY = "reachycamframe"
+
+    def _camera_mjpeg_generator():
+        from ...behaviours import camera_stream
+        boundary = f"--{_CAM_STREAM_BOUNDARY}".encode("ascii")
+        last: bytes | None = None
+        while camera_stream.enabled():
+            frame = live_contracts.read_camera_frame()
+            if frame and frame != last:
+                last = frame
+                yield (
+                    boundary + b"\r\n"
+                    + b"Content-Type: image/jpeg\r\n"
+                    + b"Content-Length: " + str(len(frame)).encode("ascii")
+                    + b"\r\n\r\n"
+                    + frame + b"\r\n"
+                )
+            time.sleep(0.15)
+
+    @app.get("/camera/stream.mjpg", tags=["control"], dependencies=_FAMILY)
+    async def camera_mjpeg():
+        """MJPEG of the live JPEG contract, gated on the persistent stream toggle.
+
+        Unlike /guard/stream this stays up while camera_stream is enabled, even
+        when no browser tab is watching and even when Guard is off.
+        """
+        from ...behaviours import camera_stream
+        if not camera_stream.enabled():
+            return JSONResponse(
+                {"ok": False, "error": "camera stream disabled"}, status_code=403)
+        return StreamingResponse(
+            _camera_mjpeg_generator(),
+            media_type=f"multipart/x-mixed-replace; boundary={_CAM_STREAM_BOUNDARY}",
+        )

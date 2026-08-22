@@ -78,6 +78,7 @@ def register(app) -> None:
                         "voice_engine": S._safe(S._state_voice_engine),
                         "quiet_mode": S._safe(S._state_quiet),
                         "audio": S._safe(S._state_audio),
+                        "camera_stream": S._safe(S._state_camera_stream),
                     },
                     # Motor rest / e-stop proxy for top-bar latch chip (also on GET /state).
                     "subconscious": S._safe(S._state_subconscious),

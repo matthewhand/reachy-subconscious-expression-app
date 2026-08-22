@@ -325,8 +325,12 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     """The ``stand_up_straight`` marker squares to the neutral posture via one
     ``goto_target`` — level head (pitch 0), symmetric antenna splay [-a, +a],
     facing forward (yaw 0) — using the SDK's real API (no recorded primitive)."""
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
     from reachy_subconscious_expression_app.guard import settings as gs
 
+    monkeypatch.setattr(antenna_mod, "HARD_DISABLE", False)
+    monkeypatch.setattr(antenna_mod, "ANTENNA_LISTENING_FILE", tmp_path / "antenna-listening")
+    antenna_mod.set_enabled(True)
     monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
     monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
 
@@ -342,6 +346,23 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     assert kw["body_yaw"] == 0.0              # facing forward
     assert kw["head"].shape == (4, 4)         # a real head pose was built
     fake_reachy.play_move.assert_not_called()
+
+
+def test_stand_up_straight_omits_antennas_when_hard_disabled(monkeypatch, fake_reachy, tmp_path):
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
+    from reachy_subconscious_expression_app.guard import settings as gs
+
+    monkeypatch.setattr(antenna_mod, "HARD_DISABLE", True)
+    monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
+    monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
+
+    reg = _stub_registry()
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["stand_up_straight"])
+    execute_desire(d, fake_reachy, reg)
+    kw = fake_reachy.goto_target.call_args.kwargs
+    assert "antennas" not in kw
+    assert kw["body_yaw"] == 0.0
 
 
 def test_stand_up_straight_with_no_reachy_returns_none(monkeypatch, tmp_path):

@@ -1075,6 +1075,12 @@ def _state_audio() -> dict:
     return build_audio_status()
 
 
+def _state_camera_stream() -> dict:
+    """Persistent camera/RTSP toggle for the HUD Stream button."""
+    from reachy_subconscious_expression_app.behaviours import camera_stream
+    return camera_stream.status()
+
+
 def _state_model_id() -> str | None:
     from reachy_subconscious_expression_app.llm import llm_models
     return llm_models.read_current_model()

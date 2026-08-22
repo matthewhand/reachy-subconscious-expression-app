@@ -343,6 +343,16 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     _pendingSince: null,
     _pendingTimer: null,
     _wakeBeforeUnload: null,
+    hud() {
+      // Sensor dock is nested x-data; announce/volume live on <body>.
+      try {
+        if (window.reachyHud) return window.reachyHud;
+        if (window.Alpine && typeof Alpine.$data === 'function') {
+          return Alpine.$data(document.body) || {};
+        }
+      } catch (e) {}
+      return {};
+    },
     init() {
       this.hydrateFromWs();
       this.syncAnnounceFromWs(window.__lastWsState);
@@ -427,6 +437,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       } catch (e) {}
       if (!next) this.syncCompactOverlay(this.mode, { dismiss: true });
       this.$nextTick(() => {
+        try {
+          if (document.documentElement.getAttribute('data-stage') === 'kiosk') return;
+        } catch (e) {}
         const el = document.querySelector('[data-testid="panel-puppet"]');
         if (el && typeof window.reachyMakeDraggable === 'function') {
           window.reachyMakeDraggable(el);

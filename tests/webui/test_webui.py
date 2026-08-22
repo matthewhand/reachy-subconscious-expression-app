@@ -1491,13 +1491,28 @@ def test_fire_queues_when_motors_engaged():
     assert "togglePuppetTools" in js
     assert "selectMode('puppet')" in html
     assert "overlay_drag.js" in html
-    assert 'data-overlay-drag="r3d-hud"' in html
+    assert 'data-overlay-drag="r3d-hud"' not in html
     assert 'data-overlay-drag="puppet"' not in html
     assert "puppet-slideout" in html
     assert 'data-slideout-edge="left"' in html
     assert 'data-overlay-drag="wakeup"' not in html
     assert 'data-overlay-drag="modes"' in html
     assert 'data-testid="mode-card"' in html
+    assert 'data-testid="pane-toggle-puppet"' in html
+    assert 'data-testid="pane-toggle-modes"' in html
+    assert 'data-testid="pane-toggle-sensors"' in html
+    assert 'data-pane-toggle="puppet"' in html
+    assert 'data-pane-toggle="modes"' in html
+    assert 'data-pane-toggle="sensors"' in html
+    assert 'data-testid="r3d-popout"' not in html
+    assert 'data-testid="r3d-dock"' not in html
+    assert 'data-testid="r3d-hud-dock"' not in html
+    assert 'data-testid="dock-wake-toggle"' in html
+    assert 'data-testid="dock-announce-toggle"' in html
+    assert 'data-testid="dock-volume-slider"' in html
+    assert "@click=\"setWakeListening(!wakeListening)\"" in html
+    assert "hud().toggleAnnounce()" in html
+    assert "hud().setVolume" in html
     modes_block = html[html.find('data-testid="mode-card"'): html.find('data-testid="mode-tabs"') + 80]
     assert "data-overlay-resize" not in modes_block
     assert 'data-testid="wakeup-drag-handle"' not in html
@@ -1517,6 +1532,8 @@ def test_fire_queues_when_motors_engaged():
     assert "wakeup:" not in drag
     assert "puppet:" not in drag
     assert "modes:" in drag
+    assert "function isKiosk()" in drag
+    assert "if (isKiosk()) return;" in drag
     assert "syncCompactOverlay" in js
     assert "ov.set('wakeup', true, { auto: true })" in js
     assert "ov.set('guard', true, { auto: true })" in js
@@ -1623,8 +1640,8 @@ def test_glance_3d_stage_variants():
 
 
 
-def test_simple_kiosk_refined():
-    """Kiosk Simple: camera poster, Hang up only in-call, quiet chrome."""
+def test_simple_kiosk_refined(client):
+    """Kiosk Simple: four in-flow panes, hidable sides, bottom audio dock."""
     from pathlib import Path
     base = Path(
         "reachy_subconscious_expression_app/webui/templates/base.html"
@@ -1641,6 +1658,8 @@ def test_simple_kiosk_refined():
     gm = Path(
         "reachy_subconscious_expression_app/webui/static/glance_mode.js"
     ).read_text(encoding="utf-8")
+    assert "hud()" in gm
+    assert "window.reachyHud" in gm
 
     assert "reachyIsGlancePath" in base
     assert 'if (d === "simple" && window.reachyIsGlancePath()) v = "kiosk"' in base
@@ -1649,8 +1668,14 @@ def test_simple_kiosk_refined():
     assert 'data-testid="glance-stage-poster"' in glance
     assert 'id="reachy-stage-poster"' in glance
     assert 'data-testid="sensor-strip"' in glance
+    assert 'data-testid="sensor-dock"' in glance
+    assert 'data-testid="dock-wake-toggle"' in glance
+    assert 'data-testid="dock-announce-toggle"' in glance
+    assert 'data-testid="dock-volume-slider"' in glance
+    assert 'data-testid="dock-sfx-toggle"' in glance
     assert 'data-testid="sensor-spec"' in glance
     assert 'data-testid="sensor-vol"' in glance
+    assert 'data-testid="sleep-wakeup-toggle"' not in glance
     assert "sensor_strip.js" in glance
     strip = Path(
         "reachy_subconscious_expression_app/webui/static/sensor_strip.js"
@@ -1661,6 +1686,8 @@ def test_simple_kiosk_refined():
     assert "CLASS_RGB" in strip
     assert "--kiosk-sensors" in css
     assert 'html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip' in css
+    assert "sensor-strip__dock" in css
+    assert "minmax(196px, 252px)" in css
     assert glance.count('<canvas id="reachy-3d"') == 1
     assert "armPosterFallback" in r3d
     assert "POSTER_FALLBACK_MS" in r3d
@@ -1704,16 +1731,47 @@ def test_simple_kiosk_refined():
     assert "topbar-settings" not in css[hide_at: hide_end]
     assert "topbar-r3d-hud" not in css[hide_at: hide_end]
     assert 'data-testid="topbar-r3d-hud"' in base
+    assert 'data-testid="topbar-camera-stream"' in base
+    assert "toggleCameraStream" in base
+    assert "loadCameraStream" in base
+    assert "/camera/stream" in base
+    assert "data-camera-stream" in base
+    assert "reachy-camera-stream" in base
+    assert "reachyApplyCameraStream" in base
+    assert "cameraStreamOn" in r3d
+    assert "applyCameraStream" in r3d
+    assert "removeAttribute('src')" in r3d
+    assert "window.reachyApplyCameraStream" in r3d
+    assert 'html[data-camera-stream="off"] .glance-stage__poster' in css
+    assert 'html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage__poster' in css
+    poster_tag = glance[glance.find("glance-stage-poster"): glance.find("glance-stage-poster") + 280]
+    assert 'src="/camera/latest.jpg"' not in poster_tag
     assert 'data-testid="topbar-overlay-modes"' in base
     assert 'data-testid="sleep-wakeup-toggle"' not in base
     assert 'data-testid="topbar-overlay-wakeup"' not in base
     assert 'data-testid="topbar-overlay-puppet"' in base
     assert "toggleR3dHud" in base
+    kiosk_hud_hide = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-puppet"]'
+    )
+    assert kiosk_hud_hide > 0
+    assert "display: none" in css[kiosk_hud_hide: kiosk_hud_hide + 520]
+    assert 'data-testid="pane-toggle-puppet"' in glance
+    assert "pane-edge--left" in css
     assert "toggleOverlay" in base
     assert "reachy-r3d-hud" in base
     assert "reachy-overlay-modes" in base
     assert "reachy-overlay-wakeup" not in base
     assert "reachy-overlay-puppet" in base
+    assert "reachy-overlay-sensors" in base
+    assert 'data-overlay-sensors="off"' in css
+    assert "pane-edge--bottom" in css
+    assert "pane-edge--right" in css
+    sensors_off = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-sensors="off"] .mode-shell--stage'
+    )
+    assert sensors_off > 0
+    assert "--kiosk-sensors: 0px" in css[sensors_off: sensors_off + 180]
     assert "data-overlay-focus" in base
     assert "isCompact" in base
     assert "EXCLUSIVE" in base
@@ -1747,25 +1805,45 @@ def test_simple_kiosk_refined():
     assert "object-position: left center" in poster_block
     assert "max-height: 100%" in poster_block
     assert "--puppet-slide" in css
+    assert "--kiosk-left" in css
+    assert "--kiosk-right" in css
+    shell = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {'
+    )
+    assert shell > 0
+    shell_block = css[shell: shell + 900]
+    assert "grid-template-areas" in shell_block
+    assert '"puppet camera modes"' in shell_block
+    assert '"sensors sensors sensors"' in shell_block
     puppet_fit = css.find(
-        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .glance-stage'
+        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-shell--stage'
     )
     assert puppet_fit > 0
-    assert "left: var(--puppet-slide)" in css[puppet_fit: puppet_fit + 280]
+    assert "--kiosk-left: var(--puppet-slide)" in css[puppet_fit: puppet_fit + 220]
+    modes_off = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"][data-overlay-modes="off"] .mode-shell--stage'
+    )
+    assert modes_off > 0
+    assert "--kiosk-right: 0px" in css[modes_off: modes_off + 180]
     stage = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .glance-stage {\n'
-        '  position: absolute;'
+        '  grid-area: camera;'
     )
     assert stage > 0
-    stage_block = css[stage: stage + 280]
-    assert "bottom: var(--kiosk-sensors)" in stage_block
+    stage_block = css[stage: stage + 320]
+    assert "position: relative" in stage_block
     assert "right: var(--kiosk-rail)" not in stage_block
+    assert ".pane-edge" in css
+    assert "pane-edge--left" in css
+    assert 'data-testid="dock-wake-toggle"' in glance
+    assert ".sensor-strip__dock" in css
     tabs = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {')
     assert tabs > 0
     assert "flex-direction: column" in css[tabs: tabs + 400]
     card = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {')
     assert card > 0
-    assert "position: fixed" in css[card: card + 280]
+    assert "grid-area: modes" in css[card: card + 280]
+    assert "position: fixed" not in css[card: card + 280]
     live_card = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="active-live-card"] {'
     )
@@ -1809,20 +1887,58 @@ def test_simple_kiosk_refined():
     assert 'data-testid="puppet-layout-controls"' in glance
     assert 'data-testid="express-catalog"' in glance
     assert 'data-testid="express-fire-btn"' in glance
-    # Simple kiosk: no catalog / second camera / density billboard.
+    # Simple kiosk: catalog lives in the left puppet pane (not a hidden overlay).
     assert "pickRandom" in gm
     kiosk_cat = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage[data-mode="puppet"] [data-testid="express-catalog"]'
     )
-    assert kiosk_cat > 0
-    assert "display: none" in css[kiosk_cat: kiosk_cat + 1800]
+    assert kiosk_cat < 0
     assert 'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-simple"]' in css
     dens = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .ui-density')
     # Prefer header chip over the old right-edge LED stack.
     assert dens > 0 or 'html[data-ui-density="simple"] .ui-density' in css
 
+    puppet_pane = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay'
+    )
+    assert puppet_pane > 0
+    puppet_block = css[puppet_pane: puppet_pane + 420]
+    assert "grid-area: puppet" in puppet_block
+    assert "position: relative" in puppet_block
+    sensors = css.find(
+        'html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip {'
+    )
+    assert sensors > 0
+    sensors_block = css[sensors: sensors + 360]
+    assert "grid-area: sensors" in sensors_block
+    assert "position: relative" in sensors_block
+    assert "position: fixed" not in sensors_block
 
-def test_kiosk_main_padding_gated_to_glance():
+    live = client.get("/glance").text
+    assert 'data-testid="glance-stage"' in live
+    assert 'data-testid="topbar-camera-stream"' in live
+    assert 'data-testid="pane-toggle-puppet"' in live
+    assert 'data-testid="pane-toggle-modes"' in live
+    assert 'data-testid="pane-toggle-sensors"' in live
+    assert 'data-testid="dock-wake-toggle"' in live
+    assert 'data-testid="dock-announce-toggle"' in live
+    assert 'data-testid="dock-volume-slider"' in live
+    assert 'data-testid="sensor-spec"' in live
+    assert 'data-testid="sensor-vol"' in live
+    assert 'data-testid="r3d-popout"' not in live
+    assert 'data-testid="sleep-wakeup-toggle"' not in live
+    assert "@click=\"setWakeListening(!wakeListening)\"" in live
+    assert "hud().toggleAnnounce()" in live
+    settings = client.get("/settings").text
+    assert 'data-testid="operating-mode-page"' not in settings
+    assert 'data-testid="glance-stage"' not in settings
+    assert 'data-testid="sensor-dock"' not in settings
+    assert 'data-testid="pane-toggle-puppet"' not in settings
+    assert 'data-testid="pane-toggle-sensors"' not in settings
+    assert 'data-testid="dock-wake-toggle"' not in settings
+
+
+def test_kiosk_main_padding_gated_to_glance(client):
     """Kiosk must not zero #main-content padding on Settings/diary pages."""
     from pathlib import Path
     css = Path(
@@ -1843,3 +1959,7 @@ def test_kiosk_main_padding_gated_to_glance():
     )
     assert "reachyIsGlancePath" in base
     assert "window.reachyIsGlancePath()" in base
+    settings = client.get("/settings")
+    assert settings.status_code == 200
+    assert 'data-testid="operating-mode-page"' not in settings.text
+    assert 'data-testid="sensor-dock"' not in settings.text
