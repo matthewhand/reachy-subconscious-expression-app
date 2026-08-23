@@ -1,0 +1,99 @@
+{# LAB shell — standalone prototype chrome; prod pages never extend this. #}
+<!doctype html>
+<html lang="en" data-lab>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Lab{% endblock %} · Reachy Lab</title>
+<style>
+  :root{
+    --bg:#0f1115; --bg2:#151823; --bg3:#1c2130;
+    --border:#2a2f3d; --muted:#8a90a3; --fg:#e6e9f2;
+    --accent:#ffb86c; --info:#7eb6ff; --ok:#84d68a; --warn:#ffd166; --bad:#ff7b7b;
+    --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg);
+    font:14px/1.55 system-ui,-apple-system,'Segoe UI',sans-serif}
+  a{color:var(--info);text-decoration:none}
+  button{cursor:pointer;font:inherit}
+  code,.mono{font-family:var(--mono)}
+  ::selection{background:var(--accent);color:#0f1115}
+
+  .lab-top{position:sticky;top:0;z-index:50;display:flex;align-items:center;
+    gap:14px;padding:10px 18px;background:rgba(15,17,21,.94);
+    backdrop-filter:blur(6px);border-bottom:1px solid var(--border)}
+  .lab-mark{font-family:var(--mono);font-weight:700;font-size:13px;
+    letter-spacing:.12em;color:var(--accent)}
+  .lab-top nav{display:flex;gap:4px;flex-wrap:wrap}
+  .lab-top nav a{font-family:var(--mono);font-size:12px;padding:4px 11px;
+    border-radius:999px;color:var(--muted);transition:.15s}
+  .lab-top nav a:hover{color:var(--fg);background:var(--bg3)}
+  .lab-top nav a.on{color:#0f1115;background:var(--accent);font-weight:700}
+  .lab-badge{margin-left:auto;font-family:var(--mono);font-size:10px;
+    letter-spacing:.07em;text-transform:uppercase;color:var(--warn);
+    border:1px dashed color-mix(in srgb,var(--warn) 60%,transparent);
+    padding:3px 9px;border-radius:6px;white-space:nowrap}
+
+  .lab-main{max-width:1180px;margin:0 auto;padding:24px 18px 56px}
+  .lab-h{font-size:21px;margin:0 0 4px;letter-spacing:-.01em}
+  .lab-sub{color:var(--muted);margin:0 0 22px;font-size:13px;max-width:70ch}
+  .lab-note{font-family:var(--mono);font-size:11px;color:var(--muted);
+    margin-top:30px;border-top:1px solid var(--border);padding-top:12px}
+
+  .card{background:var(--bg2);border:1px solid var(--border);
+    border-radius:12px;padding:16px}
+  .btn{background:var(--bg3);color:var(--fg);border:1px solid var(--border);
+    border-radius:8px;padding:6px 13px;font-size:13px;transition:.15s}
+  .btn:hover:not(:disabled){border-color:var(--muted)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn--primary{background:var(--accent);border-color:var(--accent);
+    color:#0f1115;font-weight:600}
+  .btn--primary:hover:not(:disabled){filter:brightness(1.08)}
+  .chip{display:inline-block;font-family:var(--mono);font-size:11px;
+    padding:2px 8px;border-radius:999px;border:1px solid var(--border);
+    color:var(--muted)}
+  input[type=text],textarea,select{background:var(--bg);color:var(--fg);
+    border:1px solid var(--border);border-radius:8px;padding:7px 10px;
+    font:inherit}
+  input[type=text]:focus-visible,textarea:focus-visible,
+  button:focus-visible,a:focus-visible{outline:2px solid var(--info);
+    outline-offset:2px}
+
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation-duration:.01ms !important;
+      animation-iteration-count:1 !important;
+      transition-duration:.01ms !important;scroll-behavior:auto !important}
+  }
+</style>
+<script>
+  addEventListener('DOMContentLoaded', function () {
+    var p = location.pathname.replace(/\/$/, '');
+    document.querySelectorAll('.lab-top nav a').forEach(function (a) {
+      if (a.getAttribute('href') === p || (p === '/lab' && a.getAttribute('href') === '/lab'))
+        a.classList.add('on');
+    });
+  });
+</script>
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="lab-top" data-testid="lab-chrome">
+  <a class="lab-mark" href="/lab" aria-label="Lab home">◐ LAB</a>
+  <nav aria-label="Lab pages">
+    <a href="/lab" data-testid="lab-nav-index">Index</a>
+    <a href="/lab/deck" data-testid="lab-nav-deck">Deck</a>
+    <a href="/lab/rhythm" data-testid="lab-nav-rhythm">Rhythm</a>
+    <a href="/lab/moodpad" data-testid="lab-nav-moodpad">Mood Pad</a>
+    <a href="/lab/copilot" data-testid="lab-nav-copilot">Copilot</a>
+  </nav>
+  <span class="lab-badge">experimental · simulated data</span>
+</header>
+<main class="lab-main">
+{% block content %}{% endblock %}
+<p class="lab-note" data-testid="lab-footer">/lab prototypes explore future operator
+surfaces for Reachy Mini. Nothing here talks to the robot — all state lives in this
+tab unless a control says otherwise.</p>
+</main>
+</body>
+</html>

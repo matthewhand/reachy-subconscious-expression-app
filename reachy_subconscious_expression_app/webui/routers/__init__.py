@@ -40,6 +40,7 @@ from . import (
     integrations,
     llm,
     glance,
+    lab,
 )
 
 
@@ -76,3 +77,4 @@ def register_all(app) -> None:
     integrations.register(app)
     llm.register(app)
     glance.register(app)
+    lab.register(app)

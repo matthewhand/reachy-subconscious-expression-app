@@ -1,0 +1,470 @@
+{% extends "lab/_base.html" %}
+{% block title %}Deck{% endblock %}
+{% block head %}
+<style>
+  .deck-pin{position:sticky;top:40px;z-index:40;display:flex;align-items:center;
+    gap:10px;flex-wrap:wrap;margin:-24px -18px 14px;padding:10px 18px;
+    background:rgba(15,17,21,.94);backdrop-filter:blur(6px);
+    border-bottom:1px solid var(--border)}
+  .deck-pin h1{font-size:17px;margin:0}
+  .linklike{background:none;border:none;color:var(--muted);font-size:12px;
+    padding:4px 6px;text-decoration:underline dotted;transition:.15s}
+  .linklike:hover{color:var(--fg)}
+  .estop{margin-left:auto;font-family:var(--mono);letter-spacing:.08em;
+    font-weight:700;font-size:13px;border-radius:999px;padding:9px 22px;
+    border:2px solid var(--bad);color:#fff;background:#3a1518;transition:.15s}
+  .estop:hover{background:#4a1a1e}
+  .estop.armed{background:var(--bad);color:#0f1115;animation:estop-pulse 1s infinite}
+  @keyframes estop-pulse{50%{filter:brightness(1.3)}}
+  .estop.halted{background:var(--bg3);border-color:var(--bad);color:var(--bad)}
+  .estop.halted:hover{background:#242a38}
+  #estop-reset{border-color:var(--bad);color:var(--bad)}
+
+  .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));
+    gap:12px}
+  .tile{display:flex;flex-direction:column;gap:9px;padding:14px 16px;
+    transition:border-color .15s,opacity .15s}
+  .tile.is-drag{opacity:.4;border-style:dashed}
+  .tile.is-drop{border-color:var(--accent)}
+  .tile-head{display:flex;align-items:center;gap:8px}
+  .glyph{font-size:15px;color:var(--accent)}
+  .tile-title{font-size:14px;margin:0;font-weight:600}
+  .expand{margin-left:auto;background:none;border:none;color:var(--muted);
+    font-size:14px;padding:1px 7px;border-radius:6px;transition:.15s;line-height:1.4}
+  .expand:hover{color:var(--fg);background:var(--bg3)}
+  .tile.is-big .expand{color:var(--accent)}
+  .grip{cursor:grab;color:var(--muted);font-size:12px;letter-spacing:-2px;
+    padding-left:5px;user-select:none}
+  .tile.is-drag .grip{cursor:grabbing}
+  .status{font-family:var(--mono);font-size:11.5px;color:var(--muted);
+    margin:0;min-height:17px}
+  .controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto}
+
+  .seg{display:inline-flex;background:var(--bg);border:1px solid var(--border);
+    border-radius:8px;padding:2px;gap:2px;flex-wrap:wrap}
+  .seg button{border:none;background:none;color:var(--muted);font-size:12px;
+    padding:4px 10px;border-radius:6px;transition:.15s}
+  .seg button[aria-pressed=true]{background:var(--accent);color:#0f1115;font-weight:600}
+  .seg button:hover:not([aria-pressed=true]){color:var(--fg);background:var(--bg3)}
+
+  .sw{width:36px;height:21px;border-radius:999px;position:relative;flex:none;
+    border:1px solid var(--border);background:var(--bg);padding:0;transition:.15s}
+  .sw::after{content:'';position:absolute;top:2px;left:2px;width:15px;height:15px;
+    border-radius:50%;background:var(--muted);transition:.15s}
+  .sw[aria-checked=true]{border-color:var(--accent);
+    background:color-mix(in srgb,var(--accent) 25%,transparent)}
+  .sw[aria-checked=true]::after{left:16px;background:var(--accent)}
+  .sw-label{font-size:12px;color:var(--muted)}
+
+  input[type=range]{accent-color:var(--accent);flex:1;min-width:90px}
+  .word{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);
+    font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--border);
+    background:var(--bg);color:var(--fg);transition:.15s}
+  .word:hover{border-color:var(--muted)}
+  .word .dot{width:7px;height:7px;border-radius:50%;background:var(--bg3);
+    border:1px solid var(--border);transition:.15s}
+  .word.on .dot{background:var(--ok);border-color:var(--ok)}
+  .log{font-family:var(--mono);font-size:11px;color:var(--muted);margin:0;
+    padding:0;list-style:none;display:grid;gap:3px}
+  .badge{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--bad);
+    background:color-mix(in srgb,var(--bad) 22%,transparent);
+    border-radius:999px;padding:1px 10px}
+  .bolt{color:var(--warn);font-style:normal}
+
+  .board[data-mode=sleep] #t-guard{opacity:.45}
+  .board[data-mode=guard] #t-guard{border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
+  .board.halted .tile:not(#t-power){opacity:.55}
+
+  @media (max-width:560px){
+    .deck-pin h1{font-size:16px}
+    .tile.is-big{grid-column:auto;grid-row:auto}
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="deck-pin">
+  <h1 class="lab-h">Deck</h1>
+  <span class="chip" id="mode-pill" data-testid="lab-deck-mode-pill">Active</span>
+  <button type="button" class="linklike" id="layout-reset"
+          data-testid="lab-deck-layout-reset">Reset layout</button>
+  <button type="button" class="estop" id="estop"
+          data-testid="lab-deck-estop">E-stop</button>
+  <button type="button" class="btn" id="estop-reset"
+          data-testid="lab-deck-estop-reset" hidden>Reset motors</button>
+</div>
+<p class="lab-sub">Your operator console — drag tiles by the ⋮⋮ grip, expand one
+with ⤢, and everything stays where you left it. All state is simulated.</p>
+
+<div class="board" id="board" data-testid="lab-deck-board" data-mode="active">
+
+  <section class="card tile" id="t-robot" data-id="robot" draggable="false"
+           data-testid="lab-deck-tile-robot">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">✦</span>
+      <h2 class="tile-title">Robot</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-robot" aria-label="Expand robot tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status" id="st-robot" data-testid="lab-deck-status-robot">Active — tracking desk presence</p>
+    <div class="controls"><div class="seg" role="group" aria-label="Robot mode">
+      <button type="button" data-mode="sleep" data-testid="lab-deck-mode-sleep"
+              aria-pressed="false">Sleep</button>
+      <button type="button" data-mode="active" data-testid="lab-deck-mode-active"
+              aria-pressed="true">Active</button>
+      <button type="button" data-mode="guard" data-testid="lab-deck-mode-guard"
+              aria-pressed="false">Guard</button>
+      <button type="button" data-mode="puppet" data-testid="lab-deck-mode-puppet"
+              aria-pressed="false">Puppet</button>
+    </div></div>
+  </section>
+
+  <section class="card tile" id="t-motors" data-id="motors" draggable="false"
+           data-testid="lab-deck-tile-motors">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">⚙&#65038;</span>
+      <h2 class="tile-title">Motors</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-motors" aria-label="Expand motors tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status" id="st-motors" data-testid="lab-deck-status-motors">Torque on — 20 motors holding</p>
+    <div class="controls">
+      <button type="button" class="sw" role="switch" aria-checked="true"
+              id="sw-torque" data-testid="lab-deck-torque"
+              aria-label="Toggle torque"></button>
+      <span class="sw-label">Torque</span>
+      <button type="button" class="btn" id="reset-head"
+              data-testid="lab-deck-reset-head">Reset head</button>
+    </div>
+  </section>
+
+  <section class="card tile" id="t-voice" data-id="voice" draggable="false"
+           data-testid="lab-deck-tile-voice">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">&#9834;</span>
+      <h2 class="tile-title">Voice</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-voice" aria-label="Expand voice tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status" id="st-voice" data-testid="lab-deck-status-voice">Unmuted — output at 60%</p>
+    <div class="controls">
+      <button type="button" class="sw" role="switch" aria-checked="false"
+              id="sw-mute" data-testid="lab-deck-mute"
+              aria-label="Toggle mute"></button>
+      <span class="sw-label">Mute</span>
+      <input type="range" min="0" max="100" value="60" id="volume"
+             data-testid="lab-deck-volume" aria-label="Voice volume">
+    </div>
+  </section>
+
+  <section class="card tile" id="t-chat" data-id="chat" draggable="false"
+           data-testid="lab-deck-tile-chat">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">&#10077;</span>
+      <h2 class="tile-title">Conversation</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-chat" aria-label="Expand chat tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status" id="st-chat" data-testid="lab-deck-transcript">Idle — say a wake word to begin</p>
+    <div class="controls">
+      <button type="button" class="btn btn--primary" id="chat-toggle"
+              data-testid="lab-deck-chat-toggle">Start chat</button>
+    </div>
+  </section>
+
+  <section class="card tile" id="t-guard" data-id="guard" draggable="false"
+           data-testid="lab-deck-tile-guard">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">&#9873;</span>
+      <h2 class="tile-title">Guard</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-guard" aria-label="Expand guard tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status" id="st-guard" data-testid="lab-deck-status-guard">Disarmed — no patrol scheduled</p>
+    <div class="controls">
+      <button type="button" class="sw" role="switch" aria-checked="false"
+              id="sw-guard" data-testid="lab-deck-guard-arm"
+              aria-label="Arm guard"></button>
+      <span class="sw-label">Armed</span>
+      <button type="button" class="sw" role="switch" aria-checked="false"
+              id="sw-patrol" data-testid="lab-deck-guard-patrol"
+              aria-label="Toggle patrol"></button>
+      <span class="sw-label">Patrol</span>
+    </div>
+  </section>
+
+  <section class="card tile" id="t-words" data-id="words" draggable="false"
+           data-testid="lab-deck-tile-words">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">&#9673;</span>
+      <h2 class="tile-title">Wake words</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-words" aria-label="Expand wake words tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status" id="st-words" data-testid="lab-deck-status-words">2 of 3 wake words armed</p>
+    <div class="controls">
+      <button type="button" class="word on" data-word="nabu"
+              data-testid="lab-deck-word-nabu"><span class="dot"></span>Nabu</button>
+      <button type="button" class="word on" data-word="luna"
+              data-testid="lab-deck-word-luna"><span class="dot"></span>Luna</button>
+      <button type="button" class="word" data-word="lex"
+              data-testid="lab-deck-word-lex"><span class="dot"></span>Lex</button>
+    </div>
+  </section>
+
+  <section class="card tile" id="t-media" data-id="media" draggable="false"
+           data-testid="lab-deck-tile-media">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">&#9208;&#65038;</span>
+      <h2 class="tile-title">Media duck</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-media" aria-label="Expand media tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <ul class="log" id="media-log" data-testid="lab-deck-media-log">
+      <li>14:02 — TV paused during urgent</li>
+      <li>14:05 — TV resumed</li>
+    </ul>
+    <div class="controls">
+      <button type="button" class="btn" id="duck-now"
+              data-testid="lab-deck-duck">Duck now</button>
+    </div>
+  </section>
+
+  <section class="card tile" id="t-notif" data-id="notif" draggable="false"
+           data-testid="lab-deck-tile-notif">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">&#9993;&#65038;</span>
+      <h2 class="tile-title">Notifications</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-notif" aria-label="Expand notif tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status" id="st-notif" data-testid="lab-deck-status-notif">Firmware update ready · visitor seen</p>
+    <div class="controls">
+      <span class="badge" id="notif-badge" data-testid="lab-deck-notif-badge">3</span>
+      <button type="button" class="btn" id="notif-clear"
+              data-testid="lab-deck-notif-clear">Clear</button>
+    </div>
+  </section>
+
+  <section class="card tile" id="t-power" data-id="power" draggable="false"
+           data-testid="lab-deck-tile-power">
+    <header class="tile-head"><span class="glyph" aria-hidden="true">&#9211;&#65038;</span>
+      <h2 class="tile-title">Battery / power</h2>
+      <button type="button" class="expand" data-testid="lab-deck-expand-power" aria-label="Expand power tile">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip">⋮⋮</span></header>
+    <p class="status"><span id="st-power"
+       data-testid="lab-deck-status-power">84% — charging</span>
+      <i class="bolt" id="bolt" data-testid="lab-deck-bolt">&#9889;&#65038;</i></p>
+    <div class="controls">
+      <button type="button" class="sw" role="switch" aria-checked="true"
+              id="sw-charge" data-testid="lab-deck-charging"
+              aria-label="Toggle charging"></button>
+      <span class="sw-label">On dock</span>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+  function $(s) { return document.querySelector(s); }
+  function all(s) { return Array.prototype.slice.call(document.querySelectorAll(s)); }
+
+  var board = $('#board');
+  var ORDER_KEY = 'lab.deck.order', BIG_KEY = 'lab.deck.big';
+  var DEFAULT = ['robot','motors','voice','chat','guard','words','media','notif','power'];
+
+  function tiles() { return all('.board .tile'); }
+
+  /* ---------- persistence ---------- */
+  function store(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
+  function read(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+  function saveOrder() { store(ORDER_KEY, tiles().map(function (t) { return t.dataset.id; })); }
+  function setBig(id) {
+    tiles().forEach(function (t) { t.classList.toggle('is-big', t.dataset.id === id); });
+    store(BIG_KEY, id || null);
+  }
+  (function restore() {
+    var order = read(ORDER_KEY), big = read(BIG_KEY);
+    if (Array.isArray(order)) {
+      var byId = {};
+      tiles().forEach(function (t) { byId[t.dataset.id] = t; });
+      order.forEach(function (id) { if (byId[id]) board.appendChild(byId[id]); });
+    }
+    if (big) setBig(big);
+  })();
+
+  /* ---------- drag to reorder (HTML5 DnD, armed only from the grip) ---------- */
+  var dragId = null;
+  board.addEventListener('mousedown', function (e) {
+    var t = e.target.closest('.tile');
+    if (!t) return;
+    t.draggable = !!(e.target.closest && e.target.closest('.grip'));
+  });
+  board.addEventListener('dragstart', function (e) {
+    var t = e.target.closest('.tile');
+    if (!t || !t.draggable) { e.preventDefault(); return; }
+    dragId = t.dataset.id;
+    t.classList.add('is-drag');
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', dragId); } catch (x) {}
+  });
+  board.addEventListener('dragover', function (e) {
+    if (!dragId) return;
+    e.preventDefault();
+    var t = e.target.closest('.tile');
+    tiles().forEach(function (x) {
+      x.classList.toggle('is-drop', !!t && x === t && x.dataset.id !== dragId);
+    });
+  });
+  board.addEventListener('drop', function (e) {
+    e.preventDefault();
+    var t = e.target.closest('.tile');
+    if (dragId && t && t.dataset.id !== dragId) {
+      var dragged = board.querySelector('[data-id="' + dragId + '"]');
+      var list = tiles(), from = list.indexOf(dragged), to = list.indexOf(t);
+      if (from > -1 && to > -1) {
+        if (from < to) { t.after(dragged); } else { t.before(dragged); }
+        saveOrder();
+      }
+    }
+    endDrag();
+  });
+  board.addEventListener('dragend', endDrag);
+  function endDrag() {
+    dragId = null;
+    tiles().forEach(function (x) { x.classList.remove('is-drag', 'is-drop'); });
+  }
+
+  /* ---------- expand (max one) ---------- */
+  board.addEventListener('click', function (e) {
+    var b = e.target.closest('.expand');
+    if (!b) return;
+    var t = b.closest('.tile');
+    setBig(t.classList.contains('is-big') ? null : t.dataset.id);
+  });
+
+  /* ---------- layout reset ---------- */
+  $('#layout-reset').addEventListener('click', function () {
+    try { localStorage.removeItem(ORDER_KEY); localStorage.removeItem(BIG_KEY); } catch (e) {}
+    DEFAULT.forEach(function (id) { board.appendChild($('#t-' + id)); });
+  });
+
+  /* ---------- e-stop state machine ---------- */
+  var estop = $('#estop'), estopReset = $('#estop-reset'), estate = 'idle';
+  estop.addEventListener('click', function () {
+    if (estate === 'idle') {
+      estate = 'armed';
+      estop.textContent = 'Tap again to halt';
+      estop.className = 'estop armed';
+    } else if (estate === 'armed') {
+      estate = 'halted';
+      estop.textContent = 'Motors halted';
+      estop.className = 'estop halted';
+      estopReset.hidden = false;
+      board.classList.add('halted');
+    }
+  });
+  estopReset.addEventListener('click', function () {
+    estate = 'idle';
+    estop.textContent = 'E-stop';
+    estop.className = 'estop';
+    estopReset.hidden = true;
+    board.classList.remove('halted');
+    setPill();
+  });
+
+  /* ---------- simulated statuses ---------- */
+  var pill = $('#mode-pill'), stRobot = $('#st-robot');
+  function setPill() {
+    pill.textContent = board.classList.contains('halted')
+      ? MODE_LABEL[board.dataset.mode] + ' · halted' : MODE_LABEL[board.dataset.mode];
+  }
+  var ROBOT_STATUS = {
+    sleep: 'Asleep — motors slack, face dark',
+    active: 'Active — tracking desk presence',
+    guard: 'Guarding — slow scan pattern',
+    puppet: 'Puppet — mirroring your pose'
+  };
+  var MODE_LABEL = { sleep: 'Sleep', active: 'Active', guard: 'Guard', puppet: 'Puppet' };
+
+  function setSw(sw, on) { sw.setAttribute('aria-checked', on ? 'true' : 'false'); }
+  function swOn(sw) { return sw.getAttribute('aria-checked') === 'true'; }
+
+  function refresh() {
+    var m = board.dataset.mode;
+    stRobot.textContent = ROBOT_STATUS[m];
+    $('#st-motors').textContent = swOn($('#sw-torque'))
+      ? 'Torque on — 20 motors holding' : 'Torque off — arm freely by hand';
+    $('#st-voice').textContent = swOn($('#sw-mute'))
+      ? 'Muted — mic open, speaker off'
+      : 'Unmuted — output at ' + $('#volume').value + '%';
+    var g = swOn($('#sw-guard'));
+    $('#st-guard').textContent = g
+      ? (swOn($('#sw-patrol')) ? 'Armed — patrolling the desk loop' : 'Armed — watching from the dock')
+      : 'Disarmed — no patrol scheduled';
+    var chg = swOn($('#sw-charge'));
+    $('#st-power').textContent = '84% — ' + (chg ? 'charging' : 'on battery');
+    $('#bolt').hidden = !chg;
+  }
+
+  all('.seg button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      all('.seg button').forEach(function (o) {
+        o.setAttribute('aria-pressed', o === b ? 'true' : 'false');
+      });
+      board.dataset.mode = b.dataset.mode;
+      setPill();
+      refresh();
+    });
+  });
+
+  ['#sw-torque', '#sw-guard'].forEach(function (sel) {
+    $(sel).addEventListener('click', function () {
+      setSw(this, !swOn(this)); refresh();
+    });
+  });
+  $('#sw-patrol').addEventListener('click', function () {
+    setSw(this, !swOn(this));
+    if (!swOn($('#sw-guard'))) setSw($('#sw-guard'), true);
+    refresh();
+  });
+  $('#sw-mute').addEventListener('click', function () { setSw(this, !swOn(this)); refresh(); });
+  $('#sw-charge').addEventListener('click', function () { setSw(this, !swOn(this)); refresh(); });
+  $('#volume').addEventListener('input', function () {
+    if (!swOn($('#sw-mute'))) $('#st-voice').textContent =
+      'Unmuted — output at ' + this.value + '%';
+  });
+  $('#reset-head').addEventListener('click', function () {
+    $('#st-motors').textContent = 'Head recentered — gaze at rest';
+  });
+
+  var LINES = [
+    '\u201CGood morning\u201D — heard',
+    '\u201CWhat is on my plate today?\u201D',
+    'Reply drafted: two meetings, one deadline',
+    '\u201CRead it aloud\u201D',
+    'Speaking — antennas perked'
+  ];
+  var chatOn = false, ci = 0, chatTimer = null;
+  $('#chat-toggle').addEventListener('click', function () {
+    chatOn = !chatOn;
+    this.textContent = chatOn ? 'End chat' : 'Start chat';
+    if (chatOn) {
+      ci = 0;
+      tickChat();
+      chatTimer = setInterval(tickChat, 2200);
+    } else {
+      clearInterval(chatTimer);
+      $('#st-chat').textContent = 'Idle — say a wake word to begin';
+    }
+  });
+  function tickChat() {
+    $('#st-chat').textContent = LINES[ci++ % LINES.length];
+  }
+
+  function refreshWords() {
+    var n = all('.word.on').length;
+    $('#st-words').textContent = n + ' of 3 wake words armed';
+  }
+  all('.word').forEach(function (w) {
+    w.addEventListener('click', function () {
+      this.classList.toggle('on'); refreshWords();
+    });
+  });
+
+  var duckCount = 0;
+  $('#duck-now').addEventListener('click', function () {
+    duckCount += 1;
+    var li = document.createElement('li');
+    li.textContent = '14:0' + ((duckCount + 6) % 10) + ' — TV paused during urgent';
+    var log = $('#media-log');
+    log.insertBefore(li, log.firstChild);
+    while (log.children.length > 3) log.removeChild(log.lastChild);
+  });
+
+  $('#notif-clear').addEventListener('click', function () {
+    $('#notif-badge').hidden = true;
+    $('#st-notif').textContent = 'All clear — nothing queued';
+    this.disabled = true;
+  });
+
+  refresh();
+})();
+</script>
+{% endblock %}

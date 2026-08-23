@@ -1,0 +1,533 @@
+{% extends "lab/_base.html" %}
+{% block title %}Copilot{% endblock %}
+{% block content %}
+<style>
+  .cop-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,2fr);gap:16px;align-items:start}
+  .cop-chat{padding:0;overflow:hidden;display:flex;flex-direction:column}
+  .cop-h{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+  .cop-h h2{margin:0;font-size:14px}
+  .cop-log{height:min(58vh,480px);overflow-y:auto;padding:16px;display:flex;
+    flex-direction:column;gap:12px;scroll-behavior:smooth}
+  .cop-msg{display:flex;gap:9px;max-width:88%}
+  .cop-msg--user{align-self:flex-end;justify-content:flex-end}
+  .cop-ava{flex:0 0 auto;width:26px;height:26px;border-radius:50%;background:var(--bg3);
+    border:1px solid var(--border);color:var(--accent);display:flex;align-items:center;
+    justify-content:center;font-family:var(--mono);font-size:14px}
+  .cop-bub{border-radius:12px;padding:9px 13px;font-size:13.5px;min-width:0}
+  .cop-msg--user .cop-bub{background:var(--accent);color:#0f1115;font-weight:500;
+    border-bottom-right-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .cop-bub--bot{background:var(--bg3);border:1px solid var(--border);border-top-left-radius:4px}
+  .cop-pre{margin:0 0 2px;color:var(--fg)}
+  .cop-pre:only-child,.cop-pre:last-child{margin:0}
+  .cop-dot{display:inline-block;width:6px;height:6px;border-radius:50%;
+    background:var(--muted);margin-right:4px;animation:copdot 1.1s infinite}
+  .cop-dot:nth-child(2){animation-delay:.18s}
+  .cop-dot:nth-child(3){animation-delay:.36s}
+  @keyframes copdot{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:1;transform:translateY(-2px)}}
+  .cop-form{display:flex;gap:9px;padding:12px 16px;border-top:1px solid var(--border);background:var(--bg2)}
+  .cop-form input{flex:1}
+  .cop-card{margin-top:9px;background:var(--bg);border:1px solid var(--border);
+    border-radius:10px;padding:11px 12px;transition:opacity .24s ease,transform .24s ease}
+  .cop-card.is-out{opacity:0;transform:translateY(-5px)}
+  .cop-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .cop-head strong{font-size:13.5px}
+  .cop-conf{font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+  .cop-conf--high{color:#0f1115;background:var(--ok);border-color:var(--ok)}
+  .cop-conf--medium{color:#0f1115;background:var(--warn);border-color:var(--warn)}
+  .cop-diff{width:100%;border-collapse:collapse;margin:9px 0 0;font-family:var(--mono);font-size:12px}
+  .cop-diff td{padding:3px 0;border-top:1px dashed var(--border)}
+  .cop-diff tr:first-child td{border-top:none}
+  .cop-diff .k{color:var(--muted);width:34%;overflow-wrap:anywhere}
+  .cop-diff .a{color:var(--muted);text-decoration:line-through;
+    text-decoration-color:color-mix(in srgb,var(--bad) 65%,transparent);padding-right:8px}
+  .cop-diff .ar{color:var(--muted);width:20px}
+  .cop-diff .b{color:var(--fg);font-weight:700}
+  .cop-note{margin:8px 0 0;font-size:11.5px;color:var(--muted)}
+  .cop-act{display:flex;gap:8px;margin-top:10px}
+  .cop-act .btn{padding:4px 12px;font-size:12.5px}
+  .cop-done{font-size:13px}
+  .cop-done .okc{color:var(--ok);font-weight:700;margin-right:6px}
+  .cop-done .undone{color:var(--muted)}
+  .cop-chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+  .cop-chips .chip{cursor:pointer;background:var(--bg);transition:.15s}
+  .cop-chips .chip:hover{color:var(--fg);border-color:var(--accent)}
+  .cop-drawer{position:sticky;top:66px}
+  .cop-drawer h2{margin:0 0 2px;font-size:14px}
+  .cop-drawer-sub{margin:0 0 12px;font-size:11.5px;color:var(--muted)}
+  .cop-row{display:flex;justify-content:space-between;gap:12px;align-items:baseline;
+    padding:7px 9px;border-radius:7px;border-left:3px solid transparent;margin-bottom:3px}
+  .cop-key{color:var(--muted);font-size:12.5px}
+  .cop-val{font-size:12px;text-align:right;overflow-wrap:anywhere}
+  .cop-row--pending{border-left-color:var(--warn);
+    background:color-mix(in srgb,var(--warn) 9%,transparent)}
+  .cop-row--pending .cop-key{color:var(--warn)}
+  .cop-row--applied{border-left-color:var(--ok);
+    background:color-mix(in srgb,var(--ok) 8%,transparent)}
+  .cop-row--applied .cop-key{color:var(--ok)}
+  .cop-foot{display:flex;gap:8px;margin-top:13px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap}
+  .cop-foot .btn{font-size:12.5px;padding:5px 11px}
+  @media (max-width:899px){
+    .cop-grid{grid-template-columns:1fr}
+    .cop-drawer{position:static;order:2}
+    .cop-msg{max-width:96%}
+  }
+</style>
+
+<h1 class="lab-h">Copilot</h1>
+<p class="lab-sub">Ask for a change in plain language. A local intent matcher drafts
+change-cards with the exact diff; nothing sticks until you press apply.</p>
+
+<div class="cop-grid">
+
+  <section class="card cop-chat" aria-label="Copilot conversation">
+    <div class="cop-h"><span class="cop-ava" aria-hidden="true">&#9680;</span>
+      <h2>Copilot</h2><span class="chip">local &middot; heuristic</span></div>
+    <div class="cop-log" id="copLog" data-testid="lab-copilot-log" aria-live="polite"></div>
+    <form class="cop-form" id="copForm">
+      <input type="text" id="copInput" data-testid="lab-copilot-input"
+             placeholder="e.g. make nights quieter" autocomplete="off"
+             aria-label="Describe the change you want">
+      <button type="submit" class="btn btn--primary" data-testid="lab-copilot-send">Send</button>
+    </form>
+  </section>
+
+  <aside class="card cop-drawer" data-testid="lab-copilot-drawer" aria-label="Current configuration">
+    <h2>Current configuration</h2>
+    <p class="cop-drawer-sub">Amber = drafted in a pending card. Green = applied this session.</p>
+    <div id="copCfg"></div>
+    <div class="cop-foot">
+      <button class="btn" id="copExport" data-testid="lab-copilot-export-json">Export JSON</button>
+      <button class="btn" id="copReset" data-testid="lab-copilot-reset-demo">Reset demo</button>
+    </div>
+  </aside>
+
+</div>
+
+<script>(function () {
+  'use strict';
+  var LS = 'lab.copilot.v1';
+  var NAMES = ['nabu', 'luna', 'lex', 'mycroft', 'computer', 'casey', 'boris'];
+  var DEFAULTS = {
+    'night_volume': 35,
+    'sleep_window': {start: '23:00', end: '07:00'},
+    'guard_window': null,
+    'dance_on_person_detection': false,
+    'wakewords.armed': ['nabu', 'computer'],
+    'urgent_media.enabled': false,
+    'voice.volume': 60
+  };
+  var META = {
+    'night_volume': {label: 'Night volume', fmt: function (v) { return v + '%'; }},
+    'sleep_window': {label: 'Sleep window', fmt: function (v) { return v ? v.start + ' \u2013 ' + v.end : 'off'; }},
+    'guard_window': {label: 'Guard window', fmt: function (v) { return v ? v.start + ' \u2013 ' + v.end : 'not scheduled'; }},
+    'dance_on_person_detection': {label: 'Dance on person detection', fmt: function (v) { return v ? 'on' : 'off'; }},
+    'wakewords.armed': {label: 'Wake words armed', fmt: function (v) { return v.length ? v.join(', ') : 'none'; }},
+    'urgent_media.enabled': {label: 'Urgent pause media', fmt: function (v) { return v ? 'on' : 'off'; }},
+    'voice.volume': {label: 'Voice volume', fmt: function (v) { return v + '%'; }}
+  };
+  var saved = null;
+  try { saved = JSON.parse(localStorage.getItem(LS)); } catch (e) {}
+  var state = saved && saved.state ? saved.state : clone(DEFAULTS);
+  var applied = saved && saved.applied ? saved.applied : {};
+  var pc = {}, seq = 0;
+  var log = document.getElementById('copLog');
+  var cfgBox = document.getElementById('copCfg');
+  var input = document.getElementById('copInput');
+  var rowEls = {};
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c];
+    });
+  }
+  function el(t, c) { var n = document.createElement(t); if (c) n.className = c; return n; }
+  function z(n) { return (n < 10 ? '0' : '') + n; }
+  function save() {
+    try { localStorage.setItem(LS, JSON.stringify({state: state, applied: applied})); } catch (e) {}
+  }
+  /* ---------- drawer ---------- */
+  function buildRows() {
+    cfgBox.innerHTML = '';
+    Object.keys(META).forEach(function (k) {
+      var r = el('div', 'cop-row');
+      r.dataset.key = k;
+      r.appendChild(el('span', 'cop-key')).textContent = META[k].label;
+      r.appendChild(el('span', 'cop-val mono'));
+      cfgBox.appendChild(r);
+      rowEls[k] = r;
+      renderRow(k);
+    });
+  }
+  function rowCls(k) {
+    if ((pc[k] || 0) > 0) return 'cop-row--pending';
+    return applied[k] ? 'cop-row--applied' : '';
+  }
+  function renderRow(k) {
+    var r = rowEls[k];
+    r.className = 'cop-row ' + rowCls(k);
+    r.querySelector('.cop-val').textContent = META[k].fmt(state[k]);
+  }
+  function bump(key, d) {
+    pc[key] = Math.max(0, (pc[key] || 0) + d);
+    renderRow(key);
+  }
+  /* ---------- chat ---------- */
+  function scrollDown() { log.scrollTop = log.scrollHeight; }
+  function addMsg(side, testid) {
+    var w = el('div', 'cop-msg cop-msg--' + side);
+    w.setAttribute('data-testid', testid);
+    log.appendChild(w);
+    scrollDown();
+    return w;
+  }
+  function addUser(text) {
+    var w = addMsg('user', 'lab-copilot-msg-user');
+    w.appendChild(el('div', 'cop-bub')).textContent = text;
+  }
+  function addBot() {
+    var w = addMsg('bot', 'lab-copilot-msg-bot');
+    w.appendChild(el('span', 'cop-ava')).textContent = '\u25D0';
+    var b = w.appendChild(el('div', 'cop-bub cop-bub--bot'));
+    scrollDown();
+    return b;
+  }
+  function typing() {
+    var b = addBot();
+    b.innerHTML = '<span class="cop-dot"></span><span class="cop-dot"></span><span class="cop-dot"></span>';
+    return b.parentNode;
+  }
+  /* ---------- change cards ---------- */
+  function fv(k, v) { return META[k].fmt(v); }
+  function fl(label, k, a, b) { return {l: label, a: fv(k, a), b: fv(k, b)}; }
+  function draft(key, headline, conf, to, fields, note) {
+    return {
+      key: key, headline: headline, conf: conf, note: note || '',
+      fields: fields, prev: clone(state[key]),
+      next: function () { return typeof to === 'function' ? to() : clone(to); }
+    };
+  }
+  function addCard(bubble, d) {
+    seq += 1;
+    var n = seq;
+    var card = el('div', 'cop-card');
+    card.setAttribute('data-testid', 'lab-copilot-card-pending-' + n);
+    var head = el('div', 'cop-head');
+    head.appendChild(el('strong')).textContent = d.headline;
+    head.appendChild(el('span', 'chip cop-conf cop-conf--' + d.conf)).textContent = d.conf + ' confidence';
+    card.appendChild(head);
+    var tbl = el('table', 'cop-diff');
+    d.fields.forEach(function (f) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'k')).textContent = f.l;
+      tr.appendChild(el('td', 'a')).textContent = f.a;
+      tr.appendChild(el('td', 'ar')).textContent = '\u2192';
+      tr.appendChild(el('td', 'b')).textContent = f.b;
+      tbl.appendChild(tr);
+    });
+    card.appendChild(tbl);
+    if (d.note) card.appendChild(el('p', 'cop-note')).textContent = d.note;
+    var act = el('div', 'cop-act');
+    var yes = el('button', 'btn btn--primary');
+    yes.type = 'button'; yes.textContent = 'Apply';
+    yes.setAttribute('data-testid', 'lab-copilot-apply-' + n);
+    var no = el('button', 'btn');
+    no.type = 'button'; no.textContent = 'Discard';
+    no.setAttribute('data-testid', 'lab-copilot-discard-' + n);
+    act.appendChild(yes); act.appendChild(no);
+    card.appendChild(act);
+    bump(d.key, 1);
+    no.addEventListener('click', function () {
+      card.classList.add('is-out');
+      bump(d.key, -1);
+      setTimeout(function () { card.remove(); }, 250);
+    });
+    yes.addEventListener('click', function () {
+      state[d.key] = d.next();
+      applied[d.key] = true;
+      save(); bump(d.key, -1);
+      card.classList.add('is-done');
+      card.innerHTML = '';
+      var done = el('p', 'cop-done');
+      done.appendChild(el('span', 'okc')).textContent = '\u2713 Applied';
+      done.appendChild(document.createTextNode(d.headline + ' \u00b7 '));
+      var undo = el('a');
+      undo.href = '#'; undo.textContent = 'undo';
+      undo.setAttribute('data-testid', 'lab-copilot-undo-' + n);
+      undo.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        state[d.key] = clone(d.prev);
+        delete applied[d.key];
+        save(); renderRow(d.key);
+        done.innerHTML = '';
+        done.appendChild(el('span', 'undone')).textContent =
+          'Reverted \u2014 ' + d.headline.toLowerCase() + '.';
+      });
+      done.appendChild(undo);
+      card.appendChild(done);
+      scrollDown();
+    });
+    bubble.appendChild(card);
+    scrollDown();
+  }
+  /* ---------- time helpers ---------- */
+  function normT(m, dH, dA) {
+    var h = parseInt(m[1], 10), mi = m[2] ? parseInt(m[2], 10) : 0, ap = m[3];
+    if (m[2]) {
+      if (h > 23 || mi > 59) return null;
+      return z(h) + ':' + z(mi);
+    }
+    if (!ap) ap = dA;
+    if (h < 1 || h > 12) return null;
+    if (/^pm/i.test(ap) && h !== 12) h += 12;
+    if (/^am/i.test(ap) && h === 12) h = 0;
+    return z(h) + ':' + z(mi);
+  }
+  function tok(str, dH, dA) {
+    var m = str.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+    return m ? normT([0, m[1], m[2], m[3]], dH, dA) : null;
+  }
+  function pctIn(s) {
+    var m = s.match(/(\d{1,3})\s*%/);
+    if (!m) return null;
+    var n = parseInt(m[1], 10);
+    return n <= 100 ? n : null;
+  }
+  /* ---------- intents ---------- */
+  function iWake(s) {
+    var volish = /\b(volume|louder|quieter|mute[dm]?)\b/.test(s);
+    var wkish = /\b(wake ?words?|hot ?words?|trigger word|listening|answer to|respond to|wake to)\b/.test(s);
+    var found = [], m;
+    var rx = new RegExp('\\b(' + NAMES.join('|') + ')\\b', 'gi');
+    while ((m = rx.exec(s))) if (found.indexOf(m[1]) < 0) found.push(m[1]);
+    if (!found.length && !wkish) return null;
+    if (volish && !wkish && !found.length) return null;
+    if (volish && !wkish) return null;
+    var cur = clone(state['wakewords.armed']);
+    var disarm = /\b(disarm|remove|disable|drop|forget|stop listening|retire|except|without|silence)\b/.test(s);
+    var only = /\bonly\b|\bjust\b|\bsolely\b/.test(s);
+    var next, who = found.length ? found.join(', ') : (disarm ? 'any wake word' : 'every wake word');
+    if (!found.length) {
+      if (!/\b(all|any|everything|every|them all)\b/.test(s)) return null;
+      next = disarm ? [] : NAMES.slice();
+    } else if (only && !disarm) {
+      next = found.slice();
+    } else {
+      next = cur.slice();
+      found.forEach(function (nm) {
+        var i = next.indexOf(nm);
+        if (disarm) { if (i > -1) next.splice(i, 1); }
+        else if (i < 0) next.push(nm);
+      });
+    }
+    var head = disarm ? 'No longer wakes to ' + who : 'Now wakes to ' + who;
+    return {pre: 'Wake-word roster adjusted.', drafts: [
+      draft('wakewords.armed', head, 'high', next,
+        [fl('armed', 'wakewords.armed', cur, next)])
+    ]};
+  }
+  function iUrgent(s) {
+    if (!/\burgent\b|\bemergency\b|\bpause (my )?(music|media|playback|audio)\b|\binterrupt(ion)?s?\b/.test(s)) return null;
+    var off = /\b(stop|never|don'?t|do not|off|disable|ignore|skip|no more)\b/.test(s);
+    var to = !off, cur = state['urgent_media.enabled'];
+    var conf = /\b(on|off|enable|disable|allow|stop|never)\b/.test(s) ? 'high' : 'medium';
+    var head = to ? 'Urgent alerts may pause media' : 'Media plays straight through alerts';
+    return {pre: 'Understood.', drafts: [
+      draft('urgent_media.enabled', head, conf, to,
+        [fl('interrupts', 'urgent_media.enabled', cur, to)],
+        to ? 'A truly urgent event ducks playback briefly, then resumes.'
+           : 'Nothing interrupts playback; alerts stay visual only.')
+    ]};
+  }
+  function iGuard(s) {
+    if (!/\bguard\b|\bwatch(ing)? (my |the )?(desk|room|home)\b/.test(s)) return null;
+    if (/\b(stop|cancel|end|clear|call off|no more|stand down)\b/.test(s)) {
+      return {pre: 'Standing down.', drafts: [
+        draft('guard_window', 'Guard duty ends', 'high', null,
+          [fl('window', 'guard_window', state['guard_window'], null)])
+      ]};
+    }
+    var cur = state['guard_window'], st, en, conf = 'high';
+    var m = s.match(/from\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:until|till|through|to|-|\u2013)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/);
+    if (m) { st = tok(m[1], 9, 'am'); en = tok(m[2], 5, 'pm'); }
+    if (!st || !en) { st = '09:00'; en = '17:00'; conf = 'medium'; }
+    var next = {start: st, end: en};
+    return {pre: 'On watch.', drafts: [
+      draft('guard_window', 'Desk guarded ' + st + ' \u2013 ' + en, conf, next,
+        [fl('window', 'guard_window', cur, next)],
+        conf === 'medium' ? 'No range given, so I assumed nine to five.' : '')
+    ]};
+  }
+  function iDance(s) {
+    if (!/\bdanc/.test(s)) return null;
+    var off = /\b(stop|off|never|disable|no more|don'?t|do not|quit)\b/.test(s);
+    var gated = /\b(people|person|someone|somebody|company|guests?|visitors?|crowd|present|nearby|around)\b/.test(s);
+    var to = !off, conf, note = '';
+    if (!off && gated) { conf = 'high'; note = 'Dances only while it actually detects a person.'; }
+    else if (!off) { conf = 'medium'; note = 'Read as: free to dance whenever it spots someone.'; }
+    else { conf = /\boff\b|\bstop\b/.test(s) ? 'high' : 'medium'; }
+    var head = to ? 'It may dance when someone is around' : 'Spontaneous dancing switches off';
+    return {pre: to ? 'Movement unlocked.' : 'Movement paused.', drafts: [
+      draft('dance_on_person_detection', head, conf, to,
+        [fl('dancing', 'dance_on_person_detection', state['dance_on_person_detection'], to)], note)
+    ]};
+  }
+  function iNight(s) {
+    if (!/\b(night|nighttime|evening|overnight|noise|quiet hours?)\b/.test(s)) return null;
+    var cur = state['night_volume'], to, conf = 'medium', note;
+    var p = pctIn(s);
+    if (p !== null) { to = p; conf = 'high'; note = ''; }
+    else if (/\bhalf\b/.test(s)) { to = Math.round(cur / 2); conf = 'high'; note = ''; }
+    else { to = Math.max(0, Math.min(20, cur - 15)); note = 'Assumed a gentle cut \u2014 name an exact percentage to pin it.'; }
+    return {pre: 'That reads as a quiet-hours request.', drafts: [
+      draft('night_volume', 'Nights get quieter', conf, to,
+        [fl('level', 'night_volume', cur, to)], note)
+    ]};
+  }
+  function iSleep(s) {
+    if (!/\b(sleep|bed ?time|asleep|wake|waking|get up|rise)\b/.test(s)) return null;
+    var cur = clone(state['sleep_window']), st = null, en = null, exp = 0;
+    var a = s.match(/(?:sleep|bed ?time|asleep|down at|turn in)[^\d]{0,14}?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
+    if (a) { st = normT(a, 11, 'pm'); if (st && a[3]) exp += 1; }
+    var b = s.match(/(?:wake|waking|get up|up at|rise)[^\d]{0,14}?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
+    if (b) { en = normT(b, 7, 'am'); if (en && b[3]) exp += 1; }
+    if (!st && !en) return null;
+    var next = clone(cur);
+    if (st) next.start = st;
+    if (en) next.end = en;
+    var head = st && en ? 'Sleep window set, ' + next.start + ' to ' + next.end
+      : st ? 'Lights-out moves to ' + next.start : 'Mornings start at ' + next.end;
+    return {pre: 'Scheduling that now.', drafts: [
+      draft('sleep_window', head, exp === 2 ? 'high' : 'medium', next,
+        [fl('starts', 'sleep_window', cur, next), fl('ends', 'sleep_window', cur, next)],
+        exp < 2 ? 'Morning or evening inferred where missing \u2014 correct me if wrong.' : '')
+    ]};
+  }
+  function iVolume(s) {
+    if (!/\b(volume|loud(er|est)?|quiet(er|est)?|mute[dm]?|silen(t|ce)|sound|turn (it|this|that)? ?(up|down))\b/.test(s)) return null;
+    var dir = /\bmute[dm]?\b|\bsilen(t|ce)\b/.test(s) ? 'mute'
+      : /\b(up|louder|loudest|raise|increase|higher|max)\b/.test(s) ? 'up'
+      : /\b(down|lower|softer|soft|decrease|reduc|quieter|quietest)\b/.test(s) ? 'down' : null;
+    if (!dir) return null;
+    var cur = state['voice.volume'];
+    var to = dir === 'mute' ? 0 : Math.max(0, Math.min(100, cur + (dir === 'up' ? 10 : -10)));
+    var conf = 'medium';
+    var p = pctIn(s);
+    if (p !== null) { to = p; conf = 'high'; }
+    var head = dir === 'mute' ? 'Voice goes silent'
+      : dir === 'up' ? 'Voice speaks up' : 'Voice eases down';
+    return {pre: 'Easy adjustment.', drafts: [
+      draft('voice.volume', head, conf,
+        function () {
+          var v = state['voice.volume'];
+          return dir === 'mute' ? 0 : Math.max(0, Math.min(100, v + (dir === 'up' ? 10 : -10)));
+        },
+        [fl('level', 'voice.volume', cur, to)],
+        p === null ? 'Steps by 10 unless you name an exact percentage.' : '')
+    ]};
+  }
+  function match(text) {
+    var s = text.toLowerCase();
+    var h;
+    if ((h = iWake(s))) return h;
+    if ((h = iUrgent(s))) return h;
+    if ((h = iGuard(s))) return h;
+    if ((h = iDance(s))) return h;
+    if ((h = iNight(s))) return h;
+    if ((h = iSleep(s))) return h;
+    if ((h = iVolume(s))) return h;
+    return null;
+  }
+  /* ---------- fallback with suggestion chips ---------- */
+  var EXAMPLES = ['Make nights quieter', 'Sleep at 11pm and wake at 7',
+    'Guard my desk from 9 to 5', 'Dance only when someone is around',
+    'Arm the luna wake word', 'Disarm boris', 'Let urgent alerts pause media',
+    'Turn the volume down', 'Mute the voice'];
+  function fallbackBubble(b) {
+    var p = el('p', 'cop-pre');
+    p.textContent = 'I did not catch a configuration change in that \u2014 my matching is ' +
+      'plain keyword heuristics, so wording matters. Things I can draft:';
+    b.appendChild(p);
+    var box = el('div', 'cop-chips');
+    EXAMPLES.forEach(function (q) {
+      var c = el('button', 'chip');
+      c.type = 'button'; c.textContent = q;
+      c.setAttribute('data-testid', 'lab-copilot-suggest');
+      c.addEventListener('click', function () {
+        input.value = q;
+        input.focus();
+      });
+      box.appendChild(c);
+    });
+    b.appendChild(box);
+  }
+  /* ---------- conversation flow ---------- */
+  function submit(text) {
+    addUser(text);
+    var t = typing();
+    setTimeout(function () {
+      t.remove();
+      var b = addBot();
+      var h = match(text);
+      if (h) {
+        var p = el('p', 'cop-pre');
+        p.textContent = h.pre;
+        b.appendChild(p);
+        h.drafts.forEach(function (d) { addCard(b, d); });
+      } else {
+        fallbackBubble(b);
+      }
+      scrollDown();
+    }, 400 + Math.random() * 500);
+  }
+  document.getElementById('copForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var v = input.value.trim();
+    if (!v) return;
+    input.value = '';
+    submit(v);
+  });
+  function greet() {
+    var b = addBot();
+    var p = el('p', 'cop-pre');
+    p.innerHTML = 'Hi \u2014 I draft configuration changes for your approval. Say what you ' +
+      'want in plain language (&ldquo;make nights quieter&rdquo;) and I will show the exact ' +
+      'diff on a change-card; nothing applies until you press apply. Fair warning: my intent ' +
+      'matching is honest keyword heuristics running locally in this tab \u2014 no cloud, no ' +
+      'hidden writes.';
+    b.appendChild(p);
+  }
+  /* ---------- drawer footer ---------- */
+  document.getElementById('copExport').addEventListener('click', function () {
+    var btn = this;
+    var txt = JSON.stringify(state, null, 2);
+    var done = function () {
+      var old = btn.textContent;
+      btn.textContent = 'Copied \u2713';
+      setTimeout(function () { btn.textContent = old; }, 1200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done, function () { copyFall(txt); done(); });
+    } else { copyFall(txt); done(); }
+  });
+  function copyFall(txt) {
+    var ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+  }
+  document.getElementById('copReset').addEventListener('click', function () {
+    if (!confirm('Reset the demo configuration and conversation?')) return;
+    try { localStorage.removeItem(LS); } catch (e) {}
+    state = clone(DEFAULTS);
+    applied = {}; pc = {}; seq = 0;
+    buildRows();
+    log.innerHTML = '';
+    greet();
+  });
+  buildRows();
+  greet();
+})();</script>
+{% endblock %}
