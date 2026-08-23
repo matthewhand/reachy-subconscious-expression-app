@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge, section_header, collapsible, collapsible_persist_script %}
+{% from "_macros.html" import state_badge, section_header, collapsible, collapsible_persist_script, empty_state %}
 {% block content %}
 
 {# Compute initial verdict badge matching routing.probe_row and test expectations #}
@@ -122,7 +122,7 @@
         </p>
         <div style="font-family:var(--mono);font-size:11px;background:var(--bg-3);padding:8px 10px;border-radius:6px;margin-bottom:10px">
           <div><strong>Endpoint:</strong> <code>http://10.0.0.30:8642</code></div>
-          <div><strong>Key:</strong> <code>{{ '8bbe84... (configured)' if hermes_core_key_present or hermes_key_present else '(unset)' }}</code></div>
+          <div><strong>Key:</strong> <code>{{ '(configured)' if hermes_core_key_present or hermes_key_present else '(unset)' }}</code></div>
         </div>
         <div style="font-size:11px;line-height:1.6">
           <span class="chip chip--small">Home Assistant</span>
@@ -154,7 +154,7 @@
         </p>
         <div style="font-family:var(--mono);font-size:11px;background:var(--bg-3);padding:8px 10px;border-radius:6px;margin-bottom:10px">
           <div><strong>Endpoint:</strong> <code>http://10.0.0.36:8642</code></div>
-          <div><strong>Key:</strong> <code>{{ 'nh_fa30... (configured)' if hermes_secondary_key_present else '(unset)' }}</code></div>
+          <div><strong>Key:</strong> <code>{{ '(configured)' if hermes_secondary_key_present else '(unset)' }}</code></div>
         </div>
         <div style="font-size:11px;line-height:1.6">
           <span class="chip chip--small">DevOps</span>
@@ -180,9 +180,9 @@
     <div style="font-family:var(--mono);font-size:12px;line-height:1.6;margin-top:8px">
       <div>Add to <code>{{ env_file }}</code>:</div>
       <pre class="ascii" style="font-size:11px">{{ url_env }}=http://10.0.0.30:8642
-{{ key_env }}=8bbe84e21aabe2ce052cbe6370b1206cb8288cd5db6d8df01f5a19664d6a23ec
+{{ key_env }}=YOUR_HERMES_CORE_KEY_HERE
 {{ sec_url_env }}=http://10.0.0.36:8642
-{{ sec_key_env }}=nh_fa308fa1a9c3b989026b1a64825bf29af3bfe84d97458b14bd6f729a3a412141</pre>
+{{ sec_key_env }}=YOUR_HERMES_SECONDARY_KEY_HERE</pre>
       <div style="margin-top:6px">
         Current detected: <code>{{ url_env }}={{ hermes_url or '(unset)' }}</code> ·
         <code>{{ key_env }}={{ '<set>' if hermes_key_present else '(unset)' }}</code>
@@ -203,6 +203,7 @@
         <tr x-data='{
               "enabled": {{ "true" if a.enabled else "false" }},
               "selected": {{ "true" if a.selected else "false" }},
+              "toggleError": null,
               "selectError": null
             }'
             @agent-selected.window="selected = ($event.detail.name === '{{ a.name }}')">
@@ -228,19 +229,24 @@
             {% endif %}
           </td>
           <td>
-            <input type="checkbox" :checked="enabled" @change="
+            <input type="checkbox" data-testid="agent-enabled-{{ a.name }}" :checked="enabled" @change="
               const prev = enabled;
+              toggleError = null;
               const fd = new FormData();
               fd.append('name', '{{ a.name }}');
               fd.append('enabled', $event.target.checked ? '1' : '0');
               reachyFetch('/agents/enabled', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-                .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
-                .catch(() => { enabled = prev; });
+                .then(o => {
+                  if (o.ok && o.body.ok !== false) { enabled = o.body.enabled; }
+                  else { enabled = prev; toggleError = (o.body && o.body.error) || 'toggle failed'; }
+                })
+                .catch(() => { enabled = prev; toggleError = 'request failed'; });
             ">
+            <span class="t-danger" style="font-size:11px;display:block" x-show="toggleError" x-text="toggleError" aria-live="polite"></span>
           </td>
           <td>
-            <input type="radio" name="selected_agent" :checked="selected" @change="
+            <input type="radio" name="selected_agent" data-testid="agent-select-{{ a.name }}" :checked="selected" @change="
               const prev = selected; selectError = null;
               const fd = new FormData(); fd.append('name', '{{ a.name }}');
               reachyFetch('/agents/select', { method: 'POST', body: fd })
@@ -255,6 +261,10 @@
             ">
             <span class="t-danger" style="font-size:11px" x-show="selectError" x-text="selectError"></span>
           </td>
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="5">{{ empty_state('No agent backends registered.', 'Agent backends are discovered from the registry at startup — add one and restart the WebUI.', testid='agents-empty') }}</td>
         </tr>
       {% endfor %}
     </tbody>
@@ -309,6 +319,7 @@
         .catch(e => { result = { ok: false, error: 'request failed' }; busy = false; });
     " x-text="busy ? 'Executing live…' : '⚡ Direct Run (Sync)'"
       title="Executes the agent query immediately and displays the answer inline."></button>
+    <span class="muted" style="font-size:11px">may take up to ~60 s</span>
 
     <button class="btn btn--ghost" :disabled="busy" @click="
       busy = true; result = null;

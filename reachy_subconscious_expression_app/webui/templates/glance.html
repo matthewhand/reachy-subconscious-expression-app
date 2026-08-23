@@ -88,7 +88,6 @@
               :aria-selected="mode==='puppet' ? 'true' : 'false'"
               :disabled="busy || isPending()"
               title="Puppet tools pad (4) — overlay · usable in any mode"
-              :aria-pressed="puppetToolsOpen ? 'true' : 'false'"
               @click="selectMode('puppet')">
         <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-puppet">
@@ -226,9 +225,9 @@
               <span x-text="wakeDirty ? 'Save listening set ★' : 'Save listening set'"></span>
             </button>
             <button type="button" class="btn btn--ghost" data-testid="sleep-wake-inject"
-                    :disabled="wakeBusy || busy || isPending()"
+                    :disabled="wakeBusy || busy || isPending() || injectBusy"
                     @click="simulateWake()"
-                    title="LIVE: may start a real conversation">Inject wake (test)</button>
+                    title="LIVE: may start a real conversation">Inject wake (live)</button>
             <button type="button" class="btn" data-testid="sleep-wake-refresh"
                     :disabled="wakeBusy"
                     @click="refreshWakePad()"
@@ -293,9 +292,9 @@
         <p class="mode-panel__blurb">Conversation lives here.</p>
         <div class="simple-primary" data-testid="simple-primary-active"
              x-show="chatLive()" x-cloak>
-          <button type="button" class="btn btn--primary"
+          <button type="button" class="btn btn--primary" data-testid="active-hangup"
                   :disabled="hangBusyOuter()" @click="hangUpChat()"
-                  title="End conversation, keep awake">Hang up</button>
+                  title="End conversation, keep awake (H)">Hang up</button>
         </div>
 
         <div class="active-live" data-testid="active-live-card">
@@ -307,12 +306,6 @@
                   x-text="personaName || '…'"></span>
             <span class="muted text-meta active-live__hint" data-testid="active-live-hint"
                   x-text="activeHint()"></span>
-          </div>
-          <div class="active-live__actions stack-row" style="margin-top:8px">
-            <button type="button" class="btn" data-testid="active-hangup"
-                    :disabled="hangBusyOuter()"
-                    @click="hangUpChat()"
-                    title="End conversation, keep awake (H)">Hang up chat</button>
           </div>
           <div class="empty-state empty-state--compact" style="margin-top:8px"
                data-testid="active-live-empty"
@@ -367,7 +360,7 @@
           </span>
           <div x-show="guardEngaged && mode==='guard' && guardStreamErr" class="empty-state empty-state--compact t-danger"
                data-testid="guard-stream-error">
-            Stream failed — <button type="button" class="btn btn--small" @click="reloadStream()">Retry</button>
+            Stream failed — <button type="button" class="btn btn--small" data-testid="guard-stream-retry" @click="reloadStream()">Retry</button>
           </div>
           <div x-show="!guardEngaged" class="empty-state empty-state--compact"
                data-testid="guard-stream-waiting">Stream off until engaged.</div>
@@ -409,6 +402,7 @@
           <button type="button" class="btn" @click="pan('right')" data-testid="guard-pan-right"
                   :disabled="!guardEngaged || panBusy" title="Look right">Right</button>
           <span class="muted text-meta" data-testid="guard-pan-msg"
+                role="status" aria-live="polite"
                 x-show="panMsg || !guardEngaged || liveMode==='sleep'"
                 x-text="liveMode==='sleep' ? 'Wake or Active first — blocked in Sleep' : (!guardEngaged ? 'Pan when engaged' : (panMsg || ''))">Wake or Active first</span>
         </div>
@@ -431,7 +425,9 @@
           <button type="button" class="btn btn--small" data-testid="guard-pitch-level" :disabled="!guardEngaged || pitchBusy" @click="setHeadPitch(0)">Level</button>
           <button type="button" class="btn btn--small" data-testid="guard-pitch-down" :disabled="!guardEngaged || pitchBusy" @click="setHeadPitch(-15)">Down</button>
           <button type="button" class="btn btn--small btn--ghost" data-testid="guard-pitch-clear" :disabled="!guardEngaged || pitchBusy" @click="setHeadPitch(null)">Auto</button>
-          <span class="muted text-meta" data-testid="guard-pitch-msg" x-text="pitchMsg || (headPitch==null ? 'pitch: sweep' : ('pitch: ' + headPitch + '°'))"></span>
+          <span class="muted text-meta" data-testid="guard-pitch-msg"
+                role="status" aria-live="polite"
+                x-text="pitchMsg || (headPitch==null ? 'pitch: sweep' : ('pitch: ' + headPitch + '°'))"></span>
         </div>
 
         <div data-testid="guard-notify-toggle" class="stack-row" style="margin-top:10px">
@@ -760,10 +756,10 @@
               </div>
               <div class="stack-row">
                 <button type="button" class="btn" data-testid="puppet-reset-head"
-                        :disabled="busy || isPending() || guardEngaged || liveMode==='guard'"
+                        :disabled="busy || isPending() || motorBusy || guardEngaged || liveMode==='guard'"
                         @click="resetHead()" title="Blocked while Guard holds motors">Reset head</button>
                 <button type="button" class="btn" data-testid="puppet-stand"
-                        :disabled="busy || isPending() || guardEngaged || liveMode==='guard'"
+                        :disabled="busy || isPending() || motorBusy || guardEngaged || liveMode==='guard'"
                         @click="stand()" title="Blocked while Guard holds motors">Stand straight</button>
               </div>
               <div class="puppet-sim mode-panel__section" data-testid="puppet-sim">
@@ -772,10 +768,10 @@
                 </div>
                 <div class="stack-row">
                   <button type="button" class="btn btn--ghost" data-testid="simulate-wake-btn"
-                          :disabled="busy || isPending()" @click="simulateWake()"
+                          :disabled="busy || isPending() || injectBusy" @click="simulateWake()"
                           title="LIVE: may start a real conversation">Inject wake (real)</button>
                   <button type="button" class="btn btn--ghost" data-testid="simulate-text-btn"
-                          :disabled="busy || isPending()" @click="simulateText()"
+                          :disabled="busy || isPending() || injectBusy" @click="simulateText()"
                           title="Prompts for text · live control">Inject text (real)</button>
                 </div>
               </div>

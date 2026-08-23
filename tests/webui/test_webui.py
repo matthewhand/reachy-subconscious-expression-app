@@ -1535,7 +1535,7 @@ def test_fire_queues_when_motors_engaged():
     assert "function isKiosk()" in drag
     assert "if (isKiosk()) return;" in drag
     assert "syncCompactOverlay" in js
-    assert "ov.set('wakeup', true, { auto: true })" in js
+    assert "ov.set('modes', true, { auto: true })" in js
     assert "ov.set('guard', true, { auto: true })" in js
     assert "puppetOpen" in js
 

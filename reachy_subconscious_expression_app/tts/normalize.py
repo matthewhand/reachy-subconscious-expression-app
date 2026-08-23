@@ -76,16 +76,17 @@ def target() -> float:
     return _read()[1]
 
 
-def set_config(*, enabled: bool, target: float) -> bool:
+def set_config(*, enabled: bool | None = None, target: float | None = None) -> bool:
     """Persist the normalization config (atomic). Returns success.
 
-    ``target`` must be in ``(0, 1]``. A bad request is rejected (False),
-    leaving the prior file untouched. The sink picks the change up on its
-    next read.
+    Omitted keys keep their current persisted value. ``target`` must be in
+    ``(0, 1]``. A bad request is rejected (False), leaving the prior file
+    untouched. The sink picks the change up on its next read.
     """
+    cur_enabled, cur_target = _read()
     try:
-        en = bool(enabled)
-        tgt = float(target)
+        en = bool(enabled) if enabled is not None else cur_enabled
+        tgt = float(target) if target is not None else cur_target
     except (TypeError, ValueError):
         return False
     if not (0.0 < tgt <= 1.0):

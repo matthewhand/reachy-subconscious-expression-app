@@ -7,10 +7,12 @@
   --accent: #ffb86c;
   --accent-dim: #5f4a30;
   --ok: #84d68a;
+  --ok-dim: #2d5a35;
   --warn: #ca8a04;
   --wip: #f9c66b;
   --todo: #5a607a;
   --blocked: #ff6b7a;
+  --blocked-dim: #5a2d2d;
   --border: #2a2f3d;
   --radius: 8px;
   --radius-sm: 4px;
@@ -24,7 +26,7 @@
   --state-sleeping: var(--muted);
   --state-idle: var(--muted);
   --state-listening: #2563eb;
-  --state-conversing: var(--ok, #4ade80);
+  --state-conversing: var(--ok, #84d68a);
   --state-animating: #7c3aed;
   --state-blocked: var(--blocked);
   --state-error: var(--blocked);
@@ -40,7 +42,7 @@ header {
   padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--bg-2);
   flex-wrap: wrap; gap: 8px;
   /* Keep e-stop / dual-audio reachable while scrolling long Puppet/Guard panels. */
-  position: sticky; top: 0; z-index: 1000;
+  position: sticky; top: 0; z-index: 40;
 }
 .brand {
   display: flex; align-items: baseline; gap: 6px;
@@ -66,6 +68,12 @@ header {
   animation: none; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 @media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
   .ws-dot, .noise-dot--loud { animation: none; }
 }
 
@@ -76,7 +84,7 @@ header {
   font-size: 11px; background: var(--bg-3); border: 1px solid var(--border);
   color: var(--fg);
 }
-.chip--awake { color: var(--ok); border-color: #2d5a35; }
+.chip--awake { color: var(--ok); border-color: var(--ok-dim); }
 .chip--sleeping { color: var(--muted); }
 .chip--quiet { color: var(--accent); border-color: var(--accent-dim); }
 .chip--persona { color: var(--info); border-color: var(--info-dim); }
@@ -87,8 +95,8 @@ header {
 a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
 .chip--last-announce { color: var(--muted); border-color: var(--border); max-width: 14em; }
 .chip--voice { color: var(--fg); }
-.chip--milestone { color: var(--wip); border-color: #5f4a30; }
-.chip--guard { color: var(--wip); border-color: #5f4a30; }
+.chip--milestone { color: var(--wip); border-color: var(--accent-dim); }
+.chip--guard { color: var(--wip); border-color: var(--accent-dim); }
 .chip--quiet-off { opacity: 0.65; cursor: pointer; }
 .chip--quiet { cursor: pointer; }
 .chip--estop-pending {
@@ -102,7 +110,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   50% { opacity: 0.55; }
 }
 .chip--estop {
-  color: var(--blocked); border-color: #5a2d2d; background: #2a1518;
+  color: var(--blocked); border-color: var(--blocked-dim); background: #2a1518;
   font-weight: 600;
 }
 .topbar-icon-label { display: none; }
@@ -129,9 +137,9 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   border-radius: 4px; display: block; background: var(--bg);
 }
 .chip--state-listening { color: var(--state-listening); border-color: #1e3a5f; }
-.chip--state-conversing { color: var(--state-conversing); border-color: #2d5a35; }
+.chip--state-conversing { color: var(--state-conversing); border-color: var(--ok-dim); }
 .chip--state-animating { color: var(--state-animating); border-color: #3b2a5c; }
-.chip--state-error { color: var(--blocked); border-color: #5a2d2d; }
+.chip--state-error { color: var(--blocked); border-color: var(--blocked-dim); }
 .chip--state-sleeping { color: var(--muted); }
 
 /* Skip link — keyboard-only progressive entry past dense chrome */
@@ -246,7 +254,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   flex: 1 1 10em;
   min-width: 0;
 }
-.sleep-wake-route--chat { color: var(--accent, #7eb6ff); }
+.sleep-wake-route--chat { color: var(--accent, #ffb86c); }
 .sleep-wake-route--guard { color: var(--ok); }
 .sleep-wake-route--help { color: var(--wip, #e6c07b); }
 .sleep-wake-route--ha_assist { color: var(--muted); font-style: italic; }
@@ -257,7 +265,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
 .sleep-wake-default-badge {
   display: inline-block;
   font-size: 11px; font-weight: 700;
-  color: var(--accent, #7eb6ff);
+  color: var(--accent, #ffb86c);
   letter-spacing: 0.02em;
 }
 .sleep-wake-row--guard.sleep-wake-row--armed {
@@ -388,18 +396,18 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   letter-spacing: 0.4px; padding: 4px 8px; border-radius: 10px;
   border: 1px solid var(--border); color: var(--muted);
 }
-.topbar-ws--ok { color: var(--ok); border-color: #2d5a35; }
-.topbar-ws--down { color: var(--blocked, #ff6b7a); border-color: #5a2d2d; }
+.topbar-ws--ok { color: var(--ok); border-color: var(--ok-dim); }
+.topbar-ws--down { color: var(--blocked, #ff6b7a); border-color: var(--blocked-dim); }
 .topbar-audio-btn {
   font-size: 11px; padding: 8px 10px; line-height: 1.2;
   font-family: var(--mono); white-space: nowrap;
   min-height: 44px;
 }
 .topbar-audio-btn--on {
-  color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08);
+  color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.08);
 }
 .topbar-audio-btn--mid {
-  color: var(--wip, #f9c66b); border-color: #5f4a30;
+  color: var(--wip, #f9c66b); border-color: var(--accent-dim);
 }
 .topbar-audio-btn--off {
   color: var(--fg); border-color: var(--muted); opacity: 0.92;
@@ -414,7 +422,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
   font-size: 10px; padding: 8px 8px; line-height: 1.2;
   font-family: var(--mono); white-space: nowrap; min-height: 44px;
   opacity: 0.85; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0;
-  color: var(--accent, #7eb6ff); text-decoration: none;
+  color: var(--accent, #ffb86c); text-decoration: none;
 }
 .topbar-announce .topbar-audio-btn:first-child {
   border-top-right-radius: 0; border-bottom-right-radius: 0;
@@ -456,7 +464,7 @@ a.chip--persona:hover { border-color: var(--info); opacity: 0.95; }
 .topbar-sfx__link {
   display: block; padding: 10px 12px 8px; font-size: 11px;
   border-top: 1px solid var(--border); margin-top: 4px;
-  color: var(--accent, #7eb6ff);
+  color: var(--accent, #ffb86c);
 }
 /* live ambient-noise ticker — colour comes inline from noiseColor() */
 .noise-ticker {
@@ -632,13 +640,13 @@ footer {
   font-size: 12px; font-family: var(--mono); border: 1px solid var(--border);
   background: var(--bg-3);
 }
-.badge.on-device { color: var(--ok); border-color: #2d5a35; }
-.badge.cloud { color: #7eb6ff; border-color: #2d4a6a; }
+.badge.on-device { color: var(--ok); border-color: var(--ok-dim); }
+.badge.cloud { color: var(--info); border-color: var(--info-dim); }
 .badge.switch { color: var(--accent); border-color: var(--accent-dim); }
 /* status badges (UX pass 3): a row's active/inactive state in the same
    severity palette the chips use — `selected` is the live one (ok-green),
    `available` is dimmed. Replaces bare bold/plain status text. */
-.badge.badge--selected { color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08); }
+.badge.badge--selected { color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.08); }
 .badge.badge--available { color: var(--muted); }
 
 /* ---------- M108 — unified feature-state badge vocabulary ----------
@@ -656,7 +664,7 @@ footer {
 }
 /* active — running / enabled / healthy (green) */
 .badge.badge--active {
-  color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.08);
+  color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.08);
 }
 /* idle — configured but toggled off / not the live pick (amber) */
 .badge.badge--idle {
@@ -824,19 +832,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   background: var(--bg-2); border: 1px solid var(--border);
 }
 .mode-shell__status--error {
-  color: var(--blocked); border-color: #5a2d2d;
+  color: var(--blocked); border-color: var(--blocked-dim);
   background: rgba(214, 132, 132, 0.10);
 }
 .mode-shell__status--switching {
-  color: var(--wip); border-color: #5f4a30;
+  color: var(--wip); border-color: var(--accent-dim);
   background: rgba(255, 184, 108, 0.10);
 }
 .mode-shell__status--context {
   /* default strip — panel + tip context */
 }
-.mode-panel__config-link { color: var(--accent, #7eb6ff); text-decoration: underline; }
+.mode-panel__config-link { color: var(--accent, #ffb86c); text-decoration: underline; }
 .mode-panel__config-link:hover { color: var(--fg); }
-.mode-panel__links a { color: var(--accent, #7eb6ff); }
+.mode-panel__links a { color: var(--accent, #ffb86c); }
 .mode-panel__hint { margin: 6px 0 0; }
 .mode-tab--tools { border-style: dashed; }
 .mode-tab__badge--tools {
@@ -847,7 +855,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
 }
 .guard-engaged-pill--on {
-  color: var(--ok); border-color: #2d5a35; background: rgba(132, 214, 138, 0.12);
+  color: var(--ok); border-color: var(--ok-dim); background: rgba(132, 214, 138, 0.12);
 }
 .guard-engaged-pill--off { color: var(--muted); }
 .mode-tabs {
@@ -1117,7 +1125,7 @@ a.routing-chip--link {
   text-decoration: none; color: inherit; cursor: pointer;
 }
 a.routing-chip--link:hover {
-  border-color: var(--accent, #7eb6ff);
+  border-color: var(--accent, #ffb86c);
 }
 .t-muted { color: var(--muted); }
 
@@ -1468,7 +1476,7 @@ select.setting-control {
   /* Always-visible emergency STOP strip on phones */
   .topbar-actions .btn-estop {
     position: sticky; bottom: 0;
-    z-index: 1001;
+    z-index: 50;
     min-height: 48px;
     box-shadow: 0 -4px 16px rgba(0,0,0,0.45);
   }
@@ -2113,6 +2121,10 @@ nav.subnav[data-testid="settings-subnav"] .nav-back {
     grid-column: 1 / -1;
     grid-row: 2;
     justify-self: stretch;
+  }
+  html .puppet-overlay.puppet-slideout,
+  html [data-testid="panel-puppet"].puppet-slideout {
+    top: 112px;
   }
 }
 @media (max-width: 600px) {
@@ -3911,3 +3923,6 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays
     font-size: 11px;
   }
 }
+
+html:not([data-stage="kiosk"]) .sensor-strip__dock-btns,
+html:not([data-stage="kiosk"]) .sensor-strip__dock-volume { display: none; }

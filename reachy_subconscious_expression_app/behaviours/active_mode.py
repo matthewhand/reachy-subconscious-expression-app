@@ -45,7 +45,7 @@ from ..core.state_paths import persistent_path
 log = logging.getLogger("active_mode")
 
 # DEFAULT OFF — unprompted listening/talking must be opted into.
-DEFAULT_ENABLED = True
+DEFAULT_ENABLED = False
 # The breach must LAND in at least this band to fire. "normal" ignores the
 # silent<->quiet drift of an idle room (HVAC, a fan) while still catching a clear
 # spoken word; tune down to "quiet" for a hair-trigger.
@@ -72,8 +72,8 @@ def _rank(level: str) -> int:
         return 0
 
 
-def _read() -> tuple[bool, str, float, float]:
-    """(enabled, min_level, presence_grace_s, cooldown_s) from file, or defaults.
+def _read() -> tuple[bool, str, float, float, bool]:
+    """(enabled, min_level, presence_grace_s, cooldown_s, dance) from file, or defaults.
 
     A malformed/missing file reads back as the defaults (active mode OFF) so a
     corrupt config can never make the robot start talking on its own."""
@@ -127,19 +127,21 @@ def dance_on_person_detection() -> bool:
     return _read()[4]
 
 
-def set_config(*, enabled: bool, min_level: str,
-               presence_grace_s: float, cooldown_s: float,
+def set_config(*, enabled: bool | None = None, min_level: str | None = None,
+               presence_grace_s: float | None = None, cooldown_s: float | None = None,
                dance_on_person_detection: bool | None = None) -> bool:
     """Persist the active-mode config (atomic). Returns success.
 
-    ``min_level`` must be a known band; ``presence_grace_s`` > 0; ``cooldown_s``
-    >= 0. A bad request is rejected (False), leaving the prior file untouched."""
+    Omitted keys keep their current persisted value. ``min_level`` must be a
+    known band; ``presence_grace_s`` > 0; ``cooldown_s`` >= 0. A bad request
+    is rejected (False), leaving the prior file untouched."""
+    cur = _read()
     try:
-        en = bool(enabled)
-        lvl = str(min_level)
-        grace = float(presence_grace_s)
-        cooldown = float(cooldown_s)
-        dance = bool(dance_on_person_detection) if dance_on_person_detection is not None else DANCE_ON_PERSON_DETECTION_DEFAULT
+        en = bool(enabled) if enabled is not None else cur[0]
+        lvl = str(min_level) if min_level is not None else cur[1]
+        grace = float(presence_grace_s) if presence_grace_s is not None else cur[2]
+        cooldown = float(cooldown_s) if cooldown_s is not None else cur[3]
+        dance = bool(dance_on_person_detection) if dance_on_person_detection is not None else cur[4]
     except (TypeError, ValueError):
         return False
     if lvl not in NOISE_LEVELS or grace <= 0 or cooldown < 0:

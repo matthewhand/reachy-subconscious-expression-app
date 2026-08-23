@@ -342,6 +342,7 @@
     killMsg: null,
     killPending: false,
     hangBusy: false,
+    quietBusy: false,
     audioBusy: false,
     audioMsg: null,
     audioMsgOk: false,
@@ -482,6 +483,8 @@
       }
     },
     async toggleQuiet() {
+      if (this.quietBusy) return;
+      this.quietBusy = true;
       const q = this.wsState && this.wsState.header && this.wsState.header.quiet_mode;
       const active = !!(q && q.active);
       try {
@@ -505,6 +508,8 @@
         }
       } catch (e) {
         this._flashAudio('Quiet toggle failed', false);
+      } finally {
+        this.quietBusy = false;
       }
     },
     cycleSfx() {
@@ -813,6 +818,8 @@
        the detail list on click. */
     showNotifModal: false,
     notifItems: [],
+    notifErr: null,
+    ackBusyId: null,
     _url(p) {
       try {
         const u = new URL(p, location.origin);
@@ -831,7 +838,11 @@
         const r = await this._fetch('/notify/pending');
         const j = await r.json();
         this.notifItems = (j && j.items) || [];
-      } catch (e) { this.notifItems = []; }
+        this.notifErr = null;
+      } catch (e) {
+        this.notifItems = [];
+        this.notifErr = 'Could not load notifications';
+      }
     },
     closeNotifs() {
       this.showNotifModal = false;
@@ -840,6 +851,8 @@
       });
     },
     async ackNotif(id) {
+      if (this.ackBusyId != null) return;
+      this.ackBusyId = id;
       try {
         const fd = new FormData();
         fd.append('id', id);
@@ -847,7 +860,12 @@
         const r = await this._fetch('/notify/pending');
         const j = await r.json();
         this.notifItems = (j && j.items) || [];
-      } catch (e) {}
+        this.notifErr = null;
+      } catch (e) {
+        this.notifErr = 'Could not ack notification';
+      } finally {
+        this.ackBusyId = null;
+      }
     },
     /* Alpine binds this for init()/methods; attribute-style init eval uses window. */
     init() {
@@ -1218,7 +1236,7 @@
         <span class="topbar-icon-label">Settings</span>
       </a>
       <details class="topbar-cheatsheet">
-        <summary class="btn topbar-icon-btn topbar-cheatsheet__sum" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></summary>
+        <summary class="btn topbar-icon-btn topbar-cheatsheet__sum" data-testid="topbar-cheatsheet-toggle" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></summary>
         <span class="chip chip--hotkeys muted" data-testid="topbar-hotkey-legend"
               title="Keyboard shortcuts when not typing (1–4 modes on Home only)">
           E stop · H hangup · 1–4 Home · N announce · X sfx · Q quiet · B notifs
@@ -1237,7 +1255,7 @@
       </button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
-            :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
+            :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killMsg.indexOf('offline') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
       </div>
     </div>
 
@@ -1268,6 +1286,7 @@
         <button type="button" class="chip chip--quiet"
                 data-testid="topbar-quiet-chip"
                 @click="toggleQuiet()"
+                :disabled="quietBusy"
                 :title="'Quiet mode active — ' + quietChipLabel() + ' — click to clear (Q)'"
                 :aria-label="'Clear quiet mode: ' + quietChipLabel()"
                 x-text="quietChipLabel()"></button>
@@ -1276,6 +1295,7 @@
         <button type="button" class="chip chip--quiet-off"
                 data-testid="topbar-quiet-enable"
                 @click="toggleQuiet()"
+                :disabled="quietBusy"
                 title="Quiet 30 min — batch non-critical announces (Q)"
                 aria-label="Enable quiet mode 30 minutes">Quiet 30m</button>
       </template>
@@ -1336,7 +1356,10 @@
                 x-ref="notifClose"
                 @click="closeNotifs()" style="margin-left:auto" aria-label="Close notifications">Close</button>
       </div>
-      <div x-show="!notifItems || notifItems.length === 0" class="empty-state empty-state--compact">
+      <div x-show="notifErr" class="empty-state empty-state--compact t-danger" role="status" aria-live="polite">
+        <span x-text="notifErr"></span>
+      </div>
+      <div x-show="!notifErr && (!notifItems || notifItems.length === 0)" class="empty-state empty-state--compact">
         No pending notifications right now.
       </div>
       <template x-for="n in notifItems" :key="n.id">
@@ -1350,6 +1373,8 @@
             <span x-text="n.source || ''"></span>
             <span x-text="n.received_at ? new Date(n.received_at*1000).toLocaleTimeString() : ''"></span>
             <button type="button" class="btn btn--small" @click="ackNotif(n.id)"
+                    :disabled="ackBusyId === n.id"
+                    data-testid="topbar-notif-ack"
                     style="margin-left:auto">Ack</button>
           </div>
         </div>

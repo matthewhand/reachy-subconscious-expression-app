@@ -97,7 +97,7 @@
     async save(s) {
       s._busy = true; s._msg = '';
       const body = {};
-      s.fields.forEach(f => body[f.name] = s.value[f.name]);
+      s.fields.forEach(f => { if (!(f.enabled_by && !s.value[f.enabled_by])) body[f.name] = s.value[f.name]; });
       try {
         const r = await reachyFetch('/config/' + s.key, {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -161,17 +161,17 @@
                   <span x-text="f.label"></span>
                 </label>
                 <label x-show="f.type === 'number'"
-                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
                        :style="(f.enabled_by && !s.value[f.enabled_by]) ? 'opacity:0.5' : ''">
                   <span x-text="f.label"></span>
                   <input type="number" class="setting-control setting-control--narrow"
-                         :min="f.min" :step="f.step || 1"
+                         :min="f.min" :max="f.max" :step="f.step || 1"
                          x-model.number="s.value[f.name]"
                          :disabled="f.enabled_by && !s.value[f.enabled_by]"
                          :data-testid="s.key + '-' + f.name">
                 </label>
                 <label x-show="f.type === 'choice'"
-                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
+                       style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)">
                   <span x-text="f.label"></span>
                   <select class="setting-control" x-model="s.value[f.name]"
                           @change="s.auto_save && save(s)"
@@ -189,7 +189,7 @@
             <button type="button" class="btn btn--ghost" x-show="s.resettable" :disabled="s._busy"
                     :title="s._busy ? 'Working…' : ''"
                     @click="reset(s)" :data-testid="s.key + '-reset'">Reset to default</button>
-            <span style="font-size:11px;color:#888" x-text="s._msg" aria-live="polite"></span>
+            <span style="font-size:11px;color:var(--muted)" x-text="s._msg" aria-live="polite"></span>
           </div>
         </div>
       </template>
@@ -198,8 +198,8 @@
   </details>
   {% endmacro %}
 
-  <!-- ===== Audio & voice ===== (antenna + mood micro-expressions registry
-       cards, plus the bespoke quiet-mode and night-volume panels). -->
+  <!-- ===== Audio & voice ===== (antenna registry card, plus the bespoke
+       quiet-mode and night-volume panels). -->
   {% call section("audio", "Audio & voice", panels=2) %}
 
   <!-- Quiet mode (moved here from the Signals and Behaviours tabs so it has
@@ -226,7 +226,7 @@
         try {
           const r = await reachyFetch('/notify/quiet', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ seconds: Math.max(1, Math.round(parseFloat(this.minutes) * 60)) }) });
+            body: JSON.stringify({ seconds: Math.max(1, Math.round((parseFloat(this.minutes) || 1) * 60)) }) });
           const b = await r.json().catch(() => ({}));
           if (!r.ok || b.ok === false) { this.msg = b.error || 'quiet failed'; return; }
           this.msg = 'quiet on'; setTimeout(() => { if (this.msg) this.msg = ''; }, 4000); await this.load();
@@ -263,7 +263,7 @@
         <span class="muted" style="font-size:11px" x-show="active && remaining != null"
               x-text="'~' + Math.round(remaining/60) + ' min left'"></span>
       </div>
-      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)">
         minutes
         <input type="number" class="setting-control setting-control--narrow" min="1" step="1"
                x-model="minutes" data-testid="quiet-minutes">
@@ -273,7 +273,7 @@
               x-text="active ? 'Extend for ' + minutes + ' min' : 'Quiet for ' + minutes + ' min'"></button>
       <button type="button" class="btn" @click="disable()" data-testid="quiet-disable" x-show="active"
               :disabled="quietBusy">Turn off</button>
-      <span style="font-size:11px;color:#888" x-text="msg" aria-live="polite"></span>
+      <span style="font-size:11px;color:var(--muted)" x-text="msg" aria-live="polite"></span>
     </div>
   </div>
 
@@ -292,6 +292,7 @@
       end: '07:00',
       volume_pct: 20,
       msg: '',
+      saving: false,
       poll: null,
       async load(full) {
         try {
@@ -309,6 +310,7 @@
       },
       async save() {
         this.msg = '';
+        this.saving = true;
         try {
           const r = await reachyFetch('/night_volume', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -323,6 +325,7 @@
             await this.load(true);
           } else { this.msg = b.error || 'rejected'; }
         } catch (e) { this.msg = 'save failed'; }
+        finally { this.saving = false; }
       },
       phaseClass(p) {
         return { day:'badge badge--state badge--active', night:'badge badge--state badge--idle', disabled:'badge badge--state badge--off' }[p] || 'badge badge--state badge--unconfigured';
@@ -362,27 +365,28 @@
         <input type="checkbox" x-model="enabled" data-testid="night-volume-enabled">
         <span>Night-time volume</span>
       </label>
-      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
              :style="!enabled ? 'opacity:0.5' : ''">
         from
         <input type="time" class="setting-control" x-model="start" :disabled="!enabled"
                data-testid="night-volume-start">
       </label>
-      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
              :style="!enabled ? 'opacity:0.5' : ''">
         to
         <input type="time" class="setting-control" x-model="end" :disabled="!enabled"
                data-testid="night-volume-end">
       </label>
-      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#888"
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
              :style="!enabled ? 'opacity:0.5' : ''">
         night volume %
         <input type="number" class="setting-control setting-control--narrow"
                min="0" max="100" step="5" x-model.number="volume_pct"
                :disabled="!enabled" data-testid="night-volume-pct">
       </label>
-      <button type="button" class="btn" @click="save()" data-testid="night-volume-save">Save</button>
-      <span style="font-size:11px;color:#888" x-text="msg" data-testid="night-volume-msg" aria-live="polite"></span>
+      <button type="button" class="btn" @click="save()" data-testid="night-volume-save"
+              :disabled="saving" x-text="saving ? 'saving…' : 'Save'"></button>
+      <span style="font-size:11px;color:var(--muted)" x-text="msg" data-testid="night-volume-msg" aria-live="polite"></span>
     </div>
   </div>
   {% endcall %}
@@ -451,6 +455,7 @@
             $el.querySelector('input[name=key]').value = '';
           } else { error = (o.body && o.body.error) || 'save failed'; }
         })
+        .catch(() => { busy = false; error = 'save failed — network error'; })
     ">
       <table>
         <tbody>
@@ -510,6 +515,7 @@
               headers: { 'Content-Type': 'application/json' }, body: '{}' })
             .then(r => r.json())
             .then(d => { testing = false; testResult = d; })
+            .catch(() => { testing = false; testResult = { ok: false, error: 'test failed — network error' }; })
         "><span x-text="testing ? 'checking...' : 'Test endpoint'"></span></button>
         <span class="saved-flash" x-show="saved" x-transition aria-live="polite">✓ saved at <span x-text="savedAt"></span> — live now</span>
         <span class="t-danger" style="font-size:12px" x-show="error" x-text="error" aria-live="polite"></span>
@@ -523,8 +529,8 @@
   {% include "_guard_gallery_browser.html" %}
   {% endcall %}
 
-  <!-- ===== Behaviour ===== (auto-sleep + notification-LLM registry cards +
-       the bespoke power panel). -->
+  <!-- ===== Behaviour ===== (auto-sleep, mood micro-expressions +
+       notification-LLM registry cards + the bespoke power panel). -->
   {% call section("behaviour", "Behaviour", panels=1) %}
 
   <!-- Power panel (M70 follow-up). Bespoke like night volume above: a live
@@ -539,6 +545,7 @@
       profile: null,
       override: 'auto',
       msg: '',
+      saving: false,
       poll: null,
       async load(full) {
         try {
@@ -559,6 +566,7 @@
       },
       async save() {
         this.msg = '';
+        this.saving = true;
         try {
           const r = await reachyFetch('/power', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -567,6 +575,7 @@
           if (r.ok && b.ok) { this.msg = 'saved ✓'; setTimeout(() => { if (this.msg === 'saved ✓') this.msg = ''; }, 4000); await this.load(true); }
           else { this.msg = b.error || 'rejected'; }
         } catch (e) { this.msg = 'save failed'; }
+        finally { this.saving = false; }
       },
       powerClass(s) { return { ac:'badge badge--state badge--active', battery:'badge badge--state badge--idle' }[s] || 'badge badge--state badge--unconfigured'; },
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
@@ -606,8 +615,9 @@
                data-testid="power-override-battery">
         <span>Force battery</span>
       </label>
-      <button type="button" class="btn" @click="save()" data-testid="power-save">Save</button>
-      <span style="font-size:11px;color:#888" x-text="msg" data-testid="power-msg" aria-live="polite"></span>
+      <button type="button" class="btn" @click="save()" data-testid="power-save"
+              :disabled="saving" x-text="saving ? 'saving…' : 'Save'"></button>
+      <span style="font-size:11px;color:var(--muted)" x-text="msg" data-testid="power-msg" aria-live="polite"></span>
     </div>
   </div>
   {% endcall %}
@@ -625,11 +635,13 @@
          busy: false,
          err: '',
          async load() {
+           this.err = '';
            try {
              const b = await (await reachyFetch('/urgent_media')).json();
              this.haOk = !!b.ha_configured;
              this.players = b.players || [];
              this.selected = b.entity_ids || [];
+             this.err = '';
            } catch (e) { this.err = 'Failed to load HA media players'; }
          },
          isOn(id) { return this.selected.indexOf(id) >= 0; },
@@ -646,6 +658,7 @@
              const b = await r.json();
              if (r.ok && b.ok) {
                this.selected = b.entity_ids || next;
+               this.err = '';
                this.msg = 'saved ✓';
                setTimeout(() => { if (this.msg === 'saved ✓') this.msg = ''; }, 4000);
              } else { this.msg = b.error || 'rejected'; }
@@ -660,7 +673,7 @@
         are playing, then resume after TTS. Needs HA_URL + HA_TOKEN.</p>
     </div>
     <div class="setting-row__controls" style="flex-direction:column;align-items:flex-end;gap:8px">
-      <p class="muted" style="font-size:12px;margin:0" x-show="!haOk"
+      <p class="muted" style="font-size:12px;margin:0" x-show="!haOk && !err"
          data-testid="urgent-media-no-ha">Home Assistant is not configured.</p>
       <p class="muted" style="font-size:12px;margin:0" x-show="haOk && players.length === 0">
         No media_player entities from HA.</p>
@@ -677,7 +690,7 @@
           </label>
         </template>
       </div>
-      <span style="font-size:11px;color:#888" x-text="msg || err" aria-live="polite"></span>
+      <span style="font-size:11px;color:var(--muted)" x-text="msg || err" aria-live="polite"></span>
     </div>
   </div>
   {% endcall %}

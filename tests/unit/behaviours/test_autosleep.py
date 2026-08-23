@@ -47,6 +47,23 @@ def test_set_config_rejects_bad_types():
     assert autosleep.set_config(enabled=True, idle_s="abc") is False
 
 
+def test_set_config_partial_keeps_other_key():
+    assert autosleep.set_config(enabled=True, idle_s=60) is True
+    assert autosleep.set_config(idle_s=30) is True          # enabled unchanged
+    assert autosleep.config() == (True, 30.0)
+    assert autosleep.set_config(enabled=False) is True      # idle_s unchanged
+    assert autosleep.config() == (False, 30.0)
+    assert json.loads(autosleep.AUTOSLEEP_FILE.read_text()) == {
+        "enabled": False, "idle_s": 30.0}
+
+
+def test_set_config_partial_still_validates_provided_idle():
+    autosleep.set_config(enabled=True, idle_s=60)
+    assert autosleep.set_config(idle_s=0) is False
+    assert autosleep.set_config(idle_s="abc") is False
+    assert autosleep.config() == (True, 60.0)               # untouched
+
+
 def test_corrupt_file_falls_back_to_default():
     autosleep.AUTOSLEEP_FILE.write_text("{not json")
     assert autosleep.config() == (False, autosleep.DEFAULT_IDLE_S)

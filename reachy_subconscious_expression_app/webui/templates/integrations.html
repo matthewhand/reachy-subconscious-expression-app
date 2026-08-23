@@ -316,7 +316,7 @@
 
     {# --- inbound: monitor channels for incoming messages ---------------- #}
     <div data-testid="slack-monitor-panel" x-data='{
-           channels: [], note: "", loading: false, err: "", busyId: "",
+           channels: [], note: "", loading: false, err: "", saveErr: "", busyId: "",
            async load() {
              this.loading = true; this.err = ""; this.note = "";
              try {
@@ -328,15 +328,16 @@
              this.loading = false;
            },
            async save(ch, monitor) {
-             this.busyId = ch.id;
+             this.busyId = ch.id; this.saveErr = "";
              try {
                const r = await reachyFetch("/integrations/slack/monitor", {
                  method: "POST", headers: { "Content-Type": "application/json" },
                  body: JSON.stringify({ channel_id: ch.id, name: ch.name, monitor: monitor, policy: ch.policy || "all" }),
                });
                const b = await r.json();
-               if (r.ok && b.ok) ch.monitor = monitor;
-             } catch (e) {}
+               if (r.ok && b.ok) { ch.monitor = monitor; }
+               else { this.saveErr = (b && b.error) || ("update failed (" + r.status + ")"); }
+             } catch (e) { this.saveErr = "update failed"; }
              this.busyId = "";
            },
          }' x-init="load()"
@@ -388,6 +389,10 @@
           </tbody>
         </table>
       </div>
+      <p class="t-danger" style="font-size:11px;margin:8px 0 0" x-show="saveErr" x-cloak
+         data-testid="slack-monitor-save-error">
+        <span x-text="'Could not update monitor: ' + saveErr"></span>
+      </p>
     </div>
 
     {# token set/rotate modal — shared, keyed by tokenModal #}

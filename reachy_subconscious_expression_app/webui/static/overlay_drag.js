@@ -56,6 +56,7 @@
 
   function applyPos(el, pos) {
     el.style.position = "fixed";
+    el.style.zIndex = "20";
     el.style.left = pos.left + "px";
     el.style.top = pos.top + "px";
     el.style.right = "auto";
@@ -65,6 +66,7 @@
   function applySize(el, size) {
     const s = Math.round(size);
     el.style.position = "fixed";
+    el.style.zIndex = "20";
     el.style.width = s + "px";
     el.style.height = s + "px";
     el.style.minWidth = s + "px";
@@ -79,6 +81,7 @@
       ? width
       : Math.round(Math.min(spec.maxH, Math.max(spec.minH, h)));
     el.style.position = "fixed";
+    el.style.zIndex = "20";
     el.style.width = width + "px";
     el.style.height = height + "px";
     el.style.maxWidth = "none";

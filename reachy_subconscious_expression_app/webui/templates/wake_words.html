@@ -6,9 +6,12 @@
   <h2>Wake words</h2>
   <p class="muted">Bundled on-device wake-word models (engine configurable via selector above: pymicro_wakeword TFLite or pyopen_wakeword ONNX). The guardian's listener loads every Listening model simultaneously and any of them can wake the robot.</p>
   <p class="muted">
-    Toggle Listening on/off per word, pick default, choose engine, and tune per-model detection threshold (higher = stricter/less sensitive; default 0.98 very high bar).
-    Saves persist to the file-backed listening set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian reloads the
-    listener live (typically &lt;2&nbsp;s, no restart). Thresholds are the new base the sleep curve raises from. Precedence for the listening set: this page's saved set
+    Toggle Listening on/off per word, pick default, choose engine. Per-model detection thresholds are
+    shown for reference only — they are display-only estimates (higher = stricter/less sensitive) and are
+    not editable or stored yet; the model defaults apply.
+    The saveable control is the armed listening set: saves persist to the file-backed set (<code>~/.local/state/reachy/wake-armed.json</code>) and the running guardian reloads the
+    listener live (typically &lt;2&nbsp;s, no restart).
+    Precedence for the listening set: this page's saved set
     &gt; the <code>REACHY_WAKE_MODELS</code> env var &gt; the built-in default set.
     Library pref saved with it. Current listening source: <code data-testid="wake-armed-source">{{ armed_source }}</code>.
     <code>stop</code> is always loaded as the stop-word, never toggleable.
@@ -31,6 +34,7 @@
     library_source: '{{ library_source }}',
     msg: '',
     ok: null,
+    busy: false,
     isArmed(n) { return this.armed.includes(n) },
     toggle(n) {
       if (this.isArmed(n)) {
@@ -42,7 +46,8 @@
       }
     },
     async save() {
-      this.msg = ''; this.ok = null;
+      if (this.busy) return;
+      this.msg = ''; this.ok = null; this.busy = true;
       try {
         // Thresholds are NOT persisted yet — do not POST them or claim they apply.
         const r = await reachyFetch('/wake_words/armed', { method: 'POST',
@@ -61,6 +66,7 @@
           window.location.reload();
         }
       } catch (e) { this.ok = false; this.msg = 'save failed'; }
+      finally { this.busy = false; }
     },
     async changeLibrary(ev) {
       const next = (ev && ev.target && ev.target.value) || this.library;
@@ -224,8 +230,9 @@
 
   <div class="actions">
     <button type="button" class="btn btn--primary" @click="save()"
-            :disabled="armed.length === 0"
+            :disabled="busy || armed.length === 0"
             :title="armed.length === 0 ? 'Keep at least one word on Listening' : ''"
+            x-text="busy ? 'saving…' : 'Save listening set'"
             data-testid="wake-save">Save listening set</button>
     <span class="t-danger" style="font-size:12px" x-show="armed.length === 0"
           data-testid="wake-empty-warn">Keep at least one word on Listening</span>

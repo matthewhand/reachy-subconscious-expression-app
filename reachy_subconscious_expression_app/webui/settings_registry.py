@@ -40,6 +40,7 @@ class Field:
     type: str                       # "bool" | "number" | "choice"
     label: str
     min: Optional[float] = None
+    max: Optional[float] = None
     step: Optional[float] = None
     # When set, this field is greyed/disabled unless the named bool field is on
     # (e.g. ``idle_s`` is only meaningful while ``enabled`` is true).
@@ -160,11 +161,18 @@ def _autosleep_get() -> dict:
 
 def _autosleep_put(v: dict) -> tuple[bool, str]:
     from ..behaviours import autosleep
+    if not isinstance(v, dict) or not v:
+        return False, "expected {enabled: bool, idle_s: number > 0}"
+    kw: dict = {}
     try:
-        ok = autosleep.set_config(enabled=bool(v["enabled"]), idle_s=float(v["idle_s"]))
-        return (ok, "" if ok else "idle_s must be a positive number")
+        if "enabled" in v:
+            kw["enabled"] = bool(v["enabled"])
+        if "idle_s" in v:
+            kw["idle_s"] = float(v["idle_s"])
     except (KeyError, TypeError, ValueError):
         return False, "expected {enabled: bool, idle_s: number > 0}"
+    ok = autosleep.set_config(**kw)
+    return (ok, "" if ok else "idle_s must be a positive number")
 
 
 def _guard_boot_get() -> dict:
@@ -452,11 +460,18 @@ def _audio_normalize_get() -> dict:
 
 def _audio_normalize_put(v: dict) -> tuple[bool, str]:
     from ..tts import normalize
+    if not isinstance(v, dict) or not v:
+        return False, "expected {enabled: bool, target: number in (0, 1]}"
+    kw: dict = {}
     try:
-        ok = normalize.set_config(enabled=bool(v["enabled"]), target=float(v["target"]))
-        return (ok, "" if ok else "target must be in (0, 1]")
+        if "enabled" in v:
+            kw["enabled"] = bool(v["enabled"])
+        if "target" in v:
+            kw["target"] = float(v["target"])
     except (KeyError, TypeError, ValueError):
         return False, "expected {enabled: bool, target: number in (0, 1]}"
+    ok = normalize.set_config(**kw)
+    return (ok, "" if ok else "target must be in (0, 1]")
 
 
 def _tts_master_get() -> dict:
@@ -500,17 +515,27 @@ def _active_mode_get() -> dict:
 
 def _active_mode_put(v: dict) -> tuple[bool, str]:
     from ..behaviours import active_mode
+    if not isinstance(v, dict) or not v:
+        return False, ("expected one of {enabled, min_level, presence_grace_s, "
+                       "cooldown_s, dance_on_person_detection}")
+    kw: dict = {}
     try:
-        ok = active_mode.set_config(
-            enabled=bool(v["enabled"]), min_level=str(v["min_level"]),
-            presence_grace_s=float(v["presence_grace_s"]),
-            cooldown_s=float(v["cooldown_s"]),
-            dance_on_person_detection=bool(v.get("dance_on_person_detection", True)))
-        return (ok, "" if ok
-                else "min_level must be a noise band; presence_grace_s>0; cooldown_s>=0")
+        if "enabled" in v:
+            kw["enabled"] = bool(v["enabled"])
+        if "min_level" in v:
+            kw["min_level"] = str(v["min_level"])
+        if "presence_grace_s" in v:
+            kw["presence_grace_s"] = float(v["presence_grace_s"])
+        if "cooldown_s" in v:
+            kw["cooldown_s"] = float(v["cooldown_s"])
+        if "dance_on_person_detection" in v:
+            kw["dance_on_person_detection"] = bool(v["dance_on_person_detection"])
     except (KeyError, TypeError, ValueError):
         return False, ("expected {enabled: bool, min_level: band, "
                        "presence_grace_s: number>0, cooldown_s: number>=0}")
+    ok = active_mode.set_config(**kw)
+    return (ok, "" if ok
+            else "min_level must be a noise band; presence_grace_s>0; cooldown_s>=0")
 
 
 def _active_mode_levels() -> list[str]:
@@ -527,15 +552,21 @@ def _idle_mode_get() -> dict:
 
 def _idle_mode_put(v: dict) -> tuple[bool, str]:
     from ..behaviours import idle_mode
+    if not isinstance(v, dict) or not v:
+        return False, ("expected one of {enabled, sleep_after_s, animate_every_s}")
+    cur = _idle_mode_get()
+    kw: dict = {}
     try:
-        ok = idle_mode.set_config(
-            enabled=bool(v["enabled"]),
-            sleep_after_s=float(v["sleep_after_s"]),
-            animate_every_s=float(v["animate_every_s"]))
-        return (ok, "" if ok else "sleep_after_s and animate_every_s must be > 0")
+        kw["enabled"] = bool(v["enabled"]) if "enabled" in v else cur["enabled"]
+        kw["sleep_after_s"] = (float(v["sleep_after_s"]) if "sleep_after_s" in v
+                               else cur["sleep_after_s"])
+        kw["animate_every_s"] = (float(v["animate_every_s"]) if "animate_every_s" in v
+                                 else cur["animate_every_s"])
     except (KeyError, TypeError, ValueError):
         return False, ("expected {enabled: bool, sleep_after_s: number > 0, "
                        "animate_every_s: number > 0}")
+    ok = idle_mode.set_config(**kw)
+    return (ok, "" if ok else "sleep_after_s and animate_every_s must be > 0")
 
 
 REGISTRY: list[Setting] = [
@@ -567,7 +598,7 @@ REGISTRY: list[Setting] = [
         label="Pan angle",
         help=("How far the patrol rotates each side of centre, in degrees. "
               "Larger = a wider sweep of the room. Default 34°."),
-        fields=[Field("degrees", "number", "degrees each side", min=1, step=5)],
+        fields=[Field("degrees", "number", "degrees each side", min=1, max=90, step=5)],
         get=_guard_pan_angle_get, put=_guard_pan_angle_put,
         tier="family", auto_save=False, section="vision",
     ),
@@ -594,9 +625,9 @@ REGISTRY: list[Setting] = [
         fields=[
             Field("enabled", "bool", "Stand up straight at centre"),
             Field("neutral_head_up", "number", "head pitch (° up, 0=level)",
-                  min=-30, step=1, enabled_by="enabled"),
-            Field("neutral_antenna_angle", "number", "antenna splay (rad, ±)",
-                  min=0, step=0.05, enabled_by="enabled"),
+                  min=-30, max=30, step=1, enabled_by="enabled"),
+            Field("neutral_antenna_angle", "number", "antenna splay (rad)",
+                  min=0, max=2.0, step=0.05, enabled_by="enabled"),
         ],
         get=_guard_stand_get, put=_guard_stand_put,
         tier="family", auto_save=False, section="vision",
@@ -686,7 +717,7 @@ REGISTRY: list[Setting] = [
               "back to the rotation."),
         fields=[Field("enabled", "bool", "Mood-aware micro-expressions")],
         get=_micro_expr_mood_get, put=_micro_expr_mood_put,
-        tier="family", auto_save=True, section="audio",
+        tier="family", auto_save=True, section="behaviour",
     ),
     Setting(
         key="topbar_thumb",
@@ -782,7 +813,7 @@ REGISTRY: list[Setting] = [
               "when Announcement TTS is on."),
         fields=[
             Field("enabled", "bool", "Normalize TTS loudness"),
-            Field("target", "number", "peak target (0–1)", min=0, step=0.05,
+            Field("target", "number", "peak target (0–1)", min=0, max=1, step=0.05,
                   enabled_by="enabled"),
         ],
         get=_audio_normalize_get, put=_audio_normalize_put,
@@ -821,6 +852,8 @@ REGISTRY: list[Setting] = [
                   min=1, step=30, enabled_by="enabled"),
             Field("cooldown_s", "number", "cooldown after a false start (s)",
                   min=0, step=5, enabled_by="enabled"),
+            Field("dance_on_person_detection", "bool", "Dance when a person is seen",
+                  enabled_by="enabled"),
         ],
         get=_active_mode_get, put=_active_mode_put,
         tier="family", auto_save=False, section="behaviour",

@@ -10,6 +10,8 @@ function expressLive(cat) {
     degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length && !(cat.counts && cat.counts.library_total))),
     fireBusy: false,
     previewBusy: false,
+    motorBusy: false,
+    injectBusy: false,
     fireOk: null,
     res: '',
     motorRes: '',
@@ -197,26 +199,44 @@ function expressLive(cat) {
       }
     },
     async resetHead() {
+      if (this.motorBusy) return;
       if (this.motorsRestBlocked()) { this.motorRes = 'E-stop — clear before motion'; return; }
-      if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
-      const r = await this._fetch('/control/reset_head', { method: 'POST' });
-      const ok = (await r.json()).ok;
-      this.motorRes = ok
-        ? ((this.guardEngaged || this.liveMode === 'guard')
-            ? 'reset queued — plays when Guard releases'
-            : 'reset head queued')
-        : 'reset head err';
+      this.motorBusy = true;
+      try {
+        if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
+        const r = await this._fetch('/control/reset_head', { method: 'POST' });
+        const j = await r.json().catch(() => ({}));
+        const ok = !!(r.ok && j.ok);
+        this.motorRes = ok
+          ? ((this.guardEngaged || this.liveMode === 'guard')
+              ? 'reset queued — plays when Guard releases'
+              : 'reset head queued')
+          : (j.error || 'reset head err');
+      } catch (e) {
+        this.motorRes = 'network/HTTP failed';
+      } finally {
+        this.motorBusy = false;
+      }
     },
     async stand() {
+      if (this.motorBusy) return;
       if (this.motorsRestBlocked()) { this.motorRes = 'E-stop — clear before motion'; return; }
-      if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
-      const r = await this._fetch('/control/stand_up_straight', { method: 'POST' });
-      const ok = (await r.json()).ok;
-      this.motorRes = ok
-        ? ((this.guardEngaged || this.liveMode === 'guard')
-            ? 'stand queued — plays when Guard releases'
-            : 'stand queued')
-        : 'stand err';
+      this.motorBusy = true;
+      try {
+        if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
+        const r = await this._fetch('/control/stand_up_straight', { method: 'POST' });
+        const j = await r.json().catch(() => ({}));
+        const ok = !!(r.ok && j.ok);
+        this.motorRes = ok
+          ? ((this.guardEngaged || this.liveMode === 'guard')
+              ? 'stand queued — plays when Guard releases'
+              : 'stand queued')
+          : (j.error || 'stand err');
+      } catch (e) {
+        this.motorRes = 'network/HTTP failed';
+      } finally {
+        this.motorBusy = false;
+      }
     },
     fireBlockReason() {
       try {
@@ -242,37 +262,55 @@ function expressLive(cat) {
       } catch (e) { return false; }
     },
     async simulateWake() {
+      if (this.injectBusy) return;
+      this.injectBusy = true;
       try {
-        if (!window.confirm('Inject LIVE wake? This can start a real conversation on the robot.')) {
-          this.motorRes = 'inject cancelled';
-          this.wakeMsg = 'inject cancelled';
-          this.wakeOk = false;
-          return;
-        }
-      } catch (e) {}
-      // Prefer Sleep-pad default / first listening word; empty → server picks armed head.
-      const armed = Array.isArray(this.wakeArmed) ? this.wakeArmed : [];
-      const model = this.wakeDefault || armed[0] || '';
-      const fd = new FormData(); fd.append('model', model);
-      const r = await this._fetch('/simulate/wake', { method: 'POST', body: fd });
-      const b = await r.json().catch(() => ({}));
-      const ok = !!(r.ok && b.ok);
-      this.motorRes = ok ? 'inject wake ok (live — may open chat)' : 'inject wake fail';
-      this.wakeOk = ok;
-      this.wakeMsg = this.motorRes;
+        try {
+          if (!window.confirm('Inject LIVE wake? This can start a real conversation on the robot.')) {
+            this.motorRes = 'inject cancelled';
+            this.wakeMsg = 'inject cancelled';
+            this.wakeOk = false;
+            return;
+          }
+        } catch (e) {}
+        // Prefer Sleep-pad default / first listening word; empty → server picks armed head.
+        const armed = Array.isArray(this.wakeArmed) ? this.wakeArmed : [];
+        const model = this.wakeDefault || armed[0] || '';
+        const fd = new FormData(); fd.append('model', model);
+        const r = await this._fetch('/simulate/wake', { method: 'POST', body: fd });
+        const b = await r.json().catch(() => ({}));
+        const ok = !!(r.ok && b.ok);
+        this.motorRes = ok ? 'inject wake ok (live — may open chat)' : 'inject wake fail';
+        this.wakeOk = ok;
+        this.wakeMsg = this.motorRes;
+      } catch (e) {
+        this.motorRes = 'inject wake fail';
+        this.wakeOk = false;
+        this.wakeMsg = this.motorRes;
+      } finally {
+        this.injectBusy = false;
+      }
     },
     async simulateText() {
-      let text = 'hello from puppet';
+      if (this.injectBusy) return;
+      this.injectBusy = true;
       try {
-        const typed = window.prompt('Inject text (live control channel)', text);
-        if (typed === null) { this.motorRes = 'inject cancelled'; return; }
-        text = (typed || '').trim() || text;
-      } catch (e) {}
-      const fd = new FormData();
-      fd.append('text', text); fd.append('role', 'user');
-      const r = await this._fetch('/simulate/text', { method: 'POST', body: fd });
-      const b = await r.json().catch(() => ({}));
-      this.motorRes = (r.ok && b.ok) ? 'inject text ok (live)' : 'inject text fail';
+        let text = 'hello from puppet';
+        try {
+          const typed = window.prompt('Inject text (live control channel)', text);
+          if (typed === null) { this.motorRes = 'inject cancelled'; return; }
+          text = (typed || '').trim() || text;
+        } catch (e) {}
+        const fd = new FormData();
+        fd.append('text', text); fd.append('role', 'user');
+        const r = await this._fetch('/simulate/text', { method: 'POST', body: fd });
+        const b = await r.json().catch(() => ({}));
+        this.motorRes = (r.ok && b.ok) ? 'inject text ok (live)' : 'inject text fail';
+      } catch (e) {
+        this.motorRes = 'inject text fail';
+      } finally {
+        this.injectBusy = false;
+      }
     },
   };
 }
@@ -422,7 +460,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         ov.set('puppet', true, { auto: true });
         return;
       }
-      if (m === 'sleep') ov.set('wakeup', true, { auto: true });
+      if (m === 'sleep') ov.set('modes', true, { auto: true });
       else if (m === 'guard') ov.set('guard', true, { auto: true });
       else if (m === 'active' && !dismiss) {
         this.puppetToolsOpen = true;
@@ -1072,7 +1110,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
           return;
         }
         this.notifyExpression = !!on;
-        this.notifyExpressionMsg = on ? 'gestures on' : 'speech only';
+        this.notifyExpressionMsg = on ? 'Saved ✓ — gestures on' : 'Saved ✓ — speech only';
         setTimeout(() => { this.notifyExpressionMsg = null; }, 2500);
       } catch (e) {
         this.notifyExpression = prev;

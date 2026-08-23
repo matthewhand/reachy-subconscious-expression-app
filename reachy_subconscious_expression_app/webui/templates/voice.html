@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge, voice_label %}
+{% from "_macros.html" import state_badge, voice_label, empty_state %}
 {% block content %}
 
 <section data-testid="voice-status-hero">
@@ -328,6 +328,9 @@
       </tr>
     </thead>
     <tbody>
+      <tr x-show="!engines.length" x-cloak>
+        <td colspan="4">{{ empty_state('No optional engines available.', 'Optional TTS engines (Piper, Supertonic) are detected at startup — install one via the package manager and restart.', testid='voice-optional-empty') }}</td>
+      </tr>
       <template x-for="e in engines" :key="e.engine_id">
         <tr :data-engine="e.engine_id">
           <td>
@@ -358,6 +361,8 @@
                     :disabled="busy !== null"
                     @click="install(e.engine_id)"
                     x-text="busy === ('install:' + e.engine_id) ? 'installing…' : 'Install'"></button>
+            <div class="muted" style="font-size:10px;margin-top:2px"
+                 x-show="!e.installed" x-cloak>first install can take several minutes</div>
             <button type="button" class="btn"
                     data-testid="voice-dep-uninstall"
                     x-show="e.installed || e.model_cache_bytes > 0"
