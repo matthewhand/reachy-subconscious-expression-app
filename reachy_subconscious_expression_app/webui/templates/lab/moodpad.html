@@ -8,6 +8,8 @@
   .mp-word{font-size:15px;letter-spacing:.02em}
   .mp-readout{margin-left:auto;color:var(--fg)}
   .mp-hint{color:var(--muted);font-size:12px}
+  .mp-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;
+    overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
   .mp-stage{position:relative;margin:34px 8px 50px 34px}
   .mp-pad{position:relative;width:100%;max-width:430px;aspect-ratio:1;
@@ -64,6 +66,9 @@
   .mp-ava{width:min(340px,88%);margin:8px auto 2px;display:block}
   #mp-scrub{width:100%;accent-color:var(--info)}
   .mp-status{font-size:11px;color:var(--muted);margin:6px 0 12px;min-height:15px}
+  .mp-undo{background:none;border:0;padding:0;margin-left:10px;
+    color:var(--info);font:inherit;font-size:11px;cursor:pointer;
+    text-decoration:underline}
   .mp-transport{display:flex;gap:8px;flex-wrap:wrap}
   .mp-armed{background:var(--bad);border-color:var(--bad);color:#0f1115;
     animation:mp-throb 1.1s ease-in-out infinite}
@@ -81,11 +86,14 @@
 {% endblock %}
 {% block content %}
 <h1 class="lab-h">Mood Pad</h1>
-<p class="lab-sub">Steer the robot's subconscious directly. <strong>Valence</strong>
-(&minus;1 glum &rarr; +1 delighted) &times; <strong>arousal</strong> (0 serene &rarr;
-1 electric) is the mood model the expression engine actually uses — this pad makes
-it tangible. Drag the dot and watch body language follow, then record waypoints
-and play the move back as a tiny performance.</p>
+<p class="lab-sub">Steer the robot's subconscious directly. The mood model is
+<strong>valence</strong> (&minus;1 glum &rarr; +1 delighted) &times;
+<strong>arousal</strong> (&minus;1 drowsy &rarr; +1 electric) &times;
+<strong>engagement</strong> (0 withdrawn &rarr; 1 engaged, default 0.6). This pad
+is a valence&times;arousal <em>projection</em> with engagement pinned high, and it
+draws only the arousal &ge; 0 half &mdash; the model's negative-arousal (boredom)
+half isn't expressible here. Drag the dot and watch body language follow, then
+record waypoints and play the move back as a tiny performance.</p>
 
 <div class="mp-grid">
 
@@ -93,26 +101,26 @@ and play the move back as a tiny performance.</p>
     <div class="mp-head">
       <span class="chip">mood</span>
       <strong id="mp-word" class="mp-word">curious</strong>
-      <code class="chip mp-readout" id="mp-readout" data-testid="lab-moodpad-readout"
-            aria-live="polite">v +0.15 · a 0.45</code>
+      <span id="mp-live" class="mp-sr" aria-live="polite"></span>
+      <code class="chip mp-readout" id="mp-readout" data-testid="lab-moodpad-readout">v +0.15 &middot; a 0.45</code>
     </div>
     <div class="mp-stage">
-      <span class="mp-axis mp-yend" style="top:0">electric</span>
-      <span class="mp-axis mp-yend" style="bottom:0">serene</span>
+      <span class="mp-axis mp-yend" style="top:0">+1 electric</span>
+      <span class="mp-axis mp-yend" style="bottom:0">0 serene &middot; a&lt;0 off-pad</span>
       <span class="mp-axis mp-ytitle">arousal</span>
       <div id="mp-pad" class="mp-pad" data-testid="lab-moodpad-pad" tabindex="0"
            role="application"
-           aria-label="Mood pad: valence left to right, arousal bottom to top. Drag or click to place the mood; arrow keys nudge by 0.02.">
+           aria-label="Mood pad: valence left to right, positive-arousal half bottom to top. Drag or click to place the mood; arrow keys nudge by 0.02; Home and End jump to the valence extremes.">
         <svg class="mp-wire" viewBox="0 0 100 100" preserveAspectRatio="none"
              aria-hidden="true">
           <polyline id="mp-wpline" points="" fill="none" stroke="var(--info)"
                     stroke-width="1" vector-effect="non-scaling-stroke" opacity=".7"/>
         </svg>
-        <span class="mp-q" style="left:9%;top:7%">anxious</span>
-        <span class="mp-q" style="right:9%;top:7%">giddy</span>
-        <span class="mp-q" style="left:50%;top:44%;transform:translateX(-50%)">curious</span>
-        <span class="mp-q" style="left:9%;bottom:7%">wistful</span>
-        <span class="mp-q" style="right:9%;bottom:7%">content</span>
+        <span class="mp-q" style="left:19%;top:18%;transform:translate(-50%,-50%)">angry</span>
+        <span class="mp-q" style="left:81%;top:15%;transform:translate(-50%,-50%)">excited</span>
+        <span class="mp-q" style="left:56%;top:40%;transform:translate(-50%,-50%)">curious</span>
+        <span class="mp-q" style="left:20%;top:80%;transform:translate(-50%,-50%)">sad</span>
+        <span class="mp-q" style="left:77%;top:82%;transform:translate(-50%,-50%)">calm</span>
         <div id="mp-wps" class="mp-wps" aria-hidden="true"></div>
         <div id="mp-dot" class="mp-dot" data-testid="lab-moodpad-dot"></div>
       </div>
@@ -120,7 +128,7 @@ and play the move back as a tiny performance.</p>
       <span class="mp-axis mp-xr">+ delighted</span>
       <span class="mp-axis mp-xtitle">valence</span>
     </div>
-    <p class="mp-plabel">suggested primitives</p>
+    <p class="mp-plabel">suggested primitives &middot; real registry names</p>
     <div id="mp-prims" class="mp-prims" data-testid="lab-moodpad-primitives"></div>
   </section>
 
@@ -144,6 +152,10 @@ and play the move back as a tiny performance.</p>
       <ellipse id="mp-shade" cx="160" cy="240" rx="56" ry="9"
                fill="#000" opacity=".34" filter="url(#mp-soft)"/>
       <g id="mp-rig">
+        <rect x="148" y="176" width="24" height="36" rx="9"
+              fill="#1c2130" stroke="#2a2f3d"/>
+        <rect x="118" y="212" width="84" height="18" rx="9"
+              fill="#1c2130" stroke="#2a2f3d"/>
         <g id="mp-head">
           <g id="mp-ant-l" transform="translate(131 88)">
             <line id="mp-stalk-l" x1="0" y1="0" x2="0" y2="-36"
@@ -155,10 +167,6 @@ and play the move back as a tiny performance.</p>
                   stroke="#8a90a3" stroke-width="3" stroke-linecap="round"/>
             <circle id="mp-tip-r" cx="0" cy="-43" r="5.5" fill="#7eb6ff"/>
           </g>
-          <rect x="148" y="176" width="24" height="36" rx="9"
-                fill="#1c2130" stroke="#2a2f3d"/>
-          <rect x="118" y="212" width="84" height="18" rx="9"
-                fill="#1c2130" stroke="#2a2f3d"/>
           <rect x="103" y="76" width="114" height="106" rx="34"
                 fill="url(#mp-gh)" stroke="#2a2f3d" stroke-width="1.5"/>
           <rect x="119" y="98" width="82" height="60" rx="17"
@@ -170,7 +178,6 @@ and play the move back as a tiny performance.</p>
         </g>
       </g>
     </svg>
-    <label class="visually-hidden" for="mp-scrub" hidden>Sequence timeline</label>
     <input id="mp-scrub" data-testid="lab-moodpad-scrub" type="range"
            min="0" max="1000" value="0" step="1" disabled
            aria-label="Sequence timeline: scrub to preview poses along the recorded move"/>
@@ -186,7 +193,7 @@ and play the move back as a tiny performance.</p>
               data-testid="lab-moodpad-clear" disabled>Clear</button>
       <button class="btn" type="button" data-testid="lab-moodpad-fire-hw" disabled
               title="Prototype: lab pages never drive motors. This stub marks where a signed hardware action would sit once the mood sequencer graduates from the lab.">
-        Fire on hardware</button>
+        Fire on hardware (stub)</button>
     </div>
   </section>
 
@@ -197,7 +204,7 @@ and play the move back as a tiny performance.</p>
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var pad = $('mp-pad'), dot = $('mp-dot'), wpSvg = $('mp-wpline'), wpLayer = $('mp-wps');
-  var wordEl = $('mp-word'), readEl = $('mp-readout'), primsEl = $('mp-prims');
+  var wordEl = $('mp-word'), liveEl = $('mp-live'), readEl = $('mp-readout'), primsEl = $('mp-prims');
   var recBtn = $('mp-record'), playBtn = $('mp-play'), stopBtn = $('mp-stop');
   var clearBtn = $('mp-clear'), scrub = $('mp-scrub'), statusEl = $('mp-status');
   var svg = $('mp-svg'), rig = $('mp-rig'), head = $('mp-head');
@@ -211,9 +218,9 @@ and play the move back as a tiny performance.</p>
   var KEY = 'lab.moodpad.seq';
 
   var v = 0.15, a = 0.45, region = '';
-  var seq = [], recording = false, recStart = 0;
-  var playing = false, playT0 = 0, playDur = 0, snapNext = false;
-  var dragging = false, kbLast = 0;
+  var seq = [], recording = false, recStart = 0, recSampleT = 0;
+  var playing = false, playT0 = 0, playDur = 0, snapNext = false, playHeld = null;
+  var dragging = false, kbLast = 0, announced = 0, undoSeq = null;
 
   var P = { tilt: 0, lean: 0, scl: 0.97, eyeR: 5.5, eyeDrop: 0,
             mCurve: 4, mWide: 19, antRot: 0, antLen: 36,
@@ -225,21 +232,21 @@ and play the move back as a tiny performance.</p>
   function fmtV(x) { return (x >= 0 ? '+' : '') + x.toFixed(2); }
 
   var REGIONS = [
-    { name: 'anxious', cx: -0.62, cy: 0.82,
+    { name: 'angry', cx: -0.62, cy: 0.82,
       hit: function (v, a) { return v < -0.28 && a >= 0.55; },
-      prims: ['startle_scan', 'nervous_shuffle', 'antenna_tremor'] },
-    { name: 'giddy', cx: 0.62, cy: 0.85,
+      prims: ['furious1', 'rage1', 'go_away1'] },
+    { name: 'excited', cx: 0.62, cy: 0.85,
       hit: function (v, a) { return v > 0.28 && a >= 0.55; },
-      prims: ['happy_wiggle', 'bounce_two_step', 'antenna_flick'] },
+      prims: ['dance1', 'enthusiastic1', 'electric1'] },
     { name: 'curious', cx: 0.12, cy: 0.6,
       hit: function (v, a) { return a >= 0.42; },
-      prims: ['lean_in_curious', 'head_tilt_peak', 'perk_both'] },
-    { name: 'wistful', cx: -0.6, cy: 0.2,
+      prims: ['curious1', 'inquiring1', 'head_tilt_roll'] },
+    { name: 'sad', cx: -0.6, cy: 0.2,
       hit: function (v, a) { return v <= 0; },
-      prims: ['droop_pause', 'sigh_lean', 'slow_blink'] },
-    { name: 'content', cx: 0.55, cy: 0.18,
+      prims: ['sad1', 'lonely1', 'downcast1'] },
+    { name: 'calm', cx: 0.55, cy: 0.18,
       hit: function () { return true; },
-      prims: ['slow_breath', 'content_sway', 'soft_nod'] }
+      prims: ['serenity1', 'calming1', 'simple_nod'] }
   ];
 
   function regionOf(v, a) {
@@ -254,7 +261,7 @@ and play the move back as a tiny performance.</p>
       b.type = 'button';
       b.className = 'chip mp-prim';
       b.textContent = name;
-      b.title = 'Snap the mood to this primitive\u2019s home region';
+      b.title = 'Real registry primitive the robot can fire \u2014 snaps the mood to this category\u2019s home region';
       b.addEventListener('click', function () {
         setMood(reg.cx, reg.cy);
         if (recording) capture();
@@ -277,6 +284,8 @@ and play the move back as a tiny performance.</p>
       region = reg.name;
       wordEl.textContent = region;
       renderPrims(reg);
+      var n = performance.now();
+      if (n - announced >= 500) { announced = n; liveEl.textContent = region; }
     }
   }
 
@@ -303,36 +312,44 @@ and play the move back as a tiny performance.</p>
     return [r, g, b];
   }
 
+  var seen = {};
+  function put(el, attr, s) {
+    var k = (el.id || el.nodeName) + '|' + attr;
+    if (seen[k] === s) return;
+    seen[k] = s;
+    el.setAttribute(attr, s);
+  }
+
   function render(eyeNow) {
     var c = mixColor(), col = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
-    rig.setAttribute('transform', 'translate(0 ' + bobY.toFixed(2) + ')');
-    head.setAttribute('transform',
+    put(rig, 'transform', 'translate(0 ' + bobY.toFixed(2) + ')');
+    put(head, 'transform',
       'rotate(' + P.tilt.toFixed(2) + ' 160 168) ' +
       'translate(' + P.lean.toFixed(2) + ' 0) ' +
       'translate(160 168) scale(' + P.scl.toFixed(3) + ') translate(-160 -168)');
     var spr = 10 + a * 14;
-    antL.setAttribute('transform', 'rotate(' + (P.antRot - spr).toFixed(2) + ')');
-    antR.setAttribute('transform', 'rotate(' + (P.antRot + spr).toFixed(2) + ')');
-    stalkL.setAttribute('y2', (-P.antLen).toFixed(1));
-    stalkR.setAttribute('y2', (-P.antLen).toFixed(1));
-    tipL.setAttribute('cy', (-P.antLen - 7).toFixed(1));
-    tipR.setAttribute('cy', (-P.antLen - 7).toFixed(1));
-    tipL.setAttribute('fill', col);
-    tipR.setAttribute('fill', col);
-    eyeL.setAttribute('ry', eyeNow.toFixed(2));
-    eyeR.setAttribute('ry', eyeNow.toFixed(2));
-    eyeL.setAttribute('cy', (122 + P.eyeDrop).toFixed(2));
-    eyeR.setAttribute('cy', (122 + P.eyeDrop).toFixed(2));
-    eyeL.setAttribute('fill', col);
-    eyeR.setAttribute('fill', col);
-    mouth.setAttribute('d', 'M ' + (160 - P.mWide).toFixed(1) + ' 144 Q 160 ' +
+    put(antL, 'transform', 'rotate(' + (P.antRot - spr).toFixed(2) + ')');
+    put(antR, 'transform', 'rotate(' + (P.antRot + spr).toFixed(2) + ')');
+    put(stalkL, 'y2', (-P.antLen).toFixed(1));
+    put(stalkR, 'y2', (-P.antLen).toFixed(1));
+    put(tipL, 'cy', (-P.antLen - 7).toFixed(1));
+    put(tipR, 'cy', (-P.antLen - 7).toFixed(1));
+    put(tipL, 'fill', col);
+    put(tipR, 'fill', col);
+    put(eyeL, 'ry', eyeNow.toFixed(2));
+    put(eyeR, 'ry', eyeNow.toFixed(2));
+    put(eyeL, 'cy', (122 + P.eyeDrop).toFixed(2));
+    put(eyeR, 'cy', (122 + P.eyeDrop).toFixed(2));
+    put(eyeL, 'fill', col);
+    put(eyeR, 'fill', col);
+    put(mouth, 'd', 'M ' + (160 - P.mWide).toFixed(1) + ' 144 Q 160 ' +
       (144 + P.mCurve).toFixed(1) + ' ' + (160 + P.mWide).toFixed(1) + ' 144');
-    mouth.setAttribute('stroke', col);
+    put(mouth, 'stroke', col);
     var lift = Math.max(0, -bobY);
-    shade.setAttribute('rx', Math.max(38, 56 * P.scl - lift * 2).toFixed(1));
-    shade.setAttribute('opacity', Math.max(0.16, 0.34 - lift * 0.04).toFixed(2));
-    svg.style.filter = 'drop-shadow(0 0 12px rgba(' + c[0] + ',' + c[1] + ',' +
-      c[2] + ',0.3))';
+    put(shade, 'rx', Math.max(38, 56 * P.scl - lift * 2).toFixed(1));
+    put(shade, 'opacity', Math.max(0.16, 0.34 - lift * 0.04).toFixed(2));
+    var f = 'drop-shadow(0 0 12px rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0.3))';
+    if (seen['|filter'] !== f) { seen['|filter'] = f; svg.style.filter = f; }
   }
 
   function tick(now) {
@@ -358,16 +375,28 @@ and play the move back as a tiny performance.</p>
   }
 
   pad.addEventListener('pointerdown', function (e) {
+    if (!e.isPrimary || e.button !== 0) return;
     pad.setPointerCapture(e.pointerId);
     dragging = true;
     evMood(e);
   });
-  pad.addEventListener('pointermove', function (e) { if (dragging) evMood(e); });
-  pad.addEventListener('pointerup', function () {
+  pad.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    evMood(e);
+    if (recording) {
+      var n = performance.now();
+      if (n - recSampleT >= 110) { recSampleT = n; capture(); }
+    }
+  });
+  function endDrag(e) {
+    if (pad.hasPointerCapture(e.pointerId)) pad.releasePointerCapture(e.pointerId);
     dragging = false;
+  }
+  pad.addEventListener('pointerup', function (e) {
+    endDrag(e);
     if (recording) capture();
   });
-  pad.addEventListener('pointercancel', function () { dragging = false; });
+  pad.addEventListener('pointercancel', endDrag);
 
   pad.addEventListener('keydown', function (e) {
     var d = 0.02, hit = true;
@@ -375,6 +404,8 @@ and play the move back as a tiny performance.</p>
     else if (e.key === 'ArrowRight') v += d;
     else if (e.key === 'ArrowUp') a += d;
     else if (e.key === 'ArrowDown') a -= d;
+    else if (e.key === 'Home') v = -1;
+    else if (e.key === 'End') v = 1;
     else hit = false;
     if (!hit) return;
     e.preventDefault();
@@ -389,7 +420,11 @@ and play the move back as a tiny performance.</p>
     if (!recording) return;
     var n = seq[seq.length - 1];
     if (n && Math.abs(n.v - v) < 0.02 && Math.abs(n.a - a) < 0.02) return;
-    if (seq.length >= 12) { disarm(); return; }
+    if (seq.length >= 12) {
+      disarm();
+      statusEl.textContent = 'sequence full \u2014 stopped recording';
+      return;
+    }
     seq.push({ v: +v.toFixed(3), a: +a.toFixed(3),
                t: Math.round(performance.now() - recStart) });
     refreshSeq();
@@ -399,9 +434,11 @@ and play the move back as a tiny performance.</p>
 
   function arm() {
     stopPlay();
+    undoSeq = null;
     recording = true;
-    recStart = performance.now();
+    recStart = recSampleT = performance.now();
     seq = [{ v: +v.toFixed(3), a: +a.toFixed(3), t: 0 }];
+    scrub.value = '0';
     refreshSeq();
     ui();
   }
@@ -425,14 +462,22 @@ and play the move back as a tiny performance.</p>
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify({ pts: seq })); } catch (e) {}
   }
+  function ptOk(p, prev) {
+    return !!p && typeof p === 'object' &&
+      Number.isFinite(p.v) && p.v >= -1 && p.v <= 1 &&
+      Number.isFinite(p.a) && p.a >= 0 && p.a <= 1 &&
+      Number.isFinite(p.t) && p.t >= 0 &&
+      (!prev || p.t > prev.t);
+  }
   function load() {
     try {
       var raw = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (raw && raw.pts && raw.pts.length && raw.pts.length <= 12)
-        seq = raw.pts.filter(function (p) {
-          return typeof p.v === 'number' && typeof p.a === 'number' &&
-                 typeof p.t === 'number';
-        });
+      if (!raw || !Array.isArray(raw.pts)) return;
+      var out = [];
+      for (var i = 0; i < raw.pts.length && out.length < 12; i++)
+        if (ptOk(raw.pts[i], out[out.length - 1]))
+          out.push({ v: raw.pts[i].v, a: raw.pts[i].a, t: raw.pts[i].t });
+      seq = out;
     } catch (e) {}
   }
 
@@ -448,11 +493,13 @@ and play the move back as a tiny performance.</p>
   function play() {
     if (seq.length < 2 || recording) return;
     playDur = Math.max(600, Math.min(seq[seq.length - 1].t || 1, 8000));
+    playHeld = null;
+    undoSeq = null;
     playing = true;
     playT0 = performance.now();
     ui();
   }
-  function stopPlay() { playing = false; ui(); }
+  function stopPlay() { playing = false; playHeld = null; ui(); }
 
   function stepPlay(now) {
     var wall = seq[seq.length - 1].t || 1;
@@ -463,6 +510,24 @@ and play the move back as a tiny performance.</p>
     scrub.value = String(Math.round(el / wall * 1000));
     if (!playing) ui();
   }
+
+  document.addEventListener('visibilitychange', function () {
+    var wall = seq.length ? (seq[seq.length - 1].t || 1) : 1;
+    if (document.hidden) {
+      if (playing) {
+        playHeld = clamp((performance.now() - playT0) / playDur * wall, 0, wall);
+        playing = false;
+      }
+    } else if (playHeld != null) {
+      var held = playHeld;
+      playHeld = null;
+      if (!recording && seq.length >= 2) {
+        playT0 = performance.now() - held / wall * playDur;
+        playing = true;
+        ui();
+      }
+    }
+  });
 
   scrub.addEventListener('input', function () {
     if (recording || seq.length < 2) return;
@@ -486,10 +551,9 @@ and play the move back as a tiny performance.</p>
     statusEl.textContent = seq.length
       ? 'seq \u00b7 ' + seq.length + ' pt' + (seq.length > 1 ? 's' : '') +
         ' \u00b7 ' + (wall / 1000).toFixed(1) + 's' +
-        (playing ? ' \u00b7 playing' :
+        (playing ? ' \u00b7 playing \u00b7 \u00d7' + (wall / playDur).toFixed(1) :
          recording ? ' \u00b7 armed \u2014 move the dot' : '')
       : 'seq empty \u2014 press Record, then move the dot';
-    if (!playing && !recording) scrub.value = '0';
   }
 
   recBtn.addEventListener('click', function () { recording ? disarm() : arm(); });
@@ -500,12 +564,30 @@ and play the move back as a tiny performance.</p>
     else ui();
   });
   clearBtn.addEventListener('click', function () {
+    if (!seq.length) return;
     playing = false;
     recording = false;
+    playHeld = null;
+    undoSeq = seq;
     seq = [];
     refreshSeq();
     save();
+    scrub.value = '0';
     ui();
+    var u = document.createElement('button');
+    u.type = 'button';
+    u.className = 'mp-undo';
+    u.textContent = 'Undo clear';
+    u.addEventListener('click', function () {
+      if (!undoSeq) return;
+      seq = undoSeq;
+      undoSeq = null;
+      refreshSeq();
+      save();
+      scrub.value = '0';
+      ui();
+    });
+    statusEl.appendChild(u);
   });
 
   load();

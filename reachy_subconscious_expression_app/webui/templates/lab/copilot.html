@@ -29,11 +29,12 @@
   .cop-card{margin-top:9px;background:var(--bg);border:1px solid var(--border);
     border-radius:10px;padding:11px 12px;transition:opacity .24s ease,transform .24s ease}
   .cop-card.is-out{opacity:0;transform:translateY(-5px)}
+  .cop-card.is-done{border-color:color-mix(in srgb,var(--ok) 40%,var(--border))}
   .cop-head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
   .cop-head strong{font-size:13.5px}
   .cop-conf{font-size:10px;text-transform:uppercase;letter-spacing:.06em}
-  .cop-conf--high{color:#0f1115;background:var(--ok);border-color:var(--ok)}
-  .cop-conf--medium{color:#0f1115;background:var(--warn);border-color:var(--warn)}
+  .cop-conf--exact{color:#0f1115;background:var(--ok);border-color:var(--ok)}
+  .cop-conf--inferred{color:#0f1115;background:var(--warn);border-color:var(--warn)}
   .cop-diff{width:100%;border-collapse:collapse;margin:9px 0 0;font-family:var(--mono);font-size:12px}
   .cop-diff td{padding:3px 0;border-top:1px dashed var(--border)}
   .cop-diff tr:first-child td{border-top:none}
@@ -43,6 +44,8 @@
   .cop-diff .ar{color:var(--muted);width:20px}
   .cop-diff .b{color:var(--fg);font-weight:700}
   .cop-note{margin:8px 0 0;font-size:11.5px;color:var(--muted)}
+  .cop-sup{margin:8px 0 0;font-size:11px;color:var(--muted)}
+  .cop-sup summary{cursor:pointer;color:var(--muted);font-size:11px}
   .cop-act{display:flex;gap:8px;margin-top:10px}
   .cop-act .btn{padding:4px 12px;font-size:12.5px}
   .cop-done{font-size:13px}
@@ -93,10 +96,11 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
 
   <aside class="card cop-drawer" data-testid="lab-copilot-drawer" aria-label="Current configuration">
     <h2>Current configuration</h2>
-    <p class="cop-drawer-sub">Amber = drafted in a pending card. Green = applied this session.</p>
+    <p class="cop-drawer-sub">Amber = drafted in a pending card. Green = applied this session.
+      Keys mirror the real settings registry; the drawer itself stays a mock.</p>
     <div id="copCfg"></div>
     <div class="cop-foot">
-      <button class="btn" id="copExport" data-testid="lab-copilot-export-json">Export JSON</button>
+      <button class="btn" id="copExport" data-testid="lab-copilot-export-json">Copy JSON</button>
       <button class="btn" id="copReset" data-testid="lab-copilot-reset-demo">Reset demo</button>
     </div>
   </aside>
@@ -106,40 +110,122 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
 <script>(function () {
   'use strict';
   var LS = 'lab.copilot.v1';
-  var NAMES = ['nabu', 'luna', 'lex', 'mycroft', 'computer', 'casey', 'boris'];
+  var WAKE_IDS = ['okay_nabu', 'hey_luna', 'hey_mycroft', 'okay_computer', 'alexa',
+    'choo_choo_homie', 'hey_home_assistant', 'hey_monster', 'stop'];
+  var ARMABLE = ['okay_nabu', 'hey_luna', 'hey_mycroft', 'okay_computer', 'alexa',
+    'choo_choo_homie', 'hey_home_assistant', 'hey_monster'];
+  var ALIASES = {
+    'okay nabu': 'okay_nabu', 'ok nabu': 'okay_nabu', 'nabu': 'okay_nabu',
+    'luna': 'hey_luna', 'mycroft': 'hey_mycroft', 'computer': 'okay_computer',
+    'alexa': 'alexa', 'lex': 'alexa',
+    'choo choo': 'choo_choo_homie', 'choochoo': 'choo_choo_homie',
+    'homie': 'choo_choo_homie',
+    'home assistant': 'hey_home_assistant', 'casey': 'hey_home_assistant',
+    'monster': 'hey_monster', 'boris': 'hey_monster'
+  };
+  var ALIAS_RX = new RegExp('\\b(' + Object.keys(ALIASES).sort(function (a, b) {
+    return b.length - a.length;
+  }).join('|') + ')\\b', 'g');
+  var NEGGERS = /^(never|no|not|dont|don't|stop|stops|stopped|disable|disables|disabled|off|quit|quits|without|except|silence|silenced|ignore|ignores|ignoring|skip|skips|drop|drops|forget|forgets|remove|removes|removed|disarm|disarms|disarmed|retire|cancel|canceled|cancelled)$/;
   var DEFAULTS = {
-    'night_volume': 35,
-    'sleep_window': {start: '23:00', end: '07:00'},
+    'night_volume': {enabled: true, start: '22:00', end: '07:00', volume_pct: 35},
     'guard_window': null,
-    'dance_on_person_detection': false,
-    'wakewords.armed': ['nabu', 'computer'],
-    'urgent_media.enabled': false,
-    'voice.volume': 60
+    'guard_on_boot': false,
+    'active_mode.dance_on_person_detection': false,
+    'wakewords.armed': ['okay_nabu', 'okay_computer'],
+    'urgent_media': ['media_player.tv'],
+    'tts_enabled': true,
+    'audio_normalize.target': 0.95,
+    'autosleep.idle_s': 600
   };
+  function humanDur(v) {
+    if (typeof v !== 'number' || !isFinite(v)) return '?';
+    if (v < 60) return v + ' s';
+    if (v < 3600) return (Math.round(v / 6) / 10) + ' min';
+    return (Math.round(v / 360) / 10) + ' h';
+  }
   var META = {
-    'night_volume': {label: 'Night volume', fmt: function (v) { return v + '%'; }},
-    'sleep_window': {label: 'Sleep window', fmt: function (v) { return v ? v.start + ' \u2013 ' + v.end : 'off'; }},
-    'guard_window': {label: 'Guard window', fmt: function (v) { return v ? v.start + ' \u2013 ' + v.end : 'not scheduled'; }},
-    'dance_on_person_detection': {label: 'Dance on person detection', fmt: function (v) { return v ? 'on' : 'off'; }},
-    'wakewords.armed': {label: 'Wake words armed', fmt: function (v) { return v.length ? v.join(', ') : 'none'; }},
-    'urgent_media.enabled': {label: 'Urgent pause media', fmt: function (v) { return v ? 'on' : 'off'; }},
-    'voice.volume': {label: 'Voice volume', fmt: function (v) { return v + '%'; }}
+    'guard_on_boot': {label: 'Guard on boot', fmt: function (v) { return v ? 'on' : 'off'; }},
+    'guard_window': {label: 'Guard window (proposed)',
+      fmt: function (v) { return v && v.start ? v.start + ' \u2013 ' + v.end : 'not scheduled'; }},
+    'night_volume': {label: 'Night volume', fmt: function (v) {
+      return v ? (v.enabled ? v.start + ' \u2013 ' + v.end + ' \u00b7 '
+        + v.volume_pct + '%' : 'off') : '?'; }},
+    'wakewords.armed': {label: 'Wake words armed',
+      fmt: function (v) { return Array.isArray(v) && v.length ? v.join(', ') : 'none'; }},
+    'urgent_media': {label: 'Urgent pause media',
+      fmt: function (v) { return Array.isArray(v) && v.length ? v.join(', ') : 'none'; }},
+    'tts_enabled': {label: 'Announcement TTS',
+      fmt: function (v) { return v ? 'on' : 'off'; }},
+    'audio_normalize.target': {label: 'TTS loudness target',
+      fmt: function (v) { return Math.round(v * 100) + '%'; }},
+    'active_mode.dance_on_person_detection': {label: 'Dance on person detection',
+      fmt: function (v) { return v ? 'on' : 'off'; }},
+    'autosleep.idle_s': {label: 'Auto-sleep after idle', fmt: humanDur}
   };
+  function hhmm(x) {
+    return typeof x === 'string' && /^\d{1,2}:\d{2}$/.test(x) ? x : null;
+  }
+  function mergeState(raw) {
+    var out = clone(DEFAULTS);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    var nv = raw['night_volume'];
+    if (nv && typeof nv === 'object' && !Array.isArray(nv)) {
+      if (typeof nv.enabled === 'boolean') out['night_volume'].enabled = nv.enabled;
+      if (hhmm(nv.start)) out['night_volume'].start = nv.start;
+      if (hhmm(nv.end)) out['night_volume'].end = nv.end;
+      if (typeof nv.volume_pct === 'number' && isFinite(nv.volume_pct))
+        out['night_volume'].volume_pct =
+          Math.max(0, Math.min(100, Math.round(nv.volume_pct)));
+    }
+    var gw = raw['guard_window'];
+    if (gw === null) out['guard_window'] = null;
+    else if (gw && typeof gw === 'object' && !Array.isArray(gw) &&
+             hhmm(gw.start) && hhmm(gw.end))
+      out['guard_window'] = {start: gw.start, end: gw.end};
+    if (typeof raw['guard_on_boot'] === 'boolean')
+      out['guard_on_boot'] = raw['guard_on_boot'];
+    if (typeof raw['active_mode.dance_on_person_detection'] === 'boolean')
+      out['active_mode.dance_on_person_detection'] =
+        raw['active_mode.dance_on_person_detection'];
+    if (Array.isArray(raw['wakewords.armed']))
+      out['wakewords.armed'] = raw['wakewords.armed'].filter(function (x) {
+        return typeof x === 'string' && ARMABLE.indexOf(x) > -1;
+      });
+    if (Array.isArray(raw['urgent_media']))
+      out['urgent_media'] = raw['urgent_media'].filter(function (x) {
+        return typeof x === 'string' && /^media_player\.[a-z0-9_]+$/.test(x);
+      });
+    if (typeof raw['tts_enabled'] === 'boolean')
+      out['tts_enabled'] = raw['tts_enabled'];
+    if (typeof raw['audio_normalize.target'] === 'number' &&
+        isFinite(raw['audio_normalize.target']))
+      out['audio_normalize.target'] =
+        Math.max(0.05, Math.min(1, raw['audio_normalize.target']));
+    if (typeof raw['autosleep.idle_s'] === 'number' &&
+        isFinite(raw['autosleep.idle_s']) && raw['autosleep.idle_s'] >= 1)
+      out['autosleep.idle_s'] = Math.round(raw['autosleep.idle_s']);
+    return out;
+  }
+  function sanitizeApplied(raw) {
+    var out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.keys(DEFAULTS).forEach(function (k) {
+      if (raw[k] === true) out[k] = true;
+    });
+    return out;
+  }
   var saved = null;
   try { saved = JSON.parse(localStorage.getItem(LS)); } catch (e) {}
-  var state = saved && saved.state ? saved.state : clone(DEFAULTS);
-  var applied = saved && saved.applied ? saved.applied : {};
-  var pc = {}, seq = 0;
+  var state = mergeState(saved && saved.state);
+  var applied = sanitizeApplied(saved && saved.applied);
+  var pc = {}, seq = 0, ops = {}, liveCards = [];
   var log = document.getElementById('copLog');
   var cfgBox = document.getElementById('copCfg');
   var input = document.getElementById('copInput');
+  var sendBtn = document.querySelector('#copForm button[type="submit"]');
   var rowEls = {};
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
-  function esc(s) {
-    return String(s).replace(/[&<>"]/g, function (c) {
-      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c];
-    });
-  }
   function el(t, c) { var n = document.createElement(t); if (c) n.className = c; return n; }
   function z(n) { return (n < 10 ? '0' : '') + n; }
   function save() {
@@ -199,12 +285,33 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
   /* ---------- change cards ---------- */
   function fv(k, v) { return META[k].fmt(v); }
   function fl(label, k, a, b) { return {l: label, a: fv(k, a), b: fv(k, b)}; }
+  function ff(label, f, a, b) { return {l: label, a: f(a), b: f(b)}; }
   function draft(key, headline, conf, to, fields, note) {
     return {
       key: key, headline: headline, conf: conf, note: note || '',
-      fields: fields, prev: clone(state[key]),
+      fields: fields,
       next: function () { return typeof to === 'function' ? to() : clone(to); }
     };
+  }
+  function pushOp(key, prevVal) {
+    (ops[key] = ops[key] || []).push({prev: clone(prevVal)});
+  }
+  function supersedeOthers(key, keepN) {
+    liveCards.forEach(function (c) {
+      if (c.key !== key || c.seq === keepN || c.dead) return;
+      c.dead = true;
+      c.el.innerHTML = '';
+      c.el.classList.add('is-done');
+      var det = el('details', 'cop-sup');
+      det.appendChild(el('summary')).textContent = '(superseded)';
+      det.appendChild(el('p', 'cop-note')).textContent =
+        'A newer draft for this setting replaced this one.';
+      c.el.appendChild(det);
+      bump(key, -1);
+    });
+    liveCards = liveCards.filter(function (c) {
+      return c.key !== key || c.seq === keepN;
+    });
   }
   function addCard(bubble, d) {
     seq += 1;
@@ -213,7 +320,7 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     card.setAttribute('data-testid', 'lab-copilot-card-pending-' + n);
     var head = el('div', 'cop-head');
     head.appendChild(el('strong')).textContent = d.headline;
-    head.appendChild(el('span', 'chip cop-conf cop-conf--' + d.conf)).textContent = d.conf + ' confidence';
+    head.appendChild(el('span', 'chip cop-conf cop-conf--' + d.conf)).textContent = d.conf;
     card.appendChild(head);
     var tbl = el('table', 'cop-diff');
     d.fields.forEach(function (f) {
@@ -235,16 +342,27 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     no.setAttribute('data-testid', 'lab-copilot-discard-' + n);
     act.appendChild(yes); act.appendChild(no);
     card.appendChild(act);
+    var rec = {key: d.key, el: card, seq: n, dead: false};
+    liveCards.push(rec);
     bump(d.key, 1);
     no.addEventListener('click', function () {
+      if (rec.dead) return;
+      rec.dead = true;
+      liveCards = liveCards.filter(function (c) { return c !== rec; });
       card.classList.add('is-out');
       bump(d.key, -1);
       setTimeout(function () { card.remove(); }, 250);
     });
     yes.addEventListener('click', function () {
+      if (rec.dead) return;
+      rec.dead = true;
+      liveCards = liveCards.filter(function (c) { return c !== rec; });
+      supersedeOthers(d.key, n);
+      pushOp(d.key, state[d.key]);
       state[d.key] = d.next();
       applied[d.key] = true;
       save(); bump(d.key, -1);
+      card.classList.remove('is-out');
       card.classList.add('is-done');
       card.innerHTML = '';
       var done = el('p', 'cop-done');
@@ -255,8 +373,10 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
       undo.setAttribute('data-testid', 'lab-copilot-undo-' + n);
       undo.addEventListener('click', function (ev) {
         ev.preventDefault();
-        state[d.key] = clone(d.prev);
-        delete applied[d.key];
+        var stk = ops[d.key];
+        if (!stk || !stk.length) return;
+        state[d.key] = stk.pop().prev;
+        if (!stk.length) delete applied[d.key];
         save(); renderRow(d.key);
         done.innerHTML = '';
         done.appendChild(el('span', 'undone')).textContent =
@@ -270,21 +390,19 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     scrollDown();
   }
   /* ---------- time helpers ---------- */
-  function normT(m, dH, dA) {
+  function normT(m, dA) {
     var h = parseInt(m[1], 10), mi = m[2] ? parseInt(m[2], 10) : 0, ap = m[3];
-    if (m[2]) {
-      if (h > 23 || mi > 59) return null;
-      return z(h) + ':' + z(mi);
-    }
+    if (h > 23 || mi > 59) return null;
+    if (!ap && m[2]) return z(h) + ':' + z(mi);
     if (!ap) ap = dA;
     if (h < 1 || h > 12) return null;
     if (/^pm/i.test(ap) && h !== 12) h += 12;
     if (/^am/i.test(ap) && h === 12) h = 0;
     return z(h) + ':' + z(mi);
   }
-  function tok(str, dH, dA) {
+  function tok(str, dA) {
     var m = str.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
-    return m ? normT([0, m[1], m[2], m[3]], dH, dA) : null;
+    return m ? normT([0, m[1], m[2], m[3]], dA) : null;
   }
   function pctIn(s) {
     var m = s.match(/(\d{1,3})\s*%/);
@@ -292,137 +410,244 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     var n = parseInt(m[1], 10);
     return n <= 100 ? n : null;
   }
+  function polarity(s, idx) {
+    var pre = s.slice(0, idx).replace(/[^a-z' ]+/g, ' ').trim();
+    var toks = pre ? pre.split(/\s+/) : [];
+    var n = 0;
+    toks.slice(-3).forEach(function (w) {
+      if (NEGGERS.test(w)) n += 1;
+    });
+    return n % 2 === 0;
+  }
   /* ---------- intents ---------- */
   function iWake(s) {
     var volish = /\b(volume|louder|quieter|mute[dm]?)\b/.test(s);
-    var wkish = /\b(wake ?words?|hot ?words?|trigger word|listening|answer to|respond to|wake to)\b/.test(s);
-    var found = [], m;
-    var rx = new RegExp('\\b(' + NAMES.join('|') + ')\\b', 'gi');
-    while ((m = rx.exec(s))) if (found.indexOf(m[1]) < 0) found.push(m[1]);
+    var wkish = /\b(wake ?words?|hot ?words?|trigger word|listening|listen for|answer to|respond to|wake to)\b/.test(s);
+    var found = [], m, anchor = -1;
+    ALIAS_RX.lastIndex = 0;
+    while ((m = ALIAS_RX.exec(s))) {
+      var id = ALIASES[m[1]];
+      if (ARMABLE.indexOf(id) < 0 || WAKE_IDS.indexOf(id) < 0) continue;
+      if (found.indexOf(id) < 0) found.push(id);
+      if (anchor < 0) anchor = m.index;
+    }
     if (!found.length && !wkish) return null;
-    if (volish && !wkish && !found.length) return null;
     if (volish && !wkish) return null;
+    if (anchor < 0) {
+      var wm = s.match(/\b(wake ?words?|hot ?words?|trigger word|listening|every|all|any|everything|them all)\b/);
+      if (!wm) return null;
+      anchor = wm.index;
+    }
+    var arm = polarity(s, anchor);
     var cur = clone(state['wakewords.armed']);
-    var disarm = /\b(disarm|remove|disable|drop|forget|stop listening|retire|except|without|silence)\b/.test(s);
     var only = /\bonly\b|\bjust\b|\bsolely\b/.test(s);
-    var next, who = found.length ? found.join(', ') : (disarm ? 'any wake word' : 'every wake word');
+    var quant = /\b(all|any|everything|every|them all)\b/.test(s);
+    var next, who;
     if (!found.length) {
-      if (!/\b(all|any|everything|every|them all)\b/.test(s)) return null;
-      next = disarm ? [] : NAMES.slice();
-    } else if (only && !disarm) {
+      if (!quant) return null;
+      next = arm ? ARMABLE.slice() : [];
+      who = arm ? 'every wake word' : 'any wake word';
+    } else if (only && arm) {
       next = found.slice();
+      who = found.join(', ');
     } else {
       next = cur.slice();
-      found.forEach(function (nm) {
-        var i = next.indexOf(nm);
-        if (disarm) { if (i > -1) next.splice(i, 1); }
-        else if (i < 0) next.push(nm);
+      found.forEach(function (wid) {
+        var i = next.indexOf(wid);
+        if (!arm) { if (i > -1) next.splice(i, 1); }
+        else if (i < 0) next.push(wid);
       });
+      who = found.join(', ');
     }
-    var head = disarm ? 'No longer wakes to ' + who : 'Now wakes to ' + who;
+    var head = (arm ? 'Now wakes to ' : 'No longer wakes to ') + who;
     return {pre: 'Wake-word roster adjusted.', drafts: [
-      draft('wakewords.armed', head, 'high', next,
-        [fl('armed', 'wakewords.armed', cur, next)])
+      draft('wakewords.armed', head,
+        found.length ? 'exact' : 'inferred', next,
+        [fl('armed', 'wakewords.armed', cur, next)],
+        'Real ids under wakewords.armed \u2014 spoken names map to model files.')
     ]};
   }
   function iUrgent(s) {
-    if (!/\burgent\b|\bemergency\b|\bpause (my )?(music|media|playback|audio)\b|\binterrupt(ion)?s?\b/.test(s)) return null;
-    var off = /\b(stop|never|don'?t|do not|off|disable|ignore|skip|no more)\b/.test(s);
-    var to = !off, cur = state['urgent_media.enabled'];
-    var conf = /\b(on|off|enable|disable|allow|stop|never)\b/.test(s) ? 'high' : 'medium';
-    var head = to ? 'Urgent alerts may pause media' : 'Media plays straight through alerts';
+    var TRIG = /\burgent\b|\bemergency\b|\bpaus(e|es|ed|ing)\b|\binterrupt(ion)?s?\b/;
+    if (!TRIG.test(s)) return null;
+    var tm = s.match(TRIG);
+    var on = polarity(s, tm.index);
+    var ents = s.match(/\bmedia_player\.[a-z0-9_]+/g) || [];
+    var cur = clone(state['urgent_media']);
+    var next = cur.slice(), i;
+    ents.forEach(function (e2) {
+      i = next.indexOf(e2);
+      if (on && i < 0) next.push(e2);
+      if (!on && i > -1) next.splice(i, 1);
+    });
+    if (!ents.length) {
+      if (on) { if (!next.length) next = ['media_player.tv']; }
+      else next = [];
+    }
+    if (JSON.stringify(next) === JSON.stringify(cur)) {
+      return {pre: on
+        ? 'Already set \u2014 urgent alerts pause ' + cur.join(', ') + '.'
+        : 'Already set \u2014 media plays straight through alerts.', drafts: []};
+    }
+    var head = next.length
+      ? 'Urgent alerts pause ' + next.join(', ')
+      : 'Media plays straight through alerts';
     return {pre: 'Understood.', drafts: [
-      draft('urgent_media.enabled', head, conf, to,
-        [fl('interrupts', 'urgent_media.enabled', cur, to)],
-        to ? 'A truly urgent event ducks playback briefly, then resumes.'
-           : 'Nothing interrupts playback; alerts stay visual only.')
+      draft('urgent_media', head, ents.length ? 'exact' : 'inferred', next,
+        [fl('entities', 'urgent_media', cur, next)],
+        next.length
+          ? 'Real key urgent_media (HA entity ids) \u2014 ducked during truly '
+            + 'urgent events, then resumed.'
+          : 'Real key urgent_media emptied \u2014 nothing interrupts playback; '
+            + 'alerts stay visual only.')
+    ]};
+  }
+  function iBoot(s) {
+    if (!/\bguard\w*|\bwatch(?:ing)?\b/.test(s)) return null;
+    if (!/\b(on )?boots?\b|booting\b|start ?ups?\b|starts?\b|starting\b|restarts?\b|reboots?\b|powers? ?on\b|when it (starts|boots)|launch(es|ing)?\b/.test(s)) return null;
+    var gm = s.match(/\bguard\w*|\bwatch(?:ing)?\b/);
+    var on = polarity(s, gm.index);
+    var cur = state['guard_on_boot'];
+    var head = on ? 'Enters guard mode on boot' : 'Boots without guard mode';
+    return {pre: 'Boot behaviour, understood.', drafts: [
+      draft('guard_on_boot', head, 'exact', on,
+        [fl('on boot', 'guard_on_boot', cur, on)],
+        on ? 'Real key guard_on_boot \u2014 the robot wakes straight into patrol.'
+           : 'Real key guard_on_boot \u2014 boots stay calm unless guard is '
+             + 'started by hand.')
+    ]};
+  }
+  function iIdle(s) {
+    var m = s.match(/(\d{1,5})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|h)(?![a-z])/);
+    if (!m) return null;
+    var u = m[2].charAt(0) === 's' ? 1 : m[2].charAt(0) === 'm' ? 60 : 3600;
+    var secs = Math.round(parseInt(m[1], 10) * u);
+    if (secs < 1) return null;
+    return {pre: 'Read that as a duration, not a clock time.', drafts: [
+      draft('autosleep.idle_s', 'Auto-sleep waits ' + humanDur(secs), 'exact',
+        secs,
+        [ff('idle', humanDur, state['autosleep.idle_s'], secs)],
+        'Real key autosleep.idle_s (integer seconds).')
     ]};
   }
   function iGuard(s) {
     if (!/\bguard\b|\bwatch(ing)? (my |the )?(desk|room|home)\b/.test(s)) return null;
-    if (/\b(stop|cancel|end|clear|call off|no more|stand down)\b/.test(s)) {
+    var gm = s.match(/\bguard\b|\bwatch(?:ing)?\b/);
+    var note = '(proposed \u2014 not a real setting yet)';
+    if (gm && !polarity(s, gm.index)) {
       return {pre: 'Standing down.', drafts: [
-        draft('guard_window', 'Guard duty ends', 'high', null,
-          [fl('window', 'guard_window', state['guard_window'], null)])
+        draft('guard_window', 'Guard duty ends', 'exact', null,
+          [fl('window', 'guard_window', state['guard_window'], null)], note)
       ]};
     }
-    var cur = state['guard_window'], st, en, conf = 'high';
+    var cur = state['guard_window'], st, en, conf = 'exact';
     var m = s.match(/from\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:until|till|through|to|-|\u2013)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/);
-    if (m) { st = tok(m[1], 9, 'am'); en = tok(m[2], 5, 'pm'); }
-    if (!st || !en) { st = '09:00'; en = '17:00'; conf = 'medium'; }
+    if (m) { st = tok(m[1], 'am'); en = tok(m[2], 'pm'); }
+    if (!st || !en) { st = '09:00'; en = '17:00'; conf = 'inferred'; }
     var next = {start: st, end: en};
     return {pre: 'On watch.', drafts: [
       draft('guard_window', 'Desk guarded ' + st + ' \u2013 ' + en, conf, next,
         [fl('window', 'guard_window', cur, next)],
-        conf === 'medium' ? 'No range given, so I assumed nine to five.' : '')
+        note + (conf === 'inferred'
+          ? ' No range given, so I assumed nine to five.' : ''))
     ]};
   }
   function iDance(s) {
-    if (!/\bdanc/.test(s)) return null;
-    var off = /\b(stop|off|never|disable|no more|don'?t|do not|quit)\b/.test(s);
+    var dm = s.match(/\bdanc\w*/);
+    if (!dm) return null;
+    var on = polarity(s, dm.index);
     var gated = /\b(people|person|someone|somebody|company|guests?|visitors?|crowd|present|nearby|around)\b/.test(s);
-    var to = !off, conf, note = '';
-    if (!off && gated) { conf = 'high'; note = 'Dances only while it actually detects a person.'; }
-    else if (!off) { conf = 'medium'; note = 'Read as: free to dance whenever it spots someone.'; }
-    else { conf = /\boff\b|\bstop\b/.test(s) ? 'high' : 'medium'; }
-    var head = to ? 'It may dance when someone is around' : 'Spontaneous dancing switches off';
-    return {pre: to ? 'Movement unlocked.' : 'Movement paused.', drafts: [
-      draft('dance_on_person_detection', head, conf, to,
-        [fl('dancing', 'dance_on_person_detection', state['dance_on_person_detection'], to)], note)
+    var conf, note = '';
+    if (on && gated) { conf = 'exact'; note = 'Dances only while it actually detects a person.'; }
+    else if (on) { conf = 'inferred'; note = 'Read as: free to dance whenever it spots someone.'; }
+    else { conf = 'exact'; }
+    var head = on ? 'It may dance when someone is around'
+      : 'Spontaneous dancing switches off';
+    return {pre: on ? 'Movement unlocked.' : 'Movement paused.', drafts: [
+      draft('active_mode.dance_on_person_detection', head, conf, on,
+        [fl('dancing', 'active_mode.dance_on_person_detection',
+          state['active_mode.dance_on_person_detection'], on)], note)
     ]};
   }
   function iNight(s) {
-    if (!/\b(night|nighttime|evening|overnight|noise|quiet hours?)\b/.test(s)) return null;
-    var cur = state['night_volume'], to, conf = 'medium', note;
-    var p = pctIn(s);
-    if (p !== null) { to = p; conf = 'high'; note = ''; }
-    else if (/\bhalf\b/.test(s)) { to = Math.round(cur / 2); conf = 'high'; note = ''; }
-    else { to = Math.max(0, Math.min(20, cur - 15)); note = 'Assumed a gentle cut \u2014 name an exact percentage to pin it.'; }
+    if (!/\b(nights?|nighttime|evenings?|overnight|noise|quiet hours?)\b/.test(s)) return null;
+    var cur = clone(state['night_volume']);
+    var p = pctIn(s), to, conf = 'inferred', note = '';
+    if (p !== null) { to = p; conf = 'exact'; }
+    else if (/\bhalf\b/.test(s)) { to = Math.round(cur.volume_pct / 2); conf = 'exact'; }
+    else {
+      to = Math.max(0, Math.min(20, cur.volume_pct - 15));
+      note = 'Assumed a gentle cut \u2014 name an exact percentage to pin it.';
+    }
+    var next = clone(cur);
+    next.volume_pct = to;
+    next.enabled = true;
     return {pre: 'That reads as a quiet-hours request.', drafts: [
-      draft('night_volume', 'Nights get quieter', conf, to,
-        [fl('level', 'night_volume', cur, to)], note)
+      draft('night_volume', 'Nights get quieter', conf, next,
+        [ff('level', function (v) { return v + '%'; }, cur.volume_pct, to)], note)
     ]};
   }
   function iSleep(s) {
-    if (!/\b(sleep|bed ?time|asleep|wake|waking|get up|rise)\b/.test(s)) return null;
-    var cur = clone(state['sleep_window']), st = null, en = null, exp = 0;
-    var a = s.match(/(?:sleep|bed ?time|asleep|down at|turn in)[^\d]{0,14}?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
-    if (a) { st = normT(a, 11, 'pm'); if (st && a[3]) exp += 1; }
-    var b = s.match(/(?:wake|waking|get up|up at|rise)[^\d]{0,14}?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
-    if (b) { en = normT(b, 7, 'am'); if (en && b[3]) exp += 1; }
+    if (!/\b(sleep|bed ?time|asleep|lights? ?out|wake|waking|get up|rise)\b/.test(s)) return null;
+    var cur = clone(state['night_volume']), st = null, en = null, exp = 0, a, b;
+    a = s.match(/(?:sleep|bed ?time|asleep|lights? ?out|down at|turn in)[^\d]{0,14}?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
+    if (a) { st = normT([0, a[1], a[2], a[3]], 'pm'); if (st && a[3]) exp += 1; }
+    b = s.match(/(?:wake|waking|get up|up at|rise)[^\d]{0,14}?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
+    if (b) { en = normT([0, b[1], b[2], b[3]], 'am'); if (en && b[3]) exp += 1; }
     if (!st && !en) return null;
     var next = clone(cur);
+    next.enabled = true;
     if (st) next.start = st;
     if (en) next.end = en;
-    var head = st && en ? 'Sleep window set, ' + next.start + ' to ' + next.end
-      : st ? 'Lights-out moves to ' + next.start : 'Mornings start at ' + next.end;
-    return {pre: 'Scheduling that now.', drafts: [
-      draft('sleep_window', head, exp === 2 ? 'high' : 'medium', next,
-        [fl('starts', 'sleep_window', cur, next), fl('ends', 'sleep_window', cur, next)],
-        exp < 2 ? 'Morning or evening inferred where missing \u2014 correct me if wrong.' : '')
+    var head = st && en ? 'Quiet hours set, ' + next.start + ' to ' + next.end
+      : st ? 'Lights-out moves to ' + next.start
+      : 'Mornings start at ' + next.end;
+    return {pre: 'Scheduling that onto the real night-volume window.', drafts: [
+      draft('night_volume', head, exp === 2 ? 'exact' : 'inferred', next,
+        [ff('starts', function (v) { return v.start; }, cur, next),
+         ff('ends', function (v) { return v.end; }, cur, next)],
+        'Lives on night_volume {start, end} \u2014 the real quiet-hours window.'
+          + (exp < 2
+            ? ' Morning or evening inferred where missing \u2014 correct me if wrong.'
+            : ''))
     ]};
   }
+  function clampTarget(t) {
+    return Math.max(0.05, Math.min(1, Math.round(t * 100) / 100));
+  }
   function iVolume(s) {
-    if (!/\b(volume|loud(er|est)?|quiet(er|est)?|mute[dm]?|silen(t|ce)|sound|turn (it|this|that)? ?(up|down))\b/.test(s)) return null;
-    var dir = /\bmute[dm]?\b|\bsilen(t|ce)\b/.test(s) ? 'mute'
-      : /\b(up|louder|loudest|raise|increase|higher|max)\b/.test(s) ? 'up'
-      : /\b(down|lower|softer|soft|decrease|reduc|quieter|quietest)\b/.test(s) ? 'down' : null;
-    if (!dir) return null;
-    var cur = state['voice.volume'];
-    var to = dir === 'mute' ? 0 : Math.max(0, Math.min(100, cur + (dir === 'up' ? 10 : -10)));
-    var conf = 'medium';
+    if (!/\b(volume|loud(er|est)?|quiet(er|est)?|mute[dm]?|unmute[dm]?|silen(t|ce)|sound|turn (it|this|that)? ?(up|down))\b/.test(s)) return null;
+    var unmute = /\bunmute[dm]?\b|\bunsilen(t|ce)\b/.test(s);
+    var mute = !unmute && /\bmute[dm]?\b|\bsilen(t|ce)\b/.test(s);
+    if (mute || unmute) {
+      var on = !mute;
+      return {pre: 'Announcement speech master switch.', drafts: [
+        draft('tts_enabled',
+          on ? 'Announcements speak again' : 'Announcements muted', 'exact', on,
+          [fl('speech', 'tts_enabled', state['tts_enabled'], on)],
+          'Real key tts_enabled \u2014 the announcement-TTS master switch.')
+      ]};
+    }
+    var dir = /\b(up|louder|loudest|raise|increase|higher|max)\b/.test(s) ? 'up'
+      : /\b(down|lower|softer|soft|decrease|reduc\w+|quieter|quietest)\b/.test(s) ? 'down' : null;
     var p = pctIn(s);
-    if (p !== null) { to = p; conf = 'high'; }
-    var head = dir === 'mute' ? 'Voice goes silent'
-      : dir === 'up' ? 'Voice speaks up' : 'Voice eases down';
+    if (!dir && p === null) return null;
+    var cur = state['audio_normalize.target'];
+    var shown = clampTarget(p !== null ? p / 100
+      : cur + (dir === 'up' ? 0.1 : dir === 'down' ? -0.1 : 0));
+    var conf = p !== null ? 'exact' : 'inferred';
+    var head = p !== null ? 'TTS peak target pinned'
+      : dir === 'up' ? 'TTS speaks up' : 'TTS eases down';
     return {pre: 'Easy adjustment.', drafts: [
-      draft('voice.volume', head, conf,
+      draft('audio_normalize.target', head, conf,
         function () {
-          var v = state['voice.volume'];
-          return dir === 'mute' ? 0 : Math.max(0, Math.min(100, v + (dir === 'up' ? 10 : -10)));
+          var v = state['audio_normalize.target'];
+          return clampTarget(p !== null ? p / 100
+            : v + (dir === 'up' ? 0.1 : dir === 'down' ? -0.1 : 0));
         },
-        [fl('level', 'voice.volume', cur, to)],
-        p === null ? 'Steps by 10 unless you name an exact percentage.' : '')
+        [ff('peak', function (v) { return Math.round(v * 100) + '%'; }, cur, shown)],
+        'Maps to audio_normalize.target (0\u20131 fraction of full scale).'
+          + (p === null ? ' Steps by 0.1 unless you name an exact percentage.' : ''))
     ]};
   }
   function match(text) {
@@ -430,8 +655,10 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     var h;
     if ((h = iWake(s))) return h;
     if ((h = iUrgent(s))) return h;
-    if ((h = iGuard(s))) return h;
     if ((h = iDance(s))) return h;
+    if ((h = iBoot(s))) return h;
+    if ((h = iIdle(s))) return h;
+    if ((h = iGuard(s))) return h;
     if ((h = iNight(s))) return h;
     if ((h = iSleep(s))) return h;
     if ((h = iVolume(s))) return h;
@@ -442,27 +669,38 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     'Guard my desk from 9 to 5', 'Dance only when someone is around',
     'Arm the luna wake word', 'Disarm boris', 'Let urgent alerts pause media',
     'Turn the volume down', 'Mute the voice'];
-  function fallbackBubble(b) {
-    var p = el('p', 'cop-pre');
-    p.textContent = 'I did not catch a configuration change in that \u2014 my matching is ' +
-      'plain keyword heuristics, so wording matters. Things I can draft:';
-    b.appendChild(p);
+  function chipsBox(sendNow) {
     var box = el('div', 'cop-chips');
     EXAMPLES.forEach(function (q) {
       var c = el('button', 'chip');
       c.type = 'button'; c.textContent = q;
       c.setAttribute('data-testid', 'lab-copilot-suggest');
       c.addEventListener('click', function () {
-        input.value = q;
-        input.focus();
+        if (sendNow) sendText(q);
+        else { input.value = q; input.focus(); }
       });
       box.appendChild(c);
     });
-    b.appendChild(box);
+    return box;
+  }
+  function fallbackBubble(b) {
+    var p = el('p', 'cop-pre');
+    p.textContent = 'I did not catch a configuration change in that \u2014 my matching is ' +
+      'plain keyword heuristics, so wording matters. Things I can draft:';
+    b.appendChild(p);
+    b.appendChild(chipsBox(false));
   }
   /* ---------- conversation flow ---------- */
-  function submit(text) {
+  var busy = false;
+  function setBusy(b) {
+    busy = b;
+    input.disabled = b;
+    sendBtn.disabled = b;
+  }
+  function sendText(text) {
+    if (busy) return;
     addUser(text);
+    setBusy(true);
     var t = typing();
     setTimeout(function () {
       t.remove();
@@ -477,14 +715,15 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
         fallbackBubble(b);
       }
       scrollDown();
-    }, 400 + Math.random() * 500);
+      setBusy(false);
+    }, 140 + Math.random() * 90);
   }
   document.getElementById('copForm').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var v = input.value.trim();
     if (!v) return;
     input.value = '';
-    submit(v);
+    sendText(v);
   });
   function greet() {
     var b = addBot();
@@ -495,11 +734,15 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
       'matching is honest keyword heuristics running locally in this tab \u2014 no cloud, no ' +
       'hidden writes.';
     b.appendChild(p);
+    b.appendChild(chipsBox(true));
   }
   /* ---------- drawer footer ---------- */
   document.getElementById('copExport').addEventListener('click', function () {
     var btn = this;
-    var txt = JSON.stringify(state, null, 2);
+    var pend = Object.keys(pc).reduce(function (acc, k) {
+      return acc + (pc[k] || 0);
+    }, 0);
+    var txt = JSON.stringify({config: state, applied: applied, pendingCount: pend}, null, 2);
     var done = function () {
       var old = btn.textContent;
       btn.textContent = 'Copied \u2713';
@@ -521,8 +764,8 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
   document.getElementById('copReset').addEventListener('click', function () {
     if (!confirm('Reset the demo configuration and conversation?')) return;
     try { localStorage.removeItem(LS); } catch (e) {}
-    state = clone(DEFAULTS);
-    applied = {}; pc = {}; seq = 0;
+    state = mergeState(null);
+    applied = {}; pc = {}; seq = 0; ops = {}; liveCards = [];
     buildRows();
     log.innerHTML = '';
     greet();

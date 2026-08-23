@@ -69,6 +69,12 @@
   @media (prefers-reduced-motion:reduce){.rh-now::after{animation:none}}
 
   .rh-help{margin:10px 0 0;font-size:11px;color:var(--muted)}
+  .rh-sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;
+    clip:rect(0 0 0 0);white-space:nowrap}
+  .rh-undo{display:none;margin:10px 0 0;font-size:12px}
+  .rh-undo.show{display:block}
+  .rh-undo button{background:none;border:none;color:var(--info);padding:0;
+    font-size:12px;text-decoration:underline;cursor:pointer}
   .rh-sum{list-style:none;margin:0 0 10px;padding:0;font-size:12px;color:var(--muted)}
   .rh-sum li{margin:3px 0;padding-left:14px;position:relative}
   .rh-sum li::before{content:'';position:absolute;left:2px;top:7px;width:5px;height:5px;
@@ -109,11 +115,16 @@
       <p class="rh-help">Drag empty lane space to create a band · drag to move · drag an
       edge to resize · double-click to delete · arrow keys nudge the focused band by
       15 min (Shift for 1 h) · Delete removes · Esc cancels a drag.</p>
+      <p class="rh-undo" id="rh-undo" data-testid="lab-rhythm-undo-row">
+        Band deleted — <button type="button" id="rh-undo-btn">Undo</button>
+      </p>
     </section>
 
     <aside class="card rh-panel" data-testid="lab-rhythm-panel" aria-label="Derived configuration">
       <h2>Derived config</h2>
-      <ul class="rh-sum" id="rh-summary" data-testid="lab-rhythm-summary" aria-live="polite"></ul>
+      <ul class="rh-sum" id="rh-summary" data-testid="lab-rhythm-summary"></ul>
+      <p class="rh-sr" role="status" aria-live="polite" id="rh-sr"
+         data-testid="lab-rhythm-summary-sr"></p>
       <pre class="rh-json" id="rh-json" data-testid="lab-rhythm-derived-json" tabindex="0"></pre>
       <div class="rh-actions">
         <button class="btn btn--primary" id="rh-copy" data-testid="lab-rhythm-copy-json">Copy JSON</button>
@@ -130,17 +141,20 @@
   'use strict';
   var DAY = 1440, MIN = 15, LS_KEY = 'lab.rhythm.v1';
   var LANES = [
-    { key: 'sleep', name: 'Sleep', sub: 'auto-sleep' },
-    { key: 'quiet', name: 'Quiet', sub: 'quiet hours' },
-    { key: 'guard', name: 'Guard', sub: 'guard windows' }
+    { key: 'sleep', name: 'Sleep', sub: 'night volume' },
+    { key: 'quiet', name: 'Quiet', sub: 'proposed' },
+    { key: 'guard', name: 'Guard', sub: 'proposed' }
   ];
   var PRIO = { guard: 0, quiet: 1, sleep: 2 };
   var inner = document.getElementById('rh-inner');
   var tip = document.getElementById('rh-tip');
   var sumUl = document.getElementById('rh-summary');
   var jsonPre = document.getElementById('rh-json');
+  var srEl = document.getElementById('rh-sr');
+  var undoRow = document.getElementById('rh-undo');
   var tracks = {}, laneNames = {}, nowEl = null;
   var uid = 0, drag = null, cancelPending = false, derQueued = false;
+  var undoStash = null, undoTimer = null;
 
   function defaultsRaw() {
     return {
@@ -344,13 +358,13 @@
 
   function nightVolume(sleeps) {
     if (sleeps.length === 1 && sleeps[0].start === 0 && sleeps[0].end === DAY)
-      return { from: '00:00', to: '24:00', pct: 20 };
+      return { start: '00:00', end: '23:59' };
     var tail = null, head = null;
     sleeps.forEach(function (s) {
       if (s.end === DAY && (!tail || s.start < tail.start)) tail = s;
       if (s.start === 0 && (!head || s.end > head.end)) head = s;
     });
-    if (tail && head) return { from: fmt(tail.start), to: fmt(head.end), pct: 20 };
+    if (tail && head) return { start: fmt(tail.start), end: fmt(head.end) };
     return null;
   }
   function updateDerived() {
@@ -360,27 +374,31 @@
     var toWin = function (s) { return { from: fmt(s.start), to: fmt(s.end) }; };
     var total = 0;
     sleeps.forEach(function (s) { total += s.end - s.start; });
+    var nv = nightVolume(sleeps);
     var cfg = {
-      autosleep: { enabled: sleeps.length > 0, windows: sleeps.map(toWin) },
-      night_volume: nightVolume(sleeps),
-      quiet_hours: quiets.map(toWin),
-      guard_windows: guards.map(toWin)
+      night_volume: nv
+        ? { enabled: true, start: nv.start, end: nv.end, volume_pct: 20 }
+        : { enabled: false },
+      autosleep_note: 'autosleep is idle-duration based (idle_s in Settings); ' +
+        'not schedulable on this timeline',
+      quiet_hours: { proposed: true, windows: quiets.map(toWin) },
+      guard_windows: { proposed: true, windows: guards.map(toWin) }
     };
     jsonPre.textContent = JSON.stringify(cfg, null, 2);
     var lines = [];
     if (total > 0) {
-      lines.push('Auto-sleep ' + Math.floor(total / 60) + ' h ' + pad(total % 60) +
-        ' min across ' + sleeps.length + (sleeps.length === 1 ? ' window.' : ' windows.'));
-    } else lines.push('No auto-sleep scheduled.');
-    if (cfg.night_volume) {
-      lines.push('Nights quieter from ' + cfg.night_volume.from + ' to ' +
-        cfg.night_volume.to + '.');
+      lines.push('Night-volume window ' + Math.floor(total / 60) + ' h ' +
+        pad(total % 60) + ' min across ' + sleeps.length +
+        (sleeps.length === 1 ? ' band.' : ' bands.'));
+    } else lines.push('No night volume window scheduled.');
+    if (nv) {
+      lines.push('Nights quieter from ' + nv.start + ' to ' + nv.end + ' (20%).');
     } else lines.push('Normal volume overnight.');
     lines.push(quiets.length
-      ? 'Quiet hours: ' + cfg.quiet_hours.map(function (q) { return q.from + '–' + q.to; }).join(', ') + '.'
+      ? 'Quiet hours (proposed): ' + cfg.quiet_hours.windows.map(function (q) { return q.from + '–' + q.to; }).join(', ') + '.'
       : 'No quiet hours.');
     lines.push(guards.length
-      ? 'Guarding: ' + cfg.guard_windows.map(function (g) { return g.from + '–' + g.to; }).join(', ') + '.'
+      ? 'Guard windows (proposed): ' + cfg.guard_windows.windows.map(function (g) { return g.from + '–' + g.to; }).join(', ') + '.'
       : 'No guard windows.');
     sumUl.textContent = '';
     lines.forEach(function (t) {
@@ -388,6 +406,7 @@
       li.textContent = t;
       sumUl.appendChild(li);
     });
+    if (!drag && srEl) srEl.textContent = lines.join(' ');
   }
   function scheduleDerived() {
     if (derQueued) return;
@@ -407,10 +426,16 @@
   }
   function paintGhost() {
     var a = Math.min(drag.a, drag.b), b = Math.max(drag.a, drag.b);
+    var busy = state[drag.lane].some(function (s) { return s.start < b && a < s.end; });
     drag.ghost.style.display = 'flex';
     drag.ghost.style.left = (a / DAY * 100) + '%';
     drag.ghost.style.width = ((b - a) / DAY * 100) + '%';
-    drag.ghost.textContent = b - a >= MIN ? fmt(a) + '–' + fmt(b) : '';
+    drag.ghost.style.borderColor = busy ? 'var(--bad)' : '';
+    drag.ghost.style.background =
+      busy ? 'rgba(255,123,123,.14)' : 'rgba(126,182,255,.16)';
+    drag.ghost.style.color = busy ? 'var(--bad)' : 'var(--info)';
+    drag.ghost.textContent = b - a >= MIN
+      ? fmt(a) + '–' + fmt(b) + (busy ? ' · occupied — snaps to gap' : '') : '';
   }
 
   inner.addEventListener('pointerdown', function (ev) {
@@ -516,10 +541,32 @@
   function removeById(id) {
     var hit = findSeg(id);
     if (!hit) return;
-    state[hit.lane] = state[hit.lane].filter(function (s) { return s.id !== id; });
+    var idx = state[hit.lane].indexOf(hit.seg);
+    undoStash = { lane: hit.lane, seg: hit.seg, idx: idx };
+    state[hit.lane].splice(idx, 1);
     save();
     renderAll();
+    showUndo();
   }
+  function showUndo() {
+    clearTimeout(undoTimer);
+    undoRow.classList.add('show');
+    undoTimer = setTimeout(function () {
+      undoRow.classList.remove('show');
+      undoStash = null;
+    }, 6000);
+  }
+  document.getElementById('rh-undo-btn').addEventListener('click', function () {
+    if (!undoStash) return;
+    var u = undoStash;
+    undoStash = null;
+    clearTimeout(undoTimer);
+    undoRow.classList.remove('show');
+    u.seg.id = 'k' + (++uid);
+    state[u.lane].splice(Math.min(u.idx, state[u.lane].length), 0, u.seg);
+    save();
+    renderAll(u.seg.id);
+  });
 
   inner.addEventListener('keydown', function (ev) {
     var segEl = ev.target.closest('.rh-seg');
@@ -583,6 +630,9 @@
     state = freshDefaults();
     save();
     renderAll();
+    clearTimeout(undoTimer);
+    undoStash = null;
+    undoRow.classList.remove('show');
   });
 
   buildRuler();
