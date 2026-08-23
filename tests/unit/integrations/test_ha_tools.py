@@ -28,6 +28,12 @@ EXT_TOOLS = Path(__file__).resolve().parents[3] / "external_tools"
 sys.path.insert(0, str(EXT_TOOLS))
 
 
+@pytest.fixture(autouse=True)
+def _no_ha_dotenv(monkeypatch):
+    """Unit tests must not pick up the robot's ~/.config/reachy/.env."""
+    monkeypatch.setattr(ha_client, "_dotenv_get", lambda key: None)
+
+
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setenv("HA_URL", "http://10.0.0.111:8123")

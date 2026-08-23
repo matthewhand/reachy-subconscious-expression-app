@@ -612,9 +612,74 @@
   </div>
   {% endcall %}
 
-  <!-- ===== Integrations ===== (MCP-in-conversation registry card; thin for
-       now — the live MCP bridge management lives on its own tab). -->
-  {% call section("integrations", "Integrations") %}
+  <!-- ===== Integrations ===== (MCP-in-conversation registry card + HA
+       media players to pause during urgent notifies). -->
+  {% call section("integrations", "Integrations", panels=1) %}
+  <div class="settings-card setting-row" style="margin-top:16px"
+       data-testid="setting-urgent-media"
+       x-data="{
+         haOk: false,
+         players: [],
+         selected: [],
+         msg: '',
+         busy: false,
+         err: '',
+         async load() {
+           try {
+             const b = await (await reachyFetch('/urgent_media')).json();
+             this.haOk = !!b.ha_configured;
+             this.players = b.players || [];
+             this.selected = b.entity_ids || [];
+           } catch (e) { this.err = 'Failed to load HA media players'; }
+         },
+         isOn(id) { return this.selected.indexOf(id) >= 0; },
+         async toggle(id) {
+           if (this.busy) return;
+           const on = this.isOn(id);
+           const next = on ? this.selected.filter(x => x !== id) : this.selected.concat([id]);
+           this.busy = true; this.msg = '';
+           try {
+             const r = await reachyFetch('/urgent_media', {
+               method: 'POST', headers: { 'Content-Type': 'application/json' },
+               body: JSON.stringify({ entity_ids: next }),
+             });
+             const b = await r.json();
+             if (r.ok && b.ok) {
+               this.selected = b.entity_ids || next;
+               this.msg = 'saved ✓';
+               setTimeout(() => { if (this.msg === 'saved ✓') this.msg = ''; }, 4000);
+             } else { this.msg = b.error || 'rejected'; }
+           } catch (e) { this.msg = 'save failed'; }
+           this.busy = false;
+         }
+       }" x-init="load()">
+    <div class="setting-row__text">
+      <h3>Urgent notify — pause these speakers/TVs</h3>
+      <p class="muted" style="font-size:11px">High/critical notifications pause
+        the checked Home Assistant <code>media_player</code> entities if they
+        are playing, then resume after TTS. Needs HA_URL + HA_TOKEN.</p>
+    </div>
+    <div class="setting-row__controls" style="flex-direction:column;align-items:flex-end;gap:8px">
+      <p class="muted" style="font-size:12px;margin:0" x-show="!haOk"
+         data-testid="urgent-media-no-ha">Home Assistant is not configured.</p>
+      <p class="muted" style="font-size:12px;margin:0" x-show="haOk && players.length === 0">
+        No media_player entities from HA.</p>
+      <div x-show="haOk && players.length" style="max-height:240px;overflow:auto;min-width:260px">
+        <template x-for="p in players" :key="p.entity_id">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:3px 0">
+            <input type="checkbox"
+                   :checked="isOn(p.entity_id)"
+                   @change="toggle(p.entity_id)"
+                   :disabled="busy"
+                   :data-testid="'urgent-media-' + p.entity_id">
+            <span x-text="p.name"></span>
+            <span class="muted" style="font-size:11px" x-text="p.state"></span>
+          </label>
+        </template>
+      </div>
+      <span style="font-size:11px;color:#888" x-text="msg || err" aria-live="polite"></span>
+    </div>
+  </div>
   {% endcall %}
 
   <!-- ===== Display ===== (the WebUI display knobs: 2D HUD + top-bar
