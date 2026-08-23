@@ -3311,10 +3311,6 @@ html[data-ui-density="simple"][data-stage="kiosk"][data-r3d-popout="on"] .r3d-hu
 html[data-r3d-hud="off"] .r3d-hud-dock {
   display: none !important;
 }
-html[data-r3d-popout="on"] [data-testid="topbar-r3d-hud"] {
-  opacity: 0.38;
-  filter: grayscale(1);
-}
 html[data-ui-density="simple"][data-stage="kiosk"][data-r3d-popout="on"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud,
 html[data-r3d-popout="on"] #reachy-3d-hud.r3d-hud--popout {
   top: 80px;
@@ -3845,7 +3841,6 @@ html[data-ui-density="simple"][data-stage="kiosk"] .ui-density__btn--on {
 }
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-settings"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlays"],
-html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-r3d-hud"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-modes"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-overlay-puppet"],
 html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-chat"],
@@ -3854,7 +3849,6 @@ html[data-ui-density="simple"] .hud-island--safety [data-testid="topbar-camera-s
 }
 /* Kiosk: side/bottom panes use edge tabs. HUD overlay icons duplicate them. */
 html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-puppet"],
-html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-r3d-hud"],
 html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-modes"],
 html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays"] {
   display: none !important;
@@ -3864,12 +3858,10 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays
   align-items: center;
   gap: 2px;
 }
-[data-testid="topbar-r3d-hud"][aria-pressed="true"],
 [data-testid="topbar-overlay-modes"][aria-pressed="true"],
 [data-testid="topbar-overlay-puppet"][aria-pressed="true"] {
   color: var(--ember, var(--accent));
 }
-[data-testid="topbar-r3d-hud"][aria-pressed="false"],
 [data-testid="topbar-overlay-modes"][aria-pressed="false"],
 [data-testid="topbar-overlay-puppet"][aria-pressed="false"] {
   opacity: 0.5;

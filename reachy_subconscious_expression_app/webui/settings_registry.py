@@ -577,7 +577,8 @@ REGISTRY: list[Setting] = [
               "it powers on: it scans the room (panning to look for people and "
               "animals), captures frames to the gallery, and pauses all its other "
               "movement. Survives a reboot — a sentry for while you're away. "
-              "Off by default."),
+              "Off by default; applies at next power-on "
+              "(switching off returns boot mode to awake)."),
         fields=[Field("enabled", "bool", "Guard mode on boot")],
         get=_guard_boot_get, put=_guard_boot_put, tier="family", auto_save=True,
         section="vision",
@@ -681,7 +682,8 @@ REGISTRY: list[Setting] = [
     Setting(
         key="hud_2d",
         label="2D HUD",
-        help=("Reserved toggle for the M92 2D HUD schematic (part callouts). "
+        help=("(No live effect today — kept for the future Signals HUD.) "
+              "Reserved toggle for the M92 2D HUD schematic (part callouts). "
               "The slim Signals monitoring page does not show this HUD — the "
               "toggle is not wired to live Signals. Default on; change only "
               "if a future layout re-attaches the widget."),

@@ -571,7 +571,10 @@ def register(app) -> None:
 
     @app.get("/voice/matrix", tags=["webui"], dependencies=_FAMILY)
     async def voice_matrix_api() -> JSONResponse:
-        """Read-only chat vs announcement voice matrix (Voice Unification Phase 1)."""
+        """Read-only chat vs announcement voice matrix (Voice Unification Phase 1).
+
+        API-only; not consumed by the tab.
+        """
         from reachy_subconscious_expression_app.tts.voice_matrix import build_voice_matrix
         return JSONResponse({"ok": True, **build_voice_matrix()})
 

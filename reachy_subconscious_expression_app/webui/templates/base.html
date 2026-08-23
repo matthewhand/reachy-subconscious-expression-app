@@ -191,7 +191,7 @@
   </script>
 </head>
 <body data-is-simple-live="{{ 'true' if is_simple_live else 'false' }}" data-in-settings="{{ 'true' if in_settings else 'false' }}" data-ui-density="simple" :data-ui-density="uiDensity" :data-stage="uiStage || false"
-      @reachy-overlay.window="if ($event.detail && overlayOn) { overlayOn[$event.detail.name] = !!$event.detail.on; if ($event.detail.name === 'puppet') r3dHudOn = !!$event.detail.on; }"
+      @reachy-overlay.window="if ($event.detail && overlayOn) { overlayOn[$event.detail.name] = !!$event.detail.on; }"
       x-data="{
     wsState: null,
     uiDensity: (function () {
@@ -249,7 +249,6 @@
       puppet: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
       sensors: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('sensors') : true,
     },
-    r3dHudOn: (typeof reachyOverlay !== 'undefined') ? reachyOverlay.isOn('puppet') : false,
     chatEnabled: true,
     chatBusy: false,
     wakeListening: true,
@@ -258,13 +257,7 @@
       if (!name || !this.overlayOn) return;
       var next = !this.overlayOn[name];
       this.overlayOn[name] = next;
-      if (name === 'puppet') this.r3dHudOn = next;
-      if (name === 'avatar') this.r3dHudOn = this.overlayOn.puppet;
       try { window.reachyOverlay.set(name, next); } catch (e) {}
-    },
-    toggleR3dHud() {
-      // Cube opens the shared 3D + puppet pane (not a right-rail pip).
-      this.toggleOverlay('puppet');
     },
     cameraStreamOn: (function () {
       try { return document.documentElement.getAttribute('data-camera-stream') !== 'off'; }
@@ -836,7 +829,8 @@
       });
       try {
         const r = await this._fetch('/notify/pending');
-        const j = await r.json();
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { this.notifItems = []; this.notifErr = 'Could not load notifications'; return; }
         this.notifItems = (j && j.items) || [];
         this.notifErr = null;
       } catch (e) {
@@ -856,9 +850,11 @@
       try {
         const fd = new FormData();
         fd.append('id', id);
-        await this._fetch('/notify/ack', { method: 'POST', body: fd });
+        const a = await this._fetch('/notify/ack', { method: 'POST', body: fd });
+        if (!a.ok) { this.notifErr = 'Could not ack notification'; return; }
         const r = await this._fetch('/notify/pending');
-        const j = await r.json();
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { this.notifErr = 'Could not load notifications'; return; }
         this.notifItems = (j && j.items) || [];
         this.notifErr = null;
       } catch (e) {
@@ -1216,15 +1212,6 @@
                 aria-label="Toggle puppet pane"
                 @click="toggleOverlay('puppet')">
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16"/><path d="M8 5V3"/><path d="M16 5V3"/><path d="M12 5v3"/><circle cx="12" cy="10.2" r="2"/><path d="M8 5l-1.2 6.2"/><path d="M16 5l1.2 6.2"/><path d="M10.2 12.2 8 16.5"/><path d="M13.8 12.2 16 16.5"/><path d="M11 12.4 9.6 21"/><path d="M13 12.4 14.4 21"/></svg>
-        </button>
-        <button type="button" class="btn topbar-icon-btn"
-                data-testid="topbar-r3d-hud"
-                :class="r3dHudOn ? '' : 'topbar-icon-btn--off'"
-                :aria-pressed="r3dHudOn ? 'true' : 'false'"
-                title="3D + puppet pane"
-                aria-label="Toggle 3D and puppet pane"
-                @click="toggleR3dHud()">
-          <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         </button>
       </div>
       {# /lab experimental prototypes — icon-only by design, not a tab. #}

@@ -141,7 +141,10 @@ def register(app) -> None:
 
     @app.get("/mcp_bridges/base", tags=["admin"], dependencies=_ADMIN)
     async def mcp_bridges_get_base() -> JSONResponse:
-        """M29.6 — return the user's base mcpServers JSON + the live aggregate."""
+        """M29.6 — return the user's base mcpServers JSON + the live aggregate.
+
+        API-only; not consumed by the tab.
+        """
         from reachy_subconscious_expression_app.integrations.mcp_registry import MCPRegistry
         reg = MCPRegistry()
         return JSONResponse({

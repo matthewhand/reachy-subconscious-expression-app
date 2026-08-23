@@ -87,11 +87,25 @@
 <section x-data="{
     settings: [],
     loadErr: '',
+    _lastLoadAt: 0,
     async load() {
+      this._lastLoadAt = Date.now();
       try {
         const b = await (await reachyFetch('/config')).json();
         this.settings = (b.settings || []).map(s => ({ ...s, _msg: '', _busy: false }));
       } catch (e) { console.warn('config load failed', e); this.loadErr = 'Failed to load settings — is the service running?'; }
+    },
+    watchFreshness() {
+      // Event-driven only: topbar toggles made on other pages can leave these
+      // checkboxes stale. Reload once per return, debounced >=2s since last
+      // load so the focus that follows visibilitychange can't double-fire.
+      this._onFreshness = () => {
+        if (document.visibilityState === 'hidden') return;
+        if (Date.now() - this._lastLoadAt < 2000) return;
+        this.load();
+      };
+      document.addEventListener('visibilitychange', this._onFreshness);
+      window.addEventListener('focus', this._onFreshness);
     },
     inSection(id) { return this.settings.filter(s => s.section === id); },
     async save(s) {
@@ -119,7 +133,7 @@
       } catch (e) { s._msg = 'reset failed'; }
       s._busy = false;
     },
-  }" x-init="load()">
+  }" x-init="load(); watchFreshness()">
 
   <div class="t-danger" style="font-size:13px;padding:12px;margin-bottom:8px"
        x-show="loadErr" x-text="loadErr" aria-live="polite"></div>

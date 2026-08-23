@@ -18,7 +18,9 @@ def test_overview_strip_and_modes_cover_quick_actions():
     home = client.get("/glance").text
     assert 'data-testid="overview-strip"' in home
     assert 'data-testid="topbar-settings"' in home
-    assert 'data-testid="topbar-r3d-hud"' in home
+    # The duplicate cube button (topbar-r3d-hud) was removed; the puppet
+    # overlay button is the single toggle for the 3D + puppet pane.
+    assert 'data-testid="topbar-r3d-hud"' not in home
     assert 'data-testid="topbar-camera-stream"' in home
     assert 'data-testid="topbar-overlay-modes"' in home
     assert 'data-testid="sleep-wakeup-toggle"' not in home

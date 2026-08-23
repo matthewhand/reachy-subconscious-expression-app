@@ -1729,8 +1729,8 @@ def test_simple_kiosk_refined(client):
     hide_at = css.find('html[data-ui-density="simple"] .hud-island--sound')
     hide_end = css.find("display: none !important;", hide_at)
     assert "topbar-settings" not in css[hide_at: hide_end]
-    assert "topbar-r3d-hud" not in css[hide_at: hide_end]
-    assert 'data-testid="topbar-r3d-hud"' in base
+    assert "topbar-r3d-hud" not in css
+    assert 'data-testid="topbar-r3d-hud"' not in base
     assert 'data-testid="topbar-camera-stream"' in base
     assert "toggleCameraStream" in base
     assert "loadCameraStream" in base
@@ -1750,7 +1750,8 @@ def test_simple_kiosk_refined(client):
     assert 'data-testid="sleep-wakeup-toggle"' not in base
     assert 'data-testid="topbar-overlay-wakeup"' not in base
     assert 'data-testid="topbar-overlay-puppet"' in base
-    assert "toggleR3dHud" in base
+    assert "toggleR3dHud" not in base
+    assert "r3dHudOn" not in base
     kiosk_hud_hide = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlay-puppet"]'
     )
