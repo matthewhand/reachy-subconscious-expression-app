@@ -712,6 +712,27 @@ class Guardian:
         except Exception:
             log.debug("camera_stream reconcile failed", exc_info=True)
 
+    def _reconcile_urgent_notify_wake(self) -> None:
+        """If SLEEPING with a high/critical notify pending, stand and max volume.
+
+        Sleep tears down the subconscious (so the drainer is not running) and
+        fades PCM to 0%. Urgent announces would stay queued and inaudible.
+        Body-only wake respawns the motor owner; the drainer then speaks.
+        """
+        if getattr(self, "_estop_latched", False):
+            return
+        if getattr(self.state, "current", None) is None:
+            return
+        from .state_machine import State
+        if self.state.current != State.SLEEPING:
+            return
+        from ..notifications import peek_has_urgent
+        if not peek_has_urgent():
+            return
+        log.info("urgent notification pending while SLEEPING — stand + max volume")
+        self.wake(reason="urgent_notify", start_conversation=False)
+        self._restore_volume_on_wake(force=True)
+
     # ---- M67 — live re-arm on armed-set file change -----------------------
 
     def _poll_wake_armed_set(self) -> bool:
@@ -885,7 +906,7 @@ class Guardian:
         except Exception:
             log.debug("starting volume fade failed (non-fatal)", exc_info=True)
 
-    def _restore_volume_on_wake(self) -> None:
+    def _restore_volume_on_wake(self, *, force: bool = False) -> None:
         """Cancel any in-flight sleep fade and snap the volume back to full (wake).
 
         Sets the cancel Event so a still-running ``fade_to_silence`` stops at its
@@ -895,6 +916,8 @@ class Guardian:
         Exception: when Animation audio master is **completely silent** (sidecars
         off + operator-latched volume 0), keep the speaker at 0% so wake does not
         undo the belt-and-braces mute. Operator re-enables SFX to restore.
+        ``force=True`` (urgent notify) always snaps to 100% so the announce
+        is audible even if SFX mute-all is latched.
 
         Best-effort: never raises into the wake path; default behaviour unchanged
         if the mixer can't be moved. No robot connection is touched.
@@ -906,7 +929,7 @@ class Guardian:
             self._volume_fade_cancel.set()
             try:
                 from ..expression.animation_audio import sound_enabled
-                if not sound_enabled():
+                if not force and not sound_enabled():
                     self._volume.set_percent(0)
                     log.info(
                         "volume: kept at 0%% on wake (animation SFX completely silent)"
@@ -4363,6 +4386,10 @@ class Guardian:
                 self._reconcile_camera_stream()
             except Exception:
                 log.debug("camera_stream reconcile failed", exc_info=True)
+            try:
+                self._reconcile_urgent_notify_wake()
+            except Exception:
+                log.debug("urgent notify wake reconcile failed", exc_info=True)
             request_file = live_contracts.guardian_request_file()
             if not request_file.exists():
                 continue

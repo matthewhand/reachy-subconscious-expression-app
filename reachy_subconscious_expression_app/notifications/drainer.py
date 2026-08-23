@@ -76,6 +76,7 @@ from .quiet import (
 from .silent import (
     append_pre_prompt_entry,
     fallback_classification,
+    is_urgent,
     primitive_for_silent_signal,
     should_signal_silently,
 )
@@ -780,6 +781,7 @@ def _build_desire_from_notification(req: NotificationRequest,
 
     n = _pkg()
     silent = should_signal_silently(req, classified)
+    urgent = (not silent) and is_urgent(req, classified)
     desire_intent = _NOTIFY_TO_DESIRE_INTENT.get(classified.intent, "alert")
     want_intro = _resolve_intro_flag(req)
     tool_call_id = f"notify:{req.source or 'unknown'}"
@@ -807,6 +809,7 @@ def _build_desire_from_notification(req: NotificationRequest,
             announce_text=intro_line,
             announce_engine="espeak",
             announce_voice=None,
+            urgent_broadcast=urgent,
             context=MotionDesireContext(
                 last_user_utterance=None,
                 tool_call_id=f"{tool_call_id}:intro",
@@ -912,6 +915,7 @@ def _build_desire_from_notification(req: NotificationRequest,
         announce_text=announce_text,
         announce_voice=content_voice,
         announce_engine=content_engine,
+        urgent_broadcast=urgent,
         context=MotionDesireContext(
             last_user_utterance=None,
             tool_call_id=tool_call_id,

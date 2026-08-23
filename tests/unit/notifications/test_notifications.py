@@ -416,6 +416,14 @@ def test_ack_route_no_op_for_unknown_id(client):
 # ---- M21.5 — silent-signaling pattern -------------------------------------
 
 
+def test_is_urgent_high_and_critical():
+    from reachy_subconscious_expression_app.notifications import is_urgent
+    assert is_urgent(NotificationRequest(message="x", urgency="high")) is True
+    assert is_urgent(NotificationRequest(message="x", urgency="critical")) is True
+    assert is_urgent(NotificationRequest(message="x", urgency="low")) is False
+    assert is_urgent(NotificationRequest(message="x")) is False
+
+
 def test_should_signal_silently_for_low_medium():
     from reachy_subconscious_expression_app.notifications import should_signal_silently
     assert should_signal_silently(NotificationRequest(message="x", urgency="low")) is True

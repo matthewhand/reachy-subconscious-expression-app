@@ -92,6 +92,10 @@ class MotionDesire(BaseModel):
     # tts.engines.resolve_instructions for the precedence rules.
     announce_instructions: str | None = None
 
+    # High/critical notifications: stand up and snap ALSA to 100% before TTS.
+    # Sleep pose + faded volume makes the speaker inaudible.
+    urgent_broadcast: bool = False
+
     context: MotionDesireContext | None = None
 
     @field_validator("primitives")

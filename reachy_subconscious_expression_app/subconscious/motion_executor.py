@@ -455,6 +455,17 @@ def _tts_master_on() -> bool:
         return False  # fail closed — WIP default is silent
 
 
+def _max_volume_for_urgent() -> None:
+    """Snap ALSA PCM to 100% + unmute. Urgent announces must not play into a
+    sleep-fade or SFX mute-all latch (those leave the speaker at 0%)."""
+    try:
+        from ..audio.volume import VolumeController
+        VolumeController().restore_full()
+        log.info("urgent broadcast: PCM 100% unmute")
+    except Exception:
+        log.debug("urgent broadcast volume restore failed", exc_info=True)
+
+
 def _speak_only(desire: MotionDesire) -> MotionPlan | None:
     """M86.2 — speak ``announce_text`` with ZERO motor work (guard-paused path).
 
@@ -473,7 +484,10 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
         log.debug("tts_only desire %s has no announce_text — skipping (no motion)",
                   desire.id)
         return None
-    if not _tts_master_on():
+    urgent = bool(getattr(desire, "urgent_broadcast", False))
+    if urgent:
+        _max_volume_for_urgent()
+    if not urgent and not _tts_master_on():
         log.info("tts_only desire %s suppressed (tts master gate OFF/WIP)",
                  desire.id)
         return None
@@ -563,6 +577,50 @@ def execute_desire(
         log.info("calm/0.0 sentinel — no motion executed for desire %s", desire.id)
         return None
 
+    urgent = bool(getattr(desire, "urgent_broadcast", False))
+    paused_media = False
+    if urgent:
+        _max_volume_for_urgent()
+        try:
+            from ..integrations.urgent_media import pause_if_playing
+            paused_media = pause_if_playing()
+        except Exception:
+            log.debug("urgent media pause failed (non-fatal)", exc_info=True)
+    try:
+        return _execute_desire_body(
+            desire, reachy, registry,
+            wake_motors_fn=wake_motors_fn,
+            motors_at_rest=motors_at_rest,
+            queue_depth=queue_depth,
+            motor_state_path=motor_state_path,
+            tts_only=tts_only,
+            announce_wait_read_fn=announce_wait_read_fn,
+            announce_wait_sleep_fn=announce_wait_sleep_fn,
+            announce_wait_now_fn=announce_wait_now_fn,
+        )
+    finally:
+        if urgent:
+            try:
+                from ..integrations.urgent_media import resume_if_paused
+                resume_if_paused(paused_media)
+            except Exception:
+                log.debug("urgent media resume failed (non-fatal)", exc_info=True)
+
+
+def _execute_desire_body(
+    desire: MotionDesire,
+    reachy: ReachyLike,
+    registry: PrimitiveRegistry,
+    *,
+    wake_motors_fn: Optional[Callable[[], None]] = None,
+    motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
+    tts_only: bool = False,
+    announce_wait_read_fn: Optional[Callable[[], Optional[dict]]] = None,
+    announce_wait_sleep_fn: Optional[Callable[[float], None]] = None,
+    announce_wait_now_fn: Optional[Callable[[], float]] = None,
+) -> MotionPlan | None:
     # M47 — politeness wait: hold a SPOKEN desire while the room is loud
     # (bounded ≤ REACHY_ANNOUNCE_WAIT_S, default 3 s; skipped for
     # non-interruptible/critical desires and on any missing/stale ambient
@@ -670,10 +728,14 @@ def execute_desire(
     # downstream branches stay readable.
     # WIP master gate: when TTS is off, strip announce so motion still plays
     # but no synth/playback runs (voices don't match the conversation agent).
-    announce_text = desire.announce_text if _tts_master_on() else None
+    # High/critical notifies always speak — they must be audible.
+    urgent = bool(getattr(desire, "urgent_broadcast", False))
+    announce_text = desire.announce_text if (_tts_master_on() or urgent) else None
     if desire.announce_text and announce_text is None:
         log.info("desire %s announce suppressed (tts master gate OFF/WIP)",
                  desire.id)
+    if urgent:
+        _max_volume_for_urgent()
 
     notif_synth_first = (
         bool(announce_text)

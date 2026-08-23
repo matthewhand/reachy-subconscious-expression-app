@@ -399,6 +399,28 @@ def test_stand_up_straight_goto_target_failure_is_swallowed(monkeypatch, fake_re
     fake_reachy.play_move.assert_not_called()
 
 
+def test_urgent_broadcast_pauses_then_resumes_media(monkeypatch, fake_reachy):
+    calls = []
+    monkeypatch.setattr(
+        motion_executor, "_max_volume_for_urgent", lambda: calls.append("vol"))
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.integrations.urgent_media.pause_if_playing",
+        lambda: calls.append("pause") or True,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.integrations.urgent_media.resume_if_paused",
+        lambda was: calls.append(("resume", was)),
+    )
+    monkeypatch.setattr(motion_executor, "_speak_only", lambda d: calls.append("speak"))
+    d = MotionDesire(
+        source="reaction", intent="alert", intensity=0.8,
+        announce_text="walk poopy", urgent_broadcast=True,
+        primitives=["welcoming1"],
+    )
+    execute_desire(d, fake_reachy, _stub_registry(), tts_only=True)
+    assert calls == ["vol", "pause", "speak", ("resume", True)]
+
+
 def test_log_activity_failure_does_not_break_execute(monkeypatch, fake_reachy):
     """The activity-diary hook at the end of execute_desire is best-effort:
     a raising log_activity must not disturb the motor path — the desire still
