@@ -1227,6 +1227,13 @@
           <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         </button>
       </div>
+      {# /lab experimental prototypes — icon-only by design, not a tab. #}
+      <a :href="_url('/lab')" href="/lab" class="btn topbar-icon-btn"
+         data-testid="topbar-lab"
+         title="Lab — experimental operator surfaces (simulated data)"
+         aria-label="Lab — experimental pages">
+        <svg class="hud-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
+      </a>
       <a :href="_url('/settings')" href="/settings" class="btn topbar-icon-btn{{ ' active' if in_settings else '' }}"
          data-testid="topbar-settings"
          title="Settings"
