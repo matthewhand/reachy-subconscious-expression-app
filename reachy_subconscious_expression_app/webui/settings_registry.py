@@ -866,10 +866,10 @@ REGISTRY: list[Setting] = [
         help=("When on (default), instead of sitting awake forever the robot "
               "enters idle mode once a conversation lulls: it keeps the "
               "wake-word armed and plays a calm \"still alive\" animation every "
-              "so often, then after a longer stretch of continuous idling it "
-              "rests its motors (a real sleep). A wake-word resumes the "
-              "conversation at any point. Read live — a change takes effect "
-              "without a restart."),
+              "so often (default 1 h), then after a longer stretch of "
+              "continuous idling (default 15 min) it rests its motors (a real "
+              "sleep). A wake-word resumes the conversation at any point. Read "
+              "live — a change takes effect without a restart."),
         fields=[
             Field("enabled", "bool", "Idle mode"),
             Field("sleep_after_s", "number", "sleep after idle (s)",

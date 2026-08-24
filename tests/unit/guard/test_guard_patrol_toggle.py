@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
+from pathlib import Path
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.core import live_contracts as lc
@@ -260,4 +261,11 @@ def test_guard_html_renders_patrol_toggle(client):
     """Legacy full Guard page retired; Operating Mode still has pan + engage."""
     t = client.get("/guard").text
     assert 'data-testid="guard-zone-controls"' in t or 'data-testid="panel-guard"' in t
-    assert "/guard/pan" in t
+    # the wire lives in glance_mode.js since the panel JS moved out-of-line
+    js = (Path(__file__).resolve().parents[3]
+          / "reachy_subconscious_expression_app/webui/static/glance_mode.js"
+          ).read_text(encoding="utf-8")
+    assert "/guard/pan" in js
+    assert "/guard/patrol" in js
+    assert 'data-testid="guard-patrol-on"' in t
+    assert 'data-testid="guard-patrol-off"' in t

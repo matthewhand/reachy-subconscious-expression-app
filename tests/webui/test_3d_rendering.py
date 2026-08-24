@@ -185,7 +185,7 @@ def test_robot_3d_js_applies_kinematics_head_z_offset():
     js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
     assert "HEAD_Z_OFFSET" in js
     assert "0.177" in js
-    assert "invHeadFrame" in js or "inv(T_xl" in js
+    assert "invHeadFrame" in js
     assert "applyHeadPose" in js
     assert "restZ" in js
     assert "HEAD_LOCK_TRANSLATION" in js
@@ -270,7 +270,7 @@ def test_robot_3d_defers_boot_until_canvas_laid_out():
     """
     js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
     assert "clientWidth > 0" in js and "clientHeight > 0" in js
-    assert "canvasLaidOut" in js or "clientWidth > 0" in js
+    assert "canvasLaidOut" in js
     # No document-level keydown boot (1–4 / H would start WebGL while hidden)
     assert "document.addEventListener('keydown'" not in js
     assert "document.addEventListener(\"keydown\"" not in js
@@ -356,7 +356,7 @@ def test_puppet_includes_3d_canvas_and_passes_live_contract(client):
     assert 'data-testid="panel-puppet"' in html
     # Bare 'three' imports in OrbitControls/URDFLoader need the importmap.
     assert 'type="importmap"' in html
-    assert '"three"' in html or '"three":' in html
+    assert '"three":' in html
     assert "/static/vendor/three/three.module.min.js" in html
     # Overlay element robot_3d.js toggles on first frame / failure.
     assert 'id="reachy-3d-overlay"' in html

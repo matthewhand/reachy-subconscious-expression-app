@@ -115,7 +115,7 @@ def test_overview_shows_state_badge_routing_and_persona_map(client):
     assert 'data-testid="mode-status-strip"' in html
     assert 'unifiedStatus' in html  # mode tips folded into unified status strip
     assert 'data-testid="guard-gallery-caption"' in html
-    assert 'tools pad' in html.lower() or 'Tools pad' in html
+    assert "tools pad" in html.lower()
     assert 'data-testid="top-nav"' not in html
 
 
@@ -270,9 +270,9 @@ def test_guard_tab_renders_stream_gallery_and_arm(client):
     assert 'data-testid="guard-pitch-up"' in t
     assert "/guard/head_pitch" in t
     assert "queued for next patrol" in t
-    assert "Wake or Active first" in t  # Fire blocked in Sleep
+    assert "blocked in Sleep" in t  # Fire blocked in Sleep
     # Tokenized stills under auth enforce
-    assert "_url(guardLatest.url)" in t or "_url(guardLatest" in t
+    assert "_url(guardLatest.url)" in t
     # No "browse gallery" CTA — dual thumbs replace the multi-frame strip
     assert "Browse full gallery" not in t
     # Lifecycle enter/exit is via mode tabs (selectMode), not panel buttons
@@ -1218,7 +1218,7 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     # Route legend + labels: action words (guard/help) vs chat
     assert 'data-testid="sleep-wake-route-legend"' in t
     assert "Not every word opens chat" in t
-    assert "wakeRouteShort" in t or "wakeRoute" in t
+    assert "wakeRouteShort" in t
     assert "sleep-wake-route" in t
     assert "Guard toggle" in t
     assert "wakeActionWords" in t
@@ -1251,7 +1251,7 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     # Dirty/load race guards live in companion JS
     assert "wakeDirty" in t
     assert "_wakeLoadGen" in t
-    assert "wakeDefault || armed[0]" in t or "wakeDefault || (this.wakeArmed" in t
+    assert "wakeDefault || armed[0]" in t
     # Refresh confirms when dirty, then force-reloads and clears wakeDirty
     assert "refreshWakePad" in t
     assert "refreshWakePad()" in glance_src
@@ -1259,9 +1259,9 @@ def test_sleep_panel_hosts_wake_word_pad(client):
     # Force path must clear dirty after successful armed apply (no lying Save ★)
     assert "if (force)" in t and "wakeDirty = false" in t
     # Mid-edit invalidates in-flight loads (toggle/default bump gen)
-    assert "this._wakeLoadGen++" in t or "this._wakeLoadGen += 1" in t
+    assert "this._wakeLoadGen++" in t
     # Leave-Sleep dirty confirm
-    assert "Unsaved listening-set" in t or "wakeDirty" in t
+    assert "Unsaved listening-set" in t
 
 
 def test_wake_armed_payload_includes_route_labels(client):
@@ -1295,7 +1295,8 @@ def test_wake_armed_payload_includes_route_labels(client):
     if chat_routes:
         for n, meta in chat_routes.items():
             assert meta["kind"] == "chat"
-            assert "chat" in (meta.get("label") or "").lower()
+            label = meta.get("label") or ""
+            assert "chat" in label.lower()
             assert meta.get("short")
     else:
         # Library with zero chat models is unusual; still require non-empty routes
@@ -1307,7 +1308,6 @@ def test_glance_opens_on_live_mode_without_query(client, monkeypatch):
     from reachy_subconscious_expression_app.webui.routers import glance as glance_mod
     monkeypatch.setattr(glance_mod, "resolve_live_mode", lambda: "sleep")
     t = _glance_logic_src(client.get("/glance").text)
-    assert "initial_mode" in t or "sleep" in t
     # Server-rendered pin false → client may follow WS; initial is sleep
     assert 'operatingMode(' in t
     import html as _html
@@ -1560,7 +1560,7 @@ def test_wake_words_thresholds_not_editable_lie():
     html = Path(
         "reachy_subconscious_expression_app/webui/templates/wake_words.html"
     ).read_text(encoding="utf-8")
-    assert "not stored" in html.lower() or "not stored yet" in html.lower()
+    assert "not stored yet" in html.lower()
     assert "thresholds: this.thresholds" not in html
     assert ":disabled=\"!$root.armed" not in html
     assert "isArmed(" in html
@@ -1617,7 +1617,7 @@ def test_glance_3d_stage_variants():
     css = Path(
         "reachy_subconscious_expression_app/webui/static/style.css"
     ).read_text(encoding="utf-8")
-    assert 'get("stage")' in base or "get('stage')" in base
+    assert 'get("stage")' in base
     assert ":data-stage=" in base
     # Absent ?stage= + Simple density -> kiosk on glance only (FOUC + Alpine)
     assert "reachyIsGlancePath" in base
@@ -1897,7 +1897,7 @@ def test_simple_kiosk_refined(client):
     assert 'html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="ui-density-simple"]' in css
     dens = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .ui-density')
     # Prefer header chip over the old right-edge LED stack.
-    assert dens > 0 or 'html[data-ui-density="simple"] .ui-density' in css
+    assert 'html[data-ui-density="simple"] .ui-density' in css
 
     puppet_pane = css.find(
         'html[data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay'

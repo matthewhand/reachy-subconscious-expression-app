@@ -18,6 +18,7 @@ for every test) so nothing here touches the live robot's head.
 from __future__ import annotations
 
 import pytest
+from pathlib import Path
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.core import live_contracts as lc
@@ -225,6 +226,13 @@ def test_route_is_behind_family_tier(client):
 
 
 def test_guard_html_renders_head_pitch_slider(client):
+    """The retired Guard tab had a slider; the Operating Mode panel uses
+    Up/Level/Down/Auto buttons over the same /guard/head_pitch route."""
     t = client.get("/guard").text
-    assert 'data-testid="guard-head-pitch-slider"' in t
-    assert "/guard/head_pitch" in t
+    for tid in ("guard-head-pitch", "guard-pitch-up", "guard-pitch-level",
+                "guard-pitch-down", "guard-pitch-clear"):
+        assert f'data-testid="{tid}"' in t, tid
+    js = (Path(__file__).resolve().parents[3]
+          / "reachy_subconscious_expression_app/webui/static/glance_mode.js"
+          ).read_text(encoding="utf-8")
+    assert "/guard/head_pitch" in js

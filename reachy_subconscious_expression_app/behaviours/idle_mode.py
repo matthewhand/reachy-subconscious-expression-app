@@ -89,7 +89,7 @@ def sleep_after_s() -> float:
 
 
 def animate_every_s() -> float:
-    """Seconds between idle animations (default 45)."""
+    """Seconds between idle animations (default 3600 — once an hour)."""
     return _read()[2]
 
 

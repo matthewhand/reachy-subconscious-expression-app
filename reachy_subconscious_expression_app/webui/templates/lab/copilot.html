@@ -459,6 +459,10 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
       });
       who = found.join(', ');
     }
+    if (JSON.stringify(next) === JSON.stringify(cur)) {
+      return {pre: 'Already set \u2014 armed wake words: ' +
+        (cur.length ? cur.join(', ') : 'none') + '.', drafts: []};
+    }
     var head = (arm ? 'Now wakes to ' : 'No longer wakes to ') + who;
     return {pre: 'Wake-word roster adjusted.', drafts: [
       draft('wakewords.armed', head,
@@ -669,12 +673,13 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     'Guard my desk from 9 to 5', 'Dance only when someone is around',
     'Arm the luna wake word', 'Disarm boris', 'Let urgent alerts pause media',
     'Turn the volume down', 'Mute the voice'];
+  var chipSeq = 0;
   function chipsBox(sendNow) {
     var box = el('div', 'cop-chips');
     EXAMPLES.forEach(function (q) {
       var c = el('button', 'chip');
       c.type = 'button'; c.textContent = q;
-      c.setAttribute('data-testid', 'lab-copilot-suggest');
+      c.setAttribute('data-testid', 'lab-copilot-suggest-' + (++chipSeq));
       c.addEventListener('click', function () {
         if (sendNow) sendText(q);
         else { input.value = q; input.focus(); }

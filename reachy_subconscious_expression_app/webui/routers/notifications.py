@@ -544,12 +544,13 @@ def register(app) -> None:
     # directly via the file-backed toggle; these routes are just the WebUI
     # affordance.
 
-    @app.get("/notify/interpret_mode", tags=["notifications"])
+    @app.get("/notify/interpret_mode", tags=["notifications"],
+             dependencies=_FAMILY)
     async def notify_interpret_mode_status() -> JSONResponse:
         """M20.12 — current state of the per-notification LLM brief-mode toggle."""
         return JSONResponse(_interpret_mode_payload())
 
-    @app.post("/notify/interpret_mode", tags=["notifications"],
+    @app.post("/notify/interpret_mode", tags=["notifications"], dependencies=_FAMILY,
               responses={422: _ERR_400})
     async def notify_interpret_mode_set(
         req: _InterpretModeRequest,
@@ -569,7 +570,8 @@ def register(app) -> None:
         payload["ok"] = True
         return JSONResponse(payload)
 
-    @app.delete("/notify/interpret_mode", tags=["notifications"])
+    @app.delete("/notify/interpret_mode", tags=["notifications"],
+                dependencies=_FAMILY)
     async def notify_interpret_mode_clear() -> JSONResponse:
         """M20.12 — revert the per-notification LLM brief-mode toggle to its
         default by deleting the override file."""
@@ -589,7 +591,8 @@ def register(app) -> None:
     # gestures and guard mode already runs tts_only. Persisted; the drainer
     # re-reads it live per notification.
 
-    @app.get("/notify/expression", tags=["notifications"])
+    @app.get("/notify/expression", tags=["notifications"],
+             dependencies=_FAMILY)
     async def notify_expression_status() -> JSONResponse:
         """Current state of the notification-expression toggle."""
         from reachy_subconscious_expression_app.notifications import notify_expression

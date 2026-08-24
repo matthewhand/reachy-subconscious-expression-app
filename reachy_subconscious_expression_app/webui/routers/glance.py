@@ -52,6 +52,8 @@ def register(app) -> None:
     from .. import server as S
     from .express_page import catalog_snapshot
 
+    _FAMILY = S._FAMILY
+
     @app.get("/glance", response_class=HTMLResponse, tags=["webui"])
     async def glance(request: Request) -> HTMLResponse:
         # Explicit ?mode= wins (deep links from /motors, /express, /guard).
@@ -74,7 +76,7 @@ def register(app) -> None:
             initial_live_mode=live,
         )
 
-    @app.get("/active/last_detection", tags=["webui"])
+    @app.get("/active/last_detection", tags=["webui"], dependencies=_FAMILY)
     async def active_last_detection_meta() -> JSONResponse:
         """Metadata for last active person/face detection: deltas + flags + image url.
         Returns 404-style present:false when no data (UI hides component).
@@ -93,7 +95,7 @@ def register(app) -> None:
         except Exception:
             return JSONResponse({"present": False})
 
-    @app.get("/active/last_detection.jpg", tags=["webui"])
+    @app.get("/active/last_detection.jpg", tags=["webui"], dependencies=_FAMILY)
     async def active_last_detection_image() -> Response:
         """Raw jpeg of the last relevant active detection image (person+face)."""
         p = path_for("active_last_detection_jpg")
