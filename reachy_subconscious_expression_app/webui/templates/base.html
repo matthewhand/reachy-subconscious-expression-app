@@ -844,6 +844,19 @@
         if (this.$refs.notifBtn) this.$refs.notifBtn.focus();
       });
     },
+    /* Tab wraps inside the modal while it is open. */
+    notifTab(e) {
+      if (!this.showNotifModal) return;
+      const card = document.querySelector('.notif-modal .notif-panel');
+      if (!card) return;
+      const els = Array.from(card.querySelectorAll('button, [href], input, select, textarea'))
+        .filter(el => !el.disabled && el.offsetParent !== null && el.getAttribute('tabindex') !== '-1');
+      if (!els.length) return;
+      const cur = document.activeElement;
+      if (!card.contains(cur)) { e.preventDefault(); els[0].focus(); return; }
+      if (e.shiftKey && cur === els[0]) { e.preventDefault(); els[els.length - 1].focus(); }
+      else if (!e.shiftKey && cur === els[els.length - 1]) { e.preventDefault(); els[0].focus(); }
+    },
     async ackNotif(id) {
       if (this.ackBusyId != null) return;
       this.ackBusyId = id;
@@ -1340,6 +1353,7 @@
      it paints a full-screen dimmer before Alpine applies x-show=false. #}
   <div x-show="showNotifModal" x-cloak class="modal-overlay notif-modal" @click="closeNotifs()"
        @keydown.escape.window="if (showNotifModal) closeNotifs()"
+       @keydown.tab.window="notifTab($event)"
        data-testid="topbar-notif-modal">
     <div @click.stop class="modal-card notif-panel" role="dialog" aria-modal="true"
          aria-labelledby="topbar-notif-title" tabindex="-1">

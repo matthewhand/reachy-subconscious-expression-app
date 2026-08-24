@@ -183,9 +183,11 @@
         {% if s.source == 'custom' %}
         <tr style="display:contents">
           <td style="padding:0;border:none">
-            <div x-show="confirmDelete" class="modal-overlay" @click.self="confirmDelete = false" x-cloak>
-              <div class="modal-card">
-                <h3 style="margin-top:0">Delete bridge?</h3>
+            <div x-show="confirmDelete" class="modal-overlay" @click.self="confirmDelete = false" x-cloak
+                 @keydown.escape.window="if (confirmDelete) confirmDelete = false">
+              <div class="modal-card" role="dialog" aria-modal="true"
+                   aria-labelledby="mcp-delete-title-{{ s.id }}" tabindex="-1">
+                <h3 id="mcp-delete-title-{{ s.id }}" style="margin-top:0">Delete bridge?</h3>
                 <p class="muted" style="font-size:13px">This removes the custom bridge configuration. It cannot be undone.</p>
                 <span class="t-danger" x-show="deleteError" x-text="deleteError" aria-live="polite" style="font-size:12px"></span>
                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
@@ -243,41 +245,41 @@
 
       <div class="form-grid" style="align-items:stretch">
         <div class="form-field" style="flex:1 1 200px">
-          <label>Server id <span class="muted">(unique)</span></label>
-          <input x-model="server_id" placeholder="my_api" data-testid="bridge-add-name">
+          <label for="bridge-add-server-id">Server id <span class="muted">(unique)</span></label>
+          <input x-model="server_id" id="bridge-add-server-id" placeholder="my_api" data-testid="bridge-add-name">
         </div>
         <div class="form-field" style="flex:1 1 200px">
-          <label>Display name</label>
-          <input x-model="display_name" placeholder="My API" data-testid="bridge-add-display-name">
+          <label for="bridge-add-display-name">Display name</label>
+          <input x-model="display_name" id="bridge-add-display-name" placeholder="My API" data-testid="bridge-add-display-name">
         </div>
       </div>
 
       <div class="form-field" style="margin-top:12px">
-        <label>Description</label>
-        <input x-model="description" placeholder="What the LLM can do with this bridge" data-testid="bridge-add-description">
+        <label for="bridge-add-description">Description</label>
+        <input x-model="description" id="bridge-add-description" placeholder="What the LLM can do with this bridge" data-testid="bridge-add-description">
       </div>
 
       <div class="form-grid" style="margin-top:12px;align-items:stretch">
         <div class="form-field" style="flex:1 1 160px">
-          <label>Command</label>
-          <input x-model="command" data-testid="bridge-add-command">
+          <label for="bridge-add-command">Command</label>
+          <input x-model="command" id="bridge-add-command" data-testid="bridge-add-command">
         </div>
         <div class="form-field" style="flex:2 1 240px">
-          <label>Args <span class="muted">(comma-separated)</span></label>
-          <input x-model="args" data-testid="bridge-add-args">
+          <label for="bridge-add-args">Args <span class="muted">(comma-separated)</span></label>
+          <input x-model="args" id="bridge-add-args" data-testid="bridge-add-args">
         </div>
       </div>
 
       <div class="form-field" style="margin-top:12px">
-        <label>Env <span class="muted">(JSON — use <code>${VAR}</code> for secrets)</span></label>
-        <textarea x-model="env_json" rows="6" data-testid="bridge-add-env"
+        <label for="bridge-add-env">Env <span class="muted">(JSON — use <code>${VAR}</code> for secrets)</span></label>
+        <textarea x-model="env_json" rows="6" id="bridge-add-env" data-testid="bridge-add-env"
                   @input="checkEnvJson($event.target.value)"></textarea>
         <p class="t-danger" style="font-size:11px;margin:2px 0 0" x-show="envJsonErr" x-text="envJsonErr"></p>
       </div>
 
       <div class="form-field" style="margin-top:12px">
-        <label>Prompt fragment <span class="muted">(appended to the LLM system prompt when enabled)</span></label>
-        <textarea x-model="prompt_fragment" rows="2" data-testid="bridge-add-prompt"></textarea>
+        <label for="bridge-add-prompt">Prompt fragment <span class="muted">(appended to the LLM system prompt when enabled)</span></label>
+        <textarea x-model="prompt_fragment" rows="2" id="bridge-add-prompt" data-testid="bridge-add-prompt"></textarea>
       </div>
 
       <div class="actions" style="margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">

@@ -229,7 +229,7 @@
             {% endif %}
           </td>
           <td>
-            <input type="checkbox" data-testid="agent-enabled-{{ a.name }}" :checked="enabled" @change="
+            <input type="checkbox" data-testid="agent-enabled-{{ a.name }}" aria-label="Enable {{ a.name }}" :checked="enabled" @change="
               const prev = enabled;
               toggleError = null;
               const fd = new FormData();
@@ -246,7 +246,7 @@
             <span class="t-danger" style="font-size:11px;display:block" x-show="toggleError" x-text="toggleError" aria-live="polite"></span>
           </td>
           <td>
-            <input type="radio" name="selected_agent" data-testid="agent-select-{{ a.name }}" :checked="selected" @change="
+            <input type="radio" name="selected_agent" data-testid="agent-select-{{ a.name }}" aria-label="Select {{ a.name }}" :checked="selected" @change="
               const prev = selected; selectError = null;
               const fd = new FormData(); fd.append('name', '{{ a.name }}');
               reachyFetch('/agents/select', { method: 'POST', body: fd })
@@ -259,7 +259,7 @@
                 })
                 .catch(e => { selected = prev; selectError = 'request failed'; });
             ">
-            <span class="t-danger" style="font-size:11px" x-show="selectError" x-text="selectError"></span>
+            <span class="t-danger" style="font-size:11px" x-show="selectError" x-text="selectError" role="status" aria-live="polite"></span>
           </td>
         </tr>
       {% else %}

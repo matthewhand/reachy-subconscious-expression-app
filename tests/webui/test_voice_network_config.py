@@ -256,7 +256,7 @@ def test_voice_tab_never_leaks_key_value_via_get(client, clean_family, env_file,
     assert SECRET[:-4] not in r.text
     assert SECRET[-4:] in r.text          # the rotation hint IS shown
     # the password input itself stays empty
-    assert 'name="key" value=""' in r.text
+    assert 'name="key" id="net-key" value=""' in r.text
 
 
 def test_voice_tab_unconfigured_shows_not_set(client, clean_family, env_file):

@@ -209,8 +209,10 @@
 
   // ---- live night-volume sync -------------------------------------------
   var liveNv = null;
+  var liveLoaded = false;
   function curWindow() {
-    return nightVolume(state.sleep.slice().sort(byStart));
+    var sleeps = state.sleep.slice().sort(byStart);
+    return sleeps.length ? nightVolume(sleeps) : null;
   }
   function setSync(txt, color) {
     var el = document.getElementById('rh-sync');
@@ -220,6 +222,7 @@
     el.style.borderColor = color || '';
   }
   function syncChip() {
+    if (!liveLoaded) { setSync('checking…', 'var(--muted)'); return; }
     if (!liveNv) { setSync('offline', 'var(--muted)'); return; }
     var cur = curWindow();
     var same = (!cur && !liveNv.enabled) ||
@@ -227,12 +230,21 @@
        cur.start === liveNv.start && cur.end === liveNv.end);
     setSync(same ? 'synced · live' : 'edited — not applied',
             same ? 'var(--ok)' : 'var(--warn)');
+    if (!same) clearAppliedMsg();
+  }
+  function clearAppliedMsg() {
+    var msgEl = document.getElementById('rh-apply-msg');
+    if (msgEl && msgEl.dataset.mode === 'applied') {
+      msgEl.textContent = '';
+      delete msgEl.dataset.mode;
+    }
   }
   function loadLive() {
     window.labFetch('/night_volume').then(function (r) {
       if (!r.ok) throw 0;
       return r.json();
     }).then(function (j) {
+      liveLoaded = true;
       liveNv = { enabled: !!j.enabled,
                  start: String(j.start || ''), end: String(j.end || ''),
                  volume_pct: typeof j.volume_pct === 'number' ? j.volume_pct : 20 };
@@ -240,6 +252,7 @@
       if (msgEl && msgEl.dataset.mode !== 'applied') msgEl.textContent = '';
       syncChip();
     }).catch(function () {
+      liveLoaded = true;
       liveNv = null;
       syncChip();
     });
@@ -252,7 +265,7 @@
     var win = curWindow();
     var body = win
       ? { enabled: true, start: win.start, end: win.end,
-          volume_pct: (liveNv && liveNv.volume_pct) || 20 }
+          volume_pct: liveNv ? liveNv.volume_pct : 20 }
       : { enabled: false };
     window.labFetch('/night_volume', {
       method: 'POST',
@@ -262,18 +275,23 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function () {
-      liveNv = { enabled: body.enabled !== false,
-                 start: body.start || '', end: body.end || '',
-                 volume_pct: body.volume_pct || 20 };
+      liveNv = { enabled: !!body.enabled,
+                 start: String(body.start || ''), end: String(body.end || ''),
+                 volume_pct: typeof body.volume_pct === 'number'
+                   ? body.volume_pct : 20 };
       msgEl.textContent = 'applied ✓ — scheduler picks it up within a minute';
       msgEl.style.color = 'var(--ok)';
       msgEl.dataset.mode = 'applied';
       syncChip();
+      loadLive();
+      btn.disabled = false;
     }).catch(function (e) {
       msgEl.textContent = 'apply failed — ' + (e && e.message ? e.message : 'network');
       msgEl.style.color = 'var(--bad)';
+      msgEl.dataset.mode = 'error';
+      syncChip();
+      btn.disabled = false;
     });
-    setTimeout(function () { btn.disabled = false; }, 600);
   });
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -440,6 +458,7 @@
   }
 
   function nightVolume(sleeps) {
+    if (!sleeps.length) return null;
     if (sleeps.length === 1 && sleeps[0].start === 0 && sleeps[0].end === DAY)
       return { start: '00:00', end: '23:59' };
     var tail = null, head = null;
@@ -447,8 +466,12 @@
       if (s.end === DAY && (!tail || s.start < tail.start)) tail = s;
       if (s.start === 0 && (!head || s.end > head.end)) head = s;
     });
-    if (tail && head) return { start: fmt(tail.start), end: fmt(head.end) };
-    return null;
+    if (tail && head)
+      return { start: fmt(tail.start),
+               end: head.end >= DAY ? '23:59' : fmt(head.end) };
+    var first = sleeps[0], last = sleeps[sleeps.length - 1];
+    return { start: fmt(first.start),
+             end: last.end >= DAY ? '23:59' : fmt(last.end) };
   }
   function updateDerived() {
     var sleeps = state.sleep.slice().sort(byStart);

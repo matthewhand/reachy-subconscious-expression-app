@@ -25,9 +25,9 @@
   /* lifecycle state colours — used by stateColor() in overview + signals */
   --state-sleeping: var(--muted);
   --state-idle: var(--muted);
-  --state-listening: #2563eb;
+  --state-listening: #5b9bff;
   --state-conversing: var(--ok, #84d68a);
-  --state-animating: #7c3aed;
+  --state-animating: #a78bfa;
   --state-blocked: var(--blocked);
   --state-error: var(--blocked);
 }
@@ -84,6 +84,7 @@ header {
   font-size: 11px; background: var(--bg-3); border: 1px solid var(--border);
   color: var(--fg);
 }
+button.chip { min-height: 32px; padding: 6px 10px; }
 .chip--awake { color: var(--ok); border-color: var(--ok-dim); }
 .chip--sleeping { color: var(--muted); }
 .chip--quiet { color: var(--accent); border-color: var(--accent-dim); }
@@ -1514,6 +1515,11 @@ select.setting-control {
 
   /* mcp_bridges: base/aggregate two-up collapses to one column. */
   .grid-2col-md { grid-template-columns: 1fr !important; }
+
+  /* cockpit stage: hero + rail two-up collapses to one column on phones. */
+  html[data-ui-density="simple"][data-stage="cockpit"] .mode-shell--stage {
+    grid-template-columns: 1fr;
+  }
 
   /* backends: select + custom-id input have desktop min-widths that
      overflow on phones. Force them full-width. */

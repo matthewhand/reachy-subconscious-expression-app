@@ -137,23 +137,27 @@
             class="{{ 'stop-word' if w.is_stop else '' }}">
           <td>
             {% if w.is_stop or w.broken %}
-              <input type="checkbox" disabled data-testid="wake-toggle-{{ w.name }}">
+              <input type="checkbox" disabled data-testid="wake-toggle-{{ w.name }}"
+                     aria-label="Arm {{ w.name }}">
             {% else %}
               <input type="checkbox" :checked="isArmed('{{ w.name }}')"
                      @change="toggle('{{ w.name }}')"
-                     data-testid="wake-toggle-{{ w.name }}">
+                     data-testid="wake-toggle-{{ w.name }}"
+                     aria-label="Arm {{ w.name }}">
             {% endif %}
           </td>
           <td>
             {% if w.is_stop or w.broken %}
               <input type="radio" name="default_wake" disabled
-                     data-testid="wake-default-{{ w.name }}">
+                     data-testid="wake-default-{{ w.name }}"
+                     aria-label="Make {{ w.name }} default">
             {% else %}
               <input type="radio" name="default_wake"
                      :checked="def === '{{ w.name }}'"
                      :disabled="!isArmed('{{ w.name }}')"
                      @change="def = '{{ w.name }}'"
-                     data-testid="wake-default-{{ w.name }}">
+                     data-testid="wake-default-{{ w.name }}"
+                     aria-label="Make {{ w.name }} default">
             {% endif %}
           </td>
           <td><code>{{ w.name }}</code></td>
@@ -172,6 +176,7 @@
             {% if w.name in modes %}
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select data-testid="wake-mode-{{ w.name }}"
+                        aria-label="Mode for {{ w.name }}"
                         title="{{ w.mode }}"
                         :disabled="!isArmed('{{ w.name }}')"
                         @change="async (e) => {

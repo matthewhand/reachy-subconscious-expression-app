@@ -56,7 +56,7 @@
             })
             .catch(e => { busy = false; body = 'Request failed — check network'; showBody = true; });
         " x-text="busy ? 'Loading…' : (showBody ? 'Hide body' : 'Preview body (what the LLM sees)')"></button>
-        <span class="t-danger" style="font-size:12px" x-show="fetchError" x-text="fetchError"></span>
+        <span class="t-danger" style="font-size:12px" x-show="fetchError" x-text="fetchError" role="status" aria-live="polite"></span>
       </div>
       <template x-if="showBody">
         <pre class="ascii" style="font-size:11px;margin-top:6px;max-height:360px;overflow:auto" x-text="body"></pre>

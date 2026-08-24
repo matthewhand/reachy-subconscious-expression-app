@@ -410,6 +410,7 @@
         </p>
         <input type="password" x-model="tokenValue" placeholder="paste token…"
                data-testid="slack-token-input"
+               :aria-label="tokenModal === 'SLACK_APP_TOKEN' ? 'Slack app token' : 'Slack bot token'"
                @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
                x-effect="if (tokenModal) $nextTick(() => $el.focus())"
                style="width:100%;background:var(--bg-3);color:var(--fg);
@@ -646,7 +647,7 @@
           Stored masked in the .env. Overwrites any current value.
         </p>
         <input type="password" x-model="tokenValue" placeholder="paste password…"
-               data-testid="ftp-token-input"
+               data-testid="ftp-token-input" aria-label="FTP password"
                @keydown.enter="if(tokenValue && !tokenBusy) saveToken(tokenModal)"
                x-effect="if (tokenModal) $nextTick(() => $el.focus())"
                style="width:100%;background:var(--bg-3);color:var(--fg);

@@ -92,13 +92,13 @@
                   @click="filterQ = ''"
                   aria-label="Clear filter"
                   title="Clear filter (Esc)"
-                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:0 4px">&times;</button>
+                  style="position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:0;width:32px;height:32px;display:flex;align-items:center;justify-content:center">&times;</button>
         </span>
         <span class="muted" style="font-size:11px;white-space:nowrap"
               data-testid="backends-model-filter-count"
               x-text="filterCount + ' of ' + filterTotal"></span>
       </div>
-      <select x-model="selected" style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
+      <select x-model="selected" aria-label="Catalog model" style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
         {% for tier in ["fast", "medium", "slow", "reasoning"] %}
           {% set ns = namespace(any=false) %}
           {% for m in curated_models %}
@@ -129,7 +129,7 @@
 
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
     <label style="min-width:90px">Custom:</label>
-    <input type="text" x-model="custom"
+    <input type="text" x-model="custom" aria-label="Custom model id"
            placeholder="e.g. org/Model-Name (overrides catalog when non-empty)"
            style="flex:1;min-width:280px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px">
     <button class="btn btn--ghost" @click="if (custom.trim()) { selected = custom.trim(); custom = ''; }">Apply</button>
