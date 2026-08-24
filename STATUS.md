@@ -11,11 +11,11 @@ Last updated: 2026-08-14
 
 | Git | State |
 |-----|--------|
-| Branch | **`master`** (makeover was squash-merged here as `1fa6ba0`; later kiosk/overlay work is **uncommitted** on this working tree) |
+| Branch | **`master`** — clean working tree; `feat/webui-makeover` content re-landed and archived as tag `archive/webui-makeover` |
 | Remote | `github` → private `matthewhand/reachy-subconscious-expression-app` |
 | Auth | Working (`gh` HTTPS credential helper) |
-| Tip (committed) | `1fa6ba0` feat(webui): makeover — kiosk Simple, look-at seek, antenna hold |
-| Working tree | Overlay drag/resize, sensor strip, leave-Sleep look-ahead, compact exclusive popups — **not committed** |
+| Tip (committed) | Rhythm live-applies night volume; full UX review pass; `/lab` experimental surfaces (Deck / Rhythm / Mood Pad / Copilot); topbar flask icon; suite fully green (1848 tests) |
+| Working tree | Clean |
 | GitHub | **Not pushed.** `github/master` still `6b8ee64`. |
 
 ## Operator WebUI (truthful IA)
