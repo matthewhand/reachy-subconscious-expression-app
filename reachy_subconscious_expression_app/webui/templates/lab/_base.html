@@ -67,6 +67,12 @@
   }
 </style>
 <script>
+  window.labFetch = function (p, init) {
+    var u = new URL(p, location.origin);
+    var t = new URLSearchParams(location.search).get('token');
+    if (t && !u.searchParams.has('token')) u.searchParams.set('token', t);
+    return fetch(u.toString(), init);
+  };
   addEventListener('DOMContentLoaded', function () {
     var p = location.pathname.replace(/\/$/, '');
     document.querySelectorAll('.lab-top nav a').forEach(function (a) {

@@ -31,6 +31,21 @@ def test_lab_index_links_all_concepts(client):
         assert f'data-testid="lab-card-{slug}"' in html
 
 
+def test_rhythm_wires_live_night_volume(client):
+    html = client.get("/lab/rhythm").text
+    assert 'data-testid="lab-rhythm-apply"' in html
+    assert "Apply to robot" in html
+    assert "labFetch('/night_volume'" in html
+    assert 'method: \'POST\'' in html or "method: \"POST\"" in html
+    assert "synced · live" in html
+
+
+def test_lab_shell_exposes_token_aware_fetch(client):
+    html = client.get("/lab").text
+    assert "window.labFetch" in html
+    assert "searchParams.set('token', t)" in html
+
+
 def test_lab_pages_absent_from_prod_nav():
     prod = TestClient(server.app).get("/voice").text
     assert "/lab/" not in prod

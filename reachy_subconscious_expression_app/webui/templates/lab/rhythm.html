@@ -94,7 +94,8 @@
   <h1 class="lab-h">Rhythm</h1>
   <p class="lab-sub">The robot's whole day as one editable 24-hour timeline. Sculpt
   sleep, quiet hours and guard windows directly instead of filling scattered forms;
-  the panel on the right emits the config this schedule would produce.</p>
+  the panel emits the config this schedule would produce — and the night-volume
+  window can be applied to the live robot.</p>
 
   <div class="rh-wrap">
     <section class="card" data-testid="lab-rhythm-timeline" aria-label="Daily rhythm timeline">
@@ -129,6 +130,19 @@
       <div class="rh-actions">
         <button class="btn btn--primary" id="rh-copy" data-testid="lab-rhythm-copy-json">Copy JSON</button>
         <button class="btn" id="rh-restore" data-testid="lab-rhythm-restore">Restore defaults</button>
+      </div>
+      <div class="rh-live" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+        <p style="margin:0 0 8px;font-size:12px;color:var(--muted)">
+          Night-volume window applies for real (live config). Quiet and guard
+          lanes stay proposed — no backend yet.</p>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn btn--primary" id="rh-apply" data-testid="lab-rhythm-apply"
+                  title="POST /night_volume with the derived window">Apply to robot</button>
+          <span class="chip mono" id="rh-sync" data-testid="lab-rhythm-sync"
+                aria-live="polite">checking…</span>
+        </div>
+        <p id="rh-apply-msg" data-testid="lab-rhythm-apply-msg" role="status"
+           style="margin:6px 0 0;font-size:11px;min-height:1em"></p>
       </div>
     </aside>
   </div>
@@ -192,6 +206,75 @@
     } catch (e) {}
   }
   var state = load();
+
+  // ---- live night-volume sync -------------------------------------------
+  var liveNv = null;
+  function curWindow() {
+    return nightVolume(state.sleep.slice().sort(byStart));
+  }
+  function setSync(txt, color) {
+    var el = document.getElementById('rh-sync');
+    if (!el) return;
+    el.textContent = txt;
+    el.style.color = color || '';
+    el.style.borderColor = color || '';
+  }
+  function syncChip() {
+    if (!liveNv) { setSync('offline', 'var(--muted)'); return; }
+    var cur = curWindow();
+    var same = (!cur && !liveNv.enabled) ||
+      (cur && liveNv.enabled &&
+       cur.start === liveNv.start && cur.end === liveNv.end);
+    setSync(same ? 'synced · live' : 'edited — not applied',
+            same ? 'var(--ok)' : 'var(--warn)');
+  }
+  function loadLive() {
+    window.labFetch('/night_volume').then(function (r) {
+      if (!r.ok) throw 0;
+      return r.json();
+    }).then(function (j) {
+      liveNv = { enabled: !!j.enabled,
+                 start: String(j.start || ''), end: String(j.end || ''),
+                 volume_pct: typeof j.volume_pct === 'number' ? j.volume_pct : 20 };
+      var msgEl = document.getElementById('rh-apply-msg');
+      if (msgEl && msgEl.dataset.mode !== 'applied') msgEl.textContent = '';
+      syncChip();
+    }).catch(function () {
+      liveNv = null;
+      syncChip();
+    });
+  }
+  document.getElementById('rh-apply').addEventListener('click', function () {
+    var btn = this, msgEl = document.getElementById('rh-apply-msg');
+    btn.disabled = true;
+    msgEl.textContent = 'applying…';
+    msgEl.style.color = 'var(--muted)';
+    var win = curWindow();
+    var body = win
+      ? { enabled: true, start: win.start, end: win.end,
+          volume_pct: (liveNv && liveNv.volume_pct) || 20 }
+      : { enabled: false };
+    window.labFetch('/night_volume', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function () {
+      liveNv = { enabled: body.enabled !== false,
+                 start: body.start || '', end: body.end || '',
+                 volume_pct: body.volume_pct || 20 };
+      msgEl.textContent = 'applied ✓ — scheduler picks it up within a minute';
+      msgEl.style.color = 'var(--ok)';
+      msgEl.dataset.mode = 'applied';
+      syncChip();
+    }).catch(function (e) {
+      msgEl.textContent = 'apply failed — ' + (e && e.message ? e.message : 'network');
+      msgEl.style.color = 'var(--bad)';
+    });
+    setTimeout(function () { btn.disabled = false; }, 600);
+  });
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function fmt(m) { return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
@@ -407,6 +490,7 @@
       sumUl.appendChild(li);
     });
     if (!drag && srEl) srEl.textContent = lines.join(' ');
+    syncChip();
   }
   function scheduleDerived() {
     if (derQueued) return;
@@ -640,6 +724,7 @@
   renderAll();
   updateNow();
   setInterval(updateNow, 30000);
+  loadLive();
 })();
 </script>
 {% endblock %}
