@@ -40,6 +40,11 @@ T_THROTTLE_S = float(os.environ.get("EXPRESS_T_THROTTLE", "2.0"))
 MAX_QUEUE_DEPTH = int(os.environ.get("EXPRESS_MAX_QUEUE_DEPTH", "3"))
 CHAT_HISTORY_FILE = path_for("chat_history")
 
+# LLM call constants: keep request/response sizes manageable
+HISTORY_LOOKBACK_ITEMS = 10  # how many recent chat messages to include
+CONTENT_TRUNCATE_CHARS = 500  # max length of each message content
+MAX_LLM_RESPONSE_TOKENS = 128  # token budget for LLM reply
+
 
 # Type of the LLM callable. Takes (history, prompt) and returns a parsed
 # MotionDesire or None. M9 v1 provides a no-op default; M9 v2 plugs in HF.
@@ -86,15 +91,15 @@ def hf_llm(
     # Build a chat-completion call. Recent history as messages; the express
     # prompt as the system role.
     messages: list[dict] = [{"role": "system", "content": prompt}]
-    for h in history[-10:]:
+    for h in history[-HISTORY_LOOKBACK_ITEMS:]:
         role = h.get("role", "user")
         content = h.get("content", "")
         if role and content:
-            messages.append({"role": role, "content": str(content)[:500]})
+            messages.append({"role": role, "content": str(content)[:CONTENT_TRUNCATE_CHARS]})
 
     try:
         client = InferenceClient(model=model, token=token, timeout=timeout_s)
-        rsp = client.chat_completion(messages=messages, max_tokens=128, temperature=0.7)
+        rsp = client.chat_completion(messages=messages, max_tokens=MAX_LLM_RESPONSE_TOKENS, temperature=0.7)
     except Exception as e:
         log.warning("HF inference failed: %s", e)
         return None
@@ -164,11 +169,11 @@ def instructor_llm(
         pass
 
     messages: list[dict] = [{"role": "system", "content": prompt}]
-    for h in history[-10:]:
+    for h in history[-HISTORY_LOOKBACK_ITEMS:]:
         role = h.get("role", "user")
         content = h.get("content", "")
         if role and content:
-            messages.append({"role": role, "content": str(content)[:500]})
+            messages.append({"role": role, "content": str(content)[:CONTENT_TRUNCATE_CHARS]})
 
     try:
         base = OpenAI(api_key=token, base_url=llm_models.hf_router_base_url(), timeout=timeout_s)
@@ -460,8 +465,9 @@ class ExpressionLLM:
         t0 = time.monotonic()
         try:
             desire = self.llm(history, prompt)
-        except Exception:
-            log.exception("LLM callable raised; skipping this iteration")
+        except Exception as e:
+            log.exception("LLM callable raised (%s: %s); skipping this iteration",
+                         type(e).__name__, str(e).split('\n')[0][:100])
             return None
         latency_s = time.monotonic() - t0
         if desire is None:

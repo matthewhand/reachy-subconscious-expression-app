@@ -286,12 +286,13 @@ async def run_one(
                           invoke, [t.name for t in tools])
                 return 4
             print()
-            print(f"{'=' * 60}\nMANUAL INVOKE: {invoke}({json.dumps(invoke_args or {})})\n{'=' * 60}")
+            # Redact sensitive fields in tool arguments for display
+            from ..core.redaction import safe_repr
+            args_repr = safe_repr(invoke_args or {}, max_length=200)
+            print(f"{'=' * 60}\nMANUAL INVOKE: {invoke}({args_repr})\n{'=' * 60}")
             result = await dispatch_tool_call(target, invoke, invoke_args or {})
-            preview = json.dumps(result)
-            if len(preview) > 800:
-                preview = preview[:800] + "…"
-            print(f"  → result: {preview}")
+            result_repr = safe_repr(result, max_length=800)
+            print(f"  → result: {result_repr}")
             return 0
 
         return await _llm_flow(
@@ -376,13 +377,15 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
     print(f"LLM reply: {msg.content or '(no text — only tool calls)'}")
     print("=" * 60)
 
+    from ..core.redaction import safe_repr
     for tc in (msg.tool_calls or []):
         fn = tc.function
         try:
             args = json.loads(fn.arguments or "{}")
         except Exception:
             args = {}
-        print(f"\nTOOL CALL: {fn.name}({json.dumps(args)})")
+        args_repr = safe_repr(args, max_length=200)
+        print(f"\nTOOL CALL: {fn.name}({args_repr})")
         target = next((t for t in tools if t.name == fn.name), None)
         if target is None:
             print(f"  → no handler for {fn.name}")
@@ -398,7 +401,8 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
                 os.environ.pop("REACHY_DESIRES_PATH", None)
             else:
                 os.environ["REACHY_DESIRES_PATH"] = prev_q
-        print(f"  → result: {json.dumps(result)[:300]}")
+        result_repr = safe_repr(result, max_length=300)
+        print(f"  → result: {result_repr}")
         try:
             with open(test_queue) as f:
                 for line in f:

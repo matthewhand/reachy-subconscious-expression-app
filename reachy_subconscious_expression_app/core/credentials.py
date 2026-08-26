@@ -135,7 +135,9 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
                    "Auth for the realtime + expression LLMs on the HF router.",
                    example="hf_..."),
     CredentialSpec("OPENAI_API_KEY", "OpenAI API key",
-                   "Auth for the conv app's OpenAI Realtime backend.",
+                   "Auth for the conv app's OpenAI Realtime backend. "
+                   "Also used for LiteLLM proxy when OPENAI_BASE_URL is set. "
+                   "Not used when CONVERSATION_BACKEND=huggingface.",
                    example="sk-..."),
     CredentialSpec("GEMINI_API_KEY", "Gemini API key",
                    "Auth for the conv app's Gemini Live backend.",

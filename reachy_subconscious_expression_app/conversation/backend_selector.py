@@ -13,6 +13,15 @@ def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Op
     Supported values: huggingface, openai, gemini
     """
     backend = os.getenv("CONVERSATION_BACKEND", "openai").lower().strip()
+    
+    SUPPORTED_BACKENDS = {"huggingface", "openai", "gemini"}
+    if backend not in SUPPORTED_BACKENDS:
+        logger.warning(
+            "CONVERSATION_BACKEND=%r is not recognized (supported: %s). "
+            "Falling back to 'openai' backend.",
+            backend, ", ".join(sorted(SUPPORTED_BACKENDS))
+        )
+        backend = "openai"
 
     if backend == "huggingface":
         from .huggingface_realtime import HuggingFaceRealtimeHandler
