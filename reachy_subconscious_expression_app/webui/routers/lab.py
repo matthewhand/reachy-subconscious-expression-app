@@ -1,6 +1,7 @@
 """Experimental ``/lab`` pages — reimagined operator surfaces (prototypes).
 
-Simulated-data explorations only: nothing here reads or mutates robot state.
+Most pages are simulated-data explorations. Rhythm is the exception:
+it can apply night volume to the live robot via ``POST /night_volume``.
 Pages are standalone (own CSS/JS, no production chrome) and deliberately
 absent from the nav; they are reached by URL. See ``templates/lab/``.
 """

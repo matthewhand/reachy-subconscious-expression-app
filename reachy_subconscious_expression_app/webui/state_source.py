@@ -214,12 +214,16 @@ def backends() -> list[Backend]:
         Backend(
             name="huggingface", label="Hugging Face (deployed)",
             needs_key=False, on_device=False, selected=(sel == "huggingface"),
-            notes="Free; uses HF's hosted realtime server. Default."
+            notes="Hosted HF realtime. Uses HF_TOKEN only (classic hf_…; "
+                  "oauth hub-cache tokens 401). Default on this robot."
         ),
         Backend(
-            name="openai", label="OpenAI Realtime",
+            name="openai", label="OpenAI-compatible Realtime",
             needs_key=True, on_device=False, selected=(sel == "openai"),
-            notes="gpt-realtime-2. Requires OPENAI_API_KEY."
+            notes="Stock OpenAI Realtime path. OPENAI_API_KEY here is a "
+                  "LiteLLM proxy bearer and MUST be paired with "
+                  "OPENAI_BASE_URL — not an api.openai.com key. Live "
+                  "deploy uses Hugging Face, not this backend."
         ),
         Backend(
             name="gemini", label="Gemini Live",
