@@ -217,6 +217,15 @@
     killMsg: null,
     killPending: false,
     hangBusy: false,
+    chatLive() {
+      // In-call only. LISTENING / idle Active is not a live conversation.
+      try {
+        const st = this.wsState || window.__lastWsState;
+        const c = st && st.conscious;
+        if (c && (c.alive || c.session_id)) return true;
+      } catch (e) {}
+      return false;
+    },
     audioBusy: false,
     audioMsg: null,
     audioMsgOk: false,
@@ -256,6 +265,7 @@
       }
     },
     async hangUpChat() {
+      if (!this.chatLive()) return false;
       if (this.hangBusy) return false;
       this.hangBusy = true;
       try {
@@ -322,7 +332,10 @@
       if (k === 'e' || k === 'E') { e.preventDefault(); this.killMotors(); return; }
       if (k === 'n' || k === 'N') { e.preventDefault(); this.toggleAnnounce(); return; }
       if (k === 'x' || k === 'X') { e.preventDefault(); this.cycleSfx(); return; }
-      if (k === 'h' || k === 'H') { e.preventDefault(); this.hangUpChat(); return; }
+      if (k === 'h' || k === 'H') {
+        if (!this.chatLive()) return;
+        e.preventDefault(); this.hangUpChat(); return;
+      }
       if (k === 'q' || k === 'Q') { e.preventDefault(); this.toggleQuiet(); return; }
       if (k === 'b' || k === 'B' || k === '/') {
         e.preventDefault();
@@ -909,7 +922,8 @@
       </button>
       <button type="button" class="btn topbar-icon-btn topbar-hangup-btn"
               data-testid="topbar-hangup"
-              :disabled="hangBusy"
+              x-show="chatLive()" x-cloak
+              :disabled="hangBusy || !chatLive()"
               :aria-busy="hangBusy ? 'true' : 'false'"
               @click="hangUpChat()"
               aria-label="Hang up conversation"

@@ -69,6 +69,8 @@ def test_state_signals_and_guardian_agree_on_unknown_when_missing(client):
     )
     assert str(sig_state).lower() == "unknown"
     assert str(sig_state).lower() == str(g_state).lower()
+    assert snap.get("guard_mode_engaged") is False
+    assert body.get("guardian", {}).get("guard_mode_engaged") is False
 
 
 def test_state_signals_and_guardian_agree_on_empty_state_token(client, tmp_path):
@@ -122,6 +124,7 @@ def test_resolve_live_mode_maps_confirmed_tokens():
         "IDLE", wake_word_armed=True, guard_mode_engaged=True
     )
     assert glance_mod.resolve_live_mode() == "guard"
+    assert src.signals_snapshot().get("guard_mode_engaged") is True
 
 
 def test_glance_panel_defaults_active_when_unconfirmed(client):

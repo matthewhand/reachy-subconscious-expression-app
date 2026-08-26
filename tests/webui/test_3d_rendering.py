@@ -90,6 +90,7 @@ def test_a_few_meshes_served_via_static(client):
 def test_signals_snapshot_includes_joint_positions_key():
     snap = src.signals_snapshot()
     assert "joint_positions" in snap
+    assert "guard_mode_engaged" in snap
 
 
 def test_signals_snapshot_joint_positions_none_when_file_absent(monkeypatch, tmp_path):

@@ -853,6 +853,7 @@ class Guardian:
                 guard_tracked_label=self._guard_tracked_label,
                 guard_body_yaw=self._guard_body_yaw,
                 guard_yaw_extent=self._guard_yaw_extent,
+                motor_estop=self._motor_estop.is_set(),
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
@@ -1190,6 +1191,8 @@ class Guardian:
                 # after leaving Guard; wake-word re-summon).
                 if start_conversation:
                     self._start_conversation(reason=f"wake-awake:{reason}")
+                # Republish so WebUI estop_pending clears without a state hop.
+                self._publish_state()
                 return True
             log.info("wake: leaving SLEEPING (reason=%s, start_conv=%s)",
                      reason, start_conversation)
@@ -4240,8 +4243,11 @@ class Guardian:
             # next sweep step (on_look_at runs on the patrol thread).
             ok = live_contracts.write_look_at_request(q)
             live_contracts.write_look_at_result({
-                "ok": False, "reason": "queued_for_patrol" if ok else "queue_failed",
-                "query": q, "status": "pending",
+                "ok": bool(ok),
+                "accepted": bool(ok),
+                "reason": "queued_for_patrol" if ok else "queue_failed",
+                "query": q,
+                "status": "pending" if ok else "failed",
             })
             log.info("look_at: guard engaged — queued %r for patrol", q)
             return
@@ -4661,6 +4667,13 @@ class Guardian:
         if not ok:
             log.warning("kill_motors: no motor handle and no subconscious — "
                         "nothing to disable")
+        # Lifecycle is unchanged, but the e-stop latch must still publish
+        # so /state + /ws/state can set subconscious.estop_pending.
+        try:
+            self._publish_state()
+        except Exception:
+            log.debug("kill_motors: publish estop latch failed (non-fatal)",
+                      exc_info=True)
         return ok
 
     def terminate_conv(self, reason: str = "manual") -> bool:

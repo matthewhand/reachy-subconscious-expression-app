@@ -27,6 +27,7 @@ function overviewStrip() {
   return {
     robotState: null,
     guardEngaged: false,
+    inCall: false,
     init() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
       else this.loadOnce();
@@ -40,6 +41,8 @@ function overviewStrip() {
       this.guardEngaged = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
+      const c = st.conscious;
+      this.inCall = !!(c && (c.alive || c.session_id));
     },
     async loadOnce() {
       try {
@@ -50,6 +53,8 @@ function overviewStrip() {
         if (j && j.guardian && j.guardian.guard_mode_engaged != null) {
           this.guardEngaged = !!j.guardian.guard_mode_engaged;
         }
+        const c = j && j.conscious;
+        this.inCall = !!(c && (c.alive || c.session_id));
       } catch (e) {}
     },
     stateLabel() {
@@ -77,7 +82,11 @@ function overviewStrip() {
         return onHome ? 'Sleeping — wake word or Active tab' : 'Sleeping — wake word or Home → Active';
       }
       if (s === 'listening') return 'Listening — speak now';
-      if (s === 'conversing' || s === 'thinking') return 'In conversation — Hang up (H) to end chat';
+      if (s === 'conversing' || s === 'thinking') {
+        return this.inCall
+          ? 'In conversation — Hang up (H) to end chat'
+          : 'Starting chat…';
+      }
       if (s === 'animating') return 'Moving — wait or STOP motors';
       if (s === 'idle') {
         return onHome ? 'Awake — mode tabs: chat, guard, or tools' : 'Awake — Home mode tabs for chat/guard/tools';

@@ -191,23 +191,22 @@ def _build_intro_pool_mode() -> str | None:
 
 
 def _build_awake() -> bool | None:
-    """Best-effort `awake` flag — inverse of "subconscious is in SLEEPING".
+    """Best-effort `awake` flag from the guardian lifecycle file.
 
-    The guardian's state machine is in-memory (no file contract yet — see
-    `_state_guardian` in server.py), so we use the motor-state file's
-    freshness as the proxy: a recently-written file means the body service
-    is alive, which (today) implies not-sleeping. Returns None if neither
-    the file nor an explicit sleep marker is reachable."""
-    from reachy_subconscious_expression_app.subconscious import motor_state as ms
-    path = ms.state_file()
-    if not path.exists():
+    Motor-state mtime is process liveness, not lifecycle: after Sleep the
+    file can stay fresh for up to 60s while guardian.state is already
+    SLEEPING. External agents that treat ``status.awake`` as "is the robot
+    awake right now?" must follow the guardian snapshot instead.
+    Missing/unknown guardian → None (do not guess).
+    """
+    from reachy_subconscious_expression_app.core import live_contracts
+    snap = live_contracts.read_guardian_state()
+    if not isinstance(snap, dict) or not snap.get("state"):
         return None
-    try:
-        # The same 60s freshness window /state uses for the alive flag.
-        age = time.time() - path.stat().st_mtime
-        return age <= 60.0
-    except OSError:
+    token = str(snap["state"]).strip().lower()
+    if not token or token == "unknown":
         return None
+    return token != "sleeping"
 
 
 def _safe(fn, *, default=None):

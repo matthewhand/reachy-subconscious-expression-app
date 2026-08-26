@@ -642,6 +642,7 @@ class _StateSubconscious(BaseModel):
     completed_count: int
     motors_at_rest: bool
     holding_for_silence: bool | None  # M47 future; null until wired
+    estop_pending: bool = False  # guardian motor_estop latch; survives refresh
 
 
 class _StateConscious(BaseModel):
@@ -653,6 +654,9 @@ class _StateConscious(BaseModel):
 class _StateGuardian(BaseModel):
     state: str  # SLEEPING / IDLE / LISTENING / unknown
     wake_word_armed: bool | None  # null when the guardian file is missing
+    # Required by Operating Mode / overview poll of GET /state. Stripping this
+    # (the pre-fix Pydantic model) hid Guard-engaged while guardian.state=IDLE.
+    guard_mode_engaged: bool = False
 
 
 class _StateConvBackend(BaseModel):
@@ -818,6 +822,7 @@ def _state_subconscious() -> dict:
         except OSError:
             alive = False
     state = ms.read_state(path) or ms._empty_state()
+    snap = live_contracts.read_guardian_state() or {}
     return {
         "alive": alive,
         "tick_interval_s": float(SubconsciousService.POLL_INTERVAL_S),
@@ -829,6 +834,7 @@ def _state_subconscious() -> dict:
         "completed_count": int(state.get("completed_count") or 0),
         "motors_at_rest": bool(state.get("motors_at_rest", True)),
         "holding_for_silence": None,  # M47 hook; null until wired
+        "estop_pending": bool(snap.get("motor_estop") is True),
     }
 
 

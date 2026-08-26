@@ -403,6 +403,7 @@ def signals_snapshot() -> dict:
     # Match _state_guardian: missing/empty → "unknown" (never null), so WS
     # signals.current_state and GET /state guardian.state stay one truth.
     current_state: str | None = "unknown"
+    guard_mode_engaged = False
     try:
         from reachy_subconscious_expression_app.core.live_contracts import (
             read_guardian_state,
@@ -410,6 +411,7 @@ def signals_snapshot() -> dict:
         gs = read_guardian_state()
         if isinstance(gs, dict) and gs.get("state"):
             current_state = str(gs["state"])
+            guard_mode_engaged = gs.get("guard_mode_engaged") is True
         else:
             current_state = "unknown"
     except Exception:
@@ -495,4 +497,5 @@ def signals_snapshot() -> dict:
         "mood": mood_block,
         "motor_controller": motor_controller,
         "joint_positions": joint_positions,
+        "guard_mode_engaged": guard_mode_engaged,
     }

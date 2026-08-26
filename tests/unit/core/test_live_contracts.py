@@ -87,6 +87,7 @@ def test_guardian_state_pre_lockon_file_reads_back_defaults():
     assert got["guard_mode_engaged"] is False
     assert got["guard_body_yaw"] is None
     assert got["guard_yaw_extent"] is None
+    assert got["motor_estop"] is False
 
 
 def test_guardian_state_position_roundtrip():
@@ -103,6 +104,14 @@ def test_guardian_state_position_defaults_none():
     got = lc.read_guardian_state()
     assert got["guard_body_yaw"] is None
     assert got["guard_yaw_extent"] is None
+
+
+def test_guardian_state_motor_estop_roundtrip():
+    lc.write_guardian_state("IDLE", motor_estop=True)
+    got = lc.read_guardian_state()
+    assert got["motor_estop"] is True
+    lc.write_guardian_state("IDLE")
+    assert lc.read_guardian_state()["motor_estop"] is False
 
 
 # --- transcript feed ----------------------------------------------------

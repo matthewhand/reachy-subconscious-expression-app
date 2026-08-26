@@ -150,6 +150,21 @@ def test_state_subconscious_alive_flag_tracks_motor_state_freshness(
     sub2 = r2.json()["subconscious"]
     assert sub2 is not None
     assert sub2["alive"] is False
+    assert sub2["estop_pending"] is False
+
+
+def test_state_subconscious_estop_pending_follows_guardian_latch(
+    client, monkeypatch, tmp_path,
+):
+    """Puppet Fire / 3D motion read subconscious.estop_pending from /state."""
+    from reachy_subconscious_expression_app.core import live_contracts
+    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian.json"))
+    live_contracts.write_guardian_state("IDLE", motor_estop=True)
+    r = client.get("/state")
+    assert r.status_code == 200
+    assert r.json()["subconscious"]["estop_pending"] is True
+    live_contracts.write_guardian_state("IDLE", motor_estop=False)
+    assert client.get("/state").json()["subconscious"]["estop_pending"] is False
 
 
 # ---- M50.3 ambient noise + auto-quiet history -------------------------

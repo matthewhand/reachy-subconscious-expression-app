@@ -334,6 +334,7 @@ def write_guardian_state(
     guard_tracked_label: str | None = None,
     guard_body_yaw: float | None = None,
     guard_yaw_extent: float | None = None,
+    motor_estop: bool = False,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -351,6 +352,8 @@ def write_guardian_state(
     ``guard_body_yaw`` (+ ``guard_yaw_extent``) is the patrol's last commanded
     base yaw and its sweep extent (radians), so the WebUI angle slider can show
     the live position vs. the requested one; both default to None when unknown.
+    ``motor_estop`` is the live e-stop latch (kill_motors). Defaults False so
+    older writers stay truthful as "not latched" rather than unknown.
     """
     now = time.time()
     payload = {
@@ -365,6 +368,7 @@ def write_guardian_state(
             float(guard_body_yaw) if guard_body_yaw is not None else None),
         "guard_yaw_extent": (
             float(guard_yaw_extent) if guard_yaw_extent is not None else None),
+        "motor_estop": bool(motor_estop),
         "updated_at": now,
     }
     return _atomic_write_json(path or guardian_state_file(), payload)
@@ -390,6 +394,7 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("guard_tracked_label", None)
         data.setdefault("guard_body_yaw", None)
         data.setdefault("guard_yaw_extent", None)
+        data.setdefault("motor_estop", False)
         return data
     except Exception:
         return None

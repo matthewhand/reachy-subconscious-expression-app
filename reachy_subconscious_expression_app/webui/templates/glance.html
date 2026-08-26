@@ -108,7 +108,7 @@
       <div class="r3d-panel glance-stage__hero" data-testid="r3d-panel">
         <img class="glance-stage__poster" id="reachy-stage-poster"
              data-testid="glance-stage-poster" alt=""
-             src="/camera/latest.jpg">
+             :src="_url('/camera/latest.jpg')">
         <div class="r3d-hud" id="reachy-3d-hud" data-testid="r3d-hud"
              data-overlay-drag="r3d-hud" title="Drag to move">
           <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
@@ -147,16 +147,16 @@
         <div class="btn-group" role="group" aria-label="Wake-up">
           <button type="button" class="btn btn-group__btn"
                   data-testid="sleep-wakeup-off"
-                  :class="!wakeListening ? 'btn-group__btn--selected' : ''"
-                  :disabled="wakeBusy"
+                  :class="wakeListening === false ? 'btn-group__btn--selected' : ''"
+                  :disabled="wakeBusy || wakeListening === null"
                   @click="setWakeListening(false)">Off</button>
           <button type="button" class="btn btn-group__btn"
                   data-testid="sleep-wakeup-on"
-                  :class="wakeListening ? 'btn-group__btn--selected' : ''"
-                  :disabled="wakeBusy"
+                  :class="wakeListening === true ? 'btn-group__btn--selected' : ''"
+                  :disabled="wakeBusy || wakeListening === null"
                   @click="setWakeListening(true)">On</button>
         </div>
-        <span class="muted text-meta" x-show="!wakeListening" x-cloak data-testid="sleep-listening-hint">
+        <span class="muted text-meta" x-show="wakeListening === false" x-cloak data-testid="sleep-listening-hint">
           Stay asleep
         </span>
       </div>
@@ -166,7 +166,7 @@
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
-           x-text="wakeListening ? 'asleep — say a wake word or tap Active' : 'asleep — Wake-up Off. Silent until you turn it On or tap Active'">asleep — Wake-up Off. Silent until you turn it On or tap Active</p>
+           x-text="wakeListening === true ? 'asleep — say a wake word or tap Active' : (wakeListening === false ? 'asleep — Wake-up Off. Silent until you turn it On or tap Active' : 'asleep — Wake-up …')">asleep — Wake-up …</p>
 
         <div class="mode-panel__section" data-testid="sleep-wake-pad" style="margin-top:8px;padding-top:0;border-top:0">
           <div class="stack-row" style="justify-content:space-between">
@@ -320,7 +320,8 @@
           </div>
           <div class="active-live__actions stack-row" style="margin-top:8px">
             <button type="button" class="btn" data-testid="active-hangup"
-                    :disabled="hangBusyOuter()"
+                    x-show="chatLive()" x-cloak
+                    :disabled="hangBusyOuter() || !chatLive()"
                     @click="hangUpChat()"
                     title="End conversation, keep awake (H)">Hang up chat</button>
             <button type="button" class="btn"
@@ -623,7 +624,7 @@
               <button type="button" class="btn btn--primary" data-testid="express-fire-btn"
                       :disabled="fireBusy || motorsRestBlocked()"
                       @click="play('fire')"
-                      title="Play on robot — queues if Guard/Active hold motors. Random if nothing selected. Blocked in Sleep / e-stop">Fire</button>
+                      title="Play on robot — queues if Guard/Active hold motors. Sleep wakes body only (no chat). Random if nothing selected. Blocked by e-stop">Fire</button>
               <button type="button" class="btn" data-testid="express-preview-btn"
                       :disabled="!name || previewBusy || busy || isPending()" @click="play('preview')"
                       title="Preview sequence only">Preview</button>

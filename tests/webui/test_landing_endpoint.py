@@ -165,6 +165,18 @@ def test_api_status_intro_pool_mode_is_string(client):
     assert isinstance(mode, str) and mode
 
 
+def test_api_status_awake_follows_guardian_lifecycle(client, tmp_path, monkeypatch):
+    """status.awake is lifecycle, not motor-file freshness."""
+    from reachy_subconscious_expression_app.core import live_contracts
+    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian.json"))
+    live_contracts.write_guardian_state("SLEEPING", wake_word_armed=True)
+    assert client.get("/api").json()["status"]["awake"] is False
+    live_contracts.write_guardian_state("IDLE", wake_word_armed=True)
+    assert client.get("/api").json()["status"]["awake"] is True
+    live_contracts.write_guardian_state("LISTENING", wake_word_armed=True)
+    assert client.get("/api").json()["status"]["awake"] is True
+
+
 # ---- sub-block failure isolation ---------------------------------------
 
 def test_api_returns_200_when_persona_helper_raises(client, monkeypatch):

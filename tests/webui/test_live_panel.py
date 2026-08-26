@@ -63,6 +63,18 @@ def test_state_guardian_missing_file_is_unknown(client):
     assert g["wake_word_armed"] is None
 
 
+def test_state_guardian_includes_guard_mode_engaged(client):
+    """GET /state must not Pydantic-strip guard_mode_engaged (overview poll)."""
+    live_contracts.write_guardian_state(
+        "IDLE", wake_word_armed=True, guard_mode_engaged=True)
+    g = client.get("/state").json()["guardian"]
+    assert g["state"] == "IDLE"
+    assert g["guard_mode_engaged"] is True
+    live_contracts.write_guardian_state("IDLE", wake_word_armed=True)
+    g2 = client.get("/state").json()["guardian"]
+    assert g2["guard_mode_engaged"] is False
+
+
 # ---- M59.2 transcript feed ---------------------------------------------
 
 def test_transcript_endpoint_returns_events_and_model(client, monkeypatch):

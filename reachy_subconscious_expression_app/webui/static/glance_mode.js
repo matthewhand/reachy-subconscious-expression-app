@@ -332,7 +332,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     wakeStopWord: 'stop',
     wakeRoutes: {},       // name -> {kind, label, short}
     wakeActionWords: {},  // {help, guard} model ids
-    wakeListening: true,
+    wakeListening: null,
     wakeBusy: false,
     wakeMsg: null,
     wakeOk: null,
@@ -565,6 +565,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }, 4000);
     },
     async hangUpChat() {
+      if (!this.chatLive()) return;
       try {
         const root = Alpine.$data(document.body);
         if (root && typeof root.hangUpChat === 'function') {
