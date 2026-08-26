@@ -105,7 +105,8 @@ async def test_llm_flow_dispatches_tool_call_and_restores_queue_env(
         monkeypatch, instructions, capsys, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("MODEL_NAME", "test-model")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://litellm.test/v1")
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
     sentinel_q = str(tmp_path / "outer-queue.jsonl")
     monkeypatch.setenv("REACHY_DESIRES_PATH", sentinel_q)
 
@@ -129,7 +130,10 @@ async def test_llm_flow_dispatches_tool_call_and_restores_queue_env(
     # …and the operator's real queue env is restored afterwards.
     assert os.environ["REACHY_DESIRES_PATH"] == sentinel_q
     # Wiring: model + key + tool specs reached the client.
-    assert captured["client_kwargs"] == {"api_key": "sk-test"}
+    assert captured["client_kwargs"] == {
+        "api_key": "sk-test",
+        "base_url": "https://litellm.test/v1",
+    }
     assert captured["create_kwargs"]["model"] == "test-model"
     assert captured["create_kwargs"]["tools"][0]["function"]["name"] == "echo_move"
 
@@ -137,6 +141,7 @@ async def test_llm_flow_dispatches_tool_call_and_restores_queue_env(
 async def test_llm_flow_unknown_tool_call_prints_no_handler(
         monkeypatch, instructions, capsys):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://litellm.test/v1")
     msg = SimpleNamespace(
         content=None,
         tool_calls=[SimpleNamespace(function=SimpleNamespace(
@@ -154,6 +159,7 @@ async def test_llm_flow_unknown_tool_call_prints_no_handler(
 async def test_llm_flow_malformed_tool_arguments_fall_back_to_empty(
         monkeypatch, instructions, capsys):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://litellm.test/v1")
     msg = SimpleNamespace(
         content="ok",
         tool_calls=[SimpleNamespace(function=SimpleNamespace(
@@ -177,6 +183,38 @@ async def test_llm_flow_base_url_env_reaches_client(monkeypatch, instructions):
                             instructions_txt=instructions, dry_run=False)
     assert rc == 0
     assert captured["client_kwargs"]["base_url"] == "https://router.example/v1"
+
+
+async def test_llm_flow_without_base_url_returns_3(monkeypatch, instructions):
+    """LiteLLM key must not fall through to api.openai.com."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+    called = {"n": 0}
+
+    class _Boom:
+        def __init__(self, **kwargs):
+            called["n"] += 1
+            raise AssertionError(f"AsyncOpenAI must not be constructed: {kwargs}")
+
+    import openai
+    monkeypatch.setattr(openai, "AsyncOpenAI", _Boom)
+    rc = await lh._llm_flow(tools=[], prompt="x", persona=None,
+                            instructions_txt=instructions, dry_run=False)
+    assert rc == 3
+    assert called["n"] == 0
+
+
+async def test_llm_flow_api_base_alias_reaches_client(monkeypatch, instructions):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_BASE", "https://lan-litellm.example/v1")
+    msg = SimpleNamespace(content="hi", tool_calls=None)
+    captured = _fake_openai(monkeypatch, msg)
+    rc = await lh._llm_flow(tools=[], prompt="x", persona=None,
+                            instructions_txt=instructions, dry_run=False)
+    assert rc == 0
+    assert captured["client_kwargs"]["base_url"] == "https://lan-litellm.example/v1"
 
 
 # ---- invoke preview truncation ----------------------------------------------------
