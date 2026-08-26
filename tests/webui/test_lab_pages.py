@@ -49,3 +49,18 @@ def test_lab_shell_exposes_token_aware_fetch(client):
 def test_lab_pages_absent_from_prod_nav():
     prod = TestClient(server.app).get("/voice").text
     assert "/lab/" not in prod
+
+
+def test_lab_shell_uses_hud_chrome(client):
+    html = client.get("/lab").text
+    assert 'data-testid="lab-chrome"' in html
+    assert "hud-bar" in html
+    assert "hud-island--id" in html
+    assert "hud-island--sound" in html
+    assert "hud-island--safety" in html
+    assert 'data-testid="lab-tile-glance"' in html
+    assert 'data-testid="lab-tile-guard"' in html
+    assert 'data-testid="lab-tile-puppet"' in html
+    assert 'data-testid="lab-tile-watch"' in html
+    assert "E-STOP" in html
+    assert "experimental" in html.lower()
