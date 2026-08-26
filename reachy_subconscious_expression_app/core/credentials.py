@@ -134,9 +134,16 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     CredentialSpec("HF_TOKEN", "Hugging Face token",
                    "Auth for the realtime + expression LLMs on the HF router.",
                    example="hf_..."),
-    CredentialSpec("OPENAI_API_KEY", "OpenAI API key",
-                   "Auth for the conv app's OpenAI Realtime backend.",
+    CredentialSpec("OPENAI_API_KEY", "LiteLLM proxy key (OPENAI_API_KEY)",
+                   "Bearer for the custom LiteLLM proxy ONLY. Never used for "
+                   "HF realtime or the HF router — those take HF_TOKEN, and "
+                   "sk- keys are refused there. Not an api.openai.com key.",
                    example="sk-..."),
+    CredentialSpec("OPENAI_BASE_URL", "LiteLLM proxy base URL",
+                   "Required with OPENAI_API_KEY. This robot's proxy is "
+                   "open-litellm.fly.dev — never default to api.openai.com.",
+                   sensitive=False,
+                   example="https://open-litellm.fly.dev/v1"),
     CredentialSpec("GEMINI_API_KEY", "Gemini API key",
                    "Auth for the conv app's Gemini Live backend.",
                    example="AIza..."),
