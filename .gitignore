@@ -17,9 +17,10 @@ external_profiles/subconscious_expression/mcp_servers_base.json
 external_profiles/subconscious_expression/mood_state.json
 external_profiles/subconscious_expression/agent_state.json
 
-# secrets — never publish (HF/GitHub push safety)
+# secrets - never publish (HF/GitHub push safety)
 .env
 .env.*
+!.env.example
 *.token
 *-credentials.json
 
