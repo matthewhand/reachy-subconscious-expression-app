@@ -43,6 +43,63 @@ def test_list_curated_is_json_friendly():
     assert all("id" in r and "tier" in r for r in rows)
 
 
+# ---- hf_token() sk- rejection ---------------------------------------------
+# OPENAI_API_KEY (sk- shaped) is LiteLLM-only on this robot. hf_token() is
+# the chokepoint every HF-router caller (expression LLM, notifications,
+# health, webui test route) resolves through — it must refuse sk- keys the
+# same way the realtime backend does, instead of burning a 401 request.
+
+
+def _fake_home(monkeypatch, tmp_path, token_file_value: str | None = None):
+    home = tmp_path / "fake-home"
+    if token_file_value is not None:
+        d = home / ".cache" / "huggingface"
+        d.mkdir(parents=True)
+        (d / "token").write_text(token_file_value + "\n")
+    monkeypatch.setattr("pathlib.Path.home", lambda: home)
+    return home
+
+
+def test_hf_token_env_accepted(monkeypatch, tmp_path):
+    _fake_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("HF_TOKEN", "hf_real_token")
+    assert llm_models.hf_token() == "hf_real_token"
+
+
+def test_hf_token_refuses_sk_env_token(monkeypatch, tmp_path):
+    """A LiteLLM key copied into HF_TOKEN must not resolve."""
+    _fake_home(monkeypatch, tmp_path)
+    monkeypatch.setenv("HF_TOKEN", "sk-litellm-copied-into-hf-token")
+    assert llm_models.hf_token() is None
+
+
+def test_hf_token_sk_env_falls_through_to_file(monkeypatch, tmp_path):
+    """Bad env token doesn't mask a good hub-cache token."""
+    _fake_home(monkeypatch, tmp_path, token_file_value="hf_from_file")
+    monkeypatch.setenv("HF_TOKEN", "sk-litellm-copied-into-hf-token")
+    assert llm_models.hf_token() == "hf_from_file"
+
+
+def test_hf_token_refuses_sk_file_token(monkeypatch, tmp_path):
+    """A LiteLLM key written into ~/.cache/huggingface/token must not resolve."""
+    _fake_home(monkeypatch, tmp_path, token_file_value="sk-litellm-in-hub-cache")
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    assert llm_models.hf_token() is None
+
+
+def test_hf_token_plain_file_token_still_accepted(monkeypatch, tmp_path):
+    """Non-hf_-prefixed, non-sk- tokens stay accepted (same as realtime)."""
+    _fake_home(monkeypatch, tmp_path, token_file_value="legacy-shaped-token")
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    assert llm_models.hf_token() == "legacy-shaped-token"
+
+
+def test_hf_token_none_when_nothing_configured(monkeypatch, tmp_path):
+    _fake_home(monkeypatch, tmp_path)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    assert llm_models.hf_token() is None
+
+
 # ---- persistence ---------------------------------------------------------
 
 
