@@ -115,7 +115,7 @@ def test_overview_shows_state_badge_routing_and_persona_map(client):
     assert 'data-testid="mode-status-strip"' in html
     assert 'unifiedStatus' in html  # mode tips folded into unified status strip
     assert 'data-testid="guard-gallery-caption"' in html
-    assert "tools pad" in html.lower()
+    assert "puppet-slideout" in html.lower()
     assert 'data-testid="top-nav"' not in html
 
 
@@ -1498,6 +1498,10 @@ def test_fire_queues_when_motors_engaged():
     assert 'data-overlay-drag="wakeup"' not in html
     assert 'data-overlay-drag="modes"' in html
     assert 'data-testid="mode-card"' in html
+    assert 'data-testid="mode-glance"' in html
+    assert 'data-testid="mode-watch"' in html
+    assert 'data-testid="lifecycle-pad"' in html
+    assert ">tools</span>" not in html
     assert 'data-testid="pane-toggle-puppet"' in html
     assert 'data-testid="pane-toggle-modes"' in html
     assert 'data-testid="pane-toggle-sensors"' in html
@@ -1588,15 +1592,14 @@ def test_ui_density_spectrum_control(client):
     css = Path(
         "reachy_subconscious_expression_app/webui/static/style.css"
     ).read_text(encoding="utf-8")
-    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
-    assert hide_at > 0
-    hide_end = css.find("display: none !important;", hide_at)
-    hide_block = css[hide_at:hide_end]
-    assert "sleep-wakeup-toggle" not in hide_block
-    assert "sleep-wakeup-off" not in hide_block
+    assert 'data-testid="sleep-wake-pad"' in t
+    assert 'data-testid="sleep-wakeup-toggle"' not in t
     assert "<details" in t  # service routes still use details; table is not inside one
     # E-stop / 3D / killMotors contracts untouched
     assert 'data-testid="topbar-terminate-motors"' in t
+    assert 'data-testid="topbar-hangup"' in t
+    hang = t.split('data-testid="topbar-hangup"', 1)[1][:240]
+    assert 'x-show="chatLive()"' in hang
     assert "killMotors" in t
     puppet = client.get("/glance?mode=puppet").text
     assert 'id="reachy-3d"' in puppet
@@ -1634,9 +1637,7 @@ def test_glance_3d_stage_variants():
     assert 'data-testid="topbar-terminate-motors"' in base
     assert "killMotors" in base
     assert 'data-testid="sleep-wakeup-toggle"' not in base
-    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
-    hide_end = css.find("display: none !important;", hide_at)
-    assert "sleep-wakeup-toggle" not in css[hide_at:hide_end]
+    assert 'data-testid="sleep-wakeup-toggle"' not in base
 
 
 
@@ -1726,9 +1727,7 @@ def test_simple_kiosk_refined(client):
     assert btn > 0
     assert "text-transform: uppercase" in css[btn: btn + 500]
     assert 'header.hud-bar:hover [data-testid="topbar-settings"]' not in css
-    hide_at = css.find('html[data-ui-density="simple"] .hud-island--sound')
-    hide_end = css.find("display: none !important;", hide_at)
-    assert "topbar-settings" not in css[hide_at: hide_end]
+    assert ".hud-island--sound" in css
     assert "topbar-r3d-hud" not in css
     assert 'data-testid="topbar-r3d-hud"' not in base
     assert 'data-testid="topbar-camera-stream"' in base
@@ -1864,7 +1863,8 @@ def test_simple_kiosk_refined(client):
     assert 'data-testid="sleep-wakeup-toggle"' not in base
     assert 'data-testid="ui-density-operate"' in base
     assert 'data-testid="ui-density-setup"' in base
-    assert "x-text=\"uiDensity === 'simple' ? 'Simple' : 'Full'\"" in base
+    assert "setUiDensity" in base
+    assert 'data-testid="ui-density-simple"' in base
     assert "setUiDensity(uiDensity === 'simple' ? 'operate' : 'simple')" in base
     assert ">Operate</button>" not in base
     assert ".ui-density [data-testid=\"ui-density-operate\"]" in css
@@ -1873,7 +1873,7 @@ def test_simple_kiosk_refined(client):
     assert "display: none" in css[hide_ops: hide_ops + 220]
 
     # Simple still hides gallery / inject-sim, but Guard/Puppet tools stay.
-    hide_at = css.find('html[data-ui-density="simple"] [data-testid="sleep-wake-pad"]')
+    hide_at = css.find('html[data-ui-density="simple"] [data-testid="guard-zone-gallery"]')
     hide_end = css.find("display: none !important;", hide_at)
     hide_block = css[hide_at:hide_end]
     assert "guard-zone-gallery" in hide_block

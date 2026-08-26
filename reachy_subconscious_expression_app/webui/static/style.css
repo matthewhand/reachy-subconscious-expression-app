@@ -1194,9 +1194,9 @@ a.routing-chip--link:hover {
 .r3d-overlay {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
-  color: var(--muted); font-family: var(--mono); font-size: 12px;
+  color: transparent; font-family: var(--mono); font-size: 12px;
   letter-spacing: 0.3px;
-  background: rgba(15, 17, 21, 0.55);
+  background: transparent;
   pointer-events: none; /* orbit-drag reaches the canvas underneath */
   transition: opacity 0.4s ease;
 }
@@ -1733,9 +1733,9 @@ header.hud-bar .topbar-actions {
 /* LIVE → 7px LED next to identity. Text is sr-only in the DOM. Offline is muted, not --blocked. */
 .hud-bar .topbar-ws {
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  min-width: 7px;
+  width: 6px;
+  height: 6px;
+  min-width: 6px;
   padding: 0;
   margin: 0 2px 0 0;
   border-radius: 50%;
@@ -2537,7 +2537,11 @@ nav.subnav[data-testid="settings-subnav"] .nav-sep {
 
 /* ========== feat/webui-makeover — Simple / Operate / Setup density ========== */
 /* One chip. Label flips Simple ↔ Full in place — no 3-segment popup. */
-.ui-density {
+.ui-density,
+.ui-density--hidden {
+  display: none !important;
+}
+.ui-density-keep {
   display: inline-flex;
   align-items: center;
   flex: none;
@@ -2595,12 +2599,8 @@ html[data-ui-density="simple"] [data-testid="topbar-home"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-home"] {
   display: none !important;
 }
-html[data-ui-density="simple"] .hud-island--sound,
-html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound,
 html[data-ui-density="simple"] [data-testid="topbar-notifications"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-notifications"],
-html[data-ui-density="simple"] [data-testid="topbar-hangup"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-hangup"],
 html[data-ui-density="simple"] [data-testid="topbar-diary"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-diary"],
 html[data-ui-density="simple"] .topbar-cheatsheet,
@@ -2617,10 +2617,6 @@ html[data-ui-density="simple"] .mode-panel__blurb,
 html:not([data-ui-density]) body[data-ui-density="simple"] .mode-panel__blurb,
 html[data-ui-density="simple"] .mode-panel__routes,
 html:not([data-ui-density]) body[data-ui-density="simple"] .mode-panel__routes,
-html[data-ui-density="simple"] [data-testid="sleep-wake-pad"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-wake-pad"],
-html[data-ui-density="simple"] [data-testid="sleep-wake-list"],
-html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="sleep-wake-list"],
 html[data-ui-density="simple"] [data-testid="active-live-card"],
 html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="active-live-card"],
 html[data-ui-density="simple"] [data-testid="guard-zone-gallery"],
@@ -2640,12 +2636,14 @@ html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="setting
 
 html[data-ui-density="simple"] header.hud-bar,
 html:not([data-ui-density]) body[data-ui-density="simple"] header.hud-bar {
-  grid-template-columns: minmax(160px, 1fr) auto;
+  grid-template-columns: minmax(140px, 1fr) auto minmax(160px, 1fr);
 }
 html[data-ui-density="simple"] .hud-island--id,
 html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--id { grid-column: 1; }
+html[data-ui-density="simple"] .hud-island--sound,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound { grid-column: 2; }
 html[data-ui-density="simple"] .hud-island--safety,
-html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--safety { grid-column: 2; }
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--safety { grid-column: 3; }
 
 html[data-ui-density="simple"] .puppet-layout,
 html:not([data-ui-density]) body[data-ui-density="simple"] .puppet-layout {
@@ -3924,3 +3922,97 @@ html[data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays
 
 html:not([data-stage="kiosk"]) .sensor-strip__dock-btns,
 html:not([data-stage="kiosk"]) .sensor-strip__dock-volume { display: none; }
+
+/* ========== HUD agreed 27 Aug — Simple + Operate same chrome ========== */
+.brand__listen {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: lowercase;
+  color: var(--muted);
+  margin-left: 6px;
+}
+html[data-ui-density="simple"] .ui-density,
+html[data-ui-density="operate"] .ui-density,
+.ui-density--hidden {
+  display: none !important;
+}
+body:has([data-testid="operating-mode-page"]) footer.site-footer,
+body:has([data-testid="operating-mode-page"]) .overview-strip,
+body:has([data-testid="operating-mode-page"]) header.hud-bar .live-state {
+  display: none !important;
+}
+html[data-ui-density="simple"] [data-testid="dock-wake-toggle"],
+html[data-ui-density="simple"] .mode-tab__badge,
+html[data-ui-density="simple"] .mode-tab__badge--now,
+html[data-ui-density="simple"] .mode-tab__badge--tools,
+html[data-ui-density="operate"] .mode-tab__badge--now,
+html[data-ui-density="operate"] .mode-tab__badge--tools {
+  display: none !important;
+}
+html[data-ui-density="simple"] .topbar-icon-label {
+  display: none;
+}
+html[data-ui-density="simple"] .hud-island--sound,
+html[data-ui-density="operate"] .hud-island--sound {
+  box-shadow: none;
+}
+.lifecycle-pad {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 4px;
+}
+.lifecycle-pad__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.lifecycle-pad__btn.mode-tab--active,
+.lifecycle-pad__btn--on {
+  color: var(--ember, var(--accent));
+  border-color: var(--ember, var(--accent));
+}
+.mode-tabs--tiles {
+  display: flex;
+  gap: 8px;
+}
+.mode-tabs--tiles .mode-tab {
+  flex: 1 1 0;
+  min-height: 48px;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+.mode-tabs--tiles .mode-tab.mode-tab--active {
+  color: var(--ember, var(--accent));
+  border-color: var(--ember, var(--accent));
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--ember, var(--accent));
+}
+.mode-tabs--tiles .mode-tab.mode-tab--active .mode-tab__label {
+  color: var(--ember, var(--accent));
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad.mode-tabs--tiles {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  display: flex;
+  flex-direction: column;
+}
+html[data-pad-view="watch"] .glance-stage__poster {
+  display: block;
+}

@@ -326,6 +326,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     ...puppet,
     mode: start === 'puppet' ? (liveSeed || 'active') : start,
     puppetToolsOpen: start === 'puppet' || (typeof reachyOverlay !== 'undefined' && reachyOverlay.isOn('puppet')),
+    padView: (start === 'guard' ? 'guard' : (start === 'puppet' ? 'puppet' : 'glance')),
     liveMode: liveSeed,
     desiredMode: null,
     modePinned: !!modePinned,
@@ -668,6 +669,27 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     isPending() {
       return !!(this.desiredMode && this.desiredMode !== this.liveMode);
     },
+    tileClass(v) {
+      return {
+        'mode-tab--active': this.padView === v,
+        'mode-tab--live': false,
+        'mode-tab--robot-awake': false,
+        'mode-tab--pending': false,
+      };
+    },
+    selectView(v) {
+      if (v !== 'glance' && v !== 'watch' && v !== 'guard' && v !== 'puppet') return;
+      this.padView = v;
+      try { document.documentElement.setAttribute('data-pad-view', v); } catch (e) {}
+      if (v === 'glance' || v === 'watch') {
+        this.puppetToolsOpen = false;
+        try {
+          if (typeof reachyOverlay !== 'undefined') {
+            reachyOverlay.set('puppet', false, { auto: true });
+          }
+        } catch (e) {}
+      }
+    },
     tabClass(m) {
       if (m === 'puppet') {
         return {
@@ -688,16 +710,8 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       };
     },
     badgeFor(m) {
-      if (this.desiredMode === m && this.desiredMode !== this.liveMode) return 'switching';
-      // No "now"/awake badges when lifecycle unconfirmed (unknown/offline).
-      if (!this.lifecycleConfirmed() || this.liveMode !== m) return '';
-      // Robot is in this lifecycle. "now" only when the pad is on that panel too.
-      if (this.mode === m) return 'now';
-      // Operator is on Puppet (or another panel) while robot lifecycle is here.
-      if (m === 'active') return 'awake';
-      if (m === 'sleep') return 'asleep';
-      if (m === 'guard') return 'patrol';
-      return 'live';
+      if (this.desiredMode === m && this.desiredMode !== this.liveMode) return '';
+      return '';
     },
     badgeTitle(m) {
       if (this.desiredMode === m && this.desiredMode !== this.liveMode) {
@@ -1268,6 +1282,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       } catch (e) { /* noop */ }
     },
     async selectMode(m) {
+      if (m === 'guard' || m === 'puppet' || m === 'sleep' || m === 'active') {
+        this.padView = (m === 'sleep' || m === 'active') ? 'glance' : m;
+        try { document.documentElement.setAttribute('data-pad-view', this.padView); } catch (e) {}
+      }
       if (m === 'puppet') {
         this.togglePuppetTools();
         return;

@@ -32,39 +32,44 @@
          data-overlay-drag="modes"
          data-overlay-handle="[data-testid='modes-drag-handle']"
          title="Mode pane">
-    <div class="mode-tabs mode-tabs--pad" role="tablist" aria-label="Operating mode"
-         data-testid="mode-tabs">
-      <div class="overlay-drag-handle overlay-drag-handle--bar" data-testid="modes-drag-handle"
-           role="presentation" title="Drag to move"></div>
+    <div class="lifecycle-pad" data-testid="lifecycle-pad" role="group" aria-label="Sleep or Active">
       <button type="button"
-              class="mode-tab{% if _im == 'sleep' %} mode-tab--active{% endif %}"
-              role="tab" data-testid="mode-sleep"
+              class="lifecycle-pad__btn{% if _im == 'sleep' %} lifecycle-pad__btn--on mode-tab--active{% endif %}"
+              data-testid="mode-sleep"
               :class="tabClass('sleep')"
-              :aria-selected="mode==='sleep' ? 'true' : 'false'"
+              :aria-pressed="mode==='sleep' ? 'true' : 'false'"
               :disabled="busy || isPending()"
               title="Sleep (1) — de-energize motors · end chat"
               @click="selectMode('sleep')">
         <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-sleep">
-        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         <span class="mode-tab__label">Sleep</span>
-        <span class="mode-tab__badge mode-tab__badge--now" x-show="badgeFor('sleep')" x-cloak
-              x-text="badgeFor('sleep')" :title="badgeTitle('sleep')"></span>
       </button>
       <button type="button"
-              class="mode-tab{% if _im == 'active' %} mode-tab--active{% endif %}"
-              role="tab" data-testid="mode-wake"
+              class="lifecycle-pad__btn{% if _im == 'active' %} lifecycle-pad__btn--on mode-tab--active{% endif %}"
+              data-testid="mode-wake"
               :class="tabClass('active')"
-              :aria-selected="mode==='active' ? 'true' : 'false'"
+              :aria-pressed="mode==='active' ? 'true' : 'false'"
               :disabled="busy || isPending()"
               title="Active (2) — wake + open conversation"
               @click="selectMode('active')">
         <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-active">
-        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
         <span class="mode-tab__label">Active</span>
-        <span class="mode-tab__badge mode-tab__badge--now" x-show="badgeFor('active')" x-cloak
-              x-text="badgeFor('active')" :title="badgeTitle('active')"></span>
+      </button>
+    </div>
+    <div class="mode-tabs mode-tabs--pad mode-tabs--tiles" role="tablist" aria-label="Operating mode"
+         data-testid="mode-tabs">
+      <div class="overlay-drag-handle overlay-drag-handle--bar" data-testid="modes-drag-handle"
+           role="presentation" title="Drag to move"></div>
+      <button type="button"
+              class="mode-tab{% if _im not in ('guard', 'puppet') %} mode-tab--active{% endif %}"
+              role="tab" data-testid="mode-glance"
+              :class="tileClass('glance')"
+              :aria-selected="padView==='glance' ? 'true' : 'false'"
+              title="Glance — robot stage"
+              @click="selectView('glance')">
+        <span class="mode-tab__label">Glance</span>
       </button>
       <button type="button"
               class="mode-tab{% if _im == 'guard' %} mode-tab--active{% endif %}"
@@ -73,29 +78,34 @@
               :aria-selected="mode==='guard' ? 'true' : 'false'"
               :disabled="busy || isPending()"
               title="Guard (3) — camera patrol · ends chat · pans base"
-              @click="selectMode('guard')">
+              @click="selectMode('guard'); selectView('guard')">
         <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-guard">
-        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>
         <span class="mode-tab__label">Guard</span>
-        <span class="mode-tab__badge mode-tab__badge--now" x-show="badgeFor('guard')" x-cloak
-              x-text="badgeFor('guard')" :title="badgeTitle('guard')"></span>
       </button>
       <button type="button"
-              class="mode-tab mode-tab--tools{% if _im == 'puppet' %} mode-tab--active{% endif %}"
+              class="mode-tab{% if _im == 'puppet' %} mode-tab--active{% endif %}"
               role="tab" data-testid="mode-puppet"
               :class="tabClass('puppet')"
-              :aria-selected="mode==='puppet' ? 'true' : 'false'"
+              :aria-selected="puppetToolsOpen ? 'true' : 'false'"
               :disabled="busy || isPending()"
-              title="Puppet tools pad (4) — overlay · usable in any mode"
-              @click="selectMode('puppet')">
+              title="Puppet — left slideout · sliders + 3D"
+              @click="selectMode('puppet'); selectView('puppet')">
         <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
              width="28" height="28" data-testid="mode-pose-puppet">
-        <svg class="mode-tab__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
         <span class="mode-tab__label">Puppet</span>
-        <span class="mode-tab__badge mode-tab__badge--tools" aria-hidden="true">tools</span>
+      </button>
+      <button type="button"
+              class="mode-tab"
+              role="tab" data-testid="mode-watch"
+              :class="tileClass('watch')"
+              :aria-selected="padView==='watch' ? 'true' : 'false'"
+              title="Watch — camera stage"
+              @click="selectView('watch')">
+        <span class="mode-tab__label">Watch</span>
       </button>
     </div>
+
 
     {# Panel is a sibling of the tabs inside .mode-card so kiosk shows
        Sleep / Active / Guard actions on the same card. #}
@@ -494,7 +504,7 @@
       <div class="sensor-strip__dock" data-testid="sensor-dock">
         <div class="sensor-strip__dock-btns">
           <button type="button" class="btn topbar-audio-btn"
-                  data-testid="dock-wake-toggle"
+                  data-testid="dock-wake-toggle" hidden
                   :class="wakeListening ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
                   :aria-pressed="wakeListening ? 'true' : 'false'"
                   :disabled="wakeBusy"
@@ -639,7 +649,7 @@
             <div class="r3d-hud r3d-hud--in-puppet" id="reachy-3d-hud" data-testid="r3d-hud"
                  title="3D pose">
               <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
-              <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay">3D view &mdash; connecting&hellip;</div>
+              <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay" aria-hidden="true"></div>
             </div>
           </div>
 
