@@ -101,19 +101,42 @@ def hf_router_base_url() -> str:
     return os.environ.get("HF_ROUTER_BASE_URL", "https://router.huggingface.co/v1")
 
 
+def _is_hf_bearer(tok: str) -> bool:
+    """True if ``tok`` looks like an HF token, not a LiteLLM / OpenAI sk- key.
+
+    Same policy as the realtime chokepoint
+    (:mod:`..conversation.huggingface_realtime`): the LiteLLM
+    ``OPENAI_API_KEY`` is sk- shaped and must never be sent to the HF
+    router — it just burns a request and comes back 401 invalid_api_key.
+    """
+    t = (tok or "").strip()
+    if not t:
+        return False
+    if t.startswith("sk-"):
+        log.error(
+            "refusing a sk- token for the HF router "
+            "(OPENAI_API_KEY is LiteLLM-only)"
+        )
+        return False
+    return True
+
+
 def hf_token() -> str | None:
     """Resolve the HF token: env wins, ~/.cache/huggingface/token is fallback.
 
-    Distinguishes FileNotFoundError (no token configured — return None silently)
-    from PermissionError (file exists but unreadable — log + return None).
+    Rejects sk- shaped (LiteLLM / OpenAI) keys at this chokepoint — a
+    rejected env token falls through to the file; a rejected file token
+    resolves to None. Distinguishes FileNotFoundError (no token configured
+    — return None silently) from PermissionError (file exists but
+    unreadable — log + return None).
     """
     import os
-    env = os.environ.get("HF_TOKEN")
-    if env:
+    env = (os.environ.get("HF_TOKEN") or "").strip()
+    if _is_hf_bearer(env):
         return env
     token_file = Path.home() / ".cache" / "huggingface" / "token"
     try:
-        return token_file.read_text().strip()
+        val = token_file.read_text().strip()
     except FileNotFoundError:
         return None
     except PermissionError:
@@ -122,6 +145,7 @@ def hf_token() -> str | None:
     except Exception as e:
         log.warning("HF token file unreadable: %s", e)
         return None
+    return val if _is_hf_bearer(val) else None
 
 
 # ---- persistence ---------------------------------------------------------
