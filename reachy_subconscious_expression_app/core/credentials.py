@@ -134,11 +134,14 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     CredentialSpec("HF_TOKEN", "Hugging Face token",
                    "Auth for the realtime + expression LLMs on the HF router.",
                    example="hf_..."),
-    CredentialSpec("OPENAI_API_KEY", "OpenAI API key",
-                   "Auth for the conv app's OpenAI Realtime backend.",
-                   example="sk-..."),
+    CredentialSpec("OPENAI_API_KEY", "LiteLLM Proxy API Key",
+                   "API key for LiteLLM proxy or custom LLM endpoint. "
+                   "Uses OpenAI SDK env var name for compatibility. "
+                   "NOT a real OpenAI key unless using api.openai.com. "
+                   "Set OPENAI_BASE_URL to your LiteLLM/proxy endpoint.",
+                   example="sk-proxy-... (or any custom format)"),
     CredentialSpec("GEMINI_API_KEY", "Gemini API key",
-                   "Auth for the conv app's Gemini Live backend.",
+                   "Auth for the conv app's Gemini Live backend (not implemented).",
                    example="AIza..."),
     # Home Assistant
     CredentialSpec("HA_URL", "Home Assistant base URL",
@@ -196,9 +199,18 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
                    "Base URL of your Plex Media Server (no trailing /).",
                    sensitive=False, example="http://proxmox2:32400"),
     CredentialSpec("PLEX_TOKEN", "Plex X-Plex-Token",
-                   "From any Plex Web Get Info → View XML URL (after X-Plex-Token=).",
+                   "From any Plex Web Get Info -> View XML URL (after X-Plex-Token=).",
                    example="…"),
-    # Slack (M95 — first Integrations-tab integration)
+    # Custom LLM endpoints (LiteLLM proxy or local)
+    CredentialSpec("OPENAI_BASE_URL", "LiteLLM/Custom LLM Base URL",
+                   "Custom base URL for LiteLLM proxy or local LLM endpoint. "
+                   "Used with OPENAI_API_KEY for OpenAI SDK compatibility. "
+                   "Leave empty to use api.openai.com (requires real OpenAI key).",
+                   sensitive=False, example="http://localhost:8000/v1"),
+    CredentialSpec("MODEL_NAME", "LLM Model Name",
+                   "Model name for LLM harness (when using custom endpoint).",
+                   sensitive=False, example="gpt-4o-mini"),
+    # Slack (M95 - first Integrations-tab integration)
     CredentialSpec("SLACK_BOT_TOKEN", "Slack bot token (xoxb-)",
                    "Bot OAuth token used to POST messages + upload images to "
                    "the channel. Needs chat:write + files:write scopes.",

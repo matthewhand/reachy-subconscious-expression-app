@@ -304,6 +304,19 @@ async def run_one(
 
 
 async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int:
+    """Execute the LLM call flow with tools and prompt.
+    
+    This function calls a chat completion endpoint using the OpenAI SDK.
+    The endpoint can be:
+    - A LiteLLM proxy (custom base URL + proxy token)
+    - A local LLM server (Ollama, vLLM, etc.)
+    - OpenAI API directly (api.openai.com)
+    
+    Required env vars:
+    - OPENAI_API_KEY: API key/token (can be LiteLLM proxy token, not just OpenAI)
+    - OPENAI_BASE_URL: Custom endpoint URL (optional, defaults to api.openai.com)
+    - MODEL_NAME: Model name (optional, defaults to gpt-4o-mini)
+    """
     if not prompt:
         log.error("--prompt is required unless using --list-mcp-tools or --invoke")
         return 2
@@ -343,12 +356,12 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
         }, indent=2))
         return 0
 
-    api_key = os.environ.get("OPENAI_API_KEY")
+    api_key = os.environ.get("OPENAI_API_KEY")  # Can be LiteLLM proxy token, not just OpenAI
     if not api_key:
         log.error("OPENAI_API_KEY not set; either set it or use --dry-run")
         return 3
     model = os.environ.get("MODEL_NAME") or "gpt-4o-mini"
-    base_url = os.environ.get("OPENAI_BASE_URL")
+    base_url = os.environ.get("OPENAI_BASE_URL")  # Custom base URL for LiteLLM/local proxy
     try:
         from openai import AsyncOpenAI
     except ImportError:

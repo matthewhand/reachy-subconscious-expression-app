@@ -10,9 +10,16 @@ logger = logging.getLogger(__name__)
 def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Optional[str] = None):
     """
     Returns the appropriate realtime handler based on CONVERSATION_BACKEND env var.
-    Supported values: huggingface, openai, gemini
+    
+    Supported backends:
+    - "huggingface" (ONLY IMPLEMENTED BACKEND)
+    - "openai" (NOT IMPLEMENTED - will raise NotImplementedError)
+    - "gemini" (NOT IMPLEMENTED - will raise NotImplementedError)
+    
+    Default is "huggingface" since it's the only working backend.
+    Set CONVERSATION_BACKEND=huggingface explicitly to avoid confusion.
     """
-    backend = os.getenv("CONVERSATION_BACKEND", "openai").lower().strip()
+    backend = os.getenv("CONVERSATION_BACKEND", "huggingface").lower().strip()
 
     if backend == "huggingface":
         from .huggingface_realtime import HuggingFaceRealtimeHandler
@@ -20,15 +27,28 @@ def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Op
         return HuggingFaceRealtimeHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
 
     elif backend == "gemini":
-        from reachy_mini_conversation_app.gemini_live import GeminiLiveHandler
-        logger.info("Using Gemini Live backend")
-        return GeminiLiveHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
+        logger.error("CONVERSATION_BACKEND=gemini is not implemented. Use 'huggingface' instead.")
+        raise NotImplementedError(
+            "Gemini Live backend is not implemented. "
+            "Only 'huggingface' backend is currently supported. "
+            "Set CONVERSATION_BACKEND=huggingface in your .env file."
+        )
+
+    elif backend == "openai":
+        logger.error("CONVERSATION_BACKEND=openai is not implemented. Use 'huggingface' instead.")
+        raise NotImplementedError(
+            "OpenAI Realtime backend is not implemented. "
+            "Only 'huggingface' backend is currently supported. "
+            "Set CONVERSATION_BACKEND=huggingface in your .env file."
+        )
 
     else:
-        # Default to OpenAI
-        from reachy_mini_conversation_app.openai_realtime import OpenaiRealtimeHandler
-        logger.info("Using OpenAI Realtime backend")
-        return OpenaiRealtimeHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
+        logger.error("Unknown CONVERSATION_BACKEND=%s. Use 'huggingface'.", backend)
+        raise ValueError(
+            f"Unknown CONVERSATION_BACKEND={backend!r}. "
+            "Only 'huggingface' is supported. "
+            "Set CONVERSATION_BACKEND=huggingface in your .env file."
+        )
 
 
 # ============================================================
@@ -39,8 +59,10 @@ def get_handler_module_class() -> tuple[str, str]:
     """
     Returns (module_name, class_name) based on CONVERSATION_BACKEND.
     Used by conv_inject.py to know which realtime handler classes to wrap.
+    
+    Only "huggingface" backend is implemented. Other backends will raise errors.
     """
-    backend = os.getenv("CONVERSATION_BACKEND", "openai").lower().strip()
+    backend = os.getenv("CONVERSATION_BACKEND", "huggingface").lower().strip()
 
     if backend == "huggingface":
         return (
@@ -48,13 +70,14 @@ def get_handler_module_class() -> tuple[str, str]:
             "HuggingFaceRealtimeHandler",
         )
     elif backend == "gemini":
-        return (
-            "reachy_mini_conversation_app.gemini_live",
-            "GeminiLiveHandler",
+        raise NotImplementedError(
+            "Gemini Live backend is not implemented. Use CONVERSATION_BACKEND=huggingface"
+        )
+    elif backend == "openai":
+        raise NotImplementedError(
+            "OpenAI Realtime backend is not implemented. Use CONVERSATION_BACKEND=huggingface"
         )
     else:
-        # Default to OpenAI
-        return (
-            "reachy_mini_conversation_app.openai_realtime",
-            "OpenaiRealtimeHandler",
+        raise ValueError(
+            f"Unknown CONVERSATION_BACKEND={backend!r}. Use CONVERSATION_BACKEND=huggingface"
         )
