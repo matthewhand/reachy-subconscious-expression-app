@@ -55,19 +55,22 @@ def _is_hf_bearer(tok: str) -> bool:
 def resolve_hf_bearer_token() -> str:
     """Return the Hugging Face bearer for realtime.
 
-    Uses ``HF_TOKEN`` only (config, then process env, then the hub cache).
-    Never reads ``OPENAI_API_KEY`` — that key is LiteLLM-only on this
-    robot and must not be sent to Hugging Face (401 / invalid_api_key).
+    Uses ``HF_TOKEN`` only (process env, then config, then the hub cache).
+    Env wins so systemd EnvironmentFile ~/.config/reachy/.env beats a
+    huggingface-cli oauth token sitting in stock config / hub-cache
+    (those oauth tokens 401 on realtime). Never reads ``OPENAI_API_KEY``
+    — that key is LiteLLM-only on this robot and must not be sent to
+    Hugging Face (401 / invalid_api_key).
     """
-    tok = (getattr(config, "HF_TOKEN", None) or "").strip()
-    if _is_hf_bearer(tok):
-        return tok
     tok = (os.environ.get("HF_TOKEN") or "").strip()
     if _is_hf_bearer(tok):
         try:
             config.HF_TOKEN = tok
         except Exception:
             pass
+        return tok
+    tok = (getattr(config, "HF_TOKEN", None) or "").strip()
+    if _is_hf_bearer(tok):
         return tok
     tok_file = Path.home() / ".cache" / "huggingface" / "token"
     if tok_file.is_file():

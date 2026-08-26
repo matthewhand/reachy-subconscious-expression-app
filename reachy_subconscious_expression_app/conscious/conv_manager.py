@@ -72,22 +72,28 @@ def _get_hf_token() -> str | None:
     """Return HF_TOKEN from env, or fall back to ~/.cache/huggingface/token or huggingface_hub."""
     import os
     from pathlib import Path
-    tok = os.getenv("HF_TOKEN")
-    if tok and tok.strip():
-        return tok.strip()
+    def _ok(val: str | None) -> str | None:
+        t = (val or "").strip()
+        if not t or t.startswith("sk-"):
+            return None
+        return t
+
+    tok = _ok(os.getenv("HF_TOKEN"))
+    if tok:
+        return tok
     tok_file = Path.home() / ".cache" / "huggingface" / "token"
     if tok_file.is_file():
         try:
-            val = tok_file.read_text().strip()
-            if val:
-                return val
+            tok = _ok(tok_file.read_text())
+            if tok:
+                return tok
         except Exception:
             pass
     try:
         from huggingface_hub import get_token
-        tok = get_token()
-        if tok and str(tok).strip():
-            return str(tok).strip()
+        tok = _ok(str(get_token() or ""))
+        if tok:
+            return tok
     except Exception:
         pass
     return None

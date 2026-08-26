@@ -6,14 +6,14 @@ from types import SimpleNamespace
 import pytest
 
 
-def test_resolve_hf_bearer_prefers_config_over_env(monkeypatch):
+def test_resolve_hf_bearer_prefers_env_over_config(monkeypatch):
     from reachy_mini_conversation_app import config as stock
     from reachy_subconscious_expression_app.conversation import huggingface_realtime as hf
 
     monkeypatch.setattr(stock.config, "HF_TOKEN", "hf_from_config", raising=False)
     monkeypatch.setenv("HF_TOKEN", "hf_from_env")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-litellm-should-never-win")
-    assert hf.resolve_hf_bearer_token() == "hf_from_config"
+    assert hf.resolve_hf_bearer_token() == "hf_from_env"
 
 
 def test_resolve_hf_bearer_uses_env_when_config_empty(monkeypatch):
