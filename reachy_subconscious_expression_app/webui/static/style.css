@@ -4016,3 +4016,94 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
 html[data-pad-view="watch"] .glance-stage__poster {
   display: block;
 }
+
+/* ========== HUD finish 27 Aug — kiosk faceplate ========== */
+.brand__state { display: none !important; }
+.sound-tick {
+  display: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+html[data-ui-density="simple"] .sound-tick,
+html:not([data-ui-density]) body[data-ui-density="simple"] .sound-tick,
+html[data-ui-density="operate"] .sound-tick {
+  display: inline-block;
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn,
+html[data-ui-density="simple"] .hud-island--sound .topbar-announce,
+html[data-ui-density="simple"] .hud-island--sound .topbar-sfx,
+html[data-ui-density="simple"] .hud-island--sound .topbar-volume__icon,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-announce,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-sfx,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-volume__icon {
+  /* ticks carry the names; keep the real controls clickable but quiet */
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider {
+  height: 2px;
+  background: var(--border);
+  box-shadow: none;
+  border-radius: 0;
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider::-webkit-slider-runnable-track,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-volume__slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--border);
+  box-shadow: none;
+}
+html[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn--on,
+html:not([data-ui-density]) body[data-ui-density="simple"] .hud-island--sound .topbar-audio-btn--on {
+  box-shadow: none;
+  background: transparent;
+}
+.mode-tabs--tiles .mode-tab__pose--tile,
+.lifecycle-pad .mode-tab__pose--life {
+  display: none;
+}
+.mode-tabs--tiles .mode-tab {
+  flex: 1 1 0;
+  min-height: 44px;
+  justify-content: center;
+}
+html[data-ui-density="simple"] [data-testid="topbar-home"],
+html:not([data-ui-density]) body[data-ui-density="simple"] [data-testid="topbar-home"],
+html[data-ui-density="simple"] footer.site-footer,
+html:not([data-ui-density]) body[data-ui-density="simple"] footer.site-footer,
+html[data-ui-density="simple"] .overview-strip,
+html:not([data-ui-density]) body[data-ui-density="simple"] .overview-strip {
+  display: none !important;
+}
+html[data-ui-density="setup"] footer.site-footer,
+html[data-ui-density="setup"] .overview-strip {
+  display: flex;
+}
+html[data-ui-density="setup"] .overview-strip { display: block; }
+html[data-ui-density="operate"] .mode-tabs--tiles .mode-tab {
+  min-height: 36px;
+  font-size: 11px;
+}
+html[data-ui-density="operate"] header.hud-bar {
+  letter-spacing: 0.01em;
+}
+html[data-ui-density="setup"] .nav-group-label {
+  color: var(--ember, var(--accent));
+  opacity: 0.7;
+  letter-spacing: 0.14em;
+}
+.r3d-overlay:empty,
+.r3d-overlay[aria-hidden="true"]:empty {
+  display: none;
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay {
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay.r3d-failed {
+  display: none;
+}

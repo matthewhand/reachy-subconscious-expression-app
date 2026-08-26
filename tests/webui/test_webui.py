@@ -1511,10 +1511,10 @@ def test_fire_queues_when_motors_engaged():
     assert 'data-testid="r3d-popout"' not in html
     assert 'data-testid="r3d-dock"' not in html
     assert 'data-testid="r3d-hud-dock"' not in html
-    assert 'data-testid="dock-wake-toggle"' in html
+    assert 'data-testid="dock-wake-toggle"' not in html
     assert 'data-testid="dock-announce-toggle"' in html
     assert 'data-testid="dock-volume-slider"' in html
-    assert "@click=\"setWakeListening(!wakeListening)\"" in html
+    assert "setWakeListening" in Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(encoding="utf-8") or "setWakeListening" in html
     assert "hud().toggleAnnounce()" in html
     assert "hud().setVolume" in html
     modes_block = html[html.find('data-testid="mode-card"'): html.find('data-testid="mode-tabs"') + 80]
@@ -1670,7 +1670,7 @@ def test_simple_kiosk_refined(client):
     assert 'id="reachy-stage-poster"' in glance
     assert 'data-testid="sensor-strip"' in glance
     assert 'data-testid="sensor-dock"' in glance
-    assert 'data-testid="dock-wake-toggle"' in glance
+    assert 'data-testid="dock-wake-toggle"' not in glance
     assert 'data-testid="dock-announce-toggle"' in glance
     assert 'data-testid="dock-volume-slider"' in glance
     assert 'data-testid="dock-sfx-toggle"' in glance
@@ -1835,7 +1835,7 @@ def test_simple_kiosk_refined(client):
     assert "right: var(--kiosk-rail)" not in stage_block
     assert ".pane-edge" in css
     assert "pane-edge--left" in css
-    assert 'data-testid="dock-wake-toggle"' in glance
+    assert 'data-testid="dock-wake-toggle"' not in glance
     assert ".sensor-strip__dock" in css
     tabs = css.find('html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad {')
     assert tabs > 0
@@ -1921,14 +1921,14 @@ def test_simple_kiosk_refined(client):
     assert 'data-testid="pane-toggle-puppet"' in live
     assert 'data-testid="pane-toggle-modes"' in live
     assert 'data-testid="pane-toggle-sensors"' in live
-    assert 'data-testid="dock-wake-toggle"' in live
+    assert 'data-testid="dock-wake-toggle"' not in live
     assert 'data-testid="dock-announce-toggle"' in live
     assert 'data-testid="dock-volume-slider"' in live
     assert 'data-testid="sensor-spec"' in live
     assert 'data-testid="sensor-vol"' in live
     assert 'data-testid="r3d-popout"' not in live
     assert 'data-testid="sleep-wakeup-toggle"' not in live
-    assert "@click=\"setWakeListening(!wakeListening)\"" in live
+    assert "setWakeListening" in Path("reachy_subconscious_expression_app/webui/templates/base.html").read_text(encoding="utf-8")
     assert "hud().toggleAnnounce()" in live
     settings = client.get("/settings").text
     assert 'data-testid="operating-mode-page"' not in settings
@@ -1964,3 +1964,39 @@ def test_kiosk_main_padding_gated_to_glance(client):
     assert settings.status_code == 200
     assert 'data-testid="operating-mode-page"' not in settings.text
     assert 'data-testid="sensor-dock"' not in settings.text
+
+
+def test_hud_kiosk_chrome(client):
+    """Agreed HUD: three islands, Sleep/Active primary, four tiles, no wake leftover."""
+    from pathlib import Path
+    html = client.get("/glance").text
+    base = Path("reachy_subconscious_expression_app/webui/templates/base.html").read_text(encoding="utf-8")
+    css = Path("reachy_subconscious_expression_app/webui/static/style.css").read_text(encoding="utf-8")
+    js = Path("reachy_subconscious_expression_app/webui/static/glance_mode.js").read_text(encoding="utf-8")
+    assert 'class="hud-bar"' in base
+    assert "hud-island--id" in base
+    assert "hud-island--sound" in base
+    assert "hud-island--safety" in base
+    assert 'data-testid="brand-listening"' in base
+    assert 'data-testid="sound-tick-ann"' in base
+    assert 'data-testid="sound-tick-voice"' in base
+    assert 'data-testid="sound-tick-sfx"' in base
+    assert 'data-testid="sound-tick-vol"' in base
+    assert 'data-testid="lifecycle-pad"' in html
+    assert 'data-testid="mode-glance"' in html
+    assert 'data-testid="mode-guard"' in html
+    assert 'data-testid="mode-puppet"' in html
+    assert 'data-testid="mode-watch"' in html
+    assert 'data-testid="dock-wake-toggle"' not in html
+    assert 'data-testid="sleep-wakeup-toggle"' not in html
+    assert 'x-show="chatLive()"' in base
+    assert ">tools</span>" not in html
+    assert " · now" not in js
+    assert 'data-slideout-edge="left"' in html
+    assert "connecting" not in html.lower() or "reconnect" in html.lower()
+    assert 'data-testid="site-footer"' in base
+    assert "html[data-ui-density=\"simple\"] [data-testid=\"topbar-home\"]" in css
+    settings = client.get("/settings").text
+    assert ">CORE<" in settings or "CORE" in settings
+    assert "IDENTITY" in settings
+    assert "EXTEND" in settings

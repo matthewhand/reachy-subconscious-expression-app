@@ -400,11 +400,11 @@ NAV = [item for _, items in NAV_GROUPS for item in items]
 
 # Settings-area sections (gear ⚙). Includes ambient Signals (was a live tab).
 SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
-    ("Core", [
+    ("CORE", [
         ("settings", "Core"),
         ("signals", "Signals"),
     ]),
-    ("Identity & models", [
+    ("IDENTITY", [
         ("personas", "Personas"),
         ("wake_words", "Wake words"),
         ("credentials", "Credentials"),
@@ -413,7 +413,7 @@ SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
         ("animation_audio", "Animation audio"),
         ("prompts", "Prompts"),
     ]),
-    ("Extend & integrations", [
+    ("EXTEND", [
         ("tools", "Tools"),
         ("skills", "Skills"),
         ("agents", "Agents"),

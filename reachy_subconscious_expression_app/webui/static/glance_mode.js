@@ -1269,7 +1269,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (view === 'puppet') {
         return 'Puppet tools open · robot lifecycle: ' + cap(robot) + ' (tools only)';
       }
-      if (view === robot) return cap(view) + ' · now';
+      if (view === robot) return cap(view);
       return 'Panel: ' + view + ' · robot: ' + robot;
     },
     _syncModeUrl(m) {

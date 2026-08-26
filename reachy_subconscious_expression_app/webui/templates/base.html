@@ -931,11 +931,6 @@
         <span class="brand__rest" x-cloak
               x-show="personaName() || (wsState && wsState.signals && wsState.signals.current_state)">
           <span class="brand__persona" x-text="personaName() || '—'"></span>
-          <span class="brand__sep" aria-hidden="true">·</span>
-          <span class="brand__state"
-                x-text="(wsState && wsState.signals && wsState.signals.current_state)
-                  ? String(wsState.signals.current_state).toLowerCase()
-                  : '…'"></span>
           <span class="brand__listen" data-testid="brand-listening"
                 x-show="wakeListening" x-cloak>listening</span>
         </span>
@@ -1006,7 +1001,11 @@
          away no matter where the operator is. -->
     {# Do not x-cloak the whole bar — e-stop/home must paint before Alpine. #}
     <div class="topbar-actions">
-      <div class="hud-island hud-island--sound">
+      <div class="hud-island hud-island--sound" data-testid="sound-island">
+      <span class="sound-tick" data-testid="sound-tick-ann" aria-hidden="true">Ann</span>
+      <span class="sound-tick" data-testid="sound-tick-voice" aria-hidden="true">Voice</span>
+      <span class="sound-tick" data-testid="sound-tick-sfx" aria-hidden="true">SFX</span>
+      <span class="sound-tick" data-testid="sound-tick-vol" aria-hidden="true">vol</span>
       {# Dual-audio: announcement TTS toggle (+ light Voice deep link) + SFX. #}
       <div class="topbar-announce" data-testid="topbar-announce">
         <button type="button" class="btn topbar-audio-btn"

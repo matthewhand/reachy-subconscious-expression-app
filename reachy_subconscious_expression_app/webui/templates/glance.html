@@ -41,7 +41,7 @@
               :disabled="busy || isPending()"
               title="Sleep (1) — de-energize motors · end chat"
               @click="selectMode('sleep')">
-        <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose"
+        <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose mode-tab__pose--life"
              width="28" height="28" data-testid="mode-pose-sleep">
         <span class="mode-tab__label">Sleep</span>
       </button>
@@ -53,7 +53,7 @@
               :disabled="busy || isPending()"
               title="Active (2) — wake + open conversation"
               @click="selectMode('active')">
-        <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose"
+        <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose mode-tab__pose--life"
              width="28" height="28" data-testid="mode-pose-active">
         <span class="mode-tab__label">Active</span>
       </button>
@@ -79,7 +79,7 @@
               :disabled="busy || isPending()"
               title="Guard (3) — camera patrol · ends chat · pans base"
               @click="selectMode('guard'); selectView('guard')">
-        <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose"
+        <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose mode-tab__pose--tile"
              width="28" height="28" data-testid="mode-pose-guard">
         <span class="mode-tab__label">Guard</span>
       </button>
@@ -91,7 +91,7 @@
               :disabled="busy || isPending()"
               title="Puppet — left slideout · sliders + 3D"
               @click="selectMode('puppet'); selectView('puppet')">
-        <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose"
+        <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose mode-tab__pose--tile"
              width="28" height="28" data-testid="mode-pose-puppet">
         <span class="mode-tab__label">Puppet</span>
       </button>
@@ -129,6 +129,7 @@
                 x-show="personaMsg" x-text="personaMsg" x-cloak></span>
         </div>
 
+        {# Sleep-only mic listen (setWakeListening / /listening) — not navbar. #}
         <div class="mode-panel__section" data-testid="sleep-wake-pad" style="margin-top:8px;padding-top:0;border-top:0">
           <div class="stack-row" style="justify-content:space-between">
             <div>
@@ -503,20 +504,6 @@
     <div class="sensor-strip" data-testid="sensor-strip">
       <div class="sensor-strip__dock" data-testid="sensor-dock">
         <div class="sensor-strip__dock-btns">
-          <button type="button" class="btn topbar-audio-btn"
-                  data-testid="dock-wake-toggle" hidden
-                  :class="wakeListening ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
-                  :aria-pressed="wakeListening ? 'true' : 'false'"
-                  :disabled="wakeBusy"
-                  :aria-busy="wakeBusy ? 'true' : 'false'"
-                  aria-label="Wake-word listening"
-                  :title="wakeListening
-                    ? 'Wake-on — listening for wake words'
-                    : 'Wake-off — silent until Active'"
-                  @click="setWakeListening(!wakeListening)">
-            <span class="sensor-strip__dock-name">Wake</span>
-            <span class="sr-only" x-text="wakeListening ? 'Wake on' : 'Wake off'"></span>
-          </button>
           <button type="button" class="btn topbar-audio-btn"
                   data-testid="dock-announce-toggle"
                   :class="hud().announceOn() ? 'topbar-audio-btn--on' : 'topbar-audio-btn--off'"
