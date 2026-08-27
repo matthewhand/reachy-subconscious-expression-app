@@ -62,7 +62,9 @@ def test_wake_listening_starts_unknown_until_get():
 
 def test_overview_hint_requires_in_call_for_hangup_copy():
     html = OVERVIEW.read_text(encoding="utf-8")
-    body = html[html.find("hintLine()") : html.find("hintLine()") + 900]
+    i = html.find("hintLine() {")
+    assert i > 0
+    body = html[i : i + 900]
     assert "this.inCall" in body
     assert "Starting chat" in body
     onws = html[html.find("onWs(st)") : html.find("onWs(st)") + 700]
