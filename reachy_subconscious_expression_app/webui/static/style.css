@@ -1089,6 +1089,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   padding: 18px 20px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
 }
 .modal-card--wide { max-width: 960px; }
+.schedule-modal-overlay { align-items: flex-start; padding: 24px 12px; }
+.schedule-modal {
+  max-width: min(1100px, 96vw);
+  width: 96vw;
+  max-height: 92vh;
+}
+.schedule-modal .rh-wrap { margin-top: 8px; }
+.schedule-modal .rh-panel { position: static; }
+[data-testid="toggle-wakeword"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; margin-bottom: 12px; padding-bottom: 8px;
@@ -1111,6 +1124,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 .t-ok { color: var(--ok); }
 .t-warn { color: var(--warn); }
 .t-danger { color: var(--blocked); }
+.t-info { color: var(--info); }
 
 .banner--warn {
   margin: 8px 0; padding: 8px 10px; border-radius: 6px;
@@ -1130,9 +1144,8 @@ a.routing-chip--link:hover {
 }
 .t-muted { color: var(--muted); }
 
-/* ---------- Puppet layout: 3D + controls side-by-side ----------
-   Narrow: stack (viz then form). Desktop ≥900px: equal 50/50 columns so
-   TTS / express / motors sit alongside the live 3D pose. */
+/* ---------- Puppet layout: controls fill the left pane.
+   3D avatar lives in the modes rail (.mode-card__avatar). */
 .puppet-layout {
   display: flex;
   flex-wrap: wrap;
@@ -1145,25 +1158,292 @@ a.routing-chip--link:hover {
   flex: 1 1 100%;
   min-width: 0;
 }
-@media (min-width: 900px) {
-  .puppet-layout__viz {
-    flex: 0 0 calc(50% - 8px);
-    max-width: calc(50% - 8px);
-    position: sticky;
-    top: 8px;
-  }
-  .puppet-layout__controls {
-    flex: 1 1 calc(50% - 8px);
-    max-width: calc(50% - 8px);
-  }
+.puppet-layout .puppet-layout__controls {
+  flex: 1 1 100%;
+  max-width: 100%;
+}
+.puppet-nudge {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+.puppet-nudge__block { min-width: 0; }
+.puppet-nudge__group {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 8px 0 2px;
+}
+.puppet-nudge__row {
+  display: grid;
+  grid-template-columns: 1fr 36px 36px;
+  grid-template-areas:
+    "meta meta meta"
+    "visual minus plus";
+  gap: 4px 6px;
+  align-items: center;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.puppet-nudge__meta {
+  grid-area: meta;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.puppet-nudge__label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.puppet-nudge__readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
+}
+.puppet-nudge__deg {
+  font-size: 12px;
+  color: var(--accent);
+}
+.puppet-nudge__now {
+  font-size: 11px;
+  color: var(--muted);
+}
+.puppet-nudge__row--seeking .puppet-nudge__deg {
+  color: var(--info);
+}
+.puppet-nudge__row--seeking .puppet-nudge__fill {
+  background: var(--info-dim, #2d4a6a);
+}
+.puppet-nudge__row--seeking .puppet-nudge__slider::-webkit-slider-thumb {
+  border-color: var(--info);
+}
+.puppet-nudge__row--seeking .puppet-nudge__slider::-moz-range-thumb {
+  border-color: var(--info);
+}
+.puppet-nudge__visual {
+  grid-area: visual;
+  position: relative;
+  height: 22px;
+  min-width: 0;
+}
+.puppet-nudge__track {
+  position: absolute;
+  left: 0; right: 0;
+  top: 9px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  pointer-events: none;
+}
+.puppet-nudge__zero {
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+.puppet-nudge__fill {
+  position: absolute;
+  top: 0; bottom: 0;
+  background: var(--accent-dim);
+  border-radius: 999px;
+}
+.puppet-nudge__live {
+  position: absolute;
+  top: -3px;
+  width: 8px;
+  height: 12px;
+  margin-left: -4px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.puppet-nudge__slider {
+  position: absolute;
+  left: 0; right: 0; top: 0; bottom: 0;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.puppet-nudge__slider::-webkit-slider-runnable-track {
+  height: 6px;
+  background: transparent;
+}
+.puppet-nudge__slider::-moz-range-track {
+  height: 6px;
+  background: transparent;
+  border: none;
+}
+.puppet-nudge__slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: 2px solid var(--accent);
+  cursor: pointer;
+}
+.puppet-nudge__slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: 2px solid var(--accent);
+  cursor: pointer;
+}
+.puppet-nudge__row .btn {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 0;
+}
+.puppet-nudge__row .btn:first-of-type { grid-area: minus; }
+.puppet-nudge__row .btn:last-of-type { grid-area: plus; }
+.puppet-tts-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+.puppet-tts-history__item {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.mode-schedule {
+  margin: 0 0 18px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+}
+.mode-schedule__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.mode-schedule__head .btn { text-transform: none; letter-spacing: 0; }
+.mode-schedule__bar {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+.mode-schedule__seg {
+  position: absolute;
+  top: 0; bottom: 0;
+  border-radius: 999px;
+}
+.mode-schedule__seg--sleep { background: #4a4a7a; }
+.mode-schedule__seg--quiet { background: #175e58; }
+.mode-schedule__seg--guard { background: var(--accent); }
+.mode-schedule__now {
+  position: absolute;
+  top: -2px; bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--blocked, #ff6b7a);
+  z-index: 2;
+}
+.mode-card__pose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.mode-card__pose .btn { width: 100%; }
+.puppet-drawers { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.puppet-drawers__tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 4px;
+}
+.puppet-drawers__tabs .btn {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 4px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.puppet-drawers__panel { min-width: 0; }
+.mode-card__avatar {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0 0 10px;
+}
+.mode-card__avatar #reachy-3d-hud {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  min-height: 160px;
+  max-height: 220px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, #0a0c10 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.mode-card__avatar #reachy-3d {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+}
+.r3d-preview-badge {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ember, var(--accent)) 88%, #1a140c);
+  color: #0a0c10;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.r3d-hud--previewing {
+  box-shadow:
+    inset 0 0 0 2px var(--ember, var(--accent)),
+    0 8px 22px rgba(0, 0, 0, 0.4);
 }
 
-/* Mobile: controls first, smaller 3D viewport */
+/* Mobile: smaller 3D viewport */
 @media (max-width: 899px) {
-  .puppet-layout__controls { order: 1; }
-  .puppet-layout__viz { order: 2; }
   .r3d-panel { min-height: 0; }
   .r3d-panel canvas { min-height: 200px; max-height: 36vh; aspect-ratio: 4/3; }
+  .mode-card__avatar #reachy-3d-hud { max-height: 180px; }
+  .view-slot--side { max-height: 180px; }
 }
 
 /* ---------- 3D viewport panel (UX pass) ----------
@@ -1202,6 +1482,28 @@ a.routing-chip--link:hover {
 }
 .r3d-overlay.r3d-hidden { opacity: 0; visibility: hidden; }
 .r3d-overlay.r3d-failed { color: var(--blocked); }
+.glance-detect-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+html[data-camera-stream="off"] .glance-detect-overlay,
+html[data-detect-overlay="off"] .glance-detect-overlay { display: none; }
+.glance-detect-box {
+  fill: rgba(125, 255, 179, 0.08);
+  stroke: #7dffb3;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.glance-detect-label {
+  fill: #e8ffe9;
+  font: 600 12px/1.2 ui-sans-serif, system-ui, sans-serif;
+}
+.glance-detect-label-bg { fill: rgba(7, 8, 12, 0.72); }
 .glance-stage__poster {
   position: absolute;
   inset: 0;
@@ -1221,7 +1523,14 @@ a.routing-chip--link:hover {
 html[data-camera-stream="off"] .glance-stage__poster {
   display: none !important;
 }
-html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .glance-stage::after {
+.glance-camera {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  background: #07080c;
+}
+html[data-camera-stream="off"] .glance-camera::after {
   content: "Stream off";
   position: absolute;
   inset: 0;
@@ -1234,6 +1543,65 @@ html[data-ui-density="simple"][data-stage="kiosk"][data-camera-stream="off"] .gl
   text-transform: uppercase;
   color: var(--muted);
   pointer-events: none;
+}
+.view-slot {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.view-slot--main {
+  width: 100%;
+  height: 100%;
+}
+.view-slot--side {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  min-height: 160px;
+  max-height: 220px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, #0a0c10 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.view-swap {
+  display: none;
+  position: absolute;
+  z-index: 8;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, #0a0c10 72%, transparent);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.9;
+  pointer-events: auto;
+}
+.view-swap:hover { opacity: 1; }
+.view-swap svg { width: 14px; height: 14px; display: block; }
+.view-swap__label {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.view-swap--main {
+  top: 10px;
+  right: 36px;
+  min-height: 32px;
+  padding: 6px 10px;
+}
+.view-swap--side {
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .view-swap {
+  display: inline-flex;
 }
 /* Poster-only fallback (3D failed / not booted): hide the dead canvas.
    Kiosk HUD keeps both — poster as stage, live mesh as a pip. */
@@ -2939,7 +3307,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   min-height: calc(100vh - 64px);
   margin: 0;
   overflow: hidden;
-  --kiosk-rail: 200px;
+  --kiosk-rail: 228px;
   --kiosk-sensors: 132px;
   --r3d-hud-size: 100px;
   --r3d-hud-inset: 12px;
@@ -3232,8 +3600,9 @@ html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip__canvas {
   border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
 }
 
-/* 3D default home: left puppet pane (not a right-rail pip). */
-html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud.r3d-hud--in-puppet {
+/* 3D default home: modes rail, above Sleep/Statue/Animated/Chat/Guard. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar #reachy-3d-hud.r3d-hud--in-puppet {
   position: relative;
   top: auto;
   right: auto;
@@ -3242,15 +3611,48 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-
   width: 100%;
   height: auto;
   min-width: 0;
-  min-height: 180px;
+  min-height: 160px;
   max-width: none;
-  max-height: 36vh;
-  aspect-ratio: 4 / 3;
+  max-height: 220px;
+  aspect-ratio: 1 / 1;
   border-radius: 14px;
   overflow: hidden;
   touch-action: auto;
   cursor: default;
   transform-origin: center center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--side #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--side #reachy-3d-hud,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--side .glance-camera {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage:not([data-mode="puppet"]) .view-slot--main #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--main #reachy-3d-hud.r3d-hud--in-puppet,
+html[data-ui-density="simple"][data-stage="kiosk"] .view-slot--main #reachy-3d-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+  overflow: hidden;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout {
   display: flex;
@@ -3264,7 +3666,8 @@ html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__controls {
   width: 100%;
   max-width: 100%;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz #reachy-3d {
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz #reachy-3d,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar #reachy-3d {
   display: block;
   position: absolute;
   inset: 0;
@@ -3280,7 +3683,8 @@ html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz #reachy-3
   border: 0;
   border-radius: 0;
 }
-html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz .r3d-overlay {
+html[data-ui-density="simple"][data-stage="kiosk"] .puppet-layout__viz .r3d-overlay,
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .r3d-overlay {
   position: absolute;
   inset: 0;
   z-index: 4;
@@ -3927,10 +4331,16 @@ html:not([data-stage="kiosk"]) .sensor-strip__dock-volume { display: none; }
 .brand__listen {
   font-family: var(--mono);
   font-size: 10px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   text-transform: lowercase;
   color: var(--muted);
   margin-left: 6px;
+  max-width: min(46vw, 420px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  display: inline-block;
 }
 html[data-ui-density="simple"] .ui-density,
 html[data-ui-density="operate"] .ui-density,
@@ -4012,6 +4422,14 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-tabs.mode-tabs--pad.mod
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
   display: flex;
   flex-direction: column;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar {
+  order: -1;
+  flex: 0 0 auto;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: color-mix(in srgb, #0a0c10 92%, transparent);
 }
 html[data-pad-view="watch"] .glance-stage__poster {
   display: block;
@@ -4107,3 +4525,4 @@ html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay {
 html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay.r3d-failed {
   display: none;
 }
+nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } nav.subnav, .mode-tabs { scrollbar-width: none; }

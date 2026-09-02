@@ -2,15 +2,45 @@ function expressLive(cat) {
   cat = cat || { dances: [], emotions: [], audio_pick_filter: 'all', degraded: true, counts: {} };
   return {
     catalog: cat,
-    kind: (cat.emotions && cat.emotions.length) ? 'emotion' : 'dance',
+    kind: 'all',
     name: '',
     listFilter: 'all',
     catalogQuery: '',
     pickFilter: cat.audio_pick_filter || 'all',
     degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length && !(cat.counts && cat.counts.library_total))),
     fireBusy: false,
+    firePhase: '',
+    firingName: '',
     previewBusy: false,
+    previewing: false,
+    _previewTimer: null,
     motorBusy: false,
+    nudgeStep: 5,
+    puppetDrawer: 'anim',
+    setPuppetDrawer(id) { this.puppetDrawer = id; },
+    nudgeJoints: [
+      { id: 'body_yaw', label: 'Base yaw', min: -60, max: 60, group: 'Torso' },
+      { id: 'head_yaw', label: 'Head yaw', min: -40, max: 40, group: 'Head' },
+      { id: 'head_pitch', label: 'Head pitch', min: -25, max: 25, group: 'Head' },
+      { id: 'head_roll', label: 'Head roll', min: -20, max: 20, group: 'Head' },
+      { id: 'antenna_left', label: 'Antenna L', min: -80, max: 80, group: 'Antennas' },
+      { id: 'antenna_right', label: 'Antenna R', min: -80, max: 80, group: 'Antennas' },
+    ],
+    cmdAngles: { body_yaw: 0, head_yaw: 0, head_pitch: 0, head_roll: 0, antenna_left: 0, antenna_right: 0 },
+    liveAngles: { body_yaw: 0, head_yaw: 0, head_pitch: 0, head_roll: 0, antenna_left: 0, antenna_right: 0 },
+    _dragJoint: null,
+    _desiredLock: {},
+    _jointsWs: null,
+    _jointsRetry: null,
+    _jointT: null,
+    _pendingJoint: null,
+    _lastPosted: {},
+    ttsHistory: [],
+    scheduleBands: [],
+    scheduleNow: 'Schedule…',
+    scheduleNext: '',
+    scheduleNowPct: 0,
+    _schedTimer: null,
     injectBusy: false,
     fireOk: null,
     res: '',
@@ -29,6 +59,9 @@ function expressLive(cat) {
     },
     _fetch(p, init) { return fetch(this._url(p), init); },
     pool() {
+      if (this.kind === 'all') {
+        return [...(this.catalog.emotions || []), ...(this.catalog.dances || [])];
+      }
       return (this.kind === 'dance' ? this.catalog.dances : this.catalog.emotions) || [];
     },
     syncAnnounceFromWs(st) {
@@ -88,6 +121,7 @@ function expressLive(cat) {
         this.ttsOk = !!(r.ok && b.ok);
         if (this.ttsOk) {
           if (b.announce_armed) this._patchAnnounceOn();
+          this.rememberTts(text);
           this.ttsRes = 'Spoke via ' + (b.engine_id || 'tts')
             + (b.announce_armed ? ' · Announce turned on' : '');
         } else {
@@ -98,6 +132,316 @@ function expressLive(cat) {
         this.ttsRes = 'Speak failed';
       } finally {
         this.ttsBusy = false;
+      }
+    },
+    loadTtsHistory() {
+      try {
+        const raw = localStorage.getItem('reachy-puppet-tts-history');
+        const arr = JSON.parse(raw);
+        if (!Array.isArray(arr)) { this.ttsHistory = []; return; }
+        this.ttsHistory = arr.filter((x) => x && typeof x.text === 'string').slice(0, 20);
+      } catch (e) { this.ttsHistory = []; }
+    },
+    rememberTts(text) {
+      const t = (text || '').replace(/\u00a0/g, ' ').trim();
+      if (!t) return;
+      const rest = (this.ttsHistory || []).filter((x) => x && x.text !== t);
+      this.ttsHistory = [{ text: t, ts: Date.now() }].concat(rest).slice(0, 20);
+      try {
+        localStorage.setItem('reachy-puppet-tts-history', JSON.stringify(this.ttsHistory));
+      } catch (e) {}
+    },
+    async replayTts(text) {
+      const el = this.$refs && this.$refs.puppetTtsInput;
+      if (el) el.innerText = text;
+      await this.playTts();
+    },
+    _schedFmt(m) {
+      const n = ((Number(m) % 1440) + 1440) % 1440;
+      const h = Math.floor(n / 60);
+      const min = n % 60;
+      return (h < 10 ? '0' : '') + h + ':' + (min < 10 ? '0' : '') + min;
+    },
+    _schedLabel(k) {
+      if (k === 'sleep') return 'Sleep';
+      if (k === 'quiet') return 'Quiet';
+      if (k === 'guard') return 'Guard';
+      return k || '';
+    },
+    loadScheduleSummary() {
+      const DAY = 1440;
+      let raw = null;
+      try {
+        raw = JSON.parse(localStorage.getItem('reachy-schedule.v1')
+          || localStorage.getItem('lab.rhythm.v1') || 'null');
+      } catch (e) { raw = null; }
+      const src = (raw && typeof raw === 'object') ? raw : {
+        sleep: [{ start: 1320, end: 1440 }, { start: 0, end: 420 }],
+        quiet: [{ start: 780, end: 840 }],
+        guard: [],
+      };
+      const bands = [];
+      ['sleep', 'quiet', 'guard'].forEach((k) => {
+        (Array.isArray(src[k]) ? src[k] : []).forEach((s, i) => {
+          const a = Number(s && s.start);
+          const b = Number(s && s.end);
+          if (!isFinite(a) || !isFinite(b) || b <= a) return;
+          bands.push({
+            id: k + '-' + i + '-' + a,
+            key: k, start: a, end: b,
+            left: (a / DAY) * 100,
+            width: ((b - a) / DAY) * 100,
+          });
+        });
+      });
+      this.scheduleBands = bands;
+      const d = new Date();
+      const now = d.getHours() * 60 + d.getMinutes();
+      this.scheduleNowPct = (now / DAY) * 100;
+      let cur = null;
+      ['guard', 'quiet', 'sleep'].forEach((k) => {
+        if (cur) return;
+        bands.forEach((b) => {
+          if (!cur && b.key === k && b.start <= now && now < b.end) cur = b;
+        });
+      });
+      this.scheduleNow = cur
+        ? ('Now: ' + this._schedLabel(cur.key) + ' until ' + this._schedFmt(cur.end))
+        : 'Now: no window';
+      let next = null;
+      bands.forEach((b) => {
+        if (b.start > now && (!next || b.start < next.start)) next = b;
+      });
+      if (!next) {
+        bands.forEach((b) => {
+          if (!next || b.start < next.start) next = b;
+        });
+        this.scheduleNext = next
+          ? ('Next: ' + this._schedLabel(next.key) + ' ' + this._schedFmt(next.start) + ' (tomorrow)')
+          : '';
+      } else {
+        this.scheduleNext = 'Next: ' + this._schedLabel(next.key)
+          + ' at ' + this._schedFmt(next.start);
+      }
+    },
+    jointGroupStart(j, idx) {
+      if (!j) return false;
+      if (!idx) return true;
+      const prev = this.nudgeJoints[idx - 1];
+      return !prev || prev.group !== j.group;
+    },
+    cmdAngle(id) {
+      const v = this.cmdAngles && this.cmdAngles[id];
+      if (v == null || Number.isNaN(Number(v))) return 0;
+      return Math.round(Number(v));
+    },
+    liveAngle(id) {
+      const v = this.liveAngles && this.liveAngles[id];
+      if (v == null || Number.isNaN(Number(v))) return null;
+      return Number(v);
+    },
+    _fmtDeg(v) {
+      const n = Math.round(Number(v) || 0);
+      return (n > 0 ? '+' : '') + n + '°';
+    },
+    isDesiredPending(id) {
+      return !!(this._desiredLock && this._desiredLock[id]);
+    },
+    _setDesired(id, deg) {
+      const v = this._clampJoint(id, deg);
+      this.cmdAngles = Object.assign({}, this.cmdAngles, { [id]: v });
+      this._desiredLock = Object.assign({}, this._desiredLock, { [id]: true });
+      return v;
+    },
+    fmtDesired(id) { return this._fmtDeg(this.cmdAngle(id)); },
+    fmtLiveNow(id) {
+      const live = this.liveAngle(id);
+      return live == null ? 'now —' : ('now ' + this._fmtDeg(live));
+    },
+    fmtAngle(id) {
+      if (this.isDesiredPending(id)) {
+        return this.fmtDesired(id) + ' · ' + this.fmtLiveNow(id);
+      }
+      const live = this.liveAngle(id);
+      return this._fmtDeg(live == null ? this.cmdAngle(id) : live);
+    },
+    _jointPct(j, deg) {
+      const min = Number(j.min);
+      const max = Number(j.max);
+      const span = max - min;
+      if (!span) return 50;
+      const pct = ((Number(deg) - min) / span) * 100;
+      return Math.max(0, Math.min(100, pct));
+    },
+    cmdFillStyle(j) {
+      const v = this.cmdAngle(j.id);
+      const mid = this._jointPct(j, 0);
+      const pct = this._jointPct(j, v);
+      const left = Math.min(mid, pct);
+      return { left: left + '%', width: Math.abs(pct - mid) + '%' };
+    },
+    liveNeedleStyle(j) {
+      const live = this.liveAngles && this.liveAngles[j.id];
+      const v = (live == null || Number.isNaN(Number(live))) ? this.cmdAngle(j.id) : Number(live);
+      return { left: this._jointPct(j, v) + '%' };
+    },
+    _eulerDegFromQuat(q) {
+      if (!q || q.length < 4) return null;
+      let x = +q[0], y = +q[1], z = +q[2], w = +q[3];
+      const n = Math.hypot(x, y, z, w);
+      if (!n) return null;
+      x /= n; y /= n; z /= n; w /= n;
+      const roll = Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y));
+      const pitch = Math.asin(Math.max(-1, Math.min(1, 2 * (w * y - z * x))));
+      const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+      const d = 180 / Math.PI;
+      return { roll: roll * d, pitch: pitch * d, yaw: yaw * d };
+    },
+    jointsToAngles(jp) {
+      const out = Object.assign({}, this.liveAngles || {});
+      const head = jp && jp.head;
+      if (Array.isArray(head) && head.length) out.body_yaw = head[0] * 180 / Math.PI;
+      const ants = jp && jp.antennas;
+      if (Array.isArray(ants) && ants.length >= 2) {
+        // SDK antennas = [right, left]; +deg = raise (right motor is negated).
+        out.antenna_right = -ants[0] * 180 / Math.PI;
+        out.antenna_left = ants[1] * 180 / Math.PI;
+      }
+      const e = this._eulerDegFromQuat(jp && jp.head_pose && jp.head_pose.quat);
+      if (e) {
+        out.head_roll = e.roll;
+        out.head_pitch = e.pitch;
+        out.head_yaw = e.yaw;
+      }
+      return out;
+    },
+    applyLiveAngles(angles) {
+      if (!angles) return;
+      this.liveAngles = Object.assign({}, this.liveAngles, angles);
+      const next = Object.assign({}, this.cmdAngles);
+      const lock = Object.assign({}, this._desiredLock);
+      (this.nudgeJoints || []).forEach((j) => {
+        if (this._dragJoint === j.id) return;
+        if (angles[j.id] == null || Number.isNaN(Number(angles[j.id]))) return;
+        const live = Number(angles[j.id]);
+        if (lock[j.id]) {
+          if (Math.abs(live - this.cmdAngle(j.id)) <= 1.75) {
+            delete lock[j.id];
+            next[j.id] = live;
+          }
+          return;
+        }
+        next[j.id] = live;
+      });
+      this.cmdAngles = next;
+      this._desiredLock = lock;
+    },
+    connectJointsWs() {
+      if (this._jointsRetry) { clearTimeout(this._jointsRetry); this._jointsRetry = null; }
+      const prev = this._jointsWs;
+      this._jointsWs = null;
+      if (prev) { try { prev.close(); } catch (e) {} }
+      let url;
+      try {
+        url = this._url('/ws/joints').replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+      } catch (e) { return; }
+      let ws;
+      try { ws = new WebSocket(url); } catch (e) { return; }
+      this._jointsWs = ws;
+      ws.addEventListener('message', (ev) => {
+        let data;
+        try { data = JSON.parse(ev.data); } catch (e) { return; }
+        const jp = (data && data.joint_positions) || null;
+        if (!jp) return;
+        this.applyLiveAngles(this.jointsToAngles(jp));
+      });
+      ws.addEventListener('close', () => {
+        if (this._jointsWs !== ws) return;
+        this._jointsWs = null;
+        this._jointsRetry = setTimeout(() => this.connectJointsWs(), 2000);
+      });
+    },
+    disconnectJointsWs() {
+      if (this._jointsRetry) { clearTimeout(this._jointsRetry); this._jointsRetry = null; }
+      const ws = this._jointsWs;
+      this._jointsWs = null;
+      if (!ws) return;
+      try { ws.close(); } catch (e) {}
+    },
+    async loadPose() {
+      try {
+        const r = await this._fetch('/control/pose');
+        const j = await r.json().catch(() => ({}));
+        if (!(r.ok && j.ok)) return;
+        if (j.live) this.applyLiveAngles(j.live);
+        else if (j.pose) this.applyLiveAngles(j.pose);
+      } catch (e) {}
+    },
+    beginJointDrag(id) { this._dragJoint = id; },
+    endJointDrag(id) {
+      if (this._dragJoint === id) this._dragJoint = null;
+    },
+    onJointSlider(id, raw) {
+      const deg = Number(raw);
+      if (Number.isNaN(deg)) return;
+      this._dragJoint = id;
+      this._setDesired(id, deg);
+      clearTimeout(this._jointT);
+      this._jointT = setTimeout(() => this.commitJoint(id, deg), 120);
+    },
+    _clampJoint(id, deg) {
+      const spec = (this.nudgeJoints || []).find((j) => j.id === id);
+      if (!spec) return deg;
+      return Math.max(spec.min, Math.min(spec.max, deg));
+    },
+    _nudgeGuardNote() {
+      return (this.guardEngaged || this.liveMode === 'guard')
+        ? 'queued — Guard holds motors' : '';
+    },
+    _applyPoseResponse(pose, edited) {
+      if (!pose) return;
+      const keys = edited ? [edited] : Object.keys(pose);
+      const patch = {};
+      keys.forEach((k) => {
+        if (pose[k] != null && !Number.isNaN(Number(pose[k]))) patch[k] = Number(pose[k]);
+      });
+      this.cmdAngles = Object.assign({}, this.cmdAngles, patch);
+      this._lastPosted = Object.assign({}, this._lastPosted, patch);
+    },
+    async commitJoint(id, raw) {
+      if (Number.isNaN(Number(raw))) return;
+      const deg = this._setDesired(id, Number(raw));
+      if (this.motorsRestBlocked()) { this.motorRes = 'E-stop — clear before motion'; return; }
+      if (this._lastPosted[id] != null && Math.abs(this._lastPosted[id] - deg) < 0.51) return;
+      if (this.motorBusy) {
+        this._pendingJoint = { id: id, deg: deg };
+        return;
+      }
+      this.motorBusy = true;
+      try {
+        if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
+        const r = await this._fetch('/control/nudge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ joint: id, deg: deg }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) {
+          this._applyPoseResponse(j.pose, id);
+          const note = this._nudgeGuardNote();
+          this.motorRes = note || (id + ' ' + (deg > 0 ? '+' : '') + Math.round(deg) + '°');
+        } else {
+          this.motorRes = j.error || 'nudge failed';
+        }
+      } catch (e) {
+        this.motorRes = 'network/HTTP failed';
+      } finally {
+        this.motorBusy = false;
+        const p = this._pendingJoint;
+        this._pendingJoint = null;
+        if (p && (p.id !== id || Math.abs(p.deg - deg) >= 0.51)) {
+          this.commitJoint(p.id, p.deg);
+        }
       }
     },
     visible() {
@@ -111,7 +455,43 @@ function expressLive(cat) {
       if (q) all = all.filter(e => ((e && e.name) || '').toLowerCase().includes(q));
       return all;
     },
-    pick(e) { this.name = e.name; this.res = ''; this.fireOk = null; },
+    pick(e) { 
+      if (this.name === e.name) {
+        this.name = '';
+        this.previewing = false;
+        this._stopAvatarPreview();
+      } else {
+        this.name = e.name;
+      }
+      this.res = ''; 
+      this.fireOk = null; 
+    },
+    _stopAvatarPreview() {
+      if (this._previewTimer) {
+        try { clearTimeout(this._previewTimer); } catch (e) {}
+        this._previewTimer = null;
+      }
+      try {
+        if (typeof window.reachyStopPreview === 'function') window.reachyStopPreview();
+      } catch (e) {}
+    },
+    _playAvatarPreview(frames, durationS) {
+      this._stopAvatarPreview();
+      if (!frames || !frames.length) return false;
+      try {
+        if (typeof window.reachyPlayPreview !== 'function') return false;
+        window.reachyPlayPreview(frames);
+      } catch (e) {
+        return false;
+      }
+      const lastT = frames[frames.length - 1] && frames[frames.length - 1].t;
+      const ms = Math.max(250, Math.round((durationS || lastT || 0) * 1000) + 80);
+      this._previewTimer = setTimeout(() => {
+        this.previewing = false;
+        this._previewTimer = null;
+      }, ms);
+      return true;
+    },
     async ensureAwakeForMotion() {
       // Sleep stops the subconscious; wake body-only so a queued desire can
       // run. Guard stays engaged — the desire is held until patrol yields.
@@ -146,8 +526,9 @@ function expressLive(cat) {
         this.name = e.name;
       }
       const isPreview = mode === 'preview';
-      if (isPreview && (this.busy || this.isPending())) {
-        this.res = 'Wait for mode switch to finish'; return;
+      if (!isPreview) {
+        this.previewing = false;
+        this._stopAvatarPreview();
       }
       if (!isPreview && (this.fireBusy || this.previewBusy)) return;
       // One motor owner: enqueue. Guard holds the move; Sleep wakes body-only
@@ -160,8 +541,16 @@ function expressLive(cat) {
         this.res = this.res || 'Could not wake motors for puppet';
         return;
       }
-      if (isPreview) this.previewBusy = true; else this.fireBusy = true;
-      this.res = ''; this.fireOk = null;
+      if (isPreview) {
+        this.previewBusy = true;
+        this.res = 'previewing: ' + this.name + '…';
+      } else {
+        this.fireBusy = true;
+        this.firingName = this.name;
+        this.firePhase = 'firing';
+        this.res = 'firing: ' + this.name + '…';
+      }
+      this.fireOk = null;
       try {
         let r, b;
         if (isPreview) {
@@ -175,27 +564,129 @@ function expressLive(cat) {
           });
           b = await r.json();
           this.fireOk = !!(r.ok && b.ok);
-          this.res = this.fireOk ? ('preview: ' + (b.sequence || [this.name]).join(' → ')) : (b.error || 'preview failed');
+          this.previewing = !!this.fireOk;
+          if (this.fireOk) {
+            const played = this._playAvatarPreview(b.frames, b.duration_s);
+            this.res = played
+              ? ('preview: ' + (b.sequence || [this.name]).join(' → '))
+              : ('preview resolved, avatar idle — ' + (b.sequence || [this.name]).join(' → '));
+          } else {
+            this.res = b.error || 'preview failed';
+          }
         } else {
-          r = await this._fetch('/express/' + this.kind + '/' + encodeURIComponent(this.name), {
+          this.previewing = false;
+          let actualKind = this.kind;
+          if (actualKind === 'all') {
+            actualKind = (this.catalog.emotions || []).some(x => x.name === this.name) ? 'emotion' : 'dance';
+          }
+          r = await this._fetch('/express/' + actualKind + '/' + encodeURIComponent(this.name), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ prosody: 'calm', intensity: 0.5 }),
           });
           b = await r.json();
           this.fireOk = !!(r.ok && b.ok);
-          this.res = this.fireOk
-            ? ((this.guardEngaged || this.liveMode === 'guard')
-                ? 'queued — plays when Guard releases motors'
-                : 'queued (plays when motors free)')
-            : (b.error || 'fire failed');
+          if (this.fireOk) {
+            this.firePhase = 'queued';
+            this.syncFireFromWs(window.__lastWsState);
+            if (this.firePhase === 'queued') {
+              this.res = (this.guardEngaged || this.liveMode === 'guard')
+                ? ('queued: ' + this.firingName + ' — Guard holds motors')
+                : ('queued: ' + this.firingName);
+            }
+          } else {
+            this.firePhase = '';
+            this.firingName = '';
+            this.res = b.error || 'fire failed';
+          }
         }
       } catch (e) {
         this.fireOk = false;
+        this.firePhase = '';
+        this.firingName = '';
         this.res = 'network/HTTP failed';
       } finally {
         this.fireBusy = false;
         this.previewBusy = false;
+      }
+    },
+    _livePrimitive(st) {
+      const sig = st && st.signals;
+      const mc = (sig && sig.motor_controller) || (st && st.subconscious) || null;
+      const p = mc && (mc.current_primitive || mc.current_motion);
+      return p ? String(p) : '';
+    },
+    _fireRemaining(st) {
+      const mc = st && st.signals && st.signals.motor_controller;
+      const rem = mc && mc.remaining_s;
+      if (rem == null || Number.isNaN(Number(rem)) || Number(rem) <= 0) return '';
+      return ' · ' + Math.ceil(Number(rem)) + 's';
+    },
+    _primMatchesFire(prim) {
+      const n = (this.firingName || '').toLowerCase();
+      if (!n || !prim) return false;
+      const p = String(prim).toLowerCase();
+      return p === n || p.indexOf(n) >= 0 || n.indexOf(p) >= 0;
+    },
+    fireStatusClass() {
+      if (this.fireOk === false) return 't-danger';
+      if (this.firePhase === 'playing' || this.firePhase === 'firing') return 't-info';
+      return 'muted';
+    },
+    syncFireFromWs(st) {
+      if (!this.firingName) return;
+      const prim = this._livePrimitive(st);
+      const playing = this._primMatchesFire(prim);
+      if (playing) {
+        this.firePhase = 'playing';
+        this.fireOk = true;
+        this.res = 'playing: ' + (prim || this.firingName) + this._fireRemaining(st);
+        return;
+      }
+      if (this.firePhase === 'playing') {
+        this.firePhase = 'done';
+        this.res = 'done: ' + this.firingName;
+        this.firingName = '';
+      }
+    },
+    async nudgeJoint(joint, dir) {
+      if (this.motorsRestBlocked()) { this.motorRes = 'E-stop — clear before motion'; return; }
+      const delta = (Number(this.nudgeStep) || 5) * (dir < 0 ? -1 : 1);
+      const live = this.liveAngle(joint);
+      const from = this.isDesiredPending(joint)
+        ? this.cmdAngle(joint)
+        : (live == null ? this.cmdAngle(joint) : live);
+      const expect = this._setDesired(joint, from + delta);
+      if (this.motorBusy) {
+        this._pendingJoint = { id: joint, deg: expect };
+        this.motorRes = (joint || '') + ' → ' + this._fmtDeg(expect);
+        return;
+      }
+      this.motorBusy = true;
+      try {
+        if (!(await this.ensureAwakeForMotion())) { this.motorRes = 'Could not wake motors'; return; }
+        const r = await this._fetch('/control/nudge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ joint: joint, deg: expect }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) {
+          this._applyPoseResponse(j.pose, joint);
+          const note = this._nudgeGuardNote();
+          this.motorRes = note || ((joint || '') + ' → ' + this._fmtDeg(expect));
+        } else {
+          this.motorRes = j.error || 'nudge failed';
+        }
+      } catch (e) {
+        this.motorRes = 'network/HTTP failed';
+      } finally {
+        this.motorBusy = false;
+        const p = this._pendingJoint;
+        this._pendingJoint = null;
+        if (p && (p.id !== joint || Math.abs(p.deg - expect) >= 0.51)) {
+          this.commitJoint(p.id, p.deg);
+        }
       }
     },
     async resetHead() {
@@ -207,11 +698,13 @@ function expressLive(cat) {
         const r = await this._fetch('/control/reset_head', { method: 'POST' });
         const j = await r.json().catch(() => ({}));
         const ok = !!(r.ok && j.ok);
-        this.motorRes = ok
-          ? ((this.guardEngaged || this.liveMode === 'guard')
-              ? 'reset queued — plays when Guard releases'
-              : 'reset head queued')
-          : (j.error || 'reset head err');
+        this.motorRes = ok ? 'reset head' : (j.error || 'reset head err');
+        if (ok) {
+          const z = { body_yaw: 0, head_yaw: 0, head_pitch: 0, head_roll: 0, antenna_left: 0, antenna_right: 0 };
+          this.cmdAngles = Object.assign({}, z);
+          this._desiredLock = { head_yaw: true, head_pitch: true, head_roll: true };
+          this._lastPosted = Object.assign({}, z);
+        }
       } catch (e) {
         this.motorRes = 'network/HTTP failed';
       } finally {
@@ -332,6 +825,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     modePinned: !!modePinned,
     busy: false,
     msg: null,
+    sfxEnabled: true,
+    wakewordEnabled: true,
+    objectDetectionEnabled: true,
     robotState: null,
     activeAgentRuns: [],
     runningAgentsCount: 0,
@@ -375,6 +871,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     wakeActionWords: {},  // {help, guard} model ids
     wakeListening: true,
     wakeBusy: false,
+    _wakeLockedPrev: null,
     wakeMsg: null,
     wakeOk: null,
     wakeDirty: false,
@@ -400,6 +897,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.loadCurrentPersona();
       this.loadNotifyExpression();
       this.loadWakePad();
+      this.loadTtsHistory();
+      this.loadPose();
+      this.connectJointsWs();
+      this.loadScheduleSummary();
+      if (this._schedTimer) clearInterval(this._schedTimer);
+      this._schedTimer = setInterval(() => this.loadScheduleSummary(), 30000);
       // Dirty listening-set: warn on full page leave (mode tabs use selectMode confirm).
       this._wakeBeforeUnload = (e) => {
         if (!this.wakeDirty) return;
@@ -421,6 +924,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.syncCompactOverlay(this.mode);
     },
     destroy() {
+      this._stopAvatarPreview();
+      this.disconnectJointsWs();
+      if (this._jointT) { clearTimeout(this._jointT); this._jointT = null; }
+      if (this._schedTimer) { clearInterval(this._schedTimer); this._schedTimer = null; }
       this.stopGuardPoll();
       this._clearPendingWatch();
       if (this._wakeBeforeUnload) {
@@ -445,7 +952,6 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.togglePuppetTools();
         return;
       }
-      if (this.busy || this.isPending()) return;
       const map = { '1': 'sleep', '2': 'active', '3': 'guard' };
       const m = detail && map[detail.key];
       if (m) this.selectMode(m);
@@ -536,6 +1042,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         if (b && b.chatEnabled === false) return false;
       } catch (e) {}
       return true;
+    },
+    wakeLockedByChat() {
+      return this.chatLive();
+    },
+    wakeListeningShown() {
+      return !!this.wakeListening && !this.wakeLockedByChat();
     },
     chatLive() {
       // In-call only. LISTENING is Active idle-listen, not a live conversation.
@@ -735,17 +1247,19 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     modeFromLive(st) {
       if (!st) return null;
       const sig = st.signals || {};
+      const s = (sig.current_state
+        || (st.guardian && st.guardian.state)
+        || '').toString().toLowerCase();
+      // Sleep wins a stale guard_mode_engaged flag (LLM / idle sleep exits
+      // Guard; the dashboard must not keep showing Guard).
+      if (s === 'sleeping') return 'sleep';
       const guard = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guard_frame && st.guard_frame.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
       if (guard) return 'guard';
-      const s = (sig.current_state
-        || (st.guardian && st.guardian.state)
-        || '').toString().toLowerCase();
       // Empty / unknown are not confirmed Active (do not set liveMode).
       if (!s || s === 'unknown') return null;
-      if (s === 'sleeping') return 'sleep';
       // Only real active-lifecycle tokens → 'active'
       if (s === 'idle' || s === 'listening' || s === 'thinking'
           || s === 'speaking' || s === 'muted' || s === 'conversing') {
@@ -775,6 +1289,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.guardEngaged = !!gFromState;
       }
       const live = this.modeFromLive(st);
+      if (live === 'sleep') this.guardEngaged = false;
       if (!live) {
         // Explicit unknown/empty clears confirmed liveMode (no stale "now").
         const s = (this.robotState || '').toLowerCase();
@@ -801,11 +1316,34 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         }
         return;
       }
-      if (!this.modePinned) this.applyMode(live, false);
+      // LLM / idle / wake-word changes the robot without a dashboard click.
+      // A pinned Guard panel must follow live Sleep, not stay highlighted.
+      this.modePinned = false;
+      this.applyMode(live, false);
+    },
+    syncWakeLockFromChat() {
+      const locked = this.chatLive();
+      if (locked === this._wakeLockedPrev) return;
+      this._wakeLockedPrev = locked;
+      if (locked) {
+        this.wakeListening = false;
+        try {
+          const b = Alpine.$data(document.body);
+          if (b) b.wakeListening = false;
+        } catch (e) {}
+      } else {
+        this.loadWakePad();
+        try {
+          const b = Alpine.$data(document.body);
+          if (b && typeof b.loadWakeListening === 'function') b.loadWakeListening();
+        } catch (e) {}
+      }
     },
     onWs(st) {
       this.applyLiveFromPayload(st);
       this.syncAnnounceFromWs(st);
+      this.syncFireFromWs(st);
+      this.syncWakeLockFromChat();
       const gf = st && st.guard_frame;
       if (gf && gf.id && gf.id !== this._guardFrameId) {
         this._guardFrameId = gf.id;
@@ -910,6 +1448,31 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (!t && !a) return this.wakeBusy ? ' · loading…' : '';
       return ' · listening for ' + a + ' of ' + t;
     },
+    wakeWordSpoken(n) {
+      return String(n || '').replace(/_/g, ' ');
+    },
+    wakeArmedSpoken() {
+      return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
+    },
+    wakeArmedPhrase() {
+      const w = this.wakeArmedSpoken();
+      if (!w.length) return 'a wake word';
+      if (w.length === 1) return w[0];
+      if (w.length === 2) return w[0] + ' or ' + w[1];
+      return w.slice(0, -1).join(', ') + ', or ' + w[w.length - 1];
+    },
+    wakeListeningButtonLabel() {
+      if (!this.wakeListeningShown()) return 'Wake off';
+      const w = this.wakeArmedSpoken();
+      if (!w.length) return 'Listening';
+      return 'Listening · ' + w.join(', ');
+    },
+    _syncHudWakeArmed() {
+      try {
+        const h = this.hud();
+        if (h) h.wakeArmed = (this.wakeArmed || []).slice();
+      } catch (e) {}
+    },
     async loadWakePad(opts) {
       const force = !!(opts && opts.force);
       // Skip server refresh while the operator has unsaved pad edits
@@ -928,6 +1491,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         if (armedR.ok) {
           const j = await armedR.json();
           this.wakeArmed = Array.isArray(j.armed) ? j.armed.slice() : [];
+          this._syncHudWakeArmed();
           this.wakeAvailable = Array.isArray(j.available) ? j.available.slice() : [];
           this.wakeDefault = j.default || null;
           this.wakeLibrary = j.library || null;
@@ -992,6 +1556,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this._wakeLoadGen++;
       this.wakeMsg = 'Unsaved — click Save listening set';
       this.wakeOk = null;
+      this._syncHudWakeArmed();
     },
     wakeSetDefault(n) {
       if (!n || !this.wakeIsArmed(n) || this.wakeIsBroken(n)) return;
@@ -1029,6 +1594,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         if (this.wakeOk) {
           this.wakeDirty = false;
           if (Array.isArray(b.armed)) this.wakeArmed = b.armed.slice();
+          this._syncHudWakeArmed();
           if (b.default) this.wakeDefault = b.default;
           if (b.library) this.wakeLibrary = b.library;
           if (b.source) this.wakeSource = b.source;
@@ -1042,6 +1608,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
     },
     async setWakeListening(on) {
+      if (this.wakeLockedByChat()) return;
       if (this.wakeBusy) return;
       const prev = this.wakeListening;
       this.wakeListening = !!on;
@@ -1088,7 +1655,20 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.wakeMsg = 'Wake-up toggle failed: ' + e;
       } finally {
         this.wakeBusy = false;
+        try {
+          const b = Alpine.$data(document.body);
+          if (b) {
+            b.wakeListening = this.wakeListening;
+            b.wakeBusy = this.wakeBusy;
+          }
+        } catch (e2) {}
       }
+    },
+    openSchedule() {
+      try {
+        const h = this.hud();
+        if (h && typeof h.openSchedule === 'function') h.openSchedule();
+      } catch (e) {}
     },
     startGuardPollIfNeeded() {
       if (this.mode === 'guard') this.startGuardPoll();
@@ -1148,7 +1728,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
           this.patrolEnabled = !!s.patrol_enabled;
         }
         if (Object.prototype.hasOwnProperty.call(s, 'head_pitch')) this.headPitch = s.head_pitch;
-        if (this.guardEngaged) this.liveMode = 'guard';
+        if (this.guardEngaged && this.robotState !== 'sleeping' && this.liveMode !== 'sleep') {
+          this.liveMode = 'guard';
+        }
       } catch (e) {}
       await this.loadGuardCaptures();
     },
@@ -1250,6 +1832,28 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       this.loadGuard();
     },
+    async toggleSfx() {
+      await this._fetch('/primitives/animation_audio', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: this.sfxEnabled })
+      });
+    },
+    async toggleWakeword() {
+      let body = this.wakewordEnabled ? { armed: ["hey reachy", "reachy"] } : { armed: [] };
+      await this._fetch('/wake_words/armed', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    },
+    async toggleObjectDetection() {
+      await this._fetch('/config/guard_express', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: this.objectDetectionEnabled })
+      });
+    },
     modeStatusStrip() {
       const view = this.mode || '?';
       const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -1281,17 +1885,23 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         history.replaceState(null, '', u.pathname + u.search + u.hash);
       } catch (e) { /* noop */ }
     },
+    modeHighlight(which) {
+      if (which === 'sleep') return this.mode === 'sleep';
+      if (which === 'guard') return this.mode === 'guard';
+      return this.mode === 'active' && this.padView === which;
+    },
     async selectMode(m) {
-      if (m === 'guard' || m === 'puppet' || m === 'sleep' || m === 'active') {
-        this.padView = (m === 'sleep' || m === 'active') ? 'glance' : m;
-        try { document.documentElement.setAttribute('data-pad-view', this.padView); } catch (e) {}
+      if (m === 'sleep') this.padView = 'glance';
+      else if (m === 'guard' || m === 'puppet') this.padView = m;
+      else if (m === 'active'
+          && this.padView !== 'statue'
+          && this.padView !== 'animated'
+          && this.padView !== 'chat') {
+        this.padView = 'statue';
       }
+      try { document.documentElement.setAttribute('data-pad-view', this.padView); } catch (e) {}
       if (m === 'puppet') {
         this.togglePuppetTools();
-        return;
-      }
-      if (this.busy || this.isPending()) {
-        this.msg = this.busy ? 'Mode switch in progress…' : 'Still switching — wait or retry after unlock';
         return;
       }
       // Leaving Sleep with unsaved listening edits — confirm or stay.
@@ -1306,17 +1916,21 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.wakeDirty = false;
         this.wakeMsg = null;
       }
-      if (m === this.liveMode && !this.isPending() && !this.busy) {
+      this._modeGen = (this._modeGen || 0) + 1;
+      const gen = this._modeGen;
+      if (m === this.liveMode && !this.isPending()) {
         this.applyMode(m, true);
         this.desiredMode = null;
-        this.msg = 'Already ' + m + ' — showing panel only';
+        this.msg = null;
         return;
       }
       // Snapshot panel before optimistic switch so API failure can revert
       // (pinned panels would otherwise never snap back to liveMode).
       const prevMode = this.mode;
       const prevPinned = this.modePinned;
+      const stillMine = () => gen === this._modeGen;
       const revertPanel = () => {
+        if (!stillMine()) return;
         this.mode = prevMode;
         this.modePinned = prevPinned;
         this.desiredMode = null;
@@ -1326,33 +1940,32 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this._syncModeUrl(prevMode);
       };
       this.applyMode(m, true);
-      this.busy = true;
-      try {
-        this.desiredMode = m;
-        this.msg = null;
-        if (m === 'sleep') {
-          if (!(await this.requestTransition('/sleep', 'Sleep', 'sleep', null, true))) {
-            revertPanel();
-          }
-        } else if (m === 'active') {
-          if (this.guardEngaged || this.liveMode === 'guard') {
-            if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
-              revertPanel();
-              return;
-            }
-          }
-          if (!(await this.requestTransition('/wake', 'Active', 'active', {
-            conversation: this._chatAllowed(), reason: 'active',
-          }, true))) {
-            revertPanel();
-          }
-        } else if (m === 'guard') {
-          if (!(await this.requestTransition('/guard/enter', 'Enter guard', 'guard', null, true))) {
-            revertPanel();
-          }
+      this.desiredMode = m;
+      this.msg = null;
+      if (m === 'sleep') {
+        if (!(await this.requestTransition('/sleep', 'Sleep', 'sleep', null, true))) {
+          revertPanel();
         }
-      } finally {
-        this.busy = false;
+      } else if (m === 'active') {
+        if (this.guardEngaged || this.liveMode === 'guard') {
+          if (!(await this.requestTransition('/guard/exit', 'Exit guard', null, null, true))) {
+            revertPanel();
+            return;
+          }
+          if (!stillMine()) return;
+        }
+        let chat = this._chatAllowed();
+        if (this.padView === 'chat') chat = true;
+        else if (this.padView === 'animated' || this.padView === 'statue') chat = false;
+        if (!(await this.requestTransition('/wake', 'Active', 'active', {
+          conversation: chat, reason: 'active', pad_view: this.padView,
+        }, true))) {
+          revertPanel();
+        }
+      } else if (m === 'guard') {
+        if (!(await this.requestTransition('/guard/enter', 'Enter guard', 'guard', null, true))) {
+          revertPanel();
+        }
       }
     },
     async requestTransition(path, label, desiredOnOk, formBody, outerBusy) {
@@ -1380,10 +1993,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         if (desiredOnOk) {
           this.desiredMode = desiredOnOk;
           this.applyMode(desiredOnOk, true);
-          this.msg = label + ' requested — waiting for robot…';
+          this.msg = null;
           this._armPendingWatch(desiredOnOk);
         } else {
-          this.msg = label + ' requested';
+          this.msg = null;
         }
         if (path.indexOf('/guard/') === 0) this.loadGuard();
         return true;

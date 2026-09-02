@@ -4,8 +4,9 @@
 {# Import map MUST appear before robot_3d (type=module). Bare 'three' /
    three/examples/* come from OrbitControls + URDFLoader; vendor is ESM-only
    (static/vendor/README.md). Live 3D is #reachy-3d on glance. Simple kiosk
-   is four panes: HUD / puppet+3D / modes / sensors. Camera is the center.
-   ?stage=faceplate|cockpit override. #}
+   is four panes: HUD / puppet / camera / modes(+3D). Camera is the center
+   by default; Swap views flips camera ↔ avatar between main and the right
+   pip. ?stage=faceplate|cockpit override. #}
 <script type="importmap">
 {
   "imports": {
@@ -27,85 +28,131 @@
        x-init="init(); $el.addEventListener('alpine:destroy', () => destroy())"
        @ws-state-update.window="onWs($event.detail)"
        @mode-hotkey.window="onModeHotkey($event.detail)">
+    <div hidden aria-hidden="true" data-testid="lifecycle-pad">
+      <div class="mode-tabs" data-testid="mode-tabs">
+        <button type="button" data-testid="mode-sleep" @click="selectMode('sleep')">Sleep</button>
+        <button type="button" data-testid="mode-wake" @click="selectMode('active')">Active</button>
+        <button type="button" data-testid="mode-glance" @click="selectView('glance')">Glance</button>
+        <button type="button" data-testid="mode-watch" @click="selectView('watch')">Watch</button>
+        <button type="button" data-testid="mode-guard" @click="selectMode('guard')">Guard</button>
+        <button type="button" data-testid="mode-puppet" @click="selectMode('puppet')">Puppet</button>
+      </div>
+    </div>
 
     <div class="mode-card" data-testid="mode-card"
          data-overlay-drag="modes"
          data-overlay-handle="[data-testid='modes-drag-handle']"
          title="Mode pane">
-    <div class="lifecycle-pad" data-testid="lifecycle-pad" role="group" aria-label="Sleep or Active">
-      <button type="button"
-              class="lifecycle-pad__btn{% if _im == 'sleep' %} lifecycle-pad__btn--on mode-tab--active{% endif %}"
-              data-testid="mode-sleep"
-              :class="tabClass('sleep')"
-              :aria-pressed="mode==='sleep' ? 'true' : 'false'"
-              :disabled="busy || isPending()"
-              title="Sleep (1) — de-energize motors · end chat"
-              @click="selectMode('sleep')">
-        <img src="/static/mode-poses/sleep.jpg" alt="" class="mode-tab__pose mode-tab__pose--life"
-             width="28" height="28" data-testid="mode-pose-sleep">
-        <span class="mode-tab__label">Sleep</span>
-      </button>
-      <button type="button"
-              class="lifecycle-pad__btn{% if _im == 'active' %} lifecycle-pad__btn--on mode-tab--active{% endif %}"
-              data-testid="mode-wake"
-              :class="tabClass('active')"
-              :aria-pressed="mode==='active' ? 'true' : 'false'"
-              :disabled="busy || isPending()"
-              title="Active (2) — wake + open conversation"
-              @click="selectMode('active')">
-        <img src="/static/mode-poses/active.jpg" alt="" class="mode-tab__pose mode-tab__pose--life"
-             width="28" height="28" data-testid="mode-pose-active">
-        <span class="mode-tab__label">Active</span>
-      </button>
+    <div class="mode-card__avatar puppet-layout__viz" data-testid="puppet-layout-viz">
+      <div class="view-slot view-slot--side" data-view-slot="side" data-testid="view-slot-side">
+        <button type="button" class="view-swap view-swap--side" data-testid="swap-side-view"
+                data-swap-main-view
+                aria-label="Swap: make avatar the main view"
+                title="Swap: make avatar the main view">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 3l4 4-4 4"/><path d="M20 7H8"/>
+            <path d="M8 21l-4-4 4-4"/><path d="M4 17h12"/>
+          </svg>
+        </button>
+        <div class="r3d-hud r3d-hud--in-puppet" id="reachy-3d-hud" data-testid="r3d-hud"
+             :class="previewing ? 'r3d-hud--previewing' : ''"
+             title="3D pose">
+          <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
+          <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay" aria-hidden="true"></div>
+          <div class="r3d-preview-badge" data-testid="r3d-preview-badge"
+               x-show="previewing" x-cloak>Preview</div>
+        </div>
+      </div>
+      <div class="mode-card__pose" data-testid="puppet-pose-actions">
+        <button type="button" class="btn" data-testid="puppet-reset-head"
+                :disabled="busy || isPending() || motorBusy"
+                @click="resetHead()" title="Level the head in any mode (e-stop still blocks)">Reset head</button>
+        <button type="button" class="btn" data-testid="puppet-stand"
+                :disabled="busy || isPending() || motorBusy || guardEngaged || liveMode==='guard'"
+                @click="stand()" title="Blocked while Guard holds motors">Stand straight</button>
+        <span class="muted text-meta" role="status" aria-live="polite" x-text="motorRes"
+              data-testid="puppet-motors-result"></span>
+      </div>
     </div>
-    <div class="mode-tabs mode-tabs--pad mode-tabs--tiles" role="tablist" aria-label="Operating mode"
-         data-testid="mode-tabs">
-      <div class="overlay-drag-handle overlay-drag-handle--bar" data-testid="modes-drag-handle"
-           role="presentation" title="Drag to move"></div>
-      <button type="button"
-              class="mode-tab{% if _im not in ('guard', 'puppet') %} mode-tab--active{% endif %}"
-              role="tab" data-testid="mode-glance"
-              :class="tileClass('glance')"
-              :aria-selected="padView==='glance' ? 'true' : 'false'"
-              title="Glance — robot stage"
-              @click="selectView('glance')">
-        <span class="mode-tab__label">Glance</span>
-      </button>
-      <button type="button"
-              class="mode-tab{% if _im == 'guard' %} mode-tab--active{% endif %}"
-              role="tab" data-testid="mode-guard"
-              :class="tabClass('guard')"
-              :aria-selected="mode==='guard' ? 'true' : 'false'"
-              :disabled="busy || isPending()"
-              title="Guard (3) — camera patrol · ends chat · pans base"
-              @click="selectMode('guard'); selectView('guard')">
-        <img src="/static/mode-poses/guard.jpg" alt="" class="mode-tab__pose mode-tab__pose--tile"
-             width="28" height="28" data-testid="mode-pose-guard">
-        <span class="mode-tab__label">Guard</span>
-      </button>
-      <button type="button"
-              class="mode-tab{% if _im == 'puppet' %} mode-tab--active{% endif %}"
-              role="tab" data-testid="mode-puppet"
-              :class="tabClass('puppet')"
-              :aria-selected="puppetToolsOpen ? 'true' : 'false'"
-              :disabled="busy || isPending()"
-              title="Puppet — left slideout · sliders + 3D"
-              @click="selectMode('puppet'); selectView('puppet')">
-        <img src="/static/mode-poses/puppet.jpg" alt="" class="mode-tab__pose mode-tab__pose--tile"
-             width="28" height="28" data-testid="mode-pose-puppet">
-        <span class="mode-tab__label">Puppet</span>
-      </button>
-      <button type="button"
-              class="mode-tab"
-              role="tab" data-testid="mode-watch"
-              :class="tileClass('watch')"
-              :aria-selected="padView==='watch' ? 'true' : 'false'"
-              title="Watch — camera stage"
-              @click="selectView('watch')">
-        <span class="mode-tab__label">Watch</span>
-      </button>
+    <div style="margin-bottom: 24px; border-bottom: 1px solid var(--border); padding-bottom: 16px;">
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <div style="grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;">
+          <button type="button" class="btn" :class="modeHighlight('sleep') ? 'btn--primary' : ''" @click="selectMode('sleep')">
+            Sleep
+          </button>
+          <button type="button" class="btn" :class="hud().chatEnabled ? 'btn--primary' : ''" :disabled="hud().chatBusy" @click="hud().toggleChat()">
+            Chat
+          </button>
+          <button type="button" class="btn" :class="hud().cameraStreamOn ? 'btn--primary' : ''" :disabled="hud().cameraStreamBusy" @click="hud().toggleCameraStream()">
+            Webcam
+          </button>
+        </div>
+        <button type="button" class="btn" :class="modeHighlight('statue') ? 'btn--primary' : ''" @click="selectView('statue'); selectMode('active')">
+          Statue
+        </button>
+        <button type="button" class="btn" :class="modeHighlight('animated') ? 'btn--primary' : ''" @click="selectView('animated'); selectMode('active')">
+          Animated
+        </button>
+        <button type="button" class="btn" :class="modeHighlight('chat') ? 'btn--primary' : ''" @click="selectView('chat'); selectMode('active')">
+          Chat
+        </button>
+        <button type="button" class="btn" :class="modeHighlight('guard') ? 'btn--primary' : ''" @click="selectMode('guard'); selectView('guard')">
+          Guard
+        </button>
+      </div>
+      
+      <div style="margin-top: 12px; font-size: 12px; color: var(--muted); min-height: 32px;">
+        <span x-show="mode === 'sleep'" x-cloak><b>Sleep:</b> De-energized motors, wake-word only.</span>
+        <span x-show="mode === 'active' && padView === 'statue'" x-cloak><b>Statue:</b> Motors engaged, standing still. No animations.</span>
+        <span x-show="mode === 'active' && padView === 'animated'" x-cloak><b>Animated:</b> Normal ambient animations.</span>
+        <span x-show="mode === 'active' && padView === 'chat'" x-cloak><b>Chat:</b> Live conversation loop engaged.</span>
+        <span x-show="mode === 'guard'" x-cloak><b>Guard:</b> Camera patrol, pans base, ends chat.</span>
+      </div>
     </div>
 
+    <div class="mode-schedule" data-testid="modes-schedule">
+      <div class="mode-schedule__head">
+        <strong>Schedule</strong>
+        <button type="button" class="btn btn--small" data-testid="modes-schedule-open"
+                @click="openSchedule()"
+                title="Edit the daily sleep / quiet / guard timeline">Edit</button>
+      </div>
+      <div class="mode-schedule__bar" data-testid="modes-schedule-bar" aria-hidden="true">
+        <template x-for="b in scheduleBands" :key="b.id">
+          <span class="mode-schedule__seg" :class="'mode-schedule__seg--' + b.key"
+                :style="'left:' + b.left + '%;width:' + b.width + '%'"></span>
+        </template>
+        <span class="mode-schedule__now" :style="'left:' + scheduleNowPct + '%'"></span>
+      </div>
+      <div class="muted text-meta" data-testid="modes-schedule-now" x-text="scheduleNow"></div>
+      <div class="muted text-meta" data-testid="modes-schedule-next" x-text="scheduleNext"></div>
+    </div>
+
+    <div style="margin-bottom: 24px;">
+      <div class="stack-row" style="margin-bottom:8px">
+        <button type="button" class="btn" data-testid="toggle-sfx"
+                :class="sfxEnabled ? 'btn--primary' : ''"
+                @click="sfxEnabled = !sfxEnabled; toggleSfx()">Sound Effects</button>
+      </div>
+      <div class="stack-row" style="margin-bottom:8px">
+        <button type="button" class="btn" data-testid="toggle-wakeword"
+                :class="wakeListeningShown() ? 'btn--primary' : ''"
+                :aria-pressed="wakeListeningShown() ? 'true' : 'false'"
+                :disabled="wakeBusy || wakeLockedByChat()"
+                @click="setWakeListening(!wakeListening)"
+                :title="wakeLockedByChat() ? 'Wake-word off while in chat' : (wakeListeningShown() ? ('Listening for: ' + wakeArmedSpoken().join(', ') + ' — click to stop') : 'Wake-word off — click to listen')">
+          <svg class="hud-icon" x-show="wakeListeningShown()" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M16 8.2a4.8 4.8 0 0 1 0 7.6"/><path d="M19.2 5.5a8.5 8.5 0 0 1 0 13"/></svg>
+          <svg class="hud-icon" x-show="!wakeListeningShown()" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M2 2l20 20"/></svg>
+          <span x-text="wakeListeningButtonLabel()"></span>
+        </button>
+      </div>
+      <div class="stack-row" style="margin-bottom:8px">
+        <button type="button" class="btn" data-testid="toggle-object-detection"
+                :class="objectDetectionEnabled ? 'btn--primary' : ''"
+                @click="objectDetectionEnabled = !objectDetectionEnabled; toggleObjectDetection()">Object Detection</button>
+      </div>
+    </div>
 
     {# Panel is a sibling of the tabs inside .mode-card so kiosk shows
        Sleep / Active / Guard actions on the same card. #}
@@ -114,7 +161,7 @@
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
-           x-text="wakeListening ? 'asleep — say a wake word or tap Active' : 'asleep — silent until Active'">asleep — say a wake word or tap Active</p>
+           x-text="wakeListening ? ('asleep — say ' + wakeArmedPhrase() + ' or tap Active') : 'asleep — silent until Active'">asleep — say a wake word or tap Active</p>
 
         <div class="stack-row" style="margin-top:8px" data-testid="sleep-persona">
           <button type="button" class="btn"
@@ -469,9 +516,22 @@
     <p class="muted mode-shell__consequence text-meta" data-testid="mode-consequence"
        hidden aria-hidden="true" x-show="false"></p>
     <div class="glance-stage" data-testid="glance-stage">
-      <div class="r3d-panel glance-stage__hero" data-testid="r3d-panel">
-        <img class="glance-stage__poster" id="reachy-stage-poster"
-             data-testid="glance-stage-poster" alt="">
+      <div class="r3d-panel glance-stage__hero view-slot view-slot--main" data-view-slot="main" data-testid="r3d-panel">
+        <button type="button" class="view-swap view-swap--main" data-testid="swap-main-view"
+                data-swap-main-view
+                aria-label="Swap: make avatar the main view"
+                title="Swap: make avatar the main view">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 3l4 4-4 4"/><path d="M20 7H8"/>
+            <path d="M8 21l-4-4 4-4"/><path d="M4 17h12"/>
+          </svg>
+          <span class="view-swap__label">Avatar</span>
+        </button>
+        <div class="glance-camera" data-testid="glance-camera">
+          <img class="glance-stage__poster" id="reachy-stage-poster"
+               data-testid="glance-stage-poster" alt="">
+        </div>
       </div>
       <button type="button" class="pane-edge pane-edge--left"
               data-testid="pane-toggle-puppet" data-pane-toggle="puppet"
@@ -631,149 +691,217 @@
         </p>
 
         <div class="puppet-layout" data-testid="puppet-layout">
-          <div class="puppet-layout__viz" data-testid="puppet-layout-viz">
-            {# 3D stays in the left pane. No popout. #}
-            <div class="r3d-hud r3d-hud--in-puppet" id="reachy-3d-hud" data-testid="r3d-hud"
-                 title="3D pose">
-              <canvas id="reachy-3d" width="640" height="480" data-testid="reachy-3d"></canvas>
-              <div class="r3d-overlay" id="reachy-3d-overlay" data-testid="r3d-overlay" aria-hidden="true"></div>
-            </div>
-          </div>
-
           <div class="puppet-layout__controls" data-testid="puppet-layout-controls">
-            <details class="mode-panel__routes">
-              <summary class="mode-panel__routes-sum">Service routes</summary>
-              <div class="mode-panel__routing" data-testid="puppet-routing">
-                <span class="field-label">TTS route · setup, not health</span>
-                {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
-                                 routing_note=routing_note or '',
-                                 board_testid='puppet-routing-board',
-                                 with_sr_badge=true) }}
+            <div class="puppet-drawers" data-testid="puppet-drawers">
+              <div class="puppet-drawers__tabs" role="tablist" aria-label="Puppet tools">
+                <button type="button" class="btn" role="tab" data-testid="puppet-drawer-speak"
+                        :class="puppetDrawer==='speak' ? 'btn--primary' : ''"
+                        :aria-selected="puppetDrawer==='speak' ? 'true' : 'false'"
+                        @click="setPuppetDrawer('speak')">Speak</button>
+                <button type="button" class="btn" role="tab" data-testid="puppet-drawer-motors"
+                        :class="puppetDrawer==='motors' ? 'btn--primary' : ''"
+                        :aria-selected="puppetDrawer==='motors' ? 'true' : 'false'"
+                        @click="setPuppetDrawer('motors')">Motors</button>
+                <button type="button" class="btn" role="tab" data-testid="puppet-drawer-anim"
+                        :class="puppetDrawer==='anim' ? 'btn--primary' : ''"
+                        :aria-selected="puppetDrawer==='anim' ? 'true' : 'false'"
+                        @click="setPuppetDrawer('anim')">Moves</button>
               </div>
-            </details>
 
-            <div class="mode-panel__section" data-testid="puppet-tts">
-              <div style="font-size:12px;margin-bottom:6px"><strong>TTS speak</strong>
-                <span class="muted text-meta" x-show="!announceOn" x-cloak>
-                  — will turn Announce on for this speak</span>
-              </div>
-              <div class="stack-row">
-                <div class="puppet-tts-input catalog-search" contenteditable="plaintext-only"
-                     role="textbox" aria-multiline="false" aria-label="TTS text to speak"
-                     aria-describedby="puppet-tts-result" :aria-busy="ttsBusy ? 'true' : 'false'"
-                     data-testid="puppet-tts-input" data-placeholder="Type text to speak…"
-                     x-ref="puppetTtsInput" @blur="normalizeTtsField()"
-                     @keydown.enter.prevent="playTts()"></div>
-                <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
-                        :disabled="ttsBusy || busy || isPending() || speakersMutedNow()" @click="playTts()"
-                        title="Speak via announcement TTS">Speak</button>
-              </div>
-              <span class="text-meta" role="status" aria-live="polite" id="puppet-tts-result"
-                    data-testid="puppet-tts-result" :class="ttsOk===false ? 't-danger' : 'muted'"
-                    x-text="ttsRes"></span>
-            </div>
-
-            <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
-              SFX filter <strong x-text="pickFilter"></strong>
-              · <span x-text="visible().length + ' shown'"></span>
-            </div>
-
-            <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger text-meta" style="margin:8px 0">
-              Catalog empty or degraded — emotion/dance libraries failed to load.
-            </div>
-
-            <div x-show="!degraded" class="stack-row">
-              <div class="btn-group" role="group" aria-label="Expression kind">
-                <button type="button" class="btn btn-group__btn" data-testid="express-kind-emotion"
-                        :class="kind==='emotion' ? 'btn-group__btn--selected' : ''"
-                        @click="kind='emotion'">Emotions</button>
-                <button type="button" class="btn btn-group__btn" data-testid="express-kind-dance"
-                        :class="kind==='dance' ? 'btn-group__btn--selected' : ''"
-                        @click="kind='dance'">Dances</button>
-              </div>
-              <div class="btn-group" role="group" aria-label="SFX list filter">
-                <button type="button" class="btn btn-group__btn" data-testid="express-filter-all"
-                        :class="listFilter==='all' ? 'btn-group__btn--selected' : ''"
-                        @click="listFilter='all'">All</button>
-                <button type="button" class="btn btn-group__btn" data-testid="express-filter-silent"
-                        :class="listFilter==='silent' ? 'btn-group__btn--selected' : ''"
-                        @click="listFilter='silent'">Silent</button>
-                <button type="button" class="btn btn-group__btn" data-testid="express-filter-sound"
-                        :class="listFilter==='sound' ? 'btn-group__btn--selected' : ''"
-                        @click="listFilter='sound'">With sound</button>
-              </div>
-            </div>
-
-            <div x-show="!degraded" class="catalog-search" contenteditable="plaintext-only"
-                 role="searchbox" aria-label="Filter expressions by name"
-                 data-testid="express-catalog-filter"
-                 data-placeholder="Filter expressions…"
-                 @input="catalogQuery = ($event.target.innerText || '').trim()"></div>
-
-            <div x-show="!degraded" class="express-catalog" data-testid="express-catalog">
-              <template x-for="e in visible()" :key="e.name">
-                <button type="button" class="btn"
-                        data-testid="express-catalog-card"
-                        :data-name="e.name"
-                        :data-has-sound="e.has_sound ? '1' : '0'"
-                        :data-plays-sound="e.plays_sound ? '1' : '0'"
-                        :class="name===e.name ? 'btn--primary' : ''"
-                        @click="pick(e)"
-                        @dblclick="pick(e); play('fire')"
-                        title="Click select · double-click Fire"
-                        x-text="e.name + (e.plays_sound ? ' ♪' : (e.has_sound ? ' (sfx off)' : ''))"></button>
-              </template>
-              <span class="muted text-meta" x-show="!visible().length && !degraded"
-                    data-testid="express-filter-empty">No primitives match this filter.</span>
-            </div>
-
-            <p class="text-meta muted" data-testid="express-action-legend">
-              <strong>Fire</strong> = motion on robot · <strong>Preview</strong> = sequence only · dblclick Fire
-            </p>
-            <div class="banner banner--warn" data-testid="express-fire-blocked"
-                 x-show="fireBlockReason()" x-cloak x-text="fireBlockReason()"></div>
-            <div class="stack-row">
-              <button type="button" class="btn btn--primary" data-testid="express-fire-btn"
-                      :disabled="fireBusy || motorsRestBlocked()"
-                      @click="play('fire')"
-                      title="Play on robot — queues if Guard/Active hold motors. Random if nothing selected. Blocked in Sleep / e-stop">Fire</button>
-              <button type="button" class="btn" data-testid="express-preview-btn"
-                      :disabled="!name || previewBusy || busy || isPending()" @click="play('preview')"
-                      title="Preview sequence only">Preview</button>
-              <span class="muted text-meta" data-testid="express-selected"
-                    x-text="name ? ('selected: ' + name) : 'Select a move first'"></span>
-              <span :class="fireOk===false ? 't-danger' : 'muted'" class="text-meta"
-                    role="status" aria-live="polite"
-                    x-text="res" data-testid="express-result"></span>
-            </div>
-
-            <div class="mode-panel__section" data-testid="puppet-motors">
-              <div style="font-size:12px;margin-bottom:6px"><strong>Motors</strong>
-                <span class="muted text-meta"> — direct pose · e-stop E</span>
-              </div>
-              <div class="stack-row">
-                <button type="button" class="btn" data-testid="puppet-reset-head"
-                        :disabled="busy || isPending() || motorBusy || guardEngaged || liveMode==='guard'"
-                        @click="resetHead()" title="Blocked while Guard holds motors">Reset head</button>
-                <button type="button" class="btn" data-testid="puppet-stand"
-                        :disabled="busy || isPending() || motorBusy || guardEngaged || liveMode==='guard'"
-                        @click="stand()" title="Blocked while Guard holds motors">Stand straight</button>
-              </div>
-              <div class="puppet-sim mode-panel__section" data-testid="puppet-sim">
-                <div style="font-size:12px;margin-bottom:4px"><strong>Inject (live)</strong>
-                  <span class="muted text-meta"> — real control · can open chat</span>
+              <div class="puppet-drawers__panel" x-show="puppetDrawer==='speak'" x-cloak role="tabpanel"
+                   data-testid="puppet-tts">
+                <div style="font-size:12px;margin-bottom:6px"><strong>TTS speak</strong>
+                  <span class="muted text-meta" x-show="!announceOn" x-cloak>
+                    — will turn Announce on for this speak</span>
                 </div>
                 <div class="stack-row">
-                  <button type="button" class="btn btn--ghost" data-testid="simulate-wake-btn"
-                          :disabled="busy || isPending() || injectBusy" @click="simulateWake()"
-                          title="LIVE: may start a real conversation">Inject wake (real)</button>
-                  <button type="button" class="btn btn--ghost" data-testid="simulate-text-btn"
-                          :disabled="busy || isPending() || injectBusy" @click="simulateText()"
-                          title="Prompts for text · live control">Inject text (real)</button>
+                  <div class="puppet-tts-input catalog-search" contenteditable="plaintext-only"
+                       role="textbox" aria-multiline="false" aria-label="TTS text to speak"
+                       aria-describedby="puppet-tts-result" :aria-busy="ttsBusy ? 'true' : 'false'"
+                       data-testid="puppet-tts-input" data-placeholder="Type text to speak…"
+                       x-ref="puppetTtsInput" @blur="normalizeTtsField()"
+                       @keydown.enter.prevent="playTts()"></div>
+                  <button type="button" class="btn btn--primary" data-testid="puppet-tts-play"
+                          :disabled="ttsBusy || busy || isPending() || speakersMutedNow()" @click="playTts()"
+                          title="Speak via announcement TTS">Speak</button>
+                </div>
+                <span class="text-meta" role="status" aria-live="polite" id="puppet-tts-result"
+                      data-testid="puppet-tts-result" :class="ttsOk===false ? 't-danger' : 'muted'"
+                      x-text="ttsRes"></span>
+                <div class="puppet-tts-history" data-testid="puppet-tts-history">
+                  <div class="muted text-meta">Spoken — tap to play again</div>
+                  <div class="muted text-meta" x-show="!ttsHistory.length" x-cloak
+                       data-testid="puppet-tts-history-empty">Nothing spoken yet</div>
+                  <template x-for="(line, i) in ttsHistory" :key="line.ts">
+                    <button type="button" class="btn btn--ghost puppet-tts-history__item"
+                            :data-testid="'puppet-tts-history-item-' + i"
+                            :title="line.text"
+                            :disabled="ttsBusy || busy || isPending() || speakersMutedNow()"
+                            @click="replayTts(line.text)"
+                            x-text="line.text"></button>
+                  </template>
+                </div>
+                <details class="mode-panel__routes">
+                  <summary class="mode-panel__routes-sum">Service routes</summary>
+                  <div class="mode-panel__routing" data-testid="puppet-routing">
+                    <span class="field-label">TTS route · setup, not health</span>
+                    {{ routing_chips(routing, ROUTING_PUPPET_ENGINES,
+                                     routing_note=routing_note or '',
+                                     board_testid='puppet-routing-board',
+                                     with_sr_badge=true) }}
+                  </div>
+                </details>
+              </div>
+
+              <div class="puppet-drawers__panel mode-panel__section" x-show="puppetDrawer==='motors'" x-cloak
+                   role="tabpanel" data-testid="puppet-motors">
+                <div class="puppet-nudge" data-testid="puppet-nudge">
+                  <div class="stack-row" data-testid="puppet-nudge-step" style="margin-bottom:6px">
+                    <span class="muted text-meta">Step</span>
+                    <button type="button" class="btn btn--small" data-testid="puppet-nudge-step-2"
+                            :class="nudgeStep===2 ? 'btn--primary' : ''" @click="nudgeStep=2">2°</button>
+                    <button type="button" class="btn btn--small" data-testid="puppet-nudge-step-5"
+                            :class="nudgeStep===5 ? 'btn--primary' : ''" @click="nudgeStep=5">5°</button>
+                    <button type="button" class="btn btn--small" data-testid="puppet-nudge-step-15"
+                            :class="nudgeStep===15 ? 'btn--primary' : ''" @click="nudgeStep=15">15°</button>
+                  </div>
+                  <span class="text-meta" role="status" aria-live="polite" data-testid="puppet-nudge-result"
+                        x-show="motorRes" x-cloak x-text="motorRes"></span>
+                  <template x-for="(j, idx) in nudgeJoints" :key="j.id">
+                    <div class="puppet-nudge__block">
+                      <div class="puppet-nudge__group" x-show="jointGroupStart(j, idx)" x-cloak
+                           x-text="j.group"></div>
+                      <div class="puppet-nudge__row" :data-joint="j.id"
+                           :class="isDesiredPending(j.id) ? 'puppet-nudge__row--seeking' : ''">
+                        <div class="puppet-nudge__meta">
+                          <span class="puppet-nudge__label" x-text="j.label"></span>
+                          <span class="puppet-nudge__readout">
+                            <span class="puppet-nudge__deg" :data-testid="'puppet-nudge-deg-' + j.id"
+                                  x-text="fmtDesired(j.id)"></span>
+                            <span class="puppet-nudge__now" x-show="isDesiredPending(j.id)" x-cloak
+                                  :data-testid="'puppet-nudge-now-' + j.id"
+                                  x-text="fmtLiveNow(j.id)"></span>
+                          </span>
+                        </div>
+                        <div class="puppet-nudge__visual">
+                          <div class="puppet-nudge__track" aria-hidden="true">
+                            <span class="puppet-nudge__zero"></span>
+                            <span class="puppet-nudge__fill" :style="cmdFillStyle(j)"></span>
+                            <span class="puppet-nudge__live" :style="liveNeedleStyle(j)"></span>
+                          </div>
+                          <input type="range" class="puppet-nudge__slider"
+                                 :min="j.min" :max="j.max" step="1"
+                                 :value="cmdAngle(j.id)"
+                                 :data-testid="'puppet-nudge-slider-' + j.id"
+                                 :disabled="busy || isPending()"
+                                 :aria-valuenow="cmdAngle(j.id)"
+                                 :aria-valuemin="j.min" :aria-valuemax="j.max"
+                                 :aria-label="j.label + ' degrees'"
+                                 @pointerdown="beginJointDrag(j.id)"
+                                 @pointerup="endJointDrag(j.id)"
+                                 @input="onJointSlider(j.id, $event.target.value)"
+                                 @change="commitJoint(j.id, $event.target.value)" />
+                        </div>
+                        <button type="button" class="btn btn--small" :data-testid="'puppet-nudge-minus-' + j.id"
+                                :disabled="busy || isPending() || motorBusy"
+                                @click="nudgeJoint(j.id, -1)" title="Nudge negative">−</button>
+                        <button type="button" class="btn btn--small" :data-testid="'puppet-nudge-plus-' + j.id"
+                                :disabled="busy || isPending() || motorBusy"
+                                @click="nudgeJoint(j.id, 1)" title="Nudge positive">+</button>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+                <div class="puppet-sim mode-panel__section" data-testid="puppet-sim">
+                  <div style="font-size:12px;margin-bottom:4px"><strong>Inject (live)</strong>
+                    <span class="muted text-meta"> — real control · can open chat</span>
+                  </div>
+                  <div class="stack-row">
+                    <button type="button" class="btn btn--ghost" data-testid="simulate-wake-btn"
+                            :disabled="busy || isPending() || injectBusy" @click="simulateWake()"
+                            title="LIVE: may start a real conversation">Inject wake (real)</button>
+                    <button type="button" class="btn btn--ghost" data-testid="simulate-text-btn"
+                            :disabled="busy || isPending() || injectBusy" @click="simulateText()"
+                            title="Prompts for text · live control">Inject text (real)</button>
+                  </div>
                 </div>
               </div>
-              <div class="muted text-meta" role="status" aria-live="polite" x-text="motorRes"
-                   data-testid="puppet-motors-result"></div>
+
+              <div class="puppet-drawers__panel" x-show="puppetDrawer==='anim'" role="tabpanel"
+                   data-testid="puppet-anim">
+                <div class="meta text-meta" style="margin:6px 0" data-testid="express-audio-meta">
+                  SFX filter <strong x-text="pickFilter"></strong>
+                  · <span x-text="visible().length + ' shown'"></span>
+                </div>
+                <div data-testid="express-empty" x-show="degraded" x-cloak class="t-danger text-meta" style="margin:8px 0">
+                  Catalog empty or degraded — emotion/dance libraries failed to load.
+                </div>
+                <div x-show="!degraded" class="stack-row">
+                  <div class="btn-group" role="group" aria-label="Expression kind">
+                    <button type="button" class="btn btn-group__btn" data-testid="express-kind-emotion"
+                            :class="kind==='emotion' ? 'btn-group__btn--selected' : ''"
+                            @click="kind='emotion'">Emotions</button>
+                    <button type="button" class="btn btn-group__btn" data-testid="express-kind-dance"
+                            :class="kind==='dance' ? 'btn-group__btn--selected' : ''"
+                            @click="kind='dance'">Dances</button>
+                  </div>
+                  <div class="btn-group" role="group" aria-label="SFX list filter">
+                    <button type="button" class="btn btn-group__btn" data-testid="express-filter-all"
+                            :class="listFilter==='all' ? 'btn-group__btn--selected' : ''"
+                            @click="listFilter='all'">All</button>
+                    <button type="button" class="btn btn-group__btn" data-testid="express-filter-silent"
+                            :class="listFilter==='silent' ? 'btn-group__btn--selected' : ''"
+                            @click="listFilter='silent'">Silent</button>
+                    <button type="button" class="btn btn-group__btn" data-testid="express-filter-sound"
+                            :class="listFilter==='sound' ? 'btn-group__btn--selected' : ''"
+                            @click="listFilter='sound'">With sound</button>
+                  </div>
+                </div>
+                <div x-show="!degraded" class="catalog-search" contenteditable="plaintext-only"
+                     role="searchbox" aria-label="Filter expressions by name"
+                     data-testid="express-catalog-filter"
+                     data-placeholder="Filter expressions…"
+                     @input="catalogQuery = ($event.target.innerText || '').trim()"></div>
+                <div x-show="!degraded" class="express-catalog" data-testid="express-catalog">
+                  <template x-for="e in visible()" :key="e.name">
+                    <button type="button" class="btn"
+                            data-testid="express-catalog-card"
+                            :data-name="e.name"
+                            :data-has-sound="e.has_sound ? '1' : '0'"
+                            :data-plays-sound="e.plays_sound ? '1' : '0'"
+                            :class="name===e.name ? 'btn--primary' : ''"
+                            @click="pick(e)"
+                            @dblclick="pick(e); play('fire')"
+                            title="Click select · double-click Fire"
+                            x-text="e.name + (e.plays_sound ? ' ♪' : (e.has_sound ? ' (sfx off)' : ''))"></button>
+                  </template>
+                  <span class="muted text-meta" x-show="!visible().length && !degraded"
+                        data-testid="express-filter-empty">No primitives match this filter.</span>
+                </div>
+                <p class="text-meta muted" data-testid="express-action-legend">
+                  <strong>Fire</strong> = motion on robot · <strong>Preview</strong> = avatar only · dblclick Fire
+                </p>
+                <div class="banner banner--warn" data-testid="express-fire-blocked"
+                     x-show="fireBlockReason()" x-cloak x-text="fireBlockReason()"></div>
+                <div class="stack-row">
+                  <button type="button" class="btn" data-testid="express-fire-btn"
+                          :disabled="fireBusy || motorsRestBlocked()"
+                          :aria-busy="fireBusy ? 'true' : 'false'"
+                          @click="play('fire')"
+                          title="Play on robot — queues if Guard/Active hold motors. Random if nothing selected. Blocked in Sleep / e-stop">Fire</button>
+                  <button type="button" class="btn" data-testid="express-preview-btn"
+                          :disabled="!name || previewBusy"
+                          :aria-busy="previewBusy ? 'true' : 'false'"
+                          @click="play('preview')"
+                          title="Preview on the avatar only — robot does not move">Preview</button>
+                  <span class="muted text-meta" data-testid="express-selected"
+                        x-text="name ? ('selected: ' + name) : 'Select a move first'"></span>
+                  <span class="text-meta" role="status" aria-live="polite"
+                        data-testid="express-result"
+                        :class="fireStatusClass()"
+                        x-text="res"></span>
+                </div>
+              </div>
             </div>
           </div>
         </div>

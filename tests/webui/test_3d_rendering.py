@@ -193,12 +193,50 @@ def test_robot_3d_js_applies_kinematics_head_z_offset():
     assert "restLocal" not in js
 
 
+def test_robot_3d_js_aims_stewart_rods_at_head_plate():
+    """Stewart motor horns follow streamed angles; rods span horn → plate."""
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "STEWART_LEG_SPEC" in js
+    assert "bindStewartLegs" in js
+    assert "aimStewartRods" in js
+    assert "passive_1_link_x" in js
+    assert "closing_1_2" in js
+    assert "stewart_link_rod_6" in js
+    assert "setFromUnitVectors" in js
+    # Live pose path used to skip motor angles, which parked the rods.
+    handler = js[js.find("Pose the head plate from head_pose"): js.find("ws.addEventListener('close'")]
+    assert "applyHeadJoints(robot, jp.head)" in handler
+    assert "aimStewartRods(stewartLegs)" in handler
+    sleep = js[js.find("function applySleepSample"): js.find("function tickSleep")]
+    assert "aimStewartRods(stewartLegs)" in sleep
+
+
 def test_robot_3d_js_uses_high_rate_joints_socket():
     """Puppet 3D must not ride the 1 Hz dashboard /ws/state for poses."""
     js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
     assert "/ws/joints" in js
     # Prefer dedicated feed; allow legacy signals.joint_positions as fallback parser.
     assert "joint_positions" in js
+
+
+def test_robot_3d_js_plays_avatar_preview_frames():
+    """Preview drives the 3D head from sampled frames, not the motor queue."""
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "window.reachyPlayPreview" in js
+    assert "window.reachyStopPreview" in js
+    assert "function startPreview" in js
+    assert "followPos: true" in js
+    assert "if (previewActive()) return" in js
+    gm = (STATIC / "glance_mode.js").read_text(encoding="utf-8")
+    assert "_playAvatarPreview" in gm
+    assert "reachyPlayPreview" in gm
+    html = (
+        Path("reachy_subconscious_expression_app/webui/templates/glance.html")
+        .read_text(encoding="utf-8")
+    )
+    preview = html[html.find("express-preview-btn"): html.find("express-preview-btn") + 500]
+    assert "isPending()" not in preview
+    assert "busy ||" not in preview
 
 
 def test_robot_3d_js_click_fires_random_animation():

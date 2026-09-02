@@ -1334,6 +1334,8 @@ def test_puppet_panel_has_tts_input_and_play(client):
     assert 'data-testid="puppet-tts-play"' in t
     assert 'data-testid="puppet-tts-result"' in t
     assert "playTts" in t
+    assert 'data-testid="puppet-tts-history"' in t
+    assert "replayTts" in t
     assert "/voice/preview" in t
     # Live-page policy forbids <input>; contenteditable is the allowed field.
     assert "contenteditable=" in t
@@ -1480,7 +1482,9 @@ def test_fire_queues_when_motors_engaged():
     play = js[js.find("async play(mode)"): js.find("async resetHead")]
     assert "Exit Guard first" not in play
     assert "ensureAwakeForMotion" in play
-    assert "queued — plays when Guard releases motors" in play
+    assert "syncFireFromWs" in js
+    assert "playing:" in play or "firing:" in play
+    assert "Guard holds motors" in play
     html = Path(
         "reachy_subconscious_expression_app/webui/templates/glance.html"
     ).read_text(encoding="utf-8")
@@ -1668,6 +1672,10 @@ def test_simple_kiosk_refined(client):
 
     assert 'data-testid="glance-stage-poster"' in glance
     assert 'id="reachy-stage-poster"' in glance
+    assert 'data-testid="swap-main-view"' in glance
+    assert 'data-testid="glance-camera"' in glance
+    assert 'data-view-slot="main"' in glance
+    assert 'data-view-slot="side"' in glance
     assert 'data-testid="sensor-strip"' in glance
     assert 'data-testid="sensor-dock"' in glance
     assert 'data-testid="dock-wake-toggle"' not in glance
@@ -1690,6 +1698,10 @@ def test_simple_kiosk_refined(client):
     assert "sensor-strip__dock" in css
     assert "minmax(196px, 252px)" in css
     assert glance.count('<canvas id="reachy-3d"') == 1
+    assert 'data-testid="r3d-preview-badge"' in glance
+    assert "mode-card__avatar" in glance
+    assert "previewing" in gm
+    assert "camera.position.set(0.68, 0.44, 0.86)" in r3d
     assert "armPosterFallback" in r3d
     assert "POSTER_FALLBACK_MS" in r3d
     assert "/guard/latest_capture" in r3d
@@ -1711,6 +1723,8 @@ def test_simple_kiosk_refined(client):
     assert hud_css > 0
     assert "r3d-hud--in-puppet" in css[hud_css: hud_css + 700]
     assert ".puppet-layout__viz #reachy-3d" in css
+    assert ".mode-card__avatar #reachy-3d" in css
+    assert ".r3d-preview-badge" in css
     assert ".r3d-panel--poster:not(.r3d-panel--hud) canvas#reachy-3d" in css
 
     chat = gm[gm.find("chatLive()"): gm.find("lifecycleConfirmed()")]
@@ -1978,6 +1992,11 @@ def test_hud_kiosk_chrome(client):
     assert "hud-island--sound" in base
     assert "hud-island--safety" in base
     assert 'data-testid="brand-listening"' in base
+    assert "wakeListeningText()" in base
+    assert "wakeArmedSpoken" in base
+    assert "/wake_words/armed" in base
+    assert "wakeArmedPhrase()" in js
+    assert "wakeListeningButtonLabel()" in js
     assert 'data-testid="sound-tick-ann"' in base
     assert 'data-testid="sound-tick-voice"' in base
     assert 'data-testid="sound-tick-sfx"' in base

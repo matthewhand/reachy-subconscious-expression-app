@@ -74,7 +74,9 @@ class ExpressPreviewResponse(BaseModel):
     """Shape of ``POST /express/preview`` — what WOULD play, nothing enqueued.
 
     ``sequence`` is the full ordered list the executor would play (M20.13
-    multi-stage); ``primitive`` is its head, kept for the simple case."""
+    multi-stage); ``primitive`` is its head, kept for the simple case.
+    ``frames`` is an optional sampled trajectory for the 3D avatar (empty
+    when the move cannot be evaluated off-robot)."""
     ok: bool
     would_enqueue: bool
     primitive: str | None
@@ -83,6 +85,8 @@ class ExpressPreviewResponse(BaseModel):
     description: str | None
     mood_category: str | None
     announce_instructions_resolved: str | None
+    duration_s: float | None = None
+    frames: list[dict] | None = None
 
 
 def _posture_conflict(names: list[str], announce_text: str | None) -> str | None:
@@ -289,6 +293,15 @@ def register(app) -> None:
         from ...tts.engines import resolve_instructions
         resolved = resolve_instructions(req.announce_instructions, req.prosody)
 
+        frames: list[dict] = []
+        duration_s = 0.0
+        if chosen and kind in ("dance", "emotion"):
+            try:
+                from ...expression.preview_frames import sample_preview_frames
+                frames, duration_s = sample_preview_frames(chosen, kind)
+            except Exception:
+                frames, duration_s = [], 0.0
+
         return JSONResponse({
             "ok": True,
             "would_enqueue": False,
@@ -298,4 +311,6 @@ def register(app) -> None:
             "description": description,
             "mood_category": mood,
             "announce_instructions_resolved": resolved,
+            "duration_s": duration_s,
+            "frames": frames,
         })

@@ -210,7 +210,7 @@
     if (key === HUD_KEY && popout) {
       popoutHud({ silent: true });
     } else if (key === HUD_KEY) {
-      // Stay in the puppet pane — do not force a right-rail pip box.
+      // Stay docked in the modes rail — do not force a floating pip box.
       clearHudInline(el);
       el.classList.remove("r3d-hud--free", "r3d-hud--popout");
       el.classList.add("r3d-hud--docked");
@@ -372,7 +372,81 @@
     }
   }
 
+  var MAIN_VIEW_STORE = "reachy-main-view";
+
+  function readMainView() {
+    var attr = "";
+    try { attr = document.documentElement.getAttribute("data-main-view") || ""; } catch (e) {}
+    if (attr === "avatar" || attr === "camera") return attr;
+    try {
+      if (localStorage.getItem(MAIN_VIEW_STORE) === "avatar") return "avatar";
+    } catch (e) {}
+    return "camera";
+  }
+
+  function writeMainView(name) {
+    var next = name === "avatar" ? "avatar" : "camera";
+    try { document.documentElement.setAttribute("data-main-view", next); } catch (e) {}
+    try { localStorage.setItem(MAIN_VIEW_STORE, next); } catch (e) {}
+    return next;
+  }
+
+  function syncSwapButtons(view) {
+    var avatarMain = view === "avatar";
+    var title = avatarMain
+      ? "Swap: make webcam the main view"
+      : "Swap: make avatar the main view";
+    var label = avatarMain ? "Webcam" : "Avatar";
+    document.querySelectorAll("[data-swap-main-view]").forEach(function (btn) {
+      btn.setAttribute("title", title);
+      btn.setAttribute("aria-label", title);
+      btn.setAttribute("aria-pressed", avatarMain ? "true" : "false");
+      var lab = btn.querySelector(".view-swap__label");
+      if (lab) lab.textContent = label;
+    });
+  }
+
+  function placeMainView(name) {
+    var main = document.querySelector("[data-view-slot='main']");
+    var side = document.querySelector("[data-view-slot='side']");
+    var camera = document.querySelector("[data-testid='glance-camera']");
+    var avatar = document.getElementById("reachy-3d-hud");
+    if (!main || !side || !camera || !avatar) return;
+    var view = name === "avatar" ? "avatar" : "camera";
+    if (view === "avatar") {
+      if (avatar.parentElement !== main) main.appendChild(avatar);
+      if (camera.parentElement !== side) side.appendChild(camera);
+    } else {
+      if (camera.parentElement !== main) main.appendChild(camera);
+      if (avatar.parentElement !== side) side.appendChild(avatar);
+    }
+    syncSwapButtons(view);
+    try { window.dispatchEvent(new Event("resize")); } catch (e) {}
+  }
+
+  function applyMainView() {
+    placeMainView(writeMainView(readMainView()));
+  }
+
+  function toggleMainView() {
+    placeMainView(writeMainView(readMainView() === "avatar" ? "camera" : "avatar"));
+  }
+
+  function bindSwapButtons() {
+    document.querySelectorAll("[data-swap-main-view]").forEach(function (btn) {
+      if (btn._reachySwap) return;
+      btn._reachySwap = true;
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        toggleMainView();
+      });
+    });
+  }
+
   function boot() {
+    applyMainView();
+    bindSwapButtons();
     if (isKiosk()) {
       dockHud();
       return;
@@ -390,6 +464,14 @@
     toggle: function () { if (isPopout()) dockHud(); else popoutHud(); },
     isOn: isPopout,
   };
+  window.reachyMainView = {
+    get: readMainView,
+    set: function (name) { placeMainView(writeMainView(name)); },
+    toggle: toggleMainView,
+    apply: applyMainView,
+  };
+  applyMainView();
+  bindSwapButtons();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot, { once: true });
   } else {
