@@ -47,6 +47,31 @@ from . import motor_state
 log = logging.getLogger("motion_exec")
 
 
+def _cancel_in_flight_goto(reachy) -> None:
+    """Best-effort stop of a previous goto/play so a reset can take the slot."""
+    if reachy is None:
+        return
+    for name in ("cancel_all_goto", "stop_goto", "cancel_goto", "stop_move"):
+        fn = getattr(reachy, name, None)
+        if not callable(fn):
+            continue
+        try:
+            fn()
+            return
+        except Exception:
+            pass
+    head = getattr(reachy, "head", None)
+    if head is not None:
+        for name in ("cancel_all_goto", "stop_goto"):
+            fn = getattr(head, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                    return
+                except Exception:
+                    pass
+
+
 # Pool large enough for back-to-back desires + a small queue.
 _synth_pool = concurrent.futures.ThreadPoolExecutor(
     max_workers=2, thread_name_prefix="tts-synth",
@@ -648,16 +673,25 @@ def _execute_desire_body(
     if "neutral_pose" in desire.primitives:
         if reachy is not None:
             try:
-                import numpy as np
-                from reachy_mini import INIT_HEAD_POSE
-                pose = np.array(INIT_HEAD_POSE, dtype=float)
-                reachy.head.goto_pose(pose, duration_s=1.0)
+                from reachy_mini.utils import create_head_pose
+                from ..core.motor_nudge import write_pose, zero_pose
+                write_pose(zero_pose())
+                pose = create_head_pose(pitch=0.0, yaw=0.0, degrees=True)
+                _cancel_in_flight_goto(reachy)
+                try:
+                    reachy.goto_target(head=pose, duration=0.8)
+                except Exception:
+                    head = getattr(reachy, "head", None)
+                    if head is not None and hasattr(head, "goto_pose"):
+                        head.goto_pose(pose, duration_s=0.8)
+                    else:
+                        raise
                 if wake_motors_fn:
                     wake_motors_fn()
                 log.info("neutral_pose: head reset to level")
                 return None
             except Exception:
-                log.debug("neutral_pose reset failed (non-fatal)", exc_info=True)
+                log.warning("neutral_pose reset failed (non-fatal)", exc_info=True)
                 return None
         return None
 
@@ -667,6 +701,55 @@ def _execute_desire_body(
     # squares to at centre, exposed as a manual control. Direct motion, no
     # recorded primitive — and like neutral_pose it is deliberately NOT logged
     # to the activity diary (operator reset, not an expression).
+    if "nudge_pose" in desire.primitives:
+        if reachy is not None:
+            try:
+                import math
+                from reachy_mini.utils import create_head_pose
+                from ..core.motor_nudge import (
+                    antennas_only_goto_kwargs,
+                    antennas_to_sdk,
+                    is_antenna_joint,
+                    read_last_joint,
+                    read_pose,
+                    world_look_yaw_deg,
+                )
+                from ..behaviours import antenna as antenna_mod
+                pose = read_pose()
+                joint = read_last_joint()
+                # Antenna-only: omit head + body_yaw so Stewart platform stays put.
+                if is_antenna_joint(joint):
+                    if not antenna_mod.allow_writes():
+                        log.info("nudge_pose antenna skipped — antenna writes off")
+                        return None
+                    _kw = antennas_only_goto_kwargs(pose, duration=0.5)
+                else:
+                    look_yaw = world_look_yaw_deg(pose)
+                    try:
+                        head = create_head_pose(
+                            pitch=pose["head_pitch"], yaw=look_yaw,
+                            roll=pose["head_roll"], degrees=True)
+                    except TypeError:
+                        head = create_head_pose(
+                            pitch=pose["head_pitch"], yaw=look_yaw,
+                            degrees=True)
+                    _kw = {
+                        "head": head,
+                        "body_yaw": math.radians(pose["body_yaw"]),
+                        "duration": 0.5,
+                    }
+                    if antenna_mod.allow_writes():
+                        _kw["antennas"] = antennas_to_sdk(pose)
+                reachy.goto_target(**_kw)
+                if wake_motors_fn:
+                    wake_motors_fn()
+                log.info("nudge_pose applied joint=%s %s", joint, pose)
+                return None
+            except Exception:
+                log.warning("nudge_pose failed (non-fatal)", exc_info=True)
+                return None
+        return None
+
     if "stand_up_straight" in desire.primitives:
         if reachy is not None:
             try:

@@ -399,6 +399,10 @@ class Guardian:
         # WebUI angle slider can show the live position vs. the slider dial.
         self._guard_body_yaw: float | None = None
         self._guard_yaw_extent: float | None = None
+        # Last puppet-nudge command (degrees). Relative clicks accumulate here
+        # so successive nudges compound without reading back the Stewart pose.
+        from ..core.motor_nudge import zero_pose as _nudge_zero
+        self._nudge_pose = _nudge_zero()
         self._guard_thread: threading.Thread | None = None
         self._guard_stop = threading.Event()
         # M59.4 e-stop: when set, ALL motor writers (patrol antennas, pans,
@@ -1277,6 +1281,11 @@ class Guardian:
             if self._guard_mode_active:
                 log.info("sleep: guard mode engaged — stopping patrol + clearing flag")
                 self._exit_guard_mode("sleep")
+            try:
+                from ..core.motor_nudge import zero_pose
+                self._nudge_pose = zero_pose()
+            except Exception:
+                self._nudge_pose = {}
             # 1. conversation is Active-only — hang up before resting
             self._stop_conversation(reason=f"sleep:{reason}")
             # 2. graceful stop subconscious
@@ -2612,20 +2621,19 @@ class Guardian:
                               exc_info=True)
             return dets
 
-        def _center_on_person(det, *, steps: int = 3) -> None:
-            """Nudge body + head toward the person so they land near frame center.
+        def _center_on_target(det, *, steps: int = 3) -> None:
+            """Closed-loop body+head nudges until the target is near center.
 
-            Uses short co-rotated pans (no idle left/right head scan) plus
-            look_at_image. Re-detects between steps so the motion tracks the
-            real bbox, not a guess. Best-effort; never raises.
+            ``_track`` does one look-at + pan; we re-detect between steps so
+            the motion follows the live bbox (person or animal). Best-effort.
             """
             if reachy is None or det is None:
                 return
             try:
-                from ..guard.antennas import detections_include_person
+                from ..guard.patrol import same_track_label
+                want = str(getattr(det, "label", "") or "")
                 current = det
                 for i in range(max(1, int(steps))):
-                    # 1) Head look-at (mirrors x when body yaw is inverted).
                     try:
                         _track(current)
                     except Exception:
@@ -2633,81 +2641,58 @@ class Guardian:
                     x, y, w, h = getattr(current, "bbox", (0, 0, 1, 1))
                     fw = float(_gframe.get("w") or 1280)
                     cx = float(x) + float(w) / 2.0
-                    # Image offset: -0.5 = left edge, +0.5 = right edge.
-                    offset = (cx / fw) - 0.5
+                    offset = (cx / max(fw, 1.0)) - 0.5
                     if abs(offset) < 0.05:
                         log.info(
-                            "guard center-on-person: step %d centered (off=%.2f)",
-                            i + 1, offset)
+                            "guard center-on-target: step %d centered %r (off=%.2f)",
+                            i + 1, want, offset)
                         break
-                    # App body yaw: + = left. Person on left (offset<0) → +app.
-                    app_yaw = float(_gpos.get("body_yaw") or 0.0)
-                    # Gentler step: smaller max delta, longer move (less aggressive).
-                    app_step = max(-0.14, min(0.14, -offset * 0.35))
-                    ext = float(_extent.get("rad") or 0.6)
-                    new_app = max(-ext, min(ext, app_yaw + app_step))
-                    log.info(
-                        "guard center-on-person: step %d off=%.2f "
-                        "app_yaw %.2f -> %.2f",
-                        i + 1, offset, app_yaw, new_app)
-                    # Co-rotate body+head toward person; no random head scan.
-                    _pan_to(new_app, _gpos.get("head_hint") or "level",
-                            0.85, scan=False)
-                    # Re-detect for the next nudge.
                     frame = _capture_frame()
                     dets = _detect(frame) if frame is not None else []
-                    people = [
+                    matches = [
                         d for d in (dets or [])
-                        if str(getattr(d, "label", "") or "").lower()
-                        in ("person", "face", "body", "people")
+                        if same_track_label(want, getattr(d, "label", None))
                     ]
-                    if not people:
+                    if not matches:
                         break
                     current = max(
-                        people,
+                        matches,
                         key=lambda d: (
                             (getattr(d, "bbox", (0, 0, 0, 0))[2] or 0)
                             * (getattr(d, "bbox", (0, 0, 0, 0))[3] or 0)
                         ),
                     )
-                # Final look-at after last pan.
-                try:
-                    _track(current)
-                except Exception:
-                    pass
             except Exception:
-                log.debug("guard center-on-person failed (non-fatal)",
+                log.debug("guard center-on-target failed (non-fatal)",
                           exc_info=True)
 
-        def _on_person_lockon(detections) -> None:
-            """Once per lock-on: center on person, then antenna flourish."""
+        def _on_target_lockon(detections) -> None:
+            """Once per lock-on: center body/head on the target.
+
+            Person *and* animals (dog/cat/…) — detection used to badge-lock
+            animals but skip the body follow, so Guard kept sweeping.
+            Antenna flourish stays person-only.
+            """
             if reachy is None or self._motor_estop.is_set():
                 return
             try:
-                from ..guard.antennas import detections_include_person
-                if not detections_include_person(detections):
-                    return
-                # Best person-like detection for centering.
-                people = [
-                    d for d in (detections or [])
-                    if str(getattr(d, "label", "") or "").lower()
-                    in ("person", "face", "body", "people")
-                ]
-                if people:
+                dets = [d for d in (detections or []) if d is not None]
+                if dets:
                     best = max(
-                        people,
+                        dets,
                         key=lambda d: (
                             (getattr(d, "bbox", (0, 0, 0, 0))[2] or 0)
                             * (getattr(d, "bbox", (0, 0, 0, 0))[3] or 0)
                         ),
                     )
-                    _center_on_person(best, steps=2)
-                if _guard_ants is not None and not self._motor_estop.is_set():
-                    # One calm cycle (was 2) — less antenna thrash on lock-on.
+                    _center_on_target(best, steps=2)
+                from ..guard.antennas import detections_include_person
+                if detections_include_person(dets) and _guard_ants is not None \
+                        and not self._motor_estop.is_set():
                     _guard_ants.flourish_lockon(
                         reachy, sleep=time.sleep, cycles=1, half_s=0.35)
             except Exception:
-                log.debug("guard person lock-on gesture failed (non-fatal)",
+                log.debug("guard lock-on gesture failed (non-fatal)",
                           exc_info=True)
 
         def _deep_pass(detections):
@@ -2761,19 +2746,39 @@ class Guardian:
                 log.debug("guard announce failed (non-fatal)", exc_info=True)
 
         def _track(det) -> None:
-            if reachy is None:
+            """Keep the lock-on target in frame: head look-at + body nudge.
+
+            Automatic body yaw is OFF during patrol, so look_at_image alone
+            only twitches the Stewart head and the turntable keeps sweeping.
+            A small clamped pan (same sense as look-at / center-on-target)
+            is what actually holds a dog or person.
+            """
+            if reachy is None or det is None or self._motor_estop.is_set():
                 return
             try:
                 x, y, w, h = det.bbox
-                cx = x + w / 2.0
-                cy = y + h / 2.0
+                fw = float(_gframe.get("w") or 1280)
+                cx = float(x) + float(w) / 2.0
+                cy = float(y) + float(h) / 2.0
+                look_x = cx
                 if _guard_body_yaw_inverted():
-                    # Mirror horizontal target so that look_at_image applies a
-                    # head-yaw delta in the SAME sense as our (inverted) body_yaw
-                    # numbers. Without this the head would twist opposite the base
-                    # pan direction during tracking/lock-on.
-                    cx = _gframe["w"] - cx
-                reachy.look_at_image(cx, cy)
+                    look_x = fw - cx
+                try:
+                    reachy.look_at_image(look_x, cy)
+                except Exception:
+                    log.debug("guard track look_at_image failed (non-fatal)",
+                              exc_info=True)
+                if fw <= 1:
+                    return
+                offset = (cx / fw) - 0.5
+                if abs(offset) < 0.05:
+                    return
+                app_yaw = float(_gpos.get("body_yaw") or 0.0)
+                app_step = max(-0.14, min(0.14, -offset * 0.35))
+                ext = float(_extent.get("rad") or 0.6)
+                new_app = max(-ext, min(ext, app_yaw + app_step))
+                _pan_to(new_app, _gpos.get("head_hint") or "level",
+                        0.7, scan=False)
             except Exception:
                 log.debug("guard track failed (non-fatal)", exc_info=True)
 
@@ -3087,15 +3092,17 @@ class Guardian:
                     # person in frame cannot freeze the sweep forever).
                     track_lost_timeout_s=float(
                         os.environ.get("REACHY_GUARD_TRACK_TIMEOUT_S", "30")),
+                    # Hold the target for a few minutes, not 20s — a dog/person
+                    # still in frame should stay locked, not resume sweeping.
                     track_max_s=float(
-                        os.environ.get("REACHY_GUARD_TRACK_MAX_S", "20")),
+                        os.environ.get("REACHY_GUARD_TRACK_MAX_S", "180")),
                     track_poll_s=float(
                         os.environ.get("REACHY_GUARD_TRACK_POLL_S", "2")),
                     track_return_announce="All clear. Returning to patrol.",
                     idle_primitive="attentive1",
-                    # First person lock-on: center body/head on them, then
-                    # antenna up/down flourish.
-                    on_lock_on=_on_person_lockon,
+                    # First lock-on (person or animal): center body/head on
+                    # them, then antenna flourish if a person.
+                    on_lock_on=_on_target_lockon,
                     # Operator controls (guard.settings).
                     alert_emotions=_express_emotions,
                     express_on_detection=_express,
@@ -4185,10 +4192,24 @@ class Guardian:
                 getattr(self.state.current, "value", self.state.current),
             )
             return
+        # Talk loop owns the mic: force /listening off so wake-word cannot
+        # overlap HF/VAD. Previous flag is restored in _stop_conversation.
+        try:
+            from ..behaviours import listening
+            listening.suspend_for_conversation()
+        except Exception:
+            log.exception("listening suspend for conversation failed (reason=%s)",
+                          reason)
         try:
             self.conscious.start()
         except Exception:
             log.exception("conscious.start failed (reason=%s)", reason)
+            try:
+                from ..behaviours import listening
+                listening.restore_after_conversation()
+            except Exception:
+                log.debug("listening restore after failed start (reason=%s)",
+                          reason, exc_info=True)
 
     def _stop_conversation(self, *, reason: str = "") -> None:
         """Stop the conv loop and clear the activity heartbeat. Never raises."""
@@ -4210,6 +4231,12 @@ class Guardian:
                 p.unlink(missing_ok=True)
         except Exception:
             pass
+        try:
+            from ..behaviours import listening
+            listening.restore_after_conversation()
+        except Exception:
+            log.debug("listening restore after conversation failed (reason=%s)",
+                      reason, exc_info=True)
 
     def _enforce_conversation_active_only(self) -> None:
         """Belt-and-braces: kill chat if it is running outside Active.
@@ -4447,6 +4474,127 @@ class Guardian:
                 log.warning("capture verb: no frame")
         except Exception:
             log.exception("capture verb failed")
+
+    def _handle_reset_head_verb(self) -> None:
+        """Level the head in the current lifecycle. Never raises into the poll loop.
+
+        Sleep: wake body-only, then pose. Guard: same shared handle as patrol
+        (operator interrupt). Awake: cancel in-flight goto, then level pose.
+        """
+        from ..core.motor_nudge import write_pose, zero_pose
+        if self._motor_estop.is_set():
+            log.info("reset_head: blocked by e-stop")
+            return
+        try:
+            write_pose(zero_pose())
+            self._nudge_pose = zero_pose()
+        except Exception:
+            pass
+        if self.state.current == State.SLEEPING:
+            try:
+                self.wake(reason="reset_head", start_conversation=False)
+            except Exception:
+                log.warning("reset_head: wake failed", exc_info=True)
+                return
+        reachy = self._reachy
+        if reachy is None:
+            log.info("reset_head: no robot handle — desire path will play it")
+            return
+        try:
+            enable = getattr(reachy, "enable_motors", None)
+            if callable(enable):
+                enable()
+        except Exception:
+            pass
+        for name in ("cancel_all_goto", "stop_goto", "cancel_goto", "stop_move"):
+            fn = getattr(reachy, name, None)
+            if callable(fn):
+                try:
+                    fn()
+                    break
+                except Exception:
+                    pass
+        pose = self._guard_head_pose(pitch_deg=0.0, yaw_deg=0.0)
+        try:
+            if pose is not None:
+                reachy.goto_target(head=pose, duration=0.8)
+            else:
+                from reachy_mini.utils import create_head_pose  # type: ignore
+                reachy.goto_target(
+                    head=create_head_pose(pitch=0.0, yaw=0.0, degrees=True),
+                    duration=0.8)
+            log.info("reset_head: leveled")
+        except Exception:
+            log.warning("reset_head: goto_target failed", exc_info=True)
+
+    def _handle_nudge_verb(self, arg: str) -> None:
+        """Puppet joint nudge. Never raises into the request poll loop.
+
+        Accumulates relative degrees, then one ``goto_target`` (head pose +
+        base yaw + antennas). E-stop / no robot / sleep → no-op. Guard: the
+        patrol owns motors; a one-shot still uses the shared handle so the
+        operator can pose, then the next pan overwrites.
+        """
+        from ..core.motor_nudge import clamp, parse_arg, world_look_yaw_deg, zero_pose
+        parsed = parse_arg(arg)
+        if parsed is None:
+            log.warning("nudge: bad arg %r", arg)
+            return
+        if self._motor_estop.is_set():
+            log.info("nudge: blocked by e-stop")
+            return
+        if self.state.current == State.SLEEPING:
+            log.info("nudge: ignored — sleeping")
+            return
+        reachy = self._reachy
+        if reachy is None:
+            log.info("nudge: no robot handle")
+            return
+        joint, delta = parsed
+        pose = getattr(self, "_nudge_pose", None) or zero_pose()
+        pose[joint] = clamp(joint, float(pose.get(joint, 0.0)) + delta)
+        self._nudge_pose = pose
+        from ..core.motor_nudge import (
+            antennas_only_goto_kwargs, antennas_to_sdk, is_antenna_joint, note_last_joint,
+        )
+        note_last_joint(joint)
+        # Antenna-only nudges must not move Stewart head / body yaw.
+        if is_antenna_joint(joint):
+            kw = antennas_only_goto_kwargs(pose, duration=0.35)
+        else:
+            yaw_rad = math.radians(pose["body_yaw"])
+            if _guard_body_yaw_inverted():
+                yaw_rad = -yaw_rad
+            kw = {"body_yaw": yaw_rad, "duration": 0.35}
+            try:
+                from reachy_mini.utils import create_head_pose  # type: ignore
+                look_yaw = world_look_yaw_deg(pose)
+                try:
+                    kw["head"] = create_head_pose(
+                        pitch=pose["head_pitch"], yaw=look_yaw,
+                        roll=pose["head_roll"], degrees=True)
+                except TypeError:
+                    kw["head"] = create_head_pose(
+                        pitch=pose["head_pitch"], yaw=look_yaw,
+                        degrees=True)
+            except Exception:
+                log.debug("nudge: create_head_pose failed", exc_info=True)
+            # SDK antennas = [right, left]; +deg = raise (right motor negated).
+            kw["antennas"] = antennas_to_sdk(pose)
+        try:
+            if not is_antenna_joint(joint):
+                set_yaw = getattr(reachy, "set_target_body_yaw", None)
+                yaw_rad = kw.get("body_yaw")
+                if callable(set_yaw) and joint == "body_yaw" and yaw_rad is not None:
+                    try:
+                        set_yaw(yaw_rad)
+                    except Exception:
+                        pass
+            reachy.goto_target(**kw)
+            log.info("nudge: %s %+0.1f° → %s=%.1f°",
+                     joint, delta, joint, pose[joint])
+        except Exception:
+            log.warning("nudge: goto_target failed", exc_info=True)
 
     def _handle_look_at_verb(self, query: str) -> None:
         """Dispatch POST /look_at. Never raises into the request poll loop."""
@@ -4689,7 +4837,7 @@ class Guardian:
             log.debug("look_at: look_at_image failed", exc_info=True)
         if abs(offset) < 0.05:
             return
-        # Same sense as _center_on_person: person on left (offset<0) → +app yaw.
+        # Same sense as _center_on_target: target on left (offset<0) → +app yaw.
         app_step = max(-0.14, min(0.14, -offset * 0.35))
         cur = float(getattr(self, "_active_target_yaw", 0.0) or 0.0)
         new_yaw = max(-self.LOOK_AT_YAW_CLAMP,
@@ -4795,6 +4943,10 @@ class Guardian:
                 self._handle_look_at_verb(arg or "")
             elif action == live_contracts.VERB_CAPTURE:
                 self._handle_capture_verb()
+            elif action == live_contracts.VERB_NUDGE:
+                self._handle_nudge_verb(arg or "")
+            elif action == live_contracts.VERB_RESET_HEAD:
+                self._handle_reset_head_verb()
             else:
                 log.warning("unknown guardian request action: %r", action)
         except Exception:

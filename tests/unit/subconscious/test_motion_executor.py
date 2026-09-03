@@ -348,6 +348,38 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     fake_reachy.play_move.assert_not_called()
 
 
+def test_nudge_pose_body_yaw_carries_world_look(monkeypatch, fake_reachy, tmp_path):
+    """Base yaw is torso. World look = body + neck-relative head yaw so the
+    face turns with the body instead of the Stewart stealing the yaw."""
+    import math
+    import reachy_mini.utils as rmu
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
+    from reachy_subconscious_expression_app.core import motor_nudge as mn
+
+    pose_file = tmp_path / "nudge-pose.json"
+    monkeypatch.setattr(mn, "POSE_FILE", pose_file)
+    monkeypatch.setattr(antenna_mod, "allow_writes", lambda: False)
+    mn.write_pose({**mn.zero_pose(), "body_yaw": 20.0, "head_yaw": 5.0})
+
+    captured = {}
+
+    def fake_chp(**kwargs):
+        captured.update(kwargs)
+        import numpy as np
+        return np.eye(4)
+
+    monkeypatch.setattr(rmu, "create_head_pose", fake_chp)
+
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["nudge_pose"])
+    execute_desire(d, fake_reachy, _stub_registry())
+    fake_reachy.goto_target.assert_called_once()
+    kw = fake_reachy.goto_target.call_args.kwargs
+    assert abs(kw["body_yaw"] - math.radians(20.0)) < 1e-6
+    assert captured.get("yaw") == 25.0
+    assert captured.get("degrees") is True
+
+
 def test_stand_up_straight_omits_antennas_when_hard_disabled(monkeypatch, fake_reachy, tmp_path):
     from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
     from reachy_subconscious_expression_app.guard import settings as gs
