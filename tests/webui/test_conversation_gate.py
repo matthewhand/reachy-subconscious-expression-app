@@ -80,3 +80,29 @@ def test_navbar_chat_button_wired():
     assert "/control/conversation" in base
     assert "toggleChat()" in base
     assert "POST /wake" not in base.split("toggleChat()")[1][:800]
+
+
+
+def test_wake_toggle_locked_while_chat_live():
+    base = (
+        __import__("pathlib").Path(
+            "reachy_subconscious_expression_app/webui/templates/base.html"
+        ).read_text(encoding="utf-8")
+    )
+    glance = (
+        __import__("pathlib").Path(
+            "reachy_subconscious_expression_app/webui/templates/glance.html"
+        ).read_text(encoding="utf-8")
+    )
+    js = (
+        __import__("pathlib").Path(
+            "reachy_subconscious_expression_app/webui/static/glance_mode.js"
+        ).read_text(encoding="utf-8")
+    )
+    assert "wakeLockedByChat()" in base
+    assert "wakeListeningShown()" in base
+    assert ":disabled=\"wakeBusy || wakeLockedByChat()\"" in base
+    assert "wakeLockedByChat()" in glance
+    assert ":disabled=\"wakeBusy || wakeLockedByChat()\"" in glance
+    assert "if (this.wakeLockedByChat()) return;" in js
+    assert "suspend_for_conversation" not in base  # HUD never POSTs /wake

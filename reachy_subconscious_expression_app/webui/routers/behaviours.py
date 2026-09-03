@@ -316,6 +316,11 @@ def register(app) -> None:
         wake the robot from the Sleep/Wake controls instead of by voice."""
         from reachy_subconscious_expression_app.behaviours import listening
 
+        if body.enabled and listening.held_by_conversation():
+            return JSONResponse(
+                {"ok": False, "error": "wake-word locked while chat is active",
+                 "enabled": False},
+                status_code=409)
         listening.set_enabled(body.enabled)
         return JSONResponse({"ok": True, "enabled": body.enabled})
 
