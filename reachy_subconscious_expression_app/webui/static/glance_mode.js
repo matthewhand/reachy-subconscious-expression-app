@@ -17,7 +17,10 @@ function expressLive(cat) {
     motorBusy: false,
     nudgeStep: 5,
     puppetDrawer: 'anim',
-    setPuppetDrawer(id) { this.puppetDrawer = id; },
+    setPuppetDrawer(id) {
+      this.puppetDrawer = id;
+      if (id === 'motors') this.resyncPuppetMotors();
+    },
     nudgeJoints: [
       { id: 'body_yaw', label: 'Base yaw', min: -60, max: 60, group: 'Torso' },
       { id: 'head_yaw', label: 'Head yaw', min: -40, max: 40, group: 'Head' },
@@ -311,7 +314,10 @@ function expressLive(cat) {
       if (e) {
         out.head_roll = e.roll;
         out.head_pitch = e.pitch;
-        out.head_yaw = e.yaw;
+        // Neck-relative: daemon quat is world look (includes torso yaw).
+        let rel = e.yaw - (out.body_yaw || 0);
+        rel = ((rel + 180) % 360 + 360) % 360 - 180;
+        out.head_yaw = rel;
       }
       return out;
     },
@@ -335,6 +341,23 @@ function expressLive(cat) {
       });
       this.cmdAngles = next;
       this._desiredLock = lock;
+    },
+    resyncDesiredFromLive() {
+      // UI-only: copy live motor angles into desired/cmd without nudging.
+      const next = Object.assign({}, this.liveAngles || {});
+      (this.nudgeJoints || []).forEach((j) => {
+        if (next[j.id] == null || Number.isNaN(Number(next[j.id]))) {
+          next[j.id] = this.cmdAngle(j.id);
+        } else {
+          next[j.id] = Number(next[j.id]);
+        }
+      });
+      this._desiredLock = {};
+      this.cmdAngles = next;
+    },
+    async resyncPuppetMotors() {
+      await this.loadPose();
+      this.resyncDesiredFromLive();
     },
     connectJointsWs() {
       if (this._jointsRetry) { clearTimeout(this._jointsRetry); this._jointsRetry = null; }
@@ -480,7 +503,7 @@ function expressLive(cat) {
       if (!frames || !frames.length) return false;
       try {
         if (typeof window.reachyPlayPreview !== 'function') return false;
-        window.reachyPlayPreview(frames);
+        window.reachyPlayPreview(frames, durationS);
       } catch (e) {
         return false;
       }
@@ -567,6 +590,7 @@ function expressLive(cat) {
           this.previewing = !!this.fireOk;
           if (this.fireOk) {
             const played = this._playAvatarPreview(b.frames, b.duration_s);
+            // Preview is one-shot on the avatar. Fire never starts this player.
             this.res = played
               ? ('preview: ' + (b.sequence || [this.name]).join(' → '))
               : ('preview resolved, avatar idle — ' + (b.sequence || [this.name]).join(' → '));
@@ -980,6 +1004,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       try {
         if (window.reachyOverlay) window.reachyOverlay.set('puppet', next);
       } catch (e) {}
+      if (next) this.resyncPuppetMotors();
       if (!next) this.syncCompactOverlay(this.mode, { dismiss: true });
       this.$nextTick(() => {
         try {
@@ -1404,10 +1429,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     },
     applyMode(m, pin) {
       if (m === 'puppet') {
+        const wasOpen = this.puppetToolsOpen;
         this.puppetToolsOpen = true;
         try {
           if (window.reachyOverlay) window.reachyOverlay.set('puppet', true);
         } catch (e) {}
+        if (!wasOpen) this.resyncPuppetMotors();
         return;
       }
       const prev = this.mode;
@@ -1420,6 +1447,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       // Only (re)load the pad when *entering* sleep — not every re-apply.
       if (m === 'sleep' && prev !== 'sleep') this.loadWakePad();
       this.syncCompactOverlay(m);
+      if (m === 'sleep' || m === 'active' || m === 'guard') {
+        this.resyncPuppetMotors();
+      }
     },
     // ---- Sleep wake-word pad ------------------------------------------------
     wakeModels() {
