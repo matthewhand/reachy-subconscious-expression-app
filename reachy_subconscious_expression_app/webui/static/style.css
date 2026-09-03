@@ -3307,7 +3307,6 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   min-height: calc(100vh - 64px);
   margin: 0;
   overflow: hidden;
-  --kiosk-rail: 228px;
   --kiosk-sensors: 132px;
   --r3d-hud-size: 100px;
   --r3d-hud-inset: 12px;
@@ -3317,6 +3316,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   --kiosk-slot-modes-top: var(--kiosk-slot-top);
   --kiosk-slot-action-bottom: calc(var(--kiosk-sensors) + 12px);
   --puppet-slide: 420px;
+  --kiosk-rail: var(--puppet-slide);
   --kiosk-left: 0px;
   --kiosk-right: var(--kiosk-rail);
   width: 100%;
@@ -3384,7 +3384,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  z-index: 6;
+  z-index: 8;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -3433,12 +3433,15 @@ html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom {
   border-bottom: 0;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge__label {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge--bottom .pane-edge__label {
   writing-mode: horizontal-tb;
@@ -3904,7 +3907,7 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
   box-sizing: border-box;
   overflow: auto;
   margin: 0;
-  padding: 8px 8px 10px;
+  padding: 8px 8px 16px;
   gap: 6px;
   border-radius: 0;
   background: color-mix(in srgb, #0a0c10 88%, transparent);
@@ -4426,10 +4429,49 @@ html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
 html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar {
   order: -1;
   flex: 0 0 auto;
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: color-mix(in srgb, #0a0c10 92%, transparent);
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+  position: relative;
+  top: auto;
+  z-index: 1;
+  margin: 0 0 6px;
+  background: transparent;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .view-slot--side {
+  width: 128px;
+  height: 128px;
+  min-height: 128px;
+  max-height: 128px;
+  aspect-ratio: 1 / 1;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__pose {
+  margin: 0;
+  justify-content: center;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 6px !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) .stack-row {
+  margin: 0 !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) .btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 4px;
+  font-size: 11px;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card > div[style*="border-bottom"] {
+  margin-bottom: 8px !important;
+  padding-bottom: 8px !important;
+}
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card [style*="min-height: 32px"] {
+  min-height: 0 !important;
+  margin-top: 6px !important;
 }
 html[data-pad-view="watch"] .glance-stage__poster {
   display: block;

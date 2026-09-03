@@ -531,6 +531,8 @@
         <div class="glance-camera" data-testid="glance-camera">
           <img class="glance-stage__poster" id="reachy-stage-poster"
                data-testid="glance-stage-poster" alt="">
+          <svg class="glance-detect-overlay" id="reachy-detect-overlay"
+               data-testid="reachy-detect-overlay" aria-hidden="true"></svg>
         </div>
       </div>
       <button type="button" class="pane-edge pane-edge--left"
@@ -911,6 +913,7 @@
 <script src="/static/overlay_drag.js"></script>
 <script src="/static/sensor_strip.js"></script>
 <script type="module" src="/static/robot_3d.js"></script>
+<script defer src="/static/detect_overlay.js"></script>
 <script defer src="/static/glance_mode.js"></script>
 {% endblock %}
 
