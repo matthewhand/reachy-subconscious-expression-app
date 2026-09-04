@@ -7,6 +7,7 @@
 ## Repo layout (high level)
 - `reachy_subconscious_expression_app/` — package (guardian, subconscious, conscious, webui, tts, expression, …)
 - `docs/` — operational modes, state machine, ephemeral paths, debt, voice unification, UI/UX report, UAT, screenshot-iterate report
+- `docs/qa/3d-avatar-open-swarm-review.md` — look-only 3D stack / animation / mix-and-match notes for an open-swarm avatar theme (`docs/adr/0001-open-swarm-3d-avatar-theme.md`)
 - `tests/` — unit + webui; hermetic via `tests/conftest.py` (tmp paths, announce marker isolation)
 - `systemd/` — unit examples for guardian + webui
 - `.grok/workflows/` — multi-agent workflows (e.g. `ui-screenshot-iterate`)
