@@ -56,6 +56,10 @@ from .conv_silence_tool import install_silence_tool, remove_silence_tool
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
 from .conv_guard_tool import install_enter_guard_tool, remove_enter_guard_tool
 from .conv_ping_tool import install_ping_tool, remove_ping_tool
+from .conv_saas_upgrade_tool import (
+    install_saas_upgrade_tool,
+    remove_saas_upgrade_tool,
+)
 from .conv_tools import restore_motion_tools, strip_motion_tools
 from .movement_bridge import ConvMovementBridge
 from .transcript_tap import install_transcript_tap, remove_transcript_tap
@@ -99,6 +103,15 @@ def _get_hf_token() -> str | None:
     return None
 
 
+def _llm_saas_desired() -> bool:
+    """Issue #11: persisted provider-mode asked for network LLM (not onboard HF)."""
+    try:
+        from ..core.provider_mode import llm_saas_desired
+        return bool(llm_saas_desired())
+    except Exception:
+        return False
+
+
 def prepare_hf_conv_environment() -> dict[str, str | None]:
     """Top-level prepare: sanitize OPENAI_* env, force HF_TOKEN/BACKEND/CONVERSATION_BACKEND,
     and bind our HuggingFaceRealtimeHandler into the stock openai_realtime module.
@@ -106,6 +119,10 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
     Must be called *before* any stock conv app imports (_load_conv / stock main) so that
     the transplanted code path sees clean env and our HF handler. Returns snapshot for
     later restore. This is the narrow "before the code path" contract for AC1/AC2.
+
+    Issue #11: when provider-mode has persisted LLM=saas (openai/gemini) we leave
+    OPENAI_* in place and set CONVERSATION_BACKEND to that backend instead of
+    forcing huggingface. Default/missing provider-mode is still the HF path.
     """
     import os
     # Capture pre-state for everything we will touch. Snapshot BEFORE any mutation
@@ -118,6 +135,30 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
     for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
         if k not in snapshot:
             snapshot[k] = os.environ.get(k)
+
+    saas_backend = None
+    try:
+        from ..core.provider_mode import desired_llm_backend
+        saas_backend = desired_llm_backend()
+    except Exception:
+        saas_backend = None
+    if saas_backend in ("openai", "gemini"):
+        # Honor persisted SaaS LLM upgrade. Do not strip OPENAI_* — the
+        # network backend needs them. LiteLLM catalog is not touched.
+        os.environ["CONVERSATION_BACKEND"] = saas_backend
+        os.environ["BACKEND_PROVIDER"] = saas_backend
+        hf_tok = _get_hf_token()
+        if hf_tok:
+            os.environ["HF_TOKEN"] = hf_tok
+            snapshot.setdefault("_hf_from_cache", hf_tok)
+        else:
+            snapshot.setdefault("HF_TOKEN", os.environ.get("HF_TOKEN"))
+        log.info(
+            "provider-mode llm=saas; CONVERSATION_BACKEND=%s (no HF force)",
+            saas_backend,
+        )
+        return snapshot
+
     # Now mutate: remove polluting OPENAI_* (if openai envvars cause grief for
     # stock backend selection inside conv path, they are unset here before
     # any further stock imports or run body).
@@ -311,6 +352,7 @@ class ConvManager:
         self._sleep_tool_token = None
         self._guard_tool_token = None
         self._ping_tool_token = None
+        self._saas_upgrade_tool_token = None
         self._agent_tool_token = None
         self._submit_agent_tool_token = None
         self._camera_tool_token = None
@@ -447,11 +489,13 @@ class ConvManager:
                 log.debug("early HF backend force (non-fatal)", exc_info=True)
 
             # Defensive class re-bind (prepare already did it).
+            # Issue #11: skip when provider-mode asked for network LLM.
             try:
-                import reachy_mini_conversation_app.openai_realtime as stock_oa
-                from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-                log.info("EARLY FORCED local HuggingFaceRealtimeHandler for realtime chat")
+                if not _llm_saas_desired():
+                    import reachy_mini_conversation_app.openai_realtime as stock_oa
+                    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                    stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                    log.info("EARLY FORCED local HuggingFaceRealtimeHandler for realtime chat")
             except Exception:
                 log.debug("early HF handler class force (non-fatal)", exc_info=True)
 
@@ -537,6 +581,9 @@ class ConvManager:
 
                 # Proof tool: desk_ping must appear in the HF session tool list.
                 self._ping_tool_token = install_ping_tool()
+
+                # Issue #11 — onboard/SaaS provider_mode tool (upgrade/downgrade/status).
+                self._saas_upgrade_tool_token = install_saas_upgrade_tool()
 
                 # M83 — give the conv model a delegate_to_agent tool so it can hand a
                 # self-contained task to the background agent (Hermes) and relay the
@@ -633,8 +680,9 @@ class ConvManager:
                 try:
                     import reachy_mini_conversation_app.config as stock_config
                     import os as _os_for_tok
-                    stock_config.BACKEND_PROVIDER = "huggingface"
-                    stock_config.HF_BACKEND = "huggingface"
+                    if not _llm_saas_desired():
+                        stock_config.BACKEND_PROVIDER = "huggingface"
+                        stock_config.HF_BACKEND = "huggingface"
                     hf_tok = _os_for_tok.environ.get("HF_TOKEN") or _get_hf_token()
                     if hf_tok:
                         stock_config.HF_TOKEN = hf_tok
@@ -647,19 +695,22 @@ class ConvManager:
                 # so the conv uses the wired HuggingFace realtime for chat.
                 # This is best-effort (multiple early forces + module level also try); sanitize
                 # + config force already happened and are the primary for env/OPENAI_* grief.
+                # Issue #11: skip when provider-mode asked for network LLM.
                 forced = False
+                skip_hf_force = _llm_saas_desired()
                 try:
-                    import reachy_mini_conversation_app.openai_realtime as stock_oa
-                    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                    stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-                    log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
-                    forced = True
+                    if not skip_hf_force:
+                        import reachy_mini_conversation_app.openai_realtime as stock_oa
+                        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                        stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                        log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
+                        forced = True
                 except Exception:
                     log.debug("late HF realtime handler force (non-fatal; early/module forces + sanitize already applied)", exc_info=True)
 
                 # Guarantee: if the module became importable, ensure our handler is the one bound
                 # (covers partial failure cases in harnesses).
-                if not forced:
+                if not forced and not skip_hf_force:
                     try:
                         import reachy_mini_conversation_app.openai_realtime as stock_oa2
                         from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
@@ -671,13 +722,14 @@ class ConvManager:
                 # final guarantee immediately before the stock conv_run() call (fix for
                 # cases where early/late force excepted; ensures HF handler for the
                 # transplanted path per AC1).
-                try:
-                    import reachy_mini_conversation_app.openai_realtime as _final
-                    from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                    if getattr(_final, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
-                        _final.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-                except Exception:
-                    pass
+                if not skip_hf_force:
+                    try:
+                        import reachy_mini_conversation_app.openai_realtime as _final
+                        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                        if getattr(_final, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
+                            _final.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                    except Exception:
+                        pass
 
                 # Re-clean *immediately before* invoking the stock conv_run entry point
                 # (counters any load_dotenv/refresh inside stock main.run). We do not
@@ -707,6 +759,7 @@ class ConvManager:
                 remove_camera_tool(getattr(self, "_camera_tool_token", None))
                 remove_submit_agent_tool(getattr(self, "_submit_agent_tool_token", None))
                 remove_agent_tool(getattr(self, "_agent_tool_token", None))
+                remove_saas_upgrade_tool(getattr(self, "_saas_upgrade_tool_token", None))
                 remove_ping_tool(getattr(self, "_ping_tool_token", None))
                 remove_enter_guard_tool(getattr(self, "_guard_tool_token", None))
                 remove_sleep_tool(getattr(self, "_sleep_tool_token", None))

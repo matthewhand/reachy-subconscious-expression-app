@@ -128,6 +128,12 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     # llm.health) would otherwise write the LIVE robot's health file and make
     # the dashboard chip show stale test outcomes. Redirect per-test.
     monkeypatch.setenv("REACHY_LLM_HEALTH_FILE", str(tmp_path / "llm-health.json"))
+    # Issue #11 — provider-mode file. Upgrade/downgrade tests write it; prepare_hf
+    # reads it. Without this, a leftover saas mode on the live robot would flip
+    # HF-force tests, and a test run would clobber the operator's persisted mode.
+    monkeypatch.setenv(
+        "REACHY_PROVIDER_MODE_FILE", str(tmp_path / "provider-mode.json")
+    )
     monkeypatch.setenv("REACHY_LOOK_AT_RESULT_FILE", str(tmp_path / "look-at-result.json"))
     monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-at-request.json"))
     monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "camera-frame.jpg"))

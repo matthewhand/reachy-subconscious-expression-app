@@ -565,9 +565,22 @@ class NetworkTTSEngine:
         # process-env snapshot; see resolve_network_env for the precedence.
         url = resolve_network_env(NETWORK_URL_ENV).rstrip("/")
         key = resolve_network_env(NETWORK_KEY_ENV)
-        model = resolve_network_env(NETWORK_MODEL_ENV) or "tts-1"
+        model = resolve_network_env(NETWORK_MODEL_ENV) or ""
+        if not model:
+            try:
+                from ..core.provider_mode import persisted_tts_model_hint
+                model = persisted_tts_model_hint() or ""
+            except Exception:
+                model = ""
+        model = model or "tts-1"
         chosen_voice = voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
         instructions = instructions or resolve_network_env(NETWORK_INSTRUCTIONS_ENV) or None
+        if not instructions:
+            try:
+                from ..core.provider_mode import persisted_tts_instructions
+                instructions = persisted_tts_instructions()
+            except Exception:
+                instructions = None
 
         cache_key = _checksum(text, f"{model}|{chosen_voice}|{instructions or ''}")
         out = _out_dir() / f"network-{cache_key}.wav"
@@ -661,6 +674,14 @@ def resolve_instructions(explicit: str | None, prosody: str | None) -> str | Non
     env_global = resolve_network_env(NETWORK_INSTRUCTIONS_ENV)
     if env_global:
         return env_global
+    # Issue #11: persisted upgrade instructions (non-secret companion field).
+    try:
+        from ..core.provider_mode import persisted_tts_instructions
+        persisted = persisted_tts_instructions()
+        if persisted:
+            return persisted
+    except Exception:
+        pass
     if os.environ.get(PROSODY_INSTRUCTIONS_ENV, "1") != "0" and prosody:
         return PROSODY_INSTRUCTIONS.get(prosody)
     return None
