@@ -140,16 +140,17 @@ def _look_ahead_upright(reachy) -> None:
     pose, and not the ``wake_up()`` 20° roll emote.
     """
     from reachy_mini import INIT_HEAD_POSE
+    kw = {"head": INIT_HEAD_POSE, "body_yaw": 0.0, "duration": 2.0}
+    if antenna_mod.enabled():
+        kw["antennas"] = list(_INIT_ANTENNAS)
     try:
-        reachy.goto_target(
-            head=INIT_HEAD_POSE,
-            antennas=list(_INIT_ANTENNAS),
-            body_yaw=0.0,
-            duration=2.0,
-        )
+        reachy.goto_target(**kw)
     except TypeError:
-        reachy.goto_target(
-            INIT_HEAD_POSE, antennas=list(_INIT_ANTENNAS), duration=2.0)
+        if antenna_mod.enabled():
+            reachy.goto_target(
+                INIT_HEAD_POSE, antennas=list(_INIT_ANTENNAS), duration=2.0)
+        else:
+            reachy.goto_target(INIT_HEAD_POSE, duration=2.0)
 
 
 def _safe_wake_up(reachy) -> None:
@@ -162,21 +163,29 @@ def _safe_wake_up(reachy) -> None:
     (a crash respawns and re-poses — the "violent" wake).
     """
     try:
-        _look_ahead_upright(reachy)
-        return
-    except Exception:
-        log.debug(
-            "look-ahead upright failed; falling back to wake_up()",
-            exc_info=True,
-        )
-    try:
-        reachy.wake_up()
-    except Exception:
-        log.warning(
-            "wake_up pose did not confirm in time (daemon slow) — motors "
-            "energized, continuing without crashing the subconscious",
-            exc_info=True,
-        )
+        try:
+            _look_ahead_upright(reachy)
+            return
+        except Exception:
+            log.debug(
+                "look-ahead upright failed; falling back to wake_up()",
+                exc_info=True,
+            )
+        try:
+            reachy.wake_up()
+        except Exception:
+            log.warning(
+                "wake_up pose did not confirm in time (daemon slow) — motors "
+                "energized, continuing without crashing the subconscious",
+                exc_info=True,
+            )
+    finally:
+        try:
+            if not antenna_mod.enabled():
+                antenna_mod.release_antennas(reachy)
+        except Exception:
+            log.debug("antenna torque off after wake failed (non-fatal)",
+                      exc_info=True)
 
 
 def wait_for_daemon(stop_event: threading.Event) -> bool:
@@ -501,6 +510,10 @@ class SubconsciousService:
                 reachy_cm = ReachyMini()
             with lock_cm, reachy_cm as reachy:
                 self._reachy = reachy
+                try:
+                    antenna_mod.gate_reachy(reachy)
+                except Exception:
+                    log.debug("antenna gate_reachy failed (non-fatal)", exc_info=True)
                 # M86.2 — if we are (re)spawned WHILE guard mode owns the
                 # motors (the M77 supervisor respawned us mid-patrol, observed
                 # live), come up MOTOR-PAUSED: do NOT energize + play the

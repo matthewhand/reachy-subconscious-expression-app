@@ -57,3 +57,64 @@ def set_enabled(value: bool) -> None:
         os.fsync(_f.fileno())
     os.replace(tmp, LISTENING_FILE)
     log.info("listening set to %s", v)
+
+# Saved previous /listening flag while a live conversation holds the mic.
+# Presence of this file means chat currently owns the master switch.
+PREV_FILE: Path = persistent_path(
+    "REACHY_LISTENING_BEFORE_CHAT_FILE", "listening-before-chat")
+
+
+def held_by_conversation() -> bool:
+    """True while a conversation has forced /listening off."""
+    try:
+        return PREV_FILE.exists()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def suspend_for_conversation() -> bool:
+    """Force listening off (POST /listening enabled=false equivalent).
+
+    Remembers the previous flag once so a second start is idempotent.
+    Returns True if this call newly took the lock.
+    """
+    already = held_by_conversation()
+    if not already:
+        prev = enabled()
+        PREV_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = PREV_FILE.with_suffix(PREV_FILE.suffix + f".tmp.{os.getpid()}")
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write("on" if prev else "off")
+            _f.flush()
+            os.fsync(_f.fileno())
+        os.replace(tmp, PREV_FILE)
+        log.info("listening suspended for conversation (was %s)",
+                 "on" if prev else "off")
+    if enabled():
+        set_enabled(False)
+    return not already
+
+
+def restore_after_conversation() -> bool:
+    """Restore the listening flag saved by :func:`suspend_for_conversation`.
+
+    No-op if chat does not hold the lock. Returns True if a restore ran.
+    """
+    if not held_by_conversation():
+        return False
+    prev = True
+    try:
+        raw = PREV_FILE.read_text().strip().lower()
+        prev = raw not in ("off", "0", "false", "no")
+    except Exception:  # noqa: BLE001
+        log.debug("listening-before-chat read failed; restoring on",
+                  exc_info=True)
+        prev = True
+    try:
+        PREV_FILE.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001
+        log.debug("listening-before-chat unlink failed", exc_info=True)
+    set_enabled(prev)
+    log.info("listening restored after conversation -> %s",
+             "on" if prev else "off")
+    return True

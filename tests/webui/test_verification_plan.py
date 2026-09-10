@@ -52,13 +52,15 @@ def test_verification_plan_live_contracts(slug):
     else:
         src = (server_mod.HERE / "templates" / f"{slug}.html").read_text()
     # per verif plan step2: additionally assert + cross-check heavy BEFORE relying on contract
-    for bad in ("<form", "<select", "<textarea", "x-model", "type=\"range\"", "type='range'", "personas-split", "Edit connectors", "config deleted"):
+    # (type="range" allowed since 3a5bc0a — live_page_contract whitelists button|hidden|range)
+    for bad in ("<form", "<select", "<textarea", "x-model", "personas-split", "Edit connectors", "config deleted"):
         assert bad not in src.lower(), f"{slug} has remnant {bad}"
     # config fetches forbidden (operational /state /wake /control ok for live)
     if "fetch(" in src.lower() and ("/config" in src.lower() or "/integrations/config" in src.lower()):
         assert False, f"{slug} has config fetch remnant"
-    # also cross check for heavy input groups in live
-    if "<input" in src.lower() and "type=\"button\"" not in src.lower() and "type='button'" not in src.lower():
+    # also cross check for heavy input groups in live (same whitelist as STRUCTURAL_FORBIDDEN)
+    import re as _re
+    if _re.search(r'<input\b(?![^>]*\btype=["\']?(?:button|hidden|range)["\']?)', src.lower()):
         assert False, f"{slug} has non-button input"
     errs = contract.check(slug, src)
     assert errs == [], f"{slug} contract violations: {errs}"

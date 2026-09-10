@@ -189,12 +189,61 @@ def world_loading() -> bool:
     return bool(_world_loading) and _world_model is None and not _world_failed
 
 
+def _vision_budget_allows() -> bool:
+    """False when Sleep holds the wakeword RAM stack."""
+    try:
+        from ..core.feature_budget import VISION, can_load
+        return can_load(VISION)
+    except Exception:
+        return True
+
+
+def unload_world_model() -> bool:
+    """Drop the YOLO-World singleton so Sleep can load wake models.
+
+    Returns True if a model was actually resident. Does not flip
+    ``_world_failed`` (a later Active/Guard look-at may retry).
+    """
+    global _world_model, _world_classes
+    with _world_sync():
+        model = _world_model
+        _world_model = None
+        _world_classes = None
+    if model is None:
+        return False
+    del model
+    try:
+        import gc
+        gc.collect()
+    except Exception:
+        pass
+    log.info("look_at: YOLO-World unloaded (wakeword budget)")
+    return True
+
+
+def release_vision() -> None:
+    """Drop YOLO-World and the shared person detector."""
+    global _shared_detector
+    unload_world_model()
+    det = _shared_detector
+    _shared_detector = None
+    if det is not None:
+        rel = getattr(det, "release_yolo", None)
+        if callable(rel):
+            try:
+                rel()
+            except Exception:
+                log.debug("look_at: shared detector release failed", exc_info=True)
+
+
 def _load_world_model(*, wait: bool = False):
     """Load YOLO-World. Default is kick-off only — never block the caller.
 
     First ``YOLO()`` on this Pi is tens of seconds and ~3GB. Doing it on the
     guardian request thread wedged e-stop. ``wait=True`` is for a dedicated
-    loader thread only.
+    loader thread only. The exclusive lock is NOT held during ``YOLO()`` so
+    Sleep can still request an unload; if the budget flipped mid-load the
+    fresh model is dropped instead of published.
     """
     global _world_model, _world_failed, _world_loading
     if _world_failed:
@@ -202,40 +251,64 @@ def _load_world_model(*, wait: bool = False):
     if _world_model is not None:
         return _world_model
     if not wait:
+        if not _vision_budget_allows():
+            log.info("look_at: skip YOLO-World load (wakeword holds RAM)")
+            return None
         _kick_world_load()
         return None
-    with _world_sync():
-        if _world_failed:
+    # wait=True — kick already reserved _world_loading. Always clear it.
+    try:
+        if not _vision_budget_allows():
+            log.info("look_at: skip YOLO-World load (wakeword holds RAM)")
             return None
-        if _world_model is not None:
-            return _world_model
-        weights = resolve_yolo_world_weights()
-        if not weights:
-            _world_failed = True
-            log.info("look_at: no YOLO-World weights on disk — open-vocab skip")
-            return None
-        try:
+        with _world_sync():
+            if _world_failed:
+                return None
+            if _world_model is not None:
+                return _world_model
+            weights = resolve_yolo_world_weights()
+            if not weights:
+                _world_failed = True
+                log.info("look_at: no YOLO-World weights on disk — open-vocab skip")
+                return None
             _world_loading = True
-            from ultralytics import YOLO
-            log.info("look_at: loading YOLO-World from %s", weights)
-            _world_model = YOLO(weights)
+        if not _vision_budget_allows():
+            log.info("look_at: skip YOLO-World load (wakeword holds RAM)")
+            return None
+        from ultralytics import YOLO
+        log.info("look_at: loading YOLO-World from %s", weights)
+        model = YOLO(weights)
+        with _world_sync():
+            if not _vision_budget_allows():
+                log.info(
+                    "look_at: YOLO-World loaded then dropped (wakeword budget)"
+                )
+                del model
+                return None
+            _world_model = model
             log.info("look_at: YOLO-World ready")
             return _world_model
-        except Exception:
-            _world_failed = True
-            log.warning("look_at: YOLO-World load failed — open-vocab skip",
-                        exc_info=True)
-            return None
-        finally:
+    except Exception:
+        _world_failed = True
+        log.warning("look_at: YOLO-World load failed — open-vocab skip",
+                    exc_info=True)
+        return None
+    finally:
+        with _world_sync():
             _world_loading = False
 
 
 def _kick_world_load() -> None:
     global _world_loading
-    if _world_failed or _world_model is not None or _world_loading:
+    if not _vision_budget_allows():
+        return
+    if _world_failed or _world_model is not None:
         return
     import threading
-    _world_loading = True
+    with _world_sync():
+        if _world_failed or _world_model is not None or _world_loading:
+            return
+        _world_loading = True
 
     def _run():
         try:

@@ -47,6 +47,13 @@ log = logging.getLogger("antenna")
 LEFT = 0
 RIGHT = 1
 REST_ANGLE = 0.0  # both antennas down/neutral
+ANTENNA_MOTOR_IDS = ("left_antenna", "right_antenna")
+
+# Kill switch: skip ALL antenna motor commands and drop XL330 torque.
+# The persistent /antenna toggle is ignored while this is True — rest-hold
+# set_target was hunting the servos (the "weird vibrating"). Flip to False
+# once the root cause is known.
+HARD_DISABLE = True
 
 
 # ---- toggle (persistent, default-on) ------------------------------------
@@ -61,7 +68,13 @@ ANTENNA_LISTENING_FILE: Path = persistent_path(
 def enabled() -> bool:
     """Whether the antenna-listening animation is enabled. Default-OFF: a
     missing/malformed file means OFF — the operator opts in (from the
-    dashboard) to the antennas tracking the room's noise level."""
+    dashboard) to the antennas tracking the room's noise level.
+
+    ``HARD_DISABLE`` wins: even an ``on`` file stays off until that flag
+    is flipped in code.
+    """
+    if HARD_DISABLE:
+        return False
     try:
         raw = ANTENNA_LISTENING_FILE.read_text().strip().lower()
     except FileNotFoundError:
@@ -85,6 +98,126 @@ def set_enabled(value: bool) -> None:
         os.fsync(_f.fileno())
     os.replace(tmp, ANTENNA_LISTENING_FILE)
     log.info("antenna listening set to %s", v)
+
+
+# ---- single write gate (all antenna motor commands) ---------------------
+#
+# ``enabled()`` used to mean only the M69 noise-follow idle. Operators need
+# that same persistent file to silence EVERY antenna write: wake
+# ``goto_target(antennas=INIT_ANTENNAS)``, recorded-primitive play_move
+# frames, guard mic/CV ticks, stand_up_straight splay. When the file is
+# ``off`` (default), those paths must not command XL330s.
+
+def allow_writes() -> bool:
+    """Whether any antenna joint may be commanded. Same file as /antenna."""
+    return enabled()
+
+
+def release_antennas(reachy) -> bool:
+    """Torque-off the XL330 antennas. Best-effort; never raises.
+
+    Rest-hold ``set_target(antennas=0)`` keeps torque on and is what made
+    the servos hunt/vibrate while the listening toggle was already off.
+    """
+    if reachy is None:
+        return False
+    disable = getattr(reachy, "disable_motors", None)
+    if not callable(disable):
+        return False
+    try:
+        disable(ids=list(ANTENNA_MOTOR_IDS))
+        log.info("antenna torque off")
+        return True
+    except Exception:
+        log.debug("antenna torque off failed", exc_info=True)
+        return False
+
+
+def filter_target_kwargs(kwargs: dict) -> dict:
+    """Drop ``antennas=`` when the persistent gate is off."""
+    if allow_writes() or "antennas" not in kwargs:
+        return kwargs
+    out = dict(kwargs)
+    out.pop("antennas", None)
+    return out
+
+
+def gate_reachy(reachy, *, hold_rest: bool = False):
+    """Wrap motor writes so antenna joints are skipped.
+
+    Installed once per handle. Recorded primitives call ``set_target`` per
+    frame with ``antennas=``; wake/home use ``goto_target(antennas=...)``.
+    ``enable_motors`` / ``wake_up`` re-torque every XL330, so those are
+    hooked to drop antenna torque again. ``hold_rest`` is ignored — a
+    rest ``set_target`` is what made the antennas vibrate.
+    """
+    del hold_rest  # never rest-hold; that hunts the XL330s
+    if reachy is None:
+        return reachy
+    if not getattr(reachy, "_antenna_write_gate", False):
+        orig_set = getattr(reachy, "set_target", None)
+        orig_goto = getattr(reachy, "goto_target", None)
+        orig_ant = getattr(reachy, "set_target_antenna_joint_positions", None)
+        orig_joints = getattr(reachy, "set_joint_positions", None)
+        orig_goto_j = getattr(reachy, "goto_joint_positions", None)
+        orig_enable = getattr(reachy, "enable_motors", None)
+        orig_wake = getattr(reachy, "wake_up", None)
+
+        if callable(orig_set):
+            def set_target(*args, **kwargs):
+                return orig_set(*args, **filter_target_kwargs(kwargs))
+            reachy.set_target = set_target
+            reachy._antenna_ungated_set_target = orig_set
+        if callable(orig_goto):
+            def goto_target(*args, **kwargs):
+                return orig_goto(*args, **filter_target_kwargs(kwargs))
+            reachy.goto_target = goto_target
+            reachy._antenna_ungated_goto_target = orig_goto
+        # play_move evaluates frames then calls this — not set_target(antennas=).
+        if callable(orig_ant):
+            def set_target_antenna_joint_positions(antennas):
+                if not allow_writes():
+                    return None
+                return orig_ant(antennas)
+            reachy.set_target_antenna_joint_positions = set_target_antenna_joint_positions
+        if callable(orig_joints):
+            def set_joint_positions(*args, **kwargs):
+                if not allow_writes():
+                    kwargs = dict(kwargs)
+                    kwargs.pop("antennas_joint_positions", None)
+                return orig_joints(*args, **kwargs)
+            reachy.set_joint_positions = set_joint_positions
+        if callable(orig_goto_j):
+            def goto_joint_positions(*args, **kwargs):
+                if not allow_writes():
+                    kwargs = dict(kwargs)
+                    kwargs.pop("antennas_joint_positions", None)
+                return orig_goto_j(*args, **kwargs)
+            reachy.goto_joint_positions = goto_joint_positions
+        if callable(orig_enable):
+            def enable_motors(*args, **kwargs):
+                try:
+                    return orig_enable(*args, **kwargs)
+                finally:
+                    if not allow_writes():
+                        release_antennas(reachy)
+            reachy.enable_motors = enable_motors
+        if callable(orig_wake):
+            def wake_up(*args, **kwargs):
+                # SDK wake_up re-torques every XL330 then often times out.
+                # Drop antenna torque even when the pose confirm fails.
+                try:
+                    return orig_wake(*args, **kwargs)
+                finally:
+                    if not allow_writes():
+                        release_antennas(reachy)
+            reachy.wake_up = wake_up
+        reachy._antenna_write_gate = True
+        log.info("antenna write gate installed (enabled=%s hard_disable=%s)",
+                 enabled(), HARD_DISABLE)
+    if not allow_writes():
+        release_antennas(reachy)
+    return reachy
 
 
 # ---- noise -> angle mapping ---------------------------------------------

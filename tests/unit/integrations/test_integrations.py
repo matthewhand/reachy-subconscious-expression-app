@@ -489,6 +489,65 @@ def test_on_event_swallows_all_failures(monkeypatch):
     assert attempts
 
 
+def test_detection_event_skips_low_confidence_yolo(monkeypatch):
+    """A 0.459 YOLO-only dog must not upload — notify floor is 0.70."""
+    _configure_slack(monkeypatch, enabled=True)
+    slack.set_config(post_detections=True)
+    calls = []
+    monkeypatch.setattr(slack.SlackClient, "upload_file",
+                        lambda *a, **k: calls.append("up") or {"ok": True})
+    monkeypatch.setattr(slack.SlackClient, "post_message",
+                        lambda *a, **k: calls.append("msg") or {"ok": True})
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "1787119580638-0010",
+        "labels": ["dog"],
+        "detections": [{"label": "dog", "confidence": 0.459, "source": "yolo"}],
+        "consensus": "preliminary",
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    assert calls == []
+
+
+def test_detection_event_posts_high_confidence_or_verified(monkeypatch):
+    _configure_slack(monkeypatch, enabled=True)
+    slack.set_config(post_detections=True)
+    uploaded = []
+
+    def fake_upload(self, channel, *, data, filename, title, initial_comment):
+        uploaded.append(initial_comment)
+        return {"ok": True}
+
+    monkeypatch.setattr(slack.SlackClient, "upload_file", fake_upload)
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "hi-conf",
+        "labels": ["person"],
+        "detections": [{"label": "person", "confidence": 0.91, "source": "yolo"}],
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "llm-ok",
+        "labels": ["holding_weapon"],
+        "detections": [{"label": "holding_weapon", "source": "llm"}],
+        "consensus": "verified",
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    # A verified dog is an outdoor class — must not Slack.
+    slack.INSTANCE.on_event({
+        "type": "detection",
+        "id": "llm-dog",
+        "labels": ["dog"],
+        "detections": [{"label": "dog", "source": "llm"}],
+        "consensus": "verified",
+        "jpeg": b"\xff\xd8\xff\xd9",
+    })
+    assert len(uploaded) == 2
+    assert "someone is here" in uploaded[0].lower() or "person" in uploaded[0].lower()
+    assert "weapon" in uploaded[1].lower()
+
+
 # ======================================================================
 # slack — SlackClient HTTP (mocked at the urlopen seam)
 # ======================================================================

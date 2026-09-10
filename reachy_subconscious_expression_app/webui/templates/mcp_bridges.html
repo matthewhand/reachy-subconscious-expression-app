@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import tabs %}
+{% from "_macros.html" import tabs, empty_state %}
 {% block content %}
 
 <section>
@@ -29,16 +29,17 @@
       {% for s in servers %}
       <tbody x-data='{
             "enabled": {{ "true" if s.enabled else "false" }},
-            "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson }},
+            "fragment": {{ (s.prompt_fragment or s.default_prompt_fragment) | tojson | forceescape }},
             "editing": false,
             "fragmentSaved": false,
             "fragmentError": "",
             "filterSaved": false,
             "filterError": "",
-            "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson }},
-            "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson }},
+            "filterMode": {{ (s.tool_filter.mode if s.tool_filter else "none") | tojson | forceescape }},
+            "filterTools": {{ ((s.tool_filter.tools if s.tool_filter else []) | join(",")) | tojson | forceescape }},
             "testing": false,
             "testResult": null,
+            "toggleError": "",
             "confirmDelete": false,
             "deleteBusy": false,
             "deleteError": "",
@@ -48,7 +49,7 @@
               try {
                 const fd = new FormData(); fd.append("server_id", "{{ s.id }}");
                 const r = await reachyFetch("/mcp_bridges/remove", { method: "POST", body: fd });
-                if (r.ok) { this.deleted = true; }
+                if (r.ok) { this.deleted = true; this.confirmDelete = false; }
                 else {
                   const b = await r.json().catch(() => ({}));
                   this.deleteError = b.error || "delete failed";
@@ -59,16 +60,21 @@
           }' x-show="!deleted">
         <tr class="{{ 'selected' if s.enabled else '' }}">
           <td>
-            <input type="checkbox" :checked="enabled" @change="
+            <input type="checkbox" data-testid="bridge-toggle-{{ s.id }}" :checked="enabled" @change="
               const prev = enabled;
+              toggleError = '';
               const fd = new FormData();
               fd.append('server_id', '{{ s.id }}');
               fd.append('enabled', $event.target.checked ? '1' : '0');
               reachyFetch('/mcp_bridges/toggle', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-                .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
-                .catch(() => { enabled = prev; });
+                .then(o => {
+                  if (o.ok && o.body.ok !== false) { enabled = o.body.enabled; }
+                  else { enabled = prev; toggleError = (o.body && o.body.error) || 'toggle failed'; }
+                })
+                .catch(() => { enabled = prev; toggleError = 'request failed'; });
             ">
+            <span class="t-danger" style="font-size:10px;display:block" x-show="toggleError" x-text="toggleError" aria-live="polite"></span>
           </td>
           <td>
             <code>{{ s.id }}</code>
@@ -85,7 +91,7 @@
           </td>
           <td style="white-space:nowrap">
             <button class="btn btn--ghost btn--small" @click="editing = !editing">Edit</button>
-            <button class="btn btn--small" @click="
+            <button class="btn btn--small" data-testid="bridge-test-{{ s.id }}" :disabled="testing" @click="
               testing = true; testResult = null;
               const fd = new FormData();
               fd.append('server_id', '{{ s.id }}');
@@ -93,9 +99,9 @@
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                 .then(o => { testResult = o; testing = false; })
                 .catch(e => { testResult = { ok: false, body: { error: String(e) } }; testing = false; });
-            ">Test</button>
+            " x-text="testing ? 'testing…' : 'Test'">Test</button>
             {% if s.source == 'custom' %}
-              <button class="btn btn--danger btn--small" @click="confirmDelete = true">Delete</button>
+              <button class="btn btn--danger btn--small" data-testid="bridge-delete-{{ s.id }}" @click="confirmDelete = true">Delete</button>
             {% endif %}
           </td>
         </tr>
@@ -177,14 +183,17 @@
         {% if s.source == 'custom' %}
         <tr style="display:contents">
           <td style="padding:0;border:none">
-            <div x-show="confirmDelete" class="modal-overlay" @click.self="confirmDelete = false" x-cloak>
-              <div class="modal-card">
-                <h3 style="margin-top:0">Delete bridge?</h3>
+            <div x-show="confirmDelete" class="modal-overlay" @click.self="confirmDelete = false" x-cloak
+                 @keydown.escape.window="if (confirmDelete) confirmDelete = false">
+              <div class="modal-card" role="dialog" aria-modal="true"
+                   aria-labelledby="mcp-delete-title-{{ s.id }}" tabindex="-1">
+                <h3 id="mcp-delete-title-{{ s.id }}" style="margin-top:0">Delete bridge?</h3>
                 <p class="muted" style="font-size:13px">This removes the custom bridge configuration. It cannot be undone.</p>
                 <span class="t-danger" x-show="deleteError" x-text="deleteError" aria-live="polite" style="font-size:12px"></span>
                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
                   <button class="btn btn--ghost" @click="confirmDelete = false">Cancel</button>
-                  <button class="btn btn--danger" :disabled="deleteBusy" @click="confirmDelete = false; doDelete()">Delete</button>
+                  <button class="btn btn--danger" :disabled="deleteBusy" @click="doDelete()"
+                          x-text="deleteBusy ? 'deleting…' : 'Delete'">Delete</button>
                 </div>
               </div>
             </div>
@@ -192,6 +201,12 @@
         </tr>
         {% endif %}
       </tbody>
+      {% else %}
+        <tbody>
+          <tr>
+            <td colspan="6">{{ empty_state('No MCP bridge servers yet.', 'Toggle a preloaded server or add a custom bridge on the tab above.', testid='mcp-bridges-empty') }}</td>
+          </tr>
+        </tbody>
       {% endfor %}
   </table>
   </div>
@@ -202,7 +217,7 @@
       <li><strong>Secrets</strong>: write them once in <code>{{ env_file }}</code> as <code>KEY=value</code>, then reference them with <code>${KEY}</code> in any server's <code>env</code>. The <code>.env</code> file is never committed.</li>
       <li><strong>Test</strong> launches the bridge as a subprocess for ~5–15 s and asks it to list its tools. If you see a count + names, your credentials work and the LLM will see those tools at next conv-thread restart.</li>
       <li><strong>Tool filter</strong>: <em>whitelist</em> = only the named tools reach the LLM; <em>blacklist</em> = all tools except the named ones. Empty whitelist = nothing reaches the LLM (explicit lockdown).</li>
-      <li>The aggregated prompt addendum (under the <em>Base config</em> tab) will be appended to the conv-app system prompt on next chat-thread restart (after M11 brings the conv service back).</li>
+      <li>The aggregated prompt addendum (under the <em>Base config</em> tab) will be appended to the conv-app system prompt on next chat-thread restart.</li>
     </ul>
   </section>
 </div>
@@ -217,7 +232,11 @@
                    server_id: '', display_name: '', description: '',
                    command: 'uvx', args: 'mcp-openapi-proxy',
                    env_json: '{\n  \042OPENAPI_SPEC_URL\042: \042https://...\042\n}',
-                   prompt_fragment: '' }"
+                   prompt_fragment: '',
+                   checkEnvJson(v) {
+                     try { JSON.parse(v || '{}'); this.envJsonErr = ''; }
+                     catch (e) { this.envJsonErr = e.message; }
+                   } }"
          class="info-card" style="margin-top:12px">
       <div class="section-header">
         <h3 style="margin:0">New custom bridge</h3>
@@ -226,41 +245,41 @@
 
       <div class="form-grid" style="align-items:stretch">
         <div class="form-field" style="flex:1 1 200px">
-          <label>Server id <span class="muted">(unique)</span></label>
-          <input x-model="server_id" placeholder="my_api">
+          <label for="bridge-add-server-id">Server id <span class="muted">(unique)</span></label>
+          <input x-model="server_id" id="bridge-add-server-id" placeholder="my_api" data-testid="bridge-add-name">
         </div>
         <div class="form-field" style="flex:1 1 200px">
-          <label>Display name</label>
-          <input x-model="display_name" placeholder="My API">
+          <label for="bridge-add-display-name">Display name</label>
+          <input x-model="display_name" id="bridge-add-display-name" placeholder="My API" data-testid="bridge-add-display-name">
         </div>
       </div>
 
       <div class="form-field" style="margin-top:12px">
-        <label>Description</label>
-        <input x-model="description" placeholder="What the LLM can do with this bridge">
+        <label for="bridge-add-description">Description</label>
+        <input x-model="description" id="bridge-add-description" placeholder="What the LLM can do with this bridge" data-testid="bridge-add-description">
       </div>
 
       <div class="form-grid" style="margin-top:12px;align-items:stretch">
         <div class="form-field" style="flex:1 1 160px">
-          <label>Command</label>
-          <input x-model="command">
+          <label for="bridge-add-command">Command</label>
+          <input x-model="command" id="bridge-add-command" data-testid="bridge-add-command">
         </div>
         <div class="form-field" style="flex:2 1 240px">
-          <label>Args <span class="muted">(comma-separated)</span></label>
-          <input x-model="args">
+          <label for="bridge-add-args">Args <span class="muted">(comma-separated)</span></label>
+          <input x-model="args" id="bridge-add-args" data-testid="bridge-add-args">
         </div>
       </div>
 
       <div class="form-field" style="margin-top:12px">
-        <label>Env <span class="muted">(JSON — use <code>${VAR}</code> for secrets)</span></label>
-        <textarea x-model="env_json" rows="6"
-                  @input="try { JSON.parse($event.target.value || '{}'); envJsonErr='' } catch(e) { envJsonErr = e.message }"></textarea>
+        <label for="bridge-add-env">Env <span class="muted">(JSON — use <code>${VAR}</code> for secrets)</span></label>
+        <textarea x-model="env_json" rows="6" id="bridge-add-env" data-testid="bridge-add-env"
+                  @input="checkEnvJson($event.target.value)"></textarea>
         <p class="t-danger" style="font-size:11px;margin:2px 0 0" x-show="envJsonErr" x-text="envJsonErr"></p>
       </div>
 
       <div class="form-field" style="margin-top:12px">
-        <label>Prompt fragment <span class="muted">(appended to the LLM system prompt when enabled)</span></label>
-        <textarea x-model="prompt_fragment" rows="2"></textarea>
+        <label for="bridge-add-prompt">Prompt fragment <span class="muted">(appended to the LLM system prompt when enabled)</span></label>
+        <textarea x-model="prompt_fragment" rows="2" id="bridge-add-prompt" data-testid="bridge-add-prompt"></textarea>
       </div>
 
       <div class="actions" style="margin-top:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -276,8 +295,9 @@
           fd.append('prompt_fragment', prompt_fragment);
           reachyFetch('/mcp_bridges/add_custom', { method: 'POST', body: fd })
             .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-            .then(o => { result = o; addBusy = false; if (o.body.ok) { try { localStorage.setItem('tab:mcp-tabs', 'servers'); } catch (err) {} setTimeout(() => location.reload(), 300); } });
-        ">Save</button>
+            .then(o => { result = o; addBusy = false; if (o.body.ok) { try { localStorage.setItem('tab:mcp-tabs', 'servers'); } catch (err) {} setTimeout(() => location.reload(), 300); } })
+            .catch(e => { result = { ok: false, body: { error: 'request failed' } }; addBusy = false; });
+        " data-testid="bridge-add-save">Save</button>
         <template x-if="result">
           <span :class="result.body.ok ? 't-ok' : 't-danger'"
                 x-text="result.body.ok ? '✓ added' : ('✗ ' + (result.body.error || 'collision with preloaded'))"></span>
@@ -309,6 +329,10 @@
     saved: false,
     error: null,
     jsonErr: '',
+    checkJson(v) {
+      try { JSON.parse(v); this.jsonErr = ''; }
+      catch (e) { this.jsonErr = e.message; }
+    },
     confirmClear: false,
     clearBusy: false,
     clearError: '',
@@ -335,10 +359,10 @@
     <div class="grid-2col-md" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       <div>
         <label style="font-size:11px;color:var(--muted)">your base (editable)</label>
-        <textarea x-model="baseText" rows="14"
+        <textarea x-model="baseText" rows="14" data-testid="bridge-base-text"
                   placeholder='{"mcpServers": {"my-foo": {"command": "uvx", "args": ["mcp-foo"], "env": {}}}}'
                   style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:11px"
-                  @input="try { JSON.parse($event.target.value); jsonErr='' } catch(e) { jsonErr = e.message }"></textarea>
+                  @input="checkJson($event.target.value)"></textarea>
         <p class="t-danger" style="font-size:11px;margin:4px 0 0" x-show="jsonErr" x-text="jsonErr"></p>
         <div class="actions" style="margin-top:4px">
           <button class="btn btn--primary" :disabled="!!jsonErr || saving" @click="
@@ -351,8 +375,9 @@
                 if (o.ok && o.body.ok) { saved = true; aggregateCount = o.body.aggregate_count; setTimeout(() => { saved = false; }, 3000); }
                 else { error = o.body.error || 'save failed'; }
                 saving = false;
-              });
-          ">Save</button>
+              })
+              .catch(e => { error = 'request failed'; saving = false; });
+          " data-testid="bridge-base-save">Save</button>
           <button type="button" class="btn btn--ghost btn--small"
                   @click="const b = new Blob([baseText], {type:'application/json'});
                           const a = document.createElement('a'); a.href = URL.createObjectURL(b);

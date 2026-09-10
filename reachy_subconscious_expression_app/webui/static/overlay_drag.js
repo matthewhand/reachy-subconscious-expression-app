@@ -1,8 +1,9 @@
-// Drag / resize position:fixed overlays (3D pip, modes, Wake-up, Puppet).
+// Drag / resize position:fixed overlays (modes on Operate).
+// Kiosk glance is in-flow panes — skip drag and 3D popout there.
 // Pointer events cover mouse + touch. Positions persist in localStorage.
-// The 3D pip pops to a large size when dragged off the right rail.
 (function () {
   const STORE = "reachy-overlay-pos";
+  const POP_STORE = "reachy-r3d-popout";
   const HUD_KEY = "r3d-hud";
   const HUD_DOCK = 108;
   const HUD_FREE = 280;
@@ -10,8 +11,6 @@
   const HUD_MAX = 520;
   const PRESETS = {
     "r3d-hud": { square: true, minW: HUD_MIN, maxW: HUD_MAX, minH: HUD_MIN, maxH: HUD_MAX },
-    wakeup: { square: false, minW: 96, maxW: 420, minH: 112, maxH: 560 },
-    puppet: { square: false, minW: 220, maxW: 1400, minH: 72, maxH: 720 },
     modes: { square: false, minW: 88, maxW: 360, minH: 160, maxH: 640 },
   };
 
@@ -19,9 +18,9 @@
     try { return JSON.parse(localStorage.getItem(STORE) || "{}") || {}; }
     catch (e) { return {}; }
   }
-  function save(key, pos) {
+  function save(key, pos, replace) {
     const all = loadAll();
-    all[key] = Object.assign({}, all[key] || {}, pos);
+    all[key] = replace ? Object.assign({}, pos) : Object.assign({}, all[key] || {}, pos);
     try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) {}
   }
 
@@ -57,6 +56,7 @@
 
   function applyPos(el, pos) {
     el.style.position = "fixed";
+    el.style.zIndex = "20";
     el.style.left = pos.left + "px";
     el.style.top = pos.top + "px";
     el.style.right = "auto";
@@ -66,6 +66,7 @@
   function applySize(el, size) {
     const s = Math.round(size);
     el.style.position = "fixed";
+    el.style.zIndex = "20";
     el.style.width = s + "px";
     el.style.height = s + "px";
     el.style.minWidth = s + "px";
@@ -80,6 +81,7 @@
       ? width
       : Math.round(Math.min(spec.maxH, Math.max(spec.minH, h)));
     el.style.position = "fixed";
+    el.style.zIndex = "20";
     el.style.width = width + "px";
     el.style.height = height + "px";
     el.style.maxWidth = "none";
@@ -96,6 +98,37 @@
     window.setTimeout(function () { el.classList.remove("r3d-hud--pop"); }, 600);
   }
 
+  function hudEl() {
+    return document.getElementById("reachy-3d-hud");
+  }
+
+  function isPopout() {
+    return document.documentElement.getAttribute("data-r3d-popout") === "on";
+  }
+
+  function setPopoutAttr(on) {
+    document.documentElement.setAttribute("data-r3d-popout", on ? "on" : "off");
+    try { localStorage.setItem(POP_STORE, on ? "on" : "off"); } catch (e) {}
+  }
+
+  function popoutSize() {
+    return Math.round(Math.min(HUD_MAX, Math.max(HUD_FREE,
+      Math.min(window.innerWidth * 0.48, window.innerHeight * 0.56))));
+  }
+
+  function clearHudInline(el) {
+    el.style.left = "";
+    el.style.top = "";
+    el.style.right = "";
+    el.style.bottom = "";
+    el.style.width = "";
+    el.style.height = "";
+    el.style.minWidth = "";
+    el.style.minHeight = "";
+    el.style.maxWidth = "";
+    el.style.maxHeight = "";
+  }
+
   function setHudMode(el, free, opts) {
     const expand = !(opts && opts.silent);
     const next = free ? HUD_FREE : HUD_DOCK;
@@ -103,10 +136,40 @@
     applySize(el, next);
     el.classList.toggle("r3d-hud--free", !!free);
     el.classList.toggle("r3d-hud--docked", !free);
+    if (!free) {
+      el.classList.remove("r3d-hud--popout");
+      setPopoutAttr(false);
+    }
     const pos = clampPos(el, r.left, r.top);
     applyPos(el, pos);
-    save(HUD_KEY, { left: pos.left, top: pos.top, free: !!free, size: next });
+    save(HUD_KEY, { left: pos.left, top: pos.top, free: !!free, size: next, popout: isPopout() });
     if (expand) popWobble(el);
+  }
+
+  function popoutHud(opts) {
+    const el = hudEl();
+    if (!el) return;
+    const silent = !!(opts && opts.silent);
+    const next = popoutSize();
+    applySize(el, next);
+    applyPos(el, clampPos(el, 24, 80));
+    el.classList.add("r3d-hud--free", "r3d-hud--popout");
+    el.classList.remove("r3d-hud--docked");
+    setPopoutAttr(true);
+    save(HUD_KEY, {
+      left: 24, top: 80, free: true, popout: true, size: next,
+    });
+    if (!silent) popWobble(el);
+  }
+
+  function dockHud() {
+    const el = hudEl();
+    if (!el) return;
+    clearHudInline(el);
+    el.classList.remove("r3d-hud--free", "r3d-hud--popout");
+    el.classList.add("r3d-hud--docked");
+    setPopoutAttr(false);
+    save(HUD_KEY, { popout: false, free: false }, true);
   }
 
   function persistBox(el, key, extra) {
@@ -123,8 +186,14 @@
     return rec;
   }
 
+  function isKiosk() {
+    try { return document.documentElement.getAttribute("data-stage") === "kiosk"; }
+    catch (e) { return false; }
+  }
+
   function makeDraggable(el, opts) {
     if (!el || el._reachyDrag) return;
+    if (isKiosk()) return;
     const key = (opts && opts.storageKey) || el.getAttribute("data-overlay-drag") || el.id;
     const handleSel = (opts && opts.handle) || el.getAttribute("data-overlay-handle") || "";
     const spec = specFor(key);
@@ -134,17 +203,25 @@
     if (resizable) el.classList.add("overlay-draggable--resize");
 
     const saved = loadAll()[key];
-    if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
-      applyPos(el, saved);
-    }
-    if (key === HUD_KEY) {
-      const free = saved && saved.free === true;
-      const size = (saved && saved.size) ? saved.size : (free ? HUD_FREE : HUD_DOCK);
-      applySize(el, size);
-      el.classList.toggle("r3d-hud--free", !!free);
-      el.classList.toggle("r3d-hud--docked", !free);
-    } else if (saved && saved.width && saved.height) {
-      applyBox(el, saved.width, saved.height, spec);
+    let popout = false;
+    try { popout = localStorage.getItem(POP_STORE) === "on"; } catch (e) {}
+    if (saved && saved.popout === true) popout = true;
+
+    if (key === HUD_KEY && popout) {
+      popoutHud({ silent: true });
+    } else if (key === HUD_KEY) {
+      // Stay docked in the modes rail — do not force a floating pip box.
+      clearHudInline(el);
+      el.classList.remove("r3d-hud--free", "r3d-hud--popout");
+      el.classList.add("r3d-hud--docked");
+      setPopoutAttr(false);
+    } else {
+      if (saved && typeof saved.left === "number" && typeof saved.top === "number") {
+        applyPos(el, saved);
+      }
+      if (key !== "modes" && saved && saved.width && saved.height) {
+        applyBox(el, saved.width, saved.height, spec);
+      }
     }
 
     let grip = el.querySelector(".overlay-resize");
@@ -174,6 +251,7 @@
       }
       if (handleSel && !ev.target.closest(handleSel)) return;
       if (ev.target.closest("button, a, input, select, textarea, [contenteditable]")) return;
+      if (key === HUD_KEY && !isPopout()) return;
       const rect = el.getBoundingClientRect();
       drag = {
         dx: ev.clientX - rect.left,
@@ -217,7 +295,9 @@
         resize = null;
         el.classList.remove("is-resizing");
         try { el.releasePointerCapture(ev.pointerId); } catch (e) {}
-        const extra = key === HUD_KEY ? { free: true, size: el.getBoundingClientRect().width } : {};
+        const extra = key === HUD_KEY
+          ? { free: true, size: el.getBoundingClientRect().width, popout: isPopout() }
+          : {};
         persistBox(el, key, extra);
         return;
       }
@@ -228,16 +308,24 @@
       try { el.releasePointerCapture(ev.pointerId); } catch (e) {}
       if (key === HUD_KEY) {
         const nowRail = overRail(el);
-        if (nowRail && el.classList.contains("r3d-hud--free")) {
-          setHudMode(el, false);
+        if (nowRail && (el.classList.contains("r3d-hud--free") || isPopout())) {
+          dockHud();
         } else if (!nowRail && leaving && !el.classList.contains("r3d-hud--free")) {
           setHudMode(el, true);
         } else {
           persistBox(el, key, {
             free: el.classList.contains("r3d-hud--free"),
+            popout: isPopout(),
             size: el.getBoundingClientRect().width,
           });
         }
+        return;
+      }
+      if (key === "modes") {
+        const r = el.getBoundingClientRect();
+        const pos = clampPos(el, r.left, r.top);
+        applyPos(el, pos);
+        save(key, { left: pos.left, top: pos.top }, true);
         return;
       }
       persistBox(el, key);
@@ -255,13 +343,135 @@
     });
   }
 
-  function boot() {
-    document.querySelectorAll("[data-overlay-drag]").forEach(function (el) {
-      makeDraggable(el);
+  function bindHudButtons() {
+    document.querySelectorAll("[data-testid='r3d-popout']").forEach(function (btn) {
+      if (btn._reachyPop) return;
+      btn._reachyPop = true;
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        popoutHud();
+      });
+    });
+    document.querySelectorAll("[data-testid='r3d-dock']").forEach(function (btn) {
+      if (btn._reachyDock) return;
+      btn._reachyDock = true;
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        dockHud();
+      });
+    });
+    const ghost = document.getElementById("reachy-3d-dock");
+    if (ghost && !ghost._reachyDock) {
+      ghost._reachyDock = true;
+      ghost.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        dockHud();
+      });
+    }
+  }
+
+  var MAIN_VIEW_STORE = "reachy-main-view";
+
+  function readMainView() {
+    var attr = "";
+    try { attr = document.documentElement.getAttribute("data-main-view") || ""; } catch (e) {}
+    if (attr === "avatar" || attr === "camera") return attr;
+    try {
+      if (localStorage.getItem(MAIN_VIEW_STORE) === "avatar") return "avatar";
+    } catch (e) {}
+    return "camera";
+  }
+
+  function writeMainView(name) {
+    var next = name === "avatar" ? "avatar" : "camera";
+    try { document.documentElement.setAttribute("data-main-view", next); } catch (e) {}
+    try { localStorage.setItem(MAIN_VIEW_STORE, next); } catch (e) {}
+    return next;
+  }
+
+  function syncSwapButtons(view) {
+    var avatarMain = view === "avatar";
+    var title = avatarMain
+      ? "Swap: make webcam the main view"
+      : "Swap: make avatar the main view";
+    var label = avatarMain ? "Webcam" : "Avatar";
+    document.querySelectorAll("[data-swap-main-view]").forEach(function (btn) {
+      btn.setAttribute("title", title);
+      btn.setAttribute("aria-label", title);
+      btn.setAttribute("aria-pressed", avatarMain ? "true" : "false");
+      var lab = btn.querySelector(".view-swap__label");
+      if (lab) lab.textContent = label;
     });
   }
 
+  function placeMainView(name) {
+    var main = document.querySelector("[data-view-slot='main']");
+    var side = document.querySelector("[data-view-slot='side']");
+    var camera = document.querySelector("[data-testid='glance-camera']");
+    var avatar = document.getElementById("reachy-3d-hud");
+    if (!main || !side || !camera || !avatar) return;
+    var view = name === "avatar" ? "avatar" : "camera";
+    if (view === "avatar") {
+      if (avatar.parentElement !== main) main.appendChild(avatar);
+      if (camera.parentElement !== side) side.appendChild(camera);
+    } else {
+      if (camera.parentElement !== main) main.appendChild(camera);
+      if (avatar.parentElement !== side) side.appendChild(avatar);
+    }
+    syncSwapButtons(view);
+    try { window.dispatchEvent(new Event("resize")); } catch (e) {}
+  }
+
+  function applyMainView() {
+    placeMainView(writeMainView(readMainView()));
+  }
+
+  function toggleMainView() {
+    placeMainView(writeMainView(readMainView() === "avatar" ? "camera" : "avatar"));
+  }
+
+  function bindSwapButtons() {
+    document.querySelectorAll("[data-swap-main-view]").forEach(function (btn) {
+      if (btn._reachySwap) return;
+      btn._reachySwap = true;
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        toggleMainView();
+      });
+    });
+  }
+
+  function boot() {
+    applyMainView();
+    bindSwapButtons();
+    if (isKiosk()) {
+      dockHud();
+      return;
+    }
+    document.querySelectorAll("[data-overlay-drag]").forEach(function (el) {
+      makeDraggable(el);
+    });
+    bindHudButtons();
+  }
+
   window.reachyMakeDraggable = makeDraggable;
+  window.reachyHudPopout = {
+    pop: function () { popoutHud(); },
+    dock: function () { dockHud(); },
+    toggle: function () { if (isPopout()) dockHud(); else popoutHud(); },
+    isOn: isPopout,
+  };
+  window.reachyMainView = {
+    get: readMainView,
+    set: function (name) { placeMainView(writeMainView(name)); },
+    toggle: toggleMainView,
+    apply: applyMainView,
+  };
+  applyMainView();
+  bindSwapButtons();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", boot, { once: true });
   } else {

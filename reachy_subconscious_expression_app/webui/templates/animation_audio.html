@@ -46,7 +46,7 @@
       </span>
     </label>
     <span class="saved-flash" x-show="masterMsg" x-text="masterMsg" x-transition
-          style="font-size:12px"></span>
+          role="status" aria-live="polite" style="font-size:12px"></span>
   </div>
 </section>
 
@@ -78,8 +78,8 @@
              @change="setPickFilter('sound')"
              data-testid="pick-filter-sound"> Sound-allowed only
     </label>
-    <span class="saved-flash" x-show="pickMsg" x-text="pickMsg" x-transition></span>
-    <span class="t-danger" style="font-size:12px" x-show="err" x-text="err"></span>
+    <span class="saved-flash" x-show="pickMsg" x-text="pickMsg" x-transition role="status" aria-live="polite"></span>
+    <span class="t-danger" style="font-size:12px" x-show="err" x-text="err" role="status" aria-live="polite"></span>
   </div>
   <div class="meta" style="margin-top:8px;font-size:12px" data-testid="animation-audio-counts">
     <span x-text="counts.with_sound + ' with sound'"></span>

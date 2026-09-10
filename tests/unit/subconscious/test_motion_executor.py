@@ -325,8 +325,12 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     """The ``stand_up_straight`` marker squares to the neutral posture via one
     ``goto_target`` — level head (pitch 0), symmetric antenna splay [-a, +a],
     facing forward (yaw 0) — using the SDK's real API (no recorded primitive)."""
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
     from reachy_subconscious_expression_app.guard import settings as gs
 
+    monkeypatch.setattr(antenna_mod, "HARD_DISABLE", False)
+    monkeypatch.setattr(antenna_mod, "ANTENNA_LISTENING_FILE", tmp_path / "antenna-listening")
+    antenna_mod.set_enabled(True)
     monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
     monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
 
@@ -342,6 +346,55 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
     assert kw["body_yaw"] == 0.0              # facing forward
     assert kw["head"].shape == (4, 4)         # a real head pose was built
     fake_reachy.play_move.assert_not_called()
+
+
+def test_nudge_pose_body_yaw_carries_world_look(monkeypatch, fake_reachy, tmp_path):
+    """Base yaw is torso. World look = body + neck-relative head yaw so the
+    face turns with the body instead of the Stewart stealing the yaw."""
+    import math
+    import reachy_mini.utils as rmu
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
+    from reachy_subconscious_expression_app.core import motor_nudge as mn
+
+    pose_file = tmp_path / "nudge-pose.json"
+    monkeypatch.setattr(mn, "POSE_FILE", pose_file)
+    monkeypatch.setattr(antenna_mod, "allow_writes", lambda: False)
+    mn.write_pose({**mn.zero_pose(), "body_yaw": 20.0, "head_yaw": 5.0})
+
+    captured = {}
+
+    def fake_chp(**kwargs):
+        captured.update(kwargs)
+        import numpy as np
+        return np.eye(4)
+
+    monkeypatch.setattr(rmu, "create_head_pose", fake_chp)
+
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["nudge_pose"])
+    execute_desire(d, fake_reachy, _stub_registry())
+    fake_reachy.goto_target.assert_called_once()
+    kw = fake_reachy.goto_target.call_args.kwargs
+    assert abs(kw["body_yaw"] - math.radians(20.0)) < 1e-6
+    assert captured.get("yaw") == 25.0
+    assert captured.get("degrees") is True
+
+
+def test_stand_up_straight_omits_antennas_when_hard_disabled(monkeypatch, fake_reachy, tmp_path):
+    from reachy_subconscious_expression_app.behaviours import antenna as antenna_mod
+    from reachy_subconscious_expression_app.guard import settings as gs
+
+    monkeypatch.setattr(antenna_mod, "HARD_DISABLE", True)
+    monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
+    monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
+
+    reg = _stub_registry()
+    d = MotionDesire(source="reaction", intent="calm", intensity=0.2,
+                     primitives=["stand_up_straight"])
+    execute_desire(d, fake_reachy, reg)
+    kw = fake_reachy.goto_target.call_args.kwargs
+    assert "antennas" not in kw
+    assert kw["body_yaw"] == 0.0
 
 
 def test_stand_up_straight_with_no_reachy_returns_none(monkeypatch, tmp_path):
@@ -376,6 +429,28 @@ def test_stand_up_straight_goto_target_failure_is_swallowed(monkeypatch, fake_re
     assert plan is None
     fake_reachy.goto_target.assert_called_once()
     fake_reachy.play_move.assert_not_called()
+
+
+def test_urgent_broadcast_pauses_then_resumes_media(monkeypatch, fake_reachy):
+    calls = []
+    monkeypatch.setattr(
+        motion_executor, "_max_volume_for_urgent", lambda: calls.append("vol"))
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.integrations.urgent_media.pause_if_playing",
+        lambda: calls.append("pause") or True,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.integrations.urgent_media.resume_if_paused",
+        lambda was: calls.append(("resume", was)),
+    )
+    monkeypatch.setattr(motion_executor, "_speak_only", lambda d: calls.append("speak"))
+    d = MotionDesire(
+        source="reaction", intent="alert", intensity=0.8,
+        announce_text="walk poopy", urgent_broadcast=True,
+        primitives=["welcoming1"],
+    )
+    execute_desire(d, fake_reachy, _stub_registry(), tts_only=True)
+    assert calls == ["vol", "pause", "speak", ("resume", True)]
 
 
 def test_log_activity_failure_does_not_break_execute(monkeypatch, fake_reachy):

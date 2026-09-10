@@ -223,6 +223,15 @@ class Detection:
 # ---------------------------------------------------------------------------
 
 
+def _vision_budget_allows() -> bool:
+    """False when Sleep holds the wakeword RAM stack."""
+    try:
+        from ..core.feature_budget import VISION, can_load
+        return can_load(VISION)
+    except Exception:
+        return True
+
+
 def _default_yolo_loader() -> Callable[[np.ndarray], list[Detection]]:
     """Build and return a YOLOv8n inference callable.
 
@@ -391,6 +400,24 @@ class TieredDetector:
         ]
         return _merge(haar, yolo)
 
+    def release_yolo(self) -> None:
+        """Drop the cached YOLO infer callable so Sleep can load wake models.
+
+        Does not flip ``_yolo_failed`` — a later Active/Guard enter may
+        retry. Haar cascades stay (cheap). Safe if never loaded.
+        """
+        if self._yolo_infer is None:
+            self._yolo_tried = False
+            return
+        self._yolo_infer = None
+        self._yolo_tried = False
+        try:
+            import gc
+            gc.collect()
+        except Exception:
+            pass
+        log.info("guard.vision: YOLO weights released (wakeword budget)")
+
     # -- internals ---------------------------------------------------------
 
     def _haar_pass(self, frame_bgr: np.ndarray) -> list[Detection]:
@@ -452,6 +479,9 @@ class TieredDetector:
         if self._yolo_infer is not None:
             return self._yolo_infer
         if self._yolo_failed:
+            return None
+        if not _vision_budget_allows():
+            log.info("guard.vision: skip YOLO load (wakeword holds RAM)")
             return None
         if self._yolo_tried and self._yolo_infer is None:
             # Tried, got None back without raising — treat as unavailable.

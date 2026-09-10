@@ -1,6 +1,6 @@
 # STATUS
 
-Last updated: 2026-08-14
+Last updated: 2026-08-27
 
 ## Live deploy
 
@@ -11,12 +11,12 @@ Last updated: 2026-08-14
 
 | Git | State |
 |-----|--------|
-| Branch | **`master`** (makeover was squash-merged here as `1fa6ba0`; later kiosk/overlay work is **uncommitted** on this working tree) |
+| Branch | **`fix/token-burn-27aug`** (cut from master). Token-burn tip `f2c9f88` plus local ports (hf_token refuse-sk-, catalog honesty). |
 | Remote | `github` → private `matthewhand/reachy-subconscious-expression-app` |
 | Auth | Working (`gh` HTTPS credential helper) |
-| Tip (committed) | `1fa6ba0` feat(webui): makeover — kiosk Simple, look-at seek, antenna hold |
-| Working tree | Overlay drag/resize, sensor strip, leave-Sleep look-ahead, compact exclusive popups — **not committed** |
-| GitHub | **Not pushed.** `github/master` still `6b8ee64`. |
+| Tip (committed) | `37c127b` LiteLLM base_url required; `f2c9f88` HF realtime uses HF_TOKEN only. Suite ~3,798 collected — green is **on-device only**, not hermetic off-robot. |
+| Working tree | Honesty + reject-sk- ports on this branch (do not merge GitHub PR #2/#3; they were review/port sources). |
+| GitHub | `github/fix/token-burn-27aug` was `f2c9f88`. `github/master` is a different line. Do not merge PRs unless asked. |
 
 ## Operator WebUI (truthful IA)
 
@@ -25,8 +25,8 @@ Last updated: 2026-08-14
 | Home | `/glance` — Simple defaults to **kiosk** (`data-stage=kiosk` without `?stage=`) |
 | Spectrum | One header chip flips Simple ↔ Full in place (`reachy-ui-density`; Full is the old Operate HUD). Setup is the gear — no 3-segment popup |
 | Hero | Camera poster on Simple kiosk (fresh `/camera/latest.jpg` when there is one) **plus** a 3D pose HUD (right rail; drag off-rail to enlarge). Spectra + Volume strip under the stream (RMS/class bands — not FFT). Full 3D in Operate / Puppet-as-stage / faceplate |
-| Sleep | Sleep↔Active on the mode strip; **Wake-up Off/On** is an optional overlay (`sleep-wakeup-toggle`). Off = no wake word / no mic. Leaving Sleep stands Mini upright, looking ahead |
-| Simple Guard/Puppet | Mode strip is Sleep / Active / Guard (same size). Puppet is navbar overlay only (marionette icon), not a fourth tile. Simple kiosk hides catalog / second stream / inject-sim. Gallery stays Operate/Settings |
+| Sleep | Sleep↔Active on the mode strip. No navbar wake toggle. Wake = physical wake words (if listening) or operator Active. Leaving Sleep stands Mini upright, looking ahead |
+| Simple Guard/Puppet | Mode strip is still Sleep / Active / Guard **plus a fourth Puppet tile** (`mode-puppet`). Puppet is also a left slideout + navbar marionette. Navbar wake toggle is gone; **`dock-wake-toggle` remains** in the kiosk sensor dock. Simple kiosk hides catalog / second stream / inject-sim. |
 | Hang up | Only while `conscious.alive` / session / speaking — not mere LISTENING |
 | E-STOP | Always. Red only for kill. `killMotors` unchanged |
 | Overview tab | **Retired** — strip in chrome only |
@@ -46,7 +46,7 @@ Last updated: 2026-08-14
 - Under 900px, Wake-up / Puppet / Guard tools / avatar are exclusive. Sleep opens Wake-up, Guard opens guard actions, Active opens Puppet. If Puppet is already open it stays open in Sleep or Guard until you dismiss it. Mode strip stays available.
 
 ### 2026-08-14 — Every overlay is optional
-- Navbar has matching icon toggles for modes, Wake-up, Puppet, and the 3D avatar. Off hides that popup; on brings it back. Defaults: modes / wake-up / avatar on, Puppet off until you open it.
+- Navbar has icon toggles for modes, Puppet (left slideout), and the 3D avatar. No wake toggle. Defaults: modes / avatar on, Puppet off until you open it.
 
 ### 2026-08-14 — Wake-up, Puppet, and modes move and rescale
 - Mode strip, Wake-up, and Puppet drag around the window (grab the bar / title; mode buttons and Off/On / Fire still click). Corner grip resizes; size and place persist.

@@ -58,7 +58,7 @@ reachy_subconscious_expression_app = "reachy_subconscious_expression_app.main:Re
 include = ["reachy_subconscious_expression_app*"]
 
 [tool.setuptools.package-data]
-reachy_subconscious_expression_app = ["webui/templates/*.html", "webui/static/*", "webui/data/**/*"]
+reachy_subconscious_expression_app = ["webui/templates/**/*.html", "webui/static/**/*", "webui/data/**/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

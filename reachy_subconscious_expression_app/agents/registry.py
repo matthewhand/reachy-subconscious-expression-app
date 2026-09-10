@@ -1,10 +1,7 @@
-"""M34 — Agent selection + enabled-state persistence.
+"""M34 — Agent selection + enabled-state persistence (Multi-Hermes support).
 
-UX rule per the user: setting env vars for an agent IMPLIES it's
-configured + toggled on by default; the user can disable it from the
-UI even if it's configured. Conversely, an unconfigured agent CAN
-still be the selected backend (it just errors on submit) — useful for
-proving the UI wiring before injecting the real env vars.
+UX rule: setting env vars for an agent IMPLIES it is configured + toggled
+on by default; the user can disable or pick any agent from the UI.
 """
 
 from __future__ import annotations
@@ -27,23 +24,46 @@ DEFAULT_STATE_FILE = (
 
 
 def _all_agents() -> dict[str, Agent]:
-    """Construct the full agent set. Order matters for default-selection:
-    if 'hermes' is configured, it wins over 'none'."""
+    """Construct the full agent set."""
     from .hermes import HermesAgent
     return {
         "none": NoAgent(),
-        "hermes": HermesAgent(),
+        "hermes": HermesAgent(
+            name="hermes",
+            url_env="HERMES_URL",
+            key_env="HERMES_API_KEY",
+            description="Default Hermes agent (points to primary Hermes instance).",
+        ),
+        "hermes_core": HermesAgent(
+            name="hermes_core",
+            url_env="HERMES_CORE_URL",
+            key_env="HERMES_CORE_API_KEY",
+            description="Primary Hermes Core (10.0.0.30) with 10 MCP tools (OpenSwarm, Home Assistant, Notion, Asana, WordPress, VirusTotal, WolframAlpha, Brave search, Kanban, Notes).",
+        ),
+        "hermes_secondary": HermesAgent(
+            name="hermes_secondary",
+            url_env="HERMES_SECONDARY_URL",
+            key_env="HERMES_SECONDARY_API_KEY",
+            description="Secondary Hermes (10.0.0.36) for auxiliary processing, DevOps, and second opinions.",
+        ),
     }
 
 
 def list_agents() -> list[dict]:
-    """For the WebUI: each agent's name + configured-state + enabled-state."""
+    """For the WebUI: each agent's name + description + configured-state + enabled-state."""
     state = _read_state()
     rows = []
     for name, agent in _all_agents().items():
         configured = agent.is_configured()
+        desc = getattr(agent, "description", "")
+        if not desc:
+            if name == "none":
+                desc = "null backend — submit() always errors. Use to disable agents entirely."
+            elif name == "hermes":
+                desc = "Default Hermes agent alias (POST /v1/runs)."
         rows.append({
             "name": name,
+            "description": desc,
             "configured": configured,
             # Effective enabled: explicit override wins; default = configured.
             "enabled": state.get("enabled", {}).get(name, configured),
@@ -57,11 +77,6 @@ def selected_agent() -> Agent:
       1. explicit `selected` in state file IF the user hasn't disabled it
       2. else: first agent that is_configured AND default-enabled
       3. else: 'none'
-
-    The disabled-selected case (user picked an agent then toggled it off
-    in the UI) intentionally falls through to step 2 rather than returning
-    the disabled agent — picking a disabled backend would surprise the
-    user when submit() errors with "agent X is disabled."
     """
     agents = _all_agents()
     state = _read_state()
@@ -71,16 +86,15 @@ def selected_agent() -> Agent:
     if selected_name and not is_enabled(selected_name):
         log.info("selected agent %r is disabled; falling back to auto-pick",
                  selected_name)
-    # Auto-pick: hermes wins over none if configured + enabled
-    for name in ("hermes", "none"):
-        if agents[name].is_configured() and is_enabled(name):
+    # Auto-pick priority: hermes -> hermes_core -> hermes_secondary -> none
+    for name in ("hermes", "hermes_core", "hermes_secondary", "none"):
+        if name in agents and agents[name].is_configured() and is_enabled(name):
             return agents[name]
     return agents["none"]
 
 
 def is_enabled(name: str) -> bool:
-    """Per-agent enabled state. Default: True if configured, else False
-    (so an unconfigured agent doesn't auto-enable)."""
+    """Per-agent enabled state."""
     state = _read_state()
     explicit = state.get("enabled", {})
     if name in explicit:

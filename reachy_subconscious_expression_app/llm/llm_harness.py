@@ -348,19 +348,28 @@ async def _llm_flow(*, tools, prompt, persona, instructions_txt, dry_run) -> int
         log.error("OPENAI_API_KEY not set; either set it or use --dry-run")
         return 3
     model = os.environ.get("MODEL_NAME") or "gpt-4o-mini"
-    base_url = os.environ.get("OPENAI_BASE_URL")
+    # OPENAI_API_KEY is LiteLLM-only on this robot. Never default the
+    # SDK to api.openai.com (that 401s and leaks the proxy token).
+    base_url = (
+        (os.environ.get("OPENAI_BASE_URL") or "").strip()
+        or (os.environ.get("OPENAI_API_BASE") or "").strip()
+    )
+    if not base_url:
+        log.error(
+            "OPENAI_BASE_URL not set; OPENAI_API_KEY is LiteLLM-only — "
+            "refusing to call api.openai.com. Set OPENAI_BASE_URL or use --dry-run"
+        )
+        return 3
     try:
         from openai import AsyncOpenAI
     except ImportError:
         log.error("openai SDK not installed")
         return 3
 
-    kwargs = {"api_key": api_key}
-    if base_url:
-        kwargs["base_url"] = base_url
+    kwargs = {"api_key": api_key, "base_url": base_url}
     client = AsyncOpenAI(**kwargs)
 
-    log.info("calling %s @ %s", model, base_url or "api.openai.com")
+    log.info("calling %s @ %s", model, base_url)
     resp = await client.chat.completions.create(
         model=model,
         messages=[

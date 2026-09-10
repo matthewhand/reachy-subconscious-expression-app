@@ -199,6 +199,40 @@ def test_pick_filter_persists():
         aa.set_pick_filter("loud")
 
 
+def test_play_sound_for_mutes_during_chat(monkeypatch):
+    aa.set_sound_enabled(True)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.core.live_contracts.read_guardian_state",
+        lambda path=None: {"state": "LISTENING", "guard_mode_engaged": False},
+    )
+    assert aa.play_sound_for("laughing1") is False
+    assert aa.play_sound_for("laughing1", context="guard_detect") is True
+
+
+def test_play_sound_for_allows_active_idle(monkeypatch):
+    aa.set_sound_enabled(True)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.core.live_contracts.read_guardian_state",
+        lambda path=None: {"state": "IDLE", "guard_mode_engaged": False},
+    )
+    assert aa.play_sound_for("laughing1") is True
+
+
+def test_play_sound_for_mutes_sleep_and_guard_unless_detect(monkeypatch):
+    aa.set_sound_enabled(True)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.core.live_contracts.read_guardian_state",
+        lambda path=None: {"state": "SLEEPING", "guard_mode_engaged": False},
+    )
+    assert aa.play_sound_for("laughing1") is False
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.core.live_contracts.read_guardian_state",
+        lambda path=None: {"state": "IDLE", "guard_mode_engaged": True},
+    )
+    assert aa.play_sound_for("laughing1") is False
+    assert aa.play_sound_for("laughing1", context="guard_detect") is True
+
+
 def test_play_move_gate_honors_sound_off(monkeypatch, tmp_path):
     """Shipped motion_executor path passes sound= to play_move and diaries it."""
     from reachy_subconscious_expression_app.subconscious import motion_executor as me

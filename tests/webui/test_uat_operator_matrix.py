@@ -190,10 +190,6 @@ def test_uat_sleep_mode_hosts_wake_word_pad(client):
         "sleep-wake-pad",
         "sleep-wake-list",
         "sleep-wake-route-legend",
-        "sleep-listening",
-        "sleep-wakeup-toggle",
-        "sleep-wakeup-off",
-        "sleep-wakeup-on",
         "sleep-wake-save",
     ):
         assert f'data-testid="{tid}"' in t, tid

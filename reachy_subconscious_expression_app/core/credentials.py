@@ -134,9 +134,16 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     CredentialSpec("HF_TOKEN", "Hugging Face token",
                    "Auth for the realtime + expression LLMs on the HF router.",
                    example="hf_..."),
-    CredentialSpec("OPENAI_API_KEY", "OpenAI API key",
-                   "Auth for the conv app's OpenAI Realtime backend.",
+    CredentialSpec("OPENAI_API_KEY", "LiteLLM proxy key (OPENAI_API_KEY)",
+                   "Bearer for the custom LiteLLM proxy ONLY. Never used for "
+                   "HF realtime or the HF router — those take HF_TOKEN, and "
+                   "sk- keys are refused there. Not an api.openai.com key.",
                    example="sk-..."),
+    CredentialSpec("OPENAI_BASE_URL", "LiteLLM proxy base URL",
+                   "Required with OPENAI_API_KEY. This robot's proxy is "
+                   "open-litellm.fly.dev — never default to api.openai.com.",
+                   sensitive=False,
+                   example="https://open-litellm.fly.dev/v1"),
     CredentialSpec("GEMINI_API_KEY", "Gemini API key",
                    "Auth for the conv app's Gemini Live backend.",
                    example="AIza..."),
@@ -150,11 +157,11 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     # Guard vision deep-pass (M99) — user-provided OpenAI-vision endpoint.
     CredentialSpec("VISION_LLM_URL", "Guard vision deep-pass URL",
                    "OpenAI-vision-compatible base URL for the guard deep pass "
-                   "(Ollama /v1, OpenRouter, or any OpenAI-vision API).",
-                   sensitive=False, example="http://10.0.0.30:11434/v1"),
+                   "(OpenAI, OpenRouter, or a LAN Ollama /v1).",
+                   sensitive=False, example="https://api.openai.com/v1"),
     CredentialSpec("VISION_LLM_MODEL", "Guard vision deep-pass model",
-                   "Vision model name at that endpoint (e.g. llava, qwen2-vl, "
-                   "gpt-4o-mini).", sensitive=False, example="llava"),
+                   "Vision model name at that endpoint (e.g. gpt-4o-mini, "
+                   "llava, qwen2-vl).", sensitive=False, example="gpt-4o-mini"),
     CredentialSpec("VISION_LLM_KEY", "Guard vision deep-pass key",
                    "Bearer for the deep-pass endpoint. Optional — a LAN Ollama "
                    "needs none; OpenRouter/OpenAI require one.",
@@ -185,11 +192,23 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     CredentialSpec("MQTT_PASSWORD", "MQTT password",
                    "Password for MQTT broker.", example="…"),
     # Agents
-    CredentialSpec("HERMES_URL", "Hermes API URL",
-                   "Base URL of the Hermes API server (M34).",
-                   sensitive=False, example="http://10.0.0.30"),
-    CredentialSpec("HERMES_API_KEY", "Hermes API key",
-                   "Bearer for Hermes runs (optional during integration).",
+    CredentialSpec("HERMES_CORE_URL", "Hermes Core API URL",
+                   "Base URL of the primary Hermes Core server (10.0.0.30:8642).",
+                   sensitive=False, example="http://10.0.0.30:8642"),
+    CredentialSpec("HERMES_CORE_API_KEY", "Hermes Core API key",
+                   "Bearer token for Hermes Core runs.",
+                   example="…"),
+    CredentialSpec("HERMES_SECONDARY_URL", "Hermes Secondary API URL",
+                   "Base URL of the secondary Hermes server (10.0.0.36:8642).",
+                   sensitive=False, example="http://10.0.0.36:8642"),
+    CredentialSpec("HERMES_SECONDARY_API_KEY", "Hermes Secondary API key",
+                   "Bearer token for Hermes Secondary runs.",
+                   example="…"),
+    CredentialSpec("HERMES_URL", "Hermes Default URL (alias)",
+                   "Default Hermes API URL fallback.",
+                   sensitive=False, example="http://10.0.0.30:8642"),
+    CredentialSpec("HERMES_API_KEY", "Hermes Default API key (alias)",
+                   "Default Hermes API key fallback.",
                    example="…"),
     # Plex
     CredentialSpec("PLEX_URL", "Plex server base URL",

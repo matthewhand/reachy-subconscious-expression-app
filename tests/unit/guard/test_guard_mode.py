@@ -13,6 +13,7 @@ import threading
 import time
 
 import pytest
+from pathlib import Path
 
 import reachy_subconscious_expression_app.guardian.orchestrator as _orch
 import reachy_subconscious_expression_app.core.live_contracts as live_contracts
@@ -39,6 +40,14 @@ class RecordingHook(ConsciousHook):
 
     def stop(self) -> None:
         self.events.append("stop")
+
+
+@pytest.fixture(autouse=True)
+def _no_guard_alert_synth(monkeypatch):
+    """ENTER guard now ensures the pre-synth bank; do not invoke piper here."""
+    monkeypatch.setattr(
+        Guardian, "ensure_guard_alert_cache", lambda self: False,
+    )
 
 
 @pytest.fixture
@@ -1087,16 +1096,18 @@ def test_controls_grouped_into_automation_and_live_aim():
     from fastapi.testclient import TestClient
     from reachy_subconscious_expression_app.webui import server
     t = _guard_html(TestClient(server.app))
-    assert 'data-testid="guard-group-automation"' in t
-    assert 'data-testid="guard-group-liveaim"' in t
+    # the retired Guard tab had explicit group wrappers; the Operating Mode
+    # panel keeps three control clusters instead
+    for tid in ("guard-zone-controls", "guard-patrol-hold", "guard-head-pitch"):
+        assert f'data-testid="{tid}"' in t, tid
 
 
 def test_idle_hint_and_aim_readout_present():
     from fastapi.testclient import TestClient
     from reachy_subconscious_expression_app.webui import server
     t = _guard_html(TestClient(server.app))
-    # explains why live controls are greyed out when guard is idle
-    assert 'data-testid="guard-liveaim-idle-hint"' in t
-    assert "engaged !== true" in t
-    # the dial caption now reports both yaw and pitch
-    assert 'data-testid="guard-aim-readout"' in t
+    # live controls grey out when guard is idle, and the pan message explains why
+    assert ':disabled="!guardEngaged' in t
+    assert "Pan when engaged" in t
+    assert 'data-testid="guard-pan-msg"' in t
+    assert 'data-testid="guard-pitch-msg"' in t

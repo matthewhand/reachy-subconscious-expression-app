@@ -201,3 +201,24 @@ def cached_keys() -> list[tuple[str, str]]:
     """Snapshot of currently-cached ``(text, voice)`` keys. For diagnostics."""
     with _LOCK:
         return list(_WAKE_GREETING_CACHE.keys())
+
+
+def ensure_cached(
+    phrases: Iterable[str],
+    voice: str,
+    *,
+    synth_fn: Callable[[str, str], Optional[Path]],
+    base: Path | None = None,
+) -> dict[tuple[str, str], Path]:
+    """Like :func:`prebuild_wake_cache` but skips phrases already on disk.
+
+    Used by the guard-alert bank so a phrase-set edit only re-synths the
+    new lines and never wipes wake greetings.
+    """
+    missing = [
+        p for p in phrases
+        if p and get_cached_wav(p, voice, base=base) is None
+    ]
+    if not missing:
+        return {}
+    return prebuild_wake_cache(missing, voice, synth_fn=synth_fn, base=base)

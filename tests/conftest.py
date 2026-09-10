@@ -62,16 +62,33 @@ def _isolate_announce_marker(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def _isolate_tts_voice_file(monkeypatch, tmp_path):
-    """Redirect announcement voice file so persona-switch tests never write
-    the operator's real ``~/.local/state/reachy/tts-voice.txt``.
+    """Redirect announcement voice + engine files so tests never write
+    the operator's real ``~/.local/state/reachy/tts-voice.txt`` /
+    ``tts-engine.txt``.
 
-    ``VOICE_CONFIG_FILE`` is bound at import; monkeypatch the module attr.
+    Both paths are bound at import; monkeypatch the module attrs.
+    Issue #11 upgrade/downgrade calls ``set_selection`` and would otherwise
+    flip the live robot's TTS engine.
     """
     try:
         from reachy_subconscious_expression_app.tts import engines as tts_engines
         monkeypatch.setattr(
             tts_engines, "VOICE_CONFIG_FILE", tmp_path / "tts-voice.txt",
         )
+        monkeypatch.setattr(
+            tts_engines, "ENGINE_CONFIG_FILE", tmp_path / "tts-engine.txt",
+        )
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _isolate_chat_gate(monkeypatch, tmp_path):
+    """Redirect the host-only chat gate so tests never write the live file
+    and /wake conversation=true stays default ON."""
+    try:
+        from reachy_subconscious_expression_app.webui import chat_gate
+        monkeypatch.setattr(chat_gate, "CHAT_FILE", tmp_path / "chat-enabled")
     except Exception:
         pass
 
@@ -117,6 +134,12 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     # llm.health) would otherwise write the LIVE robot's health file and make
     # the dashboard chip show stale test outcomes. Redirect per-test.
     monkeypatch.setenv("REACHY_LLM_HEALTH_FILE", str(tmp_path / "llm-health.json"))
+    # Issue #11 — provider-mode file. Upgrade/downgrade tests write it; prepare_hf
+    # reads it. Without this, a leftover saas mode on the live robot would flip
+    # HF-force tests, and a test run would clobber the operator's persisted mode.
+    monkeypatch.setenv(
+        "REACHY_PROVIDER_MODE_FILE", str(tmp_path / "provider-mode.json")
+    )
     monkeypatch.setenv("REACHY_LOOK_AT_RESULT_FILE", str(tmp_path / "look-at-result.json"))
     monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-at-request.json"))
     monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "camera-frame.jpg"))
@@ -364,3 +387,17 @@ def _isolate_ftp_integration(monkeypatch, tmp_path):
         "FTP_REMOTE_DIR", "FTP_TLS", "FTP_ENABLED",
     ):
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_feature_budget():
+    """Wakeword XOR vision token must not leak across tests.
+
+    Guardian sleep/wake now acquire the exclusive RAM stack. A leftover
+    ``WAKEWORD`` holder would make a later vision test skip YOLO.
+    """
+    from reachy_subconscious_expression_app.core import feature_budget
+
+    feature_budget.reset()
+    yield
+    feature_budget.reset()

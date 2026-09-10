@@ -185,12 +185,30 @@ def test_robot_3d_js_applies_kinematics_head_z_offset():
     js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
     assert "HEAD_Z_OFFSET" in js
     assert "0.177" in js
-    assert "invHeadFrame" in js or "inv(T_xl" in js
+    assert "invHeadFrame" in js
     assert "applyHeadPose" in js
     assert "restZ" in js
     assert "HEAD_LOCK_TRANSLATION" in js
     # Absolute placement, not restLocal · P (the old path that baked in tree-zero height).
     assert "restLocal" not in js
+
+
+def test_robot_3d_js_aims_stewart_rods_at_head_plate():
+    """Stewart motor horns follow streamed angles; rods span horn → plate."""
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "STEWART_LEG_SPEC" in js
+    assert "bindStewartLegs" in js
+    assert "aimStewartRods" in js
+    assert "passive_1_link_x" in js
+    assert "closing_1_2" in js
+    assert "stewart_link_rod_6" in js
+    assert "setFromUnitVectors" in js
+    # Live pose path used to skip motor angles, which parked the rods.
+    handler = js[js.find("Pose the head plate from head_pose"): js.find("ws.addEventListener('close'")]
+    assert "applyHeadJoints(robot, jp.head)" in handler
+    assert "aimStewartRods(stewartLegs)" in handler
+    sleep = js[js.find("function applySleepSample"): js.find("function tickSleep")]
+    assert "aimStewartRods(stewartLegs)" in sleep
 
 
 def test_robot_3d_js_uses_high_rate_joints_socket():
@@ -199,6 +217,26 @@ def test_robot_3d_js_uses_high_rate_joints_socket():
     assert "/ws/joints" in js
     # Prefer dedicated feed; allow legacy signals.joint_positions as fallback parser.
     assert "joint_positions" in js
+
+
+def test_robot_3d_js_plays_avatar_preview_frames():
+    """Preview drives the 3D head from sampled frames, not the motor queue."""
+    js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
+    assert "window.reachyPlayPreview" in js
+    assert "window.reachyStopPreview" in js
+    assert "function startPreview" in js
+    assert "followPos: true" in js
+    assert "if (previewActive()) return" in js
+    gm = (STATIC / "glance_mode.js").read_text(encoding="utf-8")
+    assert "_playAvatarPreview" in gm
+    assert "reachyPlayPreview" in gm
+    html = (
+        Path("reachy_subconscious_expression_app/webui/templates/glance.html")
+        .read_text(encoding="utf-8")
+    )
+    preview = html[html.find("express-preview-btn"): html.find("express-preview-btn") + 500]
+    assert "isPending()" not in preview
+    assert "busy ||" not in preview
 
 
 def test_robot_3d_js_click_fires_random_animation():
@@ -217,6 +255,10 @@ def test_robot_3d_js_sleep_centers_then_drops():
     assert "startSleepAnim" in js
     assert "startWakeAnim" in js
     assert "robotIsSleeping" in js
+    sleep_fn = js[js.find("function robotIsSleeping"): js.find("function resetAllJoints")]
+    assert "getAttribute('data-mode')" not in sleep_fn
+    assert "sleeping" in sleep_fn
+    assert "guardian" in sleep_fn
     assert "followPos" in js
     assert "-0.044" in js
     assert "3.05" in js
@@ -266,7 +308,7 @@ def test_robot_3d_defers_boot_until_canvas_laid_out():
     """
     js = (STATIC / "robot_3d.js").read_text(encoding="utf-8")
     assert "clientWidth > 0" in js and "clientHeight > 0" in js
-    assert "canvasLaidOut" in js or "clientWidth > 0" in js
+    assert "canvasLaidOut" in js
     # No document-level keydown boot (1–4 / H would start WebGL while hidden)
     assert "document.addEventListener('keydown'" not in js
     assert "document.addEventListener(\"keydown\"" not in js
@@ -352,7 +394,7 @@ def test_puppet_includes_3d_canvas_and_passes_live_contract(client):
     assert 'data-testid="panel-puppet"' in html
     # Bare 'three' imports in OrbitControls/URDFLoader need the importmap.
     assert 'type="importmap"' in html
-    assert '"three"' in html or '"three":' in html
+    assert '"three":' in html
     assert "/static/vendor/three/three.module.min.js" in html
     # Overlay element robot_3d.js toggles on first frame / failure.
     assert 'id="reachy-3d-overlay"' in html

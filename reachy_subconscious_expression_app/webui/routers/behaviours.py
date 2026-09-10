@@ -276,6 +276,29 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
         return JSONResponse({"ok": True, "mode": boot.mode()})
 
+    @app.get("/camera/stream", tags=["control"])
+    async def get_camera_stream() -> dict:
+        """Whether the persistent camera stream (JPEG + optional RTSP) is on.
+
+        Survives closing the WebUI. The guardian keeps publishing frames while
+        this is enabled; ffmpeg (if installed) serves ``rtsp://<host>:8554/live``.
+        """
+        from reachy_subconscious_expression_app.behaviours import camera_stream
+
+        return camera_stream.status()
+
+    @app.post("/camera/stream", tags=["control"], dependencies=_FAMILY)
+    async def set_camera_stream(body: _ListeningBody) -> JSONResponse:
+        """Enable/disable the persistent camera stream (FAMILY).
+
+        Off stops extra capture ticks and the RTSP publisher. On asks the
+        guardian to keep grabbing frames even with no browser tab open.
+        """
+        from reachy_subconscious_expression_app.behaviours import camera_stream
+
+        camera_stream.set_enabled(body.enabled)
+        return JSONResponse({"ok": True, **camera_stream.status()})
+
     @app.get("/listening", tags=["control"])
     async def get_listening() -> dict:
         """Whether the wake-word mic is live (default ON). The master switch on
@@ -293,6 +316,11 @@ def register(app) -> None:
         wake the robot from the Sleep/Wake controls instead of by voice."""
         from reachy_subconscious_expression_app.behaviours import listening
 
+        if body.enabled and listening.held_by_conversation():
+            return JSONResponse(
+                {"ok": False, "error": "wake-word locked while chat is active",
+                 "enabled": False},
+                status_code=409)
         listening.set_enabled(body.enabled)
         return JSONResponse({"ok": True, "enabled": body.enabled})
 

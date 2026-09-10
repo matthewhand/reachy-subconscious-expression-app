@@ -258,11 +258,27 @@ def _probe_agents() -> dict:
                 "detail": f"selected but unconfigured "
                           f"(set {hermes_mod.HERMES_URL_ENV})",
                 "source": source, "severity": "warn"}
-    url = hermes_mod.hermes_url() if name == "hermes" else None
-    key_note = ("key set" if hermes_mod.hermes_key() else "no key") \
-        if name == "hermes" else ""
-    detail = f"url {url}" + (f"; {key_note}" if key_note else "") \
-        if url else "configured"
+    url_val = getattr(agent, "url", None)
+    if callable(url_val):
+        url_val = url_val()
+    elif not url_val and hasattr(agent, "_url"):
+        url_val = agent._url()
+    
+    key_val = None
+    if hasattr(agent, "key") and callable(agent.key):
+        key_val = agent.key()
+    elif hasattr(agent, "_key") and callable(agent._key):
+        key_val = agent._key()
+    elif hasattr(agent, "api_key"):
+        key_val = agent.api_key() if callable(agent.api_key) else agent.api_key
+    elif hasattr(agent, "key_env"):
+        key_val = os.environ.get(agent.key_env)
+    else:
+        key_val = os.environ.get("HERMES_API_KEY")
+        
+    has_key = bool(key_val)
+    key_note = "key set" if has_key else "no key"
+    detail = f"url {url_val}" + (f"; {key_note}" if key_note else "") if url_val else "configured"
     return {"engine": "agents", "active_backend": name,
             "kind": "network", "detail": detail, "source": source}
 

@@ -214,12 +214,16 @@ def backends() -> list[Backend]:
         Backend(
             name="huggingface", label="Hugging Face (deployed)",
             needs_key=False, on_device=False, selected=(sel == "huggingface"),
-            notes="Free; uses HF's hosted realtime server. Default."
+            notes="Hosted HF realtime. Uses HF_TOKEN only (classic hf_…; "
+                  "oauth hub-cache tokens 401). Default on this robot."
         ),
         Backend(
-            name="openai", label="OpenAI Realtime",
+            name="openai", label="OpenAI-compatible Realtime",
             needs_key=True, on_device=False, selected=(sel == "openai"),
-            notes="gpt-realtime-2. Requires OPENAI_API_KEY."
+            notes="Stock OpenAI Realtime path. OPENAI_API_KEY here is a "
+                  "LiteLLM proxy bearer and MUST be paired with "
+                  "OPENAI_BASE_URL — not an api.openai.com key. Live "
+                  "deploy uses Hugging Face, not this backend."
         ),
         Backend(
             name="gemini", label="Gemini Live",
@@ -274,6 +278,14 @@ def tools_by_thread() -> dict[str, list[Tool]]:
                  "Toggle the head-track loop (M18)."),
             Tool("sleep", "sleep(reason: str)", "🤖",
                  "Tear down conscious + subconscious; wake via wake-word."),
+            Tool("delegate_to_hermes_core", "delegate_to_hermes_core(task: str) -> dict", "🔀",
+                 "Core Hermes (10.0.0.30:8642) with 10 MCP tools (OpenSwarm, Home Assistant, Notion, Asana, WordPress, VirusTotal, WolframAlpha, Brave search, Kanban, Notes)."),
+            Tool("delegate_to_hermes_secondary", "delegate_to_hermes_secondary(task: str) -> dict", "🔀",
+                 "Secondary Hermes (10.0.0.36:8642) for auxiliary / legacy DevOps automation."),
+            Tool("delegate_to_agent", "delegate_to_agent(task: str) -> dict", "🔀",
+                 "Delegate to active background AI agent (synchronous await)."),
+            Tool("submit_agent_task", "submit_agent_task(task: str) -> dict", "🔀",
+                 "Submit task asynchronously to active agent (spoken notification upon completion)."),
         ],
         "subconscious": [
             Tool("drain_desires_queue", "drain_desires_queue()", "🤖",

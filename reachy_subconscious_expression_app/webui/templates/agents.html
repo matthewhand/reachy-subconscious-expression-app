@@ -1,28 +1,77 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state_badge, section_header, collapsible, collapsible_persist_script %}
+{% from "_macros.html" import state_badge, section_header, collapsible, collapsible_persist_script, empty_state %}
 {% block content %}
 
+{# Compute initial verdict badge matching routing.probe_row and test expectations #}
+{%- set _init_badge = "error" if probe.severity == "warn" else ("unconfigured" if probe.kind in ("noop", "unavailable") else "active") -%}
+{%- set _init_label = "configured but unusable" if _init_badge == "error" else ("not configured" if _init_badge == "unconfigured" else "ready") -%}
+
 <section>
-  <h2>Agents</h2>
+  <h2>AI Agents</h2>
   <p class="muted">
-    Pluggable backend for <em>async, longer-running</em> AI tasks. The realtime conv-app stays
-    snappy; an agent run can take seconds to minutes and the result lands later — injected into
-    the live conversation if it's still going, otherwise queued as a notification the
-    subconscious announces when the robot's idle.
-  </p>
-  <p class="muted" style="font-size:12px">
-    <strong>UX rule:</strong> setting an agent's env vars in <code>.env</code> means
-    "configured" → automatically <strong>enabled</strong>. You can still disable it
-    from here without ripping env vars out. Conversely, you can <em>select</em> an
-    unconfigured agent to prove the UI wiring before injecting secrets — submit will
-    error cleanly until configured.
+    Pluggable multi-agent infrastructure for autonomous, heavy reasoning, tool-calling, and background jobs.
+    Voice conversation can delegate tasks synchronously or asynchronously to either <code>hermes_core</code> (10.0.0.30) or <code>hermes_secondary</code> (10.0.0.36).
   </p>
 </section>
 
+<!-- ===================== LIVE RUNNING AGENTS MONITOR ===================== -->
+<section style="border:1px solid rgba(0,212,255,0.4);background:rgba(0,212,255,0.05);padding:16px 20px;border-radius:8px;margin-top:16px"
+         data-testid="agents-live-monitor"
+         x-data="agentsLiveMonitor()"
+         x-init="init(); $el.addEventListener('alpine:destroy', () => destroy())"
+         @ws-state-update.window="onWs($event.detail)">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px">
+    <div style="display:flex;align-items:center;gap:8px">
+      <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#00d4ff"
+            :style="activeRuns.length > 0 ? 'animation:pulse 1.2s infinite;box-shadow:0 0 8px #00d4ff' : 'opacity:0.4'"></span>
+      <h3 style="margin:0;font-size:15px;color:var(--fg)">Live Agent Execution Monitor</h3>
+    </div>
+    <span class="chip"
+          :style="activeRuns.length > 0 ? 'background:rgba(0,212,255,0.2);color:#00d4ff;border-color:#00d4ff;font-weight:600' : 'opacity:0.6'"
+          x-text="activeRuns.length > 0 ? (activeRuns.length + ' RUNNING') : 'IDLE (no active runs)'"></span>
+  </div>
+
+  <template x-if="activeRuns.length === 0">
+    <p class="muted" style="font-size:12px;margin:4px 0 0">
+      No background agent tasks are currently executing. Trigger a query via Voice Conversation, Direct Runner, or Async Submit to monitor real-time execution status here.
+    </p>
+  </template>
+
+  <template x-if="activeRuns.length > 0">
+    <div style="margin-top:10px;overflow-x:auto">
+      <table style="width:100%;font-size:12px;border-collapse:collapse">
+        <thead>
+          <tr style="text-align:left;border-bottom:1px solid rgba(255,255,255,0.1);color:var(--muted)">
+            <th style="padding:4px 8px">Agent</th>
+            <th style="padding:4px 8px">Task Description</th>
+            <th style="padding:4px 8px">Mode</th>
+            <th style="padding:4px 8px">Elapsed</th>
+            <th style="padding:4px 8px">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="r in activeRuns" :key="r.run_id">
+            <tr style="border-bottom:1px solid rgba(255,255,255,0.05)">
+              <td style="padding:6px 8px"><strong style="color:#00d4ff" x-text="r.agent"></strong></td>
+              <td style="padding:6px 8px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" x-text="r.task"></td>
+              <td style="padding:6px 8px"><span class="chip chip--small" x-text="r.mode"></span></td>
+              <td style="padding:6px 8px;font-family:var(--mono);color:#00d4ff" x-text="(r.elapsed_s || 0) + 's'"></td>
+              <td style="padding:6px 8px">
+                <span class="badge badge--busy" style="animation:pulse 1.5s infinite" x-text="r.status"></span>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </template>
+</section>
+
+<!-- ===================== HERO / STATUS CARD ===================== -->
 <section data-testid="agents-status-card"
          x-data='{
-           "selectedName": {{ probe.active_backend | tojson }},
-           "selectedBadge": {{ (("error" if probe.severity == "warn") or ("unconfigured" if probe.kind in ("noop", "unavailable")) or "active") | tojson }},
+           "selectedName": {{ (probe.active_backend or (selected_row.name if selected_row else "none")) | tojson }},
+           "selectedBadge": {{ _init_badge | tojson }},
            "selectedConfigured": {{ (true if (selected_row and selected_row.configured) else false) | tojson }},
            "selectedEnabled": {{ (true if (selected_row and selected_row.enabled) else false) | tojson }}
          }'
@@ -32,18 +81,7 @@
   <h3 style="margin-top:0">Status</h3>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <span style="font-size:13px">Selected agent:</span>
-    <strong data-testid="agents-status-selected"><code x-text="selectedName">{{ probe.active_backend or 'none' }}</code></strong>
-    {# Verdict badge — same semantics as the Overview routing board
-       (severity/kind come from the SAME probe, routing.probe_row).
-       M108: mapped onto the unified badge vocabulary (probe logic unchanged).
-         warn               → error         (configured but unusable)
-         noop / unavailable → unconfigured  (no agent configured)
-         (else)             → active        (ready)
-       After AJAX select, selectedBadge is updated via the agent-selected event.
-       Static Jinja attrs (class/data-state/text) seed the initial server-rendered
-       state so test clients (no Alpine) can assert the badge without JS. #}
-    {%- set _init_badge = "error" if probe.severity == "warn" else ("unconfigured" if probe.kind in ("noop", "unavailable") else "active") -%}
-    {%- set _init_label = "configured but unusable" if _init_badge == "error" else ("not configured" if _init_badge == "unconfigured" else "ready") -%}
+    <strong data-testid="agents-status-selected"><code x-text="selectedName">{{ probe.active_backend or (selected_row.name if selected_row else 'none') }}</code></strong>
     <span data-testid="agents-status-badge"
           class="badge badge--state badge--{{ _init_badge }}"
           data-state="{{ _init_badge }}"
@@ -67,6 +105,73 @@
      data-testid="agents-status-detail">{{ probe.detail }}</p>
 </section>
 
+<!-- ===================== DUAL-HERMES INFRASTRUCTURE CARDS ===================== -->
+<section style="margin-top:16px">
+  {{ section_header('Hermes Agent Infrastructure', 'Dedicated endpoints with differentiated capabilities and MCP tool suites.') }}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:16px;margin-top:10px">
+
+    <!-- Core Hermes Card -->
+    <div style="border:1px solid var(--border);background:var(--bg-2);border-radius:8px;padding:16px;display:flex;flex-direction:column;justify-content:space-between">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+          <h3 style="margin:0;font-size:16px"><code>hermes_core</code></h3>
+          <span class="badge on-device">10 MCP Tools</span>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px">
+          Primary production agent host for intelligent tool orchestration, smart home controls, knowledge bases, math, and live web research.
+        </p>
+        <div style="font-family:var(--mono);font-size:11px;background:var(--bg-3);padding:8px 10px;border-radius:6px;margin-bottom:10px">
+          <div><strong>Endpoint:</strong> <code>http://10.0.0.30:8642</code></div>
+          <div><strong>Key:</strong> <code>{{ '(configured)' if hermes_core_key_present or hermes_key_present else '(unset)' }}</code></div>
+        </div>
+        <div style="font-size:11px;line-height:1.6">
+          <span class="chip chip--small">Home Assistant</span>
+          <span class="chip chip--small">WolframAlpha</span>
+          <span class="chip chip--small">Brave Search</span>
+          <span class="chip chip--small">Notion</span>
+          <span class="chip chip--small">Asana</span>
+          <span class="chip chip--small">OpenSwarm</span>
+          <span class="chip chip--small">VirusTotal</span>
+          <span class="chip chip--small">WordPress</span>
+          <span class="chip chip--small">Kanban</span>
+          <span class="chip chip--small">Notes</span>
+        </div>
+      </div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:11px;color:var(--muted)">
+        Voice Tool: <code>delegate_to_hermes_core</code>
+      </div>
+    </div>
+
+    <!-- Secondary Hermes Card -->
+    <div style="border:1px solid var(--border);background:var(--bg-2);border-radius:8px;padding:16px;display:flex;flex-direction:column;justify-content:space-between">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+          <h3 style="margin:0;font-size:16px"><code>hermes_secondary</code></h3>
+          <span class="badge badge--state badge--active">Auxiliary / DevOps</span>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px">
+          Auxiliary instance for background computations, secondary consensus/validation, DevOps workflows, and fallback tasks.
+        </p>
+        <div style="font-family:var(--mono);font-size:11px;background:var(--bg-3);padding:8px 10px;border-radius:6px;margin-bottom:10px">
+          <div><strong>Endpoint:</strong> <code>http://10.0.0.36:8642</code></div>
+          <div><strong>Key:</strong> <code>{{ '(configured)' if hermes_secondary_key_present else '(unset)' }}</code></div>
+        </div>
+        <div style="font-size:11px;line-height:1.6">
+          <span class="chip chip--small">DevOps</span>
+          <span class="chip chip--small">System Tasks</span>
+          <span class="chip chip--small">Code Refactoring</span>
+          <span class="chip chip--small">Offline Reasoning</span>
+        </div>
+      </div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);font-size:11px;color:var(--muted)">
+        Voice Tool: <code>delegate_to_hermes_secondary</code>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ===================== CONFIGURE HERMES ENVIRONMENT ===================== -->
 <section style="border:1px solid var(--border);background:var(--bg-2);
                 padding:14px 16px;border-radius:8px;margin-top:16px">
   <details data-testid="agents-env-details">
@@ -74,8 +179,10 @@
       <span class="muted" style="font-size:12px">(env vars — expand for details)</span></summary>
     <div style="font-family:var(--mono);font-size:12px;line-height:1.6;margin-top:8px">
       <div>Add to <code>{{ env_file }}</code>:</div>
-      <pre class="ascii" style="font-size:11px">{{ url_env }}=http://10.0.0.30
-{{ key_env }}=     # optional during integration; required for production</pre>
+      <pre class="ascii" style="font-size:11px">{{ url_env }}=http://10.0.0.30:8642
+{{ key_env }}=YOUR_HERMES_CORE_KEY_HERE
+{{ sec_url_env }}=http://10.0.0.36:8642
+{{ sec_key_env }}=YOUR_HERMES_SECONDARY_KEY_HERE</pre>
       <div style="margin-top:6px">
         Current detected: <code>{{ url_env }}={{ hermes_url or '(unset)' }}</code> ·
         <code>{{ key_env }}={{ '<set>' if hermes_key_present else '(unset)' }}</code>
@@ -84,6 +191,7 @@
   </details>
 </section>
 
+<!-- ===================== AVAILABLE AGENTS TABLE ===================== -->
 <section style="border:1px solid var(--border);background:var(--bg-2);
                 padding:14px 16px;border-radius:8px;margin-top:16px">
   {{ section_header('Available agents', 'Toggle enabled · pick one to select as the active backend.') }}
@@ -95,6 +203,7 @@
         <tr x-data='{
               "enabled": {{ "true" if a.enabled else "false" }},
               "selected": {{ "true" if a.selected else "false" }},
+              "toggleError": null,
               "selectError": null
             }'
             @agent-selected.window="selected = ($event.detail.name === '{{ a.name }}')">
@@ -103,7 +212,13 @@
             {% if a.name == "none" %}
               null backend — submit() always errors. Use to disable agents entirely.
             {% elif a.name == "hermes" %}
-              External Hermes API server. POST /v1/runs · SSE /v1/runs/{id}/events · GET /v1/runs/{id}
+              External Hermes API server (default legacy alias).
+            {% elif a.name == "hermes_core" %}
+              Core Hermes at 10.0.0.30:8642 with 10 MCP tools (Wolfram, HA, Brave, Notion, etc.).
+            {% elif a.name == "hermes_secondary" %}
+              Secondary Hermes at 10.0.0.36:8642 for DevOps and auxiliary tasks.
+            {% else %}
+              Custom agent backend.
             {% endif %}
           </td>
           <td>
@@ -114,34 +229,42 @@
             {% endif %}
           </td>
           <td>
-            <input type="checkbox" :checked="enabled" @change="
+            <input type="checkbox" data-testid="agent-enabled-{{ a.name }}" aria-label="Enable {{ a.name }}" :checked="enabled" @change="
               const prev = enabled;
+              toggleError = null;
               const fd = new FormData();
               fd.append('name', '{{ a.name }}');
               fd.append('enabled', $event.target.checked ? '1' : '0');
               reachyFetch('/agents/enabled', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-                .then(o => { if (o.ok) { enabled = o.body.enabled; } else { enabled = prev; } })
-                .catch(() => { enabled = prev; });
+                .then(o => {
+                  if (o.ok && o.body.ok !== false) { enabled = o.body.enabled; }
+                  else { enabled = prev; toggleError = (o.body && o.body.error) || 'toggle failed'; }
+                })
+                .catch(() => { enabled = prev; toggleError = 'request failed'; });
             ">
+            <span class="t-danger" style="font-size:11px;display:block" x-show="toggleError" x-text="toggleError" aria-live="polite"></span>
           </td>
           <td>
-            <input type="radio" name="selected_agent" :checked="selected" @change="
+            <input type="radio" name="selected_agent" data-testid="agent-select-{{ a.name }}" aria-label="Select {{ a.name }}" :checked="selected" @change="
               const prev = selected; selectError = null;
               const fd = new FormData(); fd.append('name', '{{ a.name }}');
               reachyFetch('/agents/select', { method: 'POST', body: fd })
                 .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
                 .then(o => {
                   if (o.ok && (o.body.ok === undefined || o.body.ok)) {
-                    /* optimistic, no page reload: tell every row and the status card who's selected */
                     const agentName = '{{ a.name }}';
                     window.dispatchEvent(new CustomEvent('agent-selected', { detail: { name: agentName, badge: o.body.badge, configured: {{ 'true' if a.configured else 'false' }}, enabled: enabled } }));
                   } else { selected = prev; selectError = (o.body && o.body.error) || 'select failed'; }
                 })
                 .catch(e => { selected = prev; selectError = 'request failed'; });
             ">
-            <span class="t-danger" style="font-size:11px" x-show="selectError" x-text="selectError"></span>
+            <span class="t-danger" style="font-size:11px" x-show="selectError" x-text="selectError" role="status" aria-live="polite"></span>
           </td>
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="5">{{ empty_state('No agent backends registered.', 'Agent backends are discovered from the registry at startup — add one and restart the WebUI.', testid='agents-empty') }}</td>
         </tr>
       {% endfor %}
     </tbody>
@@ -149,41 +272,101 @@
   </div>
 </section>
 
+<!-- ===================== INTERACTIVE TEST RUNNER ===================== -->
 <section style="border:1px solid var(--border);background:var(--bg-2);
                 padding:14px 16px;border-radius:8px;margin-top:16px"
          x-data='{
-  "input": "Hello — describe what you can do.",
+  "input": "Calculate 15 * 12 and explain the answer.",
+  "targetAgent": "hermes_core",
   "session": "",
   "busy": false,
+  "syncMode": true,
   "result": null
 }'>
-  {{ section_header('Submit a test run', 'Fires one run against the currently-selected agent. Returns the run handle immediately — the completion handler (subconscious thread) drives the SSE stream and routes the final output.') }}
+  {{ section_header('Interactive Agent Test Runner', 'Execute live queries against any configured agent. Supports both synchronous direct execution (await answer) and asynchronous background submission.') }}
+
+  <div style="display:flex;gap:10px;margin-bottom:8px;align-items:center;flex-wrap:wrap">
+    <label style="font-size:12px;font-weight:600">Target Agent:</label>
+    <select x-model="targetAgent" style="background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:4px 8px;border-radius:4px;font-family:var(--mono);font-size:12px">
+      <option value="hermes_core">hermes_core (10.0.0.30:8642 · 10 MCP tools)</option>
+      <option value="hermes_secondary">hermes_secondary (10.0.0.36:8642 · DevOps)</option>
+      <option value="hermes">hermes (active selected)</option>
+    </select>
+
+    <div style="margin-left:auto;display:flex;gap:6px">
+      <button type="button" class="btn btn--small" @click="input = 'What tools are currently available in your environment?'">Tools Prompt</button>
+      <button type="button" class="btn btn--small" @click="input = 'Compute the integral of x^2 * sin(x) dx.'">Math Prompt</button>
+      <button type="button" class="btn btn--small" @click="input = 'Check Home Assistant lights status in the living room.'">HA Prompt</button>
+    </div>
+  </div>
+
   <textarea x-model="input" rows="3"
-            style="width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:6px;font-family:var(--mono);font-size:12px"></textarea>
-  <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+            style="width:100%;box-sizing:border-box;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:8px;font-family:var(--mono);font-size:12px;border-radius:4px"></textarea>
+
+  <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
     <label style="font-size:11px;color:var(--muted)">session_id (optional):</label>
-    <input type="text" x-model="session"
-           style="flex:1;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:4px;font-family:var(--mono);font-size:11px">
+    <input type="text" x-model="session" placeholder="conv_session_id"
+           style="flex:1;min-width:140px;background:var(--bg-3);color:var(--fg);border:1px solid var(--border);padding:4px 8px;font-family:var(--mono);font-size:11px;border-radius:4px">
+
     <button class="btn btn--primary" :disabled="busy" @click="
       busy = true; result = null;
       const fd = new FormData();
       fd.append('input', input);
+      fd.append('agent_name', targetAgent);
+      reachyFetch('/agents/run_sync', { method: 'POST', body: fd })
+        .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
+        .then(o => { result = o.body; busy = false; })
+        .catch(e => { result = { ok: false, error: 'request failed' }; busy = false; });
+    " x-text="busy ? 'Executing live…' : '⚡ Direct Run (Sync)'"
+      title="Executes the agent query immediately and displays the answer inline."></button>
+    <span class="muted" style="font-size:11px">may take up to ~60 s</span>
+
+    <button class="btn btn--ghost" :disabled="busy" @click="
+      busy = true; result = null;
+      const fd = new FormData();
+      fd.append('input', input);
       fd.append('session_id', session);
+      fd.append('agent_name', targetAgent);
       reachyFetch('/agents/submit', { method: 'POST', body: fd })
         .then(r => r.json().then(d => ({ ok: r.ok, body: d })))
-        .then(o => { result = o; busy = false; })
-        .catch(e => { result = { ok: false, body: { ok: false, error: 'request failed' } }; busy = false; });
-    " x-text="busy ? 'Submitting…' : 'Run'"></button>
+        .then(o => { result = o.body; busy = false; })
+        .catch(e => { result = { ok: false, error: 'request failed' }; busy = false; });
+    " x-text="busy ? 'Submitting…' : 'Background Submit (Async)'"
+      title="Submits task asynchronously to the background completion loop."></button>
   </div>
+
   <template x-if="result">
-    <pre aria-live="polite" class="ascii" style="font-size:11px;margin-top:8px" x-text="JSON.stringify(result, null, 2)"></pre>
+    <div style="margin-top:12px;padding:12px;border-radius:6px;background:var(--bg-3);border:1px solid var(--border)">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <strong :class="(result.ok || (result.result && result.result.status === 'done')) ? 't-ok' : 't-danger'"
+                x-text="(result.ok || (result.result && result.result.status === 'done')) ? '✓ Response Received' : '✗ Execution Failed'"></strong>
+        <span class="muted" style="font-size:11px" x-show="result.elapsed_seconds" x-text="'Elapsed: ' + result.elapsed_seconds + 's'"></span>
+      </div>
+      <template x-if="result.result && result.result.output">
+        <div style="white-space:pre-wrap;font-size:12px;line-height:1.5;color:var(--fg);padding:8px;background:var(--bg-2);border-radius:4px"
+             x-text="result.result.output"></div>
+      </template>
+      <template x-if="!result.result || !result.result.output">
+        <pre aria-live="polite" class="ascii" style="font-size:11px;margin:0" x-text="JSON.stringify(result, null, 2)"></pre>
+      </template>
+    </div>
   </template>
 </section>
 
-<section>
-  {% call collapsible('Sequence (Hermes integration pattern)', 'agents-sequence',
+<!-- ===================== SEQUENCE REFERENCE ===================== -->
+<section style="margin-top:16px">
+  {% call collapsible('Sequence & Real-Time Conversation Tool Mapping', 'agents-sequence',
                       hint='reference', open=False, testid='agents-sequence') %}
-  <pre class="ascii" style="font-size:11px;line-height:1.4">App                          Hermes
+  <div style="font-size:12px;line-height:1.5;margin-bottom:10px">
+    <strong>Voice Tool Routing Architecture:</strong>
+    <ul>
+      <li><code>delegate_to_hermes_core</code>: Routed to <strong>Hermes Core (10.0.0.30:8642)</strong> equipped with 10 MCP tools (Wolfram, HA, Notion, etc.).</li>
+      <li><code>delegate_to_hermes_secondary</code>: Routed to <strong>Hermes Secondary (10.0.0.36:8642)</strong> for DevOps & auxiliary jobs.</li>
+      <li><code>delegate_to_agent</code>: Dynamically delegated to whichever agent is currently selected in the table above.</li>
+      <li><code>submit_agent_task</code>: Fire-and-forget asynchronous task submission with vocal speech announcement upon completion.</li>
+    </ul>
+  </div>
+  <pre class="ascii" style="font-size:11px;line-height:1.4">App                          Hermes (Core/Secondary)
  │  POST /v1/runs            ──►
  │◄──   { run_id, status: "running" }
  │  GET /v1/runs/{id}/events ──►
@@ -195,10 +378,46 @@
   <p class="muted" style="font-size:12px">
     The completion handler treats SSE as live progress only. Final state always comes
     from <code>GET /v1/runs/{id}</code>. Stream drops are recoverable by re-opening or just
-    polling status. Tool-progress events may not always emit completely.
+    polling status.
   </p>
   {% endcall %}
 </section>
+
+<script>
+function agentsLiveMonitor() {
+  return {
+    activeRuns: [],
+    pollTimer: null,
+    init() {
+      this.pollLive();
+      var self = this;
+      this.pollTimer = setInterval(function () { self.pollLive(); }, 1000);
+      if (window.__lastWsState && window.__lastWsState.agents) {
+        this.activeRuns = window.__lastWsState.agents.active_runs || [];
+      }
+    },
+    destroy() {
+      if (this.pollTimer) clearInterval(this.pollTimer);
+    },
+    pollLive() {
+      var self = this;
+      reachyFetch('/agents/live')
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d && d.ok && d.agents) {
+            self.activeRuns = d.agents.active_runs || [];
+          }
+        })
+        .catch(function () {});
+    },
+    onWs(st) {
+      if (st && st.agents) {
+        this.activeRuns = st.agents.active_runs || [];
+      }
+    }
+  };
+}
+</script>
 
 {{ collapsible_persist_script() }}
 {% endblock %}

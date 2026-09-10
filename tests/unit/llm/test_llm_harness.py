@@ -180,7 +180,7 @@ def _seed_registry(tmp_path, server_id="ha_test", env_dict=None):
     seed_file = tmp_path / "seed.json"
     seed_file.write_text(json.dumps(seed))
     state_file = tmp_path / "state.json"
-    return MCPRegistry(state_path=state_file, seed_path=seed_file)
+    return MCPRegistry(state_path=state_file, starter_path=seed_file)
 
 
 def test_resolve_bridge_unknown_id_raises_with_known_list(tmp_path):

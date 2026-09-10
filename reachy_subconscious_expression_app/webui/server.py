@@ -207,6 +207,7 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/agents/select",
     "/agents/enabled",
     "/agents/submit",
+    "/agents/run_sync",
     "/sleep",
     "/wake",
     "/simulate/wake",   # M71 — form POST from the signals-tab Alpine controls
@@ -399,11 +400,11 @@ NAV = [item for _, items in NAV_GROUPS for item in items]
 
 # Settings-area sections (gear ⚙). Includes ambient Signals (was a live tab).
 SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
-    ("Core", [
+    ("CORE", [
         ("settings", "Core"),
         ("signals", "Signals"),
     ]),
-    ("Identity & models", [
+    ("IDENTITY", [
         ("personas", "Personas"),
         ("wake_words", "Wake words"),
         ("credentials", "Credentials"),
@@ -412,7 +413,7 @@ SETTINGS_NAV: list[tuple[str, list[tuple[str, str]]]] = [
         ("animation_audio", "Animation audio"),
         ("prompts", "Prompts"),
     ]),
-    ("Extend & integrations", [
+    ("EXTEND", [
         ("tools", "Tools"),
         ("skills", "Skills"),
         ("agents", "Agents"),
@@ -1074,6 +1075,12 @@ def _state_audio() -> dict:
     return build_audio_status()
 
 
+def _state_camera_stream() -> dict:
+    """Persistent camera/RTSP toggle for the HUD Stream button."""
+    from reachy_subconscious_expression_app.behaviours import camera_stream
+    return camera_stream.status()
+
+
 def _state_model_id() -> str | None:
     from reachy_subconscious_expression_app.llm import llm_models
     return llm_models.read_current_model()
@@ -1581,3 +1588,19 @@ async def debug_trigger_animation():
         return {"success": False, "error": str(e)}
 
 app.include_router(debug_router)
+
+
+def _state_agents() -> dict:
+    try:
+        from reachy_subconscious_expression_app.agents.tracker import list_active_runs
+        from reachy_subconscious_expression_app.agents import registry as ag_reg
+        active = list_active_runs()
+        selected = ag_reg.selected_agent()
+        return {
+            "running_count": len(active),
+            "active_runs": active,
+            "selected_agent": getattr(selected, "name", "none"),
+            "running_names": list({r.get("agent", "hermes") for r in active}),
+        }
+    except Exception:
+        return {"running_count": 0, "active_runs": [], "selected_agent": "none", "running_names": []}

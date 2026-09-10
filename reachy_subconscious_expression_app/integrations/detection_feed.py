@@ -59,14 +59,27 @@ def _default_max_per_tick() -> int:
 
 
 def _read_detection_frames(limit: int) -> list[dict]:
-    """Newest-first detection-bearing gallery frames (best-effort, [] on error).
+    """Newest-first notify-worthy gallery frames (best-effort, [] on error).
 
-    A "detection-bearing" frame is one ``guard.gallery.has_detection`` accepts
-    (non-empty detections AND consensus != disputed — the M99/M100 rule)."""
+    A frame is notify-worthy only when ``guard.gallery.is_notify_worthy``
+    accepts it: ``has_detection`` PLUS either LLM-verified consensus or a
+    detector confidence at/above ``REACHY_GUARD_NOTIFY_MIN_CONF`` (default
+    0.70). Low-conf YOLO-only hits stay in the gallery; they do not page
+    Slack/FTP."""
     try:
-        from ..guard.gallery import GuardGallery, has_detection
+        from ..guard.gallery import GuardGallery, is_notify_worthy
+        require_verified = False
+        try:
+            from ..guard.vision_llm import VisionLLMClient
+            require_verified = VisionLLMClient().is_configured()
+        except Exception:
+            require_verified = False
         entries = GuardGallery().list_entries(limit=limit)
-        return [m for m in entries if isinstance(m, dict) and has_detection(m)]
+        return [
+            m for m in entries
+            if isinstance(m, dict)
+            and is_notify_worthy(m, require_verified=require_verified)
+        ]
     except Exception:  # noqa: BLE001
         log.debug("detection_feed: gallery read failed (non-fatal)", exc_info=True)
         return []
@@ -87,6 +100,10 @@ def _labels_of(meta: dict) -> list[str]:
 
 def _to_event(meta: dict) -> dict:
     """Build a typed detection event from a gallery sidecar dict."""
+    confs = []
+    for d in (meta.get("detections") or []):
+        if isinstance(d, dict) and isinstance(d.get("confidence"), (int, float)):
+            confs.append(float(d["confidence"]))
     return {
         "type": "detection",
         "id": meta.get("id"),
@@ -94,6 +111,10 @@ def _to_event(meta: dict) -> dict:
         "labels": _labels_of(meta),
         "session": meta.get("session"),
         "body_yaw": meta.get("body_yaw"),
+        "consensus": meta.get("consensus"),
+        "detections": meta.get("detections") or [],
+        "max_confidence": max(confs) if confs else None,
+        "spoken": (meta.get("llm_description") or "").strip() or None,
     }
 
 

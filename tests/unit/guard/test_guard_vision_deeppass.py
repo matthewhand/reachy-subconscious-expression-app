@@ -256,6 +256,50 @@ def test_build_payload_has_base64_data_url(clean_family, env_file):
     assert url.startswith("data:image/jpeg;base64,")
     decoded = base64.b64decode(url.split(",", 1)[1])
     assert decoded == jpeg
+    assert payload["max_tokens"] >= 1
+    assert payload["response_format"]["type"] == "json_schema"
+    schema = payload["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["person"]["type"] == "boolean"
+    assert "holding_weapon" in schema["required"]
+    assert "multiple_people" in schema["required"]
+    assert "dog" not in schema["required"]
+
+
+def test_build_payload_json_object_when_env_says_so(clean_family, env_file, monkeypatch):
+    monkeypatch.setenv("REACHY_VISION_RESPONSE_FORMAT", "json_object")
+    payload = vl.VisionLLMClient().build_payload(b"\xff\xd8", model="gpt-4o-mini")
+    assert payload["response_format"] == {"type": "json_object"}
+
+
+def test_parse_verdict_boolean_questions():
+    c = vl.VisionLLMClient()
+    v = c.parse_verdict(
+        '{"person": true, "holding_weapon": true, "multiple_people": false, '
+        '"spoken": "Person holding a weapon. Calling for backup."}')
+    assert v is not None
+    assert v.labels == ["person", "holding_weapon"]
+    assert "weapon" in v.description.lower()
+    empty = c.parse_verdict(
+        '{"person": false, "holding_weapon": false, "multiple_people": false, '
+        '"spoken": ""}')
+    assert empty is not None and empty.labels == []
+    # No spoken → composed from labels.
+    composed = c.parse_verdict(
+        '{"person": true, "holding_weapon": false, "multiple_people": true}')
+    assert composed is not None
+    assert "two people" in composed.description.lower()
+    # mixed legacy list still works
+    legacy = c.parse_verdict('{"labels": ["Person"], "description": "x"}')
+    assert legacy.labels == ["person"] and legacy.description == "x"
+
+
+def test_compose_alert_line_covers_weapon_and_group():
+    assert "weapon" in vl.compose_alert_line(["person", "holding_weapon"]).lower()
+    assert "two people" in vl.compose_alert_line(["multiple_people"]).lower()
+    assert "armed" in vl.compose_alert_line(
+        ["holding_weapon", "multiple_people"]).lower()
+    assert vl.compose_alert_line(["dog"]) == ""
+    assert vl.compose_alert_line([]) == ""
 
 
 def test_verify_builds_correct_request_and_parses_verdict(clean_family, env_file, monkeypatch):
@@ -273,6 +317,26 @@ def test_verify_builds_correct_request_and_parses_verdict(clean_family, env_file
     assert captured["json"]["model"] == "llava"
     assert captured["json"]["messages"][0]["content"][1]["image_url"]["url"].startswith(
         "data:image/jpeg;base64,")
+
+
+def test_verify_reads_reasoning_content_when_content_empty(
+        clean_family, env_file, monkeypatch):
+    _configure(env_file)
+
+    class _ReasoningResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": '{"person": true, "holding_weapon": false, "multiple_people": false}',
+            }}]}
+
+    _mock_post(monkeypatch, {}, _ReasoningResp())
+    v = vl.VisionLLMClient().verify(b"\xff\xd8\xfff")
+    assert v is not None and v.labels == ["person"]
 
 
 def test_verify_no_auth_header_when_no_key(clean_family, env_file, monkeypatch):

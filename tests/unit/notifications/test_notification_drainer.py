@@ -164,6 +164,7 @@ def test_low_urgency_produces_silent_desire_and_pre_prompt(
     d = desires[0]
     assert d.source == "reaction"
     assert d.announce_text is None
+    assert d.urgent_broadcast is False
     # Pre-prompt entry written
     assert pre_prompt_redirect.exists()
     rows = [json.loads(l) for l in pre_prompt_redirect.read_text().splitlines() if l.strip()]
@@ -205,6 +206,7 @@ def test_critical_urgency_produces_loud_desire_with_announce_text(
     assert d.announce_text == "Water leak detected in the basement!"
     # Critical → not interruptible
     assert d.interruptible is False
+    assert d.urgent_broadcast is True
     # NOT auto-ACK'd: still due for announce
     still_due = notif_q.peek_due_for_announce()
     assert len(still_due) == 1

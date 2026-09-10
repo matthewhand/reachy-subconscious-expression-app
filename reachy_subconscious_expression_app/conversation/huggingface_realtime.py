@@ -1,4 +1,6 @@
 import logging
+import os
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -33,14 +35,89 @@ from reachy_mini_conversation_app.tools.core_tools import get_active_tool_specs
 logger = logging.getLogger(__name__)
 
 
+def _is_hf_bearer(tok: str) -> bool:
+    """True if ``tok`` looks like an HF token, not a LiteLLM / OpenAI sk- key."""
+    t = (tok or "").strip()
+    if not t:
+        return False
+    if t.startswith("hf_"):
+        return True
+    # Refuse the LiteLLM OPENAI_API_KEY shape even if it was copied into HF_TOKEN.
+    if t.startswith("sk-"):
+        logger.error(
+            "refusing a sk- token for Hugging Face realtime "
+            "(OPENAI_API_KEY is LiteLLM-only)"
+        )
+        return False
+    return True
+
+
+def resolve_hf_bearer_token() -> str:
+    """Return the Hugging Face bearer for realtime.
+
+    Uses ``HF_TOKEN`` only (process env, then config, then the hub cache).
+    Env wins so systemd EnvironmentFile ~/.config/reachy/.env beats a
+    huggingface-cli oauth token sitting in stock config / hub-cache
+    (those oauth tokens 401 on realtime). Never reads ``OPENAI_API_KEY``
+    — that key is LiteLLM-only on this robot and must not be sent to
+    Hugging Face (401 / invalid_api_key).
+    """
+    tok = (os.environ.get("HF_TOKEN") or "").strip()
+    if _is_hf_bearer(tok):
+        try:
+            config.HF_TOKEN = tok
+        except Exception:
+            pass
+        return tok
+    tok = (getattr(config, "HF_TOKEN", None) or "").strip()
+    if _is_hf_bearer(tok):
+        return tok
+    tok_file = Path.home() / ".cache" / "huggingface" / "token"
+    if tok_file.is_file():
+        try:
+            val = tok_file.read_text().strip()
+            if _is_hf_bearer(val):
+                try:
+                    config.HF_TOKEN = val
+                except Exception:
+                    pass
+                return val
+        except Exception:
+            pass
+    try:
+        from huggingface_hub import get_token
+        val = get_token()
+        if val and _is_hf_bearer(str(val).strip()):
+            tok = str(val).strip()
+            try:
+                config.HF_TOKEN = tok
+            except Exception:
+                pass
+            return tok
+    except Exception:
+        pass
+    return ""
+
+
 def _build_openai_compatible_client_from_realtime_url(
     realtime_url: str,
     bearer_token: str | None,
 ) -> tuple[AsyncOpenAI, dict[str, str]]:
-    """Build an OpenAI-compatible realtime client from a direct websocket/base URL."""
+    """Build an OpenAI-compatible realtime client from a direct websocket/base URL.
+
+    ``bearer_token`` must be an HF token. An empty token is an error — we
+    never fall back to ``OPENAI_API_KEY`` (the SDK would if ``api_key``
+    were omitted) and never send a dummy key (HF returns 401 invalid_api_key).
+    """
+    token = (bearer_token or "").strip()
+    if not token or not _is_hf_bearer(token):
+        raise RuntimeError(
+            "HF_TOKEN is required for Hugging Face realtime. "
+            "OPENAI_API_KEY is LiteLLM-only and must not be sent to HF."
+        )
     parsed = parse_hf_realtime_url(realtime_url)
     client = AsyncOpenAI(
-        api_key=bearer_token or "DUMMY",
+        api_key=token,
         base_url=parsed.base_url,
         websocket_base_url=parsed.websocket_base_url,
     )
@@ -85,6 +162,8 @@ class HuggingFaceRealtimeHandler(BaseRealtimeHandler):
 
     def _get_session_config(self, tool_specs: list[dict[str, Any]]) -> RealtimeSessionCreateRequestParam:
         """Return the Hugging Face OpenAI-compatible session config."""
+        names = [s.get("name") for s in tool_specs]
+        logger.info("HF session tools advertised: %s", names)
         return RealtimeSessionCreateRequestParam(
             type="realtime",
             instructions=self._get_session_instructions(),
@@ -117,7 +196,12 @@ class HuggingFaceRealtimeHandler(BaseRealtimeHandler):
 
     async def _build_realtime_client(self) -> AsyncOpenAI:
         """Build the Hugging Face OpenAI-compatible realtime client."""
-        bearer_token = (config.HF_TOKEN or "").strip()
+        bearer_token = resolve_hf_bearer_token()
+        if not bearer_token:
+            raise RuntimeError(
+                "HF_TOKEN is required for Hugging Face realtime. "
+                "OPENAI_API_KEY is LiteLLM-only and must not be sent to HF."
+            )
         connection_selection = get_hf_connection_selection()
         direct_realtime_url = get_hf_direct_ws_url()
         if connection_selection.mode == HF_LOCAL_CONNECTION_MODE:
