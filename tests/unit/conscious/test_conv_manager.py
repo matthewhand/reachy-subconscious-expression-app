@@ -650,3 +650,36 @@ def test_managed_hf_conv_session_restores_on_setup_failure(monkeypatch):
     # env must be restored (via load guard + managed context finally)
     assert os.environ.get("OPENAI_API_KEY") == "sk-restore-fail-1"
     assert os.environ.get("BACKEND_PROVIDER") == "openai"
+
+
+def test_run_installs_and_removes_saas_upgrade_tool(monkeypatch):
+    """Issue #11 — provider_mode is installed for the folded session and
+    removed in the same finally as desk_ping."""
+    import reachy_subconscious_expression_app.conscious.conv_manager as cm
+
+    calls = []
+
+    monkeypatch.setattr(
+        cm, "install_saas_upgrade_tool",
+        lambda: calls.append("install") or "saas-tok",
+    )
+    monkeypatch.setattr(
+        cm, "remove_saas_upgrade_tool",
+        lambda t: calls.append(("remove", t)),
+    )
+
+    moves, hw = _conv_doubles()
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        calls.append("conv_run")
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr.run()
+
+    assert calls[0] == "install"
+    assert "conv_run" in calls
+    assert calls[-1] == ("remove", "saas-tok")
+    assert calls.index("install") < calls.index("conv_run")
+    assert calls.index("conv_run") < calls.index(("remove", "saas-tok"))

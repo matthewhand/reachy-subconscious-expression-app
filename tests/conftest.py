@@ -62,15 +62,21 @@ def _isolate_announce_marker(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def _isolate_tts_voice_file(monkeypatch, tmp_path):
-    """Redirect announcement voice file so persona-switch tests never write
-    the operator's real ``~/.local/state/reachy/tts-voice.txt``.
+    """Redirect announcement voice + engine files so tests never write
+    the operator's real ``~/.local/state/reachy/tts-voice.txt`` /
+    ``tts-engine.txt``.
 
-    ``VOICE_CONFIG_FILE`` is bound at import; monkeypatch the module attr.
+    Both paths are bound at import; monkeypatch the module attrs.
+    Issue #11 upgrade/downgrade calls ``set_selection`` and would otherwise
+    flip the live robot's TTS engine.
     """
     try:
         from reachy_subconscious_expression_app.tts import engines as tts_engines
         monkeypatch.setattr(
             tts_engines, "VOICE_CONFIG_FILE", tmp_path / "tts-voice.txt",
+        )
+        monkeypatch.setattr(
+            tts_engines, "ENGINE_CONFIG_FILE", tmp_path / "tts-engine.txt",
         )
     except Exception:
         pass

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from reachy_subconscious_expression_app.core import provider_mode as pm
 
 
@@ -55,3 +57,26 @@ def test_compute_overall_ignores_stt_detect_deviations():
     assert pm.compute_overall(features) == "mixed"
     features["tts"] = {"mode": "onboard"}
     assert pm.compute_overall(features) == "onboard"
+
+
+def test_apply_persisted_session_sets_non_secret_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_PROVIDER_MODE_FILE", str(tmp_path / "provider-mode.json"))
+    monkeypatch.delenv("REACHY_TTS_NETWORK_INSTRUCTIONS", raising=False)
+    monkeypatch.delenv("REACHY_TTS_NETWORK_MODEL", raising=False)
+    monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
+    state = pm.default_state()
+    state["mode"] = "saas"
+    state["tts_instructions"] = pm.SARCASTIC_INSTRUCTIONS
+    state["tts_model_hint"] = pm.BREEZE_MODEL_HINT
+    state["tts_breeze_hint_applied"] = True
+    state["features"]["llm"] = {"mode": "saas", "backend": "openai"}
+    state["llm_backend"] = "openai"
+    applied = pm.apply_persisted_session(state)
+    import os
+    assert applied["tts_instructions"] is True
+    assert applied["tts_model_hint"] is True
+    assert applied["llm"] is True
+    assert os.environ["REACHY_TTS_NETWORK_INSTRUCTIONS"] == pm.SARCASTIC_INSTRUCTIONS
+    assert os.environ["REACHY_TTS_NETWORK_MODEL"] == pm.BREEZE_MODEL_HINT
+    assert os.environ["CONVERSATION_BACKEND"] == "openai"
+    assert "sk-" not in json.dumps(applied)

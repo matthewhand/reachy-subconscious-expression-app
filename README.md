@@ -46,7 +46,10 @@ silence after each reply, more natural turn-taking. The conversation
 model also has session tools beyond gesture + speech: it can **look
 through the webcam** (grabs a frame off the one shared camera connection
 and sees it as an image), **go quiet** on request, **put itself to
-sleep**, and **delegate a long task to a background agent**. These tools
+sleep**, **delegate a long task to a background agent**, and **upgrade
+onboard LLM/TTS to network SaaS** (`provider_mode`; default is local
+piper + huggingface — see [`docs/PROVIDER_MODE.md`](docs/PROVIDER_MODE.md)
+for upgrade/downgrade). These tools
 install for the duration of a session and are removed cleanly when it
 ends.
 

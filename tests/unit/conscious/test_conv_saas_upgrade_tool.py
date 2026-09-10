@@ -250,3 +250,47 @@ def test_install_returns_none_when_conv_absent(monkeypatch):
         sys.modules, "reachy_mini_conversation_app.tools.core_tools", None
     )
     assert saas.install_saas_upgrade_tool() is None
+
+
+def test_invalid_mode_is_error():
+    out = saas.run_provider_mode("nope")
+    assert out["status"] == "error"
+    assert "upgrade" in out["detail"]
+
+
+def test_look_only_host_check_does_not_leak_userinfo(monkeypatch):
+    def fake_conn(addr, timeout=0.4):
+        class _C:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        assert addr[0] == "tts.example.test"
+        return _C()
+
+    monkeypatch.setattr(saas.socket, "create_connection", fake_conn)
+    out = saas.look_only_host_check(
+        "https://user:supersecret@tts.example.test:443/v1"
+    )
+    blob = json.dumps(out)
+    assert out["ok"] is True
+    assert out["host"] == "tts.example.test"
+    assert out["look_only"] is True
+    assert "supersecret" not in blob
+    assert "user:" not in blob
+    assert "https://" not in blob
+
+
+def test_existing_network_model_is_not_overwritten(monkeypatch):
+    monkeypatch.setenv(NETWORK_URL_ENV, "https://tts.example.test/v1")
+    monkeypatch.setenv(NETWORK_KEY_ENV, "sk-test-not-for-git")
+    monkeypatch.setenv(NETWORK_MODEL_ENV, "already-set-model")
+    out = saas.upgrade_to_saas(probe=_ok_probe)
+    tts_row = out["features"]["tts"]
+    assert tts_row["mode"] == "saas"
+    assert tts_row["model_hint"] == "already-set-model"
+    assert tts_row["breeze_hint_applied"] is False
+    import os
+    assert os.environ.get(NETWORK_MODEL_ENV) == "already-set-model"
