@@ -166,6 +166,54 @@ def test_master_silent_zeros_volume_and_restores_on_enable():
     assert aa.play_sound_for("laughing1") is True
 
 
+def test_set_sound_enabled_without_muting_volume():
+    """When mute_volume=False, toggling SFX preserves ALSA volume and pre_silent latch."""
+    vol = _FakeVolume(65)
+    # Enable SFX first
+    info_on = aa.set_sound_enabled(True, volume_ctl=vol, mute_volume=False)
+    assert info_on["enabled"] is True
+    assert aa.sound_enabled() is True
+    assert vol.pct == 65
+    assert vol.sets == []
+
+    # Disable SFX with mute_volume=False
+    info_off = aa.set_sound_enabled(False, volume_ctl=vol, mute_volume=False)
+    assert info_off["enabled"] is False
+    assert aa.sound_enabled() is False
+    assert vol.pct == 65  # volume must NOT be zeroed
+    assert aa.pre_silent_volume() is None  # latch must NOT be set
+    assert vol.sets == []  # ctl.set_percent was not called
+
+    # Re-enable SFX with mute_volume=False
+    info_on2 = aa.set_sound_enabled(True, volume_ctl=vol, mute_volume=False)
+    assert info_on2["enabled"] is True
+    assert aa.sound_enabled() is True
+    assert vol.pct == 65
+    assert vol.sets == []
+
+
+def test_set_sound_enabled_without_muting_volume_preserves_existing_latch():
+    """Toggling with mute_volume=False leaves any pre-existing pre_silent_volume untouched."""
+    vol = _FakeVolume(50)
+    # Mute all (mute_volume=True)
+    aa.set_sound_enabled(False, volume_ctl=vol, mute_volume=True)
+    assert aa.pre_silent_volume() == 50
+    assert vol.pct == 0
+
+    # Toggle with mute_volume=False
+    aa.set_sound_enabled(True, volume_ctl=vol, mute_volume=False)
+    assert aa.sound_enabled() is True
+    # Volume was not restored by mute_volume=False
+    assert vol.pct == 0
+    # Latch is preserved
+    assert aa.pre_silent_volume() == 50
+
+    aa.set_sound_enabled(False, volume_ctl=vol, mute_volume=False)
+    assert aa.sound_enabled() is False
+    assert vol.pct == 0
+    assert aa.pre_silent_volume() == 50
+
+
 
 def test_filter_silent_excludes_enabled_with_sound():
     aa.set_sound_enabled(True)

@@ -35,10 +35,12 @@ from contextlib import contextmanager
 
 from ..core.queue import DesiresQueue
 from ..audio.volume import VolumeController
+from ..expression import animation_audio
 from .conv_agent_tool import (
     install_agent_tool, remove_agent_tool,
     install_submit_agent_tool, remove_submit_agent_tool,
 )
+from .conv_audio_tool import install_audio_tool, remove_audio_tool
 from .conv_camera_tool import install_camera_tool, remove_camera_tool
 from .conv_guide_tool import install_guide_tool, remove_guide_tool
 from .conv_mcp_tools import install_mcp_tools, remove_mcp_tools
@@ -536,6 +538,11 @@ class ConvManager:
             # polluting values. (Re-clean happens immediately before conv_run below
             # to ensure clean state at the entry point even if stock body did .env load.)
 
+            # Disable SFX by default when entering chat mode (Issue #16).
+            sfx_was_on = bool(animation_audio.sound_enabled())
+            if sfx_was_on:
+                animation_audio.set_sound_enabled(False, mute_volume=False)
+
             # One try/finally covers all installs + the run so that a failure mid-
             # install still unwinds every handler that was already registered.
             try:
@@ -622,6 +629,9 @@ class ConvManager:
                 # a separate one for the sleep fade — both just shell out to the same
                 # amixer PCM control, so there's no shared in-process state to coordinate).
                 self._silence_tool_token = install_silence_tool(VolumeController())
+
+                # audio_control tool (Issue #16) — volume & SFX toggle + query.
+                self._audio_tool_token = install_audio_tool()
 
                 # M60 — give the conv model READ-ONLY introspection over its own body.
                 # Since M79 all body language comes from the subconscious in a separate
@@ -755,6 +765,7 @@ class ConvManager:
                 remove_guide_tool(getattr(self, "_guide_tool_token", None))
                 remove_introspection_tool(
                     getattr(self, "_introspection_tool_token", None))
+                remove_audio_tool(getattr(self, "_audio_tool_token", None))
                 remove_silence_tool(getattr(self, "_silence_tool_token", None))
                 remove_camera_tool(getattr(self, "_camera_tool_token", None))
                 remove_submit_agent_tool(getattr(self, "_submit_agent_tool_token", None))
@@ -766,6 +777,11 @@ class ConvManager:
                 restore_motion_tools(getattr(self, "_tools_token", None))
                 remove_inject_reader(getattr(self, "_inject_reader_token", None))
                 remove_transcript_tap(getattr(self, "_transcript_tap", None))
+                if sfx_was_on:
+                    try:
+                        animation_audio.set_sound_enabled(True, mute_volume=False)
+                    except Exception:
+                        log.exception("failed to restore animation sound in conv finally")
                 conv_moves.MovementManager = orig_mm  # type: ignore[assignment]
                 conv_hw.HeadWobbler = orig_hw  # type: ignore[assignment]
 
@@ -777,3 +793,6 @@ class ConvManager:
                     else f"bridged={self.bridge.bridged} dropped={self.bridge.dropped}"
                 )
                 log.info("conv loop exited (%s)", counters)
+
+    # Backward-compatible / requirement alias
+    _run_conv = run

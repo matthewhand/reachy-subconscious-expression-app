@@ -683,3 +683,47 @@ def test_run_installs_and_removes_saas_upgrade_tool(monkeypatch):
     assert calls[-1] == ("remove", "saas-tok")
     assert calls.index("install") < calls.index("conv_run")
     assert calls.index("conv_run") < calls.index(("remove", "saas-tok"))
+
+
+def test_run_installs_and_removes_audio_tool_and_disables_sfx(monkeypatch):
+    """Issue #16 — audio_control is installed during _run_conv() and removed in finally,
+    and SFX is disabled during chat mode and restored afterwards."""
+    import reachy_subconscious_expression_app.conscious.conv_manager as cm
+    from reachy_subconscious_expression_app.expression import animation_audio
+
+    calls = []
+
+    monkeypatch.setattr(
+        cm, "install_audio_tool",
+        lambda: calls.append("install_audio") or "audio-tok-123",
+    )
+    monkeypatch.setattr(
+        cm, "remove_audio_tool",
+        lambda t: calls.append(("remove_audio", t)),
+    )
+
+    sfx_calls = []
+    monkeypatch.setattr(animation_audio, "sound_enabled", lambda: True)
+    monkeypatch.setattr(
+        animation_audio, "set_sound_enabled",
+        lambda on, **kw: sfx_calls.append((on, kw.get("mute_volume"))),
+    )
+
+    moves, hw = _conv_doubles()
+
+    def fake_conv_run(args, robot=None, app_stop_event=None, **k):
+        calls.append("conv_run")
+
+    mgr = ConvManager(reachy=_fake_robot())
+    mgr._load_conv = lambda: (fake_conv_run, moves, hw)
+    mgr._load_handler_modules = lambda: []
+    mgr._run_conv()
+
+    assert "install_audio" in calls
+    assert "conv_run" in calls
+    assert ("remove_audio", "audio-tok-123") in calls
+    assert calls.index("install_audio") < calls.index("conv_run")
+    assert calls.index("conv_run") < calls.index(("remove_audio", "audio-tok-123"))
+
+    # Verify SFX was disabled (mute_volume=False) before conv and restored after
+    assert sfx_calls == [(False, False), (True, False)]
