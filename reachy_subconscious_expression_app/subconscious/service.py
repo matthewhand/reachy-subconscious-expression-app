@@ -1068,8 +1068,7 @@ class SubconsciousService:
                                             nap_voice = current_persona().voice
                                         except Exception:
                                             nap_voice = None
-                                        speak("Going to rest.", engine="piper",
-                                              voice=nap_voice)
+                                        speak("Going to rest.", voice=nap_voice)
                                     except Exception:
                                         log.exception("nap-announce failed (non-fatal)")
                                 try:

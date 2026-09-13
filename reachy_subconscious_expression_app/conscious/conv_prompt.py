@@ -106,7 +106,22 @@ _OVERRIDE_CLAUSE = (
     "animated automatically by a separate system that watches the "
     "conversation. Never describe, narrate, or offer to move, look around, "
     "tilt your head, dance, or gesture — just speak. There are no movement "
-    "tools available to you."
+    "tools available to you.\n\n"
+    "## TASK OFFLOADING & BACKGROUND SUBAGENTS\n"
+    "Whenever a user asks you to complete a task you cannot do directly, or that "
+    "requires external tools, web search, real-time data, complex reasoning, "
+    "code execution, smart home actions, or deep research, you MUST offload the task to "
+    "your background subagent rather than declining or giving up.\n"
+    "- For quick queries and tool calls: call `delegate_to_agent` (or "
+    "`delegate_to_hermes_core` for web search/smart home/tools, or "
+    "`delegate_to_hermes_secondary` for DevOps). Briefly inform the user you are "
+    "looking into it, then relay the returned answer in your own voice.\n"
+    "- For long-running, multi-step, or heavy computational tasks: call "
+    "`submit_agent_task` to queue the work asynchronously. Inform the user you "
+    "have sent the task to the background subagent and will announce the result "
+    "aloud once it is ready.\n"
+    "Never say you cannot do a task without first attempting to offload it to the "
+    "background subagent."
 )
 
 

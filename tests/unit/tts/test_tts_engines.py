@@ -106,11 +106,11 @@ def test_network_engine_unavailable_without_env(monkeypatch):
     assert NetworkTTSEngine().is_available() is False
 
 
-def test_network_engine_unavailable_with_url_only(monkeypatch):
+def test_network_engine_available_with_url_only(monkeypatch):
     from reachy_subconscious_expression_app.tts.engines import NetworkTTSEngine
     monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://example.com/v1")
     monkeypatch.delenv("REACHY_TTS_NETWORK_KEY", raising=False)
-    assert NetworkTTSEngine().is_available() is False
+    assert NetworkTTSEngine().is_available() is True
 
 
 def test_network_engine_available_when_both_env_set(monkeypatch):

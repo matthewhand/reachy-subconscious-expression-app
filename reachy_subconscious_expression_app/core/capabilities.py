@@ -32,7 +32,12 @@ HELP_WAKE_MODEL = "okay_computer"
 # persona, so it is deliberately excluded from the spoken capability list below.
 # Temporarily bound to the existing ``alexa`` model (the closest shipped word);
 # swapping to a dedicated 'guard mode' ONNX later is a one-line change here.
-GUARD_WAKE_MODEL = "alexa"
+# Issue #15: configurable via REACHY_GUARD_WAKE_MODEL env var (default "alexa").
+# Set to empty string/unset to disable the guard toggle wake entirely;
+# guard can still be toggled via POST /guard/enter and /guard/exit.
+import os as _os
+GUARD_WAKE_MODEL: str = _os.environ.get("REACHY_GUARD_WAKE_MODEL", "alexa")
+del _os
 
 # The listener's stop-word (M8). Spoken in the announcement so users know how
 # to end a conversation.
@@ -66,7 +71,7 @@ def wake_mode_for(wake_id: str) -> str:
     """
     if wake_id == HELP_WAKE_MODEL:
         return "help / announce (action)"
-    if wake_id == GUARD_WAKE_MODEL:
+    if GUARD_WAKE_MODEL and wake_id == GUARD_WAKE_MODEL:
         return "guard toggle (action)"
     if wake_id == STOP_WORD:
         return "stop word"

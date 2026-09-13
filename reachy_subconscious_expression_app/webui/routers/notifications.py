@@ -497,7 +497,7 @@ def register(app) -> None:
             primitives=[random.choice(notif_emotions + notif_dances)],
             intensity=0.7 if urgency == "urgent" else 0.5,
             announce_text=spoken,
-            announce_engine="piper",
+            announce_engine=None,
             announce_voice=primary_voice,
         )
         aph_desire = MotionDesire(
@@ -505,7 +505,7 @@ def register(app) -> None:
             primitives=[random.choice(aph_emotions + aph_dances)],
             intensity=0.4,
             announce_text=aphorism,
-            announce_engine="piper",
+            announce_engine=None,
             announce_voice=aphorism_voice,
         )
         queue.enqueue(notif_desire)

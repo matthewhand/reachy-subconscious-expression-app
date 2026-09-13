@@ -63,7 +63,7 @@ class WakeRouter:
         guard_model = wake_mode_map.normalize_wake_model(self._guard_model)
         if model_name == help_model:
             return ROUTE_HELP
-        if model_name == guard_model:
+        if guard_model and model_name == guard_model:
             return ROUTE_GUARD
         mode_for = self._mode_for or wake_mode_map.mode_for
         try:

@@ -617,7 +617,7 @@ def drain_notifications_to_desires(
     return out
 
 
-DEFAULT_CONTENT_ENGINE = "piper"
+DEFAULT_CONTENT_ENGINE: str | None = None
 
 # Maximum number of notifications mentioned by name in a batch-summary
 # announcement; the rest are summarized as "… and N more.".
