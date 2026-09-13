@@ -512,17 +512,25 @@ def current_playback_volume(*, volume_ctl: object | None = None) -> dict:
     }
 
 
-def set_sound_enabled(on: bool, *, volume_ctl: object | None = None) -> dict:
+def set_sound_enabled(
+    on: bool,
+    *,
+    volume_ctl: object | None = None,
+    mute_volume: bool = True,
+) -> dict:
     """Persist the global animation-SFX master toggle.
 
     Belt-and-braces for **completely silent** (``on=False``):
 
     * master gate off → no sidecars play
     * ALSA volume snapped to **0%**, previous level stored as
-      ``pre_silent_volume``
+      ``pre_silent_volume`` (when ``mute_volume=True``)
 
     Re-enabling (``on=True``) restores the latched volume (if any) and clears
-    the latch. Volume failures are best-effort (never raise).
+    the latch (when ``mute_volume=True``). Volume failures are best-effort (never raise).
+
+    When ``mute_volume=False``, toggling SFX affects only the animation sound gate
+    without touching the ALSA playback volume or the pre-silent latch.
 
     Returns a small status dict (``volume_pct``, ``pre_silent_volume``, …)
     for UI flash messages.
@@ -531,6 +539,16 @@ def set_sound_enabled(on: bool, *, volume_ctl: object | None = None) -> dict:
     was = bool(pol.get("enabled", False))
     on = bool(on)
     info: dict = {"enabled": on}
+
+    if not mute_volume:
+        pol["enabled"] = on
+        _write_policy(pol)
+        info["was_enabled"] = was
+        log.info(
+            "animation sound %s (volume preserved)",
+            "enabled" if on else "disabled",
+        )
+        return info
 
     if not on:
         # Completely silent: latch level once, always re-assert 0%.

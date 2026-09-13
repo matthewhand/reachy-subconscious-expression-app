@@ -637,6 +637,12 @@ def _force_engine(monkeypatch, engine_id):
         tts, "get_engine", lambda override=None: (engine_id, tts.ENGINES[engine_id])
     )
     monkeypatch.delenv("REACHY_TTS_VOICE", raising=False)
+    monkeypatch.setattr(tts, "read_voice_selection", lambda: None)
+    try:
+        import reachy_subconscious_expression_app.identity.personas as personas
+        monkeypatch.setattr(personas, "current_persona", lambda: None)
+    except Exception:
+        pass
 
 
 def test_current_selection_defaults_piper_voice(monkeypatch):

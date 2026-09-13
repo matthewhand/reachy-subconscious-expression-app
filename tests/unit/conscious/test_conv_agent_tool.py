@@ -35,6 +35,8 @@ def fake_core(monkeypatch):
     core = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
     core.ALL_TOOLS = {"camera": object(), "do_nothing": object()}
     core.ALL_TOOL_SPECS = [{"name": "camera"}, {"name": "do_nothing"}]
+    core.Tool = type("Tool", (), {})
+    core.ToolDependencies = type("ToolDependencies", (), {})
     monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app", pkg)
     monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.tools", tools_pkg)
     monkeypatch.setitem(

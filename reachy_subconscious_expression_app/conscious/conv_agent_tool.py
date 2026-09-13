@@ -212,8 +212,11 @@ class DelegateToAgentTool:
     def __init__(self, runner: Callable[[str], Awaitable[Dict[str, Any]]] = _default_agent_runner) -> None:
         self._runner = runner
 
+    def spec(self) -> Dict[str, Any]:
+        return {"type": "function", "name": self.name, "description": self.description, "parameters": self.parameters_schema}
+
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
-        task = kwargs.get("task", "")
+        task = str(kwargs.get("task") or "").strip()
         try:
             from .conscious_bridge import _record_tool_choice
             _record_tool_choice("sync")
@@ -234,8 +237,11 @@ class DelegateToCoreHermesTool:
     def __init__(self, runner: Callable[[str], Awaitable[Dict[str, Any]]] = _core_agent_runner) -> None:
         self._runner = runner
 
+    def spec(self) -> Dict[str, Any]:
+        return {"type": "function", "name": self.name, "description": self.description, "parameters": self.parameters_schema}
+
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
-        task = kwargs.get("task", "")
+        task = str(kwargs.get("task") or "").strip()
         try:
             from .conscious_bridge import _record_tool_choice
             _record_tool_choice("sync_core")
@@ -256,8 +262,11 @@ class DelegateToSecondaryHermesTool:
     def __init__(self, runner: Callable[[str], Awaitable[Dict[str, Any]]] = _secondary_agent_runner) -> None:
         self._runner = runner
 
+    def spec(self) -> Dict[str, Any]:
+        return {"type": "function", "name": self.name, "description": self.description, "parameters": self.parameters_schema}
+
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
-        task = kwargs.get("task", "")
+        task = str(kwargs.get("task") or "").strip()
         try:
             from .conscious_bridge import _record_tool_choice
             _record_tool_choice("sync_secondary")

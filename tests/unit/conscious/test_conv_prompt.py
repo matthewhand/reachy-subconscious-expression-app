@@ -88,6 +88,8 @@ def test_filter_drops_movement_lines_and_appends_override():
     assert "camera" in out
     # authoritative override appended
     assert "animated automatically" in out.lower()
+    assert "background subagent" in out.lower()
+    assert "delegate_to_agent" in out
     assert "## BODY & MOVEMENT" in out
 
 
