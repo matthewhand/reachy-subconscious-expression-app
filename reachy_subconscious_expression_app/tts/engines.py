@@ -554,8 +554,7 @@ class NetworkTTSEngine:
         # Via the M93 resolver (not os.environ): a Voice-tab save of URL+KEY
         # must flip availability live so the failover chain re-evaluates
         # without a service restart.
-        return bool(resolve_network_env(NETWORK_URL_ENV)
-                    and resolve_network_env(NETWORK_KEY_ENV))
+        return bool(resolve_network_env(NETWORK_URL_ENV))
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
@@ -564,6 +563,8 @@ class NetworkTTSEngine:
         # Speak-time resolution (M93): fresh .env beats the stale unit-start
         # process-env snapshot; see resolve_network_env for the precedence.
         url = resolve_network_env(NETWORK_URL_ENV).rstrip("/")
+        if not url.endswith("/v1"):
+            url = url + "/v1"
         key = resolve_network_env(NETWORK_KEY_ENV)
         model = resolve_network_env(NETWORK_MODEL_ENV) or ""
         if not model:
@@ -602,10 +603,12 @@ class NetworkTTSEngine:
         if instructions:
             payload["instructions"] = instructions
         try:
+            _headers = {"Content-Type": "application/json"}
+            if key:
+                _headers["Authorization"] = f"Bearer {key}"
             r = httpx.post(
                 f"{url}/audio/speech",
-                headers={"Authorization": f"Bearer {key}",
-                         "Content-Type": "application/json"},
+                headers=_headers,
                 json=payload,
                 timeout=20.0,
             )
