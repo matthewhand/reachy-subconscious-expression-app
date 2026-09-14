@@ -13,6 +13,8 @@ import pytest
 
 from reachy_subconscious_expression_app.llm import health
 
+_ORIGINAL_CONFIGURED = health.configured
+
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
@@ -127,3 +129,28 @@ def test_llm_health_route_returns_snapshot(monkeypatch):
     assert body["overall"] == "failing"
     assert any(f["feature"] == "classify" and f["status"] == "failing"
                for f in body["features"])
+
+
+def test_configured_probes_local_endpoint(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3.8-27b")
+
+    cfg = _ORIGINAL_CONFIGURED()
+    assert cfg["configured"] is True
+    assert cfg["is_local"] is True
+    assert cfg["backend"] == "local"
+    assert cfg["base_url"] == "http://10.0.0.30:8000/v1"
+    assert cfg["model"] == "qwen3.8-27b"
+
+
+def test_configured_probes_cloud_endpoint(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "hf_test_token")
+
+    cfg = _ORIGINAL_CONFIGURED()
+    assert cfg["configured"] is True
+    assert cfg["is_local"] is False
+    assert cfg["backend"] == "hf-router"

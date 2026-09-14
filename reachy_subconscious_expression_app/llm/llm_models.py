@@ -148,6 +148,81 @@ def hf_token() -> str | None:
     return val if _is_hf_bearer(val) else None
 
 
+def analysis_endpoint() -> dict:
+    """Determine if local LLM or cloud HF router should be used for analysis.
+
+    Returns dict with keys: is_local, base_url, api_key, model, mode.
+    """
+    is_local = (
+        os.environ.get("CONVERSATION_BACKEND") == "local"
+        or bool(os.environ.get("LOCAL_LLM_URL"))
+        or bool(os.environ.get("OPENAI_BASE_URL"))
+    )
+    if is_local:
+        base_url = (
+            os.environ.get("LOCAL_LLM_URL")
+            or os.environ.get("OPENAI_BASE_URL")
+            or "http://10.0.0.30:8000/v1"
+        ).rstrip("/")
+        api_key = (
+            os.environ.get("LOCAL_LLM_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or "sk-DEADBEEFCAFE"
+        )
+        model = (
+            os.environ.get("LOCAL_LLM_MODEL")
+            or os.environ.get("REACHY_EXPRESS_LLM_MODEL")
+            or "qwen3.8-27b"
+        )
+        mode = "md_json"
+    else:
+        base_url = hf_router_base_url()
+        api_key = hf_token() or ""
+        model = (
+            os.environ.get("EXPRESS_HF_MODEL")
+            or EXPRESSION_DEFAULT_MODEL_ID
+        )
+        mode = "tools"
+    return {
+        "is_local": is_local,
+        "base_url": base_url,
+        "api_key": api_key,
+        "model": model,
+        "mode": mode,
+    }
+
+
+def analysis_client(model: str | None = None, timeout_s: float = 20.0):
+    """Return (instructor_client, chosen_model) for analysis tasks.
+
+    When mode is 'md_json', uses instructor.from_openai(..., mode=instructor.Mode.MD_JSON).
+    When mode is 'tools', uses instructor.from_openai(..., mode=instructor.Mode.TOOLS).
+    """
+    import instructor
+    from openai import OpenAI
+
+    ep = analysis_endpoint()
+    base_url = ep["base_url"]
+    api_key = ep["api_key"]
+    chosen_model = model or ep["model"]
+    mode = ep["mode"]
+
+    if not api_key:
+        raise ValueError("No API key available for analysis endpoint")
+
+    if mode == "md_json":
+        client = instructor.from_openai(
+            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s),
+            mode=instructor.Mode.MD_JSON,
+        )
+    else:
+        client = instructor.from_openai(
+            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s),
+            mode=instructor.Mode.TOOLS,
+        )
+    return client, chosen_model
+
+
 # ---- persistence ---------------------------------------------------------
 
 DEFAULT_STATE_FILE = (

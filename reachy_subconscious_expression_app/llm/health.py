@@ -71,32 +71,34 @@ def _health_file() -> Path:
 def configured() -> dict:
     """Which analysis backend is configured (no network call).
 
-    Mirrors the resolution in ``notifications.llm`` / ``llm.llm_models``:
-    an OpenAI-compatible endpoint (local/LiteLLM proxy) wins, else the HF
-    router when a token is present, else nothing.
+    Mirrors the resolution in ``llm.llm_models.analysis_endpoint()``:
+    local/LiteLLM endpoint when ``is_local`` is True, else the HF router
+    when a token is present, else nothing.
     """
     backend = "none"
     base_url: str | None = None
     model = "large"
+    is_local = False
     try:
-        from ..notifications.llm import _openai_compat_endpoint
-        ep = _openai_compat_endpoint()
+        from .llm_models import analysis_endpoint
+        ep = analysis_endpoint()
+        is_local = bool(ep.get("is_local"))
+        if is_local:
+            backend = "local"
+            base_url = ep.get("base_url")
+            model = ep.get("model") or "large"
+        elif ep.get("api_key"):
+            backend = "hf-router"
+            base_url = ep.get("base_url")
+            model = ep.get("model") or "large"
     except Exception:  # noqa: BLE001 — never let detection raise
-        ep = None
-    if ep is not None:
-        backend, base_url, model = "openai-compat", ep[0], ep[2]
-    else:
-        try:
-            from .llm_models import hf_token, hf_router_base_url
-            if hf_token():
-                backend, base_url = "hf-router", hf_router_base_url()
-        except Exception:  # noqa: BLE001
-            pass
+        pass
     return {
         "configured": backend != "none",
         "backend": backend,
         "base_url": base_url,
         "model": model,
+        "is_local": is_local,
     }
 
 

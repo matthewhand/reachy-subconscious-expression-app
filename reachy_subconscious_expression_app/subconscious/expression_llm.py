@@ -108,6 +108,32 @@ def hf_llm(
     return parse_llm_json_to_desire(payload)
 
 
+def _call_instructor_hf(
+    messages: list[dict],
+    prompt: str = "",
+    history: list[dict] | None = None,
+    model: str | None = None,
+    timeout_s: float = 8.0,
+) -> Optional[MotionDesire]:
+    """Call the analysis client to produce a structured MotionDesire.
+
+    Uses `llm_models.analysis_client(model=model, timeout_s=timeout_s)`.
+    Catches all exceptions, logs a warning, and returns None cleanly.
+    """
+    from ..llm import llm_models
+    try:
+        client, chosen_model = llm_models.analysis_client(model=model, timeout_s=timeout_s)
+        return client.chat.completions.create(
+            model=chosen_model,
+            response_model=MotionDesire,
+            messages=messages,
+            max_retries=2,
+        )
+    except Exception as e:
+        log.warning("instructor/HF call failed: %s", e)
+        return None
+
+
 @_llm_health.tracked("expression")
 def instructor_llm(
     history: list[dict],
@@ -118,35 +144,12 @@ def instructor_llm(
 ) -> Optional[MotionDesire]:
     """LLM call with **guaranteed structured output** via `instructor`.
 
-    Wraps an OpenAI-compatible client (pointed at the HF router) and uses
-    instructor's tool-call mode under the hood to force the model to emit
-    a valid MotionDesire — no JSON parsing on our side, no recovery dance.
-
-    Default model: google/gemma-4-26B-A4B-it (live-audited 2026-05-16:
-    5/5 valid JSON, 5/5 plausible primitive, 1.2 s avg roundtrip — the
-    fastest reliable model in the catalog).
+    Wraps an OpenAI-compatible client (pointed at local LiteLLM or HF router)
+    and uses instructor to force the model to emit a valid MotionDesire —
+    no JSON parsing on our side, no recovery dance.
 
     Returns None on any failure (network, validation) — caller swallows.
     """
-    try:
-        import instructor
-        from openai import OpenAI
-    except Exception as e:
-        log.warning("instructor or openai SDK not importable: %s", e)
-        return None
-
-    from ..llm import llm_models
-    token = llm_models.hf_token()
-    if not token:
-        log.warning("no HF_TOKEN in env or ~/.cache/huggingface/token")
-        return None
-
-    model = (
-        model
-        or os.environ.get("EXPRESS_HF_MODEL")
-        or llm_models.EXPRESSION_DEFAULT_MODEL_ID
-    )
-
     # Constrain the model to the actual primitive registry: pass the valid
     # names in the system prompt so the model doesn't invent (celebrate1,
     # warm1, gentle1 etc. that don't exist).
@@ -170,17 +173,14 @@ def instructor_llm(
         if role and content:
             messages.append({"role": role, "content": str(content)[:500]})
 
-    try:
-        base = OpenAI(api_key=token, base_url=llm_models.hf_router_base_url(), timeout=timeout_s)
-        client = instructor.from_openai(base, mode=instructor.Mode.TOOLS)
-        desire = client.chat.completions.create(
-            model=model,
-            response_model=MotionDesire,
-            messages=messages,
-            max_retries=2,
-        )
-    except Exception as e:
-        log.warning("instructor/HF call failed: %s", e)
+    desire = _call_instructor_hf(
+        messages=messages,
+        prompt=prompt,
+        history=history,
+        model=model,
+        timeout_s=timeout_s,
+    )
+    if desire is None:
         return None
 
     # Drop any primitive names the model invented despite the prompt.
@@ -298,7 +298,10 @@ def _current_express_model() -> str:
     ``hf_llm``/``instructor_llm`` use (env ``EXPRESS_HF_MODEL`` then the
     curated expression default). Used only to label transcript events."""
     from ..llm import llm_models
-    return os.environ.get("EXPRESS_HF_MODEL") or llm_models.EXPRESSION_DEFAULT_MODEL_ID
+    try:
+        return llm_models.analysis_endpoint()["model"]
+    except Exception:
+        return os.environ.get("EXPRESS_HF_MODEL") or llm_models.EXPRESSION_DEFAULT_MODEL_ID
 
 
 class ExpressionLLM:

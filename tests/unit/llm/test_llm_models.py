@@ -280,3 +280,127 @@ def test_test_route_persists_measurement(client, isolated_llm_state, monkeypatch
     # And the latency state file now has an entry for it
     persisted = llm_models.read_measured_latencies(isolated_llm_state / "latency.json")
     assert target in persisted
+
+
+# ---- analysis endpoint & client (Issue #19) ------------------------------
+
+
+def test_analysis_endpoint_local_defaults(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_MODEL", raising=False)
+    monkeypatch.delenv("REACHY_EXPRESS_LLM_MODEL", raising=False)
+
+    ep = llm_models.analysis_endpoint()
+    assert ep["is_local"] is True
+    assert ep["base_url"] == "http://10.0.0.30:8000/v1"
+    assert ep["api_key"] == "sk-DEADBEEFCAFE"
+    assert ep["model"] == "qwen3.8-27b"
+    assert ep["mode"] == "md_json"
+
+
+def test_analysis_endpoint_local_via_urls_and_overrides(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://my-local:8000/v1/")
+    monkeypatch.setenv("LOCAL_LLM_API_KEY", "custom-key")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "custom-model")
+
+    ep = llm_models.analysis_endpoint()
+    assert ep["is_local"] is True
+    assert ep["base_url"] == "http://my-local:8000/v1"  # rstrip("/")
+    assert ep["api_key"] == "custom-key"
+    assert ep["model"] == "custom-model"
+    assert ep["mode"] == "md_json"
+
+
+def test_analysis_endpoint_cloud(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "hf_test_token")
+    monkeypatch.delenv("EXPRESS_HF_MODEL", raising=False)
+
+    ep = llm_models.analysis_endpoint()
+    assert ep["is_local"] is False
+    assert ep["base_url"] == llm_models.hf_router_base_url()
+    assert ep["api_key"] == "hf_test_token"
+    assert ep["model"] == llm_models.EXPRESSION_DEFAULT_MODEL_ID
+    assert ep["mode"] == "tools"
+
+
+def test_analysis_client_local_md_json(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+
+    captured = {}
+
+    class _FakeOpenAI:
+        def __init__(self, base_url, api_key, timeout):
+            captured["base_url"] = base_url
+            captured["api_key"] = api_key
+            captured["timeout"] = timeout
+
+    class _FakeInstructor:
+        @staticmethod
+        def from_openai(client, mode):
+            captured["client"] = client
+            captured["mode"] = mode
+            return "instructor_client"
+
+    monkeypatch.setattr("openai.OpenAI", _FakeOpenAI)
+    import instructor
+    monkeypatch.setattr("instructor.from_openai", _FakeInstructor.from_openai)
+
+    client, chosen_model = llm_models.analysis_client(model="override-model", timeout_s=15.0)
+    assert client == "instructor_client"
+    assert chosen_model == "override-model"
+    assert captured["mode"] == instructor.Mode.MD_JSON
+    assert captured["base_url"] == "http://10.0.0.30:8000/v1"
+    assert captured["api_key"] == "sk-DEADBEEFCAFE"
+    assert captured["timeout"] == 15.0
+
+
+def test_analysis_client_cloud_tools(monkeypatch):
+    monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("HF_TOKEN", "hf_test_token")
+
+    captured = {}
+
+    class _FakeOpenAI:
+        def __init__(self, base_url, api_key, timeout):
+            captured["base_url"] = base_url
+            captured["api_key"] = api_key
+            captured["timeout"] = timeout
+
+    class _FakeInstructor:
+        @staticmethod
+        def from_openai(client, mode):
+            captured["client"] = client
+            captured["mode"] = mode
+            return "instructor_client"
+
+    monkeypatch.setattr("openai.OpenAI", _FakeOpenAI)
+    import instructor
+    monkeypatch.setattr("instructor.from_openai", _FakeInstructor.from_openai)
+
+    client, chosen_model = llm_models.analysis_client()
+    assert client == "instructor_client"
+    assert chosen_model == llm_models.EXPRESSION_DEFAULT_MODEL_ID
+    assert captured["mode"] == instructor.Mode.TOOLS
+
+
+def test_analysis_client_cloud_no_token_raises(monkeypatch, tmp_path):
+    monkeypatch.delenv("CONVERSATION_BACKEND", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    fake_home = tmp_path / "fake-home"
+    fake_home.mkdir()
+    monkeypatch.setattr("pathlib.Path.home", lambda: fake_home)
+
+    with pytest.raises(ValueError, match="No API key available"):
+        llm_models.analysis_client()
