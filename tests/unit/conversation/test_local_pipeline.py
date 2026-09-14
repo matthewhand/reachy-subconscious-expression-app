@@ -452,3 +452,149 @@ def test_backend_selector_invalid_raises(monkeypatch):
 
     with pytest.raises(ValueError, match="unknown CONVERSATION_BACKEND='invalid_backend'"):
         get_handler_module_class()
+
+
+# =========================================================================
+# 9. LLM Retry & Fallback tests
+# =========================================================================
+
+@pytest.mark.asyncio
+async def test_llm_transient_failure_retries_and_succeeds(monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    deps = DummyDeps()
+    handler = LocalPipelineHandler(deps=deps)
+
+    wav_bytes = _make_dummy_wav_bytes(24000, 480)
+    call_count = 0
+
+    class FakeFailingLLMStream:
+        def __init__(self):
+            self.status_code = 500
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aread(self):
+            return b"Internal Server Error"
+
+    class FakeSuccessLLMStream:
+        def __init__(self):
+            self.status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aiter_lines(self):
+            yield "data: " + json.dumps({"choices": [{"delta": {"content": "Recovered from retry!"}}]})
+            yield "data: [DONE]"
+
+    class FakeTTSStream:
+        def __init__(self):
+            self.status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aiter_bytes(self):
+            yield wav_bytes
+
+    def mock_stream(method, url, **kwargs):
+        nonlocal call_count
+        if "chat/completions" in url:
+            call_count += 1
+            if call_count == 1:
+                return FakeFailingLLMStream()
+            return FakeSuccessLLMStream()
+        return FakeTTSStream()
+
+    mock_client = MagicMock()
+    mock_client.stream.side_effect = mock_stream
+    mock_client.is_closed = False
+    handler._http_client = mock_client
+
+    await handler._run_llm_and_tts("Hello")
+    assert call_count == 2
+    assert any("Recovered from retry!" in msg["content"] for msg in handler.conversation_history)
+
+
+@pytest.mark.asyncio
+async def test_llm_fallback_model_used_on_failure(monkeypatch):
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", "fallback-model")
+    deps = DummyDeps()
+    handler = LocalPipelineHandler(deps=deps)
+    assert handler._llm_fallback_model == "fallback-model"
+
+    models_called = []
+    wav_bytes = _make_dummy_wav_bytes(24000, 480)
+
+    class FakeFailingLLMStream:
+        def __init__(self):
+            self.status_code = 500
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aread(self):
+            return b"Primary model failure"
+
+    class FakeFallbackLLMStream:
+        def __init__(self):
+            self.status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aiter_lines(self):
+            yield "data: " + json.dumps({"choices": [{"delta": {"content": "Answer from fallback!"}}]})
+            yield "data: [DONE]"
+
+    class FakeTTSStream:
+        def __init__(self):
+            self.status_code = 200
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def aiter_bytes(self):
+            yield wav_bytes
+
+    def mock_stream(method, url, **kwargs):
+        if "chat/completions" in url:
+            model = kwargs.get("json", {}).get("model")
+            models_called.append(model)
+            if model == "fallback-model":
+                return FakeFallbackLLMStream()
+            return FakeFailingLLMStream()
+        return FakeTTSStream()
+
+    mock_client = MagicMock()
+    mock_client.stream.side_effect = mock_stream
+    mock_client.is_closed = False
+    handler._http_client = mock_client
+
+    await handler._run_llm_and_tts("Hello")
+    assert "fallback-model" in models_called
+    assert any("Answer from fallback!" in msg["content"] for msg in handler.conversation_history)
+
+
+@pytest.mark.asyncio
+async def test_safe_run_llm_and_tts_handles_exceptions():
+    deps = DummyDeps()
+    handler = LocalPipelineHandler(deps=deps)
+
+    async def fail_run(text):
+        raise RuntimeError("Simulated network crash")
+
+    handler._run_llm_and_tts = fail_run
+
+    await handler._safe_run_llm_and_tts("test message")
+
+    queued = []
+    while not handler.output_queue.empty():
+        item = await handler.output_queue.get()
+        queued.append(item)
+
+    assert len(queued) == 1
+    assert isinstance(queued[0], AdditionalOutputs)
+    assert "Simulated network crash" in queued[0].args[0]["content"]

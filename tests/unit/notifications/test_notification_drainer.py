@@ -574,7 +574,7 @@ def test_voice_passthrough_to_content_desire(
     desires = desires_q.drain()
     assert len(desires) == 1
     assert desires[0].announce_voice == "en_US-ryan-medium"
-    assert desires[0].announce_engine == "piper"
+    assert desires[0].announce_engine == notif_mod.DEFAULT_CONTENT_ENGINE
 
 
 # ---- Test 14 — invalid voice falls back to None + logs warning ------------
@@ -635,7 +635,7 @@ def test_intro_auto_on_for_remote_source(
     assert intro.announce_engine == "espeak"
     assert intro.announce_text is not None
     assert "Message from" in intro.announce_text
-    assert content.announce_engine == "piper"
+    assert content.announce_engine == notif_mod.DEFAULT_CONTENT_ENGINE
     assert content.announce_text == "Front door opened."
 
 
@@ -661,7 +661,7 @@ def test_intro_auto_off_for_internal_source(
     assert out["drained"] == 1
     desires = desires_q.drain()
     assert len(desires) == 1
-    assert desires[0].announce_engine == "piper"
+    assert desires[0].announce_engine == notif_mod.DEFAULT_CONTENT_ENGINE
 
 
 # ---- Test 17 — explicit intro=True overrides internal default -------------
@@ -688,7 +688,7 @@ def test_explicit_intro_true_overrides_internal(
     desires = desires_q.drain()
     assert len(desires) == 2
     assert desires[0].announce_engine == "espeak"
-    assert desires[1].announce_engine == "piper"
+    assert desires[1].announce_engine == notif_mod.DEFAULT_CONTENT_ENGINE
 
 
 # ---- Test 18 — explicit intro=False suppresses for remote -----------------
@@ -714,7 +714,7 @@ def test_explicit_intro_false_suppresses_for_remote(
     assert out["drained"] == 1
     desires = desires_q.drain()
     assert len(desires) == 1
-    assert desires[0].announce_engine == "piper"
+    assert desires[0].announce_engine == notif_mod.DEFAULT_CONTENT_ENGINE
 
 
 # ---- Test 19 — intro label resolution for each prefix --------------------
@@ -806,7 +806,7 @@ def test_intro_uses_espeak_content_uses_piper(
     assert len(desires) == 2
     assert desires[0].announce_engine == "espeak"
     assert desires[0].announce_voice is None
-    assert desires[1].announce_engine == "piper"
+    assert desires[1].announce_engine == notif_mod.DEFAULT_CONTENT_ENGINE
 
 
 # ---- Test 22 — intro desire is NOT interruptible -------------------------
@@ -1585,7 +1585,7 @@ def test_content_desire_uses_pool_for_mood_celebrate(
     desires = desires_q.drain()
     # intro + content; content is index 1
     content = desires[-1]
-    assert content.announce_engine == "piper"
+    assert content.announce_engine == notif_mod.DEFAULT_CONTENT_ENGINE
     joy_pool = set(primitives_for("joy"))
     assert content.primitives, "content desire must have a primitive"
     # M20.13 — content desire now plays a 3-stage [opener, body, closer]

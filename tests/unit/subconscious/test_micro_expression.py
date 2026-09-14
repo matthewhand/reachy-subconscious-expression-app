@@ -343,7 +343,7 @@ from reachy_subconscious_expression_app.subconscious.micro_expression import (
 )
 
 
-@pytest.fixture()
+@pytest.fixture(autouse=True)
 def _mood_isolation(tmp_path, monkeypatch):
     """Hermetic toggle + recency files; default env tunables."""
     monkeypatch.setattr(

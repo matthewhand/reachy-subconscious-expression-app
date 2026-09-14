@@ -527,6 +527,8 @@ def _neutralise_run_deps(monkeypatch):
     monkeypatch.setattr(_svc, "spawn_default_controller", MagicMock())
     monkeypatch.setattr(_svc.power_mod, "PowerController", MagicMock())
     monkeypatch.setattr(_svc.antenna_mod, "AntennaListener", MagicMock())
+    monkeypatch.setattr(_svc.antenna_mod, "gate_reachy", MagicMock())
+    monkeypatch.setattr(_svc.antenna_mod, "release_antennas", MagicMock())
 
 
 def test_run_self_owned_takes_lock_and_opens_handle(monkeypatch):

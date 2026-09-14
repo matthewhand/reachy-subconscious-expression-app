@@ -545,7 +545,7 @@ def test_prepare_hf_conv_environment_unsets_openai_and_forces_hf(monkeypatch):
     import types
     stock_pkg = types.ModuleType("reachy_mini_conversation_app")
     stock_pkg.__path__ = []
-    sys.modules["reachy_mini_conversation_app"] = stock_pkg
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app", stock_pkg)
 
     cfg = types.ModuleType("reachy_mini_conversation_app.config")
     cfg.HF_BACKEND = "huggingface"
@@ -555,26 +555,26 @@ def test_prepare_hf_conv_environment_unsets_openai_and_forces_hf(monkeypatch):
     def _p(u): return types.SimpleNamespace(base_url="", websocket_base_url="", connect_query={}, has_realtime_path=True)
     cfg.parse_hf_realtime_url = _p
     cfg.get_hf_connection_selection = lambda: types.SimpleNamespace(mode="deployed", session_url=None)
-    sys.modules["reachy_mini_conversation_app.config"] = cfg
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.config", cfg)
 
     pr = types.ModuleType("reachy_mini_conversation_app.prompts")
     pr.get_session_voice = lambda d=None: "x"
     pr.get_session_instructions = lambda: "i"
-    sys.modules["reachy_mini_conversation_app.prompts"] = pr
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.prompts", pr)
 
     br = types.ModuleType("reachy_mini_conversation_app.base_realtime")
     br.BaseRealtimeHandler = object
     br.InputTranscriptChunksByItem = object
     br.to_realtime_tools_config = lambda s: []
-    sys.modules["reachy_mini_conversation_app.base_realtime"] = br
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.base_realtime", br)
 
     tc = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
     tc.get_active_tool_specs = lambda d: []
-    sys.modules["reachy_mini_conversation_app.tools.core_tools"] = tc
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.tools.core_tools", tc)
 
     stock_oa = types.ModuleType("reachy_mini_conversation_app.openai_realtime")
     stock_oa.OpenaiRealtimeHandler = object()  # placeholder to be overwritten
-    sys.modules["reachy_mini_conversation_app.openai_realtime"] = stock_oa
+    monkeypatch.setitem(sys.modules, "reachy_mini_conversation_app.openai_realtime", stock_oa)
 
     from reachy_subconscious_expression_app.conscious.conv_manager import prepare_hf_conv_environment
     from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler as _HF
@@ -621,11 +621,10 @@ def test_managed_hf_conv_session_restores_on_setup_failure(monkeypatch):
     import sys
     import types as _t
     for n in ["reachy_mini_conversation_app", "reachy_mini_conversation_app.config", "reachy_mini_conversation_app.prompts", "reachy_mini_conversation_app.base_realtime", "reachy_mini_conversation_app.tools.core_tools", "reachy_mini_conversation_app.openai_realtime"]:
-        if n not in sys.modules:
-            m = _t.ModuleType(n)
-            if n == "reachy_mini_conversation_app":
-                m.__path__ = []
-            sys.modules[n] = m
+        m = _t.ModuleType(n)
+        if n == "reachy_mini_conversation_app":
+            m.__path__ = []
+        monkeypatch.setitem(sys.modules, n, m)
     sys.modules["reachy_mini_conversation_app.config"].HF_BACKEND = "huggingface"
     sys.modules["reachy_mini_conversation_app.config"].config = _t.SimpleNamespace()
     sys.modules["reachy_mini_conversation_app.openai_realtime"].OpenaiRealtimeHandler = object()

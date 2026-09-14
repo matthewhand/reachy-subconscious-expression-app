@@ -221,6 +221,9 @@ def test_cache_miss_when_voice_does_not_match(monkeypatch, fake_reachy, tmp_path
     # Persona swapped to a different voice mid-flight.
     monkeypatch.setattr(motion_executor, "_persona_voice_or_none",
                         lambda: "en_GB-alan-low")
+    import reachy_subconscious_expression_app.identity.personas as personas_mod
+    monkeypatch.setattr(personas_mod, "current_persona",
+                        lambda: MagicMock(voice="en_GB-alan-low"))
 
     synth_calls: list[tuple[str, str | None]] = []
     real_wav = tmp_path / "real.wav"
@@ -314,7 +317,9 @@ def test_tts_only_speaks_but_does_not_move(monkeypatch, fake_reachy, tmp_path):
     execute_desire(d, fake_reachy, reg, tts_only=True)
 
     # Spoke (synth ran for the announce).
-    assert synth_calls == [("Entering guard mode. I'll keep watch.", None)]
+    from reachy_subconscious_expression_app.tts.engines import resolve_announce_voice
+    expected_voice = resolve_announce_voice(engine_id="piper")
+    assert synth_calls == [("Entering guard mode. I'll keep watch.", expected_voice)]
     # But NEVER moved: no play_move AND no set_target (the two motor-write
     # seams the executor could touch).
     fake_reachy.play_move.assert_not_called()

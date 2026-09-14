@@ -75,9 +75,16 @@ def _hermetic_prompt_filter():
             except AttributeError:
                 pass
 
+    hf_mod = "reachy_subconscious_expression_app.conversation.huggingface_realtime"
+    saved_hf_mod = sys.modules.get(hf_mod)
     _strip()
     yield
     _strip()
+    if saved_hf_mod is not None:
+        sys.modules[hf_mod] = saved_hf_mod
+        conv_pkg = sys.modules.get("reachy_subconscious_expression_app.conversation")
+        if conv_pkg is not None:
+            setattr(conv_pkg, "huggingface_realtime", saved_hf_mod)
 
 
 def test_filter_drops_movement_lines_and_appends_override():

@@ -536,8 +536,12 @@ class SubconsciousService:
                         self._do_disable_motors(reachy)
                     except Exception:
                         log.exception("e-stop disable at start failed")
-                    self._kill_motors.clear()
                     motors_at_rest_init = True
+                    try:
+                        motor_state.write_motors_resting()
+                    except Exception:
+                        pass
+                    self._kill_motors.clear()
                 elif self._motor_paused_fn():
                     log.info(
                         "subconscious starting MOTOR-PAUSED (guard mode owns "

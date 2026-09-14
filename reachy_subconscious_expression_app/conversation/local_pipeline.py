@@ -206,6 +206,11 @@ class LocalPipelineHandler(ConversationHandler):
             self._llm_url = f"{raw_llm_url}/chat/completions"
 
         self._llm_model = llm_model or os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
+        self._llm_fallback_model = (
+            os.environ.get("LOCAL_LLM_FALLBACK_MODEL")
+            or os.environ.get("LOCAL_LLM_FALLBACK")
+            or None
+        )
 
         raw_tts_url = (
             tts_url
@@ -222,8 +227,10 @@ class LocalPipelineHandler(ConversationHandler):
             tts_model
             or os.environ.get("REACHY_TTS_NETWORK_MODEL")
             or os.environ.get("LOCAL_TTS_MODEL")
-            or "breeze-tts"
+            or "breeze"
         )
+        if self._tts_model in ("breeze-tts", "breeze_tts"):
+            self._tts_model = "breeze"
 
         # VAD & silence detection parameters
         self._silence_duration_s = silence_duration_s
@@ -390,6 +397,7 @@ class LocalPipelineHandler(ConversationHandler):
                 if not self._is_speaking:
                     self._is_speaking = True
                     self._silence_frames = 0
+                    logger.info("Local pipeline: voice activity detected")
                     self._current_utterance = list(self._preroll_buffer)
                     if self.deps and hasattr(self.deps, "movement_manager") and self.deps.movement_manager:
                         try:
@@ -429,6 +437,7 @@ class LocalPipelineHandler(ConversationHandler):
 
                         # Enforce min speech length (~200ms = 10 frames)
                         if len(utterance_bytes) >= 10 * self._frame_bytes:
+                            logger.info("Local pipeline: speech completed (%.2fs), transcribing with Whisper...", len(utterance_bytes) / 32000.0)
                             self._trigger_turn_processing(utterance_bytes)
                 else:
                     self._preroll_buffer.append(chunk_bytes)
@@ -495,7 +504,11 @@ class LocalPipelineHandler(ConversationHandler):
         try:
             files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
             data = {"model": "whisper-1"}
-            resp = await self._http_client.post(self._stt_url, files=files, data=data, timeout=15.0)
+            stt_headers = {}
+            stt_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LOCAL_STT_KEY")
+            if stt_key:
+                stt_headers["Authorization"] = f"Bearer {stt_key}"
+            resp = await self._http_client.post(self._stt_url, headers=stt_headers, files=files, data=data, timeout=15.0)
             if resp.status_code == 200:
                 text = resp.json().get("text", "")
                 if text:
@@ -551,6 +564,23 @@ class LocalPipelineHandler(ConversationHandler):
             "Keep your responses conversational, concise, and natural."
         )
 
+    async def _wrap_coroutine_safe(self, coro) -> None:
+        """Wrap an async coroutine with error logging and output queue error delivery."""
+        try:
+            await coro
+        except asyncio.CancelledError:
+            logger.debug("Local pipeline: turn cancelled.")
+            raise
+        except Exception as e:
+            logger.error("Local pipeline turn error: %s", e, exc_info=True)
+            await self.output_queue.put(
+                AdditionalOutputs({"role": "assistant", "content": f"[Error: {e}]"})
+            )
+
+    async def _safe_run_llm_and_tts(self, text: str) -> None:
+        """Run LLM and TTS pipeline with error handling for background tasks."""
+        await self._wrap_coroutine_safe(self._run_llm_and_tts(text))
+
     async def _run_llm_and_tts(self, user_text: str) -> None:
         """Stream chat completions from LLM, chunk into sentences, and stream TTS."""
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
@@ -572,40 +602,73 @@ class LocalPipelineHandler(ConversationHandler):
         tts_task = asyncio.create_task(self._tts_worker(sentence_queue))
         assistant_tokens: list[str] = []
 
+        llm_headers = {"Content-Type": "application/json"}
+        llm_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LOCAL_LLM_KEY")
+        if llm_key:
+            llm_headers["Authorization"] = f"Bearer {llm_key}"
+
+        models_to_try = [self._llm_model]
+        if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
+            models_to_try.append(self._llm_fallback_model)
+
         try:
-            async with self._http_client.stream("POST", self._llm_url, json=payload, timeout=60.0) as response:
-                if response.status_code != 200:
-                    err_body = await response.aread()
-                    raise RuntimeError(
-                        f"LLM request to {self._llm_url} failed ({response.status_code}): "
-                        f"{err_body.decode("utf-8", "replace")[:200]}"
-                    )
-
-                chunker = SentenceChunker()
-                async for line in response.aiter_lines():
-                    if not line or line.startswith(":"):
-                        continue
-                    if not line.startswith("data: "):
-                        continue
-                    data_str = line[6:].strip()
-                    if data_str == "[DONE]":
-                        break
+            stream_succeeded = False
+            for model_candidate in models_to_try:
+                payload["model"] = model_candidate
+                max_attempts = 2
+                for attempt in range(1, max_attempts + 1):
                     try:
-                        chunk_obj = json.loads(data_str)
-                    except Exception:
-                        continue
+                        async with self._http_client.stream(
+                            "POST", self._llm_url, headers=llm_headers, json=payload, timeout=60.0
+                        ) as response:
+                            if response.status_code != 200:
+                                err_body = await response.aread()
+                                raise RuntimeError(
+                                    f"LLM request ({model_candidate}) failed ({response.status_code}): "
+                                    f"{err_body.decode("utf-8", "replace")[:200]}"
+                                )
 
-                    delta = chunk_obj.get("choices", [{}])[0].get("delta", {}).get("content", "")
-                    if not delta:
-                        continue
+                            chunker = SentenceChunker()
+                            async for line in response.aiter_lines():
+                                if not line or line.startswith(":"):
+                                    continue
+                                if not line.startswith("data: "):
+                                    continue
+                                data_str = line[6:].strip()
+                                if data_str == "[DONE]":
+                                    break
+                                try:
+                                    chunk_obj = json.loads(data_str)
+                                except Exception:
+                                    continue
 
-                    assistant_tokens.append(delta)
-                    for sentence in chunker.feed(delta):
-                        await sentence_queue.put(sentence)
+                                delta = chunk_obj.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                                if not delta:
+                                    continue
 
-                remaining = chunker.flush()
-                if remaining:
-                    await sentence_queue.put(remaining)
+                                assistant_tokens.append(delta)
+                                for sentence in chunker.feed(delta):
+                                    await sentence_queue.put(sentence)
+
+                            remaining = chunker.flush()
+                            if remaining:
+                                await sentence_queue.put(remaining)
+
+                            stream_succeeded = True
+                            break
+                    except (httpx.HTTPError, RuntimeError) as e:
+                        if assistant_tokens or (attempt == max_attempts and model_candidate == models_to_try[-1]):
+                            raise
+                        logger.warning(
+                            "Local pipeline LLM (%s) attempt %d/%d failed: %s; retrying...",
+                            model_candidate,
+                            attempt,
+                            max_attempts,
+                            e,
+                        )
+                        await asyncio.sleep(1.0)
+                if stream_succeeded:
+                    break
 
         finally:
             # Signal TTS worker completion and await it
@@ -657,8 +720,19 @@ class LocalPipelineHandler(ConversationHandler):
             "model": self._tts_model,
             "input": sentence,
         }
+        instructions = (
+            os.environ.get("REACHY_TTS_NETWORK_INSTRUCTIONS")
+            or os.environ.get("LOCAL_TTS_INSTRUCTIONS")
+        )
+        if instructions:
+            payload["instructions"] = instructions
 
-        async with self._http_client.stream("POST", self._tts_url, json=payload, timeout=30.0) as response:
+        tts_headers = {"Content-Type": "application/json"}
+        tts_key = os.environ.get("REACHY_TTS_NETWORK_KEY") or os.environ.get("LOCAL_TTS_KEY")
+        if tts_key:
+            tts_headers["Authorization"] = f"Bearer {tts_key}"
+
+        async with self._http_client.stream("POST", self._tts_url, headers=tts_headers, json=payload, timeout=30.0) as response:
             if response.status_code != 200:
                 err_body = await response.aread()
                 raise RuntimeError(
@@ -727,7 +801,7 @@ class LocalPipelineHandler(ConversationHandler):
                         self.deps.head_wobbler.reset()
                     except Exception:
                         pass
-            self._current_turn_task = asyncio.create_task(self._run_llm_and_tts(text))
+            self._current_turn_task = asyncio.create_task(self._wrap_coroutine_safe(self._run_llm_and_tts(text)))
         else:
             self.conversation_history.append({"role": "system", "content": text})
 
@@ -744,7 +818,7 @@ class LocalPipelineHandler(ConversationHandler):
 
     async def get_available_voices(self) -> list[str]:
         """Return voices available for the active backend."""
-        return [self._tts_model]
+        return [self._current_voice or self._tts_model]
 
     def get_current_voice(self) -> str:
         """Return the current voice."""
