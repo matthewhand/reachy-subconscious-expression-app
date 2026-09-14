@@ -68,9 +68,17 @@ class InProcessConsciousHook(ConsciousHook):
             snap = prepare_hf_conv_environment()
             try:
                 import reachy_mini_conversation_app.openai_realtime as stock_oa
-                from ..conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-                logging.getLogger("conscious.hook").info("HOOK-LEVEL FORCED (sanitized) HuggingFaceRealtimeHandler")
+                if _os.environ.get("CONVERSATION_BACKEND") == "local":
+                    try:
+                        from ..conversation.local_pipeline import LocalPipelineHandler
+                        stock_oa.OpenaiRealtimeHandler = LocalPipelineHandler
+                        logging.getLogger("conscious.hook").info("HOOK-LEVEL FORCED LocalPipelineHandler (local backend mode)")
+                    except Exception:
+                        logging.getLogger("conscious.hook").debug("hook-level LocalPipelineHandler force failed", exc_info=True)
+                else:
+                    from ..conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                    stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                    logging.getLogger("conscious.hook").info("HOOK-LEVEL FORCED (sanitized) HuggingFaceRealtimeHandler")
             finally:
                 _restore_env_snapshot(snap)
         except Exception:

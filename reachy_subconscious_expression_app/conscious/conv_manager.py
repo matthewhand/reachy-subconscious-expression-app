@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import os
 import logging
 import threading
 from contextlib import contextmanager
@@ -109,9 +110,12 @@ def _llm_saas_desired() -> bool:
     """Issue #11: persisted provider-mode asked for network LLM (not onboard HF)."""
     try:
         from ..core.provider_mode import llm_saas_desired
-        return bool(llm_saas_desired())
+        if llm_saas_desired():
+            return True
     except Exception:
-        return False
+        pass
+    import os
+    return (os.environ.get("CONVERSATION_BACKEND") or "").lower().strip() in ("openai", "gemini", "local")
 
 
 def prepare_hf_conv_environment() -> dict[str, str | None]:
@@ -144,11 +148,14 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
         saas_backend = desired_llm_backend()
     except Exception:
         saas_backend = None
-    if saas_backend in ("openai", "gemini"):
-        # Honor persisted SaaS LLM upgrade. Do not strip OPENAI_* — the
-        # network backend needs them. LiteLLM catalog is not touched.
-        os.environ["CONVERSATION_BACKEND"] = saas_backend
-        os.environ["BACKEND_PROVIDER"] = saas_backend
+    active_backend = saas_backend if saas_backend in ("openai", "gemini", "local") else None
+    if active_backend is None and (os.environ.get("CONVERSATION_BACKEND") or "").lower().strip() == "local":
+        active_backend = "local"
+    if active_backend in ("openai", "gemini", "local"):
+        # Honor persisted SaaS/local LLM upgrade. Do not strip OPENAI_* — the
+        # network/local backend needs them. LiteLLM catalog is not touched.
+        os.environ["CONVERSATION_BACKEND"] = active_backend
+        os.environ["BACKEND_PROVIDER"] = active_backend
         hf_tok = _get_hf_token()
         if hf_tok:
             os.environ["HF_TOKEN"] = hf_tok
@@ -156,8 +163,9 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
         else:
             snapshot.setdefault("HF_TOKEN", os.environ.get("HF_TOKEN"))
         log.info(
-            "provider-mode llm=saas; CONVERSATION_BACKEND=%s (no HF force)",
-            saas_backend,
+            "provider-mode llm=%s; CONVERSATION_BACKEND=%s (no HF force)",
+            active_backend,
+            active_backend,
         )
         return snapshot
 
@@ -406,6 +414,7 @@ class ConvManager:
 
     def run(self) -> None:
         """Blocking: drive the conv loop until ``stop_event`` is set."""
+        import os
         # Compatibility shim for stock conv code / reachy_mini that import from
         # huggingface_hub.errors.LocalEntryNotFoundError (name moved in newer hf_hub).
         try:
@@ -707,45 +716,61 @@ class ConvManager:
                 except Exception:
                     log.debug("pre-conv-run HF config re-force (non-fatal)", exc_info=True)
 
-                # Force the HF realtime handler (bypassing stock selection and our conditional patch)
-                # so the conv uses the wired HuggingFace realtime for chat.
-                # This is best-effort (multiple early forces + module level also try); sanitize
-                # + config force already happened and are the primary for env/OPENAI_* grief.
-                # Issue #11: skip when provider-mode asked for network LLM.
-                forced = False
-                skip_hf_force = _llm_saas_desired()
-                try:
-                    if not skip_hf_force:
+                # Force the realtime handler:
+                # When backend is "local", bind LocalPipelineHandler.
+                # When onboard HF, bind HuggingFaceRealtimeHandler.
+                # When network SaaS (openai/gemini), skip HF force.
+                backend = (os.environ.get("CONVERSATION_BACKEND") or "").lower().strip()
+                if not backend:
+                    try:
+                        from ..core.provider_mode import desired_llm_backend
+                        backend = (desired_llm_backend() or "").lower().strip()
+                    except Exception:
+                        backend = ""
+
+                if backend == "local":
+                    try:
                         import reachy_mini_conversation_app.openai_realtime as stock_oa
-                        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                        stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-                        log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
-                        forced = True
-                except Exception:
-                    log.debug("late HF realtime handler force (non-fatal; early/module forces + sanitize already applied)", exc_info=True)
-
-                # Guarantee: if the module became importable, ensure our handler is the one bound
-                # (covers partial failure cases in harnesses).
-                if not forced and not skip_hf_force:
-                    try:
-                        import reachy_mini_conversation_app.openai_realtime as stock_oa2
-                        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                        if getattr(stock_oa2, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
-                            stock_oa2.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                        from reachy_subconscious_expression_app.conversation.local_pipeline import LocalPipelineHandler
+                        stock_oa.OpenaiRealtimeHandler = LocalPipelineHandler
+                        log.info("FORCED local LocalPipelineHandler for realtime chat (local pipeline mode)")
                     except Exception:
-                        pass
-
-                # final guarantee immediately before the stock conv_run() call (fix for
-                # cases where early/late force excepted; ensures HF handler for the
-                # transplanted path per AC1).
-                if not skip_hf_force:
+                        log.debug("late local realtime handler force (non-fatal)", exc_info=True)
+                else:
+                    forced = False
+                    skip_hf_force = _llm_saas_desired()
                     try:
-                        import reachy_mini_conversation_app.openai_realtime as _final
-                        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-                        if getattr(_final, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
-                            _final.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                        if not skip_hf_force:
+                            import reachy_mini_conversation_app.openai_realtime as stock_oa
+                            from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                            stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                            log.info("FORCED local HuggingFaceRealtimeHandler for realtime chat (active mode)")
+                            forced = True
                     except Exception:
-                        pass
+                        log.debug("late HF realtime handler force (non-fatal; early/module forces + sanitize already applied)", exc_info=True)
+
+                    # Guarantee: if the module became importable, ensure our handler is the one bound
+                    # (covers partial failure cases in harnesses).
+                    if not forced and not skip_hf_force:
+                        try:
+                            import reachy_mini_conversation_app.openai_realtime as stock_oa2
+                            from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                            if getattr(stock_oa2, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
+                                stock_oa2.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                        except Exception:
+                            pass
+
+                    # final guarantee immediately before the stock conv_run() call (fix for
+                    # cases where early/late force excepted; ensures HF handler for the
+                    # transplanted path per AC1).
+                    if not skip_hf_force:
+                        try:
+                            import reachy_mini_conversation_app.openai_realtime as _final
+                            from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+                            if getattr(_final, "OpenaiRealtimeHandler", None) is not HuggingFaceRealtimeHandler:
+                                _final.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+                        except Exception:
+                            pass
 
                 # Re-clean *immediately before* invoking the stock conv_run entry point
                 # (counters any load_dotenv/refresh inside stock main.run). We do not

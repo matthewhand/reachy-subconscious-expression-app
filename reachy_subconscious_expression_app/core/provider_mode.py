@@ -151,17 +151,23 @@ def persisted_tts_model_hint() -> str | None:
 
 
 def desired_llm_backend() -> str | None:
-    """SaaS LLM backend name if upgrade persisted one; else None (onboard)."""
+    """SaaS or local LLM backend name if upgrade persisted one; else None (onboard)."""
     state = load()
     feat = (state.get("features") or {}).get("llm") or {}
-    if str(feat.get("mode") or "").lower() != "saas":
-        return None
+    feat_mode = str(feat.get("mode") or "").lower().strip()
+    overall_mode = str(state.get("mode") or "").lower().strip()
     backend = (
         str(feat.get("backend") or state.get("llm_backend") or "")
         .lower()
         .strip()
     )
-    if backend in ("openai", "gemini"):
+    if overall_mode == "local" or feat_mode == "local":
+        if not backend or backend == ONBOARD_LLM_BACKEND:
+            backend = "local"
+    elif feat_mode != "saas" and backend != "local":
+        return None
+
+    if backend in ("openai", "gemini", "local"):
         return backend
     return None
 
@@ -199,17 +205,24 @@ def apply_persisted_session(state: dict[str, Any] | None = None) -> dict[str, An
 
     feat = (state.get("features") or {}).get("llm") or {}
     backend = None
-    if str(feat.get("mode") or "").lower() == "saas":
-        b = (
-            str(feat.get("backend") or state.get("llm_backend") or "")
-            .lower()
-            .strip()
-        )
-        if b in ("openai", "gemini"):
-            os.environ["CONVERSATION_BACKEND"] = b
-            os.environ["BACKEND_PROVIDER"] = b
-            applied["llm"] = True
-            backend = b
+    feat_mode = str(feat.get("mode") or "").lower().strip()
+    overall_mode = str(state.get("mode") or "").lower().strip()
+    b = (
+        str(feat.get("backend") or state.get("llm_backend") or "")
+        .lower()
+        .strip()
+    )
+    if overall_mode == "local" or feat_mode == "local":
+        if not b or b == ONBOARD_LLM_BACKEND:
+            b = "local"
+    elif feat_mode != "saas" and b != "local":
+        b = None
+
+    if b in ("openai", "gemini", "local"):
+        os.environ["CONVERSATION_BACKEND"] = b
+        os.environ["BACKEND_PROVIDER"] = b
+        applied["llm"] = True
+        backend = b
 
     applied["llm_backend"] = backend
     return applied
@@ -218,7 +231,10 @@ def apply_persisted_session(state: dict[str, Any] | None = None) -> dict[str, An
 def compute_overall(features: dict[str, Any]) -> str:
     """Overall mode from per-feature rows. STT/detect stay onboard (deviations)."""
     tts_saas = str((features.get("tts") or {}).get("mode") or "") == "saas"
-    llm_saas = str((features.get("llm") or {}).get("mode") or "") == "saas"
+    llm_mode = str((features.get("llm") or {}).get("mode") or "").lower().strip()
+    llm_saas = llm_mode in ("saas", "local")
+    if llm_mode == "local" and not tts_saas:
+        return "local"
     if tts_saas and llm_saas:
         return "saas"
     if tts_saas or llm_saas:

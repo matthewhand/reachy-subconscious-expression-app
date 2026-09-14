@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Optional[str] = None):
     """
     Returns the appropriate realtime handler based on CONVERSATION_BACKEND env var.
-    Supported values: huggingface, openai, gemini
+    Supported values: local, local_pipeline, huggingface, openai, gemini
     """
     backend = (os.getenv("CONVERSATION_BACKEND") or "").lower().strip()
     if not backend:
@@ -19,6 +19,11 @@ def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Op
             "(will not silently pick the stock OpenAI handler)"
         )
         backend = "huggingface"
+
+    if backend in ("local", "local_pipeline"):
+        from .local_pipeline import LocalPipelineHandler
+        logger.info("Using Local Pipeline backend")
+        return LocalPipelineHandler(deps, gradio_mode=gradio_mode, instance_path=instance_path)
 
     if backend == "huggingface":
         from .huggingface_realtime import HuggingFaceRealtimeHandler
@@ -37,7 +42,7 @@ def get_realtime_handler(deps: Any, gradio_mode: bool = False, instance_path: Op
 
     raise ValueError(
         f"unknown CONVERSATION_BACKEND={backend!r}; "
-        "expected huggingface, gemini, or openai"
+        "expected local, local_pipeline, huggingface, gemini, or openai"
     )
 
 
@@ -52,6 +57,11 @@ def get_handler_module_class() -> tuple[str, str]:
     """
     backend = (os.getenv("CONVERSATION_BACKEND") or "").lower().strip() or "huggingface"
 
+    if backend in ("local", "local_pipeline"):
+        return (
+            "reachy_subconscious_expression_app.conversation.local_pipeline",
+            "LocalPipelineHandler",
+        )
     if backend == "huggingface":
         return (
             "reachy_subconscious_expression_app.conversation.huggingface_realtime",
@@ -69,5 +79,5 @@ def get_handler_module_class() -> tuple[str, str]:
         )
     raise ValueError(
         f"unknown CONVERSATION_BACKEND={backend!r}; "
-        "expected huggingface, gemini, or openai"
+        "expected local, local_pipeline, huggingface, gemini, or openai"
     )
