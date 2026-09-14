@@ -177,17 +177,29 @@ class LocalPipelineHandler(ConversationHandler):
         self._current_voice = startup_voice or "breeze-tts"
 
         # Endpoints and models
-        self._stt_url = stt_url or os.environ.get(
-            "LOCAL_STT_URL",
-            os.environ.get("LOCAL_STT_PRIMARY", "http://10.0.0.32:9002/v1/audio/transcriptions"),
-        )
-        self._stt_fallback_url = stt_fallback_url or os.environ.get(
-            "LOCAL_STT_FALLBACK_URL",
-            os.environ.get("LOCAL_STT_FALLBACK", "http://10.0.0.30:8000/v1/audio/transcriptions"),
-        )
+        raw_stt_url = (
+            stt_url
+            or os.environ.get("LOCAL_STT_URL")
+            or os.environ.get("LOCAL_STT_PRIMARY")
+            or "http://10.0.0.32:9002/v1/audio/transcriptions"
+        ).rstrip("/")
+        if raw_stt_url.endswith("/audio/transcriptions"):
+            self._stt_url = raw_stt_url
+        else:
+            self._stt_url = f"{raw_stt_url}/audio/transcriptions"
 
-        raw_llm_url = llm_url or os.environ.get("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1")
-        raw_llm_url = raw_llm_url.rstrip("/")
+        raw_stt_fb = (
+            stt_fallback_url
+            or os.environ.get("LOCAL_STT_FALLBACK_URL")
+            or os.environ.get("LOCAL_STT_FALLBACK")
+            or "http://10.0.0.30:8000/v1/audio/transcriptions"
+        ).rstrip("/")
+        if raw_stt_fb.endswith("/audio/transcriptions"):
+            self._stt_fallback_url = raw_stt_fb
+        else:
+            self._stt_fallback_url = f"{raw_stt_fb}/audio/transcriptions"
+
+        raw_llm_url = (llm_url or os.environ.get("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1")).rstrip("/")
         if raw_llm_url.endswith("/chat/completions"):
             self._llm_url = raw_llm_url
         else:
@@ -195,9 +207,17 @@ class LocalPipelineHandler(ConversationHandler):
 
         self._llm_model = llm_model or os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
 
-        self._tts_url = tts_url or os.environ.get(
-            "REACHY_TTS_NETWORK_URL", "http://10.0.0.36:18080/v1/audio/speech"
-        )
+        raw_tts_url = (
+            tts_url
+            or os.environ.get("LOCAL_TTS_URL")
+            or os.environ.get("REACHY_TTS_NETWORK_URL")
+            or "http://10.0.0.36:18080/v1/audio/speech"
+        ).rstrip("/")
+        if raw_tts_url.endswith("/audio/speech"):
+            self._tts_url = raw_tts_url
+        else:
+            self._tts_url = f"{raw_tts_url}/audio/speech"
+
         self._tts_model = (
             tts_model
             or os.environ.get("REACHY_TTS_NETWORK_MODEL")
