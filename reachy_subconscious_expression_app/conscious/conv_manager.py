@@ -538,6 +538,12 @@ class ConvManager:
             # polluting values. (Re-clean happens immediately before conv_run below
             # to ensure clean state at the entry point even if stock body did .env load.)
 
+            # Ensure speaker volume is unmuted and set to 100% when entering chat mode from wake-word
+            try:
+                animation_audio.set_playback_volume(100)
+            except Exception:
+                log.debug("failed to set 100% volume entering chat mode", exc_info=True)
+
             # Disable SFX by default when entering chat mode (Issue #16).
             sfx_was_on = bool(animation_audio.sound_enabled())
             if sfx_was_on:

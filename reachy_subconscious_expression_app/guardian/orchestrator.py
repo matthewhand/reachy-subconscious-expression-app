@@ -932,11 +932,11 @@ class Guardian:
             # restore_full() below overrides whatever level it last set anyway.
             self._volume_fade_cancel.set()
             try:
-                from ..expression.animation_audio import sound_enabled
-                if not force and not sound_enabled():
+                from ..expression.animation_audio import pre_silent_volume
+                if not force and pre_silent_volume() is not None:
                     self._volume.set_percent(0)
                     log.info(
-                        "volume: kept at 0%% on wake (animation SFX completely silent)"
+                        "volume: kept at 0%% on wake (operator mute-all latched)"
                     )
                     return
             except Exception:
@@ -1373,7 +1373,10 @@ class Guardian:
             # sleep fade and snap the ALSA volume back to full so the greeting we
             # enqueue below (step 3) is audible. MUST run before that enqueue.
             # Best-effort; never breaks the wake path.
-            self._restore_volume_on_wake()
+            try:
+                self._restore_volume_on_wake(force=start_conversation)
+            except TypeError:
+                self._restore_volume_on_wake()
             # 1. transition state first
             if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
                 return False
@@ -3581,7 +3584,10 @@ class Guardian:
             # BEFORE the greet enqueue so the acknowledgement is audible — this
             # is the "volume returns on the next wake-word" the silence tool
             # advertises. Best-effort; cancels any in-flight fade too.
-            self._restore_volume_on_wake()
+            try:
+                self._restore_volume_on_wake(force=True)
+            except TypeError:
+                self._restore_volume_on_wake()
             self._enqueue_greet_desire(reason=f"wakeword-idle:{model_name}")
             self._start_conversation(reason=f"wakeword-idle:{model_name}")
             try:
