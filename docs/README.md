@@ -1,0 +1,10 @@
+# Reachy Documentation
+
+- [**System Architecture Diagram (Interactive SVG)**](ARCHITECTURE.html): Complete system topology including guardian lifecycle, conscious cognition, subconscious motion, guard vision, dual voice stacks, and hardware actuators. Live WebUI view: [`/static/architecture.html`](http://10.0.0.39:8082/static/architecture.html).
+- [**Operational Modes & Motor Ownership**](OPERATIONAL_MODES.md): SLEEP, IDLE, CHAT, GUARD, and NOTIFICATION modes with the motor-group exclusivity matrix.
+- [**Provider Mode**](PROVIDER_MODE.md): Default onboard local models (Piper, Whisper, HuggingFace) vs. SaaS upgrade (LiteLLM, Breeze TTS).
+- [**Voice Unification**](VOICE_UNIFICATION.md): Dual voice stack alignment between realtime conversation voice and announcement TTS.
+- [**State Machine**](STATE_MACHINE.md): Guardian lifecycle state transitions and safety mitigations.
+- [**WebUI Makeover**](WEBUI_MAKEOVER.md): Glance-first WebUI design, kiosk overlays, and 3D kinematics.
+- [**Deployment Guide**](DEPLOY.md): Standalone systemd vs. daemon-managed M63 app.
+- [**Technical Debt**](DEBT.md): Tracked architectural debt and mitigation status.
