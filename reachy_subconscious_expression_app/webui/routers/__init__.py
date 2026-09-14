@@ -41,6 +41,7 @@ from . import (
     llm,
     glance,
     lab,
+    schedule,
 )
 
 
@@ -78,3 +79,4 @@ def register_all(app) -> None:
     llm.register(app)
     glance.register(app)
     lab.register(app)
+    schedule.register(app)
