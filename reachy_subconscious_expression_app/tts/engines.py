@@ -606,6 +606,7 @@ class NetworkTTSEngine:
             _headers = {"Content-Type": "application/json"}
             if key:
                 _headers["Authorization"] = f"Bearer {key}"
+            t0 = time.time()
             r = httpx.post(
                 f"{url}/audio/speech",
                 headers=_headers,
@@ -613,6 +614,15 @@ class NetworkTTSEngine:
                 timeout=20.0,
             )
             r.raise_for_status()
+            try:
+                from ..core.service_tracker import ServiceTracker
+                ServiceTracker.get().record_attempt(
+                    "network_tts", True,
+                    latency_ms=int((time.time() - t0) * 1000),
+                    http_code=r.status_code
+                )
+            except Exception:
+                pass
         except Exception as e:
             log.warning("network TTS request failed: %s", e)
             return None

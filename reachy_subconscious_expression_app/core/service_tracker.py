@@ -1,0 +1,291 @@
+"""Connected services health & attempt status tracker.
+
+Tracks real attempt status ('not_tried', 'failed', 'successful'), timestamps,
+latencies, and provides probe utilities for connected services across the fleet.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import subprocess
+import time
+from dataclasses import asdict, dataclass
+from typing import Any, Dict, List, Optional
+
+log = logging.getLogger("service_tracker")
+
+
+@dataclass
+class ServiceStatus:
+    id: str
+    name: str
+    category: str
+    endpoint: str
+    details: str
+    status: str = "not_tried"  # "not_tried", "successful", "failed"
+    last_attempt_ts: Optional[float] = None
+    time_since: str = "never"
+    latency_ms: Optional[int] = None
+    http_code: Optional[int] = None
+    error: Optional[str] = None
+
+    def update_time_since(self, now: float | None = None) -> None:
+        if self.last_attempt_ts is None:
+            self.time_since = "never"
+            return
+        now = now or time.time()
+        diff = max(0.0, now - self.last_attempt_ts)
+        if diff < 5:
+            self.time_since = "just now"
+        elif diff < 60:
+            self.time_since = f"{int(diff)}s ago"
+        elif diff < 3600:
+            self.time_since = f"{int(diff // 60)}m ago"
+        elif diff < 86400:
+            self.time_since = f"{int(diff // 3600)}h ago"
+        else:
+            self.time_since = f"{int(diff // 86400)}d ago"
+
+
+class ServiceTracker:
+    _instance: Optional[ServiceTracker] = None
+
+    def __init__(self) -> None:
+        self._services: Dict[str, ServiceStatus] = {}
+        self.reload_definitions()
+
+    @classmethod
+    def get(cls) -> ServiceTracker:
+        if cls._instance is None:
+            cls._instance = ServiceTracker()
+        return cls._instance
+
+    def reload_definitions(self) -> None:
+        """Scan environment and register known services."""
+        # 1. Network TTS
+        from ..tts.engines import resolve_network_env, NETWORK_URL_ENV, NETWORK_MODEL_ENV
+        tts_url = resolve_network_env(NETWORK_URL_ENV) or "http://10.0.0.36:18080/v1"
+        tts_model = resolve_network_env(NETWORK_MODEL_ENV) or "breeze"
+        self._register(
+            "network_tts",
+            "Network TTS (Breeze)",
+            "tts",
+            tts_url,
+            f"Model: {tts_model}",
+        )
+
+        # 2. Local Secondary AudioHub (AMD)
+        self._register(
+            "audiohub_amd",
+            "AudioHub Node (AMD 10.0.0.30)",
+            "tts",
+            "http://10.0.0.30:18080/v1",
+            "Model: breeze / pocket-tts",
+        )
+
+        # 3. Local STT (Whisper)
+        stt_url = os.environ.get("LOCAL_STT_URL", "http://10.0.0.32:9002/v1")
+        self._register(
+            "local_stt",
+            "Speech-to-Text (Whisper)",
+            "stt",
+            stt_url,
+            "Whisper STT endpoint",
+        )
+
+        # 4. LLM Backend / LiteLLM Proxy
+        llm_url = os.environ.get("OPENAI_BASE_URL") or os.environ.get("LOCAL_LLM_URL") or "http://10.0.0.30:8000/v1"
+        llm_model = os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
+        self._register(
+            "litellm_proxy",
+            "LLM Proxy (LiteLLM)",
+            "llm",
+            llm_url,
+            f"Model: {llm_model}",
+        )
+
+        # 5. Vision LLM
+        v_url = os.environ.get("VISION_LLM_URL", "http://10.0.0.30:8000/v1")
+        v_model = os.environ.get("VISION_LLM_MODEL", "auxiliary")
+        v_enabled = os.environ.get("VISION_LLM_ENABLED", "off")
+        self._register(
+            "vision_llm",
+            "Vision LLM (Guard DeepPass)",
+            "vision",
+            v_url,
+            f"Model: {v_model} (Enabled: {v_enabled})",
+        )
+
+        # 6. Home Assistant
+        ha_url = os.environ.get("HA_URL", "http://10.0.0.111:8123")
+        self._register(
+            "home_assistant",
+            "Home Assistant (IoT)",
+            "iot",
+            ha_url,
+            "REST API integration",
+        )
+
+        # 7. Primary Hermes Core MCP
+        hermes_url = os.environ.get("HERMES_CORE_URL", "http://10.0.0.30:8642")
+        self._register(
+            "hermes_core",
+            "Hermes Core MCP Toolbox",
+            "agent",
+            hermes_url,
+            "10 MCP Servers Toolbox",
+        )
+
+        # 8. Secondary Hermes
+        hermes_sec_url = os.environ.get("HERMES_SECONDARY_URL", "http://10.0.0.36:8642")
+        self._register(
+            "hermes_secondary",
+            "Hermes Auxiliary Agent",
+            "agent",
+            hermes_sec_url,
+            "DevOps / Auxiliary instance",
+        )
+
+        # 9. Hardware: Reachy Mini Daemon
+        self._register(
+            "reachy_daemon",
+            "Reachy Mini Daemon",
+            "hardware",
+            "systemd:reachy-mini-daemon.service",
+            "Motor controller & hardware abstraction layer",
+        )
+
+    def _register(self, s_id: str, name: str, cat: str, endpoint: str, details: str) -> None:
+        if s_id not in self._services:
+            self._services[s_id] = ServiceStatus(
+                id=s_id, name=name, category=cat, endpoint=endpoint, details=details
+            )
+        else:
+            s = self._services[s_id]
+            s.name = name
+            s.category = cat
+            s.endpoint = endpoint
+            s.details = details
+
+    def record_attempt(
+        self,
+        s_id: str,
+        success: bool,
+        latency_ms: Optional[int] = None,
+        http_code: Optional[int] = None,
+        error: Optional[str] = None,
+    ) -> None:
+        if s_id not in self._services:
+            return
+        s = self._services[s_id]
+        s.last_attempt_ts = time.time()
+        s.status = "successful" if success else "failed"
+        s.latency_ms = latency_ms
+        s.http_code = http_code
+        s.error = error
+        s.update_time_since()
+
+    async def probe(self, s_id: str) -> ServiceStatus:
+        if s_id not in self._services:
+            raise KeyError(s_id)
+        s = self._services[s_id]
+
+        if s_id == "reachy_daemon":
+            t0 = time.time()
+            try:
+                out = subprocess.check_output(
+                    ["systemctl", "is-active", "reachy-mini-daemon.service"],
+                    text=True,
+                    timeout=2.0,
+                ).strip()
+                dt = int((time.time() - t0) * 1000)
+                if out == "active":
+                    self.record_attempt(s_id, True, latency_ms=dt)
+                else:
+                    self.record_attempt(s_id, False, latency_ms=dt, error=f"systemctl: {out}")
+            except Exception as e:
+                self.record_attempt(s_id, False, error=str(e))
+            return s
+
+        # HTTP services
+        import httpx
+        url = s.endpoint.strip()
+        headers = {}
+        if "v1" in url:
+            test_url = url.rstrip("/") + "/models"
+        elif "8123" in url:
+            test_url = url.rstrip("/") + "/api/"
+            token = os.environ.get("HA_TOKEN")
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+        elif "8642" in url:
+            test_url = url.rstrip("/") + "/health"
+            key = os.environ.get("HERMES_CORE_API_KEY") or os.environ.get("HERMES_API_KEY")
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+        else:
+            test_url = url.rstrip("/") + "/health"
+
+        t0 = time.time()
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                r = await client.get(test_url, headers=headers)
+                dt = int((time.time() - t0) * 1000)
+                if r.status_code in (200, 201, 204, 301, 302, 307, 308):
+                    self.record_attempt(s_id, True, latency_ms=dt, http_code=r.status_code)
+                else:
+                    self.record_attempt(
+                        s_id,
+                        False,
+                        latency_ms=dt,
+                        http_code=r.status_code,
+                        error=f"HTTP {r.status_code}",
+                    )
+        except Exception as e:
+            dt = int((time.time() - t0) * 1000)
+            self.record_attempt(s_id, False, latency_ms=dt, error=f"{type(e).__name__}: {e}")
+        return s
+
+    async def probe_all(self) -> List[ServiceStatus]:
+        tasks = [self.probe(sid) for sid in list(self._services.keys())]
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return self.get_all()
+
+    def get_all(self) -> List[ServiceStatus]:
+        now = time.time()
+        res = []
+        for s in self._services.values():
+            s.update_time_since(now)
+            res.append(s)
+        return res
+
+    def get_summary(self) -> Dict[str, Any]:
+        from ..behaviours import power as power_mod
+        now = time.time()
+        services = self.get_all()
+        succ = sum(1 for s in services if s.status == "successful")
+        fail = sum(1 for s in services if s.status == "failed")
+        untried = sum(1 for s in services if s.status == "not_tried")
+
+        power_info = {}
+        try:
+            st = power_mod.read_power_state()
+            if isinstance(st, dict): power_info = st
+            det = power_mod.default_detector().detect()
+            if det is not None:
+                power_info["source"] = det.value
+                power_info["profile"] = asdict(power_mod.profile_for(det))
+        except Exception:
+            power_info = {"source": "unknown", "profile": {}}
+
+        return {
+            "total": len(services),
+            "successful": succ,
+            "failed": fail,
+            "not_tried": untried,
+            "power": power_info,
+            "is_battery": power_info.get("source") == "battery",
+            "ts": now,
+            "services": [asdict(s) for s in services],
+        }

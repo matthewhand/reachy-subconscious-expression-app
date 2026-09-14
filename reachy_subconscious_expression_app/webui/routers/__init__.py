@@ -42,6 +42,7 @@ from . import (
     glance,
     lab,
     schedule,
+    services_status,
 )
 
 
@@ -80,3 +81,4 @@ def register_all(app) -> None:
     glance.register(app)
     lab.register(app)
     schedule.register(app)
+    services_status.register(app)
