@@ -250,7 +250,8 @@ DEFAULT_WAKE_MODELS: list[str] = [
     # capabilities.GUARD_WAKE_MODEL + Guardian._handle_guard_wake. It is
     # deliberately NOT advertised as a persona in build_capability_announcement
     # (mirrors how okay_computer is excluded as the help word).
-    GUARD_WAKE_MODEL,      # alexa -> Guard mode (action, not a persona)
+    "alexa",               # -> Lex (or Guard mode if GUARD_WAKE_MODEL == "alexa")
+    *( [GUARD_WAKE_MODEL] if GUARD_WAKE_MODEL and GUARD_WAKE_MODEL != "alexa" else [] ),
     # NOTE: `hey_monster` (-> Boris) is intentionally NOT armed. Its bundled
     # .tflite is incompatible with the microWakeWord runtime (pymicro_wakeword)
     # — every audio chunk raises `ValueError: can only convert an array of size

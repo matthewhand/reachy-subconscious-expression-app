@@ -192,7 +192,7 @@ def register(app) -> None:
             label = wake_mode_for(n)
             if n == HELP_WAKE_MODEL:
                 kind, short = "help", "Help / announce"
-            elif n == GUARD_WAKE_MODEL:
+            elif GUARD_WAKE_MODEL and n == GUARD_WAKE_MODEL:
                 kind, short = "guard", "Guard toggle"
             elif n == STOP_WORD_NAME:
                 kind, short = "stop", "Stop word"
