@@ -252,6 +252,16 @@ class ServiceTracker:
         await asyncio.gather(*tasks, return_exceptions=True)
         return self.get_all()
 
+    def get_service(self, s_id: str) -> Optional[ServiceStatus]:
+        s = self._services.get(s_id)
+        if s is not None:
+            s.update_time_since()
+        return s
+
+    def reset_status(self) -> None:
+        self._services.clear()
+        self.reload_definitions()
+
     def get_all(self) -> List[ServiceStatus]:
         now = time.time()
         res = []
