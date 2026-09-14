@@ -192,10 +192,13 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
     # (done inside stock conv_run / main after its own imports) gets the HF version.
     try:
         import reachy_mini_conversation_app.openai_realtime as stock_oa
-        from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
-        stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
-        # also set a flag for inspection in tests
-        stock_oa._hf_prepared = True
+        if active_backend == "local":
+            from reachy_subconscious_expression_app.conversation.local_pipeline import LocalPipelineHandler
+            stock_oa.OpenaiRealtimeHandler = LocalPipelineHandler
+        else:
+            from reachy_subconscious_expression_app.conversation.huggingface_realtime import HuggingFaceRealtimeHandler
+            stock_oa.OpenaiRealtimeHandler = HuggingFaceRealtimeHandler
+            stock_oa._hf_prepared = True
     except Exception:
         # best effort; early/module forces also attempt
         pass

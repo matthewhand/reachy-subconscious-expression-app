@@ -62,6 +62,7 @@ _HANDLER_MODULES = (
     "reachy_mini_conversation_app.openai_realtime",
     "reachy_mini_conversation_app.gemini_live",
     "reachy_subconscious_expression_app.conversation.huggingface_realtime",
+    "reachy_subconscious_expression_app.conversation.local_pipeline",
 )
 
 # Attribute stamped on our wrapper so it is recognisable by identity-independent

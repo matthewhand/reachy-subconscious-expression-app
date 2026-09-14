@@ -231,6 +231,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._silence_frames = 0
 
         # Queues and lifecycle
+        self._running = False
         self.output_queue: asyncio.Queue[QueueItem] = asyncio.Queue()
         self._clear_queue = self._drain_output_queue
         self._current_turn_task: Optional[asyncio.Task[None]] = None
@@ -265,6 +266,7 @@ class LocalPipelineHandler(ConversationHandler):
 
     async def start_up(self) -> None:
         """Start the local pipeline handler."""
+        self._running = True
         logger.info(
             "LocalPipelineHandler starting up (STT=%s, LLM=%s, TTS=%s)",
             self._stt_url,
@@ -278,6 +280,7 @@ class LocalPipelineHandler(ConversationHandler):
 
     async def shutdown(self) -> None:
         """Shut down the local pipeline handler."""
+        self._running = False
         logger.info("LocalPipelineHandler shutting down")
         if self._current_turn_task and not self._current_turn_task.done():
             self._current_turn_task.cancel()
