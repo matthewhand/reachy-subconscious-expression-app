@@ -87,3 +87,14 @@ def test_ok_nabu_alias_is_okay_nabu_for_routing():
     assert r.route("OK Nabu") == ROUTE_EXPRESSIVE_CHAT
     assert r.route("ok_nabu") == ROUTE_EXPRESSIVE_CHAT
     assert seen == ["okay_nabu", "okay_nabu"]
+
+
+def test_empty_guard_model_routes_alexa_to_chat():
+    r = WakeRouter(help_model="okay_computer", guard_model="")
+    assert r.route("alexa") == ROUTE_EXPRESSIVE_CHAT
+
+
+def test_reassigned_guard_model_routes_new_word_to_guard():
+    r = WakeRouter(help_model="okay_computer", guard_model="hey_mycroft")
+    assert r.route("hey_mycroft") == ROUTE_GUARD
+    assert r.route("alexa") == ROUTE_EXPRESSIVE_CHAT

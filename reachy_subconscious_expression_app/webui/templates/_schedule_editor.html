@@ -1,0 +1,50 @@
+<div class="rh-wrap">
+  <section class="card" data-testid="lab-rhythm-timeline" aria-label="Daily schedule timeline">
+    <div class="rh-meta">
+      <span class="chip"><i class="rh-sw rh-sw-sleep" aria-hidden="true"></i>Sleep</span>
+      <span class="chip"><i class="rh-sw rh-sw-quiet" aria-hidden="true"></i>Quiet</span>
+      <span class="chip"><i class="rh-sw rh-sw-guard" aria-hidden="true"></i>Guard</span>
+      <span class="rh-hint">Priority: guard &gt; quiet &gt; sleep — overlapped time is hatched.</span>
+    </div>
+    <div class="rh-scroll">
+      <div class="rh-inner" id="rh-inner">
+        <div class="rh-row rh-ruler" aria-hidden="true" data-testid="lab-rhythm-ruler">
+          <div class="rh-lane-label">local<span>24 h</span></div>
+          <div class="rh-ruler-track" id="rh-ruler"></div>
+        </div>
+      </div>
+    </div>
+    <p class="rh-help">Drag empty lane space to create a band · drag to move · drag an
+    edge to resize · double-click to delete · arrow keys nudge the focused band by
+    15 min (Shift for 1 h) · Delete removes · Esc cancels a drag.</p>
+    <p class="rh-undo" id="rh-undo" data-testid="lab-rhythm-undo-row">
+      Band deleted — <button type="button" id="rh-undo-btn">Undo</button>
+    </p>
+  </section>
+
+  <aside class="card rh-panel" data-testid="lab-rhythm-panel" aria-label="Derived configuration">
+    <h2>Derived config</h2>
+    <ul class="rh-sum" id="rh-summary" data-testid="lab-rhythm-summary"></ul>
+    <p class="rh-sr" role="status" aria-live="polite" id="rh-sr"
+       data-testid="lab-rhythm-summary-sr"></p>
+    <pre class="rh-json" id="rh-json" data-testid="lab-rhythm-derived-json" tabindex="0"></pre>
+    <div class="rh-actions">
+      <button class="btn btn--primary" id="rh-copy" data-testid="lab-rhythm-copy-json">Copy JSON</button>
+      <button class="btn" id="rh-restore" data-testid="lab-rhythm-restore">Restore defaults</button>
+    </div>
+    <div class="rh-live" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+      <p style="margin:0 0 8px;font-size:12px;color:var(--muted)">
+        Night-volume window applies for real (live config). Quiet and guard
+        lanes stay proposed — no backend yet.</p>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn btn--primary" id="rh-apply" data-testid="lab-rhythm-apply"
+                title="POST /night_volume with the derived window">Apply to robot</button>
+        <span class="chip mono" id="rh-sync" data-testid="lab-rhythm-sync"
+              aria-live="polite">checking…</span>
+      </div>
+      <p id="rh-apply-msg" data-testid="lab-rhythm-apply-msg" role="status"
+         style="margin:6px 0 0;font-size:11px;min-height:1em"></p>
+    </div>
+  </aside>
+</div>
+<div class="rh-tip" id="rh-tip" role="tooltip" data-testid="lab-rhythm-tooltip"></div>

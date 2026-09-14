@@ -36,7 +36,8 @@ HELP_WAKE_MODEL = "okay_computer"
 # Set to empty string/unset to disable the guard toggle wake entirely;
 # guard can still be toggled via POST /guard/enter and /guard/exit.
 import os as _os
-GUARD_WAKE_MODEL: str = _os.environ.get("REACHY_GUARD_WAKE_MODEL", "alexa")
+_raw_guard = _os.environ.get("REACHY_GUARD_WAKE_MODEL", "alexa").strip()
+GUARD_WAKE_MODEL: str = "" if _raw_guard.lower() in ("none", "off", "disabled", "false", "0", "") else _raw_guard
 del _os
 
 # The listener's stop-word (M8). Spoken in the announcement so users know how
