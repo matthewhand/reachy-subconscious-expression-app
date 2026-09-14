@@ -220,7 +220,7 @@ def apply_persisted_session(state: dict[str, Any] | None = None) -> dict[str, An
 
     if b in ("openai", "gemini", "local"):
         os.environ["CONVERSATION_BACKEND"] = b
-        os.environ["BACKEND_PROVIDER"] = b
+        os.environ["BACKEND_PROVIDER"] = "openai" if b == "local" else b
         applied["llm"] = True
         backend = b
 

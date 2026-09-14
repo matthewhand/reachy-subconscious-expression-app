@@ -155,7 +155,7 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
         # Honor persisted SaaS/local LLM upgrade. Do not strip OPENAI_* — the
         # network/local backend needs them. LiteLLM catalog is not touched.
         os.environ["CONVERSATION_BACKEND"] = active_backend
-        os.environ["BACKEND_PROVIDER"] = active_backend
+        os.environ["BACKEND_PROVIDER"] = "openai" if active_backend == "local" else active_backend
         hf_tok = _get_hf_token()
         if hf_tok:
             os.environ["HF_TOKEN"] = hf_tok
