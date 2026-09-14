@@ -583,6 +583,7 @@ class LocalPipelineHandler(ConversationHandler):
 
     async def _run_llm_and_tts(self, user_text: str) -> None:
         """Stream chat completions from LLM, chunk into sentences, and stream TTS."""
+        logger.info("Local pipeline: _run_llm_and_tts starting (user_text=%r, model=%s)", user_text, self._llm_model)
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=10.0)
@@ -789,6 +790,7 @@ class LocalPipelineHandler(ConversationHandler):
 
     async def inject_text(self, role: str, text: str) -> None:
         """Inject user or system text directly into the conversation session."""
+        logger.info("Local pipeline: inject_text called (role=%s, text=%r)", role, text)
         mark_conversation_activity()
         if role == "user":
             await self.output_queue.put(AdditionalOutputs({"role": "user", "content": text}))
