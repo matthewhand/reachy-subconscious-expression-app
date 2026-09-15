@@ -479,6 +479,11 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("settings_nav", SETTINGS_NAV)
     ctx.setdefault("in_settings", ctx["page"] in SETTINGS_SLUGS)
     ctx.setdefault("is_simple_live", _enforce_simple_page(template))
+    try:
+        from ..core.service_tracker import ServiceTracker
+        ctx.setdefault("active_stack", ServiceTracker.get().get_summary().get("active_stack", {}))
+    except Exception:
+        ctx.setdefault("active_stack", {})
     # M94 — the top-bar capture thumbnail lives in base.html (every page), so
     # its registry toggles ride along with every render. Read at request time
     # (two tiny file reads) so a Settings flip shows up on the next page load

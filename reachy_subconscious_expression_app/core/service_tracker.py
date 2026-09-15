@@ -289,6 +289,29 @@ class ServiceTracker:
         except Exception:
             power_info = {"source": "unknown", "profile": {}}
 
+        conv_backend = (os.environ.get("CONVERSATION_BACKEND") or "").strip().lower()
+        if not conv_backend:
+            try:
+                from .provider_mode import desired_llm_backend
+                conv_backend = (desired_llm_backend() or "").strip().lower()
+            except Exception:
+                pass
+        if not conv_backend:
+            conv_backend = (os.environ.get("BACKEND_PROVIDER") or "huggingface").strip().lower()
+
+        is_local_stack = conv_backend in ("local", "local_pipeline")
+        active_stack = {
+            "backend": "local" if is_local_stack else conv_backend,
+            "is_local": is_local_stack,
+            "label": "Local Pipeline (Whisper + LiteLLM + Breeze)" if is_local_stack else "Hugging Face Realtime",
+            "badge": "🏠 100% Local (LAN)" if is_local_stack else "☁️ Cloud (Hugging Face)",
+            "description": (
+                "Whisper STT (10.0.0.32:9002), LiteLLM Qwen3.8-27B (10.0.0.30:8000), Breeze TTS (10.0.0.36:18080)"
+                if is_local_stack
+                else "Hosted Hugging Face Realtime WebSocket stream (requires cloud credits)"
+            ),
+        }
+
         return {
             "total": len(services),
             "successful": succ,
@@ -296,6 +319,7 @@ class ServiceTracker:
             "not_tried": untried,
             "power": power_info,
             "is_battery": power_info.get("source") == "battery",
+            "active_stack": active_stack,
             "ts": now,
             "services": [asdict(s) for s in services],
         }

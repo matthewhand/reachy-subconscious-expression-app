@@ -33,6 +33,26 @@
     </div>
   </div>
 
+  <!-- Active Conversation Pipeline Banner -->
+  <div class="card panel-card" style="padding: 14px 18px; margin-bottom: 16px; border-left: 4px solid var(--ok, #22c55e); background: rgba(34, 197, 94, 0.05);"
+       :style="summary.active_stack?.is_local ? 'border-left: 4px solid #22c55e; background: rgba(34, 197, 94, 0.05);' : 'border-left: 4px solid #3b82f6; background: rgba(59, 130, 246, 0.05);'">
+    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;">
+      <div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 11px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; color: var(--text-muted, #888);">Active Conversation Stack</span>
+          <span class="badge"
+                :style="summary.active_stack?.is_local ? 'background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid #16a34a;' : 'background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid #2563eb;'"
+                x-text="summary.active_stack?.badge || (summary.active_stack?.is_local ? '🏠 100% Local (LAN)' : '☁️ Cloud (Hugging Face)')"></span>
+        </div>
+        <div style="font-size: 16px; font-weight: 600; margin-top: 4px;" x-text="summary.active_stack?.label || 'Local Pipeline (Whisper + LiteLLM + Breeze)'"></div>
+        <div style="font-size: 13px; color: var(--text-muted, #888); margin-top: 2px;" x-text="summary.active_stack?.description || ''"></div>
+      </div>
+      <div style="text-align: right;">
+        <a href="/backends" class="btn btn--small" style="font-size: 12px;">Configure Backends &rarr;</a>
+      </div>
+    </div>
+  </div>
+
   <!-- Summary Cards Row -->
   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 20px;">
     <div class="card panel-card" style="padding: 12px 16px;">

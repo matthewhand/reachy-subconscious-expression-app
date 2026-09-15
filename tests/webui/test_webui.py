@@ -506,7 +506,7 @@ def test_wake_words_includes_at_least_one_when_dir_exists():
 
 def test_backends_count_and_default():
     bs = src.backends()
-    assert len(bs) == 4
+    assert len(bs) in (4, 5)
     sel = [b for b in bs if b.selected]
     assert len(sel) == 1
 

@@ -204,7 +204,19 @@ class Backend:
 
 
 def _selected_backend() -> str:
-    """Resolve currently-selected conv backend from env, default 'huggingface'."""
+    """Resolve currently-selected conv backend from env or provider_mode."""
+    conv_backend = (os.environ.get("CONVERSATION_BACKEND") or "").strip().lower()
+    if conv_backend in ("local", "local_pipeline"):
+        return "local"
+    try:
+        from ..core.provider_mode import desired_llm_backend
+        desired = (desired_llm_backend() or "").strip().lower()
+        if desired in ("local", "local_pipeline"):
+            return "local"
+        if desired:
+            return desired
+    except Exception:
+        pass
     return (os.environ.get("BACKEND_PROVIDER") or "huggingface").strip().lower()
 
 
@@ -212,10 +224,17 @@ def backends() -> list[Backend]:
     sel = _selected_backend()
     return [
         Backend(
+            name="local", label="Local Pipeline (Whisper + LiteLLM + Breeze)",
+            needs_key=False, on_device=True, selected=(sel == "local"),
+            notes="100% local LAN stack: Whisper STT (10.0.0.32:9002), "
+                  "LiteLLM (10.0.0.30:8000), and Breeze TTS on audio.cpp-hub "
+                  "(10.0.0.36:18080). Zero Hugging Face cloud dependency."
+        ),
+        Backend(
             name="huggingface", label="Hugging Face (deployed)",
             needs_key=False, on_device=False, selected=(sel == "huggingface"),
             notes="Hosted HF realtime. Uses HF_TOKEN only (classic hf_…; "
-                  "oauth hub-cache tokens 401). Default on this robot."
+                  "oauth hub-cache tokens 401)."
         ),
         Backend(
             name="openai", label="OpenAI-compatible Realtime",
