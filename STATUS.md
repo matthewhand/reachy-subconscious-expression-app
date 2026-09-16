@@ -1,6 +1,6 @@
 # STATUS
 
-Last updated: 2026-08-27
+Last updated: 2026-09-16
 
 ## Live deploy
 
@@ -11,12 +11,14 @@ Last updated: 2026-08-27
 
 | Git | State |
 |-----|--------|
-| Branch | **`fix/token-burn-27aug`** (cut from master). Token-burn tip `f2c9f88` plus local ports (hf_token refuse-sk-, catalog honesty). |
+| Branch | **`master`** (in sync with `github/master`). |
 | Remote | `github` → private `matthewhand/reachy-subconscious-expression-app` |
 | Auth | Working (`gh` HTTPS credential helper) |
-| Tip (committed) | `37c127b` LiteLLM base_url required; `f2c9f88` HF realtime uses HF_TOKEN only. Suite ~3,798 collected — green is **on-device only**, not hermetic off-robot. |
-| Working tree | Honesty + reject-sk- ports on this branch (do not merge GitHub PR #2/#3; they were review/port sources). |
-| GitHub | `github/fix/token-burn-27aug` was `f2c9f88`. `github/master` is a different line. Do not merge PRs unless asked. |
+| Conversation | **`CONVERSATION_BACKEND=local`** — Whisper STT + LiteLLM `qwen3.8-27b` + Breeze streaming TTS (`breeze-stream` on audio.cpp-hub `:18080`). |
+| TTS hub | One instance: `breeze-stream` (`mode=streaming`). Offline `breeze` was stopped (two copies OOM a GTX 1080). Alias `breeze`/`breeze-tts` → `breeze-stream`. |
+| Tools | Vendor `core_tools.ALL_TOOLS` is the one registry. `conversation.tool_catalog` snapshots it for both HF realtime and the local chat-completions loop. |
+| Open PR | `#9` `fix/token-burn-27aug` still open and **diverged** from master (detect overlay / antenna / puppet / wakeword-off-while-chat). Do not merge unless asked. |
+| Docs | This file is the live snapshot. `fix/token-burn-27aug` is **not** the live branch. |
 
 ## Operator WebUI (truthful IA)
 
@@ -35,6 +37,11 @@ Last updated: 2026-08-27
 | Vision LLM | **OFF** (ships dark; no URL/model). Look-at uses YOLO-World weights on disk if present |
 
 ## Recent milestones
+
+### 2026-09-16 — Streaming Breeze + shared tool catalog
+- Local pipeline TTS prefers `stream_format=audio` PCM, then SSE `speech.audio.delta`, then complete WAV.
+- Hub model id is `breeze-stream`. Chat and announce aliases map legacy `breeze` names.
+- `tool_catalog` + `chat_tools` restored: one snapshot of `ALL_TOOLS` for realtime specs, chat-completions specs, and dispatch. ConvManager snapshots after session install; local pipeline runs tool-call rounds then speaks.
 
 ### 2026-08-14 — Leave Sleep looking ahead
 - Exiting Sleep (Active / Guard / Puppet) stands Mini upright, facing forward (SDK home, yaw 0). Not the chin-down cradle, not the 20° wake-up roll. Avatar rises the same way.
@@ -110,16 +117,16 @@ Last updated: 2026-08-27
 | Item | Status |
 |------|--------|
 | Voice Phase 3 (chat/announce parity) | **WIP banner stays** |
-| Conversation actually speaking | HF realtime session.update has been aborting startup; hook now retries/restarts. LiteLLM classify is **401** (invalid proxy token). Transcript stays empty until a session is live |
-| Vision LLM deep-pass | **OFF** — look-at does not require it |
+| Local conversation on-robot | Backend is local; guardian must be running the current tree (`breeze-stream` + PCM client). Confirm `/transcript` after a real spoken turn. |
+| Vision LLM deep-pass | Look-at uses YOLO-World on disk if present. Vision LLM URL may be set in env; do not claim deep-pass is product-on. |
 | `wake_word_armed` while LISTENING | **By design** — wake-word is Sleep-only. Not a leftover deaf-toggle bug |
 | `/guard/latest_capture` | Gallery; can be hours stale. Not “now” |
-| WebUI makeover publish | **Not pushed.** Don’t wow-publish yet |
+| PR #9 token-burn HUD/motor fixes | Open, diverged from master |
 | USER_GUIDE full prose rewrite | Banner + glance-first sweep done 2026-08-13 |
 
 ## Blocked
 
-GitHub still behind. **Not pushed** (Matthew did not ask).
+Nothing git-blocked on master (matches `github/master`). Do not merge PR #9 / draft Cursor PRs unless asked.
 
 ## Docs operators should trust first
 

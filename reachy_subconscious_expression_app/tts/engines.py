@@ -575,6 +575,10 @@ class NetworkTTSEngine:
             except Exception:
                 model = ""
         model = model or "tts-1"
+        # Live audio.cpp-hub streaming instance is "breeze-stream"; older
+        # env/docs used "breeze" / "breeze-tts" for the offline copy.
+        if model in ("breeze", "breeze-tts", "breeze_tts", "breeze-streaming"):
+            model = "breeze-stream"
         chosen_voice = voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
         instructions = instructions or resolve_network_env(NETWORK_INSTRUCTIONS_ENV) or None
         if not instructions:

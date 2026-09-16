@@ -10,6 +10,7 @@ Implements ConversationHandler connecting:
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections import deque
 import io
 import json
@@ -44,6 +45,44 @@ except ImportError:
     webrtcvad = None
 
 logger = logging.getLogger(__name__)
+
+# audio.cpp-hub advertises the streaming Breeze instance as "breeze-stream".
+# Older env/docs used "breeze" / "breeze-tts" for the offline instance.
+_TTS_MODEL_ALIASES = {
+    "breeze": "breeze-stream",
+    "breeze-tts": "breeze-stream",
+    "breeze_tts": "breeze-stream",
+    "breeze-streaming": "breeze-stream",
+}
+_PCM_RATES = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+
+
+def normalize_tts_model(model: str | None) -> str:
+    """Map legacy Breeze ids onto the live hub streaming model name."""
+    name = (model or "").strip() or "breeze-stream"
+    return _TTS_MODEL_ALIASES.get(name, name)
+
+
+def _try_strip_wav_header(buf: bytearray) -> tuple[bool, int | None]:
+    """If ``buf`` holds a complete RIFF/WAV header, strip it.
+
+    Returns (done, sample_rate). ``done`` is False while the header is still
+    incomplete. sample_rate is taken from the fmt chunk when present.
+    """
+    if len(buf) < 12:
+        return False, None
+    if not (buf.startswith(b"RIFF") and buf[8:12] == b"WAVE"):
+        return False, None
+    sample_rate = None
+    if len(buf) >= 28:
+        sr = int.from_bytes(buf[24:28], "little")
+        if sr in _PCM_RATES:
+            sample_rate = sr
+    idx = buf.find(b"data")
+    if idx == -1 or len(buf) < idx + 8:
+        return False, sample_rate
+    del buf[: idx + 8]
+    return True, sample_rate
 
 
 class SentenceChunker:
@@ -97,6 +136,44 @@ class SentenceChunker:
         res = self.buffer.strip()
         self.buffer = ""
         return res
+
+
+class _ToolCallAccumulator:
+    """Assemble streamed OpenAI-style ``delta.tool_calls`` fragments."""
+
+    def __init__(self) -> None:
+        self._by_index: dict[int, dict[str, Any]] = {}
+
+    def feed(self, tool_calls: Any) -> None:
+        if not tool_calls:
+            return
+        for tc in tool_calls:
+            if not isinstance(tc, dict):
+                continue
+            idx = int(tc.get("index") or 0)
+            slot = self._by_index.setdefault(
+                idx,
+                {
+                    "id": "",
+                    "type": "function",
+                    "function": {"name": "", "arguments": ""},
+                },
+            )
+            if tc.get("id"):
+                slot["id"] = str(tc["id"])
+            if tc.get("type"):
+                slot["type"] = str(tc["type"])
+            fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+            if fn.get("name"):
+                slot["function"]["name"] += str(fn["name"])
+            if fn.get("arguments"):
+                slot["function"]["arguments"] += str(fn["arguments"])
+
+    def finished(self) -> list[dict[str, Any]]:
+        return [self._by_index[i] for i in sorted(self._by_index)]
+
+    def __bool__(self) -> bool:
+        return bool(self._by_index)
 
 
 class _LocalConnectionItem:
@@ -223,14 +300,12 @@ class LocalPipelineHandler(ConversationHandler):
         else:
             self._tts_url = f"{raw_tts_url}/audio/speech"
 
-        self._tts_model = (
+        self._tts_model = normalize_tts_model(
             tts_model
             or os.environ.get("REACHY_TTS_NETWORK_MODEL")
             or os.environ.get("LOCAL_TTS_MODEL")
-            or "breeze"
+            or "breeze-stream"
         )
-        if self._tts_model in ("breeze-tts", "breeze_tts"):
-            self._tts_model = "breeze"
 
         # VAD & silence detection parameters
         self._silence_duration_s = silence_duration_s
@@ -581,8 +656,15 @@ class LocalPipelineHandler(ConversationHandler):
         """Run LLM and TTS pipeline with error handling for background tasks."""
         await self._wrap_coroutine_safe(self._run_llm_and_tts(text))
 
+    def _chat_tools(self) -> list[dict[str, Any]]:
+        try:
+            from . import tool_catalog
+            return tool_catalog.chat_completion_specs()
+        except Exception:
+            return []
+
     async def _run_llm_and_tts(self, user_text: str) -> None:
-        """Stream chat completions from LLM, chunk into sentences, and stream TTS."""
+        """Stream chat completions from LLM, run catalog tools, then stream TTS."""
         logger.info("Local pipeline: _run_llm_and_tts starting (user_text=%r, model=%s)", user_text, self._llm_model)
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(
@@ -590,18 +672,8 @@ class LocalPipelineHandler(ConversationHandler):
             )
 
         system_prompt = self._get_instructions()
-        messages = [{"role": "system", "content": system_prompt}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         messages.extend(self.conversation_history[-20:])
-
-        payload = {
-            "model": self._llm_model,
-            "messages": messages,
-            "stream": True,
-        }
-
-        sentence_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
-        tts_task = asyncio.create_task(self._tts_worker(sentence_queue))
-        assistant_tokens: list[str] = []
 
         llm_headers = {"Content-Type": "application/json"}
         llm_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LOCAL_LLM_KEY")
@@ -612,74 +684,142 @@ class LocalPipelineHandler(ConversationHandler):
         if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
             models_to_try.append(self._llm_fallback_model)
 
+        tools = self._chat_tools()
+        sentence_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+        tts_task = asyncio.create_task(self._tts_worker(sentence_queue))
+        assistant_tokens: list[str] = []
+        spoken = ""
+
         try:
-            stream_succeeded = False
-            for model_candidate in models_to_try:
-                payload["model"] = model_candidate
-                max_attempts = 2
-                for attempt in range(1, max_attempts + 1):
-                    try:
-                        async with self._http_client.stream(
-                            "POST", self._llm_url, headers=llm_headers, json=payload, timeout=60.0
-                        ) as response:
-                            if response.status_code != 200:
-                                err_body = await response.aread()
-                                raise RuntimeError(
-                                    f"LLM request ({model_candidate}) failed ({response.status_code}): "
-                                    f"{err_body.decode("utf-8", "replace")[:200]}"
-                                )
+            from . import tool_catalog
+            for round_i in range(8):
+                payload: dict[str, Any] = {
+                    "model": self._llm_model,
+                    "messages": messages,
+                    "stream": True,
+                }
+                if tools:
+                    payload["tools"] = tools
+                    payload["tool_choice"] = "auto"
 
-                            chunker = SentenceChunker()
-                            async for line in response.aiter_lines():
-                                if not line or line.startswith(":"):
-                                    continue
-                                if not line.startswith("data: "):
-                                    continue
-                                data_str = line[6:].strip()
-                                if data_str == "[DONE]":
-                                    break
-                                try:
-                                    chunk_obj = json.loads(data_str)
-                                except Exception:
-                                    continue
+                content, tool_calls = await self._stream_llm_round(
+                    payload, llm_headers, models_to_try, sentence_queue=sentence_queue,
+                    assistant_tokens=assistant_tokens,
+                )
+                if tool_calls:
+                    messages.append({
+                        "role": "assistant",
+                        "content": content or None,
+                        "tool_calls": tool_calls,
+                    })
+                    for tc in tool_calls:
+                        name = ((tc.get("function") or {}).get("name") or "")
+                        raw_args = ((tc.get("function") or {}).get("arguments") or "{}")
+                        call_id = tc.get("id") or f"call-{round_i}-{name}"
+                        logger.info("Local pipeline tool call: %s", name)
+                        result = await tool_catalog.dispatch(name, raw_args, self.deps)
+                        messages.append({
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": json.dumps(result),
+                        })
+                    assistant_tokens.clear()
+                    continue
 
-                                delta = chunk_obj.get("choices", [{}])[0].get("delta", {}).get("content", "")
-                                if not delta:
-                                    continue
-
-                                assistant_tokens.append(delta)
-                                for sentence in chunker.feed(delta):
-                                    await sentence_queue.put(sentence)
-
-                            remaining = chunker.flush()
-                            if remaining:
-                                await sentence_queue.put(remaining)
-
-                            stream_succeeded = True
-                            break
-                    except (httpx.HTTPError, RuntimeError) as e:
-                        if assistant_tokens or (attempt == max_attempts and model_candidate == models_to_try[-1]):
-                            raise
-                        logger.warning(
-                            "Local pipeline LLM (%s) attempt %d/%d failed: %s; retrying...",
-                            model_candidate,
-                            attempt,
-                            max_attempts,
-                            e,
-                        )
-                        await asyncio.sleep(1.0)
-                if stream_succeeded:
-                    break
-
+                spoken = "".join(assistant_tokens).strip() or content.strip()
+                break
         finally:
-            # Signal TTS worker completion and await it
             await sentence_queue.put(None)
             await tts_task
 
-        assistant_full_text = "".join(assistant_tokens).strip()
-        if assistant_full_text:
-            self.conversation_history.append({"role": "assistant", "content": assistant_full_text})
-            await self.output_queue.put(AdditionalOutputs({"role": "assistant", "content": assistant_full_text}))
+        if spoken:
+            self.conversation_history.append({"role": "assistant", "content": spoken})
+            await self.output_queue.put(AdditionalOutputs({"role": "assistant", "content": spoken}))
+
+    async def _stream_llm_round(
+        self,
+        payload: dict[str, Any],
+        llm_headers: dict[str, str],
+        models_to_try: list[str],
+        *,
+        sentence_queue: asyncio.Queue[Optional[str]],
+        assistant_tokens: list[str],
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """One streamed chat-completions round. Returns (content, tool_calls).
+
+        Speakable tokens are queued for TTS only when the round has no tool calls.
+        """
+        last_error: Exception | None = None
+        for model_candidate in models_to_try:
+            payload["model"] = model_candidate
+            for attempt in range(1, 3):
+                try:
+                    return await self._consume_llm_stream(
+                        payload, llm_headers, sentence_queue, assistant_tokens,
+                    )
+                except (httpx.HTTPError, RuntimeError) as e:
+                    last_error = e
+                    if assistant_tokens or (
+                        attempt == 2 and model_candidate == models_to_try[-1]
+                    ):
+                        raise
+                    logger.warning(
+                        "Local pipeline LLM (%s) attempt %d/2 failed: %s; retrying...",
+                        model_candidate, attempt, e,
+                    )
+                    await asyncio.sleep(1.0)
+        if last_error:
+            raise last_error
+        return "", []
+
+    async def _consume_llm_stream(
+        self,
+        payload: dict[str, Any],
+        llm_headers: dict[str, str],
+        sentence_queue: asyncio.Queue[Optional[str]],
+        assistant_tokens: list[str],
+    ) -> tuple[str, list[dict[str, Any]]]:
+        assert self._http_client is not None
+        tool_acc = _ToolCallAccumulator()
+        chunker = SentenceChunker()
+        content_parts: list[str] = []
+        async with self._http_client.stream(
+            "POST", self._llm_url, headers=llm_headers, json=payload, timeout=60.0
+        ) as response:
+            if response.status_code != 200:
+                err_body = await response.aread()
+                raise RuntimeError(
+                    f"LLM request ({payload.get('model')}) failed ({response.status_code}): "
+                    f"{err_body.decode('utf-8', 'replace')[:200]}"
+                )
+            async for line in response.aiter_lines():
+                if not line or line.startswith(":"):
+                    continue
+                if not line.startswith("data: "):
+                    continue
+                data_str = line[6:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk_obj = json.loads(data_str)
+                except Exception:
+                    continue
+                delta = (chunk_obj.get("choices") or [{}])[0].get("delta") or {}
+                if delta.get("tool_calls"):
+                    tool_acc.feed(delta.get("tool_calls"))
+                    continue
+                piece = delta.get("content") or ""
+                if not piece or tool_acc:
+                    continue
+                content_parts.append(piece)
+                assistant_tokens.append(piece)
+                for sentence in chunker.feed(piece):
+                    await sentence_queue.put(sentence)
+            if not tool_acc:
+                remaining = chunker.flush()
+                if remaining:
+                    await sentence_queue.put(remaining)
+        return "".join(content_parts), tool_acc.finished()
 
     async def _tts_worker(self, sentence_queue: asyncio.Queue[Optional[str]]) -> None:
         """Synthesize sentences sequentially to maintain contiguous audio ordering."""
@@ -710,83 +850,192 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 pass
 
+    def _tts_headers(self, *, sse: bool = False) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        tts_key = os.environ.get("REACHY_TTS_NETWORK_KEY") or os.environ.get("LOCAL_TTS_KEY")
+        if tts_key:
+            headers["Authorization"] = f"Bearer {tts_key}"
+        if sse:
+            headers["Accept"] = "text/event-stream"
+        return headers
+
+    def _tts_instructions(self) -> str | None:
+        return (
+            os.environ.get("REACHY_TTS_NETWORK_INSTRUCTIONS")
+            or os.environ.get("LOCAL_TTS_INSTRUCTIONS")
+            or None
+        )
+
+    def _tts_payload(self, sentence: str, *, stream: bool) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": self._tts_model,
+            "input": sentence,
+        }
+        options: dict[str, Any] = {}
+        instructions = self._tts_instructions()
+        if instructions:
+            payload["instructions"] = instructions
+            options["instruction"] = instructions
+        if stream:
+            stream_format = (os.environ.get("LOCAL_TTS_STREAM_FORMAT") or "audio").strip() or "audio"
+            payload["stream"] = True
+            payload["stream_format"] = stream_format
+            payload["response_format"] = "pcm"
+            options["stream_frames_per_event"] = (
+                os.environ.get("LOCAL_TTS_STREAM_FRAMES") or "16"
+            )
+        else:
+            payload["response_format"] = "wav"
+        if options:
+            payload["options"] = options
+        return payload
+
     async def _stream_tts_sentence(self, sentence: str) -> None:
-        """Stream sentence to Breeze TTS and push PCM frames into output queue."""
+        """Stream sentence to Breeze TTS and push PCM frames into the output queue.
+
+        Prefers audio.cpp streaming PCM (``stream_format=audio``) or SSE
+        ``speech.audio.delta`` events. Falls back to a complete WAV if the
+        hub instance is offline-only or the streaming request fails.
+        """
         if not sentence or not sentence.strip():
             return
         sentence = sentence.strip()
         logger.info("Local pipeline TTS synthesizing: %r", sentence)
 
-        payload = {
-            "model": self._tts_model,
-            "input": sentence,
-        }
-        instructions = (
-            os.environ.get("REACHY_TTS_NETWORK_INSTRUCTIONS")
-            or os.environ.get("LOCAL_TTS_INSTRUCTIONS")
-        )
-        if instructions:
-            payload["instructions"] = instructions
+        prefer_stream = os.environ.get("LOCAL_TTS_STREAM", "1") != "0"
+        if prefer_stream:
+            try:
+                await self._tts_request_and_emit(self._tts_payload(sentence, stream=True))
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning("Breeze streaming failed (%s); falling back to WAV", e)
+        await self._tts_request_and_emit(self._tts_payload(sentence, stream=False))
 
-        tts_headers = {"Content-Type": "application/json"}
-        tts_key = os.environ.get("REACHY_TTS_NETWORK_KEY") or os.environ.get("LOCAL_TTS_KEY")
-        if tts_key:
-            tts_headers["Authorization"] = f"Bearer {tts_key}"
-
-        async with self._http_client.stream("POST", self._tts_url, headers=tts_headers, json=payload, timeout=30.0) as response:
+    async def _tts_request_and_emit(self, payload: dict[str, Any]) -> None:
+        if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
+            self._http_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=10.0)
+            )
+        sse = str(payload.get("stream_format") or "").lower() == "sse"
+        headers = self._tts_headers(sse=sse)
+        timeout = httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=10.0)
+        async with self._http_client.stream(
+            "POST", self._tts_url, headers=headers, json=payload, timeout=timeout
+        ) as response:
+            headers_map = getattr(response, "headers", None) or {}
+            ctype = (headers_map.get("content-type") or "").lower()
             if response.status_code != 200:
                 err_body = await response.aread()
                 raise RuntimeError(
-                    f"TTS request failed ({response.status_code}): {err_body.decode("utf-8", "replace")[:200]}"
+                    f"TTS request failed ({response.status_code}): "
+                    f"{err_body.decode('utf-8', 'replace')[:200]}"
                 )
+            if "event-stream" in ctype:
+                await self._consume_sse_audio(response)
+            else:
+                await self._consume_binary_audio(response, ctype)
 
-            header_parsed = False
-            raw_buffer = bytearray()
-            sample_rate = self.SAMPLE_RATE
-
-            async for chunk in response.aiter_bytes():
-                if not chunk:
+    async def _consume_binary_audio(self, response: Any, ctype: str) -> None:
+        raw = bytearray()
+        mode: str | None = None
+        header_done = False
+        sample_rate = self.SAMPLE_RATE
+        emitted = 0
+        async for chunk in response.aiter_bytes():
+            if not chunk:
+                continue
+            raw.extend(chunk)
+            if mode is None:
+                if len(raw) < 4:
                     continue
-                raw_buffer.extend(chunk)
+                if raw.startswith(b"{") or raw.lstrip().startswith(b'{"error"'):
+                    raise RuntimeError(raw[:200].decode("utf-8", "replace"))
+                if raw.startswith(b"RIFF") or "wav" in ctype:
+                    mode = "wav"
+                else:
+                    mode = "pcm"
+                    header_done = True
+            if mode == "wav" and not header_done:
+                done, sr = _try_strip_wav_header(raw)
+                if not done:
+                    continue
+                if sr:
+                    sample_rate = sr
+                header_done = True
+            emitted += await self._flush_pcm_buffer(raw, sample_rate)
+        if emitted == 0:
+            raise RuntimeError("TTS stream produced no audio")
 
-                if not header_parsed:
-                    idx = raw_buffer.find(b"data")
-                    if idx != -1 and len(raw_buffer) >= idx + 8:
-                        if len(raw_buffer) >= 28:
-                            sr = int.from_bytes(raw_buffer[24:28], "little")
-                            if sr in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
-                                sample_rate = sr
-                        pcm_start = idx + 8
-                        del raw_buffer[:pcm_start]
-                        header_parsed = True
-                    else:
-                        continue
+    async def _consume_sse_audio(self, response: Any) -> None:
+        sample_rate = self.SAMPLE_RATE
+        emitted = 0
+        async for line in response.aiter_lines():
+            if not line or line.startswith(":"):
+                continue
+            if not line.startswith("data:"):
+                continue
+            data_str = line[5:].strip()
+            if data_str == "[DONE]":
+                break
+            try:
+                obj = json.loads(data_str)
+            except Exception:
+                continue
+            typ = obj.get("type")
+            err = obj.get("error")
+            if typ == "error" or err:
+                if isinstance(err, dict):
+                    msg = str(err.get("message") or err)
+                else:
+                    msg = str(err or data_str)
+                raise RuntimeError(f"TTS SSE error: {msg[:200]}")
+            b64 = obj.get("audio") or obj.get("delta") or ""
+            if typ in ("speech.audio.delta", "audio.delta") or (b64 and typ not in ("speech.audio.done", "audio.done")):
+                if not b64:
+                    continue
+                try:
+                    pcm = base64.b64decode(b64)
+                except Exception:
+                    continue
+                emitted += await self._emit_pcm_bytes(pcm, sample_rate)
+            if typ in ("speech.audio.done", "audio.done"):
+                break
+        if emitted == 0:
+            raise RuntimeError("TTS SSE stream produced no audio")
 
-                # Parse 16-bit PCM frames
-                n_samples = len(raw_buffer) // 2
-                if n_samples > 0:
-                    valid_bytes = n_samples * 2
-                    pcm_bytes = bytes(raw_buffer[:valid_bytes])
-                    del raw_buffer[:valid_bytes]
+    async def _flush_pcm_buffer(self, buf: bytearray, sample_rate: int) -> int:
+        n_samples = len(buf) // 2
+        if n_samples <= 0:
+            return 0
+        pcm_bytes = bytes(buf[: n_samples * 2])
+        del buf[: n_samples * 2]
+        return await self._emit_pcm_bytes(pcm_bytes, sample_rate)
 
-                    pcm_chunk = np.frombuffer(pcm_bytes, dtype=np.int16).reshape(1, -1)
+    async def _emit_pcm_bytes(self, pcm_bytes: bytes, sample_rate: int) -> int:
+        if len(pcm_bytes) < 2:
+            return 0
+        n_samples = len(pcm_bytes) // 2
+        pcm_chunk = np.frombuffer(pcm_bytes[: n_samples * 2], dtype=np.int16).reshape(1, -1)
+        await self._emit_pcm_array(pcm_chunk, sample_rate)
+        return n_samples
 
-                    # Trigger head_wobbler or speech offsets
-                    if self.deps and getattr(self.deps, "head_wobbler", None) is not None:
-                        try:
-                            self.deps.head_wobbler.feed_pcm(pcm_chunk, sample_rate)
-                        except Exception:
-                            pass
-                    elif self.deps and hasattr(self.deps, "movement_manager") and self.deps.movement_manager:
-                        try:
-                            rms = float(np.sqrt(np.mean(pcm_chunk.astype(np.float32) ** 2)))
-                            pitch = -0.04 * min(1.0, rms / 4000.0)
-                            self.deps.movement_manager.set_speech_offsets((0.0, 0.0, 0.0, 0.0, pitch, 0.0))
-                        except Exception:
-                            pass
-
-                    mark_conversation_activity()
-                    await self.output_queue.put((sample_rate, pcm_chunk))
+    async def _emit_pcm_array(self, pcm_chunk: NDArray[np.int16], sample_rate: int) -> None:
+        if self.deps and getattr(self.deps, "head_wobbler", None) is not None:
+            try:
+                self.deps.head_wobbler.feed_pcm(pcm_chunk, sample_rate)
+            except Exception:
+                pass
+        elif self.deps and hasattr(self.deps, "movement_manager") and self.deps.movement_manager:
+            try:
+                rms = float(np.sqrt(np.mean(pcm_chunk.astype(np.float32) ** 2)))
+                pitch = -0.04 * min(1.0, rms / 4000.0)
+                self.deps.movement_manager.set_speech_offsets((0.0, 0.0, 0.0, 0.0, pitch, 0.0))
+            except Exception:
+                pass
+        mark_conversation_activity()
+        await self.output_queue.put((sample_rate, pcm_chunk))
 
     async def inject_text(self, role: str, text: str) -> None:
         """Inject user or system text directly into the conversation session."""
@@ -829,6 +1078,6 @@ class LocalPipelineHandler(ConversationHandler):
     async def change_voice(self, voice: str) -> str:
         """Change the current voice."""
         self._current_voice = voice
-        self._tts_model = voice
-        logger.info("Local pipeline changed voice to: %s", voice)
+        self._tts_model = normalize_tts_model(voice)
+        logger.info("Local pipeline changed voice to: %s (model=%s)", voice, self._tts_model)
         return f"Voice changed to {voice}."

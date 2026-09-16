@@ -31,7 +31,7 @@ DEFAULT_STT_FALLBACK = os.environ.get("LOCAL_STT_FALLBACK", "http://10.0.0.30:80
 DEFAULT_LLM_URL = os.environ.get("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1/chat/completions")
 DEFAULT_LLM_MODEL = os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
 DEFAULT_TTS_URL = os.environ.get("REACHY_TTS_NETWORK_URL", "http://10.0.0.36:18080/v1/audio/speech")
-DEFAULT_TTS_MODEL = os.environ.get("REACHY_TTS_NETWORK_MODEL", "breeze-tts")
+DEFAULT_TTS_MODEL = os.environ.get("REACHY_TTS_NETWORK_MODEL", "breeze-stream")
 
 
 def create_synthetic_wav(duration_s: float = 1.0, sample_rate: int = 16000, freq: float = 440.0) -> bytes:
@@ -188,7 +188,13 @@ def probe_tts(client: httpx.Client, text: str = "Hello, I am Reachy, your roboti
             "POST",
             DEFAULT_TTS_URL,
             headers={"Content-Type": "application/json"},
-            json={"model": DEFAULT_TTS_MODEL, "input": text},
+            json={
+                "model": DEFAULT_TTS_MODEL,
+                "input": text,
+                "stream": True,
+                "stream_format": "audio",
+                "response_format": "pcm",
+            },
             timeout=20.0,
         ) as r:
             if r.status_code != 200:
@@ -203,9 +209,13 @@ def probe_tts(client: httpx.Client, text: str = "Hello, I am Reachy, your roboti
 
         total_time = time.perf_counter() - t0
         header = parse_wav_header(bytes(received_bytes))
+        kind = "WAV" if header.get("valid") else "PCM/raw"
         print(f"  -> TTFB (first audio byte): {((ttfb or total_time)*1000):.1f}ms")
         print(f"  -> Total TTS time: {(total_time*1000):.1f}ms")
-        print(f"  -> Received {len(received_bytes)} bytes | Valid WAV: {header.get('valid')} (sr={header.get('sample_rate')}, ch={header.get('channels')})")
+        print(
+            f"  -> Received {len(received_bytes)} bytes | {kind} "
+            f"(sr={header.get('sample_rate')}, ch={header.get('channels')})"
+        )
         return True, len(received_bytes), (ttfb or total_time), total_time
     except Exception as e:
         total_time = time.perf_counter() - t0
@@ -312,7 +322,13 @@ def probe_e2e_turn(client: httpx.Client, user_audio_wav: bytes) -> dict:
             "POST",
             DEFAULT_TTS_URL,
             headers={"Content-Type": "application/json"},
-            json={"model": DEFAULT_TTS_MODEL, "input": first_sentence},
+            json={
+                "model": DEFAULT_TTS_MODEL,
+                "input": first_sentence,
+                "stream": True,
+                "stream_format": "audio",
+                "response_format": "pcm",
+            },
             timeout=httpx.Timeout(30.0, connect=10.0),
         ) as tts_resp:
             for tts_chunk in tts_resp.iter_bytes():

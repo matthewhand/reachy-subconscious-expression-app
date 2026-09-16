@@ -26,8 +26,9 @@ watch, and keep it easy to extend.
 **Operator home is `/glance`** (Sleep / Active / Guard + Puppet tools). Simple
 density is the kiosk default. There is no Overview tab and no 12 Live
 tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
-Guard lock-on). Live branch is **`fix/token-burn-27aug`**. Conversation is
-**not reliably speaking** yet (HF realtime session still flaky; see STATUS).
+Guard lock-on). Live branch is **`master`**. Conversation backend is
+**local** (Whisper + LiteLLM + streaming Breeze TTS); Hugging Face realtime
+is still available via `CONVERSATION_BACKEND`. See [`STATUS.md`](STATUS.md).
 Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
 Copilot — flask icon in the topbar; simulated except Rhythm's night-volume
 apply).

@@ -692,6 +692,16 @@ class ConvManager:
                 # the finally below (LIFO).
                 self._mcp_tools_token = install_mcp_tools()
 
+                # Shared catalog for HF realtime *and* the local chat-completions
+                # pipeline. Snapshot after every session installer has mutated
+                # core_tools.ALL_TOOLS so both backends advertise the same list.
+                try:
+                    from ..conversation import tool_catalog as _tool_catalog
+                    n = _tool_catalog.snapshot_from_core()
+                    log.info("conversation tool catalog ready (%d tools)", n)
+                except Exception:
+                    log.debug("conversation tool catalog snapshot skipped", exc_info=True)
+
                 # M80 — strip the now-stale movement/expression guidance from the conv
                 # model's session prompt. M79 removed the body-motion tools, but the
                 # vendor prompt still tells the model "the head can move" / "enable head
@@ -809,6 +819,11 @@ class ConvManager:
                 remove_enter_guard_tool(getattr(self, "_guard_tool_token", None))
                 remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
                 restore_motion_tools(getattr(self, "_tools_token", None))
+                try:
+                    from ..conversation import tool_catalog as _tool_catalog
+                    _tool_catalog.reset()
+                except Exception:
+                    log.debug("conversation tool catalog reset skipped", exc_info=True)
                 remove_inject_reader(getattr(self, "_inject_reader_token", None))
                 remove_transcript_tap(getattr(self, "_transcript_tap", None))
                 if sfx_was_on:
