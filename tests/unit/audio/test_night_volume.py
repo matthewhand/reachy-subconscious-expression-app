@@ -339,6 +339,16 @@ def test_tick_restore_falls_back_to_100():
     assert vol.sets == [100]
 
 
+def test_tick_does_not_store_or_restore_zero_as_day_level():
+    sched, vol = make(current=0)
+    assert sched.tick(at("23:00")) == "dimmed"
+    assert nv._read_state_file().get("pre_night_volume") != 0
+    nv._write_state_file({"applied_phase": "night", "pre_night_volume": 0})
+    sched2, vol2 = make(current=20)
+    assert sched2.tick(at("08:00")) == "restored"
+    assert vol2.sets == [100]
+
+
 def test_tick_dim_failure_retries_next_tick():
     sched, vol = make(current=80, set_ok=False)
     assert sched.tick(at("23:00")) == "dim-failed"

@@ -275,10 +275,10 @@ class NightVolumeScheduler:
                 )
                 return "skipped-sfx-mute"
             current = self._ctl.current_percent()
-            if current is not None:
-                # Always record the pre-night level even when it equals the
-                # night target; omitting it causes the night→day restore to
-                # fall back to 100% instead of the true pre-night value.
+            if current is not None and current > 0:
+                # Record the pre-night level when it is a real day volume.
+                # 0% is mute-all / a failed read — do not restore silence
+                # at sunrise (that logged "restored day level 0%").
                 state["pre_night_volume"] = current
             ok = self._ctl.set_percent(cfg["volume_pct"])
             if not ok:
@@ -296,7 +296,9 @@ class NightVolumeScheduler:
                 restore = int(restore) if restore is not None else 100
             except Exception:
                 restore = 100
-            restore = max(0, min(100, restore))
+            if restore <= 0:
+                restore = 100
+            restore = max(1, min(100, restore))
             if self._sfx_master_muted():
                 # Keep speakers at 0%; rewrite mute-all latch so unmute → day %.
                 self._rewrite_sfx_latch(restore)

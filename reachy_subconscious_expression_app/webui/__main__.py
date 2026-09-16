@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 
 import uvicorn
 
@@ -15,6 +16,7 @@ from .auth import (
     _current_mode,
     assert_safe_startup,
 )
+from .tls import TLS_PORT_ENV, resolve_bind, tls_port
 
 
 def main() -> int:
@@ -27,8 +29,16 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--host", default=os.environ.get("WEBUI_HOST", "0.0.0.0"))
     p.add_argument("--port", type=int, default=int(os.environ.get("WEBUI_PORT", "8082")))
+    p.add_argument(
+        "--tls-port",
+        type=int,
+        default=None,
+        help=f"HTTPS port (default {TLS_PORT_ENV} or 8083; 0 disables)",
+    )
     p.add_argument("--reload", action="store_true")
     args = p.parse_args()
+    if args.tls_port is not None:
+        os.environ[TLS_PORT_ENV] = str(args.tls_port)
 
     # M49.10 — refuse to start if the bind interface is LAN-exposed AND
     # no token is configured AND we're in enforce mode. Print a loud
@@ -57,8 +67,33 @@ def main() -> int:
           f"token_configured={bool(os.environ.get(TOKEN_ENV))}",
           file=sys.stderr)
 
+    app_import = "reachy_subconscious_expression_app.webui.server:app"
+    tls = None if args.reload else resolve_bind()
+    if args.reload and tls_port() != 0:
+        print("[tls] --reload skips HTTPS (use without --reload for dual HTTP+HTTPS)",
+              file=sys.stderr)
+
+    if tls is not None:
+        print(
+            f"[tls] HTTPS on {args.host}:{tls.port}  cert={tls.certfile}",
+            file=sys.stderr,
+        )
+        https_cfg = uvicorn.Config(
+            app_import,
+            host=args.host,
+            port=tls.port,
+            ssl_certfile=str(tls.certfile),
+            ssl_keyfile=str(tls.keyfile),
+            log_level="info",
+        )
+        https_server = uvicorn.Server(https_cfg)
+        threading.Thread(
+            target=https_server.run, name="webui-https", daemon=True,
+        ).start()
+
+    print(f"[http] HTTP on {args.host}:{args.port}", file=sys.stderr)
     uvicorn.run(
-        "reachy_subconscious_expression_app.webui.server:app",
+        app_import,
         host=args.host,
         port=args.port,
         reload=args.reload,

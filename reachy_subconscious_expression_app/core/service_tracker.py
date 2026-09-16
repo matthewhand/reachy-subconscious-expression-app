@@ -299,16 +299,21 @@ class ServiceTracker:
         if not conv_backend:
             conv_backend = (os.environ.get("BACKEND_PROVIDER") or "huggingface").strip().lower()
 
-        is_local_stack = conv_backend in ("local", "local_pipeline")
+        try:
+            from .provider_mode import is_private as _is_private
+            private = _is_private()
+        except Exception:
+            private = conv_backend in ("huggingface", "hf", "")
         active_stack = {
-            "backend": "local" if is_local_stack else conv_backend,
-            "is_local": is_local_stack,
-            "label": "Local Pipeline (Whisper + LiteLLM + Breeze)" if is_local_stack else "Hugging Face Realtime",
-            "badge": "🏠 100% Local (LAN)" if is_local_stack else "☁️ Cloud (Hugging Face)",
+            "backend": conv_backend or "huggingface",
+            "is_local": private,
+            "is_private": private,
+            "label": "On-device" if private else "Network (off-device)",
+            "badge": "Private" if private else "Network",
             "description": (
-                "Whisper STT (10.0.0.32:9002), LiteLLM Qwen3.8-27B (10.0.0.30:8000), Breeze TTS (10.0.0.36:18080)"
-                if is_local_stack
-                else "Hosted Hugging Face Realtime WebSocket stream (requires cloud credits)"
+                "Piper TTS + Hugging Face onboard this robot"
+                if private
+                else "LLM/TTS/STT via hosts off this robot (LAN boxes or cloud)"
             ),
         }
 

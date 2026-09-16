@@ -151,7 +151,32 @@ def _start_webui() -> tuple[object, threading.Thread] | None:
             target=server.run, name="webui", daemon=True,
         )
         thread.start()
-        log.info("in-process WebUI starting on %s:%d", host, port)
+        log.info("in-process WebUI starting on http://%s:%d", host, port)
+        try:
+            from .webui.tls import resolve_bind
+            tls = resolve_bind()
+        except Exception:
+            log.exception("WebUI TLS resolve failed (HTTP still up)")
+            tls = None
+        if tls is not None:
+            try:
+                https_cfg = uvicorn.Config(
+                    webui_app, host=host, port=tls.port, log_level="info",
+                    ssl_certfile=str(tls.certfile),
+                    ssl_keyfile=str(tls.keyfile),
+                )
+                https_server = uvicorn.Server(https_cfg)
+                https_thread = threading.Thread(
+                    target=https_server.run, name="webui-https", daemon=True,
+                )
+                https_thread.start()
+                server._tls_peers = [(https_server, https_thread)]  # type: ignore[attr-defined]
+                log.info(
+                    "in-process WebUI HTTPS on https://%s:%d cert=%s",
+                    host, tls.port, tls.certfile,
+                )
+            except Exception:
+                log.exception("in-process WebUI HTTPS failed (HTTP still up)")
         return server, thread
     except Exception:
         log.exception("in-process WebUI failed to start (non-fatal)")
@@ -164,6 +189,12 @@ def _stop_webui(handle: tuple[object, threading.Thread] | None) -> None:
         return
     server, thread = handle
     try:
+        for peer, peer_thread in getattr(server, "_tls_peers", []) or []:
+            try:
+                peer.should_exit = True
+                peer_thread.join(timeout=5.0)
+            except Exception:
+                log.debug("WebUI HTTPS shutdown peer failed", exc_info=True)
         server.should_exit = True  # type: ignore[attr-defined]
         thread.join(timeout=10.0)
         if thread.is_alive():

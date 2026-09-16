@@ -228,6 +228,23 @@ def apply_persisted_session(state: dict[str, Any] | None = None) -> dict[str, An
     return applied
 
 
+def is_private() -> bool:
+    """True only when switchable features run on-device.
+
+    LAN Whisper / LiteLLM / Breeze counts as network (off-device), even
+    though those hosts are on the operator LAN. Cloud HF/OpenAI/Gemini
+    is also not private.
+    """
+    state = load()
+    overall = str(state.get("mode") or compute_overall(state.get("features") or {})).lower()
+    if overall in ("saas", "mixed", "local"):
+        return False
+    conv = (os.environ.get("CONVERSATION_BACKEND") or "").strip().lower()
+    if conv in ("local", "local_pipeline", "openai", "gemini"):
+        return False
+    return True
+
+
 def compute_overall(features: dict[str, Any]) -> str:
     """Overall mode from per-feature rows. STT/detect stay onboard (deviations)."""
     tts_saas = str((features.get("tts") or {}).get("mode") or "") == "saas"

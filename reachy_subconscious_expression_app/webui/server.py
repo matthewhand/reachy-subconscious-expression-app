@@ -491,6 +491,11 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     from . import topbar_thumb as _tt
     ctx.setdefault("topbar_thumb", _tt.enabled())
     ctx.setdefault("topbar_thumb_prefer_cv", _tt.prefer_cv())
+    try:
+        from .tls import tls_port as _tls_port
+        ctx.setdefault("https_port", _tls_port())
+    except Exception:
+        ctx.setdefault("https_port", 0)
     # Persistent overview strip (base.html) needs routing / personas / armed
     # on every page, not only the retired /overview tab.
     for k, v in _overview_chrome_defaults().items():

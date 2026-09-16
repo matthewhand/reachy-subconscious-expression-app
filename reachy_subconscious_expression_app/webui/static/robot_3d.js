@@ -143,16 +143,22 @@ function hidePoster() {
   img.classList.remove('glance-stage__poster--on');
   // Drop src so the browser stops fetching /camera/latest.jpg.
   try { img.removeAttribute('src'); } catch (e) {}
+  try { img.style.display = 'none'; } catch (e) {}
   const panel = img.closest('.r3d-panel');
   if (panel) panel.classList.remove('r3d-panel--poster');
 }
 
 function showPoster(src) {
+  if (!cameraStreamOn()) {
+    hidePoster();
+    return;
+  }
   const img = posterEl();
   if (!img || !src) return;
   img.src = src;
   img.hidden = false;
   img.removeAttribute('hidden');
+  try { img.style.display = ''; } catch (e) {}
   img.classList.add('glance-stage__poster--on');
   const panel = img.closest('.r3d-panel');
   if (panel) panel.classList.add('r3d-panel--poster');

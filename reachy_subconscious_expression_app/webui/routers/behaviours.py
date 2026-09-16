@@ -276,6 +276,44 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
         return JSONResponse({"ok": True, "mode": boot.mode()})
 
+    @app.get("/control/private", tags=["control"])
+    async def get_private_mode() -> dict:
+        """On-device (Private) vs off-device network services.
+
+        Private means piper + huggingface on this robot. Off means LAN or
+        cloud APIs (LiteLLM, Breeze, Whisper-on-LAN, HF realtime).
+        """
+        import os
+        from reachy_subconscious_expression_app.core.provider_mode import (
+            compute_overall, is_private, load,
+        )
+        state = load()
+        mode = str(state.get("mode") or compute_overall(state.get("features") or {}))
+        return {
+            "enabled": is_private(),
+            "mode": mode,
+            "conversation_backend": (
+                os.environ.get("CONVERSATION_BACKEND") or ""
+            ).strip().lower() or None,
+        }
+
+    @app.post("/control/private", tags=["control"], dependencies=_FAMILY)
+    async def set_private_mode(body: _ListeningBody) -> JSONResponse:
+        """FAMILY. On = onboard defaults. Off = network SaaS/LAN upgrade."""
+        from reachy_subconscious_expression_app.conscious.conv_saas_upgrade_tool import (
+            downgrade_to_onboard, upgrade_to_saas,
+        )
+        from reachy_subconscious_expression_app.core.provider_mode import is_private
+        if body.enabled:
+            result = downgrade_to_onboard()
+        else:
+            result = upgrade_to_saas()
+        return JSONResponse({
+            "ok": True,
+            "enabled": is_private(),
+            **{k: result.get(k) for k in ("mode", "status", "features") if k in result},
+        })
+
     @app.get("/camera/stream", tags=["control"])
     async def get_camera_stream() -> dict:
         """Whether the persistent camera stream (JPEG + optional RTSP) is on.
@@ -317,10 +355,9 @@ def register(app) -> None:
         from reachy_subconscious_expression_app.behaviours import listening
 
         if body.enabled and listening.held_by_conversation():
-            return JSONResponse(
-                {"ok": False, "error": "wake-word locked while chat is active",
-                 "enabled": False},
-                status_code=409)
+            # Operator explicitly turned the mic on: drop a stale chat hold
+            # (conscious.alive is not a live turn).
+            listening.PREV_FILE.unlink(missing_ok=True)
         listening.set_enabled(body.enabled)
         return JSONResponse({"ok": True, "enabled": body.enabled})
 

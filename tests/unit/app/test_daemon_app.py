@@ -299,6 +299,8 @@ def _patch_uvicorn(monkeypatch):
     class _FakeConfig:
         def __init__(self, app, host=None, port=None, **kwargs):
             self.app, self.host, self.port = app, host, port
+            self.ssl_certfile = kwargs.get("ssl_certfile")
+            self.ssl_keyfile = kwargs.get("ssl_keyfile")
             configs.append(self)
 
     monkeypatch.setattr(uvicorn, "Config", _FakeConfig)
@@ -330,6 +332,7 @@ def test_start_and_stop_webui_threaded(monkeypatch):
     monkeypatch.delenv("REACHY_APP_WEBUI", raising=False)
     monkeypatch.setenv("WEBUI_HOST", "127.0.0.1")
     monkeypatch.setenv("WEBUI_PORT", "18082")
+    monkeypatch.setenv("WEBUI_TLS_PORT", "0")
     monkeypatch.setattr(webui_auth, "assert_safe_startup", lambda host: None)
     configs = _patch_uvicorn(monkeypatch)
 
@@ -348,10 +351,42 @@ def test_start_and_stop_webui_threaded(monkeypatch):
     assert server.should_exit is True
 
 
+def test_start_webui_also_binds_https(monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.webui import auth as webui_auth
+    from reachy_subconscious_expression_app.webui import tls as webui_tls
+
+    monkeypatch.delenv("REACHY_APP_WEBUI", raising=False)
+    monkeypatch.setenv("WEBUI_HOST", "127.0.0.1")
+    monkeypatch.setenv("WEBUI_PORT", "18082")
+    monkeypatch.setenv("WEBUI_TLS_PORT", "18443")
+    monkeypatch.setenv("WEBUI_TLS_DIR", str(tmp_path / "tls"))
+    monkeypatch.setattr(webui_auth, "assert_safe_startup", lambda host: None)
+    configs = _patch_uvicorn(monkeypatch)
+
+    handle = app_mod._start_webui()
+    assert handle is not None
+    server, thread = handle
+    assert len(configs) == 2
+    http_cfg, https_cfg = configs
+    assert (http_cfg.host, http_cfg.port) == ("127.0.0.1", 18082)
+    assert http_cfg.ssl_certfile is None
+    assert (https_cfg.host, https_cfg.port) == ("127.0.0.1", 18443)
+    assert https_cfg.ssl_certfile
+    assert https_cfg.ssl_keyfile
+    peers = getattr(server, "_tls_peers", [])
+    assert len(peers) == 1
+    app_mod._stop_webui(handle)
+    thread.join(timeout=5.0)
+    assert not thread.is_alive()
+    # silence unused import if openssl skipped — certs must exist after start
+    assert webui_tls.cert_paths()[0].is_file()
+
+
 def test_start_webui_failure_is_non_fatal(monkeypatch):
     from reachy_subconscious_expression_app.webui import auth as webui_auth
 
     monkeypatch.delenv("REACHY_APP_WEBUI", raising=False)
+    monkeypatch.setenv("WEBUI_TLS_PORT", "0")
     monkeypatch.setattr(webui_auth, "assert_safe_startup", lambda host: None)
     import uvicorn
 

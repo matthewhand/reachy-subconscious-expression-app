@@ -82,10 +82,23 @@ def test_express_page_renders_with_both_catalogs(client):
     "express-fire-btn",
     "express-preview-btn",
     "express-catalog",
+    "express-kind-emotion",
+    "express-kind-dance",
+    "express-catalog-filter",
 ])
 def test_express_page_has_testid_on_every_control(client, testid):
     html = client.get("/glance?mode=puppet").text
     assert f'data-testid="{testid}"' in html
+
+
+def test_express_page_has_no_sfx_group_toggles(client):
+    html = client.get("/glance?mode=puppet").text
+    anim = html[html.find('data-testid="puppet-anim"'):html.find("express-fire-btn")]
+    assert "(sfx off)" not in anim
+    assert "♪" not in anim
+    assert 'data-testid="express-filter-silent"' not in html
+    assert 'data-testid="express-filter-sound"' not in html
+    assert 'data-testid="express-filter-all"' not in html
 
 
 def test_express_redirects_to_operating_mode_puppet(client):

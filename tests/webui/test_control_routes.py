@@ -376,13 +376,33 @@ def test_camera_detections_empty_without_frame(client, monkeypatch, tmp_path):
     assert body["detections"] == []
 
 
-def test_camera_detections_off_when_toggle_off(client, monkeypatch):
+def test_camera_detections_off_when_stream_off(client, monkeypatch):
     from reachy_subconscious_expression_app.webui.routers import control as ctl
-    from reachy_subconscious_expression_app.guard import settings as gs
-    monkeypatch.setattr(gs, "express_on_detection", lambda: False)
+    from reachy_subconscious_expression_app.behaviours import camera_stream
+    monkeypatch.setattr(camera_stream, "enabled", lambda: False)
     ctl._overlay_cache["at"] = 0.0
     ctl._overlay_cache["payload"] = None
     r = client.get("/camera/detections")
     assert r.status_code == 200
     assert r.json()["enabled"] is False
+    assert r.json()["stream"] is False
     assert r.json()["detections"] == []
+
+
+def test_camera_detections_run_when_express_off(client, monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.webui.routers import control as ctl
+    from reachy_subconscious_expression_app.guard import settings as gs
+    from reachy_subconscious_expression_app.behaviours import camera_stream
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "nope.jpg"))
+    monkeypatch.setattr(gs, "express_on_detection", lambda: False)
+    monkeypatch.setattr(camera_stream, "enabled", lambda: True)
+    monkeypatch.setattr(ctl, "_fresh_gallery_detections", lambda now: None)
+    ctl._overlay_cache["at"] = 0.0
+    ctl._overlay_cache["payload"] = None
+    r = client.get("/camera/detections")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["enabled"] is True
+    assert body["express"] is False
+    assert body["detections"] == []

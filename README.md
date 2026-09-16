@@ -31,7 +31,11 @@ Guard lock-on). Live branch is **`master`**. Conversation backend is
 is still available via `CONVERSATION_BACKEND`. See [`STATUS.md`](STATUS.md).
 Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
 Copilot — flask icon in the topbar; simulated except Rhythm's night-volume
-apply).
+apply). WebUI is **HTTP `:8082` and HTTPS `:8083`** (self-signed cert under
+`~/.config/reachy/webui-tls/`). Use HTTPS from another machine if you need
+the **browser** microphone; talking to Reachy still uses the robot's own mic
+on either scheme. `:8443` is the Reachy Mini daemon — do not steal it.
+Disable TLS with `WEBUI_TLS_PORT=0`.
 
 ## What's different vs. the stock conversation app
 

@@ -3,7 +3,7 @@
    Fade ~1.5s after last hit for that box. No invented boxes. */
 (function () {
   const FADE_MS = 1500;
-  const POLL_MS = 400;
+  const POLL_MS = 250;
   let timer = null;
   let raf = null;
   let boxes = {};
@@ -95,6 +95,51 @@
     if (svg.innerHTML !== out) svg.innerHTML = out;
   }
 
+  async function ensureStream() {
+    if (!streamOff()) return true;
+    try {
+      const post = (typeof window.reachyFetch === 'function')
+        ? window.reachyFetch('/camera/stream', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: true }),
+          })
+        : fetch((typeof window.reachyUrl === 'function' ? window.reachyUrl('/camera/stream') : '/camera/stream'), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ enabled: true }),
+          });
+      const r = await post;
+      if (r && r.ok) {
+        try { document.documentElement.setAttribute('data-camera-stream', 'on'); } catch (e) {}
+        try { localStorage.setItem('reachy-camera-stream', 'on'); } catch (e) {}
+        try {
+          if (window.Alpine) {
+            const om = document.querySelector('[data-testid="glance-mode"]');
+            const d = om && Alpine.$data(om);
+            if (d) d.cameraStreamOn = true;
+            const hud = window.reachyHud;
+            if (hud) hud.cameraStreamOn = true;
+          }
+        } catch (e) {}
+        try {
+          if (typeof window.reachyApplyCameraStream === 'function') window.reachyApplyCameraStream();
+        } catch (e) {}
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  async function kickCapture() {
+    try {
+      if (typeof window.reachyFetch === 'function') {
+        await window.reachyFetch('/camera/capture', { method: 'POST' });
+      }
+    } catch (e) {}
+  }
+
   async function poll() {
     if (streamOff()) {
       boxes = {};
@@ -103,7 +148,11 @@
     try {
       const r = await reachyGet('/camera/detections');
       const j = await r.json().catch(function () { return {}; });
-      if (!j || j.ok === false || j.enabled === false) {
+      if (!j || j.ok === false) {
+        boxes = {};
+        return;
+      }
+      if (j.stream === false || j.enabled === false) {
         boxes = {};
         return;
       }
@@ -138,8 +187,8 @@
 
   function start() {
     try { document.documentElement.setAttribute('data-detect-overlay', 'on'); } catch (e) {}
+    ensureStream().then(function () { kickCapture(); poll(); }).catch(function () { poll(); });
     if (!timer) {
-      poll();
       timer = setInterval(poll, POLL_MS);
     }
     if (!raf) raf = requestAnimationFrame(loop);
@@ -163,7 +212,9 @@
   window.reachyDetectOverlay = { start: start, stop: stop, setEnabled: setEnabled };
 
   function boot() {
-    start();
+    var on = true;
+    try { on = localStorage.getItem('reachy-detect-overlay') !== 'off'; } catch (e) {}
+    setEnabled(on);
     document.addEventListener('click', function (ev) {
       const el = ev.target && ev.target.closest && ev.target.closest('[data-testid="toggle-object-detection"]');
       if (!el) return;

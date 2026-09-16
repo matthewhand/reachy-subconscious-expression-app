@@ -42,7 +42,7 @@
           <span style="font-size: 11px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; color: var(--text-muted, #888);">Active Conversation Stack</span>
           <span class="badge"
                 :style="summary.active_stack?.is_local ? 'background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid #16a34a;' : 'background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid #2563eb;'"
-                x-text="summary.active_stack?.badge || (summary.active_stack?.is_local ? '🏠 100% Local (LAN)' : '☁️ Cloud (Hugging Face)')"></span>
+                x-text="summary.active_stack?.badge || (summary.active_stack?.is_private ? 'Private' : 'Network')"></span>
         </div>
         <div style="font-size: 16px; font-weight: 600; margin-top: 4px;" x-text="summary.active_stack?.label || 'Local Pipeline (Whisper + LiteLLM + Breeze)'"></div>
         <div style="font-size: 13px; color: var(--text-muted, #888); margin-top: 2px;" x-text="summary.active_stack?.description || ''"></div>

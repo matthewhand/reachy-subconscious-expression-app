@@ -52,6 +52,18 @@ def test_post_reenable(client):
     assert client.get("/camera/stream").json()["enabled"] is True
 
 
+def test_latest_jpeg_forbidden_when_off(client, tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+    frame = tmp_path / "frame.jpg"
+    frame.write_bytes(b"\xff\xd8fakejpeg")
+    monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(frame))
+    client.post("/camera/stream", json={"enabled": False})
+    r = client.get("/camera/latest.jpg")
+    assert r.status_code == 403
+    meta = client.get("/camera/latest")
+    assert meta.status_code == 403
+
+
 def test_mjpeg_forbidden_when_off(client):
     client.post("/camera/stream", json={"enabled": False})
     r = client.get("/camera/stream.mjpg")

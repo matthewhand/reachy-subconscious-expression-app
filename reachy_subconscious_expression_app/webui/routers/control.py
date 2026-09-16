@@ -39,7 +39,7 @@ from ...core import live_contracts
 _overlay_det_lock = threading.Lock()
 _overlay_detector = None
 _overlay_cache = {"at": 0.0, "payload": None}
-_OVERLAY_MIN_INTERVAL_S = 0.45
+_OVERLAY_MIN_INTERVAL_S = 0.25
 _OVERLAY_GALLERY_FRESH_S = 3.0
 
 
@@ -166,12 +166,13 @@ def _camera_detections_payload():
     """JSON body for GET /camera/detections. Never raises into the route."""
     from ...behaviours import camera_stream
     from ...guard import settings as gs
-    enabled = bool(gs.express_on_detection())
     stream_on = bool(camera_stream.enabled())
+    express = bool(gs.express_on_detection())
     now = time.time()
     empty = {
         "ok": True,
-        "enabled": enabled,
+        "enabled": stream_on,
+        "express": express,
         "stream": stream_on,
         "ts": now,
         "age_s": None,
@@ -180,7 +181,7 @@ def _camera_detections_payload():
         "via": None,
         "detections": [],
     }
-    if not enabled:
+    if not stream_on:
         return empty
     with _overlay_det_lock:
         cached = _overlay_cache.get("payload")
@@ -209,7 +210,8 @@ def _camera_detections_payload():
         age = (now - ts) if ts else None
         payload = {
             "ok": True,
-            "enabled": enabled,
+            "enabled": stream_on,
+            "express": express,
             "stream": stream_on,
             "ts": ts,
             "age_s": round(age, 3) if age is not None else None,
@@ -767,6 +769,10 @@ def register(app) -> None:
     @app.get("/camera/latest.jpg", tags=["control"], dependencies=_FAMILY)
     async def camera_latest_jpg() -> Response:
         """Latest published camera JPEG (look-at / capture / guard)."""
+        from ...behaviours import camera_stream
+        if not camera_stream.enabled():
+            return JSONResponse(
+                {"ok": False, "error": "camera stream disabled"}, status_code=403)
         frame = live_contracts.read_camera_frame()
         if not frame:
             return JSONResponse(
@@ -779,6 +785,11 @@ def register(app) -> None:
 
     @app.get("/camera/latest", tags=["control"], dependencies=_FAMILY)
     async def camera_latest_meta() -> JSONResponse:
+        from ...behaviours import camera_stream
+        if not camera_stream.enabled():
+            return JSONResponse(
+                {"ok": False, "error": "camera stream disabled", "enabled": False},
+                status_code=403)
         age = live_contracts.camera_frame_age_s()
         frame = live_contracts.read_camera_frame()
         return JSONResponse({

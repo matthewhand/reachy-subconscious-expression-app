@@ -7,7 +7,7 @@ Last updated: 2026-09-16
 | Service | Role |
 |---------|------|
 | `reachy-subconscious-guardian` | Folded app: motors, conv, wake, lifecycle |
-| `reachy-subconscious-webui` | Sidecar dashboard `:8082` |
+| `reachy-subconscious-webui` | Sidecar dashboard HTTP `:8082` + HTTPS `:8083` (self-signed; browser mic needs HTTPS). `:8443` is the Reachy Mini daemon. |
 
 | Git | State |
 |-----|--------|

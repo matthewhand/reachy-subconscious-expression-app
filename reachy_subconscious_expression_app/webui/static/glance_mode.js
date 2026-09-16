@@ -4,9 +4,7 @@ function expressLive(cat) {
     catalog: cat,
     kind: 'all',
     name: '',
-    listFilter: 'all',
     catalogQuery: '',
-    pickFilter: cat.audio_pick_filter || 'all',
     degraded: !!(cat.degraded || (!(cat.dances||[]).length && !(cat.emotions||[]).length && !(cat.counts && cat.counts.library_total))),
     fireBusy: false,
     firePhase: '',
@@ -468,12 +466,9 @@ function expressLive(cat) {
       }
     },
     visible() {
-      // Filter by asset presence (has_sound), not current plays_sound which
-      // collapses to all-silent when master SFX is muted. Optional name
-      // substring via catalogQuery (contenteditable filter; live pages forbid <input>).
+      // Name substring via catalogQuery (contenteditable; live pages forbid <input>).
+      // SFX on/off is the pad Sound Effects toggle, not a catalog split.
       let all = this.pool();
-      if (this.listFilter === 'silent') all = all.filter(e => !e.has_sound);
-      else if (this.listFilter === 'sound') all = all.filter(e => e.has_sound);
       const q = (this.catalogQuery || '').trim().toLowerCase();
       if (q) all = all.filter(e => ((e && e.name) || '').toLowerCase().includes(q));
       return all;
@@ -849,9 +844,21 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     modePinned: !!modePinned,
     busy: false,
     msg: null,
-    sfxEnabled: true,
+    sfxEnabled: false,
     wakewordEnabled: true,
-    objectDetectionEnabled: true,
+    objectDetectionEnabled: (function () {
+      try {
+        return document.documentElement.getAttribute('data-detect-overlay') !== 'off'
+          && localStorage.getItem('reachy-detect-overlay') !== 'off';
+      } catch (e) { return true; }
+    })(),
+    chatEnabled: true,
+    chatBusy: false,
+    cameraStreamOn: (function () {
+      try { return document.documentElement.getAttribute('data-camera-stream') !== 'off'; }
+      catch (e) { return true; }
+    })(),
+    cameraStreamBusy: false,
     robotState: null,
     activeAgentRuns: [],
     runningAgentsCount: 0,
@@ -925,6 +932,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       this.loadPose();
       this.connectJointsWs();
       this.loadScheduleSummary();
+      this.loadPadToggles();
       if (this._schedTimer) clearInterval(this._schedTimer);
       this._schedTimer = setInterval(() => this.loadScheduleSummary(), 30000);
       // Dirty listening-set: warn on full page leave (mode tabs use selectMode confirm).
@@ -1062,6 +1070,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return strip || tip || '';
     },
     _chatAllowed() {
+      if (this.chatEnabled === false) return false;
       try {
         const b = window.Alpine && Alpine.$data(document.body);
         if (b && b.chatEnabled === false) return false;
@@ -1075,14 +1084,15 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return !!this.wakeListening && !this.wakeLockedByChat();
     },
     chatLive() {
-      // In-call only. LISTENING is Active idle-listen, not a live conversation.
-      // conscious.alive / session_id is the conv-app heartbeat (Alpine wsState).
+      // In-call only. conscious.alive is the conv-loop heartbeat (always on
+      // while Active+chat-gate). Do not treat that as a live turn — it locked
+      // the wake toggle and made Chat look stuck.
       try {
         const st = window.__lastWsState
           || (window.Alpine && Alpine.$data(document.body)
               && Alpine.$data(document.body).wsState);
         const c = st && st.conscious;
-        if (c && (c.alive || c.session_id)) return true;
+        if (c && c.session_id) return true;
       } catch (e) {}
       const s = (this.robotState || '').toLowerCase();
       return s === 'thinking' || s === 'speaking' || s === 'conversing' || s === 'muted';
@@ -1215,7 +1225,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       };
     },
     selectView(v) {
-      if (v !== 'glance' && v !== 'watch' && v !== 'guard' && v !== 'puppet') return;
+      if (v === 'chat') v = 'animated';
+      if (v !== 'glance' && v !== 'watch' && v !== 'guard' && v !== 'puppet'
+          && v !== 'statue' && v !== 'animated') return;
       this.padView = v;
       try { document.documentElement.setAttribute('data-pad-view', v); } catch (e) {}
       if (v === 'glance' || v === 'watch') {
@@ -1492,10 +1504,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return w.slice(0, -1).join(', ') + ', or ' + w[w.length - 1];
     },
     wakeListeningButtonLabel() {
-      if (!this.wakeListeningShown()) return 'Wake off';
-      const w = this.wakeArmedSpoken();
-      if (!w.length) return 'Listening';
-      return 'Listening · ' + w.join(', ');
+      return this.wakeListeningShown() ? 'Wake' : 'Wake off';
     },
     _syncHudWakeArmed() {
       try {
@@ -1862,12 +1871,142 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       this.loadGuard();
     },
+    async loadPadToggles() {
+      try {
+        const r = await this._fetch('/control/conversation');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) this.chatEnabled = !!j.enabled;
+        try { const h = this.hud(); if (h) h.chatEnabled = this.chatEnabled; } catch (e) {}
+      } catch (e) {}
+      try {
+        const r = await this._fetch('/primitives/animation_audio');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) this.sfxEnabled = !!j.enabled;
+      } catch (e) {}
+      try {
+        const r = await this._fetch('/camera/stream');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.enabled != null) this.cameraStreamOn = !!j.enabled;
+      } catch (e) {
+        try {
+          this.cameraStreamOn = document.documentElement.getAttribute('data-camera-stream') !== 'off';
+        } catch (e2) {}
+      }
+      try {
+        const h = this.hud();
+        if (h) h.cameraStreamOn = this.cameraStreamOn;
+        const v = this.cameraStreamOn ? 'on' : 'off';
+        document.documentElement.setAttribute('data-camera-stream', v);
+        localStorage.setItem('reachy-camera-stream', v);
+      } catch (e) {}
+      try {
+        const raw = localStorage.getItem('reachy-detect-overlay');
+        if (raw === 'off') this.objectDetectionEnabled = false;
+        else if (raw === 'on') this.objectDetectionEnabled = true;
+      } catch (e) {}
+      this._applyDetectOverlay(false);
+    },
+    async togglePadChat() {
+      if (this.chatBusy) return;
+      this.chatBusy = true;
+      const next = !this.chatEnabled;
+      try {
+        const r = await this._fetch('/control/conversation', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok !== false) {
+          this.chatEnabled = j.enabled != null ? !!j.enabled : next;
+          try {
+            const h = this.hud();
+            if (h) h.chatEnabled = this.chatEnabled;
+          } catch (e) {}
+          if (this.chatEnabled && (this.mode === 'active' || this.liveMode === 'active')) {
+            const params = new URLSearchParams({
+              conversation: 'true',
+              reason: 'chat-toggle',
+              pad_view: this.padView || 'animated',
+            });
+            await this._fetch('/wake', {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: params.toString(),
+            });
+          }
+        }
+      } catch (e) {
+      } finally {
+        this.chatBusy = false;
+      }
+    },
+    async togglePadWebcam() {
+      if (this.cameraStreamBusy) return;
+      this.cameraStreamBusy = true;
+      const prev = this.cameraStreamOn;
+      const next = !prev;
+      this.cameraStreamOn = next;
+      const paint = (on) => {
+        const v = on ? 'on' : 'off';
+        try { document.documentElement.setAttribute('data-camera-stream', v); } catch (e) {}
+        try { localStorage.setItem('reachy-camera-stream', v); } catch (e) {}
+        try {
+          const h = this.hud();
+          if (h) h.cameraStreamOn = on;
+        } catch (e) {}
+        try {
+          if (typeof window.reachyApplyCameraStream === 'function') {
+            window.reachyApplyCameraStream();
+          }
+        } catch (e) {}
+      };
+      paint(next);
+      try {
+        const r = await this._fetch('/camera/stream', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) {
+          this.cameraStreamOn = prev;
+          paint(prev);
+        } else if (j.enabled != null) {
+          this.cameraStreamOn = !!j.enabled;
+          paint(this.cameraStreamOn);
+        }
+      } catch (e) {
+        this.cameraStreamOn = prev;
+        paint(prev);
+      } finally {
+        this.cameraStreamBusy = false;
+      }
+    },
+    _applyDetectOverlay(persist) {
+      const on = !!this.objectDetectionEnabled;
+      if (persist !== false) {
+        try { localStorage.setItem('reachy-detect-overlay', on ? 'on' : 'off'); } catch (e) {}
+      }
+      try { document.documentElement.setAttribute('data-detect-overlay', on ? 'on' : 'off'); } catch (e) {}
+      try {
+        if (window.reachyDetectOverlay) window.reachyDetectOverlay.setEnabled(on);
+      } catch (e) {}
+    },
     async toggleSfx() {
-      await this._fetch('/primitives/animation_audio', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: this.sfxEnabled })
-      });
+      const want = !!this.sfxEnabled;
+      try {
+        const r = await this._fetch('/primitives/animation_audio', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: want })
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) this.sfxEnabled = !want;
+        else if (j.enabled != null) this.sfxEnabled = !!j.enabled;
+      } catch (e) {
+        this.sfxEnabled = !want;
+      }
     },
     async toggleWakeword() {
       let body = this.wakewordEnabled ? { armed: ["hey reachy", "reachy"] } : { armed: [] };
@@ -1878,11 +2017,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       });
     },
     async toggleObjectDetection() {
-      await this._fetch('/config/guard_express', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: this.objectDetectionEnabled })
-      });
+      this._applyDetectOverlay();
     },
     modeStatusStrip() {
       const view = this.mode || '?';
@@ -1925,9 +2060,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       else if (m === 'guard' || m === 'puppet') this.padView = m;
       else if (m === 'active'
           && this.padView !== 'statue'
-          && this.padView !== 'animated'
-          && this.padView !== 'chat') {
-        this.padView = 'statue';
+          && this.padView !== 'animated') {
+        if (this.padView === 'chat') this.padView = 'animated';
+        else this.padView = 'statue';
       }
       try { document.documentElement.setAttribute('data-pad-view', this.padView); } catch (e) {}
       if (m === 'puppet') {
@@ -1985,8 +2120,6 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
           if (!stillMine()) return;
         }
         let chat = this._chatAllowed();
-        if (this.padView === 'chat') chat = true;
-        else if (this.padView === 'animated' || this.padView === 'statue') chat = false;
         if (!(await this.requestTransition('/wake', 'Active', 'active', {
           conversation: chat, reason: 'active', pad_view: this.padView,
         }, true))) {
