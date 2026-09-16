@@ -39,6 +39,12 @@ Settings: one column, 48px controls, horizontal-scroll tables, no nav group labe
 - Full topbar, essays, 3D pip, schedule strip
 - No swipe dots
 
+## Screenshots
+
+Do not commit live webcam frames (home interiors) or absolute
+`/home/<user>/…` paths. Use bundled `static/mode-poses/` stills or
+webcam-off captures. See `docs/DEMO.md`.
+
 ## Adding a control
 
 1. Make it work on **phone** (or hide it with

@@ -33,13 +33,7 @@ see [`docs/VIEWPORTS.md`](docs/VIEWPORTS.md).
 
 ![Glance](docs/ui/glance.png)
 
-**Modes** — Sleep, Statue, Animated, Guard. Chat is a pad toggle, not a mode.
-
-![Modes](docs/ui/modes.gif)
-
-**Pad toggles** — off = strike + colour; the label stays (Wake, not “Wake off”).
-
-![Toggles](docs/ui/toggles.gif)
+Stills are UI chrome only — no live webcam of a room, no `/home/<user>` paths.
 
 **Phone** — Cam → Modes → Audio. Wordmark stays “Reachy”.
 
