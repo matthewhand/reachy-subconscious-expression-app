@@ -36,7 +36,15 @@ def main() -> int:
         help=f"HTTPS port (default {TLS_PORT_ENV} or 8083; 0 disables)",
     )
     p.add_argument("--reload", action="store_true")
+    p.add_argument(
+        "--demo",
+        action="store_true",
+        help="Mocked robot (no guardian/motors). For hosted demos. Sets REACHY_DEMO=1.",
+    )
     args = p.parse_args()
+    if args.demo:
+        from .demo import apply_env
+        apply_env()
     if args.tls_port is not None:
         os.environ[TLS_PORT_ENV] = str(args.tls_port)
 

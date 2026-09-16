@@ -23,6 +23,10 @@ mic + speaker + motors + LLM** — but with a handful of key differences
 that make conversations feel snappier and richer, let the robot stand
 watch, and keep it easy to extend.
 
+Host a **mocked demo** (no robot) with
+`python -m reachy_subconscious_expression_app.webui --demo` — see
+[`docs/DEMO.md`](docs/DEMO.md).
+
 **Operator home is `/glance`** (Sleep / Active / Guard + Puppet tools). Simple
 density is the kiosk default. There is no Overview tab and no 12 Live
 tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not

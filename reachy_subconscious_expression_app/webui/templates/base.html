@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-https-port="{{ https_port|default(0) }}">
+<html lang="en" data-https-port="{{ https_port|default(0) }}"{% if demo_mode %} data-demo="on"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1466,6 +1466,11 @@
       </template>
     </div>
   </header>
+  {% if demo_mode %}
+  <p class="demo-banner" data-testid="demo-banner" role="status">
+    <strong>DEMO</strong> — mocked robot, no hardware. Sleep / Guard / Chat stay in this process.
+  </p>
+  {% endif %}
   <p class="https-upgrade-banner" id="https-upgrade-banner" data-testid="https-upgrade-banner" role="status">
     Browser microphone is <strong>off</strong> on HTTP.
     <a class="https-upgrade-banner__go" data-testid="https-upgrade-banner-link"

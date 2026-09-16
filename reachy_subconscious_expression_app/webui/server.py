@@ -480,6 +480,11 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
     ctx.setdefault("in_settings", ctx["page"] in SETTINGS_SLUGS)
     ctx.setdefault("is_simple_live", _enforce_simple_page(template))
     try:
+        from .demo import enabled as _demo_on
+        ctx.setdefault("demo_mode", _demo_on())
+    except Exception:
+        ctx.setdefault("demo_mode", False)
+    try:
         from ..core.service_tracker import ServiceTracker
         ctx.setdefault("active_stack", ServiceTracker.get().get_summary().get("active_stack", {}))
     except Exception:
@@ -1451,6 +1456,13 @@ def _warm_animation_audio_cache() -> None:
 
 @app.on_event("startup")
 async def _start_integrations_dispatcher() -> None:
+    try:
+        from .demo import enabled as _demo_on, install as _demo_install
+        if _demo_on():
+            _demo_install()
+            log.info("REACHY_DEMO=1 — mocked guardian/camera; no hardware")
+    except Exception:
+        log.exception("demo install failed (non-fatal)")
     global _integrations_dispatcher
     # Prewarm animation-audio map off the event loop (disk scan ~seconds).
     try:
