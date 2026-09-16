@@ -62,6 +62,9 @@
   .mp-prims{display:flex;gap:6px;flex-wrap:wrap}
   .mp-prim{cursor:pointer;background:var(--bg);transition:.15s;color:var(--muted)}
   .mp-prim:hover{border-color:var(--accent);color:var(--fg)}
+  .mp-prim.is-on{border-color:var(--accent);color:var(--fg);background:var(--bg3)}
+  .mp-fire-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  .mp-note{margin:8px 0 0;font-size:11px;color:var(--muted)}
 
   .mp-ava{width:min(340px,88%);margin:8px auto 2px;display:block}
   #mp-scrub{width:100%;accent-color:var(--info)}
@@ -101,6 +104,7 @@ record waypoints and play the move back as a tiny performance.</p>
     <div class="mp-head">
       <span class="chip">mood</span>
       <strong id="mp-word" class="mp-word">curious</strong>
+      <span class="chip mono" id="mp-mode" data-testid="lab-moodpad-live">sim</span>
       <span id="mp-live" class="mp-sr" aria-live="polite"></span>
       <code class="chip mp-readout" id="mp-readout" data-testid="lab-moodpad-readout">v +0.15 &middot; a 0.45</code>
     </div>
@@ -130,6 +134,14 @@ record waypoints and play the move back as a tiny performance.</p>
     </div>
     <p class="mp-plabel">suggested primitives &middot; real registry names</p>
     <div id="mp-prims" class="mp-prims" data-testid="lab-moodpad-primitives"></div>
+    <div class="mp-fire-row">
+      <button id="mp-play-robot" class="btn btn--primary" type="button"
+              data-testid="lab-moodpad-play-robot" disabled
+              title="POST /express/emotion|dance/{name} (FAMILY)">Play on robot</button>
+      <span class="mono mp-status" id="mp-live-status" data-testid="lab-moodpad-live-status"
+            role="status" aria-live="polite" style="margin:0;min-height:1em"></span>
+    </div>
+    <p class="mp-note">Play on robot enqueues a real primitive (FAMILY).</p>
   </section>
 
   <section class="card" aria-label="Avatar preview and sequencer">
@@ -205,6 +217,7 @@ record waypoints and play the move back as a tiny performance.</p>
   var $ = function (id) { return document.getElementById(id); };
   var pad = $('mp-pad'), dot = $('mp-dot'), wpSvg = $('mp-wpline'), wpLayer = $('mp-wps');
   var wordEl = $('mp-word'), liveEl = $('mp-live'), readEl = $('mp-readout'), primsEl = $('mp-prims');
+  var modeEl = $('mp-mode'), playRobotBtn = $('mp-play-robot'), liveStatusEl = $('mp-live-status');
   var recBtn = $('mp-record'), playBtn = $('mp-play'), stopBtn = $('mp-stop');
   var clearBtn = $('mp-clear'), scrub = $('mp-scrub'), statusEl = $('mp-status');
   var svg = $('mp-svg'), rig = $('mp-rig'), head = $('mp-head');
@@ -221,6 +234,8 @@ record waypoints and play the move back as a tiny performance.</p>
   var seq = [], recording = false, recStart = 0, recSampleT = 0;
   var playing = false, playT0 = 0, playDur = 0, snapNext = false, playHeld = null;
   var dragging = false, kbLast = 0, announced = 0, undoSeq = null;
+  var selected = null, moodFetchGen = 0, moodCache = {};
+  var fireBusy = false;
 
   var P = { tilt: 0, lean: 0, scl: 0.97, eyeR: 5.5, eyeDrop: 0,
             mCurve: 4, mWide: 19, antRot: 0, antLen: 36,
@@ -230,6 +245,15 @@ record waypoints and play the move back as a tiny performance.</p>
 
   function clamp(x, lo, hi) { return x < lo ? lo : x > hi ? hi : x; }
   function fmtV(x) { return (x >= 0 ? '+' : '') + x.toFixed(2); }
+
+  // Region → candidate GET /primitives/by_mood/{category} names (try in order).
+  var MOOD_CATS = {
+    angry: ['angry', 'anger', 'furious'],
+    excited: ['excited', 'joy'],
+    curious: ['curious'],
+    sad: ['sad'],
+    calm: ['calm']
+  };
 
   var REGIONS = [
     { name: 'angry', cx: -0.62, cy: 0.82,
@@ -254,21 +278,141 @@ record waypoints and play the move back as a tiny performance.</p>
     return REGIONS[REGIONS.length - 1];
   }
 
-  function renderPrims(reg) {
+  function inferKind(name) {
+    return /^dance/i.test(name || '') ? 'dance' : 'emotion';
+  }
+
+  function fallbackEntries(reg) {
+    return reg.prims.map(function (name) {
+      return { name: name, kind: inferKind(name), description: '' };
+    });
+  }
+
+  function setLiveStatus(txt, color) {
+    liveStatusEl.textContent = txt || '';
+    liveStatusEl.style.color = color || '';
+  }
+
+  function syncPlayRobot() {
+    playRobotBtn.disabled = fireBusy || !selected;
+  }
+
+  function renderPrims(reg, entries) {
+    var list = (entries && entries.length) ? entries : fallbackEntries(reg);
+    var keep = selected && selected.name;
     primsEl.innerHTML = '';
-    reg.prims.forEach(function (name) {
+    selected = null;
+    list.forEach(function (entry) {
+      var name = entry.name;
+      var kind = entry.kind === 'dance' ? 'dance' : 'emotion';
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'chip mp-prim';
       b.textContent = name;
-      b.title = 'Real registry primitive the robot can fire \u2014 snaps the mood to this category\u2019s home region';
+      b.title = (entry.description ||
+        'Real registry primitive the robot can fire \u2014 snaps the mood to this category\u2019s home region');
+      if (keep && keep === name) {
+        selected = { name: name, kind: kind };
+        b.classList.add('is-on');
+      }
       b.addEventListener('click', function () {
         setMood(reg.cx, reg.cy);
         if (recording) capture();
+        selected = { name: name, kind: kind };
+        Array.prototype.forEach.call(primsEl.querySelectorAll('.mp-prim'), function (el) {
+          el.classList.toggle('is-on', el.textContent === name);
+        });
+        syncPlayRobot();
+        setLiveStatus('selected · ' + name, 'var(--muted)');
       });
       primsEl.appendChild(b);
     });
+    syncPlayRobot();
   }
+
+  function fetchMoodPrims(reg, gen) {
+    if (moodCache[reg.name]) {
+      if (gen === moodFetchGen && region === reg.name)
+        renderPrims(reg, moodCache[reg.name]);
+      return;
+    }
+    var cats = MOOD_CATS[reg.name] || [reg.name];
+    var i = 0;
+    function tryNext() {
+      if (gen !== moodFetchGen || region !== reg.name) return;
+      if (i >= cats.length) return; // keep hardcoded chips already rendered
+      var cat = cats[i++];
+      window.labFetch('/primitives/by_mood/' + encodeURIComponent(cat))
+        .then(function (r) {
+          if (gen !== moodFetchGen || region !== reg.name) return null;
+          if (r.status === 404) { tryNext(); return null; }
+          if (!r.ok) return null;
+          return r.json();
+        })
+        .then(function (j) {
+          if (!j || gen !== moodFetchGen || region !== reg.name) return;
+          var prims = Array.isArray(j.primitives) ? j.primitives : [];
+          var cleaned = [];
+          for (var k = 0; k < prims.length; k++) {
+            var p = prims[k];
+            if (!p || !p.name) continue;
+            cleaned.push({
+              name: String(p.name),
+              kind: p.kind === 'dance' ? 'dance' : 'emotion',
+              description: p.description ? String(p.description) : ''
+            });
+          }
+          if (!cleaned.length) { tryNext(); return; }
+          moodCache[reg.name] = cleaned;
+          renderPrims(reg, cleaned);
+        })
+        .catch(function () {
+          if (gen === moodFetchGen && region === reg.name) tryNext();
+        });
+    }
+    tryNext();
+  }
+
+  function probeCatalog() {
+    window.labFetch('/primitives').then(function (r) {
+      if (!r.ok) throw 0;
+      return r.json();
+    }).then(function () {
+      modeEl.textContent = 'live';
+    }).catch(function () {
+      modeEl.textContent = 'sim';
+    });
+  }
+
+  playRobotBtn.addEventListener('click', function () {
+    if (!selected || fireBusy) return;
+    var name = selected.name, kind = selected.kind;
+    fireBusy = true;
+    syncPlayRobot();
+    setLiveStatus('enqueueing ' + name + '\u2026', 'var(--muted)');
+    var path = '/express/' + kind + '/' + encodeURIComponent(name);
+    window.labFetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    }).then(function (r) {
+      return r.json().then(function (j) { return { r: r, j: j }; })
+        .catch(function () { return { r: r, j: null }; });
+    }).then(function (o) {
+      fireBusy = false;
+      syncPlayRobot();
+      if (o.r.ok && o.j && o.j.ok) {
+        setLiveStatus('queued · ' + name, 'var(--ok)');
+      } else {
+        var err = (o.j && o.j.error) ? o.j.error : ('HTTP ' + o.r.status);
+        setLiveStatus('error · ' + err, 'var(--bad)');
+      }
+    }).catch(function (e) {
+      fireBusy = false;
+      syncPlayRobot();
+      setLiveStatus('error · ' + (e && e.message ? e.message : 'network'), 'var(--bad)');
+    });
+  });
 
   function setMood(nv, na) {
     v = clamp(nv, -1, 1);
@@ -283,7 +427,11 @@ record waypoints and play the move back as a tiny performance.</p>
     if (reg.name !== region) {
       region = reg.name;
       wordEl.textContent = region;
+      selected = null;
+      setLiveStatus('');
       renderPrims(reg);
+      var gen = ++moodFetchGen;
+      fetchMoodPrims(reg, gen);
       var n = performance.now();
       if (n - announced >= 500) { announced = n; liveEl.textContent = region; }
     }
@@ -594,6 +742,7 @@ record waypoints and play the move back as a tiny performance.</p>
   refreshSeq();
   setMood(v, a);
   ui();
+  probeCatalog();
   requestAnimationFrame(function (t) {
     last = t;
     requestAnimationFrame(tick);

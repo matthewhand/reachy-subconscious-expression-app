@@ -1,4 +1,4 @@
-{# LAB shell — HUD chrome matching glance Simple; prototypes stay simulated. #}
+{# LAB shell — HUD chrome matching glance Simple. Mixed live / simulated. #}
 <!doctype html>
 <html lang="en" data-lab data-ui-density="simple">
 <head>
@@ -121,9 +121,9 @@
     <a class="lab-mark" href="/glance" aria-label="Reachy glance">REACHY</a>
     <span class="brand__rest">· Lab · experimental</span>
     <span class="live-led" aria-hidden="true" title="Lab chrome"></span>
-    <div class="lifecycle" role="group" aria-label="Sleep or Active">
+    <div class="lifecycle" role="group" aria-label="Sleep or Statue">
       <a href="/glance?mode=sleep" data-testid="lab-nav-sleep">Sleep</a>
-      <a href="/glance?mode=active" data-testid="lab-nav-active">Active</a>
+      <a href="/glance?mode=active" data-testid="lab-nav-active">Statue</a>
     </div>
   </div>
   <div class="hud-island hud-island--sound" aria-label="Sound ticks">
@@ -151,13 +151,15 @@
   <a href="/lab/rhythm" data-testid="lab-nav-rhythm">Rhythm</a>
   <a href="/lab/moodpad" data-testid="lab-nav-moodpad">Mood Pad</a>
   <a href="/lab/copilot" data-testid="lab-nav-copilot">Copilot</a>
-  <span class="lab-badge">experimental · simulated data</span>
+  <span class="lab-badge">experimental · mixed live / sim</span>
 </nav>
 <main class="lab-main">
 {% block content %}{% endblock %}
 <p class="lab-note" data-testid="lab-footer">/lab prototypes explore future operator
-surfaces for Reachy Mini. Nothing here talks to the robot — all state lives in this
-tab unless a control says otherwise.</p>
+surfaces for Reachy Mini. Sandbox state stays in this tab; controls labelled
+<strong>live</strong> or <strong>Apply to robot</strong> call FAMILY endpoints.
+Rhythm graduated to <a href="/schedule">/schedule</a>. Promotion checklist:
+<code>docs/LAB.md</code>.</p>
 </main>
 </body>
 </html>

@@ -44,6 +44,10 @@
     padding:4px 10px;border-radius:6px;transition:.15s}
   .seg button[aria-pressed=true]{background:var(--accent);color:#0f1115;font-weight:600}
   .seg button:hover:not([aria-pressed=true]){color:var(--fg);background:var(--bg3)}
+  .seg a{border:none;background:none;color:var(--muted);font-size:12px;
+    padding:4px 10px;border-radius:6px;transition:.15s;text-decoration:none;
+    display:inline-flex;align-items:center}
+  .seg a:hover{color:var(--fg);background:var(--bg3)}
 
   .sw{width:36px;height:21px;border-radius:999px;position:relative;flex:none;
     border:1px solid var(--border);background:var(--bg);padding:0;transition:.15s}
@@ -67,6 +71,9 @@
   .log{font-family:var(--mono);font-size:11px;color:var(--muted);margin:0;
     padding:0;list-style:none;display:grid;gap:3px}
   .log .duck-now{color:var(--accent)}
+  .live-tag{font-family:var(--mono);font-size:10px;letter-spacing:.04em;
+    color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 45%,var(--border));
+    border-radius:999px;padding:1px 7px}
 
   .board[data-mode=sleep] #t-guard{opacity:.45}
   .board[data-mode=guard] #t-guard{border-color:color-mix(in srgb,var(--ok) 55%,transparent)}
@@ -81,15 +88,19 @@
 {% block content %}
 <div class="deck-pin">
   <h1 class="lab-h">Deck</h1>
+  <span class="chip" id="live-chip" data-testid="lab-deck-live" aria-live="polite">sim</span>
   <button type="button" class="linklike" id="layout-reset"
           data-testid="lab-deck-layout-reset">Reset layout</button>
   <button type="button" class="estop" id="estop"
-          data-testid="lab-deck-estop">E-stop</button>
+          data-testid="lab-deck-estop" title="POST /control/terminate_motors">E-stop</button>
 </div>
 <p class="status" id="st-estop" data-testid="lab-deck-status-estop"
    aria-live="polite">Motors energized</p>
 <p class="lab-sub">Your operator console — drag tiles by the ⋮⋮ grip, expand one
-with ⤢, and everything stays where you left it. All state is simulated.</p>
+with ⤢, and everything stays where you left it.</p>
+<p class="lab-sub" style="margin-top:-14px;font-family:var(--mono);font-size:11px"
+   data-testid="lab-deck-live-note">
+  Controls labelled <span class="live-tag">live</span> hit FAMILY endpoints.</p>
 
 <div class="board" id="board" data-testid="lab-deck-board" data-mode="active">
 
@@ -97,19 +108,22 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
            data-testid="lab-deck-tile-robot">
     <header class="tile-head"><span class="glyph" aria-hidden="true">✦</span>
       <h2 class="tile-title">Robot</h2>
+      <span class="live-tag" title="FAMILY">live</span>
       <button type="button" class="expand" data-testid="lab-deck-expand-robot"
               aria-label="Expand robot tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-robot">⋮⋮</span></header>
     <p class="status" id="st-robot" data-testid="lab-deck-status-robot"
-       aria-live="polite">Active — tracking desk presence</p>
+       aria-live="polite">Statue — tracking desk presence</p>
     <div class="controls"><div class="seg" role="group" aria-label="Robot mode">
       <button type="button" data-mode="sleep" data-testid="lab-deck-mode-sleep"
               aria-pressed="false">Sleep</button>
       <button type="button" data-mode="active" data-testid="lab-deck-mode-active"
-              aria-pressed="true">Active</button>
+              aria-pressed="true">Statue</button>
+      <button type="button" data-mode="animated" data-testid="lab-deck-mode-animated"
+              aria-pressed="false">Animated</button>
       <button type="button" data-mode="guard" data-testid="lab-deck-mode-guard"
               aria-pressed="false">Guard</button>
-      <button type="button" data-mode="puppet" data-testid="lab-deck-mode-puppet"
-              aria-pressed="false">Puppet</button>
+      <a href="/glance?mode=puppet" data-testid="lab-deck-mode-puppet"
+         title="Opens Glance puppet — does not claim motors">Puppet</a>
     </div></div>
   </section>
 
@@ -117,6 +131,7 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
            data-testid="lab-deck-tile-motors">
     <header class="tile-head"><span class="glyph" aria-hidden="true">⚙&#65038;</span>
       <h2 class="tile-title">Motors</h2>
+      <span class="live-tag" title="Reset head is FAMILY">live</span>
       <button type="button" class="expand" data-testid="lab-deck-expand-motors"
               aria-label="Expand motors tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-motors">⋮⋮</span></header>
     <p class="status" id="st-motors" data-testid="lab-deck-status-motors"
@@ -127,7 +142,8 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
               aria-label="Toggle torque"></button>
       <span class="sw-label">Torque</span>
       <button type="button" class="btn" id="reset-head"
-              data-testid="lab-deck-reset-head">Reset head</button>
+              data-testid="lab-deck-reset-head"
+              title="POST /control/reset_head">Reset head</button>
     </div>
   </section>
 
@@ -135,6 +151,7 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
            data-testid="lab-deck-tile-voice">
     <header class="tile-head"><span class="glyph" aria-hidden="true">&#9834;</span>
       <h2 class="tile-title">Voice</h2>
+      <span class="live-tag" title="Volume is FAMILY">live</span>
       <button type="button" class="expand" data-testid="lab-deck-expand-voice"
               aria-label="Expand voice tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-voice">⋮⋮</span></header>
     <p class="status" id="st-voice" data-testid="lab-deck-status-voice">Unmuted — output at 60%</p>
@@ -144,7 +161,8 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
               aria-label="Toggle mute"></button>
       <span class="sw-label">Mute</span>
       <input type="range" min="0" max="100" value="60" id="volume"
-             data-testid="lab-deck-volume" aria-label="Voice volume">
+             data-testid="lab-deck-volume" aria-label="Voice volume"
+             title="POST /audio/volume">
       <span class="vol-out" id="vol-out" data-testid="lab-deck-volume-out">60%</span>
     </div>
   </section>
@@ -153,13 +171,15 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
            data-testid="lab-deck-tile-chat">
     <header class="tile-head"><span class="glyph" aria-hidden="true">&#10077;</span>
       <h2 class="tile-title">Conversation</h2>
+      <span class="live-tag" title="Chat gate is FAMILY">live</span>
       <button type="button" class="expand" data-testid="lab-deck-expand-chat"
               aria-label="Expand chat tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-chat">⋮⋮</span></header>
     <p class="status" id="st-chat" data-testid="lab-deck-transcript">conv process: idle</p>
     <p class="status" id="st-wakehit" data-testid="lab-deck-wake-hit">last wake hit: —</p>
     <div class="controls">
       <button type="button" class="btn btn--primary" id="chat-toggle"
-              data-testid="lab-deck-chat-toggle">Start chat</button>
+              data-testid="lab-deck-chat-toggle"
+              title="POST /control/conversation">Start chat</button>
     </div>
   </section>
 
@@ -186,10 +206,11 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
            data-testid="lab-deck-tile-words">
     <header class="tile-head"><span class="glyph" aria-hidden="true">&#9673;</span>
       <h2 class="tile-title">Wake words</h2>
+      <span class="live-tag" title="Armed set is FAMILY">live</span>
       <button type="button" class="expand" data-testid="lab-deck-expand-words"
               aria-label="Expand wake words tile" aria-expanded="false">⤢</button> <span class="grip" aria-hidden="true" data-testid="lab-deck-grip-words">⋮⋮</span></header>
     <p class="status" id="st-words" data-testid="lab-deck-status-words">2 of 3 wake words armed</p>
-    <div class="controls">
+    <div class="controls" id="words-wrap">
       <button type="button" class="word on" data-word="nabu" aria-pressed="true"
               data-testid="lab-deck-word-nabu"><span class="dot"></span>Nabu</button>
       <button type="button" class="word on" data-word="luna" aria-pressed="true"
@@ -225,13 +246,51 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
   function hhmm(d) {
     return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
   }
+  function labFetch(p, init) {
+    return (typeof window.labFetch === 'function')
+      ? window.labFetch(p, init) : fetch(p, init);
+  }
+  function readJson(r) {
+    return r.json().catch(function () { return {}; });
+  }
+  function failMsg(r, j, fallback) {
+    if (j && j.error) return String(j.error);
+    if (r && r.status) return (fallback || 'request failed') + ' (HTTP ' + r.status + ')';
+    return fallback || 'request failed';
+  }
+  function formPost(path, fields) {
+    var params = new URLSearchParams();
+    Object.keys(fields).forEach(function (k) { params.set(k, String(fields[k])); });
+    return labFetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+  }
+  function jsonPost(path, body) {
+    var init = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    };
+    if (body !== undefined) init.body = JSON.stringify(body);
+    return labFetch(path, init);
+  }
 
   var board = $('#board');
   var ORDER_KEY = 'lab.deck.order.v1', BIG_KEY = 'lab.deck.big.v1';
   var OLD_ORDER = 'lab.deck.order', OLD_BIG = 'lab.deck.big';
   var DEFAULT = ['robot', 'motors', 'voice', 'chat', 'guard', 'words', 'media'];
+  var liveHydrated = false;
+  var wakeDefault = null;
+  var wakeLive = false;
+  var modeBusy = false;
 
   function tiles() { return all('.board .tile'); }
+  function setLiveChip(on) {
+    liveHydrated = !!on;
+    var chip = $('#live-chip');
+    chip.textContent = on ? 'live' : 'sim';
+  }
 
   /* ---------- persistence ---------- */
   function store(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
@@ -333,44 +392,61 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
     setBig(null);
   });
 
-  /* ---------- e-stop (one click halts; same button resets) ---------- */
-  var estop = $('#estop'), stEstop = $('#st-estop'), estate = 'idle';
-  estop.addEventListener('click', function () {
-    if (estate === 'idle') {
-      estate = 'halted';
-      estop.textContent = 'Motors halted · Reset';
-      estop.className = 'estop halted';
-      board.classList.add('halted');
-      setSw($('#sw-torque'), false);
-      endChat();
-      stEstop.textContent = 'Motors halted — tile controls locked';
-    } else {
-      estate = 'idle';
-      estop.textContent = 'E-stop';
-      estop.className = 'estop';
-      board.classList.remove('halted');
-      setSw($('#sw-torque'), true);
-      stEstop.textContent = 'Motors energized';
-    }
+  /* ---------- e-stop (live POST; lock only on success) ---------- */
+  var estop = $('#estop'), stEstop = $('#st-estop'), estate = 'idle', estopBusy = false;
+  function lockHalted() {
+    estate = 'halted';
+    estop.textContent = 'Motors halted · Reset';
+    estop.className = 'estop halted';
+    board.classList.add('halted');
+    setSw($('#sw-torque'), false);
+    endChat(true);
+    stEstop.textContent = 'Motors halted — tile controls locked';
     refresh();
+  }
+  function unlockLocal() {
+    estate = 'idle';
+    estop.textContent = 'E-stop';
+    estop.className = 'estop';
+    board.classList.remove('halted');
+    setSw($('#sw-torque'), true);
+    stEstop.textContent = 'UI unlocked — wake/Statue clears e-stop on robot';
+    refresh();
+  }
+  estop.addEventListener('click', function () {
+    if (estopBusy) return;
+    if (estate !== 'idle') { unlockLocal(); return; }
+    if (!window.confirm('Disable motors now? This hits the live robot.')) return;
+    estopBusy = true;
+    stEstop.textContent = 'E-stop requesting…';
+    jsonPost('/control/terminate_motors', {}).then(function (r) {
+      return readJson(r).then(function (j) { return { r: r, j: j }; });
+    }).then(function (x) {
+      if (!x.r.ok || x.j.ok === false) {
+        stEstop.textContent = 'E-stop failed — ' + failMsg(x.r, x.j, 'terminate_motors');
+        return;
+      }
+      lockHalted();
+    }).catch(function (e) {
+      stEstop.textContent = 'E-stop failed — ' + String(e && e.message || e);
+    }).then(function () { estopBusy = false; });
   });
 
-  /* ---------- simulated statuses ---------- */
+  /* ---------- statuses ---------- */
   var stRobot = $('#st-robot');
   var ROBOT_STATUS = {
     sleep: 'Asleep — motors slack, face dark',
-    active: 'Active — tracking desk presence',
-    guard: 'Guarding — slow scan pattern',
-    puppet: 'Puppet — mirroring your pose'
+    active: 'Statue — tracking desk presence',
+    animated: 'Animated — idle motion on',
+    guard: 'Guarding — slow scan pattern'
   };
-  var MODE_LABEL = { sleep: 'Sleep', active: 'Active', guard: 'Guard', puppet: 'Puppet' };
 
   function setSw(sw, on) { sw.setAttribute('aria-checked', on ? 'true' : 'false'); }
   function swOn(sw) { return sw.getAttribute('aria-checked') === 'true'; }
 
   function refresh() {
     var m = board.dataset.mode;
-    stRobot.textContent = ROBOT_STATUS[m];
+    stRobot.textContent = ROBOT_STATUS[m] || ROBOT_STATUS.active;
     $('#st-motors').textContent = swOn($('#sw-torque'))
       ? 'Torque on — 20 motors holding' : 'Torque off — arm freely by hand';
     $('#st-voice').textContent = swOn($('#sw-mute'))
@@ -382,19 +458,104 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
       : 'Disarmed — no patrol scheduled';
   }
 
-  all('.seg button').forEach(function (b) {
-    b.addEventListener('click', function () {
-      all('.seg button').forEach(function (o) {
-        o.setAttribute('aria-pressed', o === b ? 'true' : 'false');
-      });
-      board.dataset.mode = b.dataset.mode;
-      refresh();
+  function applyModeLocal(mode) {
+    all('.seg button[data-mode]').forEach(function (o) {
+      o.setAttribute('aria-pressed', o.dataset.mode === mode ? 'true' : 'false');
     });
+    board.dataset.mode = mode;
+    if (mode === 'guard') setSw($('#sw-guard'), true);
+    else if (mode === 'sleep') setSw($('#sw-guard'), false);
+    refresh();
+  }
+
+  function requestMode(mode) {
+    if (modeBusy) return;
+    var prev = board.dataset.mode;
+    if (prev === mode) return;
+    if (mode === 'sleep' || mode === 'guard') {
+      var msg = mode === 'sleep'
+        ? 'Put the live robot to Sleep?'
+        : 'Enter Guard on the live robot?';
+      if (!window.confirm(msg)) return;
+    }
+    modeBusy = true;
+    stRobot.textContent = 'Requesting ' + mode + '…';
+
+    var chain = Promise.resolve();
+    if (prev === 'guard' && mode !== 'guard') {
+      chain = chain.then(function () {
+        return jsonPost('/guard/exit', {}).then(function (r) {
+          return readJson(r).then(function (j) {
+            if (!r.ok || j.ok === false) throw new Error(failMsg(r, j, 'guard/exit'));
+          });
+        });
+      });
+    }
+
+    chain = chain.then(function () {
+      if (mode === 'sleep') {
+        return formPost('/sleep', { reason: 'lab-deck' }).then(function (r) {
+          return readJson(r).then(function (j) {
+            if (!r.ok || j.ok === false) throw new Error(failMsg(r, j, 'sleep'));
+          });
+        });
+      }
+      if (mode === 'guard') {
+        return jsonPost('/guard/enter', {}).then(function (r) {
+          return readJson(r).then(function (j) {
+            if (!r.ok || j.ok === false) throw new Error(failMsg(r, j, 'guard/enter'));
+          });
+        });
+      }
+      if (mode === 'active' || mode === 'animated') {
+        return formPost('/wake', {
+          reason: 'lab-deck',
+          conversation: 'true',
+          pad_view: mode === 'active' ? 'statue' : 'animated',
+        }).then(function (r) {
+          return readJson(r).then(function (j) {
+            if (!r.ok || j.ok === false) throw new Error(failMsg(r, j, 'wake'));
+          });
+        });
+      }
+    });
+
+    chain.then(function () {
+      applyModeLocal(mode);
+    }).catch(function (e) {
+      stRobot.textContent = 'Mode failed — ' + String(e && e.message || e);
+    }).then(function () { modeBusy = false; });
+  }
+
+  all('.seg button[data-mode]').forEach(function (b) {
+    b.addEventListener('click', function () { requestMode(b.dataset.mode); });
   });
 
-  ['#sw-torque', '#sw-guard'].forEach(function (sel) {
+  ['#sw-torque'].forEach(function (sel) {
     $(sel).addEventListener('click', function () {
       setSw(this, !swOn(this)); refresh();
+    });
+  });
+  $('#sw-guard').addEventListener('click', function () {
+    var next = !swOn(this);
+    var path = next ? '/guard/enter' : '/guard/exit';
+    var btn = this;
+    stRobot.textContent = next ? 'Entering guard…' : 'Leaving guard…';
+    jsonPost(path, {}).then(function (r) {
+      return readJson(r).then(function (j) { return { r: r, j: j }; });
+    }).then(function (x) {
+      if (!x.r.ok || x.j.ok === false) {
+        stRobot.textContent = 'Guard failed — ' + failMsg(x.r, x.j, path);
+        return;
+      }
+      setSw(btn, next);
+      if (next) applyModeLocal('guard');
+      else {
+        if (board.dataset.mode === 'guard') applyModeLocal('active');
+        else refresh();
+      }
+    }).catch(function (e) {
+      stRobot.textContent = 'Guard failed — ' + String(e && e.message || e);
     });
   });
   $('#sw-patrol').addEventListener('click', function () {
@@ -408,38 +569,160 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
     if (!swOn($('#sw-mute'))) $('#st-voice').textContent =
       'Unmuted — output at ' + this.value + '%';
   });
+  $('#volume').addEventListener('change', function () {
+    var pct = Math.max(0, Math.min(100, Math.round(Number(this.value) || 0)));
+    var el = this;
+    jsonPost('/audio/volume', { volume_pct: pct }).then(function (r) {
+      return readJson(r).then(function (j) { return { r: r, j: j }; });
+    }).then(function (x) {
+      if (!x.r.ok || x.j.ok === false) {
+        $('#st-voice').textContent = 'Volume failed — ' + failMsg(x.r, x.j, 'audio/volume');
+        return;
+      }
+      if (x.j.volume_pct != null) {
+        el.value = String(x.j.volume_pct);
+        $('#vol-out').textContent = x.j.volume_pct + '%';
+      }
+      refresh();
+    }).catch(function (e) {
+      $('#st-voice').textContent = 'Volume failed — ' + String(e && e.message || e);
+    });
+  });
   $('#reset-head').addEventListener('click', function () {
-    $('#st-motors').textContent = 'Head recentered — gaze at rest';
-  });
-
-  /* ---------- conversation (truthful idle readout, manual sessions) ---------- */
-  var chatToggle = $('#chat-toggle'), chatOn = false;
-  function endChat() {
-    chatOn = false;
-    chatToggle.textContent = 'Start chat';
-    $('#st-chat').textContent = 'conv process: idle';
-  }
-  chatToggle.addEventListener('click', function () {
-    chatOn = !chatOn;
-    this.textContent = chatOn ? 'End chat' : 'Start chat';
-    $('#st-chat').textContent = chatOn
-      ? 'conv process: (simulated) listening\u2026' : 'conv process: idle';
-  });
-
-  function refreshWords() {
-    var n = all('.word.on').length;
-    $('#st-words').textContent = n + ' of 3 wake words armed';
-  }
-  all('.word').forEach(function (w) {
-    w.setAttribute('aria-pressed', w.classList.contains('on') ? 'true' : 'false');
-    w.addEventListener('click', function () {
-      this.classList.toggle('on');
-      this.setAttribute('aria-pressed', this.classList.contains('on') ? 'true' : 'false');
-      refreshWords();
+    $('#st-motors').textContent = 'Resetting head…';
+    jsonPost('/control/reset_head', {}).then(function (r) {
+      return readJson(r).then(function (j) { return { r: r, j: j }; });
+    }).then(function (x) {
+      if (!x.r.ok || x.j.ok === false) {
+        $('#st-motors').textContent = 'Reset head failed — ' + failMsg(x.r, x.j, 'reset_head');
+        return;
+      }
+      $('#st-motors').textContent = 'Head recentered — gaze at rest';
+    }).catch(function (e) {
+      $('#st-motors').textContent = 'Reset head failed — ' + String(e && e.message || e);
     });
   });
 
-  /* ---------- media duck log ---------- */
+  /* ---------- conversation (live gate) ---------- */
+  var chatToggle = $('#chat-toggle'), chatOn = false, chatBusy = false;
+  function endChat(localOnly) {
+    chatOn = false;
+    chatToggle.textContent = 'Start chat';
+    if (!localOnly) $('#st-chat').textContent = 'conv process: idle';
+    else $('#st-chat').textContent = 'conv process: idle';
+  }
+  function setChatUi(on) {
+    chatOn = !!on;
+    chatToggle.textContent = chatOn ? 'End chat' : 'Start chat';
+    $('#st-chat').textContent = chatOn
+      ? 'conv process: enabled (gate on)' : 'conv process: idle';
+  }
+  chatToggle.addEventListener('click', function () {
+    if (chatBusy) return;
+    var next = !chatOn;
+    chatBusy = true;
+    $('#st-chat').textContent = next ? 'enabling chat…' : 'disabling chat…';
+    jsonPost('/control/conversation', { enabled: next }).then(function (r) {
+      return readJson(r).then(function (j) { return { r: r, j: j }; });
+    }).then(function (x) {
+      if (!x.r.ok || x.j.ok === false) {
+        $('#st-chat').textContent = 'Chat failed — ' + failMsg(x.r, x.j, 'conversation');
+        return;
+      }
+      setChatUi(x.j.enabled != null ? !!x.j.enabled : next);
+    }).catch(function (e) {
+      $('#st-chat').textContent = 'Chat failed — ' + String(e && e.message || e);
+    }).then(function () { chatBusy = false; });
+  });
+
+  function spoken(n) { return String(n || '').replace(/_/g, ' '); }
+  function refreshWords() {
+    var words = all('#words-wrap .word');
+    var n = all('#words-wrap .word.on').length;
+    $('#st-words').textContent = n + ' of ' + words.length + ' wake words armed';
+  }
+  function bindWord(w) {
+    w.setAttribute('aria-pressed', w.classList.contains('on') ? 'true' : 'false');
+    w.addEventListener('click', onWordClick);
+  }
+  function onWordClick() {
+    var btn = this;
+    var turningOff = btn.classList.contains('on');
+    var armedNow = all('#words-wrap .word.on').map(function (x) { return x.dataset.word; });
+    if (turningOff && armedNow.length <= 1) {
+      $('#st-words').textContent = 'Keep at least one wake word armed';
+      return;
+    }
+    if (!wakeLive) {
+      btn.classList.toggle('on');
+      btn.setAttribute('aria-pressed', btn.classList.contains('on') ? 'true' : 'false');
+      refreshWords();
+      return;
+    }
+    var next = armedNow.slice();
+    if (turningOff) next = next.filter(function (n) { return n !== btn.dataset.word; });
+    else next.push(btn.dataset.word);
+    if (!next.length) {
+      $('#st-words').textContent = 'Keep at least one wake word armed';
+      return;
+    }
+    var def = wakeDefault;
+    if (!def || next.indexOf(def) < 0) def = next[0];
+    $('#st-words').textContent = 'Saving armed set…';
+    jsonPost('/wake_words/armed', { armed: next, default: def }).then(function (r) {
+      return readJson(r).then(function (j) { return { r: r, j: j }; });
+    }).then(function (x) {
+      if (!x.r.ok || x.j.ok === false) {
+        $('#st-words').textContent = 'Wake words failed — ' + failMsg(x.r, x.j, 'armed');
+        return;
+      }
+      if (Array.isArray(x.j.armed)) {
+        var set = {};
+        x.j.armed.forEach(function (n) { set[n] = true; });
+        all('#words-wrap .word').forEach(function (w) {
+          var on = !!set[w.dataset.word];
+          w.classList.toggle('on', on);
+          w.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      } else {
+        btn.classList.toggle('on', !turningOff);
+        btn.setAttribute('aria-pressed', btn.classList.contains('on') ? 'true' : 'false');
+      }
+      if (x.j.default) wakeDefault = x.j.default;
+      else wakeDefault = def;
+      refreshWords();
+    }).catch(function (e) {
+      $('#st-words').textContent = 'Wake words failed — ' + String(e && e.message || e);
+    });
+  }
+  all('#words-wrap .word').forEach(bindWord);
+
+  function renderWakeChips(available, armed, defaultName) {
+    var skip = { hey_monster: true, stop: true };
+    var names = (available || []).filter(function (n) { return n && !skip[n]; });
+    if (!names.length) return false;
+    var wrap = $('#words-wrap');
+    wrap.innerHTML = '';
+    wakeDefault = defaultName || (armed && armed[0]) || names[0];
+    var armedSet = {};
+    (armed || []).forEach(function (n) { armedSet[n] = true; });
+    names.forEach(function (n) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'word' + (armedSet[n] ? ' on' : '');
+      b.dataset.word = n;
+      b.setAttribute('data-testid', 'lab-deck-word-' + n);
+      b.setAttribute('aria-pressed', armedSet[n] ? 'true' : 'false');
+      b.innerHTML = '<span class="dot"></span>' + spoken(n);
+      bindWord(b);
+      wrap.appendChild(b);
+    });
+    wakeLive = true;
+    refreshWords();
+    return true;
+  }
+
+  /* ---------- media duck log (simulated) ---------- */
   var ducked = false;
   $('#duck-now').addEventListener('click', function () {
     ducked = !ducked;
@@ -461,6 +744,40 @@ with ⤢, and everything stays where you left it. All state is simulated.</p>
   });
 
   refresh();
+
+  /* ---------- hydrate (non-blocking) ---------- */
+  function okJson(path) {
+    return labFetch(path).then(function (r) {
+      if (!r.ok) throw new Error(path + ' HTTP ' + r.status);
+      return readJson(r).then(function (j) {
+        if (j && j.ok === false) throw new Error(j.error || path + ' rejected');
+        return j;
+      });
+    });
+  }
+  Promise.all([
+    okJson('/control/conversation'),
+    okJson('/audio/volume'),
+    okJson('/wake_words/armed'),
+  ]).then(function (parts) {
+    var conv = parts[0], vol = parts[1], wake = parts[2];
+    if (conv && conv.enabled != null) setChatUi(!!conv.enabled);
+    if (vol && vol.volume_pct != null) {
+      var pct = Math.max(0, Math.min(100, Number(vol.volume_pct)));
+      if (!isNaN(pct)) {
+        $('#volume').value = String(pct);
+        $('#vol-out').textContent = pct + '%';
+      }
+    }
+    var available = Array.isArray(wake.available) ? wake.available
+      : (Array.isArray(wake.armed) ? wake.armed : []);
+    renderWakeChips(available, wake.armed || [], wake.default || null);
+    setLiveChip(true);
+    refresh();
+  }).catch(function () {
+    setLiveChip(false);
+    wakeLive = false;
+  });
 })();
 </script>
 {% endblock %}

@@ -84,7 +84,8 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
 
   <section class="card cop-chat" aria-label="Copilot conversation">
     <div class="cop-h"><span class="cop-ava" aria-hidden="true">&#9680;</span>
-      <h2>Copilot</h2><span class="chip">local &middot; heuristic</span></div>
+      <h2>Copilot</h2><span class="chip">local &middot; heuristic</span>
+      <span class="chip" data-testid="lab-copilot-live" id="copLiveChip">&hellip;</span></div>
     <div class="cop-log" id="copLog" data-testid="lab-copilot-log" aria-live="polite"></div>
     <form class="cop-form" id="copForm">
       <input type="text" id="copInput" data-testid="lab-copilot-input"
@@ -97,7 +98,7 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
   <aside class="card cop-drawer" data-testid="lab-copilot-drawer" aria-label="Current configuration">
     <h2>Current configuration</h2>
     <p class="cop-drawer-sub">Amber = drafted in a pending card. Green = applied this session.
-      Keys mirror the real settings registry; the drawer itself stays a mock.</p>
+      Apply writes matching FAMILY endpoints; keys without an endpoint stay session-only.</p>
     <div id="copCfg"></div>
     <div class="cop-foot">
       <button class="btn" id="copExport" data-testid="lab-copilot-export-json">Copy JSON</button>
@@ -220,16 +221,138 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
   var state = mergeState(saved && saved.state);
   var applied = sanitizeApplied(saved && saved.applied);
   var pc = {}, seq = 0, ops = {}, liveCards = [];
+  var autosleepEnabled = false;
   var log = document.getElementById('copLog');
   var cfgBox = document.getElementById('copCfg');
   var input = document.getElementById('copInput');
   var sendBtn = document.querySelector('#copForm button[type="submit"]');
+  var liveChip = document.getElementById('copLiveChip');
   var rowEls = {};
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function el(t, c) { var n = document.createElement(t); if (c) n.className = c; return n; }
   function z(n) { return (n < 10 ? '0' : '') + n; }
   function save() {
     try { localStorage.setItem(LS, JSON.stringify({state: state, applied: applied})); } catch (e) {}
+  }
+  function jget(path) {
+    return window.labFetch(path).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+  function jpost(path, body) {
+    return window.labFetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok || (j && j.ok === false))
+          throw new Error((j && j.error) || ('HTTP ' + r.status));
+        return j;
+      }, function () {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return {};
+      });
+    });
+  }
+  function patchState(partial) {
+    state = mergeState(Object.assign(clone(state), partial));
+  }
+  function sanitizeArmed(list) {
+    return (Array.isArray(list) ? list : []).filter(function (x) {
+      return typeof x === 'string' && ARMABLE.indexOf(x) > -1
+        && x !== 'hey_monster' && x !== 'stop';
+    });
+  }
+  function writeLive(key, val) {
+    if (key === 'night_volume') {
+      return jpost('/night_volume', {
+        enabled: !!(val && val.enabled),
+        start: val && val.start,
+        end: val && val.end,
+        volume_pct: val && val.volume_pct
+      }).then(function () { return val; });
+    }
+    if (key === 'autosleep.idle_s') {
+      return jget('/autosleep').then(function (j) {
+        if (j && typeof j.enabled === 'boolean') autosleepEnabled = j.enabled;
+        return autosleepEnabled;
+      }, function () { return autosleepEnabled; }).then(function (en) {
+        return jpost('/autosleep', {enabled: en, idle_s: val});
+      }).then(function () { return val; });
+    }
+    if (key === 'audio_normalize.target') {
+      return jpost('/audio/normalize', {enabled: true, target: val})
+        .then(function () { return val; });
+    }
+    if (key === 'wakewords.armed') {
+      var armed = sanitizeArmed(val);
+      if (!armed.length)
+        return Promise.reject(new Error('armed set cannot be empty'));
+      return jpost('/wake_words/armed', {armed: armed, default: armed[0]})
+        .then(function () { return armed; });
+    }
+    if (key === 'guard_on_boot') {
+      return jpost('/boot_mode', {mode: val ? 'guard' : 'awake'})
+        .then(function () { return !!val; });
+    }
+    return Promise.resolve(val);
+  }
+  function hydrateLive() {
+    var hits = 0;
+    var bag = {};
+    function take(p) {
+      return p.then(function (ok) { if (ok) hits += 1; }, function () {});
+    }
+    return Promise.all([
+      take(jget('/night_volume').then(function (j) {
+        if (!j || typeof j !== 'object' || Array.isArray(j)) return false;
+        bag['night_volume'] = {
+          enabled: typeof j.enabled === 'boolean' ? j.enabled : state['night_volume'].enabled,
+          start: hhmm(j.start) || state['night_volume'].start,
+          end: hhmm(j.end) || state['night_volume'].end,
+          volume_pct: typeof j.volume_pct === 'number' && isFinite(j.volume_pct)
+            ? j.volume_pct : state['night_volume'].volume_pct
+        };
+        return true;
+      })),
+      take(jget('/autosleep').then(function (j) {
+        if (!j || typeof j !== 'object') return false;
+        if (typeof j.enabled === 'boolean') autosleepEnabled = j.enabled;
+        if (typeof j.idle_s !== 'number' || !isFinite(j.idle_s)) return false;
+        bag['autosleep.idle_s'] = j.idle_s;
+        return true;
+      })),
+      take(jget('/audio/normalize').then(function (j) {
+        if (!j || typeof j !== 'object' || typeof j.target !== 'number') return false;
+        bag['audio_normalize.target'] = j.target;
+        return true;
+      })),
+      take(jget('/wake_words/armed').then(function (j) {
+        if (!j || !Array.isArray(j.armed)) return false;
+        bag['wakewords.armed'] = j.armed;
+        return true;
+      })),
+      take(jget('/boot_mode').then(function (j) {
+        if (!j || typeof j !== 'object' || typeof j.mode !== 'string') return false;
+        bag['guard_on_boot'] = j.mode === 'guard';
+        return true;
+      })),
+      take(jget('/urgent_media').then(function (j) {
+        var list = Array.isArray(j) ? j
+          : (j && Array.isArray(j.entity_ids) ? j.entity_ids : null);
+        if (!list) return false;
+        bag['urgent_media'] = list;
+        return true;
+      }))
+    ]).then(function () {
+      if (hits > 0) patchState(bag);
+      if (liveChip) liveChip.textContent = hits > 0 ? 'live' : 'sim';
+      Object.keys(META).forEach(renderRow);
+      save();
+      return hits;
+    });
   }
   /* ---------- drawer ---------- */
   function buildRows() {
@@ -355,36 +478,53 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     });
     yes.addEventListener('click', function () {
       if (rec.dead) return;
-      rec.dead = true;
-      liveCards = liveCards.filter(function (c) { return c !== rec; });
-      supersedeOthers(d.key, n);
-      pushOp(d.key, state[d.key]);
-      state[d.key] = d.next();
-      applied[d.key] = true;
-      save(); bump(d.key, -1);
-      card.classList.remove('is-out');
-      card.classList.add('is-done');
-      card.innerHTML = '';
-      var done = el('p', 'cop-done');
-      done.appendChild(el('span', 'okc')).textContent = '\u2713 Applied';
-      done.appendChild(document.createTextNode(d.headline + ' \u00b7 '));
-      var undo = el('a');
-      undo.href = '#'; undo.textContent = 'undo';
-      undo.setAttribute('data-testid', 'lab-copilot-undo-' + n);
-      undo.addEventListener('click', function (ev) {
-        ev.preventDefault();
-        var stk = ops[d.key];
-        if (!stk || !stk.length) return;
-        state[d.key] = stk.pop().prev;
-        if (!stk.length) delete applied[d.key];
-        save(); renderRow(d.key);
-        done.innerHTML = '';
-        done.appendChild(el('span', 'undone')).textContent =
-          'Reverted \u2014 ' + d.headline.toLowerCase() + '.';
+      yes.disabled = true;
+      no.disabled = true;
+      var prevErr = card.querySelector('.cop-err');
+      if (prevErr) prevErr.remove();
+      var nextVal = d.next();
+      writeLive(d.key, nextVal).then(function (written) {
+        if (rec.dead) return;
+        rec.dead = true;
+        liveCards = liveCards.filter(function (c) { return c !== rec; });
+        supersedeOthers(d.key, n);
+        pushOp(d.key, state[d.key]);
+        state[d.key] = written;
+        applied[d.key] = true;
+        save(); bump(d.key, -1);
+        card.classList.remove('is-out');
+        card.classList.add('is-done');
+        card.innerHTML = '';
+        var done = el('p', 'cop-done');
+        done.appendChild(el('span', 'okc')).textContent = '\u2713 Applied';
+        done.appendChild(document.createTextNode(d.headline + ' \u00b7 '));
+        var undo = el('a');
+        undo.href = '#'; undo.textContent = 'undo';
+        undo.setAttribute('data-testid', 'lab-copilot-undo-' + n);
+        undo.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          var stk = ops[d.key];
+          if (!stk || !stk.length) return;
+          state[d.key] = stk.pop().prev;
+          if (!stk.length) delete applied[d.key];
+          save(); renderRow(d.key);
+          done.innerHTML = '';
+          done.appendChild(el('span', 'undone')).textContent =
+            'Reverted \u2014 ' + d.headline.toLowerCase() + '.';
+        });
+        done.appendChild(undo);
+        card.appendChild(done);
+        scrollDown();
+      }).catch(function (e) {
+        yes.disabled = false;
+        no.disabled = false;
+        var err = el('p', 'cop-note cop-err');
+        err.style.color = 'var(--bad)';
+        err.textContent = 'Apply failed \u2014 '
+          + (e && e.message ? e.message : 'network');
+        card.insertBefore(err, act);
+        scrollDown();
       });
-      done.appendChild(undo);
-      card.appendChild(done);
-      scrollDown();
     });
     bubble.appendChild(card);
     scrollDown();
@@ -771,11 +911,15 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     try { localStorage.removeItem(LS); } catch (e) {}
     state = mergeState(null);
     applied = {}; pc = {}; seq = 0; ops = {}; liveCards = [];
+    autosleepEnabled = false;
+    if (liveChip) liveChip.innerHTML = '&hellip;';
     buildRows();
     log.innerHTML = '';
     greet();
+    hydrateLive();
   });
   buildRows();
   greet();
+  hydrateLive();
 })();</script>
 {% endblock %}
