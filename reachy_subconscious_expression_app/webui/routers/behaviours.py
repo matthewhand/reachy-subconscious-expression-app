@@ -276,6 +276,21 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
         return JSONResponse({"ok": True, "mode": boot.mode()})
 
+    @app.get("/webui-cert.pem", tags=["webui"])
+    async def webui_tls_cert() -> Response:
+        """Self-signed WebUI TLS cert (trust this so https://…:8083 loads)."""
+        from fastapi.responses import Response as _Resp
+        from ..tls import cert_paths
+        cert, _key = cert_paths()
+        if not cert.is_file():
+            return JSONResponse({"ok": False, "error": "no cert"}, status_code=404)
+        data = cert.read_bytes()
+        return _Resp(
+            data,
+            media_type="application/x-pem-file",
+            headers={"Content-Disposition": 'attachment; filename="reachy-webui.pem"'},
+        )
+
     @app.get("/control/private", tags=["control"])
     async def get_private_mode() -> dict:
         """On-device (Private) vs off-device network services.

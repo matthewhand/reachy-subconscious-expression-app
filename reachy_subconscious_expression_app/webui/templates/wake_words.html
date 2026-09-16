@@ -4,6 +4,7 @@
 
 <section>
   <h2>Wake words</h2>
+  <div class="page-essay" data-testid="wake-words-essay">
   <p class="muted">Bundled on-device wake-word models (engine configurable via selector above: pymicro_wakeword TFLite or pyopen_wakeword ONNX). The guardian's listener loads every Listening model simultaneously and any of them can wake the robot.</p>
   <p class="muted">
     Toggle Listening on/off per word, pick default, choose engine. Per-model detection thresholds are
@@ -20,6 +21,7 @@
     Not every word opens chat. Some words are actions (Guard toggle, Help announce), not chat —
     others route to a chat persona (or HA assist). Full per-word routing is in the table below.
   </p>
+  </div>
 </section>
 
 <!-- M67 — interactive listening-set editor. State lives in this Alpine component
@@ -217,12 +219,12 @@
           </td>
           <td>
             {% if w.broken %}
-              {{ state_badge('error', 'broken — cannot listen', testid='wake-broken-badge') }}
+              {{ state_badge('error', 'err', testid='wake-broken-badge', attrs='title="broken — cannot listen"') }}
             {% elif w.is_stop %}
-              {{ state_badge('active', 'stop-word (always on)') }}
+              {{ state_badge('active', 'stop', attrs='title="stop-word (always on)"') }}
             {% else %}
-              <span class="badge on-device">🤖</span>
-              <span x-text="isArmed('{{ w.name }}') ? 'Listening' : 'Not listening'"></span>
+              <span class="badge on-device" :title="isArmed('{{ w.name }}') ? 'Listening' : 'Not listening'"
+                    x-text="isArmed('{{ w.name }}') ? 'On' : 'Off'"></span>
             {% endif %}
           </td>
         </tr>

@@ -815,7 +815,7 @@ REGISTRY: list[Setting] = [
               "when Announcement TTS is on."),
         fields=[
             Field("enabled", "bool", "Normalize TTS loudness"),
-            Field("target", "number", "peak target (0–1)", min=0, max=1, step=0.05,
+            Field("target", "number", "peak (0–1)", min=0, max=1, step=0.05,
                   enabled_by="enabled"),
         ],
         get=_audio_normalize_get, put=_audio_normalize_put,

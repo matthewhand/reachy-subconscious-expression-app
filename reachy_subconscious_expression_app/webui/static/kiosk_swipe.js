@@ -36,7 +36,9 @@
     var idx = NAMES.indexOf(name);
     var el = pageEls(s)[idx];
     if (!el) return;
-    var left = el.offsetLeft - s.offsetLeft;
+    var sr = s.getBoundingClientRect();
+    var er = el.getBoundingClientRect();
+    var left = s.scrollLeft + (er.left - sr.left);
     if (typeof s.scrollTo === "function") s.scrollTo({ left: left, behavior: "smooth" });
     else s.scrollLeft = left;
     setCurrent(idx);

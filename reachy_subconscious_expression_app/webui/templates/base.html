@@ -111,6 +111,12 @@
       var mode = "active";
       try { mode = new URLSearchParams(location.search).get("mode") || "active"; } catch (e) {}
       if (mode === "guard") return "guard";
+      if (mode === "puppet") return "puppet";
+      // Kiosk home is the camera. Compact used to paint the puppet drawer
+      // on and hide the Modes page (phone swipe + tablet Glance).
+      var stage = "";
+      try { stage = document.documentElement.getAttribute("data-stage") || ""; } catch (e) {}
+      if (stage === "kiosk") return "none";
       return "puppet";
     }
     function paintFocus(name) {
@@ -496,9 +502,7 @@
     },
     wakeListeningText() {
       if (!this.wakeListeningShown()) return '';
-      const words = this.wakeArmedSpoken();
-      if (!words.length) return 'listening';
-      return 'listening · ' + words.join(', ');
+      return 'listening';
     },
     wakeListeningTitle() {
       const words = this.wakeArmedSpoken();
@@ -607,14 +611,14 @@
         if (r.ok && j.ok !== false) {
           this.chatEnabled = j.enabled != null ? !!j.enabled : next;
           try {
-            const om = document.querySelector('[data-testid="glance-mode"]');
+            const om = document.querySelector('[data-testid=glance-mode]');
             const d = om && window.Alpine && Alpine.$data(om);
             if (d) d.chatEnabled = this.chatEnabled;
           } catch (e3) {}
           this._flashAudio(this.chatEnabled ? 'Chat on' : 'Chat off', true);
           if (this.chatEnabled) {
             try {
-              const om = document.querySelector('[data-testid="glance-mode"]');
+              const om = document.querySelector('[data-testid=glance-mode]');
               const d = om && window.Alpine && Alpine.$data(om);
               const mode = d && (d.mode || d.liveMode);
               if (mode === 'active') {
@@ -1408,7 +1412,7 @@
               title="Disable motors immediately — no animation (e-stop · E)">
         <span class="estop-dot" aria-hidden="true"></span>
         <span class="estop-label-full" x-text="killBusy ? '…' : 'E-STOP'"></span>
-        <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'E-STOP'"></span>
+        <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'E'"></span>
       </button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
@@ -1469,8 +1473,10 @@
   <p class="https-upgrade-banner" id="https-upgrade-banner" data-testid="https-upgrade-banner" role="status">
     Browser microphone is <strong>off</strong> on HTTP.
     <a class="https-upgrade-banner__go" data-testid="https-upgrade-banner-link"
-       {% if https_port|default(0) %}href="https://{{ (request.headers.get('host') or 'localhost').split(':')[0] }}:{{ https_port }}{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"{% endif %}>Open HTTPS</a>
-    — your browser will warn about a <strong>self-signed certificate</strong>; accept it once.
+       {% if https_port|default(0) %}href="https://{{ (request.headers.get('host') or 'localhost').split(':')[0] }}:{{ https_port }}{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"{% endif %}>Open HTTPS :8083</a>
+    — the browser will block it until you accept the <strong>self-signed</strong> warning
+    (Advanced → Proceed / Visit anyway).
+    <a href="/webui-cert.pem" data-testid="webui-cert-download">Download cert</a> to trust it.
   </p>
 
   {# Persistent overview strip — routing + state + sound on every page. #}

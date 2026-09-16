@@ -67,6 +67,16 @@ def test_san_ext_mixes_dns_and_ip():
     assert "DNS:reachy-mini.local" in ext
 
 
+def test_webui_cert_download():
+    from fastapi.testclient import TestClient
+    from reachy_subconscious_expression_app.webui import server
+    r = TestClient(server.app).get("/webui-cert.pem")
+    if r.status_code == 404:
+        pytest.skip("no TLS cert generated in this environment")
+    assert r.status_code == 200
+    assert b"BEGIN CERTIFICATE" in r.content
+
+
 def test_lan_names_includes_localhost():
     names = tls.lan_names()
     assert "localhost" in names

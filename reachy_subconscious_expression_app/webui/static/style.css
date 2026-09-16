@@ -1118,6 +1118,25 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 html[data-stage="kiosk"] .topbar-private-label {
   font-size: 10px;
 }
+@media (max-width: 700px) {
+  .brand__listen,
+  .brand__persona { display: none !important; }
+  .topbar-private-label { display: none !important; }
+  .hud-bar .brand h1 { font-size: 14px; }
+  html[data-viewport="phone"] .btn-estop .estop-label-full { display: none !important; }
+}
+table.wake-words { min-width: 960px; display: table; table-layout: auto; }
+table.wake-words td:last-child,
+table.wake-words th:last-child {
+  white-space: nowrap;
+  overflow: visible;
+  min-width: 7rem;
+  width: 7rem;
+}
+table.wake-words td:last-child .badge {
+  white-space: nowrap;
+  font-size: 11px;
+}
 
 .btn--icon .hud-icon,
 [data-testid="toggle-wakeword"] .hud-icon,
@@ -1912,6 +1931,7 @@ select.setting-control {
   /* All tables inside main get horizontal scroll wrappers in templates
      via .scroll-x, but as a safety net any bare table also scrolls. */
   table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table.wake-words { display: table; min-width: 860px; }
 
   /* mcp_bridges: base/aggregate two-up collapses to one column. */
   .grid-2col-md { grid-template-columns: 1fr !important; }
@@ -2598,6 +2618,9 @@ nav.subnav[data-testid="settings-subnav"] .nav-back {
   }
   .hud-bar .btn-estop .estop-label-full { display: none; }
   .hud-bar .btn-estop .estop-label-short { display: inline; }
+  html[data-viewport="phone"] .hud-bar .btn-estop .estop-label-full {
+    display: none !important;
+  }
   nav.subnav[data-testid="settings-subnav"] .nav-group-label { display: none; }
 }
 
@@ -4424,7 +4447,9 @@ html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-
   grid-template-columns: none;
   grid-template-rows: none;
   grid-template-areas: none;
+  height: calc(100vh - 56px);
   height: calc(100dvh - 56px);
+  min-height: calc(100vh - 56px);
   min-height: calc(100dvh - 56px);
   --kiosk-left: 0px;
   --kiosk-right: 0px;
@@ -4468,8 +4493,54 @@ html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .senso
 }
 html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .pane-edge,
 html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .view-swap,
-html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays"] {
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="topbar-overlays"],
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="panel-puppet"],
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .puppet-overlay {
   display: none !important;
+}
+
+/* Phone topbar: never clip "Reachy"; drop chrome that does not fit 390px. */
+html[data-viewport="phone"] .brand__product { flex-shrink: 0; }
+html[data-viewport="phone"] .hud-island--id {
+  overflow: visible;
+  min-width: auto;
+  max-width: none;
+}
+html[data-viewport="phone"] header.hud-bar {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+}
+html[data-viewport="phone"] .hud-island--safety {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  justify-self: end;
+}
+html[data-viewport="phone"] .topbar-cheatsheet,
+html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-diary"],
+html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-lab"],
+html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-overlays"],
+html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-chat"],
+html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-camera-stream"],
+html[data-viewport="phone"] .hud-island--safety [data-testid="topbar-schedule"],
+html[data-viewport="phone"] .topbar-private-label {
+  display: none !important;
+}
+html[data-viewport="phone"] .hud-bar .btn-estop {
+  min-width: 40px;
+  padding: 6px 8px;
+  gap: 0;
+  letter-spacing: 0;
+  flex-shrink: 0;
+  display: inline-flex !important;
+}
+html[data-viewport="phone"] .hud-bar .btn-estop .estop-label-full {
+  display: none !important;
+}
+html[data-viewport="phone"] .hud-bar .btn-estop .estop-label-short {
+  display: inline !important;
+  font-size: 12px;
+  letter-spacing: 0.04em;
 }
 html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots {
   display: flex;
@@ -4501,11 +4572,90 @@ html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk
   background: color-mix(in srgb, var(--ember, var(--accent)) 18%, rgba(18, 21, 30, 0.9));
 }
 
-/* Tablet kiosk: keep edge expanders, narrower rails. */
+/* ---- Phone: bigger targets, fewer options (then tablet/desktop add chrome) ---- */
+html[data-viewport="phone"] .hud-bar .brand h1 { font-size: 15px; }
+html[data-viewport="phone"] .hud-bar .btn-estop {
+  flex: 0 0 auto;
+  order: 0;
+  min-width: 48px;
+  min-height: 48px;
+}
+html[data-viewport="phone"] .overview-strip,
+html[data-viewport="phone"] footer.site-footer { display: none !important; }
+
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card,
+html[data-viewport="phone"][data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card,
+html[data-viewport="tablet"][data-compact="on"][data-ui-density="simple"][data-stage="kiosk"][data-overlay-puppet="on"] .mode-card {
+  display: flex !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  position: relative !important;
+  flex: 0 0 100% !important;
+  width: 100% !important;
+  min-width: 100% !important;
+  height: 100% !important;
+}
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-pad-grid .btn {
+  min-height: 52px;
+  font-size: 15px;
+  padding: 10px 8px;
+  gap: 8px;
+}
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-pad-toggles .btn {
+  min-height: 52px;
+  font-size: 14px;
+  padding: 10px 8px;
+}
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .kiosk-swipe-dots__btn {
+  min-width: 72px;
+  min-height: 44px;
+  font-size: 13px;
+  padding: 8px 14px;
+}
+/* Phone kiosk: keep Sleep/Statue/Animated/Guard + Chat/Wake/SFX/Webcam.
+   Drop schedule, wake table, 3D pip, pose, object-detection, essays. */
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-pad-blurb,
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="modes-schedule"],
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="sleep-wake-pad"],
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] [data-testid="puppet-pose-actions"],
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar,
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .stack-row:has([data-testid="toggle-object-detection"]) {
+  display: none !important;
+}
+html[data-viewport="phone"][data-ui-density="simple"][data-stage="kiosk"] .mode-card > div:has([data-testid="toggle-sfx"]) .btn {
+  min-height: 52px;
+  font-size: 14px;
+  padding: 10px 8px;
+}
+
+/* Settings on phone: one column, thumb-sized controls, no group labels. */
+html[data-viewport="phone"] main { padding: 16px 14px 32px; }
+html[data-viewport="phone"] .setting-control,
+html[data-viewport="phone"] .btn,
+html[data-viewport="phone"] button.btn {
+  min-height: 48px;
+}
+html[data-viewport="phone"] nav.subnav[data-testid="settings-subnav"] .nav-group-label {
+  display: none !important;
+}
+html[data-viewport="phone"] .page-essay { display: none !important; }
+
+/* Tablet: bring back schedule / pose / object-detection / extra topbar. */
 html[data-viewport="tablet"][data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
   --kiosk-rail: 280px;
   --kiosk-sensors: 120px;
 }
+html[data-viewport="tablet"] .mode-pad-grid .btn,
+html[data-viewport="tablet"] .mode-pad-toggles .btn {
+  min-height: 44px;
+  font-size: 13px;
+}
+html[data-viewport="tablet"] .hud-island--safety [data-testid="topbar-lab"],
+html[data-viewport="tablet"] .hud-island--safety [data-testid="topbar-schedule"] {
+  display: inline-flex;
+}
+
+/* Desktop (>1100): full rails, essays, wake table, 3D pip — no extra rules. */
 
 /* ========== HUD agreed 27 Aug — Simple + Operate same chrome ========== */
 .brand__listen {

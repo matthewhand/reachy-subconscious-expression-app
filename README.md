@@ -23,19 +23,57 @@ mic + speaker + motors + LLM** — but with a handful of key differences
 that make conversations feel snappier and richer, let the robot stand
 watch, and keep it easy to extend.
 
-**Operator home is `/glance`** (Sleep / Active / Guard + Puppet tools). Simple
-density is the kiosk default. There is no Overview tab and no 12 Live
-tabs. `POST /look_at {"query":"…"}` is a one-shot “look at that” (not
-Guard lock-on). Live branch is **`master`**. Conversation backend is
-**local** (Whisper + LiteLLM + streaming Breeze TTS); Hugging Face realtime
-is still available via `CONVERSATION_BACKEND`. See [`STATUS.md`](STATUS.md).
-Experimental operator surfaces live under `/lab` (Deck, Rhythm, Mood Pad,
-Copilot — flask icon in the topbar; simulated except Rhythm's night-volume
-apply). WebUI is **HTTP `:8082` and HTTPS `:8083`** (self-signed cert under
-`~/.config/reachy/webui-tls/`). Use HTTPS from another machine if you need
-the **browser** microphone; talking to Reachy still uses the robot's own mic
-on either scheme. `:8443` is the Reachy Mini daemon — do not steal it.
-Disable TLS with `WEBUI_TLS_PORT=0`.
+## Operator UI
+
+Glance is the kiosk home: camera, **Sleep / Statue / Animated / Guard**,
+and pad toggles (Chat, SFX, Wake, Object Detection, Webcam). Phone
+swipes Cam → Modes → Audio instead of always-open side panes. Phone is
+the baseline (big tiles, fewer options); tablet then desktop add chrome —
+see [`docs/VIEWPORTS.md`](docs/VIEWPORTS.md).
+
+![Glance](docs/ui/glance.png)
+
+**Modes** — Sleep, Statue, Animated, Guard. Chat is a pad toggle, not a mode.
+
+![Modes](docs/ui/modes.gif)
+
+**Pad toggles** — off = strike + colour; the label stays (Wake, not “Wake off”).
+
+![Toggles](docs/ui/toggles.gif)
+
+**Phone** — Cam → Modes → Audio. Wordmark stays “Reachy”.
+
+![Phone](docs/ui/phone-swipe.gif)
+
+**Puppet** — left pane is emotions / dances / Fire / Preview (SFX is the pad toggle).
+
+![Puppet](docs/ui/puppet.gif)
+
+**Wake words** — armed set, personas, routing. Status is On / Off / broken / stop.
+
+![Wake words](docs/ui/wake_words.png)
+
+**Settings** (core audio) and **Signals** (ambient + motor):
+
+![Settings](docs/ui/settings.png)
+![Signals](docs/ui/signals.png)
+
+**Operator home is `/glance`**. Simple density is the kiosk default. There is
+no Overview tab and no 12 Live tabs. `POST /look_at {"query":"…"}` is a
+one-shot “look at that” (not Guard lock-on). Live branch is **`master`**.
+Conversation backend is **local** (Whisper + LiteLLM + streaming Breeze TTS);
+Hugging Face realtime is still available via `CONVERSATION_BACKEND`. See
+[`STATUS.md`](STATUS.md). Experimental operator surfaces live under `/lab`
+(Deck, Rhythm, Mood Pad, Copilot — flask icon in the topbar). Rhythm already
+graduated to `/schedule` (calendar icon); Deck / Mood Pad / Copilot are
+**partially** live-wired (some controls still simulated). How a lab page becomes core UI:
+[`docs/LAB.md`](docs/LAB.md). WebUI is **HTTP `:8082` and HTTPS `:8083`**
+(self-signed cert under `~/.config/reachy/webui-tls/`). Use HTTPS from
+another machine if you need the **browser** microphone; talking to Reachy
+still uses the robot's own mic on either scheme. `:8443` is the Reachy Mini
+daemon — do not steal it. Disable TLS with `WEBUI_TLS_PORT=0`. The topbar
+**Private** toggle is on-device inference vs network services off this robot
+(LAN or cloud).
 
 ## What's different vs. the stock conversation app
 

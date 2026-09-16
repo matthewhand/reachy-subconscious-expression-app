@@ -16,7 +16,7 @@
             x-text="stateLabel()"></span>
             <span class="chip chip--guard" x-show="guardEngaged" x-cloak
             data-testid="overview-guard-chip">guard</span>
-      <template x-if="runningAgents && runningAgents.length > 0">
+      <template x-if="runningAgentsCount > 0">
         <span class="chip" data-testid="overview-agents-chip"
               style="background:rgba(0,180,255,0.22);color:#00d4ff;border:1px solid #00d4ff;font-weight:600"
               :title="runningAgentsTooltip()"
@@ -33,6 +33,8 @@ function overviewStrip() {
   return {
     robotState: null,
     guardEngaged: false,
+    runningAgents: [],
+    runningAgentsCount: 0,
     init() {
       if (window.__lastWsState) this.onWs(window.__lastWsState);
       else this.loadOnce();
@@ -46,6 +48,22 @@ function overviewStrip() {
       this.guardEngaged = !!(sig.guard_mode_engaged
         || (st.guard && st.guard.engaged)
         || (st.guardian && st.guardian.guard_mode_engaged));
+      if (st.agents) {
+        this.runningAgents = st.agents.active_runs || [];
+        this.runningAgentsCount = st.agents.running_count || 0;
+      } else {
+        this.runningAgents = [];
+        this.runningAgentsCount = 0;
+      }
+    },
+    runningAgentsLabel() {
+      const n = this.runningAgentsCount || 0;
+      return n + (n === 1 ? ' agent' : ' agents');
+    },
+    runningAgentsTooltip() {
+      const runs = this.runningAgents || [];
+      if (!runs.length) return '';
+      return runs.map(function (r) { return (r && (r.name || r.id)) || 'agent'; }).join(', ');
     },
     async loadOnce() {
       try {

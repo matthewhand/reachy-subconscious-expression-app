@@ -838,7 +838,9 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     ...puppet,
     mode: start === 'puppet' ? (liveSeed || 'active') : start,
     puppetToolsOpen: start === 'puppet' || (typeof reachyOverlay !== 'undefined' && reachyOverlay.isOn('puppet')),
-    padView: (start === 'guard' ? 'guard' : (start === 'puppet' ? 'puppet' : 'glance')),
+    padView: (start === 'guard' ? 'guard'
+      : (start === 'puppet' ? 'puppet'
+        : (start === 'sleep' ? 'sleep' : 'statue'))),
     liveMode: liveSeed,
     desiredMode: null,
     modePinned: !!modePinned,
@@ -1451,6 +1453,11 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       }
       const prev = this.mode;
       this.mode = m;
+      if (m === 'sleep') this.padView = 'sleep';
+      else if (m === 'guard') this.padView = 'guard';
+      else if (m === 'active' && this.padView !== 'statue' && this.padView !== 'animated') {
+        this.padView = (this.padView === 'chat') ? 'animated' : 'statue';
+      }
       if (pin) this.modePinned = true;
       if (pin) this._syncModeUrl(m);
       if (m !== 'active') this.closePersonaPicker();
@@ -1504,7 +1511,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return w.slice(0, -1).join(', ') + ', or ' + w[w.length - 1];
     },
     wakeListeningButtonLabel() {
-      return this.wakeListeningShown() ? 'Wake' : 'Wake off';
+      return 'Wake';
     },
     _syncHudWakeArmed() {
       try {
@@ -2056,7 +2063,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       return this.mode === 'active' && this.padView === which;
     },
     async selectMode(m) {
-      if (m === 'sleep') this.padView = 'glance';
+      if (m === 'sleep') this.padView = 'sleep';
       else if (m === 'guard' || m === 'puppet') this.padView = m;
       else if (m === 'active'
           && this.padView !== 'statue'

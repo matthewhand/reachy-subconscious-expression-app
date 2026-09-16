@@ -30,3 +30,6 @@ yolov8s-worldv2.pt
 
 # 3D mesh files (sourced from original Reachy repo)
 *.stl
+
+# Local Playwright / session captures (README stills live in docs/ui/)
+images/
