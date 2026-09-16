@@ -5,6 +5,13 @@ Control POSTs mutate isolated files in this process. Banner: **DEMO**.
 
 GitHub: [#30](https://github.com/matthewhand/reachy-subconscious-expression-app/issues/30).
 
+## Operator notes
+
+- Open `/glance`. Sleep / Guard / e-stop change the **DEMO** snapshot only.
+- Camera stills are bundled robot renders (`static/mode-poses/`), not a live room.
+- Do not screenshot a live robot camera into docs — home interiors and LAN
+  paths (`/home/<user>/…`) must not land in git.
+
 ## Local
 
 ```bash

@@ -140,10 +140,15 @@ def seed() -> None:
 
 
 def install() -> None:
-    """Patch live_contracts so control verbs stay in-process. Idempotent."""
+    """Patch live_contracts so control verbs stay in-process. Idempotent.
+
+    Always remaps IPC under the demo dir first so ``REACHY_DEMO=1`` without
+    ``--demo`` cannot clobber a live robot's ``/tmp/reachy-*`` files.
+    """
     global _installed, _orig_write
     if not enabled() or _installed:
         return
+    apply_env()
     from ..core import live_contracts
     _orig_write = live_contracts.write_guardian_request
     live_contracts.write_guardian_request = _patched_write  # type: ignore[assignment]

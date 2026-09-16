@@ -33,6 +33,28 @@ def test_enabled_reads_env(monkeypatch):
     assert demo.enabled() is True
 
 
+def test_install_remaps_ipc_away_from_live_tmp(monkeypatch, tmp_path):
+    """REACHY_DEMO=1 without --demo must not write /tmp/reachy-guardian-state.json."""
+    monkeypatch.setenv("REACHY_DEMO", "1")
+    monkeypatch.setenv("REACHY_DEMO_DIR", str(tmp_path))
+    monkeypatch.delenv("REACHY_GUARDIAN_STATE_FILE", raising=False)
+    monkeypatch.delenv("REACHY_CAMERA_FRAME_FILE", raising=False)
+    demo._installed = False
+    orig = live_contracts.write_guardian_request
+    demo.install()
+    try:
+        g = __import__("os").environ.get("REACHY_GUARDIAN_STATE_FILE", "")
+        c = __import__("os").environ.get("REACHY_CAMERA_FRAME_FILE", "")
+        assert str(tmp_path) in g
+        assert "/tmp/reachy-guardian-state.json" not in g
+        assert str(tmp_path) in c
+        snap = live_contracts.read_guardian_state()
+        assert snap is not None
+    finally:
+        live_contracts.write_guardian_request = orig
+        demo._installed = False
+
+
 def test_demo_banner_on_glance(demo_client):
     r = demo_client.get("/glance")
     assert r.status_code == 200
@@ -71,4 +93,6 @@ def test_cli_exposes_demo_flag():
     text = Path(demo.__file__).with_name("__main__.py").read_text(encoding="utf-8")
     assert "--demo" in text
     assert "REACHY_DEMO" in text
-    assert "mocked robot" in Path("docs/DEMO.md").read_text(encoding="utf-8")
+    guide = Path("docs/DEMO.md").read_text(encoding="utf-8")
+    assert "mocked robot" in guide
+    assert "home interiors" in guide.lower() or "Do not screenshot a live robot camera" in guide
