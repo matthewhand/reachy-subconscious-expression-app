@@ -10,7 +10,10 @@ around 0.5 s per frame on the Pi CM4.
   bare-name fallback: ultralytics would otherwise try a download at runtime.
   Missing weights => estimator unavailable (logged once), wave-to-chat inert.
 * Honours the RAM ``feature_budget``: refuses to load while Sleep holds the
-  wake-word stack. :func:`release_pose_model` drops the weights on Sleep.
+  wake-word stack. :func:`release_pose_model` drops the weights on Sleep. The
+  one exception is Statue (issue #48): the guardian calls
+  :func:`set_wakeword_coexist` so this small model (yolov8n-pose at imgsz 256) may run alongside
+  the wake-word detectors while it waits for a wave OR a wake-word.
 * The model loader is injectable so tests never import torch/ultralytics.
 """
 
@@ -54,7 +57,21 @@ def resolve_pose_weights() -> Optional[str]:
     return None
 
 
+# Statue (issue #48) waits for a wave or a wake-word, so the small pose model
+# is allowed to coexist with the wake-word stack while the guardian sets this.
+_wakeword_coexist = False
+
+
+def set_wakeword_coexist(allowed: bool) -> None:
+    """Let the pose model load/run while the wake-word stack holds the budget
+    (Statue). Cleared when the guardian leaves Statue."""
+    global _wakeword_coexist
+    _wakeword_coexist = bool(allowed)
+
+
 def _budget_allows() -> bool:
+    if _wakeword_coexist:
+        return True
     try:
         from ..core.feature_budget import VISION, can_load
         return can_load(VISION)

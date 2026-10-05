@@ -159,6 +159,7 @@ def _isolate_wave_to_chat(monkeypatch, tmp_path):
     monkeypatch.setattr(pose, "_KNOWN_LOCATIONS", ())
     monkeypatch.delenv("REACHY_POSE_WEIGHTS", raising=False)
     monkeypatch.setattr(pose, "_shared", None)
+    monkeypatch.setattr(pose, "_wakeword_coexist", False)
 
 
 @pytest.fixture(autouse=True)

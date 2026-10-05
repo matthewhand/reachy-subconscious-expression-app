@@ -363,6 +363,18 @@ class Guardian:
         self._wave = WaveToChatController()
         self._wave_pose = None
 
+        # Statue (issue #48 amendment): the waiting posture. Motors up and
+        # still, no chat, no idle animations / idle->sleep, camera wave
+        # detector running AND the wake-word armed. A wave or a wake-word
+        # leaves Statue (greet + chat); when the chat ends the guardian goes
+        # back to Statue. ``_statue`` = in Statue right now; ``_wait_in_statue``
+        # = Statue is the home posture to return to (boot mode 'statue' or the
+        # WebUI Statue pad). Cleared by Sleep / Guard / e-stop (``_statue``)
+        # and by an explicit body-only wake (both).
+        self._statue = False
+        self._wait_in_statue = False
+        self._statue_left_ts = 0.0
+
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
         # WakeRouter collaborator; _on_wake_event does the per-wake housekeeping
@@ -511,16 +523,23 @@ class Guardian:
         )
 
     def _wake_word_allowed(self) -> bool:
-        """Wake-word listening is **Sleep mode only**.
+        """Wake-word listening is **Sleep and Statue only**.
 
         Operator policy: no wake-word in Active, Guard, or Puppet. Sleep is
-        the only mic-driven path back into Active (or Guard via action words
-        while still asleep). Guard must not re-arm (patrol owns the robot);
-        awake modes use WebUI / conversation, not open-mic wake detection.
+        the mic-driven path back into Active (or Guard via action words while
+        still asleep). Statue (issue #48) waits for a wave OR a wake-word, so
+        it arms too — but only while it is genuinely waiting (IDLE, no chat,
+        not e-stopped). Guard must not re-arm (patrol owns the robot); the
+        other awake modes use WebUI / conversation, not open-mic wake detection.
         """
         if self._guard_mode_active:
             return False
-        return self.state.current == State.SLEEPING
+        if self.state.current == State.SLEEPING:
+            return True
+        return (self._statue
+                and self.state.current == State.IDLE
+                and not self._chat_active()
+                and not self._motor_estop.is_set())
 
     def _unload_wake_models(self) -> None:
         """Drop TFLite/ONNX detectors so Active/Guard vision can load.
@@ -549,8 +568,11 @@ class Guardian:
         except Exception:
             log.debug("load wake models failed (non-fatal)", exc_info=True)
 
-    def _unload_vision(self) -> None:
-        """Drop YOLO-World + patrol YOLO before Sleep loads wake models."""
+    def _unload_vision(self, *, keep_pose: bool = False) -> None:
+        """Drop YOLO-World + patrol YOLO before Sleep loads wake models.
+
+        ``keep_pose`` (Statue): keep the small wave-to-chat pose model — Statue
+        runs it alongside the wake-word detectors."""
         try:
             from ..guard import look_at as look_mod
             release = getattr(look_mod, "release_vision", None)
@@ -566,6 +588,8 @@ class Guardian:
             _release_guard_detector()
         except Exception:
             log.debug("unload guard detector failed (non-fatal)", exc_info=True)
+        if keep_pose:
+            return
         try:
             from ..guard.pose import release_pose_model
             release_pose_model()
@@ -659,12 +683,12 @@ class Guardian:
         except Exception:
             pass
         if allowed and not armed:
-            log.info("wake-word policy: Sleep — arming")
+            log.info("wake-word policy: Sleep/Statue — arming")
             self._arm_wake_word()
             self._publish_state()
         elif not allowed and armed:
             log.info(
-                "wake-word policy: disarm (not Sleep; guard=%s state=%s)",
+                "wake-word policy: disarm (not Sleep/Statue; guard=%s state=%s)",
                 self._guard_mode_active,
                 getattr(self.state.current, "value", self.state.current),
             )
@@ -701,7 +725,7 @@ class Guardian:
                 self._disarm_wake_word()
                 self._publish_state()
         elif not armed and self._wake_word_allowed():
-            log.info("listening master switch ON — re-arming wake-word (Sleep)")
+            log.info("listening master switch ON — re-arming wake-word (Sleep/Statue)")
             self._arm_wake_word()  # gated, but want==True + Sleep so it resumes
             self._publish_state()
         elif armed and not self._wake_word_allowed():
@@ -1051,6 +1075,21 @@ class Guardian:
         """Blocking; runs until stopped."""
         log.info("guardian starting (initial state=%s)", self.state.current.value)
 
+        # On-boot mode: the operator picks what the robot does on power-up —
+        # 'statue' (default: stand still, wait for a wave or wake-word, NO
+        # chat), 'awake' (IDLE + auto-chat), 'guard' (vacation sentry — enter
+        # guard once the subconscious has energised the motors), 'sleep' (rest
+        # until a wake-word) or 'disabled' (sleep + mic off). Read once, up
+        # front: Statue must be set BEFORE the listener budget decision below
+        # so the wake-word detectors load and stay armed. Best-effort.
+        try:
+            from ..guard import boot as guard_boot
+            _boot_mode = guard_boot.mode()
+        except Exception:
+            log.exception("boot-mode read failed (non-fatal); defaulting to awake")
+            _boot_mode = "awake"
+        statue_boot = self._apply_boot_statue(_boot_mode)
+
         # Listener thread is always alive (mic + ambient RMS). Detectors
         # themselves are Sleep-only — Active/Guard unload them so YOLO can
         # load. Pass the full list so all configured wake models load in
@@ -1143,17 +1182,7 @@ class Guardian:
         )
         self._wave_thread.start()
 
-        # On-boot mode: the operator picks what the robot does on power-up —
-        # 'awake' (default IDLE), 'guard' (vacation sentry — enter guard once the
-        # subconscious has energised the motors), or 'sleep' (rest until a
-        # wake-word). Read once here and reused below to keep the boot announce
-        # quiet when we're about to sleep. Default 'awake'; best-effort.
-        try:
-            from ..guard import boot as guard_boot
-            _boot_mode = guard_boot.mode()
-        except Exception:
-            log.exception("boot-mode read failed (non-fatal); defaulting to awake")
-            _boot_mode = "awake"
+        # On-boot mode (read at the top of run()).
         if _boot_mode == "guard":
             log.info("boot mode = guard — will enter guard once motors are up")
             threading.Thread(
@@ -1179,7 +1208,8 @@ class Guardian:
                 target=self._boot_into_sleep,
                 name="guardian-sleep-on-boot", daemon=True,
             ).start()
-        # 'awake' → default IDLE boot, nothing extra to do.
+        # 'statue' → already applied above (no chat below); 'awake' → IDLE +
+        # the boot conversation below.
 
         # Close the boot window: the listener started ARMED above, but if the
         # 'listening' master switch is off — including a 'disabled' boot, which
@@ -1242,8 +1272,14 @@ class Guardian:
         # wake() that kicks off a conversation; re-arm on sleep()/terminate_conv.
         if self.state.current != State.SLEEPING:
             self._spawn_subconscious()
-            # Boot-awake == Active mode (not guard/sleep): conversation is allowed.
-            self._start_conversation(reason="boot")
+            # Boot-awake == Active mode (not guard/sleep): conversation is
+            # allowed. Statue boot (issue #48) deliberately does NOT start a
+            # chat — a wave or a wake-word does.
+            if statue_boot:
+                log.info("boot mode = statue — waiting for a wave or wake word "
+                         "(no chat)")
+            else:
+                self._start_conversation(reason="boot")
             # M74 — on boot (awake), wake-animate + announce the full set of
             # available wake-words and what each one does. Best-effort: a
             # failure here must never block the run loop. The subconscious we
@@ -1315,6 +1351,9 @@ class Guardian:
             # 3. Mark SLEEPING first so wake-word Sleep-only policy allows arm.
             if not self.state.transition(State.SLEEPING, reason=f"sleep:{reason}"):
                 return False
+            # Sleep excludes Statue (no wave detector while resting); the
+            # wakeword budget below also releases the pose model.
+            self._drop_statue("sleep")
             # 4. Sleep is the only mode with wake-word armed (mic path back).
             # Drop YOLO first so the TFLite pool has RAM, then arm.
             # Re-publish after arm so wake_word_armed=True (transition publish
@@ -1841,6 +1880,8 @@ class Guardian:
         while the camera patrol runs).
         """
         log.info("ENTER guard mode (wake=%s)", model_name)
+        # Guard excludes Statue (the patrol owns camera + motors).
+        self._drop_statue("guard")
         # Conversation is Active-only: hang up on every enter path (WebUI
         # Active→Guard, voice alexa, mid-interaction force). No-op when idle.
         self._stop_conversation(reason=f"enter_guard:{model_name}")
@@ -3704,6 +3745,11 @@ class Guardian:
                 if self._chat_active():
                     self.touch_activity()
                     continue
+                # Statue (issue #48) waits indefinitely for a wave or a
+                # wake-word: no idle animations, no idle -> sleep escalation.
+                if self._statue:
+                    self.touch_activity()
+                    continue
                 age = self.last_user_event_age()
                 if age <= self.t_idle_sleep_s:
                     # Active again within the window — leave idle mode if we were
@@ -3953,6 +3999,108 @@ class Guardian:
             self.touch_activity()
         except Exception:
             log.debug("wave-to-chat touch_activity failed (non-fatal)", exc_info=True)
+
+    # ---- Statue: wait for a wave or a wake-word (issue #48 amendment) -----
+
+    # After leaving Statue for a chat, don't re-enter for this long even if
+    # the chat probe still reads inactive (covers a slow conv start).
+    STATUE_RETURN_GRACE_S = 5.0
+
+    def _apply_boot_statue(self, boot_mode: str) -> bool:
+        """Boot-time Statue decision (called from run() before the listener
+        budget is chosen). Returns True iff the guardian boots into Statue —
+        i.e. boot mode 'statue' and not already SLEEPING — in which case no
+        boot conversation is started."""
+        if boot_mode != "statue" or self.state.current == State.SLEEPING:
+            return False
+        self._wait_in_statue = True
+        self._statue = True
+        self._set_pose_coexist(True)
+        log.info("statue: boot — waiting for a wave or wake word")
+        return True
+
+    @staticmethod
+    def _set_pose_coexist(allowed: bool) -> None:
+        try:
+            from ..guard.pose import set_wakeword_coexist
+            set_wakeword_coexist(allowed)
+        except Exception:
+            log.debug("pose coexist toggle failed (non-fatal)", exc_info=True)
+
+    def _statue_wait_allowed(self) -> bool:
+        """Statue may be (re-)entered: awake, not guarding, no chat, not
+        e-stopped, no look-at running. Sleep / Guard / e-stop keep their
+        exclusions."""
+        return (self.state.current not in (State.SLEEPING,)
+                and not self._guard_mode_active
+                and not self._chat_active()
+                and not self._motor_estop.is_set()
+                and not self._look_at_busy)
+
+    def _prepare_statue_budget(self) -> None:
+        """Statue holds BOTH the wake-word detectors and the small pose model:
+        drop the heavy vision (look-at YOLO-World, guard detector) but keep
+        the pose model, then claim wake-word RAM and load the detectors."""
+        self._set_pose_coexist(True)
+        self._unload_vision(keep_pose=True)
+        try:
+            from ..core.feature_budget import WAKEWORD, acquire
+            acquire(WAKEWORD)
+        except Exception:
+            log.debug("acquire wakeword budget (statue) failed (non-fatal)",
+                      exc_info=True)
+        self._load_wake_models()
+
+    def _enter_statue(self, reason: str) -> None:
+        """Enter (or re-enter) Statue: stand still, run the wave detector and
+        arm the wake-word. Caller checks :meth:`_statue_wait_allowed`."""
+        if self.state.current != State.IDLE:
+            try:
+                self.state.transition(State.IDLE, reason=f"statue:{reason}")
+            except Exception:
+                log.debug("statue: IDLE normalise failed", exc_info=True)
+        self._statue = True
+        self._prepare_statue_budget()
+        self._idle.reset()
+        self._arm_wake_word()
+        self._publish_state()
+        log.info("statue: waiting for a wave or wake word (reason=%s)", reason)
+
+    def _leave_statue(self, reason: str) -> None:
+        """Leave Statue for a chat (or an explicit body-only wake): drop the
+        wake-word detectors back to the awake vision budget. No-op when not in
+        Statue. ``_wait_in_statue`` is kept, so the chat ending returns here."""
+        if not self._statue:
+            return
+        self._statue = False
+        self._statue_left_ts = time.monotonic()
+        self._set_pose_coexist(False)
+        self._prepare_vision_budget()
+        log.info("statue: leaving (reason=%s)", reason)
+
+    def _drop_statue(self, reason: str) -> None:
+        """Sleep / Guard / e-stop: clear the Statue flag without touching the
+        RAM budget (those paths manage it themselves). ``_wait_in_statue`` is
+        kept so returning to awake-idle resumes Statue."""
+        if not self._statue:
+            return
+        self._statue = False
+        self._statue_left_ts = time.monotonic()
+        self._set_pose_coexist(False)
+        log.info("statue: suspended (%s)", reason)
+
+    def _reconcile_statue(self, now: float | None = None) -> bool:
+        """Poll-loop tick: return to Statue once a chat (or Guard) is over.
+        Returns True iff it (re-)entered Statue on this tick."""
+        if not self._wait_in_statue or self._statue:
+            return False
+        now = time.monotonic() if now is None else now
+        if now - self._statue_left_ts < self.STATUE_RETURN_GRACE_S:
+            return False
+        if not self._statue_wait_allowed():
+            return False
+        self._enter_statue("idle-again")
+        return True
 
     def _active_idle(self) -> bool:
         """True iff awake-but-idle and so eligible to self-engage: state IDLE,
@@ -4327,6 +4475,8 @@ class Guardian:
                 getattr(self.state.current, "value", self.state.current),
             )
             return
+        # A chat (wave / wake-word / WebUI / active mode) always leaves Statue.
+        self._leave_statue(reason or "conversation")
         # Talk loop owns the mic: force /listening off so wake-word cannot
         # overlap HF/VAD. Previous flag is restored in _stop_conversation.
         try:
@@ -4540,6 +4690,10 @@ class Guardian:
                 self._enforce_conversation_active_only()
             except Exception:
                 log.debug("enforce conversation gate failed", exc_info=True)
+            try:
+                self._reconcile_statue()
+            except Exception:
+                log.debug("statue reconcile failed", exc_info=True)
             try:
                 self._reconcile_wake_word_sleep_only()
             except Exception:
@@ -4793,6 +4947,8 @@ class Guardian:
                 return
 
             # Exclusive RAM: unload wake models before the ~3 GB World load.
+            # Look-at suspends Statue; the poll loop resumes it afterwards.
+            self._drop_statue("look-at")
             try:
                 self._prepare_vision_budget()
             except Exception:
@@ -5021,9 +5177,17 @@ class Guardian:
                 # wake / wake:no_conv / wake:puppet — body-only for Puppet
                 # tools pad (motors up, no chat). Default starts conversation
                 # (Active tab / legacy /wake).
-                body_only = (arg or "").lower() in (
+                # wake:statue (issue #48) — WebUI Statue pad: motors up, no
+                # chat, then wait in Statue for a wave / wake-word.
+                arg_l = (arg or "").lower()
+                statue = arg_l == "statue"
+                body_only = statue or arg_l in (
                     "no_conv", "noconv", "puppet", "body",
                 )
+                if body_only and not statue:
+                    # Explicit Puppet / body-only: Statue is no longer home.
+                    self._wait_in_statue = False
+                    self._leave_statue(f"wake:{arg_l}")
                 self.wake(
                     reason=f"request:{reason}",
                     start_conversation=not body_only,
@@ -5031,6 +5195,10 @@ class Guardian:
                 if body_only:
                     # Ensure chat is down even if it was already running.
                     self._stop_conversation(reason=f"wake_body_only:{arg}")
+                if statue:
+                    self._wait_in_statue = True
+                    if self._statue_wait_allowed():
+                        self._enter_statue("webui")
             elif action == live_contracts.VERB_KILL_MOTORS:
                 self.kill_motors(reason=f"request:{reason}")
             elif action == live_contracts.VERB_TERMINATE_CONV:
@@ -5112,6 +5280,8 @@ class Guardian:
         ok = False
         # 1) Freeze all motor-writing paths (patrol antennas, pans, finally).
         self._motor_estop.set()
+        # E-stop excludes Statue (no wave/wake-word chat while frozen).
+        self._drop_statue("estop")
         # 2) Stop guard patrol ASAP (it is the antenna driver in Guard).
         try:
             self._guard_stop.set()
@@ -5234,6 +5404,10 @@ class Guardian:
                 self.state.transition(State.IDLE, reason=f"terminate_conv:{reason}")
         except Exception:
             log.exception("terminate_conv: state normalise failed")
+        # Statue is the home posture (issue #48): hang-up goes straight back
+        # to waiting for a wave or a wake-word.
+        if self._wait_in_statue and self._statue_wait_allowed():
+            self._enter_statue(f"hang-up:{reason}")
         self._publish_state()
         return True
 

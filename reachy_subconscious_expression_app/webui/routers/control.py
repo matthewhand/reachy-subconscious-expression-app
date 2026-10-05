@@ -567,7 +567,9 @@ def register(app) -> None:
 
         ``conversation`` (default true): when false/0/no, writes ``wake:no_conv`` so
         the robot energises without starting chat (Puppet tools pad). Conversation
-        is Active-mode only.
+        is Active-mode only. With ``pad_view=statue`` it writes ``wake:statue``
+        instead: the guardian then waits in Statue for a wave or a wake-word
+        (issue #48).
         """
         try:
             truthy = str(conversation).strip().lower() in (
@@ -579,9 +581,16 @@ def register(app) -> None:
                     truthy = False
             except Exception:
                 pass
+            # Statue pad (issue #48): body-only wake that then WAITS in
+            # Statue (wave detector + wake-word) instead of plain no-chat.
+            if truthy:
+                wake_arg = None
+            elif pad_view == "statue":
+                wake_arg = "statue"
+            else:
+                wake_arg = "no_conv"
             ok = live_contracts.write_guardian_request(
-                live_contracts.VERB_WAKE,
-                arg=None if truthy else "no_conv",
+                live_contracts.VERB_WAKE, arg=wake_arg,
             )
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")

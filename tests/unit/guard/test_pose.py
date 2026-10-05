@@ -86,6 +86,24 @@ def test_respects_wakeword_ram_budget():
         feature_budget.reset()
 
 
+def test_statue_coexist_allows_load_alongside_wakeword():
+    """Issue #48 Statue: the guardian lets the pose model run alongside the
+    wake-word stack; clearing the flag restores the exclusive budget."""
+    feature_budget.reset()
+    feature_budget.acquire(feature_budget.WAKEWORD)
+    try:
+        pose.set_wakeword_coexist(True)
+        est = pose.PoseEstimator(loader=lambda w, s: (lambda f: []),
+                                 weights_resolver=lambda: "/w.pt")
+        est.primary_keypoints(object())
+        assert est.loaded is True
+        pose.set_wakeword_coexist(False)
+        assert pose._budget_allows() is False
+    finally:
+        pose.set_wakeword_coexist(False)
+        feature_budget.reset()
+
+
 def test_release_pose_model_shared(monkeypatch):
     est = pose.shared_estimator()
     assert pose.shared_estimator() is est
