@@ -94,8 +94,25 @@ def test_wave_while_idle_greets_and_enters_chat(make):
     assert greets[0].primitives == ["enthusiastic1", "welcoming1"]
     assert greets[0].intensity == 1.0                     # big + visible
     assert greets[0].announce_text                        # spoken greeting
-    acks = [d for d in drained if d.intent == "alert"]
-    assert acks and drained.index(acks[0]) < drained.index(greets[0])
+
+
+def test_chat_entry_forces_volume_100_and_restores_after(make):
+    """Every chat entry sets the speaker to 100%; chat end restores the
+    pre-chat level (e.g. night dim)."""
+    g, hook, seq = make()
+
+    class _Vol:
+        def __init__(self): self.pct, self.sets = 30, []
+        def current_percent(self): return self.pct
+        def restore_full(self): self.pct = 100; self.sets.append(100); return True
+        def set_percent(self, p): self.pct = p; self.sets.append(p); return True
+
+    g._volume = _Vol()
+    g._start_conversation(reason="wakeword")
+    assert g._volume.pct == 100
+    g._start_conversation(reason="again")                 # idempotent save
+    g._stop_conversation(reason="hang-up")
+    assert g._volume.pct == 30 and g._pre_chat_volume is None
 
 
 def test_wave_forces_volume_up(make):

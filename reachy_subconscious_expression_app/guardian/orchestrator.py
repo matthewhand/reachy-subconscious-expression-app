@@ -374,6 +374,9 @@ class Guardian:
         self._statue = False
         self._wait_in_statue = False
         self._statue_left_ts = 0.0
+        # Chat volume (issue #48): every chat entry forces the speaker to
+        # 100%; the pre-chat level is restored when the chat ends.
+        self._pre_chat_volume: int | None = None
 
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
@@ -3968,8 +3971,8 @@ class Guardian:
             actions=WaveActions(greet=self._enqueue_wave_back_desire,
                                 start_chat=self._wave_start_chat))
 
-    # Wave-back body sequence: an instant antenna ack, then two big, clearly
-    # visible greeting emotions back to back (live feedback: one welcoming1
+    # Wave-back body sequence: two big, clearly visible greeting emotions
+    # back to back, starting immediately (live feedback: one welcoming1
     # at 0.7 was too subtle to read as "it saw me").
     WAVE_BACK_PRIMITIVES = ["enthusiastic1", "welcoming1"]
 
@@ -3983,8 +3986,7 @@ class Guardian:
     )
 
     def _enqueue_wave_back_desire(self) -> None:
-        """Wave back: an instant antenna ack flick, then an energetic greet
-        sequence plus the persona's greeting line in its own voice (same
+        """Wave back: an energetic greet sequence plus the persona's greeting line in its own voice (same
         text/voice source as the wake greet; spoken only when the announce TTS
         gate is on — the chat agent's hello covers the default-off case)."""
         try:
@@ -3997,10 +3999,6 @@ class Guardian:
         voice = p.voice if p else None
         log.info("wave-to-chat: enqueue wave-back greeting (%s)",
                  "+".join(self.WAVE_BACK_PRIMITIVES))
-        try:
-            self._enqueue_wake_ack_flick()
-        except Exception:
-            log.debug("wave-to-chat ack flick failed (non-fatal)", exc_info=True)
         self.queue.enqueue(MotionDesire(
             source="reaction", intent="greet", prosody="energetic",
             intensity=1.0, duration_hint_s=4.0,
@@ -4543,6 +4541,8 @@ class Guardian:
             return
         # A chat (wave / wake-word / WebUI / active mode) always leaves Statue.
         self._leave_statue(reason or "conversation")
+        # Every chat entry: speaker to 100% so greeting + replies are audible.
+        self._chat_volume_up(reason)
         # Talk loop owns the mic: force /listening off so wake-word cannot
         # overlap HF/VAD. Previous flag is restored in _stop_conversation.
         try:
@@ -4568,6 +4568,7 @@ class Guardian:
             self.conscious.stop()
         except Exception:
             log.exception("conscious.stop failed (reason=%s)", reason)
+        self._chat_volume_restore(reason)
         try:
             from ..conscious.conv_activity import clear_conversation_activity
             clear_conversation_activity()
@@ -4588,6 +4589,66 @@ class Guardian:
         except Exception:
             log.debug("listening restore after conversation failed (reason=%s)",
                       reason, exc_info=True)
+
+    # Re-assert the chat volume once the session's audio is live (the chat
+    # audio bring-up happens seconds after conscious.start()).
+    CHAT_LIVE_TIMEOUT_S = 30.0
+
+    def _chat_volume_up(self, reason: str = "") -> None:
+        """Chat entry: remember the current level (once per chat) and force
+        the speaker to 100%. Never raises."""
+        try:
+            self._volume_fade_cancel.set()
+            if self._pre_chat_volume is None:
+                cur = self._volume.current_percent()
+                self._pre_chat_volume = int(cur) if cur is not None else -1
+            self._volume.restore_full()
+            log.info("volume: chat entry -> 100%% (reason=%s, was %s)",
+                     reason, self._pre_chat_volume)
+        except Exception:
+            log.debug("chat volume up failed (non-fatal)", exc_info=True)
+            return
+        started_at = time.time()
+        if self.CHAT_LIVE_TIMEOUT_S <= 0:
+            return
+        threading.Thread(target=self._chat_volume_reassert, args=(started_at,),
+                         name="guardian-chat-volume", daemon=True).start()
+
+    def _chat_volume_reassert(self, started_at: float) -> None:
+        """Once the chat session is live, put the speaker back to 100% if
+        anything moved it during the chat audio bring-up."""
+        from ..agents import completion_handler as ch
+        deadline = time.monotonic() + self.CHAT_LIVE_TIMEOUT_S
+        while time.monotonic() < deadline and not self._stop.is_set():
+            if not self._chat_active():
+                return
+            try:
+                live = ch.CONV_ALIVE_FILE.stat().st_mtime >= started_at - 1.0
+            except OSError:
+                live = False
+            if live:
+                try:
+                    cur = self._volume.current_percent()
+                    if cur is None or cur < 100:
+                        self._volume.restore_full()
+                        log.info("volume: chat live -> re-asserted 100%% (was %s)", cur)
+                except Exception:
+                    log.debug("chat volume re-assert failed", exc_info=True)
+                return
+            self._stop.wait(0.5)
+
+    def _chat_volume_restore(self, reason: str = "") -> None:
+        """Chat end: restore the pre-chat level (e.g. the night-volume dim or
+        an SFX mute-all 0%). No-op if no chat raised it. Never raises."""
+        prev, self._pre_chat_volume = self._pre_chat_volume, None
+        if prev is None or prev < 0 or prev >= 100:
+            return
+        try:
+            self._volume.set_percent(prev)
+            log.info("volume: chat ended -> restored pre-chat %d%% (reason=%s)",
+                     prev, reason)
+        except Exception:
+            log.debug("chat volume restore failed (non-fatal)", exc_info=True)
 
     def _enforce_conversation_active_only(self) -> None:
         """Belt-and-braces: kill chat if it is running outside Active.
