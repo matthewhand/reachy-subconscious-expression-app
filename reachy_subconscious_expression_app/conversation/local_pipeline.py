@@ -364,20 +364,33 @@ class LocalPipelineHandler(ConversationHandler):
         rms = float(np.sqrt(np.mean(samples.astype(np.float32) ** 2)))
         return rms > self._rms_threshold
 
+    @staticmethod
+    def _to_pcm16_mono(audio_data: np.ndarray) -> np.ndarray:
+        """Normalise a mic frame to 1-D int16 PCM.
+
+        ``media.get_audio_sample()`` returns float32 in [-1, 1] (often stereo
+        ``(N, 2)``). Casting float→int16 truncates every sample to 0, so VAD
+        never fires and the robot is deaf for the whole chat. Scale floats;
+        leave already-int samples alone.
+        """
+        arr = np.asarray(audio_data)
+        if arr.ndim > 1:
+            # Prefer averaging channels: (N, C) or (C, N) with C in {1,2}.
+            if arr.shape[0] in (1, 2) and arr.shape[1] > arr.shape[0]:
+                arr = arr.mean(axis=0)
+            else:
+                arr = arr.mean(axis=-1)
+        if np.issubdtype(arr.dtype, np.floating):
+            return np.clip(arr * 32767.0, -32768, 32767).astype(np.int16)
+        return np.asarray(arr, dtype=np.int16)
+
     async def receive(self, frame: AudioFrame) -> None:
         """Receive an input audio frame and accumulate speech utterances via VAD."""
         sample_rate, audio_data = frame
         if audio_data is None or len(audio_data) == 0:
             return
 
-        # Ensure 1D int16 array
-        if audio_data.ndim > 1:
-            if audio_data.shape[0] in (1, 2) and audio_data.shape[1] > audio_data.shape[0]:
-                audio_data = audio_data.mean(axis=0).astype(np.int16)
-            else:
-                audio_data = audio_data.mean(axis=-1).astype(np.int16)
-        else:
-            audio_data = np.asarray(audio_data, dtype=np.int16)
+        audio_data = self._to_pcm16_mono(audio_data)
 
         # Resample to 16kHz mono int16 if needed
         if sample_rate == 16000:
@@ -405,7 +418,7 @@ class LocalPipelineHandler(ConversationHandler):
                 if not self._is_speaking:
                     self._is_speaking = True
                     self._silence_frames = 0
-                    logger.info("Local pipeline: voice activity detected")
+                    logger.info("Local pipeline: VAD started (speech)")
                     self._current_utterance = list(self._preroll_buffer)
                     if self.deps and hasattr(self.deps, "movement_manager") and self.deps.movement_manager:
                         try:
@@ -445,8 +458,17 @@ class LocalPipelineHandler(ConversationHandler):
 
                         # Enforce min speech length (~200ms = 10 frames)
                         if len(utterance_bytes) >= 10 * self._frame_bytes:
-                            logger.info("Local pipeline: speech completed (%.2fs), transcribing with Whisper...", len(utterance_bytes) / 32000.0)
+                            dur = len(utterance_bytes) / 32000.0
+                            logger.info(
+                                "Local pipeline: utterance ended (%.2fs) — transcribing",
+                                dur,
+                            )
                             self._trigger_turn_processing(utterance_bytes)
+                        else:
+                            logger.info(
+                                "Local pipeline: utterance discarded (too short, %.0f ms)",
+                                1000.0 * len(utterance_bytes) / 32000.0,
+                            )
                 else:
                     self._preroll_buffer.append(chunk_bytes)
 
@@ -470,7 +492,10 @@ class LocalPipelineHandler(ConversationHandler):
             wav_bytes = self._pcm_to_wav(audio_bytes, sample_rate=16000)
             transcript = await self._transcribe_audio(wav_bytes)
             if not transcript or not transcript.strip():
-                logger.debug("Local pipeline: STT returned empty transcript; skipping turn.")
+                logger.info(
+                    "Local pipeline: STT returned empty transcript (%.2fs audio); skipping turn",
+                    len(audio_bytes) / 32000.0,
+                )
                 return
 
             transcript = transcript.strip()
@@ -753,6 +778,9 @@ class LocalPipelineHandler(ConversationHandler):
             return
         sentence = sentence.strip()
         logger.info("Local pipeline TTS synthesizing: %r", sentence)
+        self._tts_play_bytes = 0
+        self._tts_play_samples = 0
+        play_sr = self.SAMPLE_RATE
 
         payload = {
             "model": self._tts_model,
@@ -793,6 +821,7 @@ class LocalPipelineHandler(ConversationHandler):
                             sr = int.from_bytes(raw_buffer[24:28], "little")
                             if sr in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
                                 sample_rate = sr
+                                play_sr = sr
                         pcm_start = idx + 8
                         del raw_buffer[:pcm_start]
                         header_parsed = True
@@ -824,6 +853,22 @@ class LocalPipelineHandler(ConversationHandler):
 
                     mark_conversation_activity()
                     await self.output_queue.put((sample_rate, pcm_chunk))
+                    # Observability: prove PCM reached the play path (bytes +
+                    # duration of this chunk). Cumulative per-sentence below.
+                    n = int(pcm_chunk.size)
+                    self._tts_play_bytes = getattr(self, "_tts_play_bytes", 0) + n * 2
+                    self._tts_play_samples = getattr(self, "_tts_play_samples", 0) + n
+
+        dur = self._tts_play_samples / float(play_sr or self.SAMPLE_RATE)
+        logger.info(
+            "Local pipeline TTS queued for play: %d PCM bytes (%.2fs @ %d Hz) for %r",
+            self._tts_play_bytes, dur, int(play_sr or self.SAMPLE_RATE), sentence,
+        )
+        if self._tts_play_bytes == 0:
+            logger.warning(
+                "Local pipeline TTS produced no PCM for %r — speaker will be silent",
+                sentence,
+            )
 
     async def inject_text(self, role: str, text: str) -> None:
         """Inject user or system text directly into the conversation session."""

@@ -477,3 +477,54 @@ def test_tick_no_quiet_fn_is_safe():
     nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
     # quiet_fn unset (None) -> night tick still dims, never raises
     assert nv.NightVolumeScheduler(controller=FakeVolume()).tick(at("21:00")) == "dimmed"
+
+
+# --------------------------------------------------------------------------
+# Chat must win over night dim
+# --------------------------------------------------------------------------
+
+
+def test_night_skips_dim_while_chat_active(tmp_path):
+    """Day→night during a live chat: record phase, do NOT dim PCM."""
+    ctl = FakeVolume(current=100)
+    sched = nv.NightVolumeScheduler(
+        controller=ctl, chat_active_fn=lambda: True,
+    )
+    nv.set_config(enabled=True, start="20:15", end="07:00", volume_pct=1)
+    assert sched.tick(now=at("21:00")) == "skipped-chat"
+    assert ctl.sets == []  # never touched the mixer
+    assert ctl.current == 100
+    st = json.loads((tmp_path / "night-volume.json").read_text())
+    assert st["applied_phase"] == "night"
+    assert st["pre_night_volume"] == 100
+
+
+def test_night_redims_after_chat_when_volume_high(tmp_path):
+    """Already in night phase, chat over, PCM still at 100 → re-dim."""
+    nv.set_config(enabled=True, start="20:15", end="07:00", volume_pct=1)
+    # Seed phase as night with pre_night=100 (keep config keys — config()
+    # reads the same file, so a bare phase-only write would fall back to
+    # defaults and treat 21:30 as daytime).
+    st = json.loads((tmp_path / "night-volume.json").read_text())
+    st.update({"applied_phase": "night", "pre_night_volume": 100})
+    (tmp_path / "night-volume.json").write_text(json.dumps(st))
+    ctl = FakeVolume(current=100)
+    sched = nv.NightVolumeScheduler(
+        controller=ctl, chat_active_fn=lambda: False,
+    )
+    assert sched.tick(now=at("21:30")) == "re-dimmed"
+    assert ctl.sets == [1] and ctl.current == 1
+
+
+def test_night_noop_while_chat_holds_100(tmp_path):
+    """Already night + chat active + PCM at 100 → leave it alone."""
+    nv.set_config(enabled=True, start="20:15", end="07:00", volume_pct=1)
+    st = json.loads((tmp_path / "night-volume.json").read_text())
+    st.update({"applied_phase": "night", "pre_night_volume": 80})
+    (tmp_path / "night-volume.json").write_text(json.dumps(st))
+    ctl = FakeVolume(current=100)
+    sched = nv.NightVolumeScheduler(
+        controller=ctl, chat_active_fn=lambda: True,
+    )
+    assert sched.tick(now=at("22:00")) == "noop"
+    assert ctl.sets == []

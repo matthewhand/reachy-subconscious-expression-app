@@ -4796,9 +4796,11 @@ class Guardian:
             log.debug("listening restore after conversation failed (reason=%s)",
                       reason, exc_info=True)
 
-    # Re-assert the chat volume once the session's audio is live (the chat
-    # audio bring-up happens seconds after conscious.start()).
+    # Hold the speaker at 100% for the whole chat: re-assert every
+    # CHAT_VOLUME_REASSERT_S so night-volume (or anything else) cannot dim it.
+    # First wait up to CHAT_LIVE_TIMEOUT_S for the session audio to come up.
     CHAT_LIVE_TIMEOUT_S = 30.0
+    CHAT_VOLUME_REASSERT_S = 5.0
 
     def _chat_volume_up(self, reason: str = "") -> None:
         """Chat entry: remember the current level (once per chat) and force
@@ -4814,34 +4816,43 @@ class Guardian:
         except Exception:
             log.debug("chat volume up failed (non-fatal)", exc_info=True)
             return
-        started_at = time.time()
-        if self.CHAT_LIVE_TIMEOUT_S <= 0:
+        if self.CHAT_VOLUME_REASSERT_S <= 0 and self.CHAT_LIVE_TIMEOUT_S <= 0:
             return
+        started_at = time.time()
         threading.Thread(target=self._chat_volume_reassert, args=(started_at,),
                          name="guardian-chat-volume", daemon=True).start()
 
     def _chat_volume_reassert(self, started_at: float) -> None:
-        """Once the chat session is live, put the speaker back to 100% if
-        anything moved it during the chat audio bring-up."""
+        """Keep the speaker at 100% for the life of the chat.
+
+        Waits until the conversation heartbeat is fresh (or the live timeout
+        elapses), then re-asserts 100% every CHAT_VOLUME_REASSERT_S until the
+        chat ends. Night-volume is told to skip dimming while chat is active;
+        this loop is the belt-and-braces if anything else moves the mixer.
+        """
         from ..agents import completion_handler as ch
-        deadline = time.monotonic() + self.CHAT_LIVE_TIMEOUT_S
-        while time.monotonic() < deadline and not self._stop.is_set():
-            if not self._chat_active():
-                return
-            try:
-                live = ch.CONV_ALIVE_FILE.stat().st_mtime >= started_at - 1.0
-            except OSError:
-                live = False
-            if live:
+        live_deadline = time.monotonic() + max(0.0, self.CHAT_LIVE_TIMEOUT_S)
+        saw_live = self.CHAT_LIVE_TIMEOUT_S <= 0
+        while not self._stop.is_set() and self._chat_active():
+            if not saw_live:
                 try:
-                    cur = self._volume.current_percent()
-                    if cur is None or cur < 100:
-                        self._volume.restore_full()
-                        log.info("volume: chat live -> re-asserted 100%% (was %s)", cur)
-                except Exception:
-                    log.debug("chat volume re-assert failed", exc_info=True)
+                    saw_live = ch.CONV_ALIVE_FILE.stat().st_mtime >= started_at - 1.0
+                except OSError:
+                    saw_live = False
+                if not saw_live and time.monotonic() < live_deadline:
+                    self._stop.wait(0.5)
+                    continue
+                saw_live = True  # timeout: assert anyway while chat is up
+            try:
+                cur = self._volume.current_percent()
+                if cur is None or cur < 100:
+                    self._volume.restore_full()
+                    log.info("volume: chat live -> re-asserted 100%% (was %s)", cur)
+            except Exception:
+                log.debug("chat volume re-assert failed", exc_info=True)
+            if self.CHAT_VOLUME_REASSERT_S <= 0:
                 return
-            self._stop.wait(0.5)
+            self._stop.wait(self.CHAT_VOLUME_REASSERT_S)
 
     def _chat_volume_restore(self, reason: str = "") -> None:
         """Chat end: restore the pre-chat level (e.g. the night-volume dim or
