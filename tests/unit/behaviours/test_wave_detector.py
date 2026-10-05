@@ -144,3 +144,19 @@ def test_none_and_short_keypoints_are_safe():
 def test_min_reversals_param_respected():
     strict = WaveDetector(WaveParams(min_reversals=5))
     assert feed(strict, wave_sequence(fps=4.0, seconds=2.0)) == []
+
+
+def test_side_on_wave_with_far_shoulder_occluded_triggers():
+    """Live miss: user side-on at a desk, far (left) shoulder low-confidence.
+    The near shoulder + nose still give a midline and a scale."""
+    d = WaveDetector()
+    seq = [(t, [(x, y, (0.1 if i == 5 else c)) for i, (x, y, c) in enumerate(k)])
+           for t, k in wave_sequence(fps=4.0, seconds=5.0)]
+    assert len(feed(d, seq)) >= 1
+
+
+def test_side_on_without_nose_is_ignored():
+    d = WaveDetector()
+    seq = [(t, [(x, y, (0.1 if i in (0, 5) else c)) for i, (x, y, c) in enumerate(k)])
+           for t, k in wave_sequence(fps=4.0, seconds=5.0)]
+    assert feed(d, seq) == []

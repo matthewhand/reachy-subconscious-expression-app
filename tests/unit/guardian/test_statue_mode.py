@@ -289,3 +289,28 @@ def test_estop_excludes_statue(env):
     assert not g._statue and not g._wake_word_allowed()
     assert not g._reconcile_statue(now=1e9)
     assert not g._wave_eligible()
+
+
+def test_wave_heartbeat_logs_counts(env, caplog):
+    g, _hook = _in_statue(env)
+    g._wave_stats_reset()
+    with caplog.at_level(logging.INFO):
+        for t, _k in wave_sequence(fps=4.0, seconds=1.0):
+            g._wave_heartbeat(now=g._wave_stats_ts + 1.0)
+            g._wave_tick(now=100.0 + t)
+        assert g._wave_heartbeat(now=g._wave_stats_ts + g.WAVE_HEARTBEAT_S + 1)
+    msg = [r.getMessage() for r in caplog.records if "heartbeat" in r.getMessage()]
+    assert msg and "person=4" in msg[-1] and "hand-raised=4" in msg[-1]
+    assert "statue=True" in msg[-1]
+    assert any("hand raised" in r.getMessage() for r in caplog.records)
+
+
+def test_boot_restores_stale_listening_hold(env, monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.behaviours import listening
+    monkeypatch.setattr(listening, "PREV_FILE", tmp_path / "listening-before-chat")
+    listening.set_enabled(True)
+    listening.suspend_for_conversation()          # a chat started...
+    assert not listening.enabled()                # ...and the guardian restarted
+    assert Guardian._restore_stale_listening_hold()
+    assert listening.enabled() and not listening.held_by_conversation()
+    assert not Guardian._restore_stale_listening_hold()   # idempotent

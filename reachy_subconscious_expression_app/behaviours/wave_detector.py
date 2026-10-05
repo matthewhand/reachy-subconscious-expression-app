@@ -36,6 +36,7 @@ from typing import Optional, Sequence
 log = logging.getLogger("wave_detector")
 
 # COCO-17 keypoint indices (ultralytics pose order).
+NOSE = 0
 L_SHOULDER = 5
 R_SHOULDER = 6
 L_WRIST = 9
@@ -144,21 +145,29 @@ class WaveDetector:
                 self._raised[side] = False
             return False
         ls, rs = keypoints[L_SHOULDER], keypoints[R_SHOULDER]
-        if not (self._ok(ls) and self._ok(rs)):
+        nose = keypoints[NOSE]
+        if self._ok(ls) and self._ok(rs):
+            width = abs(float(ls[0]) - float(rs[0]))
+            mid_x = (float(ls[0]) + float(rs[0])) / 2.0
+        elif (self._ok(ls) or self._ok(rs)) and self._ok(nose):
+            # Side-on (far shoulder occluded): nose = body midline, and the
+            # near shoulder is ~half a shoulder width from it.
+            sh = ls if self._ok(ls) else rs
+            width = 2.0 * abs(float(sh[0]) - float(nose[0]))
+            mid_x = float(nose[0])
+        else:
             for side in SIDES:
                 self._raised[side] = False
             return False
-        width = abs(float(ls[0]) - float(rs[0]))
         if width < p.min_shoulder_px:
             for side in SIDES:
                 self._raised[side] = False
             return False
-        mid_x = (float(ls[0]) + float(rs[0])) / 2.0
 
         fired = False
         for side, (wi, si) in SIDES.items():
             wrist, shoulder = keypoints[wi], keypoints[si]
-            if not self._ok(wrist):
+            if not (self._ok(wrist) and self._ok(shoulder)):
                 # Unsure where the hand is: skip, keep the run alive.
                 self._raised[side] = False
                 continue

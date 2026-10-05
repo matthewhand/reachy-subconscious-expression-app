@@ -1104,6 +1104,10 @@ class Guardian:
         except Exception:
             log.exception("boot-mode read failed (non-fatal); defaulting to awake")
             _boot_mode = "awake"
+        # No chat can be live at guardian start: a "listening held by
+        # conversation" lock left by a restart mid-chat would keep the
+        # wake-word mic master switch off (deaf in Statue/Sleep). Restore it.
+        self._restore_stale_listening_hold()
         statue_boot = self._apply_boot_statue(_boot_mode)
 
         # Listener thread is always alive (mic + ambient RMS). Detectors
@@ -3914,14 +3918,22 @@ class Guardian:
     # Pacing: one pose pass every WAVE_IDLE_INTERVAL_S while no hand is up;
     # back-to-back (inference-bound, ~0.5 s on the CM4) while a hand is raised
     # so the side-to-side swings are actually sampled.
-    WAVE_IDLE_INTERVAL_S = 1.5
+    # Statue does nothing else, so sample briskly: a ~2 s wave must yield a
+    # raised-hand sample early enough for the burst to count its swings.
+    WAVE_IDLE_INTERVAL_S = 0.8
+    WAVE_HEARTBEAT_S = 30.0
     WAVE_BURST_INTERVAL_S = 0.05
 
     def _wave_loop(self) -> None:
         """Feed camera pose samples to the WaveToChatController. Best-effort:
         a tick that raises is logged and the loop continues."""
         log.info("wave-to-chat loop started")
+        self._wave_stats_reset()
         while not self._stop.is_set():
+            try:
+                self._wave_heartbeat()
+            except Exception:
+                log.debug("wave heartbeat failed", exc_info=True)
             tracking = self._chat_track_eligible()
             if tracking:
                 interval = self.CHAT_TRACK_INTERVAL_S
@@ -4079,10 +4091,60 @@ class Guardian:
             return self._wave.on_pose(None, now, enabled=True, eligible=False,
                                       cooldown_s=cfg.cooldown_s, actions=None)
         kps = self._wave_grab_keypoints()
-        return self._wave.on_pose(
+        was_raised = self._wave.detector.hand_raised
+        out = self._wave.on_pose(
             kps, now, enabled=True, eligible=True, cooldown_s=cfg.cooldown_s,
             actions=WaveActions(greet=self._enqueue_wave_back_desire,
                                 start_chat=self._wave_start_chat))
+        self._wave_note_sample(kps, was_raised)
+        return out
+
+    # ---- wave-loop heartbeat (observability) ------------------------------
+
+    def _wave_stats_reset(self) -> None:
+        self._wave_stats = {"ticks": 0, "eligible": 0, "person": 0,
+                            "shoulders": 0, "raised": 0}
+        self._wave_stats_ts = time.monotonic()
+
+    def _wave_note_sample(self, kps, was_raised: bool) -> None:
+        st = getattr(self, "_wave_stats", None)
+        if st is None:
+            return
+        st["eligible"] += 1
+        if kps is not None:
+            st["person"] += 1
+            try:
+                ok = [len(kps[i]) >= 3 and float(kps[i][2]) >= 0.4 for i in (5, 6)]
+                if any(ok):
+                    st["shoulders"] += 1
+            except Exception:
+                pass
+        raised = self._wave.detector.hand_raised
+        if raised:
+            st["raised"] += 1
+            if not was_raised:
+                log.info("wave-to-chat: hand raised — sampling fast for a wave")
+
+    def _wave_heartbeat(self, now: float | None = None) -> bool:
+        st = getattr(self, "_wave_stats", None)
+        if st is None:
+            return False
+        now = time.monotonic() if now is None else now
+        st["ticks"] += 1
+        if now - self._wave_stats_ts < self.WAVE_HEARTBEAT_S:
+            return False
+        armed = None
+        try:
+            armed = self._listener.is_armed() if self._listener is not None else None
+        except Exception:
+            pass
+        log.info("wave-to-chat heartbeat: %ds ticks=%d eligible=%d person=%d "
+                 "shoulders=%d hand-raised=%d | statue=%s chat=%s wake_armed=%s",
+                 int(now - self._wave_stats_ts), st["ticks"], st["eligible"],
+                 st["person"], st["shoulders"], st["raised"], self._statue,
+                 self._chat_active(), armed)
+        self._wave_stats_reset()
+        return True
 
     # Wave-back body sequence: two big, clearly visible greeting emotions
     # back to back, starting immediately (live feedback: one welcoming1
@@ -4186,6 +4248,17 @@ class Guardian:
     # After leaving Statue for a chat, don't re-enter for this long even if
     # the chat probe still reads inactive (covers a slow conv start).
     STATUE_RETURN_GRACE_S = 5.0
+
+    @staticmethod
+    def _restore_stale_listening_hold() -> bool:
+        try:
+            from ..behaviours import listening
+            if listening.held_by_conversation():
+                log.info("listening: stale chat hold from a previous run — restoring")
+                return bool(listening.restore_after_conversation())
+        except Exception:
+            log.debug("stale listening hold restore failed", exc_info=True)
+        return False
 
     def _apply_boot_statue(self, boot_mode: str) -> bool:
         """Boot-time Statue decision (called from run() before the listener
