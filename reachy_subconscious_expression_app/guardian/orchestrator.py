@@ -363,6 +363,12 @@ class Guardian:
         self._wave = WaveToChatController()
         self._wave_pose = None
 
+        # Chat tracking (issue #50): during a chat the same pose loop aims the
+        # body (large offsets) + head (fine) at the person. Pure controller in
+        # behaviours/chat_tracking; paused while a gesture owns the motors.
+        from ..behaviours.chat_tracking import ChatTracker
+        self._tracker = ChatTracker()
+
         # Statue (issue #48 amendment): the waiting posture. Motors up and
         # still, no chat, no idle animations / idle->sleep, camera wave
         # detector running AND the wake-word armed. A wave or a wake-word
@@ -3914,15 +3920,92 @@ class Guardian:
         a tick that raises is logged and the loop continues."""
         log.info("wave-to-chat loop started")
         while not self._stop.is_set():
-            burst = self._wave.detector.hand_raised
-            self._stop.wait(self.WAVE_BURST_INTERVAL_S if burst
+            tracking = self._chat_track_eligible()
+            if tracking:
+                interval = self.CHAT_TRACK_INTERVAL_S
+            else:
+                burst = self._wave.detector.hand_raised
+                interval = (self.WAVE_BURST_INTERVAL_S if burst
                             else self.WAVE_IDLE_INTERVAL_S)
+            self._stop.wait(interval)
             if self._stop.is_set():
                 return
             try:
-                self._wave_tick()
+                if tracking:
+                    self._chat_track_tick()
+                else:
+                    self._chat_track_release()
+                    self._wave_tick()
             except Exception:
                 log.exception("wave-to-chat tick raised; continuing")
+
+    # ---- chat tracking (issue #50) ----------------------------------------
+
+    CHAT_TRACK_INTERVAL_S = 0.1   # pose inference (~0.5 s) paces the loop
+
+    def _chat_track_eligible(self) -> bool:
+        from ..behaviours import chat_tracking
+        return (self._reachy is not None
+                and chat_tracking.enabled()
+                and self._chat_active()
+                and self.state.current not in (State.SLEEPING,)
+                and not self._guard_mode_active
+                and not self._statue
+                and not self._motor_estop.is_set()
+                and not self._look_at_busy)
+
+    def _chat_track_grab(self):
+        """One frame -> (keypoints|None, width, height)."""
+        media = getattr(self._reachy, "media", None)
+        if media is None:
+            return None, 0, 0
+        try:
+            frame = media.get_frame()
+        except Exception:
+            log.debug("chat-track: get_frame failed", exc_info=True)
+            return None, 0, 0
+        if frame is None or not hasattr(frame, "shape"):
+            return None, 0, 0
+        h, w = frame.shape[:2]
+        return self._wave_estimator().primary_keypoints(frame), w, h
+
+    def _chat_track_tick(self, now: float | None = None) -> str:
+        from ..behaviours.chat_tracking import target_from_keypoints
+        now = time.monotonic() if now is None else now
+        if self._subconscious_motor_busy.is_set():
+            self._tracker.pause(now)
+            return "busy"
+        kps, w, h = self._chat_track_grab()
+        if self._subconscious_motor_busy.is_set():   # gesture began mid-grab
+            self._tracker.pause(now)
+            return "busy"
+        cmd = self._tracker.step(target_from_keypoints(kps, w, h), now)
+        if cmd is None:
+            return "hold"
+        self._chat_track_command(cmd)
+        return cmd.reason
+
+    def _chat_track_release(self) -> None:
+        """Out of chat: if tracking left the robot turned, ease back."""
+        if not self._tracker.engaged:
+            return
+        cmd = self._tracker.release()
+        if cmd is not None and not self._motor_estop.is_set():
+            self._chat_track_command(cmd)
+
+    def _chat_track_command(self, cmd) -> None:
+        if self._reachy is None or self._motor_estop.is_set():
+            return
+        try:
+            from reachy_mini.utils import create_head_pose  # type: ignore
+            head = create_head_pose(yaw=cmd.head_yaw, pitch=cmd.head_pitch,
+                                    degrees=True)
+            log.info("chat-track: %s -> body=%.1f head_yaw=%.1f pitch=%.1f",
+                     cmd.reason, cmd.body_yaw, cmd.head_yaw, cmd.head_pitch)
+            self._reachy.goto_target(head=head, body_yaw=math.radians(cmd.body_yaw),
+                                     duration=cmd.duration)
+        except Exception:
+            log.debug("chat-track: goto failed (non-fatal)", exc_info=True)
 
     def _wave_eligible(self) -> bool:
         """Awake-but-idle in Active mode with a camera, not self-engaged by
