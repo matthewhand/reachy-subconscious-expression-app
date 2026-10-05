@@ -368,6 +368,8 @@ class Guardian:
         # behaviours/chat_tracking; paused while a gesture owns the motors.
         from ..behaviours.chat_tracking import ChatTracker
         self._tracker = ChatTracker()
+        self._track_hold_until = 0.0
+        self._wave_last_sample = (None, 0, 0)   # (keypoints, w, h) of last wave frame
 
         # Statue (issue #48 amendment): the waiting posture. Motors up and
         # still, no chat, no idle animations / idle->sleep, camera wave
@@ -3985,9 +3987,33 @@ class Guardian:
         self._chat_track_command(cmd)
         return cmd.reason
 
+    TRACK_ORIENT_HOLD_S = 20.0
+
+    def _chat_track_orient(self) -> None:
+        """Wave: FIRST turn the torso to the waver (blocking, ~0.9 s), before
+        the greeting gesture; head tracking keeps them in view in the chat."""
+        from ..behaviours import chat_tracking
+        if (not chat_tracking.enabled() or self._reachy is None
+                or self._motor_estop.is_set()):
+            return
+        kps, w, h = self._wave_last_sample
+        now = time.monotonic()
+        cmd = self._tracker.orient(chat_tracking.target_from_keypoints(kps, w, h), now)
+        if cmd is None:
+            return
+        # The chat may not report active for a moment: don't let the loop's
+        # out-of-chat release swing the body straight back.
+        self._track_hold_until = now + self.TRACK_ORIENT_HOLD_S
+        self._chat_track_command(cmd)
+        rest = cmd.duration - (time.monotonic() - now)
+        if rest > 0:
+            self._stop.wait(rest)
+
     def _chat_track_release(self) -> None:
         """Out of chat: if tracking left the robot turned, ease back."""
         if not self._tracker.engaged:
+            return
+        if time.monotonic() < self._track_hold_until:
             return
         cmd = self._tracker.release()
         if cmd is not None and not self._motor_estop.is_set():
@@ -4034,7 +4060,11 @@ class Guardian:
             return None
         if frame is None:
             return None
-        return self._wave_estimator().primary_keypoints(frame)
+        kps = self._wave_estimator().primary_keypoints(frame)
+        shape = getattr(frame, "shape", None)
+        if shape is not None and len(shape) >= 2:
+            self._wave_last_sample = (kps, shape[1], shape[0])
+        return kps
 
     def _wave_tick(self, now: float | None = None) -> str:
         """One wave-to-chat step; returns the controller outcome."""
@@ -4080,6 +4110,10 @@ class Guardian:
         text = (p.greeting if p and getattr(p, "greeting", None)
                 else _next_wake_greeting())
         voice = p.voice if p else None
+        try:
+            self._chat_track_orient()
+        except Exception:
+            log.debug("chat-track: orient failed (non-fatal)", exc_info=True)
         log.info("wave-to-chat: enqueue wave-back greeting (%s)",
                  "+".join(self.WAVE_BACK_PRIMITIVES))
         self.queue.enqueue(MotionDesire(

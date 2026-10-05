@@ -197,6 +197,27 @@ class ChatTracker:
             return None
         return self._cmd(f"track {target.kind} nx={target.nx:+.2f} ny={target.ny:+.2f}")
 
+    ORIENT_DURATION_S = 0.9
+
+    def orient(self, target: Optional[Target], now: float) -> Optional[TrackCommand]:
+        """Engagement (a wave): turn the whole torso to face the person in one
+        move, head centred on the body; fine head tracking takes over after.
+        Re-asserted (resync) after the greeting gesture, which may swing the
+        body back."""
+        self.reset()
+        if target is None:
+            return None
+        yaw_err = -target.nx * self.hfov / 2.0
+        pitch_err = target.ny * self.vfov / 2.0
+        self.gaze = self.body = _clip(yaw_err, -self.MAX_BODY_DEG, self.MAX_BODY_DEG)
+        self.pitch = _clip(self.GAIN * pitch_err, self.PITCH_MIN, self.PITCH_MAX)
+        self.last_seen = now
+        if not self.engaged:
+            return None
+        self._resync = True
+        return self._cmd(f"orient body to {target.kind} nx={target.nx:+.2f}",
+                         duration=self.ORIENT_DURATION_S)
+
     def release(self) -> Optional[TrackCommand]:
         """Chat over: one smooth move back to neutral (if off neutral)."""
         was = self.engaged

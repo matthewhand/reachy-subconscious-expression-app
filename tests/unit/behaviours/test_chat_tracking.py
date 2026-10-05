@@ -6,6 +6,7 @@ from __future__ import annotations
 from reachy_subconscious_expression_app.behaviours.chat_tracking import (
     ChatTracker, Target, target_from_keypoints,
 )
+from tests.unit.guardian.test_statue_mode import env  # noqa: F401  (fixture)
 
 
 def _kps(face=None, shoulders=None, n=17):
@@ -100,3 +101,48 @@ def test_release_returns_neutral_once():
     cmd = tr.release()
     assert cmd.reason == "release" and cmd.body_yaw == 0.0 and cmd.head_yaw == 0.0
     assert tr.release() is None
+
+
+# ---- orient on wave: torso first ----------------------------------------
+
+def test_orient_turns_whole_body_head_centred_then_resyncs():
+    tr = ChatTracker()
+    cmd = tr.orient(Target(0.8, 0.0, "face"), 0.0)          # person to the right
+    assert cmd.body_yaw < -20 and cmd.head_yaw == cmd.body_yaw
+    assert cmd.duration == tr.ORIENT_DURATION_S
+    again = tr.step(None, 5.0)                               # after the gesture
+    assert again.reason == "resync" and again.body_yaw == cmd.body_yaw
+
+
+def test_orient_without_person_does_nothing():
+    tr = ChatTracker()
+    assert tr.orient(None, 0.0) is None and not tr.engaged
+
+
+def test_guardian_wave_turns_body_before_greeting(env, monkeypatch):
+    import reachy_mini.utils as ru
+    from tests.unit.guardian import test_statue_mode as tsm
+
+    monkeypatch.setattr(ru, "create_head_pose", lambda **k: dict(k), raising=False)
+    g, _hook = tsm._in_statue(env)
+    events = []
+
+    class _Rec:
+        media = None
+
+        def goto_target(self, **kw):
+            events.append(("goto", kw["body_yaw"], kw["duration"]))
+
+    g._reachy = _Rec()
+    real_enqueue = g.queue.enqueue
+    monkeypatch.setattr(g.queue, "enqueue",
+                        lambda d: (events.append(("desire",)), real_enqueue(d))[1])
+    monkeypatch.setattr(g._stop, "wait", lambda *_a, **_k: False)
+    kps = [(0.0, 0.0, 0.0)] * 17
+    kps[0] = (600.0, 200.0, 0.9)                             # face far right
+    g._wave_last_sample = (kps, 640, 480)
+    g._enqueue_wave_back_desire()
+    assert events[0][0] == "goto" and events[0][1] < 0       # turned right first
+    assert ("desire",) in events[1:]
+    g._chat_track_release()                                  # chat not active yet
+    assert [e for e in events if e[0] == "goto"] == [events[0]]   # hold: no swing back
