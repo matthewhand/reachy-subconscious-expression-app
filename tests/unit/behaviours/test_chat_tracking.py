@@ -119,7 +119,7 @@ def test_orient_without_person_does_nothing():
     assert tr.orient(None, 0.0) is None and not tr.engaged
 
 
-def test_guardian_wave_turns_body_before_greeting(env, monkeypatch):
+def test_guardian_wave_turns_body_before_greeting(env, monkeypatch):  # noqa: F811
     import reachy_mini.utils as ru
     from tests.unit.guardian import test_statue_mode as tsm
 
