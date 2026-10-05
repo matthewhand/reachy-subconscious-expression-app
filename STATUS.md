@@ -36,6 +36,11 @@ Last updated: 2026-08-27
 
 ## Recent milestones
 
+### 2026-10-05 — Wave to chat (issue #48)
+- Awake-but-idle in Active, a person waving at the camera (wrist above shoulder, swinging side to side) makes Mini wave back with its greeting and start a chat — like a wake-word summon. Never in Sleep / Guard / mid-chat.
+- Settings → Behaviour → **Wave to chat** (default ON; cooldown 30 s, also after a chat ends so a goodbye wave doesn't restart it; "waves needed" 2). Read live.
+- Pose pass is `yolov8n-pose` at imgsz 256 (~0.5 s/frame on the CM4): one sample every 1.5 s, back-to-back only while a hand is raised. **Needs `yolov8n-pose.pt` on disk** (`$REACHY_POSE_WEIGHTS`, repo root, `~/reachy-boot`, or `~/.cache/ultralytics`); without it the feature logs once and stays inert — no runtime download.
+
 ### 2026-08-14 — Leave Sleep looking ahead
 - Exiting Sleep (Active / Guard / Puppet) stands Mini upright, facing forward (SDK home, yaw 0). Not the chin-down cradle, not the 20° wake-up roll. Avatar rises the same way.
 
