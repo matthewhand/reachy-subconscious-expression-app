@@ -1,0 +1,152 @@
+"""On-board speech-to-text for the local conversation pipeline.
+
+``faster-whisper`` (CTranslate2) running on the robot's own CPU: no network
+hop, so a turn's STT latency is bounded and predictable even when the remote
+Whisper services are down. The model is loaded lazily, once per process, and
+kept warm across chat sessions (the folded conv loop restarts per chat, the
+guardian process does not).
+
+Config (env, read at use time):
+
+* ``LOCAL_STT_MODE``            ``auto`` (default) | ``onboard`` | ``remote``.
+  ``auto`` = on-board first, remote endpoints only if on-board is unavailable
+  or fails. ``onboard`` = never call the network. ``remote`` = the historical
+  HTTP-only behaviour.
+* ``LOCAL_STT_ONBOARD_MODEL``   faster-whisper model name (default ``tiny.en``: measured ~2x
+  faster than base.en on the Pi under live load, accuracy fine for chat).
+* ``LOCAL_STT_ONBOARD_THREADS`` CPU threads for CTranslate2 (default 4).
+* ``LOCAL_STT_ONBOARD_ALLOW_DOWNLOAD`` ``1`` lets faster-whisper fetch a model
+  that is not in the local HF cache. Default off: no runtime downloads — a
+  missing model makes on-board unavailable (``auto`` then uses remote).
+
+The model loader is injectable so tests never import ctranslate2.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from typing import Any, Callable, Optional
+
+import numpy as np
+
+log = logging.getLogger("conversation.onboard_stt")
+
+MODE_ENV = "LOCAL_STT_MODE"
+MODEL_ENV = "LOCAL_STT_ONBOARD_MODEL"
+THREADS_ENV = "LOCAL_STT_ONBOARD_THREADS"
+DOWNLOAD_ENV = "LOCAL_STT_ONBOARD_ALLOW_DOWNLOAD"
+
+MODES = ("auto", "onboard", "remote")
+DEFAULT_MODE = "auto"
+DEFAULT_MODEL = "tiny.en"
+DEFAULT_THREADS = 4
+
+
+def stt_mode() -> str:
+    """``auto`` | ``onboard`` | ``remote`` (unknown values -> ``auto``)."""
+    v = (os.environ.get(MODE_ENV) or DEFAULT_MODE).strip().lower()
+    return v if v in MODES else DEFAULT_MODE
+
+
+def _env_threads() -> int:
+    try:
+        return max(1, int(os.environ.get(THREADS_ENV, DEFAULT_THREADS)))
+    except ValueError:
+        return DEFAULT_THREADS
+
+
+def _default_loader(model_name: str, threads: int, local_only: bool) -> Any:
+    from faster_whisper import WhisperModel  # heavy, deferred
+
+    log.info("on-board STT: loading faster-whisper %s (int8, cpu, threads=%d, "
+             "local_only=%s)", model_name, threads, local_only)
+    return WhisperModel(model_name, device="cpu", compute_type="int8",
+                        cpu_threads=threads, local_files_only=local_only)
+
+
+class OnboardWhisper:
+    """Lazy, thread-safe faster-whisper wrapper. ``transcribe_pcm16`` returns
+    the text, or None when on-board STT is unavailable (missing package or
+    model, load failure) so callers can fall back."""
+
+    def __init__(self, model_name: Optional[str] = None, *,
+                 loader: Optional[Callable[[str, int, bool], Any]] = None) -> None:
+        self.model_name = model_name or os.environ.get(MODEL_ENV) or DEFAULT_MODEL
+        self._loader = loader or _default_loader
+        self._model: Any = None
+        self._failed = False
+        self._lock = threading.Lock()
+
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    @property
+    def available(self) -> bool:
+        return not self._failed
+
+    def _ensure(self) -> bool:
+        if self._model is not None:
+            return True
+        if self._failed:
+            return False
+        with self._lock:
+            if self._model is not None:
+                return True
+            local_only = os.environ.get(DOWNLOAD_ENV, "0").strip() not in ("1", "true", "yes")
+            t0 = time.monotonic()
+            try:
+                self._model = self._loader(self.model_name, _env_threads(), local_only)
+            except Exception:
+                log.warning("on-board STT unavailable (model %s) — remote STT only",
+                            self.model_name, exc_info=True)
+                self._failed = True
+                return False
+            log.info("on-board STT: %s ready in %.1fs", self.model_name,
+                     time.monotonic() - t0)
+        return True
+
+    def warm(self) -> bool:
+        """Load the model now (call off the audio path, e.g. a thread)."""
+        return self._ensure()
+
+    def transcribe_pcm16(self, pcm: bytes, sample_rate: int = 16000) -> Optional[str]:
+        """16-bit mono PCM -> text ('' for silence), or None if unavailable."""
+        if not self._ensure():
+            return None
+        if sample_rate != 16000:
+            log.warning("on-board STT expects 16 kHz audio, got %d", sample_rate)
+        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        t0 = time.monotonic()
+        segments, _info = self._model.transcribe(
+            audio, language="en", beam_size=1, best_of=1, temperature=0.0,
+            condition_on_previous_text=False, vad_filter=False,
+            without_timestamps=True)
+        text = " ".join(s.text.strip() for s in segments).strip()
+        log.info("on-board STT: %.1fs audio -> %d chars in %.2fs",
+                 len(audio) / 16000.0, len(text), time.monotonic() - t0)
+        return text
+
+
+_shared: Optional[OnboardWhisper] = None
+_shared_lock = threading.Lock()
+
+
+def shared() -> OnboardWhisper:
+    """Process-wide instance (kept warm across chat sessions)."""
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = OnboardWhisper()
+        return _shared
+
+
+def warm_in_background() -> None:
+    """Start loading the shared model in a daemon thread (no-op once loaded)."""
+    inst = shared()
+    if inst.loaded or not inst.available:
+        return
+    threading.Thread(target=inst.warm, name="onboard-stt-warm", daemon=True).start()

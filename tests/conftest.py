@@ -316,6 +316,22 @@ def _isolate_credentials_env_file(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _onboard_stt_unavailable_by_default(monkeypatch):
+    """On-board STT (faster-whisper) is installed on the robot: never load the
+    real model in tests. Default to an instance that reports unavailable, so
+    LOCAL_STT_MODE=auto falls through to the (mocked) remote path exactly as
+    before; on-board tests inject their own fake loader."""
+    from reachy_subconscious_expression_app.conversation import onboard_stt
+
+    def _no_model(*_a, **_k):
+        raise RuntimeError("on-board STT disabled in tests")
+
+    monkeypatch.setattr(onboard_stt, "_shared",
+                        onboard_stt.OnboardWhisper("test", loader=_no_model))
+    monkeypatch.delenv(onboard_stt.MODE_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_conv_inject_and_pre_prompt_files(monkeypatch, tmp_path):
     """Redirect the conv-inject inbox, conv-alive heartbeat and M21.5
     pre-prompt store into the test's tmp dir (M20 reader close-out).

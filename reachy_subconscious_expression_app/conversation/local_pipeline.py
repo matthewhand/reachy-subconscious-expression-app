@@ -2,7 +2,8 @@
 
 Implements ConversationHandler connecting:
   1. Audio Input & VAD (webrtcvad / RMS fallback)
-  2. STT via Whisper transcription service (primary + fallback)
+  2. STT: on-board faster-whisper (default ``LOCAL_STT_MODE=auto``) with the
+     remote Whisper services (primary + fallback) as backup — see onboard_stt
   3. LLM via local OpenAI-compatible chat completion service (streaming)
   4. TTS via Breeze TTS on audio.cpp-hub (streaming 24kHz PCM)
 """
@@ -42,6 +43,8 @@ try:
     import webrtcvad
 except ImportError:
     webrtcvad = None
+
+from . import onboard_stt
 
 logger = logging.getLogger(__name__)
 
@@ -294,12 +297,17 @@ class LocalPipelineHandler(ConversationHandler):
     async def start_up(self) -> None:
         """Start the local pipeline handler."""
         self._running = True
+        stt_mode = onboard_stt.stt_mode()
         logger.info(
-            "LocalPipelineHandler starting up (STT=%s, LLM=%s, TTS=%s)",
+            "LocalPipelineHandler starting up (STT mode=%s, remote=%s, LLM=%s, TTS=%s)",
+            stt_mode,
             self._stt_url,
             self._llm_url,
             self._tts_url,
         )
+        if stt_mode != "remote":
+            # Load (or keep) the on-board model warm off the audio path.
+            onboard_stt.warm_in_background()
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=10.0)
@@ -494,6 +502,35 @@ class LocalPipelineHandler(ConversationHandler):
         return buf.getvalue()
 
     async def _transcribe_audio(self, wav_bytes: bytes) -> str:
+        """Transcribe one utterance per ``LOCAL_STT_MODE``.
+
+        ``auto`` (default): on-board faster-whisper first — no network hop, so
+        latency is bounded even when the remote services are down (a dead
+        primary otherwise costs a connect timeout on every turn) — then the
+        remote endpoints only if on-board is unavailable or fails.
+        ``onboard``: never touch the network. ``remote``: HTTP only.
+        """
+        mode = onboard_stt.stt_mode()
+        if mode in ("auto", "onboard"):
+            text = await self._transcribe_onboard(wav_bytes)
+            if text is not None:
+                return text
+            if mode == "onboard":
+                return ""
+        return await self._transcribe_remote(wav_bytes)
+
+    async def _transcribe_onboard(self, wav_bytes: bytes) -> Optional[str]:
+        """On-board STT; None when unavailable/failed (caller may fall back)."""
+        try:
+            with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+                rate = wf.getframerate()
+                pcm = wf.readframes(wf.getnframes())
+            return await asyncio.to_thread(onboard_stt.shared().transcribe_pcm16, pcm, rate)
+        except Exception as e:
+            logger.warning("On-board STT failed: %s", e, exc_info=True)
+            return None
+
+    async def _transcribe_remote(self, wav_bytes: bytes) -> str:
         """Transcribe WAV audio with primary Whisper endpoint and fallback."""
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(
