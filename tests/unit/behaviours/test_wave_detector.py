@@ -120,7 +120,7 @@ def test_lowering_the_hand_breaks_the_run():
         (0.0, pose(r_wrist=(190, 120))),
         (0.5, pose(r_wrist=(270, 120))),
         (1.0, pose(r_wrist=(190, 120))),   # 1 reversal
-        (1.5, pose(r_wrist=(230, 300))),   # hand down -> reset
+        (1.5, pose(r_wrist=(230, 340))),   # hand well down -> reset
         (2.0, pose(r_wrist=(270, 120))),
         (2.5, pose(r_wrist=(190, 120))),   # only 0 reversals in new run
     ]
@@ -160,3 +160,45 @@ def test_side_on_without_nose_is_ignored():
     seq = [(t, [(x, y, (0.1 if i in (0, 5) else c)) for i, (x, y, c) in enumerate(k)])
            for t, k in wave_sequence(fps=4.0, seconds=5.0)]
     assert feed(d, seq) == []
+
+
+# ---- live-dump regressions (anonymised numbers, issue #48) -------------------
+
+from tests.unit.behaviours.wave_live_fixtures import desk_wave_sequence  # noqa: E402
+
+
+def test_real_desk_wave_at_shoulder_height_fires():
+    """Live miss: the wrist waved AROUND shoulder height (not above it) and
+    zig-zagged mostly vertically; sampled at only ~1 Hz it must still fire."""
+    fired = feed(WaveDetector(), desk_wave_sequence())
+    assert fired and 9.0 < fired[0] < 19.0
+
+
+def test_real_resting_hands_at_desk_never_raise_or_fire():
+    for lo, hi in ((0.0, 9.0), (19.0, 30.0)):
+        d = WaveDetector()
+        for t, kps in desk_wave_sequence(lo, hi):
+            assert d.update(kps, t) is False
+            assert d.hand_raised is False, t
+
+
+def test_elbow_stands_in_when_wrist_out_of_frame():
+    """Wrist raised out of the top of the frame (low conf): an elbow above the
+    shoulder line, swinging, still reads as a wave."""
+    d = WaveDetector()
+    seq = []
+    for t, kps in wave_sequence(fps=2.0, seconds=4.0):
+        k = list(kps)
+        x = k[10][0]
+        k[10] = (x, 0.0, 0.05)
+        k[8] = (x, 180.0, 0.8)
+        seq.append((t, k))
+    assert feed(d, seq)
+
+
+def test_drinking_glass_to_mouth_does_not_fire():
+    """Hand from desk to mouth, held, then back down out of the zone."""
+    path = [(380, 330), (330, 240), (300, 170), (302, 168), (299, 171),
+            (330, 240), (380, 340), (380, 340)]
+    seq = [(i * 0.6, pose(l_wrist=xy)) for i, xy in enumerate(path)]
+    assert feed(WaveDetector(), seq) == []

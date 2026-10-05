@@ -2,8 +2,10 @@
 
 Wraps ultralytics ``yolov8n-pose`` (same ultralytics stack as the guard's
 ``yolov8n``) and returns the COCO-17 keypoints of the PRIMARY person (largest
-box) in a BGR frame. Inference runs at a small ``imgsz`` (default 256) to stay
-around 0.5 s per frame on the Pi CM4.
+box) in a BGR frame. Inference runs at ``imgsz`` 320 (``$REACHY_POSE_IMGSZ``
+overrides): ~0.6 s per frame on the loaded Pi CM4. Live dumps showed 256 is
+too coarse for a 1280x720 frame — it snapped a waving wrist back onto its
+resting position, so the wave was never seen raised.
 
 * Weights resolve to an existing local file only — ``$REACHY_POSE_WEIGHTS``,
   then the repo root, ``~/reachy-boot``, ``~/.cache/ultralytics``. There is NO
@@ -12,7 +14,7 @@ around 0.5 s per frame on the Pi CM4.
 * Honours the RAM ``feature_budget``: refuses to load while Sleep holds the
   wake-word stack. :func:`release_pose_model` drops the weights on Sleep. The
   one exception is Statue (issue #48): the guardian calls
-  :func:`set_wakeword_coexist` so this small model (yolov8n-pose at imgsz 256) may run alongside
+  :func:`set_wakeword_coexist` so this small model (yolov8n-pose) may run alongside
   the wake-word detectors while it waits for a wave OR a wake-word.
 * The model loader is injectable so tests never import torch/ultralytics.
 """
@@ -29,7 +31,23 @@ log = logging.getLogger("guard_pose")
 
 POSE_WEIGHTS_NAME = "yolov8n-pose.pt"
 POSE_WEIGHTS_ENV = "REACHY_POSE_WEIGHTS"
-DEFAULT_IMGSZ = 256
+POSE_IMGSZ_ENV = "REACHY_POSE_IMGSZ"
+DEFAULT_IMGSZ = 320
+
+
+def configured_imgsz() -> int:
+    """``$REACHY_POSE_IMGSZ`` (a multiple of 32 in 128..640) or the default."""
+    raw = os.environ.get(POSE_IMGSZ_ENV, "").strip()
+    if raw:
+        try:
+            v = int(raw)
+        except ValueError:
+            v = 0
+        if 128 <= v <= 640 and v % 32 == 0:
+            return v
+        log.warning("guard.pose: ignoring %s=%r (want a multiple of 32 in 128..640)",
+                    POSE_IMGSZ_ENV, raw)
+    return DEFAULT_IMGSZ
 
 _KNOWN_LOCATIONS: tuple[Path, ...] = (
     Path(__file__).resolve().parents[2] / POSE_WEIGHTS_NAME,
@@ -110,10 +128,10 @@ class PoseEstimator:
 
     def __init__(self, loader: Optional[Callable[[str, int], Callable]] = None,
                  weights_resolver: Callable[[], Optional[str]] = resolve_pose_weights,
-                 imgsz: int = DEFAULT_IMGSZ) -> None:
+                 imgsz: Optional[int] = None) -> None:
         self._loader = loader or _default_loader
         self._resolve = weights_resolver
-        self._imgsz = imgsz
+        self._imgsz = configured_imgsz() if imgsz is None else int(imgsz)
         self._infer: Optional[Callable] = None
         self._lock = threading.Lock()
         self._unavailable_logged = False

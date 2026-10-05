@@ -3915,14 +3915,27 @@ class Guardian:
 
     # ---- wave-to-chat (issue #48) -----------------------------------------
 
-    # Pacing: one pose pass every WAVE_IDLE_INTERVAL_S while no hand is up;
-    # back-to-back (inference-bound, ~0.5 s on the CM4) while a hand is raised
-    # so the side-to-side swings are actually sampled.
-    # Statue does nothing else, so sample briskly: a ~2 s wave must yield a
-    # raised-hand sample early enough for the burst to count its swings.
+    # Pacing: one pose pass every WAVE_IDLE_INTERVAL_S while nobody is seen,
+    # every WAVE_PERSON_INTERVAL_S while a person is in view, and back-to-back
+    # (inference-bound: ~0.6 s at imgsz 320 on the loaded CM4, i.e. ~1.6 Hz)
+    # while a hand is raised AND for WAVE_BURST_HOLD_S after the last raised
+    # sample, so one blurred / mislocated wrist mid-wave doesn't drop the loop
+    # back to slow sampling and lose the swings.
     WAVE_IDLE_INTERVAL_S = 0.8
+    WAVE_PERSON_INTERVAL_S = 0.3
     WAVE_HEARTBEAT_S = 30.0
-    WAVE_BURST_INTERVAL_S = 0.05
+    WAVE_BURST_INTERVAL_S = 0.0
+    WAVE_BURST_HOLD_S = 3.0
+
+    def _wave_interval(self, now: float | None = None) -> float:
+        """Sleep before the next wave-loop pose pass (see pacing above)."""
+        now = time.monotonic() if now is None else now
+        if (self._wave.detector.hand_raised
+                or now < getattr(self, "_wave_burst_until", 0.0)):
+            return self.WAVE_BURST_INTERVAL_S
+        if getattr(self, "_wave_person_seen", False):
+            return self.WAVE_PERSON_INTERVAL_S
+        return self.WAVE_IDLE_INTERVAL_S
 
     def _wave_loop(self) -> None:
         """Feed camera pose samples to the WaveToChatController. Best-effort:
@@ -3938,9 +3951,7 @@ class Guardian:
             if tracking:
                 interval = self.CHAT_TRACK_INTERVAL_S
             else:
-                burst = self._wave.detector.hand_raised
-                interval = (self.WAVE_BURST_INTERVAL_S if burst
-                            else self.WAVE_IDLE_INTERVAL_S)
+                interval = self._wave_interval()
             self._stop.wait(interval)
             if self._stop.is_set():
                 return
@@ -4096,7 +4107,7 @@ class Guardian:
             kps, now, enabled=True, eligible=True, cooldown_s=cfg.cooldown_s,
             actions=WaveActions(greet=self._enqueue_wave_back_desire,
                                 start_chat=self._wave_start_chat))
-        self._wave_note_sample(kps, was_raised)
+        self._wave_note_sample(kps, was_raised, now)
         return out
 
     # ---- wave-loop heartbeat (observability) ------------------------------
@@ -4106,7 +4117,12 @@ class Guardian:
                             "shoulders": 0, "raised": 0}
         self._wave_stats_ts = time.monotonic()
 
-    def _wave_note_sample(self, kps, was_raised: bool) -> None:
+    def _wave_note_sample(self, kps, was_raised: bool,
+                          now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        self._wave_person_seen = kps is not None
+        if self._wave.detector.hand_raised:
+            self._wave_burst_until = now + self.WAVE_BURST_HOLD_S
         st = getattr(self, "_wave_stats", None)
         if st is None:
             return

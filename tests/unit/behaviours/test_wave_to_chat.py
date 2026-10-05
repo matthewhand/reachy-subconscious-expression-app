@@ -11,7 +11,7 @@ def test_defaults_when_missing():
     assert not w.WAVE_TO_CHAT_FILE.exists()
     cfg = w.config()
     assert cfg == w.DEFAULTS
-    assert cfg.enabled is True and cfg.cooldown_s == 30.0 and cfg.min_waves == 2
+    assert cfg.enabled is True and cfg.cooldown_s == 30.0 and cfg.min_waves == 1
     assert w.enabled() is True
 
 

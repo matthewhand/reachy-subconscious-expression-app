@@ -20,6 +20,11 @@ def pose(*, r_wrist=(300.0, 300.0), l_wrist=(350.0, 320.0), conf=0.9,
     kps[6] = (*R_SHOULDER_XY, sc)
     kps[9] = (*l_wrist, wc)
     kps[10] = (*r_wrist, wc)
+    # Elbows: below the shoulders; under a raised wrist (forearm up), else
+    # midway down a lowered arm.
+    for ei, (wx, wy), sx in ((7, l_wrist, L_SHOULDER_XY[0]), (8, r_wrist, R_SHOULDER_XY[0])):
+        ey = 230.0 if wy < 200.0 else (200.0 + wy) / 2.0
+        kps[ei] = ((wx + sx) / 2.0, ey, sc)
     return kps
 
 

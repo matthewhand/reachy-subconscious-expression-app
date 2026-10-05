@@ -616,7 +616,7 @@ def test_section_assignment_is_the_documented_mapping():
 
 def test_wave_to_chat_in_snapshot_default_on():
     s = next(x for x in reg.snapshot() if x["key"] == "wave_to_chat")
-    assert s["value"] == {"enabled": True, "cooldown_s": 30.0, "min_waves": 2}
+    assert s["value"] == {"enabled": True, "cooldown_s": 30.0, "min_waves": 1}
     assert [f["name"] for f in s["fields"]] == ["enabled", "cooldown_s", "min_waves"]
     assert s["section"] == "behaviour"
 

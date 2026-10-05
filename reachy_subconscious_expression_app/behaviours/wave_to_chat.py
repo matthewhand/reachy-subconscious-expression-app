@@ -36,7 +36,7 @@ log = logging.getLogger("wave_to_chat")
 
 DEFAULT_ENABLED = True
 DEFAULT_COOLDOWN_S = 30.0
-DEFAULT_MIN_WAVES = 2          # direction reversals needed (see WaveParams)
+DEFAULT_MIN_WAVES = 1          # direction reversals needed (see WaveParams)
 MIN_WAVES_RANGE = (1, 6)
 
 WAVE_TO_CHAT_FILE: Path = persistent_path("REACHY_WAVE_TO_CHAT_FILE", "wave-to-chat")
