@@ -160,6 +160,11 @@ def _isolate_wave_to_chat(monkeypatch, tmp_path):
     monkeypatch.delenv("REACHY_POSE_WEIGHTS", raising=False)
     monkeypatch.setattr(pose, "_shared", None)
     monkeypatch.setattr(pose, "_wakeword_coexist", False)
+    # The wave hello waits for the live chat session in a background thread;
+    # under test, check once synchronously so no thread outlives the
+    # tmp-path monkeypatches (it must never write the live conv inbox).
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    monkeypatch.setattr(Guardian, "WAVE_HELLO_TIMEOUT_S", 0.0)
 
 
 @pytest.fixture(autouse=True)

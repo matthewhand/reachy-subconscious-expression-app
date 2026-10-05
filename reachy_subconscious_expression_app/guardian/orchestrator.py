@@ -991,9 +991,10 @@ class Guardian:
     def _reconcile_wake_arm_for_conversation(self) -> None:
         """Folded-app wake-word lockout while awake.
 
-        Wake-word is Sleep-mode only. While awake (Active / Guard / Puppet /
+        Wake-word is Sleep/Statue only. While awake (Active / Guard / Puppet /
         mid-chat) this tick **only disarms** — it never re-arms when chat goes
-        quiet. Re-arm happens solely via ``sleep()`` / Sleep-policy reconcile.
+        quiet. Statue (issue #48) is exempt: it keeps the wake-word armed.
+        Re-arm happens solely via ``sleep()`` / Sleep-policy reconcile.
 
         Opt-in (``manage_wake_for_conversation``): the standalone guardian keeps
         historical wake()/sleep() arming; only the folded app enables this.
@@ -1001,6 +1002,10 @@ class Guardian:
         if not self._manage_wake_for_conv:
             return
         if self._listener is None or self.state.current == State.SLEEPING:
+            return
+        # Statue (issue #48) is the one awake state that keeps the wake-word
+        # armed — don't fight the Statue arm every supervisor tick.
+        if self._wake_word_allowed():
             return
         try:
             from ..behaviours import listening
@@ -3963,9 +3968,25 @@ class Guardian:
             actions=WaveActions(greet=self._enqueue_wave_back_desire,
                                 start_chat=self._wave_start_chat))
 
+    # Wave-back body sequence: an instant antenna ack, then two big, clearly
+    # visible greeting emotions back to back (live feedback: one welcoming1
+    # at 0.7 was too subtle to read as "it saw me").
+    WAVE_BACK_PRIMITIVES = ["enthusiastic1", "welcoming1"]
+
+    # Spoken hello: subconscious announce TTS is master-gated OFF by default
+    # (WIP voice mismatch), so the hello comes from the chat agent itself — a
+    # user-role conv-inject line once the new session is live.
+    WAVE_HELLO_TIMEOUT_S = 30.0
+    WAVE_HELLO_PROMPT = (
+        "(Someone just waved at you to start a conversation. Greet them warmly "
+        "in one short sentence, then ask what they would like to talk about.)"
+    )
+
     def _enqueue_wave_back_desire(self) -> None:
-        """Wave back: an energetic greet gesture plus the persona's greeting
-        line in its own voice (same text/voice source as the wake greet)."""
+        """Wave back: an instant antenna ack flick, then an energetic greet
+        sequence plus the persona's greeting line in its own voice (same
+        text/voice source as the wake greet; spoken only when the announce TTS
+        gate is on — the chat agent's hello covers the default-off case)."""
         try:
             p = current_persona()
         except Exception:
@@ -3974,11 +3995,16 @@ class Guardian:
         text = (p.greeting if p and getattr(p, "greeting", None)
                 else _next_wake_greeting())
         voice = p.voice if p else None
-        log.info("wave-to-chat: enqueue wave-back greeting")
+        log.info("wave-to-chat: enqueue wave-back greeting (%s)",
+                 "+".join(self.WAVE_BACK_PRIMITIVES))
+        try:
+            self._enqueue_wake_ack_flick()
+        except Exception:
+            log.debug("wave-to-chat ack flick failed (non-fatal)", exc_info=True)
         self.queue.enqueue(MotionDesire(
             source="reaction", intent="greet", prosody="energetic",
-            intensity=0.7, duration_hint_s=2.0,
-            primitives=["welcoming1"],
+            intensity=1.0, duration_hint_s=4.0,
+            primitives=list(self.WAVE_BACK_PRIMITIVES),
             announce_text=text, announce_voice=voice,
         ))
 
@@ -3990,15 +4016,55 @@ class Guardian:
             log.info("wave-to-chat: chat not allowed now — skipped")
             return
         self._idle.reset()
+        # Like a wake-word chat summon: force the speaker back up even when
+        # the SFX mute-all latch holds it at 0% (otherwise the chat is mute).
         try:
-            self._restore_volume_on_wake()
+            self._restore_volume_on_wake(force=True)
         except Exception:
             log.debug("wave-to-chat volume restore failed (non-fatal)", exc_info=True)
+        started_at = time.time()
         self._start_conversation(reason="wave")
         try:
             self.touch_activity()
         except Exception:
             log.debug("wave-to-chat touch_activity failed (non-fatal)", exc_info=True)
+        if not self._chat_active():
+            return
+        if self.WAVE_HELLO_TIMEOUT_S <= 0:
+            self._wave_spoken_hello(started_at, timeout_s=0.0)
+        else:
+            threading.Thread(target=self._wave_spoken_hello, args=(started_at,),
+                             name="guardian-wave-hello", daemon=True).start()
+
+    def _wave_spoken_hello(self, started_at: float,
+                           timeout_s: float | None = None) -> bool:
+        """Have the chat agent say hello: wait (up to ``timeout_s``) for the
+        new session's conv-alive heartbeat, then inject a user-role prompt so
+        the agent greets in its own voice. Returns True iff injected."""
+        from ..agents import completion_handler as ch
+        timeout_s = self.WAVE_HELLO_TIMEOUT_S if timeout_s is None else timeout_s
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        while True:
+            if self._stop.is_set() or not self._chat_active():
+                log.info("wave-to-chat: chat ended before the hello — skipped")
+                return False
+            try:
+                alive = ch.CONV_ALIVE_FILE.stat().st_mtime >= started_at - 1.0
+            except OSError:
+                alive = False
+            if alive:
+                try:
+                    ch._inject_into_live_conv(self.WAVE_HELLO_PROMPT, role="user")
+                    log.info("wave-to-chat: asked the chat agent to say hello")
+                    return True
+                except Exception:
+                    log.warning("wave-to-chat: hello inject failed", exc_info=True)
+                    return False
+            if time.monotonic() >= deadline:
+                log.warning("wave-to-chat: chat session not live after %.0fs — "
+                            "no spoken hello", timeout_s)
+                return False
+            self._stop.wait(0.25)
 
     # ---- Statue: wait for a wave or a wake-word (issue #48 amendment) -----
 

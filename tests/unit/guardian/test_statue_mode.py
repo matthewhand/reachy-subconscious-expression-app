@@ -189,6 +189,19 @@ def test_wake_word_from_statue_starts_chat(env):
     assert not g._statue and g._wait_in_statue
 
 
+def test_folded_supervisor_tick_keeps_statue_armed(env):
+    """The folded app's awake-disarm tick must not fight the Statue arm
+    (live bug: it disarmed every 5 s and the poll loop re-armed)."""
+    g, hook = _in_statue(env)
+    g._manage_wake_for_conv = True
+    g._reconcile_wake_arm_for_conversation()
+    assert g._listener.is_armed()
+    g._start_conversation(reason="test")              # chat -> lockout again
+    g._listener.resume()
+    g._reconcile_wake_arm_for_conversation()
+    assert not g._listener.is_armed()
+
+
 def test_webui_statue_verb_enters_statue(env):
     g, hook = _guardian(env)
     hook._active = True                               # chat running beforehand

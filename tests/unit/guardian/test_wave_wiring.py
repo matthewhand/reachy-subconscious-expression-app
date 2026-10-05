@@ -88,10 +88,53 @@ def test_wave_while_idle_greets_and_enters_chat(make):
     out = _drive(g, seq)
     assert out.count("triggered") == 1
     assert hook.events == ["start"]                       # chat mode entered
-    greets = [d for d in g.queue.drain() if d.intent == "greet"]
+    drained = g.queue.drain()
+    greets = [d for d in drained if d.intent == "greet"]
     assert len(greets) == 1                               # wave-back animation
-    assert greets[0].primitives == ["welcoming1"]
+    assert greets[0].primitives == ["enthusiastic1", "welcoming1"]
+    assert greets[0].intensity == 1.0                     # big + visible
     assert greets[0].announce_text                        # spoken greeting
+    acks = [d for d in drained if d.intent == "alert"]
+    assert acks and drained.index(acks[0]) < drained.index(greets[0])
+
+
+def test_wave_forces_volume_up(make):
+    """Like a wake-word chat summon: the speaker comes back even when the
+    SFX mute-all latch holds it at 0%."""
+    g, hook, seq = make()
+    calls = []
+    g._restore_volume_on_wake = lambda **k: calls.append(k)
+    _drive(g, seq)
+    assert calls == [{"force": True}]
+
+
+def test_wave_asks_chat_agent_to_say_hello(make):
+    """Announce TTS is gated off by default, so the spoken hello comes from
+    the chat agent: a user-role conv-inject line once the session is live."""
+    import json
+    import time
+
+    from reachy_subconscious_expression_app.agents import completion_handler as ch
+    g, hook, seq = make()
+    ch.CONV_ALIVE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ch.CONV_ALIVE_FILE.touch()                            # session live
+    _drive(g, seq)
+    lines = [json.loads(x) for x in ch.CONV_INJECT_FILE.read_text().splitlines()]
+    assert len(lines) == 1 and lines[0]["role"] == "user"
+    assert "waved" in lines[0]["content"]
+    assert lines[0]["ts"] <= time.time()
+
+
+def test_wave_hello_waits_for_live_session(make):
+    from reachy_subconscious_expression_app.agents import completion_handler as ch
+    g, hook, seq = make()
+    hook._active = True
+    assert g._wave_spoken_hello(started_at=0.0, timeout_s=0.0) is False
+    assert not ch.CONV_INJECT_FILE.exists()               # nothing injected
+    hook._active = False                                  # chat gone -> skip
+    ch.CONV_ALIVE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ch.CONV_ALIVE_FILE.touch()
+    assert g._wave_spoken_hello(started_at=0.0, timeout_s=0.0) is False
 
 
 def test_static_raised_hand_does_nothing(make):
