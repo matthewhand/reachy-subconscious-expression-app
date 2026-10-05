@@ -24,6 +24,7 @@ from typing import Callable
 from ..behaviours import idle_mode
 from .active_controller import ActiveModeActions, ActiveModeController
 from .idle_controller import IdleActions, IdleController
+from .wave_controller import WaveActions, WaveToChatController
 from .wake_router import (
     ROUTE_GUARD,
     ROUTE_HA_ASSIST,
@@ -353,6 +354,15 @@ class Guardian:
         self._active_target_yaw: float = 0.0   # maintained torso yaw estimate for person centering in active mode
         self._active_target_pitch: float = 0.0 # head pitch (forward/back tilt deg) to keep face vertically centered (camera elevation) in active mode
 
+        # Wave-to-chat (issue #48, behaviours/wave_to_chat, default ON): while
+        # awake-but-idle, a light pose pass on the camera watches for a person
+        # waving; a wave plays a wave-back greeting and starts chat. Sequencing
+        # (detector + toggle + cooldown) lives in WaveToChatController; the
+        # _wave_loop feeds it. ``_wave_pose`` is injectable for tests (None ->
+        # the shared yolov8n-pose estimator, loaded lazily).
+        self._wave = WaveToChatController()
+        self._wave_pose = None
+
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
         # WakeRouter collaborator; _on_wake_event does the per-wake housekeeping
@@ -556,6 +566,11 @@ class Guardian:
             _release_guard_detector()
         except Exception:
             log.debug("unload guard detector failed (non-fatal)", exc_info=True)
+        try:
+            from ..guard.pose import release_pose_model
+            release_pose_model()
+        except Exception:
+            log.debug("unload wave pose model failed (non-fatal)", exc_info=True)
 
     def _prepare_vision_budget(self) -> None:
         """Active / Guard / look-at: drop wake models, then claim vision RAM."""
@@ -1120,6 +1135,13 @@ class Guardian:
             name="guardian-active-mode", daemon=True,
         )
         self._active_mode_thread.start()
+
+        # Wave-to-chat (issue #48) — wave at the robot to start a chat. Inert
+        # unless enabled, awake-but-idle, and pose weights are on disk.
+        self._wave_thread = threading.Thread(
+            target=self._wave_loop, name="guardian-wave-to-chat", daemon=True,
+        )
+        self._wave_thread.start()
 
         # On-boot mode: the operator picks what the robot does on power-up —
         # 'awake' (default IDLE), 'guard' (vacation sentry — enter guard once the
@@ -3824,6 +3846,113 @@ class Guardian:
                         self._active_target_pitch = 0.0
             except Exception:
                 log.exception("active-mode loop tick raised; continuing")
+
+    # ---- wave-to-chat (issue #48) -----------------------------------------
+
+    # Pacing: one pose pass every WAVE_IDLE_INTERVAL_S while no hand is up;
+    # back-to-back (inference-bound, ~0.5 s on the CM4) while a hand is raised
+    # so the side-to-side swings are actually sampled.
+    WAVE_IDLE_INTERVAL_S = 1.5
+    WAVE_BURST_INTERVAL_S = 0.05
+
+    def _wave_loop(self) -> None:
+        """Feed camera pose samples to the WaveToChatController. Best-effort:
+        a tick that raises is logged and the loop continues."""
+        log.info("wave-to-chat loop started")
+        while not self._stop.is_set():
+            burst = self._wave.detector.hand_raised
+            self._stop.wait(self.WAVE_BURST_INTERVAL_S if burst
+                            else self.WAVE_IDLE_INTERVAL_S)
+            if self._stop.is_set():
+                return
+            try:
+                self._wave_tick()
+            except Exception:
+                log.exception("wave-to-chat tick raised; continuing")
+
+    def _wave_eligible(self) -> bool:
+        """Awake-but-idle in Active mode with a camera, not self-engaged by
+        active mode and not e-stopped."""
+        return (self._reachy is not None
+                and self._active_idle()
+                and not self._active.active
+                and not self._motor_estop.is_set())
+
+    def _wave_estimator(self):
+        if self._wave_pose is None:
+            from ..guard.pose import shared_estimator
+            self._wave_pose = shared_estimator()
+        return self._wave_pose
+
+    def _wave_grab_keypoints(self):
+        """One camera frame -> primary person's COCO-17 keypoints (or None)."""
+        reachy = self._reachy
+        media = getattr(reachy, "media", None) if reachy is not None else None
+        if media is None:
+            return None
+        try:
+            frame = media.get_frame()
+        except Exception:
+            log.debug("wave-to-chat: get_frame failed", exc_info=True)
+            return None
+        if frame is None:
+            return None
+        return self._wave_estimator().primary_keypoints(frame)
+
+    def _wave_tick(self, now: float | None = None) -> str:
+        """One wave-to-chat step; returns the controller outcome."""
+        from ..behaviours import wave_to_chat
+        now = time.monotonic() if now is None else now
+        cfg = wave_to_chat.config()
+        self._wave.set_min_waves(cfg.min_waves)
+        if not cfg.enabled:
+            return self._wave.on_pose(None, now, enabled=False, eligible=False,
+                                      cooldown_s=cfg.cooldown_s, actions=None)
+        if not self._wave_eligible():
+            return self._wave.on_pose(None, now, enabled=True, eligible=False,
+                                      cooldown_s=cfg.cooldown_s, actions=None)
+        kps = self._wave_grab_keypoints()
+        return self._wave.on_pose(
+            kps, now, enabled=True, eligible=True, cooldown_s=cfg.cooldown_s,
+            actions=WaveActions(greet=self._enqueue_wave_back_desire,
+                                start_chat=self._wave_start_chat))
+
+    def _enqueue_wave_back_desire(self) -> None:
+        """Wave back: an energetic greet gesture plus the persona's greeting
+        line in its own voice (same text/voice source as the wake greet)."""
+        try:
+            p = current_persona()
+        except Exception:
+            log.debug("current_persona() failed; generic wave greeting", exc_info=True)
+            p = None
+        text = (p.greeting if p and getattr(p, "greeting", None)
+                else _next_wake_greeting())
+        voice = p.voice if p else None
+        log.info("wave-to-chat: enqueue wave-back greeting")
+        self.queue.enqueue(MotionDesire(
+            source="reaction", intent="greet", prosody="energetic",
+            intensity=0.7, duration_hint_s=2.0,
+            primitives=["welcoming1"],
+            announce_text=text, announce_voice=voice,
+        ))
+
+    def _wave_start_chat(self) -> None:
+        """Enter chat from IDLE — the wake-word IDLE re-summon path, minus the
+        persona switch (no wake-word was said) and minus the spoken greet
+        (the wave-back desire already carries it)."""
+        if not self._conversation_allowed():
+            log.info("wave-to-chat: chat not allowed now — skipped")
+            return
+        self._idle.reset()
+        try:
+            self._restore_volume_on_wake()
+        except Exception:
+            log.debug("wave-to-chat volume restore failed (non-fatal)", exc_info=True)
+        self._start_conversation(reason="wave")
+        try:
+            self.touch_activity()
+        except Exception:
+            log.debug("wave-to-chat touch_activity failed (non-fatal)", exc_info=True)
 
     def _active_idle(self) -> bool:
         """True iff awake-but-idle and so eligible to self-engage: state IDLE,

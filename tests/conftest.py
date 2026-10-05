@@ -147,6 +147,21 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_wave_to_chat(monkeypatch, tmp_path):
+    """Issue #48 — keep wave-to-chat hermetic: its persistent toggle file goes
+    to tmp, and the pose estimator can never find the robot's real
+    ``yolov8n-pose.pt`` (so a test that runs the guardian loop with a fake
+    camera never loads torch/ultralytics). Tests opt in with an injected
+    estimator or their own ``REACHY_POSE_WEIGHTS``."""
+    from reachy_subconscious_expression_app.behaviours import wave_to_chat
+    from reachy_subconscious_expression_app.guard import pose
+    monkeypatch.setattr(wave_to_chat, "WAVE_TO_CHAT_FILE", tmp_path / "wave-to-chat")
+    monkeypatch.setattr(pose, "_KNOWN_LOCATIONS", ())
+    monkeypatch.delenv("REACHY_POSE_WEIGHTS", raising=False)
+    monkeypatch.setattr(pose, "_shared", None)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_recency_file(monkeypatch, tmp_path):
     """Redirect the M66 primitive-recency store into the test's tmp dir.
 

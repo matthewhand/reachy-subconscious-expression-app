@@ -1,0 +1,167 @@
+"""Lightweight human-pose pass for wave-to-chat (issue #48).
+
+Wraps ultralytics ``yolov8n-pose`` (same ultralytics stack as the guard's
+``yolov8n``) and returns the COCO-17 keypoints of the PRIMARY person (largest
+box) in a BGR frame. Inference runs at a small ``imgsz`` (default 256) to stay
+around 0.5 s per frame on the Pi CM4.
+
+* Weights resolve to an existing local file only — ``$REACHY_POSE_WEIGHTS``,
+  then the repo root, ``~/reachy-boot``, ``~/.cache/ultralytics``. There is NO
+  bare-name fallback: ultralytics would otherwise try a download at runtime.
+  Missing weights => estimator unavailable (logged once), wave-to-chat inert.
+* Honours the RAM ``feature_budget``: refuses to load while Sleep holds the
+  wake-word stack. :func:`release_pose_model` drops the weights on Sleep.
+* The model loader is injectable so tests never import torch/ultralytics.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from pathlib import Path
+from typing import Callable, Optional
+
+log = logging.getLogger("guard_pose")
+
+POSE_WEIGHTS_NAME = "yolov8n-pose.pt"
+POSE_WEIGHTS_ENV = "REACHY_POSE_WEIGHTS"
+DEFAULT_IMGSZ = 256
+
+_KNOWN_LOCATIONS: tuple[Path, ...] = (
+    Path(__file__).resolve().parents[2] / POSE_WEIGHTS_NAME,
+    Path.home() / "reachy-boot" / POSE_WEIGHTS_NAME,
+    Path.home() / ".cache" / "ultralytics" / POSE_WEIGHTS_NAME,
+)
+
+Keypoints = list[tuple[float, float, float]]
+
+
+def resolve_pose_weights() -> Optional[str]:
+    """Absolute path to existing pose weights, or None (never a bare name)."""
+    env_val = os.environ.get(POSE_WEIGHTS_ENV)
+    if env_val:
+        p = Path(env_val).expanduser()
+        if p.is_file():
+            return str(p.resolve())
+        log.warning("guard.pose: %s=%s is not a file — ignoring", POSE_WEIGHTS_ENV, env_val)
+    for cand in _KNOWN_LOCATIONS:
+        try:
+            if cand.is_file():
+                return str(cand.resolve())
+        except OSError:  # pragma: no cover — defensive
+            continue
+    return None
+
+
+def _budget_allows() -> bool:
+    try:
+        from ..core.feature_budget import VISION, can_load
+        return can_load(VISION)
+    except Exception:
+        return True
+
+
+def _default_loader(weights: str, imgsz: int) -> Callable:
+    """Build ``frame -> Keypoints | None`` backed by ultralytics."""
+    from ultralytics import YOLO  # heavy, deferred
+
+    log.info("guard.pose: loading pose weights from %s (imgsz=%d)", weights, imgsz)
+    model = YOLO(weights)
+
+    def _infer(frame) -> Optional[Keypoints]:
+        res = model(frame, imgsz=imgsz, verbose=False)
+        if not res:
+            return None
+        r = res[0]
+        kps = getattr(r, "keypoints", None)
+        boxes = getattr(r, "boxes", None)
+        if kps is None or kps.data is None or len(kps.data) == 0:
+            return None
+        data = kps.data.cpu().numpy()  # (n, 17, 3): x, y, conf
+        best = 0
+        if boxes is not None and len(boxes) == len(data):
+            wh = boxes.xywh.cpu().numpy()[:, 2:4]
+            best = int((wh[:, 0] * wh[:, 1]).argmax())
+        return [(float(x), float(y), float(c)) for x, y, c in data[best]]
+
+    return _infer
+
+
+class PoseEstimator:
+    """Lazy, thread-safe primary-person pose estimator."""
+
+    def __init__(self, loader: Optional[Callable[[str, int], Callable]] = None,
+                 weights_resolver: Callable[[], Optional[str]] = resolve_pose_weights,
+                 imgsz: int = DEFAULT_IMGSZ) -> None:
+        self._loader = loader or _default_loader
+        self._resolve = weights_resolver
+        self._imgsz = imgsz
+        self._infer: Optional[Callable] = None
+        self._lock = threading.Lock()
+        self._unavailable_logged = False
+        self._failed = False
+
+    @property
+    def loaded(self) -> bool:
+        return self._infer is not None
+
+    def _ensure(self) -> bool:
+        if self._infer is not None:
+            return True
+        if self._failed or not _budget_allows():
+            return False
+        with self._lock:
+            if self._infer is not None:
+                return True
+            weights = self._resolve()
+            if weights is None:
+                if not self._unavailable_logged:
+                    log.warning("guard.pose: no %s found (set %s or place it in "
+                                "~/reachy-boot) — wave-to-chat inert",
+                                POSE_WEIGHTS_NAME, POSE_WEIGHTS_ENV)
+                    self._unavailable_logged = True
+                return False
+            try:
+                self._infer = self._loader(weights, self._imgsz)
+            except Exception:
+                log.exception("guard.pose: loading %s failed — wave-to-chat inert", weights)
+                self._failed = True
+                return False
+        return True
+
+    def primary_keypoints(self, frame) -> Optional[Keypoints]:
+        """COCO-17 ``(x, y, conf)`` of the largest person, or None."""
+        if frame is None or not self._ensure():
+            return None
+        try:
+            return self._infer(frame)  # type: ignore[misc]
+        except Exception:
+            log.debug("guard.pose: inference failed (non-fatal)", exc_info=True)
+            return None
+
+    def release(self) -> None:
+        """Drop the model (Sleep reclaims RAM for the wake-word stack)."""
+        with self._lock:
+            if self._infer is not None:
+                log.info("guard.pose: releasing pose model")
+            self._infer = None
+
+
+_shared: Optional[PoseEstimator] = None
+_shared_lock = threading.Lock()
+
+
+def shared_estimator() -> PoseEstimator:
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = PoseEstimator()
+        return _shared
+
+
+def release_pose_model() -> None:
+    """Release the shared estimator's weights, if any were loaded."""
+    est = _shared
+    if est is not None:
+        est.release()
