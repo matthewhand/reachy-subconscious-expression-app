@@ -305,8 +305,10 @@ def test_wave_heartbeat_logs_counts(env, caplog):
     assert any("hand raised" in r.getMessage() for r in caplog.records)
 
 
-def test_boot_restores_stale_listening_hold(env, monkeypatch, tmp_path):
+def test_boot_restores_stale_listening_hold(monkeypatch, tmp_path):
+    # Not the ``env`` fixture: it stubs suspend/restore; use the real ones.
     from reachy_subconscious_expression_app.behaviours import listening
+    monkeypatch.setattr(listening, "LISTENING_FILE", tmp_path / "listening")
     monkeypatch.setattr(listening, "PREV_FILE", tmp_path / "listening-before-chat")
     listening.set_enabled(True)
     listening.suspend_for_conversation()          # a chat started...
