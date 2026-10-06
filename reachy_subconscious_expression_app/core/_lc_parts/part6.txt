@@ -1,0 +1,5 @@
+cept ValueError:
+        return None
+    if val <= 0:
+        return None
+    return val
