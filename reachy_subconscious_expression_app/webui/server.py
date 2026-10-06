@@ -39,11 +39,12 @@ from .auth import require_tier
 
 # M49.6 — sensitivity-tier dependency lists used on each route decorator.
 # Three tiers per critic 4's sensitivity matrix:
-#   - PUBLIC: no token required (HTML root, /api, /state, /health,
-#     /notify/vocabulary, /notify/queue_backend, /primitives*, /ws/state,
-#     /docs, /redoc, /openapi.json, /static/*)
-#   - FAMILY: token required, basic ops (HTML tabs, /notify POSTs, ack,
-#     persona/voice select, sleep/wake, GET /notify/quiet, etc.)
+#   - PUBLIC: no token required (HTML root, /api, /health,
+#     /notify/vocabulary, /notify/queue_backend, /primitives*, /static/*)
+#   - FAMILY: token required (issue #56 C3): /state, /transcript, /config,
+#     /glance, /ws/state, /ws/joints, /docs, /redoc, /openapi.json; plus
+#     HTML tabs, /notify POSTs, ack, persona/voice select, sleep/wake,
+#     GET /notify/quiet, etc.)
 #   - ADMIN: admin token, dangerous ops (credentials, MCP bridges,
 #     agents, backends/model). Falls back to family token when
 #     REACHY_ADMIN_TOKEN is unset — see auth.py for the resolver.

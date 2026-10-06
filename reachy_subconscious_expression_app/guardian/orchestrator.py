@@ -808,7 +808,11 @@ class Guardian:
         fades PCM to 0%. Urgent announces would stay queued and inaudible.
         Body-only wake respawns the motor owner; the drainer then speaks.
         """
-        if getattr(self, "_estop_latched", False):
+        # Issue #54/#56 integration: ``_estop_latched`` is a *method*. Using
+        # ``getattr(self, "_estop_latched", False)`` returned the bound method
+        # object (always truthy), so urgent-notify wake never ran on a real
+        # Guardian. The unit test masked this by assigning a bool attribute.
+        if self._estop_latched():
             return
         if getattr(self.state, "current", None) is None:
             return
@@ -1336,6 +1340,20 @@ class Guardian:
                             "previous run: %s", len(dropped), dropped)
         except Exception:
             log.debug("stale request discard failed (non-fatal)", exc_info=True)
+        # Sleep lock × request queue (issues #55/#56): a leftover ``wake`` whose
+        # file mtime was refreshed by a post-restart ``kill_motors`` append would
+        # otherwise clear the lock on the first poll tick. While locked at boot,
+        # keep only priority verbs (e-stop); drop everything else.
+        if sleep_locked_boot:
+            try:
+                dropped = live_contracts.retain_priority_guardian_requests()
+                if dropped:
+                    log.warning("sleep-locked boot: dropped %d non-priority "
+                                "request(s) so they cannot clear the lock: %s",
+                                len(dropped), dropped)
+            except Exception:
+                log.debug("sleep-locked request filter failed (non-fatal)",
+                          exc_info=True)
 
         # WebUI POST /sleep + /wake drop a request file we poll. Cheap IPC for
         # the sidecar UI -> in-process guardian path.
