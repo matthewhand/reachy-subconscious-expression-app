@@ -140,3 +140,31 @@ def test_poll_loop_runs_kill_motors_before_reconcile_and_queue(qfile, monkeypatc
     assert not t.is_alive()
     assert order[0] == "kill_motors", order
     assert order.index("_reconcile_statue") < order.index("wake") < order.index("look_at")
+
+
+def test_retain_priority_drops_wake_keeps_kill(qfile):
+    """Sleep-locked boot: a leftover wake must not survive alongside kill.
+
+    Deploy appends kill_motors onto an old wake file (mtime refresh); without
+    this filter the wake would clear the sleep lock on the first poll tick.
+    """
+    assert lc.write_guardian_request(lc.VERB_WAKE, path=qfile)
+    assert lc.write_guardian_request(lc.VERB_ENABLE_MOTORS, path=qfile)
+    assert lc.write_guardian_request(lc.VERB_KILL_MOTORS, path=qfile)
+    dropped = lc.retain_priority_guardian_requests(path=qfile)
+    assert set(dropped) == {"wake", "enable_motors"}
+    assert lc.drain_guardian_requests(qfile) == [("kill_motors", None)]
+
+
+def test_retain_priority_empties_when_no_kill(qfile):
+    assert lc.write_guardian_request(lc.VERB_WAKE, arg="statue", path=qfile)
+    assert lc.write_guardian_request(lc.VERB_SLEEP, path=qfile)
+    dropped = lc.retain_priority_guardian_requests(path=qfile)
+    assert set(dropped) == {"wake:statue", "sleep"}
+    assert not qfile.exists()
+
+
+def test_retain_priority_noop_when_only_kill(qfile):
+    assert lc.write_guardian_request(lc.VERB_KILL_MOTORS, path=qfile)
+    assert lc.retain_priority_guardian_requests(path=qfile) == []
+    assert lc.drain_guardian_requests(qfile) == [("kill_motors", None)]
