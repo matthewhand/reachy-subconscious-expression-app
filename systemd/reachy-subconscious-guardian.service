@@ -1,7 +1,17 @@
 [Unit]
 Description=Reachy Subconscious Expression — Folded App (M62: single motor owner; subconscious + in-process conv + wake-word + lifecycle)
-After=network.target reachy-mini-daemon.service
+After=network-online.target reachy-mini-daemon.service
+Wants=network-online.target
 Requires=reachy-mini-daemon.service
+# Single motor owner: never run alongside the legacy body service
+# (issue #56, C12 — the in-process motor_lock was the only guard).
+Conflicts=reachy-subconscious-body.service
+# Issue #56 (C12): bound crash loops. With RestartSec=5 the systemd default
+# (5 starts / 10 s) could never trip, so a crashing app restarted forever,
+# replaying the boot chime + wake animation each time. 5 starts in 5 min,
+# then the unit stays failed until an operator looks (systemctl reset-failed).
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -22,13 +32,18 @@ Environment="EXPRESS_WORD_THRESHOLD=11"
 # left the expression-LLM failing for lack of HF_TOKEN). On the live host this
 # is also a drop-in (MODIFICATIONS.md mod #6).
 EnvironmentFile=-/home/pollen/reachy-boot/.env
-# M22.6: ensure audible on every (re)start (a prior mute must not carry over
-# and silence the boot announce). `-` prefix = non-fatal if no sound card.
-ExecStartPre=-/usr/bin/amixer -q sset PCM 100% unmute
-ExecStartPre=-/usr/bin/amixer -q sset PCM,1 100% unmute
+# M22.6: ensure audible on (re)start (a prior mute must not carry over and
+# silence the boot announce). Issue #56 (C12): no longer an unconditional
+# 100% — audio.boot_volume applies the night level during night hours and
+# leaves the mixer alone while the sleep lock holds (a night-time restart
+# must not blare). `-` prefix = non-fatal; the helper always exits 0.
+ExecStartPre=-/venvs/apps_venv/bin/python -m reachy_subconscious_expression_app.audio.boot_volume
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.folded_app'
 Restart=on-failure
 RestartSec=5
+# folded_app exits 3 when the motor lock / daemon lock is held by another
+# owner — restarting cannot fix that, so don't crash-loop on it.
+RestartPreventExitStatus=3
 
 # This unit matches the LIVE /etc folded-app deployment (M62). The pre-M62 repo
 # copy ran `-m ...guardian` and is gone.

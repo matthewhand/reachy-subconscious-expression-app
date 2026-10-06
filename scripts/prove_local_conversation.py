@@ -31,7 +31,7 @@ DEFAULT_STT_FALLBACK = os.environ.get("LOCAL_STT_FALLBACK", "http://10.0.0.30:80
 DEFAULT_LLM_URL = os.environ.get("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1/chat/completions")
 DEFAULT_LLM_MODEL = os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
 DEFAULT_TTS_URL = os.environ.get("REACHY_TTS_NETWORK_URL", "http://10.0.0.36:18080/v1/audio/speech")
-DEFAULT_TTS_MODEL = os.environ.get("REACHY_TTS_NETWORK_MODEL", "breeze-tts")
+DEFAULT_TTS_MODEL = os.environ.get("REACHY_TTS_NETWORK_MODEL", "breeze")
 
 
 def create_synthetic_wav(duration_s: float = 1.0, sample_rate: int = 16000, freq: float = 440.0) -> bytes:

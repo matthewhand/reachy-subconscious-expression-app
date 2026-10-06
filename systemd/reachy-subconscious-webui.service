@@ -1,7 +1,10 @@
 [Unit]
 Description=Reachy Subconscious Expression — WebUI (sidecar dashboard, port 8082)
-After=network.target reachy-mini-daemon.service
-Wants=reachy-mini-daemon.service
+After=network-online.target reachy-mini-daemon.service
+Wants=network-online.target reachy-mini-daemon.service
+# Issue #56 (C12): bound crash loops (see the guardian unit).
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -15,6 +18,9 @@ EnvironmentFile=-/home/pollen/reachy-boot/.env
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.webui'
 Restart=on-failure
 RestartSec=5
+# Exit 2 = refused to start (e.g. LAN bind with no REACHY_TOKEN in enforce
+# mode). A config error: restarting every 5 s cannot fix it.
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=multi-user.target

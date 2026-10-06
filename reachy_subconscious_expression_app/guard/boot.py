@@ -112,6 +112,14 @@ def enabled() -> bool:
 
 
 def set_enabled(value: bool) -> None:
-    """Back-compat setter: ``True`` → boot ``guard``; ``False`` → boot
-    ``awake`` (the historical "off" = a normal energised boot)."""
-    set_mode("guard" if value else "awake")
+    """Back-compat setter: ``True`` → boot ``guard``; ``False`` → the default
+    boot mode (``statue``).
+
+    Issue #56 (C14): "off" used to write ``awake`` (auto-chat on boot), so
+    toggling Guard-on-boot on and off again silently changed the boot mode
+    away from the Statue default. Turning it off when guard is not the
+    current boot mode leaves the chosen mode alone."""
+    if value:
+        set_mode("guard")
+    elif mode() == "guard":
+        set_mode(DEFAULT_MODE)

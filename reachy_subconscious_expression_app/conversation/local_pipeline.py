@@ -33,6 +33,8 @@ from reachy_mini_conversation_app.conversation_handler import (
 )
 from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
 
+from ..tts.network_config import normalize_tts_model, speech_url
+
 try:
     from reachy_subconscious_expression_app.conscious.conv_activity import mark_conversation_activity
 except Exception:
@@ -205,7 +207,7 @@ class LocalPipelineHandler(ConversationHandler):
         self.deps = deps
         self.gradio_mode = gradio_mode
         self.instance_path = instance_path
-        self._current_voice = startup_voice or "breeze-tts"
+        self._current_voice = startup_voice or "breeze"
 
         # Endpoints and models
         raw_stt_url = (
@@ -243,25 +245,20 @@ class LocalPipelineHandler(ConversationHandler):
             or None
         )
 
-        raw_tts_url = (
+        # Issue #56 (C9): one URL builder + model normaliser shared with the
+        # announcement engine (tts.network_config).
+        self._tts_url = speech_url(
             tts_url
             or os.environ.get("LOCAL_TTS_URL")
             or os.environ.get("REACHY_TTS_NETWORK_URL")
             or "http://10.0.0.36:18080/v1/audio/speech"
-        ).rstrip("/")
-        if raw_tts_url.endswith("/audio/speech"):
-            self._tts_url = raw_tts_url
-        else:
-            self._tts_url = f"{raw_tts_url}/audio/speech"
+        )
 
-        self._tts_model = (
+        self._tts_model = normalize_tts_model(
             tts_model
             or os.environ.get("REACHY_TTS_NETWORK_MODEL")
             or os.environ.get("LOCAL_TTS_MODEL")
-            or "breeze"
         )
-        if self._tts_model in ("breeze-tts", "breeze_tts"):
-            self._tts_model = "breeze"
 
         # VAD & silence detection parameters
         self._silence_duration_s = silence_duration_s
@@ -293,6 +290,11 @@ class LocalPipelineHandler(ConversationHandler):
         self.output_queue: asyncio.Queue[QueueItem] = asyncio.Queue()
         self._clear_queue = self._drain_output_queue
         self._current_turn_task: Optional[asyncio.Task[None]] = None
+        # Issue #56 (C7): barge-in generation. Bumped on every interrupt; TTS
+        # audio produced for an older generation is dropped instead of being
+        # queued after the drain (cancel() only *schedules* the cancellation,
+        # so a still-running TTS task could push chunks past the drain).
+        self._turn_gen = 0
         self._http_client: Optional[httpx.AsyncClient] = None
         self.conversation_history: list[dict[str, str]] = []
 
@@ -504,25 +506,61 @@ class LocalPipelineHandler(ConversationHandler):
                 else:
                     self._preroll_buffer.append(chunk_bytes)
 
+    def _interrupt_active_turn(self, why: str) -> None:
+        """Barge-in: invalidate + cancel the active turn and drop its audio.
+
+        Issue #56 (C7): bump the generation FIRST so any TTS chunk the old
+        turn is still producing is discarded, cancel the turn (whose TTS task
+        is cancelled with it, not awaited), drain now and once more on the
+        next loop tick to catch anything already in flight."""
+        self._turn_gen += 1
+        task = self._current_turn_task
+        if task and not task.done():
+            logger.info("Local pipeline: %s; cancelling active turn.", why)
+            task.cancel()
+        self._drain_output_queue()
+        try:
+            asyncio.get_running_loop().call_soon(self._drain_audio_only)
+        except RuntimeError:
+            pass
+        if self.deps and getattr(self.deps, "head_wobbler", None) is not None:
+            try:
+                self.deps.head_wobbler.reset()
+            except Exception:
+                pass
+
+    def _drain_audio_only(self) -> None:
+        """Drop queued audio frames but keep transcript items (user text)."""
+        keep: list[Any] = []
+        while not self.output_queue.empty():
+            try:
+                item = self.output_queue.get_nowait()
+                self.output_queue.task_done()
+            except Exception:
+                break
+            if isinstance(item, AdditionalOutputs):
+                keep.append(item)
+        for item in keep:
+            self.output_queue.put_nowait(item)
+
+    def _is_current_gen(self, gen: Optional[int]) -> bool:
+        return gen is None or gen == self._turn_gen
+
     def _trigger_turn_processing(self, audio_bytes: bytes) -> None:
         """Trigger asynchronous turn processing, interrupting any ongoing response."""
         if self._current_turn_task and not self._current_turn_task.done():
-            logger.info("Local pipeline: user interrupted previous turn; cancelling active turn.")
-            self._current_turn_task.cancel()
-            self._drain_output_queue()
-            if self.deps and getattr(self.deps, "head_wobbler", None) is not None:
-                try:
-                    self.deps.head_wobbler.reset()
-                except Exception:
-                    pass
+            self._interrupt_active_turn("user interrupted previous turn")
 
         self._current_turn_task = asyncio.create_task(self._process_turn(audio_bytes))
 
     async def _process_turn(self, audio_bytes: bytes) -> None:
         """Process one speech turn: STT -> LLM -> Streaming TTS."""
+        gen = self._turn_gen
         try:
             wav_bytes = self._pcm_to_wav(audio_bytes, sample_rate=16000)
-            transcript = await self._transcribe_audio(wav_bytes)
+            transcript = await self._transcribe_audio(wav_bytes, gen=gen)
+            if not self._is_current_gen(gen):
+                return
             if not transcript or not transcript.strip():
                 logger.info(
                     "Local pipeline: STT returned empty transcript (%.2fs audio); skipping turn",
@@ -558,7 +596,7 @@ class LocalPipelineHandler(ConversationHandler):
             wf.writeframes(pcm_data)
         return buf.getvalue()
 
-    async def _transcribe_audio(self, wav_bytes: bytes) -> str:
+    async def _transcribe_audio(self, wav_bytes: bytes, gen: Optional[int] = None) -> str:
         """Transcribe one utterance per ``LOCAL_STT_MODE``.
 
         ``auto`` (default): on-board faster-whisper first — no network hop, so
@@ -569,20 +607,26 @@ class LocalPipelineHandler(ConversationHandler):
         """
         mode = onboard_stt.stt_mode()
         if mode in ("auto", "onboard"):
-            text = await self._transcribe_onboard(wav_bytes)
+            text = await self._transcribe_onboard(wav_bytes, gen=gen)
             if text is not None:
                 return text
             if mode == "onboard":
                 return ""
         return await self._transcribe_remote(wav_bytes)
 
-    async def _transcribe_onboard(self, wav_bytes: bytes) -> Optional[str]:
-        """On-board STT; None when unavailable/failed (caller may fall back)."""
+    async def _transcribe_onboard(self, wav_bytes: bytes, gen: Optional[int] = None) -> Optional[str]:
+        """On-board STT; None when unavailable/failed (caller may fall back).
+
+        Issue #56 (C7): the worker thread cannot be cancelled, so the model
+        serialises transcriptions (one at a time on the Pi's 4 cores) and an
+        utterance superseded by a barge-in while it waits is skipped."""
         try:
             with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
                 rate = wf.getframerate()
                 pcm = wf.readframes(wf.getnframes())
-            return await asyncio.to_thread(onboard_stt.shared().transcribe_pcm16, pcm, rate)
+            return await asyncio.to_thread(
+                onboard_stt.shared().transcribe_pcm16, pcm, rate,
+                is_current=lambda: self._is_current_gen(gen))
         except Exception as e:
             logger.warning("On-board STT failed: %s", e, exc_info=True)
             return None
@@ -693,8 +737,9 @@ class LocalPipelineHandler(ConversationHandler):
             "stream": True,
         }
 
+        gen = self._turn_gen
         sentence_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
-        tts_task = asyncio.create_task(self._tts_worker(sentence_queue))
+        tts_task = asyncio.create_task(self._tts_worker(sentence_queue, gen=gen))
         assistant_tokens: list[str] = []
 
         llm_headers = {"Content-Type": "application/json"}
@@ -705,6 +750,17 @@ class LocalPipelineHandler(ConversationHandler):
         models_to_try = [self._llm_model]
         if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
             models_to_try.append(self._llm_fallback_model)
+
+        from ..core.cpu_budget import heavy_inference
+        _llm_wait = heavy_inference("llm")
+        _llm_wait.__enter__()  # until the first token (or the stream ends)
+        _llm_wait_open = True
+
+        def _end_llm_wait() -> None:
+            nonlocal _llm_wait_open
+            if _llm_wait_open:
+                _llm_wait_open = False
+                _llm_wait.__exit__(None, None, None)
 
         try:
             stream_succeeded = False
@@ -741,6 +797,7 @@ class LocalPipelineHandler(ConversationHandler):
                                 if not delta:
                                     continue
 
+                                _end_llm_wait()
                                 assistant_tokens.append(delta)
                                 for sentence in chunker.feed(delta):
                                     await sentence_queue.put(sentence)
@@ -765,25 +822,49 @@ class LocalPipelineHandler(ConversationHandler):
                 if stream_succeeded:
                     break
 
-        finally:
+        except asyncio.CancelledError:
+            _end_llm_wait()
+            # Issue #56 (C7): barge-in — cancel the TTS worker instead of
+            # awaiting it, so no more audio for this turn is synthesised and
+            # queued after the drain.
+            tts_task.cancel()
+            raise
+        except BaseException:
+            _end_llm_wait()
+            # LLM failure: still speak what was already generated, then raise.
+            await sentence_queue.put(None)
+            await tts_task
+            raise
+        else:
+            _end_llm_wait()
             # Signal TTS worker completion and await it
             await sentence_queue.put(None)
             await tts_task
 
+        if not self._is_current_gen(gen):
+            return
         assistant_full_text = "".join(assistant_tokens).strip()
         if assistant_full_text:
             self.conversation_history.append({"role": "assistant", "content": assistant_full_text})
             await self.output_queue.put(AdditionalOutputs({"role": "assistant", "content": assistant_full_text}))
 
-    async def _tts_worker(self, sentence_queue: asyncio.Queue[Optional[str]]) -> None:
+    async def _tts_worker(self, sentence_queue: asyncio.Queue[Optional[str]],
+                          gen: Optional[int] = None) -> None:
         """Synthesize sentences sequentially to maintain contiguous audio ordering."""
         while True:
             sentence = await sentence_queue.get()
             if sentence is None:
                 sentence_queue.task_done()
                 break
+            if not self._is_current_gen(gen):
+                # Superseded by a barge-in: stop synthesising this turn.
+                sentence_queue.task_done()
+                break
             try:
-                await self._stream_tts_sentence(sentence)
+                if gen is None:
+                    await self._stream_tts_sentence(sentence)
+                else:
+                    await self._stream_tts_sentence(sentence, gen=gen)
             except asyncio.CancelledError:
                 sentence_queue.task_done()
                 raise
@@ -804,7 +885,7 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 pass
 
-    async def _stream_tts_sentence(self, sentence: str) -> None:
+    async def _stream_tts_sentence(self, sentence: str, gen: Optional[int] = None) -> None:
         """Stream sentence to Breeze TTS and push PCM frames into output queue."""
         if not sentence or not sentence.strip():
             return
@@ -896,6 +977,8 @@ class LocalPipelineHandler(ConversationHandler):
                         except Exception:
                             pass
 
+                    if not self._is_current_gen(gen):
+                        return  # barge-in: drop the rest of this sentence
                     mark_conversation_activity()
                     await self.output_queue.put((sample_rate, pcm_chunk))
                     # Observability: prove PCM reached the play path (bytes +
@@ -915,6 +998,8 @@ class LocalPipelineHandler(ConversationHandler):
                 if n_samples > 0:
                     pcm_bytes = bytes(raw_buffer[: n_samples * 2])
                     pcm_chunk = np.frombuffer(pcm_bytes, dtype=np.int16).reshape(1, -1)
+                    if not self._is_current_gen(gen):
+                        return
                     mark_conversation_activity()
                     await self.output_queue.put((sample_rate, pcm_chunk))
                     n = int(pcm_chunk.size)
@@ -937,16 +1022,12 @@ class LocalPipelineHandler(ConversationHandler):
         logger.info("Local pipeline: inject_text called (role=%s, text=%r)", role, text)
         mark_conversation_activity()
         if role == "user":
+            # Interrupt BEFORE queueing the new user text so the barge-in drain
+            # cannot swallow it.
+            if self._current_turn_task and not self._current_turn_task.done():
+                self._interrupt_active_turn("text injected mid-turn")
             await self.output_queue.put(AdditionalOutputs({"role": "user", "content": text}))
             self.conversation_history.append({"role": "user", "content": text})
-            if self._current_turn_task and not self._current_turn_task.done():
-                self._current_turn_task.cancel()
-                self._drain_output_queue()
-                if self.deps and getattr(self.deps, "head_wobbler", None) is not None:
-                    try:
-                        self.deps.head_wobbler.reset()
-                    except Exception:
-                        pass
             self._current_turn_task = asyncio.create_task(self._wrap_coroutine_safe(self._run_llm_and_tts(text)))
         else:
             self.conversation_history.append({"role": "system", "content": text})
@@ -973,6 +1054,6 @@ class LocalPipelineHandler(ConversationHandler):
     async def change_voice(self, voice: str) -> str:
         """Change the current voice."""
         self._current_voice = voice
-        self._tts_model = voice
+        self._tts_model = normalize_tts_model(voice)
         logger.info("Local pipeline changed voice to: %s", voice)
         return f"Voice changed to {voice}."

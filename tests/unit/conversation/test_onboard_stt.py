@@ -71,7 +71,9 @@ def test_lazy_single_load_and_local_only_by_default(fake, monkeypatch):
     pcm = np.zeros(8000, dtype=np.int16).tobytes()
     assert inst.transcribe_pcm16(pcm) == "hello reachy"
     assert inst.transcribe_pcm16(pcm) == "hello reachy"
-    assert loads == [("base.en", 4, True)]               # once, no download
+    # once, no download; default threads capped (issue #56, C8)
+    assert loads == [("base.en", onboard_stt._env_threads(), True)]
+    assert onboard_stt._env_threads() <= onboard_stt.DEFAULT_THREADS
     audio, kw = model.calls[0]
     assert audio.dtype == np.float32 and len(audio) == 8000
     assert kw["language"] == "en" and kw["beam_size"] == 1

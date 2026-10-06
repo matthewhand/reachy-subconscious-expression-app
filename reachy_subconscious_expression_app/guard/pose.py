@@ -102,6 +102,9 @@ def _default_loader(weights: str, imgsz: int) -> Callable:
     from ultralytics import YOLO  # heavy, deferred
 
     log.info("guard.pose: loading pose weights from %s (imgsz=%d)", weights, imgsz)
+    # Issue #56 (C8): torch defaults to every core; leave room for STT.
+    from ..core.cpu_budget import cap_torch_threads
+    cap_torch_threads()
     model = YOLO(weights)
 
     def _infer(frame) -> Optional[Keypoints]:

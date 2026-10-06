@@ -14,7 +14,9 @@ Config (env, read at use time):
   HTTP-only behaviour.
 * ``LOCAL_STT_ONBOARD_MODEL``   faster-whisper model name (default ``tiny.en``: measured ~2x
   faster than base.en on the Pi under live load, accuracy fine for chat).
-* ``LOCAL_STT_ONBOARD_THREADS`` CPU threads for CTranslate2 (default 4).
+* ``LOCAL_STT_ONBOARD_THREADS`` CPU threads for CTranslate2 (default 2, capped
+  at the core count). Issue #56 (C8): 4 threads on the 4-core CM4 fought the
+  pose tracker for every core (~6 s per turn under load).
 * ``LOCAL_STT_ONBOARD_ALLOW_DOWNLOAD`` ``1`` lets faster-whisper fetch a model
   that is not in the local HF cache. Default off: no runtime downloads — a
   missing model makes on-board unavailable (``auto`` then uses remote).
@@ -42,7 +44,11 @@ DOWNLOAD_ENV = "LOCAL_STT_ONBOARD_ALLOW_DOWNLOAD"
 MODES = ("auto", "onboard", "remote")
 DEFAULT_MODE = "auto"
 DEFAULT_MODEL = "tiny.en"
-DEFAULT_THREADS = 4
+DEFAULT_THREADS = 2
+# Issue #56 (C8): a failed model load is retried with backoff instead of
+# disabling on-board STT for the life of the process.
+RETRY_BASE_S = 30.0
+RETRY_MAX_S = 600.0
 
 
 def stt_mode() -> str:
@@ -52,10 +58,12 @@ def stt_mode() -> str:
 
 
 def _env_threads() -> int:
+    cores = os.cpu_count() or DEFAULT_THREADS
     try:
-        return max(1, int(os.environ.get(THREADS_ENV, DEFAULT_THREADS)))
+        n = int(os.environ.get(THREADS_ENV, DEFAULT_THREADS))
     except ValueError:
-        return DEFAULT_THREADS
+        n = DEFAULT_THREADS
+    return max(1, min(n, cores))
 
 
 def _default_loader(model_name: str, threads: int, local_only: bool) -> Any:
@@ -78,7 +86,13 @@ class OnboardWhisper:
         self._loader = loader or _default_loader
         self._model: Any = None
         self._failed = False
+        self._failures = 0
+        self._retry_at = 0.0
         self._lock = threading.Lock()
+        # Issue #56 (C7): one inference at a time. ``asyncio.to_thread`` work
+        # cannot be cancelled, so overlapping barge-in turns used to run
+        # several transcriptions at once and oversubscribe the CPU.
+        self._infer_lock = threading.Lock()
 
     @property
     def loaded(self) -> bool:
@@ -86,25 +100,34 @@ class OnboardWhisper:
 
     @property
     def available(self) -> bool:
-        return not self._failed
+        """False only while a failed load is in its retry backoff window."""
+        return not (self._failed and time.monotonic() < self._retry_at)
 
     def _ensure(self) -> bool:
         if self._model is not None:
             return True
-        if self._failed:
+        if self._failed and time.monotonic() < self._retry_at:
             return False
         with self._lock:
             if self._model is not None:
                 return True
+            if self._failed and time.monotonic() < self._retry_at:
+                return False
             local_only = os.environ.get(DOWNLOAD_ENV, "0").strip() not in ("1", "true", "yes")
             t0 = time.monotonic()
             try:
                 self._model = self._loader(self.model_name, _env_threads(), local_only)
             except Exception:
-                log.warning("on-board STT unavailable (model %s) — remote STT only",
-                            self.model_name, exc_info=True)
+                self._failures += 1
+                delay = min(RETRY_MAX_S, RETRY_BASE_S * (2 ** (self._failures - 1)))
                 self._failed = True
+                self._retry_at = time.monotonic() + delay
+                log.warning("on-board STT unavailable (model %s) — remote STT; "
+                            "retrying the load in %.0fs (failure #%d)",
+                            self.model_name, delay, self._failures, exc_info=True)
                 return False
+            self._failed = False
+            self._failures = 0
             log.info("on-board STT: %s ready in %.1fs", self.model_name,
                      time.monotonic() - t0)
         return True
@@ -113,19 +136,36 @@ class OnboardWhisper:
         """Load the model now (call off the audio path, e.g. a thread)."""
         return self._ensure()
 
-    def transcribe_pcm16(self, pcm: bytes, sample_rate: int = 16000) -> Optional[str]:
-        """16-bit mono PCM -> text ('' for silence), or None if unavailable."""
+    def transcribe_pcm16(self, pcm: bytes, sample_rate: int = 16000, *,
+                         is_current: Optional[Callable[[], bool]] = None,
+                         ) -> Optional[str]:
+        """16-bit mono PCM -> text ('' for silence), or None if unavailable.
+
+        ``is_current`` (optional): checked once this call holds the inference
+        lock; when it returns False the utterance was superseded (barge-in)
+        and '' is returned without running the model."""
         if not self._ensure():
             return None
         if sample_rate != 16000:
             log.warning("on-board STT expects 16 kHz audio, got %d", sample_rate)
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-        t0 = time.monotonic()
-        segments, _info = self._model.transcribe(
-            audio, language="en", beam_size=1, best_of=1, temperature=0.0,
-            condition_on_previous_text=False, vad_filter=False,
-            without_timestamps=True)
-        text = " ".join(s.text.strip() for s in segments).strip()
+        with self._infer_lock:
+            if is_current is not None:
+                try:
+                    if not is_current():
+                        log.info("on-board STT: skipping superseded utterance")
+                        return ""
+                except Exception:
+                    pass
+            t0 = time.monotonic()
+            from ..core.cpu_budget import heavy_inference
+            with heavy_inference("stt"):
+                segments, _info = self._model.transcribe(
+                    audio, language="en", beam_size=1, best_of=1,
+                    temperature=0.0, condition_on_previous_text=False,
+                    vad_filter=False, without_timestamps=True)
+                # faster-whisper decodes lazily: consume inside the lock.
+                text = " ".join(s.text.strip() for s in segments).strip()
         log.info("on-board STT: %.1fs audio -> %d chars in %.2fs",
                  len(audio) / 16000.0, len(text), time.monotonic() - t0)
         return text

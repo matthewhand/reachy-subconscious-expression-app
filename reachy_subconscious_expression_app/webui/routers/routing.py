@@ -100,7 +100,7 @@ def _probe_tts() -> dict:
         st = tts_engines.network_status()  # M93 — never includes the key
         kind = "network"
         detail = (f"endpoint {st.get('url') or '(unset)'}; "
-                  f"model {st.get('model') or 'tts-1'}")
+                  f"model {st.get('model') or 'breeze'}")
     else:
         kind = "local"
         detail = "on-device synth"

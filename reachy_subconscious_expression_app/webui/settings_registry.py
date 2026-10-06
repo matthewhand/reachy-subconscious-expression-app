@@ -601,7 +601,7 @@ REGISTRY: list[Setting] = [
               "animals), captures frames to the gallery, and pauses all its other "
               "movement. Survives a reboot — a sentry for while you're away. "
               "Off by default; applies at next power-on "
-              "(switching off returns boot mode to awake)."),
+              "(switching off returns boot mode to the Statue default)."),
         fields=[Field("enabled", "bool", "Guard mode on boot")],
         get=_guard_boot_get, put=_guard_boot_put, tier="family", auto_save=True,
         section="vision",

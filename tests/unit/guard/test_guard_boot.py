@@ -88,11 +88,18 @@ def test_enabled_is_guard_mode():
         assert boot.enabled() is False
 
 
-def test_set_enabled_maps_to_guard_and_awake():
+def test_set_enabled_maps_to_guard_and_default():
+    """Issue #56 (C14): off returns to the default (statue), not awake."""
     boot.set_enabled(True)
     assert boot.mode() == "guard"
     assert boot.GUARD_ON_BOOT_FILE.read_text().strip() == "guard"
     boot.set_enabled(False)
-    assert boot.mode() == "awake"
-    assert boot.GUARD_ON_BOOT_FILE.read_text().strip() == "awake"
+    assert boot.mode() == boot.DEFAULT_MODE == "statue"
+    assert boot.GUARD_ON_BOOT_FILE.read_text().strip() == "statue"
     assert boot.enabled() is False
+
+
+def test_set_enabled_false_keeps_a_non_guard_mode():
+    boot.set_mode("sleep")
+    boot.set_enabled(False)
+    assert boot.mode() == "sleep"
