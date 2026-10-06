@@ -104,9 +104,14 @@ tags_metadata = [
 ]
 
 
+# Issue #56 (C3): the interactive docs + schema were public (they map every
+# route, incl. admin ones). Disabled here and re-served family-gated below.
 app = FastAPI(
     title="Reachy Subconscious Expression",
     openapi_tags=tags_metadata,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
@@ -262,6 +267,56 @@ class JSONContentTypeMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(JSONContentTypeMiddleware)
+
+
+# ---------- issue #56 (C4) — token out of URLs, into a cookie -------------
+#
+# The browser auth flow used to carry ``?token=`` on every page + fetch URL,
+# so the secret landed in the uvicorn access log, Referer headers and browser
+# history. Now the first HTML navigation with a VALID ``?token=`` is answered
+# with a 303 to the same URL minus the token plus an HttpOnly, SameSite=Strict
+# cookie; later page loads, fetches and same-origin WebSocket handshakes
+# authenticate with the cookie. Header / query auth for scripts (HA
+# rest_command, curl) is unchanged. The access log is scrubbed regardless.
+
+from . import auth as _auth  # noqa: E402
+
+_auth.install_log_redaction()
+
+
+def _is_html_navigation(request: Request) -> bool:
+    if request.method not in ("GET", "HEAD"):
+        return False
+    if request.url.path.startswith("/static"):
+        return False
+    mode = (request.headers.get("sec-fetch-mode") or "").lower()
+    if mode and mode != "navigate":
+        return False
+    return "text/html" in (request.headers.get("accept") or "").lower()
+
+
+@app.middleware("http")
+async def _token_cookie_middleware(request: Request, call_next):
+    raw = request.query_params.get("token")
+    tok = raw.strip() if raw else ""
+    if tok and _is_html_navigation(request) and _auth.token_valid(tok):
+        from urllib.parse import urlencode
+        from fastapi.responses import RedirectResponse
+        rest = [(k, v) for k, v in request.query_params.multi_items()
+                if k != "token"]
+        target = request.url.path + (("?" + urlencode(rest)) if rest else "")
+        resp = RedirectResponse(target, status_code=303)
+        resp.set_cookie(
+            _auth.COOKIE_NAME, tok, max_age=_auth.COOKIE_MAX_AGE_S,
+            httponly=True, samesite="strict", path="/",
+        )
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    response = await call_next(request)
+    # Never leak a URL (and any token still in it) to other origins.
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
 
 
 # ---------- M49.8 — sliding-window rate-limit on /notify -----------------
@@ -881,12 +936,24 @@ def _state_guardian() -> dict:
     so the Signals badge can render an "offline" state.
     """
     snap = live_contracts.read_guardian_state()
-    if not isinstance(snap, dict):
-        return {"state": "unknown", "wake_word_armed": None,
-                "guard_mode_engaged": False}
+    # Issue #56 (C6): a crashed / stopped guardian leaves its last state on
+    # disk. Without a fresh heartbeat report "unknown" (the UI's offline copy)
+    # rather than painting the last Active/IDLE forever.
+    liveness = live_contracts.guardian_state_liveness(snap)
+    if not isinstance(snap, dict) or liveness != "online":
+        out = {"state": "unknown", "wake_word_armed": None,
+               "guard_mode_engaged": False, "sleep_locked": False,
+               "online": False, "liveness": liveness}
+        if isinstance(snap, dict) and snap.get("state"):
+            out["last_state"] = str(snap.get("state"))
+            out["updated_at"] = snap.get("updated_at")
+        return out
     state = snap.get("state")
     armed = snap.get("wake_word_armed")
     return {
+        "online": True,
+        "liveness": liveness,
+        "updated_at": snap.get("updated_at"),
         "state": str(state) if state else "unknown",
         "wake_word_armed": bool(armed) if armed is not None else None,
         # Needed by Operating Mode so WS/state can keep Guard liveMode/stream
@@ -1249,7 +1316,7 @@ def _guard_mode_engaged() -> bool:
     ``live_contracts.read_guardian_state``; a missing/corrupt file (guardian
     offline, or pre-M86 file) reads back as not-engaged so the privacy gate
     fails closed."""
-    snap = live_contracts.read_guardian_state()
+    snap = live_contracts.read_live_guardian_state()
     return bool(isinstance(snap, dict) and snap.get("guard_mode_engaged") is True)
 
 
@@ -1280,7 +1347,7 @@ def _guard_lockon() -> tuple[bool, str | None]:
     missing/corrupt or pre-lock-on file reads back as (False, None). The label
     is only surfaced when actually locked on so a stale label can never show as a
     live lock-on."""
-    snap = live_contracts.read_guardian_state()
+    snap = live_contracts.read_live_guardian_state()
     if not isinstance(snap, dict) or snap.get("guard_locked_on") is not True:
         return False, None
     label = snap.get("guard_tracked_label")
@@ -1294,7 +1361,7 @@ def _guard_position() -> tuple[float | None, float | None]:
     patrol not yet panned, or a pre-position state file) so the WebUI slider can
     fall back to a default range and hide the live marker until a real value
     arrives. Non-numeric values are treated as unknown."""
-    snap = live_contracts.read_guardian_state()
+    snap = live_contracts.read_live_guardian_state()
     if not isinstance(snap, dict):
         return None, None
 
@@ -1444,6 +1511,30 @@ def _warm_animation_audio_cache() -> None:
         )
     except Exception:
         log.debug("animation-audio: prewarm failed (non-fatal)", exc_info=True)
+
+
+@app.on_event("startup")
+async def _install_token_log_redaction() -> None:
+    # uvicorn (re)configures its loggers when it starts; attach the
+    # token-scrubbing filter again once that has happened (issue #56, C4).
+    _auth.install_log_redaction()
+
+
+@app.get("/openapi.json", include_in_schema=False, dependencies=_FAMILY)
+async def _openapi_json() -> JSONResponse:
+    return JSONResponse(app.openapi())
+
+
+@app.get("/docs", include_in_schema=False, dependencies=_FAMILY)
+async def _swagger_docs() -> HTMLResponse:
+    from fastapi.openapi.docs import get_swagger_ui_html
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title + " — docs")
+
+
+@app.get("/redoc", include_in_schema=False, dependencies=_FAMILY)
+async def _redoc_docs() -> HTMLResponse:
+    from fastapi.openapi.docs import get_redoc_html
+    return get_redoc_html(openapi_url="/openapi.json", title=app.title + " — redoc")
 
 
 @app.on_event("startup")

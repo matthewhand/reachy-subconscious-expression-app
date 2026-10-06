@@ -806,7 +806,10 @@ class Guardian:
             # locked; the notification stays queued for the next deliberate wake.
             self._note_sleep_lock_block("urgent-notify", throttle_s=300.0)
             return
-        from .state_machine import State
+        # Issue #56: was ``from .state_machine import State`` — there is no
+        # guardian.state_machine, so this raised ImportError every tick (logged
+        # at DEBUG) and urgent-notify wake never worked. ``State`` is the
+        # module-level import from subconscious.state_machine.
         if self.state.current != State.SLEEPING:
             return
         from ..notifications import peek_has_urgent
@@ -1308,6 +1311,18 @@ class Guardian:
         # Backwards-compat alias so existing references still resolve.
         self._watchdog_thread = self._inactivity_thread
 
+        # Issue #56 (C2): a request queue left by a previous (crashed) run must
+        # not replay — a stale wake/sleep surprising the household after a
+        # restart. A file written in the last few seconds is kept.
+        try:
+            dropped = live_contracts.discard_stale_guardian_requests(
+                self.STALE_REQUEST_MAX_AGE_S)
+            if dropped:
+                log.warning("discarded %d stale guardian request(s) from a "
+                            "previous run: %s", len(dropped), dropped)
+        except Exception:
+            log.debug("stale request discard failed (non-fatal)", exc_info=True)
+
         # WebUI POST /sleep + /wake drop a request file we poll. Cheap IPC for
         # the sidecar UI -> in-process guardian path.
         self._request_thread = threading.Thread(
@@ -1472,17 +1487,34 @@ class Guardian:
         # stat()); on a file change the listener is swapped in-place, so a
         # WebUI save applies in ~1 s + the old listener's stop-join (<=2 s)
         # — worst-case ~3 s, NO service restart.
+        last_beat = time.monotonic()
         while not self._stop.is_set():
             self._stop.wait(1.0)
             try:
                 self._poll_wake_armed_set()
             except Exception:
                 log.exception("armed-set poll raised; continuing")
+            # Issue #56 (C6): heartbeat so the WebUI can tell live from dead.
+            if time.monotonic() - last_beat >= self.HEARTBEAT_S:
+                last_beat = time.monotonic()
+                try:
+                    if not live_contracts.touch_guardian_heartbeat():
+                        self._publish_state()
+                except Exception:
+                    log.debug("guardian heartbeat failed (non-fatal)",
+                              exc_info=True)
 
         log.info("guardian stopping")
-        self._stop_subconscious()
-        if self._listener is not None:
-            self._listener.stop()
+        try:
+            self._stop_subconscious()
+            if self._listener is not None:
+                self._listener.stop()
+        finally:
+            # Issue #56 (C6): never leave a "live" state file behind.
+            try:
+                live_contracts.mark_guardian_stopped()
+            except Exception:
+                log.debug("mark guardian stopped failed", exc_info=True)
         return 0
 
     def stop(self) -> None:
@@ -4138,7 +4170,7 @@ class Guardian:
                 log.debug("wave heartbeat failed", exc_info=True)
             tracking = self._chat_track_eligible()
             if tracking:
-                interval = self.CHAT_TRACK_INTERVAL_S
+                interval = self._chat_track_interval()
             else:
                 interval = self._wave_interval()
             self._stop.wait(interval)
@@ -4156,6 +4188,18 @@ class Guardian:
     # ---- chat tracking (issue #50) ----------------------------------------
 
     CHAT_TRACK_INTERVAL_S = 0.1   # pose inference (~0.5 s) paces the loop
+    # Issue #56 (C8): while STT / the LLM's first tokens are in flight, the
+    # tracker yields the CPU (one pose pass at most every this many seconds).
+    CHAT_TRACK_BUSY_INTERVAL_S = 1.5
+
+    def _chat_track_interval(self) -> float:
+        try:
+            from ..core import cpu_budget
+            if cpu_budget.busy():
+                return self.CHAT_TRACK_BUSY_INTERVAL_S
+        except Exception:
+            pass
+        return self.CHAT_TRACK_INTERVAL_S
 
     def _chat_track_eligible(self) -> bool:
         from ..behaviours import chat_tracking
@@ -5290,6 +5334,14 @@ class Guardian:
 
             pending_runs.remove(run_id)
 
+    # Issue #56 (C2): request-file stat cadence inside the 1 s poll tick.
+    REQUEST_POLL_FAST_S = 0.2
+    # Startup: a request queue older than this was meant for a dead guardian.
+    STALE_REQUEST_MAX_AGE_S = 10.0
+    # Issue #56 (C6): republish the state file at least this often so WebUI
+    # readers can tell a live guardian from a crashed one (updated_at age).
+    HEARTBEAT_S = 5.0
+
     def _request_poll_loop(self) -> None:
         """Poll the guardian-request file for control verbs from the WebUI.
 
@@ -5300,16 +5352,46 @@ class Guardian:
           * ``terminate_conv``— M59.5: SIGTERM the conv process, re-arm wakeword.
 
         Path is env-overridable (REACHY_GUARDIAN_REQUEST_FILE) via
-        live_contracts. We read the file ourselves (not consume_guardian_request)
-        so a legacy multi-line ``action\\nreason`` payload still parses. The WebUI
+        live_contracts. ``drain_guardian_requests`` takes the whole queue under
+        the writers' flock (issue #56) and still parses a legacy multi-line
+        ``action\\nreason`` payload. The WebUI
         now writes a single verb line through ``live_contracts.write_guardian_request``
         (like the M59+ verbs), so line 0 is always the verb token and the reason
         line is optional (absent → ``"request"``).
         """
+        request_file = live_contracts.guardian_request_file()
         while not self._stop.is_set():
-            self._stop.wait(1.0)
+            # Issue #56 (C2): wake early when a request lands so an e-stop is
+            # not held for the full 1 s tick + reconcile work. Cheap: one stat()
+            # per REQUEST_POLL_FAST_S.
+            deadline = time.monotonic() + 1.0
+            while not self._stop.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if self._stop.wait(min(self.REQUEST_POLL_FAST_S, remaining)):
+                    break
+                try:
+                    if request_file.exists():
+                        break
+                except OSError:
+                    pass
             if self._stop.is_set():
                 continue
+            # Take the whole queue under the writers' flock (no lost / doubled
+            # verbs), then run any e-stop BEFORE the reconcile work below.
+            try:
+                verbs = live_contracts.prioritise_requests(
+                    live_contracts.drain_guardian_requests(request_file))
+            except Exception:
+                log.exception("request drain failed")
+                verbs = []
+            while verbs and verbs[0][0] in live_contracts.PRIORITY_VERBS:
+                action, arg = verbs.pop(0)
+                try:
+                    self._handle_request_verb(action, "request", arg=arg)
+                except Exception:
+                    log.exception("priority verb %r failed", action)
             # Conversation never outside Active; wake-word only in Sleep.
             try:
                 self._enforce_conversation_active_only()
@@ -5331,38 +5413,16 @@ class Guardian:
                 self._reconcile_urgent_notify_wake()
             except Exception:
                 log.debug("urgent notify wake reconcile failed", exc_info=True)
-            request_file = live_contracts.guardian_request_file()
-            if not request_file.exists():
-                continue
-            try:
-                # Queue-aware: process every pending verb line in FIFO order.
-                # Rapid WebUI sequences (exit_guard → wake → terminate_conv)
-                # must not last-writer-wins drop earlier verbs.
-                raw_lines = request_file.read_text().splitlines()
-                request_file.unlink(missing_ok=True)
-                verbs: list[tuple[str, str | None]] = []
-                for ln in raw_lines:
-                    tok = (ln or "").strip()
-                    if not tok:
-                        continue
-                    # Legacy two-line payload was action\\nreason — a bare
-                    # "request" reason line is not a verb; skip it.
-                    if tok == "request" and verbs:
-                        continue
-                    action, _, arg = tok.partition(":")
-                    action = action.strip()
-                    if not action:
-                        continue
-                    verbs.append((action, (arg.strip() or None)))
-                for action, arg in verbs:
-                    try:
-                        self._handle_request_verb(action, "request", arg=arg)
-                    except Exception:
-                        log.exception(
-                            "request verb %r failed; continuing queue", action
-                        )
-            except Exception:
-                log.exception("request poll iteration failed")
+            # Queue-aware: process every remaining verb in FIFO order. Rapid
+            # WebUI sequences (exit_guard → wake → terminate_conv) must not
+            # last-writer-wins drop earlier verbs.
+            for action, arg in verbs:
+                try:
+                    self._handle_request_verb(action, "request", arg=arg)
+                except Exception:
+                    log.exception(
+                        "request verb %r failed; continuing queue", action
+                    )
 
     # ---- look-at / live camera one-shots --------------------------------
 

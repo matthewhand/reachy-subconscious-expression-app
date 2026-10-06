@@ -436,9 +436,10 @@ def signals_snapshot() -> dict:
     current_state: str | None = "unknown"
     try:
         from reachy_subconscious_expression_app.core.live_contracts import (
-            read_guardian_state,
+            read_live_guardian_state,
         )
-        gs = read_guardian_state()
+        # Issue #56 (C6): stale / stopped guardian → "unknown" (offline).
+        gs = read_live_guardian_state()
         if isinstance(gs, dict) and gs.get("state"):
             current_state = str(gs["state"])
         else:

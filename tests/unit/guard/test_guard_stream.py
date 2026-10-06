@@ -18,6 +18,8 @@ We monkeypatch ``server.live_contracts.read_guardian_state`` and
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -48,7 +50,8 @@ def _state(engaged: bool, *, locked_on: bool = False,
         "guard_body_yaw": body_yaw,
         "guard_yaw_extent": yaw_extent,
         "since_ts": 0.0,
-        "updated_at": 0.0,
+        # Fresh heartbeat: a stale file now reads as offline (issue #56, C6).
+        "updated_at": time.time(),
     }
 
 

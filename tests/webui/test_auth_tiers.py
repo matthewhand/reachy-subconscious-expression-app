@@ -77,7 +77,7 @@ def loopback_client():
 
 
 @pytest.mark.parametrize("path", [
-    "/health", "/state", "/notify/vocabulary", "/notify/queue_backend",
+    "/health", "/notify/vocabulary", "/notify/queue_backend",
     "/primitives", "/api",
 ])
 def test_public_routes_no_token_lan_client(enforce, lan_client, path):
@@ -89,12 +89,12 @@ def test_public_routes_no_token_lan_client(enforce, lan_client, path):
     assert r.status_code == 200, f"{path} should be public, got {r.status_code}"
 
 
-def test_openapi_json_is_public(enforce, lan_client):
-    """FastAPI's auto /openapi.json mount is not a route we control via
-    Depends, but it must remain reachable (docs page would break otherwise).
-    This test pins that contract — if a future middleware accidentally
-    intercepts it, the test catches the regression."""
-    r = lan_client.get("/openapi.json")
+def test_openapi_json_is_family_tier(enforce, lan_client):
+    """Issue #56 (C3): the schema maps every route (admin ones included), so
+    it is family-tier now — still reachable with the token (docs page)."""
+    assert lan_client.get("/openapi.json").status_code == 401
+    r = lan_client.get("/openapi.json",
+                       headers={"Authorization": f"Bearer {FAMILY_TOKEN}"})
     assert r.status_code == 200
     assert "paths" in r.json()
 
