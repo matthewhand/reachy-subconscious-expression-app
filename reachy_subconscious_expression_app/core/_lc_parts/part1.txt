@@ -1,0 +1,196 @@
+ = "terminate_conv"    # kill the conv LLM process, re-arm wakeword
+# M71 — operator simulates a wake-word hit from the WebUI (no mic). Carries the
+# model name as an argument so the guardian fires the full wake path for the
+# chosen wake-word (persona switch + greet + conv start), exactly as if the mic
+# had heard it. The arg rides on line 0 as ``simulate_wake:<model>`` (see
+# write_guardian_request); the legacy two-line action\nreason payload still parses.
+VERB_SIMULATE_WAKE = "simulate_wake"
+# M86 (Guard mode) — the WebUI/guardian toggle the subconscious "guard" posture
+# (camera-streaming watch mode). Entering/exiting guard never changes default
+# behaviour when guard mode is off.
+VERB_ENTER_GUARD = "enter_guard"
+VERB_EXIT_GUARD = "exit_guard"
+# One-shot: capture + open-vocab locate + look_at_image / body pan.
+# Arg is the free-text query (e.g. look_at:robot tank).
+VERB_LOOK_AT = "look_at"
+# Capture-only: publish one live JPEG to the camera-frame contract. No motors.
+VERB_CAPTURE = "capture"
+# Sleep lock (docs/SLEEP_LOCK.md): clear the persistent sleep lock WITHOUT waking
+# (the robot stays asleep, but wake-words / waves work again). The ``wake``
+# verb itself is the deliberate wake and also clears the lock.
+VERB_SLEEP_UNLOCK = "sleep_unlock"
+# Puppet / motors tab: level the head on the live motor owner (Guard / Sleep /
+# Awake). Written by POST /control/reset_head. Issue #56 (C1): this and
+# VERB_NUDGE were referenced by the route + guardian dispatch but never defined,
+# so the route 500'd and every verb past VERB_CAPTURE raised AttributeError.
+VERB_RESET_HEAD = "reset_head"
+# Puppet joint nudge on the guardian-owned handle. Arg is ``<joint>,<delta_deg>``
+# (see core.motor_nudge.parse_arg).
+VERB_NUDGE = "nudge"
+# Issue #54 — the operator re-enable for a ``kill_motors`` e-stop. The e-stop
+# is a sticky latch: wake / sleep-lock unlock / respawn never clear it; only
+# this verb does.
+VERB_ENABLE_MOTORS = "enable_motors"
+KNOWN_VERBS = frozenset(
+    {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
+     VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
+     VERB_LOOK_AT, VERB_CAPTURE, VERB_SLEEP_UNLOCK,
+     VERB_RESET_HEAD, VERB_NUDGE, VERB_ENABLE_MOTORS}
+)
+# Verbs that jump the queue (issue #56, C2): an e-stop must never wait behind a
+# slow wake / look_at / guard entry queued ahead of it.
+PRIORITY_VERBS = (VERB_KILL_MOTORS,)
+
+# M102 — the three manual-pan directions the WebUI may request and the guard
+# PatrolController honours cooperatively on its next sweep step. 'left'/'right'
+# steer the sweep to its yaw extreme; 'center' to 0.0. Anything else is
+# rejected at the write boundary (the POST route 400s) and ignored on read.
+PAN_LEFT = "left"
+PAN_RIGHT = "right"
+PAN_CENTER = "center"
+PAN_DIRECTIONS = frozenset({PAN_LEFT, PAN_RIGHT, PAN_CENTER})
+# A manual pan request may also carry an ABSOLUTE body-yaw angle (radians) for
+# the WebUI angle slider, written as ``angle:<float>``. The patrol clamps it to
+# its own sweep extent; this bound is just a sanity guard so a junk/huge value
+# never reaches the patrol. The token format keeps the contract human-readable
+# and lets one file carry either a direction token or an angle.
+PAN_ANGLE_PREFIX = "angle:"
+PAN_ANGLE_MAX_RAD = math.pi  # |yaw| beyond this is rejected outright
+
+
+def guardian_state_file() -> Path:
+    return path_for("guardian_state")
+
+
+def transcript_file() -> Path:
+    return path_for("transcript")
+
+
+def conv_backend_file() -> Path:
+    return path_for("conv_backend")
+
+
+def conv_pidfile() -> Path:
+    return path_for("conv_pid")
+
+
+def guardian_request_file() -> Path:
+    return path_for("guardian_request")
+
+
+def camera_frame_file() -> Path:
+    return path_for("camera_frame")
+
+
+def look_at_request_file() -> Path:
+    return path_for("look_at_request")
+
+
+def look_at_result_file() -> Path:
+    return path_for("look_at_result")
+
+
+def pan_request_file() -> Path:
+    return path_for("guard_pan_request")
+
+
+def patrol_enabled_file() -> Path:
+    return path_for("guard_patrol_enabled")
+
+
+def head_pitch_file() -> Path:
+    return path_for("guard_head_pitch")
+
+
+def guardian_state_history_file() -> Path:
+    """M50.3.1 — persistent guardian state-transition ledger.
+
+    Resolved via ``state_paths.persistent_path`` so it lives next to the
+    auto-quiet history (``~/.local/state/reachy/guardian-state-history.jsonl``)
+    and survives a Pi reboot. Env-overridable via
+    ``REACHY_GUARDIAN_STATE_HISTORY_FILE`` (full path wins) so tests and the
+    timeline reader stay in lockstep with the writer."""
+    from .state_paths import persistent_path
+    return persistent_path(
+        "REACHY_GUARDIAN_STATE_HISTORY_FILE", "guardian-state-history.jsonl"
+    )
+
+
+def wake_event_history_file() -> Path:
+    """M50.3.1 — persistent wake-word fire ledger.
+
+    Companion to :func:`guardian_state_history_file`; default
+    ``~/.local/state/reachy/wake-event-history.jsonl``. Env-overridable via
+    ``REACHY_WAKE_EVENT_HISTORY_FILE``."""
+    from .state_paths import persistent_path
+    return persistent_path(
+        "REACHY_WAKE_EVENT_HISTORY_FILE", "wake-event-history.jsonl"
+    )
+
+
+# Module-level constant resolved at import for callers that prefer the bare
+# name (mirrors the env-override accessor above; tests that set the env before
+# import — or use the accessor at call time — stay isolated either way).
+CAMERA_FRAME_FILE = path_for("camera_frame")
+
+
+# --- atomic write helper ------------------------------------------------
+
+
+def _atomic_write_text(path: Path, text: str) -> bool:
+    """Atomic tmp+rename write. Returns True on success, never raises."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".lc-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            return True
+        finally:
+            # If replace already moved tmp this is a no-op; otherwise clean up.
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
+    except Exception:  # pragma: no cover - defensive
+        log.debug("atomic write failed for %s", path, exc_info=True)
+        return False
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> bool:
+    """Atomic tmp+rename write for binary blobs. True on success, never raises."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".lc-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            return True
+        finally:
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
+    except Exception:  # pragma: no cover - defensive
+        log.debug("atomic byte write failed for %s", path, exc_info=True)
+        return False
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> bool:
+    try:
+        text = json.dumps(payload)
+    except (TypeError, ValueError):
+        log.debug("json encode failed for %s", path, exc_info=True)
+        return False
+    return _atomic_write_text(path, text)
+
+
+# --- guardian state ----------------------
