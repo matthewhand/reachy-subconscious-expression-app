@@ -939,6 +939,11 @@ class SubconsciousService:
                                     if motor_writing:
                                         self._motor_busy_event.clear()
                             last_activity_ts = time.monotonic()
+                            # Motor-whine fix: micro-expressions wait a full
+                            # quiet interval AFTER any motion, not after the
+                            # previous fire (clips were nearly back-to-back).
+                            if micro_expr is not None:
+                                micro_expr.note_activity(last_activity_ts)
                             # M69 — activity (a wake greeting, a response, etc.)
                             # is the "event" that re-anchors the listening
                             # antenna: forget the current choice so the next

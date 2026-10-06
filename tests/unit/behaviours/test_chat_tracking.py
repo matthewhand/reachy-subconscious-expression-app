@@ -146,3 +146,70 @@ def test_guardian_wave_turns_body_before_greeting(env, monkeypatch):  # noqa: F8
     assert ("desire",) in events[1:]
     g._chat_track_release()                                  # chat not active yet
     assert [e for e in events if e[0] == "goto"] == [events[0]]   # hold: no swing back
+
+
+# ---- motor-whine fix: smoothing, rate cap, send-deadband, body hold --------
+
+def test_track_rate_capped_and_state_not_advanced_when_held(monkeypatch):
+    monkeypatch.delenv("REACHY_TRACK_MIN_INTERVAL_S", raising=False)
+    tr = ChatTracker()
+    first = tr.step(Target(0.5, 0.0, "face"), 0.0)
+    assert first is not None
+    gaze = tr.gaze
+    assert tr.step(Target(0.5, 0.0, "face"), 0.1) is None    # 10 Hz caller: held
+    assert tr.gaze == gaze                                   # nothing integrated
+    assert tr.step(Target(0.5, 0.0, "face"), 0.6) is not None
+
+
+def test_keypoint_jitter_is_smoothed_into_few_commands(monkeypatch):
+    """A still person whose detected face jitters +/-6 deg (beyond the 4 deg
+    error deadband) around 10 deg left must settle and then stop producing
+    commands. Before the fix this sent a goto on EVERY frame (60/60)."""
+    monkeypatch.delenv("REACHY_MOTOR_DEADBAND_DEG", raising=False)
+    tr = ChatTracker()
+    person = 10.0
+    cmds = []
+    for i in range(60):
+        jitter = 6.0 if i % 2 else -6.0
+        nx = -((person + jitter) - tr.gaze) / (tr.hfov / 2)
+        c = tr.step(Target(nx, 0.0, "face"), i * 0.6)
+        if c is not None:
+            cmds.append(c)
+    assert len(cmds) <= 4                                    # settles, then quiet
+    assert abs(tr.gaze - person) < tr.YAW_DEADBAND_DEG + 0.5
+
+
+def test_head_only_correction_holds_body():
+    tr = ChatTracker()
+    c = tr.step(Target(0.3, 0.0, "face"), 0.0)              # inside head fine range
+    assert c is not None and c.body_yaw == 0.0
+    # First command after reset always carries the body (nothing sent yet)...
+    assert c.body_changed
+    c2 = tr.step(Target(0.3, 0.0, "face"), 1.0)
+    # ...later head-only corrections leave the base servo alone.
+    assert c2 is not None and not c2.body_changed
+
+
+def test_body_resent_when_it_moves_and_on_resync():
+    tr = ChatTracker()
+    tr.step(Target(0.1, 0.0, "face"), 0.0)
+    c = None
+    for i in range(1, 6):
+        c = tr.step(Target(-1.0, 0.0, "face"), float(i)) or c
+    assert c is not None and c.body_changed and c.body_yaw > 0
+    tr.pause(10.0)
+    r = tr.step(None, 11.0)
+    assert r.reason == "resync" and r.body_changed           # gesture may have moved it
+
+
+def test_commands_stay_inside_limits_with_margin():
+    from reachy_subconscious_expression_app.subconscious import sdk_limits
+    tr = ChatTracker()
+    tr.MAX_BODY_DEG = 400.0                                  # misconfigured
+    tr.PITCH_MIN = -90.0
+    c = None
+    for i in range(80):
+        c = tr.step(Target(-1.0, -1.0, "face"), float(i)) or c
+    assert abs(c.body_yaw) <= sdk_limits.BODY_YAW_MAX - 5.0 + 1e-6
+    assert c.head_pitch >= sdk_limits.HEAD_PITCH_MIN + 5.0 - 1e-6
+    assert abs(c.head_yaw - c.body_yaw) <= sdk_limits.BODY_HEAD_YAW_DELTA_MAX - 5.0 + 1e-6

@@ -17,8 +17,18 @@ the returned :class:`TrackCommand` with ``goto_target``.
 * Target lost for ``LOST_TIMEOUT_S``: ease back to neutral (body 0, head
   forward), then go quiet.
 
+* Motor hygiene (motor-whine fix, ``core/setpoint_filter``): the measured
+  aim point is low-passed in the WORLD frame (EMA; our own motion does not
+  lag it), a tracking command is sent at most every
+  ``REACHY_TRACK_MIN_INTERVAL_S`` (default 0.5 s) and only when it moves an
+  axis by >= ``REACHY_MOTOR_DEADBAND_DEG`` (default 0.5 deg); the body yaw is
+  only re-commanded when it actually changes (``TrackCommand.body_changed``),
+  and every command is kept ``REACHY_JOINT_LIMIT_MARGIN_DEG`` inside the SDK
+  limits.
+
 Config (env): ``REACHY_CHAT_TRACKING`` (default on; ``0`` disables),
-``REACHY_CAMERA_HFOV_DEG`` / ``REACHY_CAMERA_VFOV_DEG``.
+``REACHY_CAMERA_HFOV_DEG`` / ``REACHY_CAMERA_VFOV_DEG``, plus the
+``core/setpoint_filter`` knobs above.
 """
 
 from __future__ import annotations
@@ -27,6 +37,8 @@ import math
 import os
 from dataclasses import dataclass
 from typing import Optional, Sequence
+
+from ..core import setpoint_filter as spf
 
 ENABLE_ENV = "REACHY_CHAT_TRACKING"
 
@@ -61,6 +73,10 @@ class TrackCommand:
     head_pitch: float   # degrees, +down
     duration: float
     reason: str
+    # False when the body yaw did not move (>= deadband) since the last sent
+    # command: the guardian then leaves body_yaw out (SDK ``None`` = keep), so
+    # the base servo is not re-targeted for a head-only correction.
+    body_changed: bool = True
 
 
 def target_from_keypoints(kps: Optional[Sequence[Sequence[float]]],
@@ -119,7 +135,7 @@ class ChatTracker:
     PITCH_MIN, PITCH_MAX = -25.0, 20.0
     LOST_TIMEOUT_S = 3.0
     NEUTRAL_STEP_DEG = 10.0
-    MIN_CHANGE_DEG = 0.5
+    MIN_CHANGE_DEG = spf.DEFAULT_DEADBAND_DEG   # env REACHY_MOTOR_DEADBAND_DEG
     MOVE_DURATION_S = 0.6
 
     def __init__(self) -> None:
@@ -133,6 +149,16 @@ class ChatTracker:
         self.pitch = 0.0
         self.last_seen: Optional[float] = None
         self._resync = False
+        self._ema_yaw = spf.Ema()     # world-frame aim point, degrees
+        self._ema_pitch = spf.Ema()
+        self._rate = spf.RateLimiter()
+        self._sent_body: Optional[float] = None
+
+    def _min_change(self) -> float:
+        """Send-deadband (deg): the env knob when set, else the class default."""
+        if spf.DEADBAND_ENV in os.environ:
+            return spf.deadband_deg()
+        return self.MIN_CHANGE_DEG
 
     @property
     def engaged(self) -> bool:
@@ -148,17 +174,26 @@ class ChatTracker:
             self.last_seen = now
         self._resync = True
 
-    def _cmd(self, reason: str, duration: Optional[float] = None) -> TrackCommand:
+    def _cmd(self, reason: str, duration: Optional[float] = None,
+             *, force_body: bool = True) -> TrackCommand:
         head_yaw = _clip(self.gaze, self.body - self.HEAD_FINE_DEG,
                          self.body + self.HEAD_FINE_DEG)
-        return TrackCommand(round(self.body, 2), round(head_yaw, 2),
-                            round(self.pitch, 2),
-                            duration or self.MOVE_DURATION_S, reason)
+        safe = spf.clamp_away_from_limits(self.body, head_yaw, self.pitch)
+        body = round(safe.body_yaw, 2)
+        body_changed = (force_body or self._sent_body is None
+                        or abs(body - self._sent_body) >= self._min_change())
+        if body_changed:
+            self._sent_body = body
+        return TrackCommand(body, round(safe.head_yaw, 2),
+                            round(safe.head_pitch, 2),
+                            duration or self.MOVE_DURATION_S, reason,
+                            body_changed=body_changed)
 
     def step(self, target: Optional[Target], now: float) -> Optional[TrackCommand]:
         if self._resync:
             self._resync = False
             if self.engaged:
+                self._rate.mark(now)
                 return self._cmd("resync")
             return None
         if target is None:
@@ -167,6 +202,8 @@ class ChatTracker:
             if not self.engaged:
                 self.last_seen = None
                 return None
+            self._ema_yaw.reset()          # stale aim point: start fresh
+            self._ema_pitch.reset()
             self.body = _step(self.body, 0.0, self.NEUTRAL_STEP_DEG)
             self.gaze = _step(self.gaze, 0.0, self.NEUTRAL_STEP_DEG)
             self.pitch = _step(self.pitch, 0.0, self.NEUTRAL_STEP_DEG)
@@ -178,6 +215,15 @@ class ChatTracker:
         old = (self.body, self.gaze, self.pitch)
         yaw_err = -target.nx * self.hfov / 2.0          # right of centre -> turn right (-)
         pitch_err = target.ny * self.vfov / 2.0         # below centre -> look down (+)
+        # Low-pass the aim point in the world frame (where we look + where
+        # the camera sees them): keypoint jitter is smoothed, our own head
+        # motion is not (a fixed person is a constant world target).
+        yaw_err = self._ema_yaw.update(self.gaze + yaw_err) - self.gaze
+        pitch_err = self._ema_pitch.update(self.pitch + pitch_err) - self.pitch
+        # Rate cap: don't re-target a goto still interpolating the last one.
+        # State is left untouched so the next allowed tick acts on fresh data.
+        if not self._rate.ready(now):
+            return None
         if abs(yaw_err) >= self.YAW_DEADBAND_DEG:
             goal = self.gaze + self.GAIN * yaw_err
             self.gaze = _step(self.gaze, goal, self.MAX_YAW_STEP_DEG)
@@ -193,9 +239,12 @@ class ChatTracker:
             self.body = _clip(self.gaze - math.copysign(self.HEAD_FINE_DEG, excess),
                               -self.MAX_BODY_DEG, self.MAX_BODY_DEG)
         new = (self.body, self.gaze, self.pitch)
-        if max(abs(a - b) for a, b in zip(old, new)) < self.MIN_CHANGE_DEG:
+        if not spf.exceeds_deadband(new, old, self._min_change()):
+            self.body, self.gaze, self.pitch = old   # sub-deadband: send nothing
             return None
-        return self._cmd(f"track {target.kind} nx={target.nx:+.2f} ny={target.ny:+.2f}")
+        self._rate.mark(now)
+        return self._cmd(f"track {target.kind} nx={target.nx:+.2f} ny={target.ny:+.2f}",
+                         force_body=False)
 
     ORIENT_DURATION_S = 0.9
 

@@ -4049,9 +4049,14 @@ class Guardian:
             from reachy_mini.utils import create_head_pose  # type: ignore
             head = create_head_pose(yaw=cmd.head_yaw, pitch=cmd.head_pitch,
                                     degrees=True)
-            log.info("chat-track: %s -> body=%.1f head_yaw=%.1f pitch=%.1f",
-                     cmd.reason, cmd.body_yaw, cmd.head_yaw, cmd.head_pitch)
-            self._reachy.goto_target(head=head, body_yaw=math.radians(cmd.body_yaw),
+            # Head-only correction: SDK body_yaw=None keeps the current yaw, so
+            # the base servo is not re-targeted (motor-whine fix).
+            body = (math.radians(cmd.body_yaw)
+                    if getattr(cmd, "body_changed", True) else None)
+            log.info("chat-track: %s -> body=%.1f%s head_yaw=%.1f pitch=%.1f",
+                     cmd.reason, cmd.body_yaw, "" if body is not None else "(hold)",
+                     cmd.head_yaw, cmd.head_pitch)
+            self._reachy.goto_target(head=head, body_yaw=body,
                                      duration=cmd.duration)
         except Exception:
             log.debug("chat-track: goto failed (non-fatal)", exc_info=True)
@@ -4449,9 +4454,13 @@ class Guardian:
         target_yaw = _yaw_delta(horiz_offset)
         target_pitch = _pitch_delta(vert_offset)
 
-        # only act on real deltas (deadband already in helpers)
-        did_yaw = abs(target_yaw) > 0.001
-        did_pitch = abs(target_pitch) > 0.1
+        # Motor-whine fix: the helpers' 0.02 offset deadband still let through
+        # ~0.25 deg yaw / ~0.14 deg pitch corrections every tick (detection
+        # jitter). Only act on a step >= REACHY_MOTOR_DEADBAND_DEG (0.5 deg).
+        from ..core import setpoint_filter as _spf
+        _db = _spf.deadband_deg()
+        did_yaw = abs(math.degrees(target_yaw)) >= max(_db, 0.06)
+        did_pitch = abs(target_pitch) >= max(_db, 0.1)
         if not did_yaw and not did_pitch:
             return
 
@@ -4464,6 +4473,13 @@ class Guardian:
             self._active_target_yaw = max(-0.85, min(0.85, self._active_target_yaw + target_yaw))
         if did_pitch:
             self._active_target_pitch = max(-12.0, min(12.0, self._active_target_pitch + target_pitch))
+        # Keep both a margin inside the SDK limits (no-op at today's ranges).
+        _safe = _spf.clamp_away_from_limits(math.degrees(self._active_target_yaw),
+                                            math.degrees(self._active_target_yaw),
+                                            self._active_target_pitch)
+        if _safe.clamped:
+            self._active_target_yaw = math.radians(_safe.body_yaw)
+            self._active_target_pitch = _safe.head_pitch
 
         # Build head pose *first* (with correct pitch) so we only claim+command what we can perform
         head_pose = None
