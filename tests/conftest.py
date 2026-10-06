@@ -144,6 +144,9 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-at-request.json"))
     monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "camera-frame.jpg"))
     monkeypatch.setenv("REACHY_CONV_ALIVE_FILE", str(tmp_path / "conv-alive"))
+    # Issue #54 — sleep()/kill_motors()/the subconscious now always publish
+    # motor rest/wake; never clobber the live robot's motor-state contract.
+    monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "motor-state.json"))
 
 
 @pytest.fixture(autouse=True)

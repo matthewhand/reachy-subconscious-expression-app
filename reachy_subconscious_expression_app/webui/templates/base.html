@@ -369,7 +369,7 @@
         const b = await r.json().catch(() => ({}));
         this.killMsg = (r.ok && b.ok !== false)
           ? (this.wsConnected
-              ? 'E-stop requested · awaiting motors rest · wake/Active clears'
+              ? 'E-stop requested · awaiting motors rest · Re-enable motors to clear'
               : 'E-stop requested · offline — may not run until guardian is up')
           : ('failed: ' + (b.error || r.status || '?'));
         // Prefer error styling until we see motors_at_rest (request ≠ kill confirmed)
@@ -378,6 +378,27 @@
           clearTimeout(this._killPendingT);
           this._killPendingT = setTimeout(() => { this.killPending = false; }, 15000);
         }
+      } catch (e) { this.killMsg = 'failed: ' + e; }
+      finally {
+        this.killBusy = false;
+        setTimeout(() => { this.killMsg = null; }, 20000);
+      }
+    },
+    /* Issue #54 — the e-stop is a sticky latch: wake / Active no longer
+       clear it. This is the explicit operator re-enable. */
+    estopLatched() {
+      try { return !!(this.wsState && this.wsState.guardian && this.wsState.guardian.motor_estop); }
+      catch (e) { return false; }
+    },
+    async enableMotors() {
+      this.killBusy = true; this.killMsg = null;
+      try {
+        const r = await this._fetch('/control/enable_motors', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.killMsg = (r.ok && b.ok !== false)
+          ? 'Re-enable requested · motors energise on next move'
+          : ('failed: ' + (b.error || r.status || '?'));
+        this.killPending = false;
       } catch (e) { this.killMsg = 'failed: ' + e; }
       finally {
         this.killBusy = false;
@@ -1261,6 +1282,12 @@
         <span class="estop-label-full" x-text="killBusy ? '…' : 'E-STOP'"></span>
         <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'E-STOP'"></span>
       </button>
+      <button type="button" class="btn"
+              data-testid="topbar-enable-motors"
+              x-show="estopLatched()" x-cloak
+              :disabled="killBusy"
+              @click="enableMotors()"
+              title="Lift the e-stop latch (wake / Active do not)">Re-enable motors</button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
             :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killMsg.indexOf('offline') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
@@ -1313,7 +1340,7 @@
       </template>
       <template x-if="motorsAtRestChip()">
         <span class="chip chip--estop" data-testid="topbar-estop-latch"
-              title="Motors de-energized (e-stop or nap) — wake or Active re-energizes">motors off</span>
+              :title="estopLatched() ? 'E-stop latched — Re-enable motors to clear' : 'Motors de-energized (nap / Statue rest) — wake, wave or Active re-energizes'">motors off</span>
       </template>
     </div>
   </header>

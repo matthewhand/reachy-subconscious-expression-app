@@ -116,6 +116,9 @@ class _PollHarness:
                      "_reconcile_camera_stream", "_reconcile_urgent_notify_wake"):
             setattr(self, name, (lambda n=name: order.append(n)))
 
+    def _drop_reenable_after_kill(self, verbs):  # issue #54 batch filter
+        return verbs
+
     def _handle_request_verb(self, action, reason, arg=None):
         self.order.append(action)
         if len([o for o in self.order if not o.startswith("_")]) >= 3:

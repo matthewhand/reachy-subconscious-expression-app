@@ -547,8 +547,12 @@ def test_lifecycle_lock_is_reentrant(queue):
     spawned = []
 
     class _FakeThread:
-        def __init__(self, *a, **k): pass
-        def start(self): spawned.append(True)
+        def __init__(self, *a, name=None, **k): self.name = name
+        # Count only the subconscious spawn: wake() also starts helper
+        # threads (e.g. guardian-chat-volume) that are not under test here.
+        def start(self):
+            if self.name == "subconscious":
+                spawned.append(True)
         def is_alive(self): return False
 
     class _FakeService:

@@ -61,7 +61,7 @@ def test_look_ahead_uses_goto_home(monkeypatch):
         def wake_up(self):
             raise AssertionError("wake_up should not run when goto works")
 
-    monkeypatch.setattr(service, "_look_ahead_upright", lambda r: r.goto_target(
+    monkeypatch.setattr(service, "_look_ahead_upright", lambda r, **_k: r.goto_target(
         head="HOME", antennas=[-0.1745, 0.1745], body_yaw=0.0, duration=2.0))
     r = Fake()
     service._safe_wake_up(r)

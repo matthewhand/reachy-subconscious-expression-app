@@ -142,6 +142,26 @@ def filter_target_kwargs(kwargs: dict) -> dict:
     return out
 
 
+# Positional index of ``body_yaw`` in SDK ``goto_target(head, antennas,
+# duration, method, body_yaw)``.
+_GOTO_BODY_YAW_POS = 4
+
+
+def keep_body_yaw_kwargs(args: tuple, kwargs: dict) -> dict:
+    """Issue #54 — default ``body_yaw`` to None (keep the torso) on gotos.
+
+    SDK ``goto_target`` defaults ``body_yaw=0.0``, so every head-only or
+    antenna-only goto (nudges, head level, pitch corrections, the SDK's own
+    wake_up/goto_sleep home moves) silently re-centred the torso — the
+    "body yank". Callers that mean centre pass ``body_yaw=0.0`` explicitly.
+    """
+    if "body_yaw" in kwargs or len(args) > _GOTO_BODY_YAW_POS:
+        return kwargs
+    out = dict(kwargs)
+    out["body_yaw"] = None
+    return out
+
+
 def gate_reachy(reachy, *, hold_rest: bool = False):
     """Wrap motor writes so antenna joints are skipped.
 
@@ -170,7 +190,8 @@ def gate_reachy(reachy, *, hold_rest: bool = False):
             reachy._antenna_ungated_set_target = orig_set
         if callable(orig_goto):
             def goto_target(*args, **kwargs):
-                return orig_goto(*args, **filter_target_kwargs(kwargs))
+                return orig_goto(*args, **keep_body_yaw_kwargs(
+                    args, filter_target_kwargs(kwargs)))
             reachy.goto_target = goto_target
             reachy._antenna_ungated_goto_target = orig_goto
         # play_move evaluates frames then calls this — not set_target(antennas=).

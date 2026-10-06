@@ -961,6 +961,8 @@ def _state_guardian() -> dict:
         "guard_mode_engaged": bool(snap.get("guard_mode_engaged") is True),
         # Sleep lock (docs/SLEEP_LOCK.md): asleep until a deliberate wake.
         "sleep_locked": bool(snap.get("sleep_locked") is True),
+        # Issue #54: operator e-stop latch (cleared only by enable_motors).
+        "motor_estop": bool(snap.get("motor_estop") is True),
     }
 
 

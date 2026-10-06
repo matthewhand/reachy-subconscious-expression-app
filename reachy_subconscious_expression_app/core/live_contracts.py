@@ -176,11 +176,15 @@ VERB_RESET_HEAD = "reset_head"
 # Puppet joint nudge on the guardian-owned handle. Arg is ``<joint>,<delta_deg>``
 # (see core.motor_nudge.parse_arg).
 VERB_NUDGE = "nudge"
+# Issue #54 — the operator re-enable for a ``kill_motors`` e-stop. The e-stop
+# is a sticky latch: wake / sleep-lock unlock / respawn never clear it; only
+# this verb does.
+VERB_ENABLE_MOTORS = "enable_motors"
 KNOWN_VERBS = frozenset(
     {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
      VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
      VERB_LOOK_AT, VERB_CAPTURE, VERB_SLEEP_UNLOCK,
-     VERB_RESET_HEAD, VERB_NUDGE}
+     VERB_RESET_HEAD, VERB_NUDGE, VERB_ENABLE_MOTORS}
 )
 # Verbs that jump the queue (issue #56, C2): an e-stop must never wait behind a
 # slow wake / look_at / guard entry queued ahead of it.
@@ -352,6 +356,7 @@ def write_guardian_state(
     guard_body_yaw: float | None = None,
     guard_yaw_extent: float | None = None,
     sleep_locked: bool = False,
+    motor_estop: bool = False,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -371,6 +376,8 @@ def write_guardian_state(
     the live position vs. the requested one; both default to None when unknown.
     ``sleep_locked`` (docs/SLEEP_LOCK.md) is True while the persistent sleep lock
     holds — the robot ignores wake-words / waves until a deliberate wake.
+    ``motor_estop`` (issue #54) is True while the operator e-stop latch holds —
+    motors stay off until the explicit ``enable_motors`` verb.
     """
     now = time.time()
     payload = {
@@ -388,6 +395,7 @@ def write_guardian_state(
         "guard_yaw_extent": (
             float(guard_yaw_extent) if guard_yaw_extent is not None else None),
         "sleep_locked": bool(sleep_locked),
+        "motor_estop": bool(motor_estop),
         "updated_at": now,
     }
     with _GUARDIAN_STATE_LOCK:
@@ -495,6 +503,7 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("guard_body_yaw", None)
         data.setdefault("guard_yaw_extent", None)
         data.setdefault("sleep_locked", False)
+        data.setdefault("motor_estop", False)
         return data
     except Exception:
         return None

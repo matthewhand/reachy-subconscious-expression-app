@@ -312,6 +312,26 @@ def register(app) -> None:
             log.exception("terminate_motors request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    @app.post("/control/enable_motors", tags=["control"],
+              dependencies=_TERMINATE_TIER,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def control_enable_motors() -> JSONResponse:
+        """Issue #54 — the explicit re-enable after an e-stop. The e-stop is a
+        sticky latch (wake / sleep-lock unlock / respawn never clear it);
+        this writes the ``enable_motors`` verb so the guardian lifts it."""
+        try:
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_ENABLE_MOTORS)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("control: enable_motors verb written")
+            _write_activity_marker("UI: re-enabled motors after e-stop")
+            return JSONResponse({"ok": True, "verb": live_contracts.VERB_ENABLE_MOTORS})
+        except Exception as e:
+            log.exception("enable_motors request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
     @app.post("/control/terminate_conversation", tags=["control"],
               dependencies=_TERMINATE_TIER,
               responses={500: {"model": ErrorResponse,

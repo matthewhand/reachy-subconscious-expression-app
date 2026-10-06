@@ -259,5 +259,10 @@ def read_last_joint() -> str | None:
 
 
 def antennas_only_goto_kwargs(pose: dict[str, float], *, duration: float = 0.35) -> dict:
-    """goto_target kwargs that move antennas only (no head / body_yaw)."""
-    return {"antennas": antennas_to_sdk(pose), "duration": float(duration)}
+    """goto_target kwargs that move antennas only (no head / body_yaw).
+
+    ``body_yaw=None`` is explicit: the SDK default is 0.0, which re-centred
+    the torso on every antenna nudge (issue #54).
+    """
+    return {"antennas": antennas_to_sdk(pose), "duration": float(duration),
+            "body_yaw": None}

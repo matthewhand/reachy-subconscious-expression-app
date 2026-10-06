@@ -1216,7 +1216,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       };
     },
     selectView(v) {
-      if (v !== 'glance' && v !== 'watch' && v !== 'guard' && v !== 'puppet') return;
+      // Issue #54: statue / animated / chat are Active-mode pad views too.
+      // They were missing here, so the Animated + Chat buttons were ignored
+      // and selectMode('active') snapped padView back to 'statue' (posting
+      // wake:statue — which also hung up a live chat).
+      const views = ['glance', 'watch', 'guard', 'puppet', 'statue', 'animated', 'chat'];
+      if (!views.includes(v)) return;
       this.padView = v;
       try { document.documentElement.setAttribute('data-pad-view', v); } catch (e) {}
       if (v === 'glance' || v === 'watch') {

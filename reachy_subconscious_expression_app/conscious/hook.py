@@ -178,7 +178,10 @@ class InProcessConsciousHook(ConsciousHook):
         deadline = time.monotonic() + budget
         while not mgr.stop_event.is_set() and time.monotonic() < deadline:
             try:
-                st = motor_state.read_state()
+                # Issue #54: ignore a record left by another process/boot —
+                # a stale motors_at_rest=False used to skip this wait while
+                # the head was still docked.
+                st = motor_state.read_state(same_process=True)
             except Exception:
                 log.debug("awake-posture probe failed; proceeding", exc_info=True)
                 return
