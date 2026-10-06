@@ -1,0 +1,188 @@
+-------------------------------
+
+
+def write_guardian_state(
+    state: str,
+    *,
+    wake_word_armed: bool = True,
+    since_ts: float | None = None,
+    guard_mode_engaged: bool = False,
+    guard_locked_on: bool = False,
+    guard_tracked_label: str | None = None,
+    guard_body_yaw: float | None = None,
+    guard_yaw_extent: float | None = None,
+    sleep_locked: bool = False,
+    motor_estop: bool = False,
+    path: Path | None = None,
+) -> bool:
+    """Publish the guardian's current lifecycle state.
+
+    ``state`` is one of the M8 state-machine names
+    (SLEEPING/IDLE/LISTENING/THINKING/SPEAKING/MUTED). ``wake_word_armed``
+    reflects whether the wake-word listener is actively able to fire.
+    ``guard_mode_engaged`` (M86) reflects whether the subconscious "guard"
+    posture is active; it defaults False so existing callers are unaffected.
+    ``guard_locked_on`` (+ optional ``guard_tracked_label``) reflects whether the
+    guard patrol is currently HEAD-TRACKING a target so the WebUI can show a
+    "locked on" badge; both default to the not-tracking values so callers that
+    omit them (every non-patrol publish) leave the lock-on cleared — a fresh
+    full-overwrite payload, like ``guard_mode_engaged``, so it stays truthful.
+    ``guard_body_yaw`` (+ ``guard_yaw_extent``) is the patrol's last commanded
+    base yaw and its sweep extent (radians), so the WebUI angle slider can show
+    the live position vs. the requested one; both default to None when unknown.
+    ``sleep_locked`` (docs/SLEEP_LOCK.md) is True while the persistent sleep lock
+    holds — the robot ignores wake-words / waves until a deliberate wake.
+    ``motor_estop`` (issue #54) is True while the operator e-stop latch holds —
+    motors stay off until the explicit ``enable_motors`` verb.
+    """
+    now = time.time()
+    payload = {
+        "online": True,
+        "pid": os.getpid(),
+        "state": str(state),
+        "wake_word_armed": bool(wake_word_armed),
+        "since_ts": float(since_ts) if since_ts is not None else now,
+        "guard_mode_engaged": bool(guard_mode_engaged),
+        "guard_locked_on": bool(guard_locked_on),
+        "guard_tracked_label": (
+            str(guard_tracked_label) if guard_tracked_label else None),
+        "guard_body_yaw": (
+            float(guard_body_yaw) if guard_body_yaw is not None else None),
+        "guard_yaw_extent": (
+            float(guard_yaw_extent) if guard_yaw_extent is not None else None),
+        "sleep_locked": bool(sleep_locked),
+        "motor_estop": bool(motor_estop),
+        "updated_at": now,
+    }
+    with _GUARDIAN_STATE_LOCK:
+        return _atomic_write_json(path or guardian_state_file(), payload)
+
+
+# Issue #56 (C6) — guardian liveness. The state file used to be written only
+# on a transition and never cleared, so after a crash / stop the WebUI kept
+# painting the last state (Active / IDLE) forever. The guardian now
+# heartbeats ``updated_at`` and marks the file stopped on shutdown; WebUI
+# readers go through ``read_live_guardian_state`` which treats a stale or
+# stopped file as offline.
+_GUARDIAN_STATE_LOCK = threading.Lock()
+# Readers treat a state file older than this as offline. The guardian
+# heartbeats every 5 s, so 20 s tolerates a few missed beats under Pi load.
+GUARDIAN_STATE_STALE_S_DEFAULT = 20.0
+
+
+def guardian_state_stale_s() -> float:
+    try:
+        v = float(os.environ.get("REACHY_GUARDIAN_STATE_STALE_S", ""))
+        return v if v > 0 else GUARDIAN_STATE_STALE_S_DEFAULT
+    except ValueError:
+        return GUARDIAN_STATE_STALE_S_DEFAULT
+
+
+def _merge_guardian_state(updates: dict[str, Any], path: Path | None) -> bool:
+    p = path or guardian_state_file()
+    with _GUARDIAN_STATE_LOCK:
+        try:
+            data = json.loads(p.read_text()) if p.exists() else None
+        except Exception:
+            data = None
+        if not isinstance(data, dict):
+            return False
+        data.update(updates)
+        return _atomic_write_json(p, data)
+
+
+def touch_guardian_heartbeat(path: Path | None = None) -> bool:
+    """Refresh ``updated_at`` (+ ``online``) without touching ``since_ts`` or
+    any other field. No-op (False) when no state has been published yet."""
+    return _merge_guardian_state(
+        {"updated_at": time.time(), "online": True}, path)
+
+
+def mark_guardian_stopped(path: Path | None = None) -> bool:
+    """Shutdown: keep the last state for diagnostics but flag it offline."""
+    now = time.time()
+    return _merge_guardian_state(
+        {"online": False, "stopped_at": now, "updated_at": now}, path)
+
+
+def guardian_state_liveness(
+    data: dict[str, Any] | None, *, now: float | None = None,
+    max_age_s: float | None = None,
+) -> str:
+    """``"online"`` | ``"stale"`` | ``"stopped"`` | ``"missing"``."""
+    if not isinstance(data, dict):
+        return "missing"
+    if data.get("online") is False:
+        return "stopped"
+    if data.get("updated_at") is None:
+        # Pre-heartbeat / hand-written file with no timestamp: nothing to judge
+        # staleness by. Every real guardian publish carries updated_at.
+        return "online"
+    try:
+        ts = float(data.get("updated_at"))
+    except (TypeError, ValueError):
+        return "stale"
+    age = (now if now is not None else time.time()) - ts
+    limit = max_age_s if max_age_s is not None else guardian_state_stale_s()
+    return "online" if age <= limit else "stale"
+
+
+def read_live_guardian_state(
+    path: Path | None = None, *, max_age_s: float | None = None,
+) -> dict[str, Any] | None:
+    """``read_guardian_state`` for UI readers: None unless the guardian is
+    demonstrably alive (fresh heartbeat, not marked stopped)."""
+    data = read_guardian_state(path)
+    if guardian_state_liveness(data, max_age_s=max_age_s) != "online":
+        return None
+    return data
+
+
+def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
+    """Best-effort read. None on missing/corrupt.
+
+    The returned dict always carries ``guard_mode_engaged`` (M86) and the lock-on
+    fields (``guard_locked_on`` / ``guard_tracked_label``); they default to the
+    not-engaged / not-tracking values when absent so state files written before
+    those fields existed read back cleanly.
+    """
+    p = path or guardian_state_file()
+    try:
+        if not p.exists():
+            return None
+        data = json.loads(p.read_text())
+        if not isinstance(data, dict):
+            return None
+        data.setdefault("guard_mode_engaged", False)
+        data.setdefault("guard_locked_on", False)
+        data.setdefault("guard_tracked_label", None)
+        data.setdefault("guard_body_yaw", None)
+        data.setdefault("guard_yaw_extent", None)
+        data.setdefault("sleep_locked", False)
+        data.setdefault("motor_estop", False)
+        return data
+    except Exception:
+        return None
+
+
+# --- transcript + categorisation feed -----------------------------------
+
+
+def append_transcript_event(
+    *,
+    text: str,
+    role: str = "user",
+    intent: str | None = None,
+    primitives: list[str] | None = None,
+    intensity: float | None = None,
+    model: str | None = None,
+    latency_s: float | None = None,
+    announce_text: str | None = None,
+    ts: float | None = None,
+    path: Path | None = None,
+) -> bool:
+    """Append one heard-utterance + its LLM categorisation to the ring.
+
+    Whole-file rewrite (read → append → trim to MAX_TRANSCRIPT_LINES →
+    atomic replace) so readers never see a torn line. The file is on tmpfs
+  
