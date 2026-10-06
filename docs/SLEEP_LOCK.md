@@ -1,0 +1,53 @@
+# Sleep lock — stay asleep until a deliberate wake
+
+Branch `feat/wave-to-chat` (PR #49). Once Reachy goes to Sleep it stays asleep: wake-words and
+waves are logged but ignored, and nothing in-process (urgent notify, idle /
+Statue reconcile, reset-head, chat volume re-assert) can leave Sleep or
+energise the motors. Only a deliberate wake clears the lock.
+
+## Behaviour
+
+| Event | Locked Sleep |
+|---|---|
+| Sleep entered (WebUI `/sleep`, conversation sleep tool, idle auto-sleep, boot-into-sleep) | lock set (`REACHY_SLEEP_LOCK_SCOPE=explicit` → operator/user sleeps only) |
+| Wake-word (any route: chat, idle, help, guard) | logged + ledgered, ignored |
+| Wave | ignored (wave detector is ineligible while asleep anyway) |
+| Urgent notification | stays queued, spoken after the next deliberate wake |
+| `simulate_wake:<model>` | ignored |
+| Guardian restart | boots straight into SLEEPING; the subconscious (motor owner) is not spawned, so motors are not energised |
+| **WebUI Wake / Active, `POST /wake`, `wake` verb (incl. `wake:no_conv`, `wake:statue`)** | **clears the lock and wakes** |
+| WebUI Guard (enter_guard) | clears the lock and enters Guard |
+| `simulate_wake:<model>,force` | clears the lock, then runs the wake path |
+| `sleep_unlock` verb | clears the lock, stays asleep (wake-words work again) |
+
+The lock is a small JSON file in the XDG state dir (`sleep-lock`, override
+with `REACHY_SLEEP_LOCK_FILE`); presence = locked. It is published as
+`sleep_locked` in the guardian state file, WebUI `/state` + WS
+(`guardian.sleep_locked`), and as a badge on the `/glance` Sleep panel.
+
+## Speaker amp
+
+On Sleep the amp control (`PCM,1`, override `REACHY_AMP_CONTROL`, `none`
+disables) is dropped to `REACHY_SLEEP_AMP_PCT` (default 0 = 0% + mute) and its
+previous level is remembered (`amp-pre-sleep` state file). A genuine wake or
+chat entry restores it (refused while the sleep lock holds). Night-volume and
+the chat re-assert loop only move `PCM`, and night-volume runs inside the
+subconscious, which is torn down while asleep.
+
+## Knobs
+
+| Env | Default | Meaning |
+|---|---|---|
+| `REACHY_SLEEP_LOCK` | `on` | `off` disables the lock entirely (an existing lock file is ignored) |
+| `REACHY_SLEEP_LOCK_SCOPE` | `all` | `explicit`: only operator/user sleeps lock |
+| `REACHY_SLEEP_LOCK_PAUSE_LISTENER` | `off` | `on`: pause wake-word detectors while locked (saves CPU; ignored detections are then not logged) |
+| `REACHY_AMP_CONTROL` | `PCM,1` | amp control; `none` disables the amp handling |
+| `REACHY_SLEEP_AMP_PCT` | `0` | amp level while asleep (0 also mutes) |
+| `REACHY_WAKE_AMP_PCT` | `100` | restore level when no pre-sleep level was saved |
+
+## Waking deliberately
+
+- WebUI: tap **Active** (or Statue / Puppet / Guard) on the Operating Mode page.
+- HTTP: `POST /wake` (form `conversation=false` for a body-only wake).
+- Control channel: append `wake` (or `sleep_unlock` to unlock without waking)
+  to the guardian request file.

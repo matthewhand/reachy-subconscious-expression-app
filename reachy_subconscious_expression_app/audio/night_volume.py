@@ -320,6 +320,11 @@ class NightVolumeScheduler:
             return "dimmed"
 
         if not night and applied == "night":
+            # Sleep lock (docs/SLEEP_LOCK.md): never RAISE the mixer (PCM and
+            # PCM,1) while the robot is asleep — defer the morning restore
+            # (phase stays "night") until it is awake again.
+            if _robot_sleeping():
+                return "deferred-sleeping"
             # night → day: restore the stored day level.
             restore = state.get("pre_night_volume")
             try:
@@ -411,6 +416,18 @@ class NightVolumeScheduler:
         t = getattr(self, "_thread", None)
         if t is not None:
             t.join(timeout=2.0)
+
+
+def _robot_sleeping() -> bool:
+    """True iff the guardian publishes SLEEPING (best-effort; False on any
+    read problem so day restore is never wedged by a missing file)."""
+    try:
+        from ..core.live_contracts import read_guardian_state
+        gs = read_guardian_state()
+        return bool(isinstance(gs, dict)
+                    and str(gs.get("state") or "").upper() == "SLEEPING")
+    except Exception:
+        return False
 
 
 def _open_notification_quiet(seconds: float) -> None:

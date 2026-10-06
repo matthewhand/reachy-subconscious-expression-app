@@ -439,3 +439,22 @@ def _reset_feature_budget():
     feature_budget.reset()
     yield
     feature_budget.reset()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_sleep_lock_and_amp(monkeypatch, tmp_path):
+    """Sleep lock + speaker-amp (docs/SLEEP_LOCK.md) hermeticity.
+
+    * The lock file resolves to the XDG state dir by default — a test calling
+      ``Guardian.sleep()`` must never lock the LIVE robot (nor be blocked by a
+      live lock). Redirect it per-test.
+    * The behaviour is default-ON in production; most of the suite predates it
+      and does sleep → wake-word → wake round-trips, so it is OFF here. The
+      sleep-lock tests opt back in (``monkeypatch.delenv``/``setenv``).
+    * The amp control (``PCM,1``) is disabled so no test shells out to amixer
+      on a real card; amp tests inject a fake runner and re-enable it.
+    """
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_FILE", str(tmp_path / "sleep-lock"))
+    monkeypatch.setenv("REACHY_SLEEP_LOCK", "off")
+    monkeypatch.setenv("REACHY_AMP_CONTROL", "none")
+    monkeypatch.setenv("REACHY_AMP_PRE_SLEEP_FILE", str(tmp_path / "amp-pre-sleep"))

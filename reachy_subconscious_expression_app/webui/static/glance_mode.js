@@ -863,6 +863,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     personaList: [],
     personaListErr: null,
     guardEngaged: false,
+    sleepLocked: false,
     guardStreamKey: 0,
     guardStreamErr: false,
     guardLatest: null,
@@ -1312,6 +1313,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
               || (st.guard_frame && st.guard_frame.engaged != null)
               || (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'guard_mode_engaged')))) {
         this.guardEngaged = !!gFromState;
+      }
+      // Sleep lock (docs/SLEEP_LOCK.md): asleep until a deliberate wake.
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'sleep_locked')) {
+        this.sleepLocked = !!st.guardian.sleep_locked;
       }
       const live = this.modeFromLive(st);
       if (live === 'sleep') this.guardEngaged = false;

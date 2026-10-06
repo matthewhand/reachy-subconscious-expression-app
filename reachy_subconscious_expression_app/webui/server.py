@@ -892,6 +892,8 @@ def _state_guardian() -> dict:
         # Needed by Operating Mode so WS/state can keep Guard liveMode/stream
         # in sync (without this, clients only see IDLE and hide the stream).
         "guard_mode_engaged": bool(snap.get("guard_mode_engaged") is True),
+        # Sleep lock (docs/SLEEP_LOCK.md): asleep until a deliberate wake.
+        "sleep_locked": bool(snap.get("sleep_locked") is True),
     }
 
 

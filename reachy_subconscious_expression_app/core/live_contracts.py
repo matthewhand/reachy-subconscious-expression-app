@@ -163,10 +163,14 @@ VERB_EXIT_GUARD = "exit_guard"
 VERB_LOOK_AT = "look_at"
 # Capture-only: publish one live JPEG to the camera-frame contract. No motors.
 VERB_CAPTURE = "capture"
+# Sleep lock (docs/SLEEP_LOCK.md): clear the persistent sleep lock WITHOUT waking
+# (the robot stays asleep, but wake-words / waves work again). The ``wake``
+# verb itself is the deliberate wake and also clears the lock.
+VERB_SLEEP_UNLOCK = "sleep_unlock"
 KNOWN_VERBS = frozenset(
     {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
      VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
-     VERB_LOOK_AT, VERB_CAPTURE}
+     VERB_LOOK_AT, VERB_CAPTURE, VERB_SLEEP_UNLOCK}
 )
 
 # M102 — the three manual-pan directions the WebUI may request and the guard
@@ -334,6 +338,7 @@ def write_guardian_state(
     guard_tracked_label: str | None = None,
     guard_body_yaw: float | None = None,
     guard_yaw_extent: float | None = None,
+    sleep_locked: bool = False,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -351,6 +356,8 @@ def write_guardian_state(
     ``guard_body_yaw`` (+ ``guard_yaw_extent``) is the patrol's last commanded
     base yaw and its sweep extent (radians), so the WebUI angle slider can show
     the live position vs. the requested one; both default to None when unknown.
+    ``sleep_locked`` (docs/SLEEP_LOCK.md) is True while the persistent sleep lock
+    holds — the robot ignores wake-words / waves until a deliberate wake.
     """
     now = time.time()
     payload = {
@@ -365,6 +372,7 @@ def write_guardian_state(
             float(guard_body_yaw) if guard_body_yaw is not None else None),
         "guard_yaw_extent": (
             float(guard_yaw_extent) if guard_yaw_extent is not None else None),
+        "sleep_locked": bool(sleep_locked),
         "updated_at": now,
     }
     return _atomic_write_json(path or guardian_state_file(), payload)
@@ -390,6 +398,7 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("guard_tracked_label", None)
         data.setdefault("guard_body_yaw", None)
         data.setdefault("guard_yaw_extent", None)
+        data.setdefault("sleep_locked", False)
         return data
     except Exception:
         return None

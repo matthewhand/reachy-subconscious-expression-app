@@ -52,6 +52,8 @@ from ..subconscious.service import SubconsciousService
 from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..audio.volume import VolumeController
+from ..audio.sleep_amp import SleepAmp
+from ..behaviours import sleep_lock
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
@@ -277,6 +279,13 @@ def _get_guard_vision_llm():
 
 
 
+
+def _guardian_asleep(g) -> bool:
+    """True iff the guardian ``g`` is in SLEEPING. Tolerates partial
+    guardians (tests bind single methods onto a bare namespace)."""
+    st = getattr(g, "state", None)
+    return st is not None and getattr(st, "current", None) == State.SLEEPING
+
 class Guardian:
     """Lifecycle orchestrator. Lives as long as the app runs."""
 
@@ -290,6 +299,7 @@ class Guardian:
         reachy: object | None = None,
         manage_wake_for_conversation: bool = False,
         volume: VolumeController | None = None,
+        amp: SleepAmp | None = None,
     ) -> None:
         self.state = state or StateMachine(initial=State.IDLE)
         self.queue = queue or DesiresQueue()
@@ -414,6 +424,9 @@ class Guardian:
         # state-transition + thread start/stop bookkeeping (never around blocking
         # mic/LLM work), so contention is negligible.
         self._lifecycle_lock = threading.RLock()
+        # Sleep lock (docs/SLEEP_LOCK.md) — last log time per blocked trigger so
+        # the 1 s reconcile paths (urgent notify) don't spam the journal.
+        self._sleep_lock_notes: dict[str, float] = {}
 
         # M86 — Guard mode. OFF by default; nothing here changes default
         # behaviour until the guard wake-word (alexa) toggles it on. When
@@ -508,6 +521,10 @@ class Guardian:
         self._volume = volume if volume is not None else VolumeController()
         self._volume_fade_thread: threading.Thread | None = None
         self._volume_fade_cancel = threading.Event()
+        # Speaker amp stage (ALSA ``PCM,1``): dropped/muted on Sleep (hiss /
+        # whine source), restored on a genuine wake or chat entry. Never
+        # raised while the sleep lock holds. Injected in tests.
+        self._amp = amp if amp is not None else SleepAmp()
 
         # M59.1 — publish the live state on every transition so the WebUI's
         # _state_guardian() can report the real listening/sleeping state
@@ -548,6 +565,11 @@ class Guardian:
         if self._guard_mode_active:
             return False
         if self.state.current == State.SLEEPING:
+            # Sleep lock (docs/SLEEP_LOCK.md): optionally pause the detectors
+            # while locked (saves CPU). Default keeps them running so ignored
+            # detections are still logged + ledgered.
+            if sleep_lock.pause_listener() and self._sleep_locked():
+                return False
             return True
         return (self._statue
                 and self.state.current == State.IDLE
@@ -779,6 +801,11 @@ class Guardian:
             return
         if getattr(self.state, "current", None) is None:
             return
+        if self._sleep_locked():
+            # Sleep lock (docs/SLEEP_LOCK.md): never stand / max the volume while
+            # locked; the notification stays queued for the next deliberate wake.
+            self._note_sleep_lock_block("urgent-notify", throttle_s=300.0)
+            return
         from .state_machine import State
         if self.state.current != State.SLEEPING:
             return
@@ -905,6 +932,102 @@ class Guardian:
         except Exception:
             log.debug("clear sleep sensitivity failed (non-fatal)", exc_info=True)
 
+    # ---- sleep lock (docs/SLEEP_LOCK.md) ------------------------------------
+
+    def _sleep_locked(self) -> bool:
+        """True iff SLEEPING and the persistent sleep lock is in force.
+
+        While locked only a deliberate wake (``wake`` verb / WebUI Wake /
+        ``POST /wake``, WebUI enter-guard, forced ``simulate_wake``, or
+        ``sleep_unlock``) may leave Sleep; wake-words, waves and in-process
+        schedulers are logged and ignored. Best-effort: any error reads as
+        unlocked so a filesystem hiccup can never wedge a wake.
+        """
+        try:
+            return (self.state.current == State.SLEEPING
+                    and sleep_lock.is_locked())
+        except Exception:
+            log.debug("sleep-lock probe failed (non-fatal)", exc_info=True)
+            return False
+
+    def _note_sleep_lock_block(self, trigger: str, *,
+                               throttle_s: float = 0.0) -> None:
+        """Log one 'ignored while sleep-locked' line (optionally throttled
+        per trigger so the 1 s reconcile paths stay quiet)."""
+        now = time.monotonic()
+        key = trigger.split(" ", 1)[0]
+        last = self._sleep_lock_notes.get(key)
+        if throttle_s > 0 and last is not None and now - last < throttle_s:
+            return
+        self._sleep_lock_notes[key] = now
+        log.info("sleep lock: ignoring %s — staying asleep (deliberate wake "
+                 "required: WebUI Wake / POST /wake / sleep_unlock verb)",
+                 trigger)
+
+    def _set_sleep_lock(self, reason: str) -> None:
+        """Set the lock for a sleep with ``reason`` when knob + scope allow."""
+        try:
+            if sleep_lock.should_lock_for(reason):
+                sleep_lock.lock(reason=reason)
+        except Exception:
+            log.debug("sleep-lock set failed (non-fatal)", exc_info=True)
+
+    def _clear_sleep_lock(self, reason: str) -> bool:
+        """Deliberate wake / unlock: clear the lock. Returns True iff a lock
+        was removed (callers republish state + re-arm when still asleep)."""
+        try:
+            return bool(sleep_lock.unlock(reason=reason))
+        except Exception:
+            log.debug("sleep-lock clear failed (non-fatal)", exc_info=True)
+            return False
+
+    def _sleep_unlock(self, reason: str = "request") -> None:
+        """``sleep_unlock`` verb: clear the lock but STAY asleep, so the
+        wake-word (and other triggers) work again. Re-arms the detectors if
+        the pause-listener knob had paused them."""
+        with self._lifecycle_lock:
+            removed = self._clear_sleep_lock(f"sleep_unlock:{reason}")
+            log.info("sleep_unlock verb: lock %s; state=%s (staying put)",
+                     "cleared" if removed else "was not set",
+                     self.state.current.value)
+            if self.state.current == State.SLEEPING:
+                self._arm_wake_word()
+            self._publish_state()
+
+    def _amp_remember(self) -> None:
+        """Sleep: note the amp (``PCM,1``) level BEFORE the fade moves it."""
+        try:
+            self._amp.remember()
+        except Exception:
+            log.debug("sleep amp remember failed (non-fatal)", exc_info=True)
+
+    def _fade_to_silence_then_mute_amp(self) -> None:
+        """Fade-thread body: the (#53 dual-PCM) fade to 0%, then — unless a
+        wake cancelled it — drop + MUTE the amp control. Done after the fade
+        because each fade step re-``unmute``s both PCM indices."""
+        self._volume.fade_to_silence(cancel_fn=self._volume_fade_cancel.is_set)
+        if (not self._volume_fade_cancel.is_set()
+                and self.state.current == State.SLEEPING):
+            self._amp_down_for_sleep()
+
+    def _amp_down_for_sleep(self) -> None:
+        """Sleep: drop the speaker amp (``PCM,1``). Best-effort."""
+        try:
+            self._amp.down_for_sleep()
+        except Exception:
+            log.debug("sleep amp down failed (non-fatal)", exc_info=True)
+
+    def _amp_restore(self, reason: str) -> None:
+        """Genuine wake / chat entry: restore the speaker amp — but never
+        while the sleep lock holds (nothing may raise it while asleep)."""
+        if self._sleep_locked():
+            log.info("sleep amp: restore refused while sleep-locked (%s)", reason)
+            return
+        try:
+            self._amp.restore()
+        except Exception:
+            log.debug("sleep amp restore failed (non-fatal)", exc_info=True)
+
     def _wake_hard_locked(self) -> bool:
         """M91 — True iff a wake is HARD-locked out right now by the M89 curve.
 
@@ -951,8 +1074,7 @@ class Guardian:
             # Clear any stale cancel from a previous wake so this fade can run.
             self._volume_fade_cancel.clear()
             t = threading.Thread(
-                target=self._volume.fade_to_silence,
-                kwargs={"cancel_fn": self._volume_fade_cancel.is_set},
+                target=self._fade_to_silence_then_mute_amp,
                 name="guardian-volume-fade",
                 daemon=True,
             )
@@ -978,6 +1100,8 @@ class Guardian:
         Best-effort: never raises into the wake path; default behaviour unchanged
         if the mixer can't be moved. No robot connection is touched.
         """
+        # Speaker amp (PCM,1) back up first — refused while sleep-locked.
+        self._amp_restore("wake")
         try:
             # Signal any in-flight fade to stop diving. We do NOT join the fade
             # thread: it's a daemon polling this Event and will exit on its own;
@@ -1068,9 +1192,17 @@ class Guardian:
                 guard_tracked_label=self._guard_tracked_label,
                 guard_body_yaw=self._guard_body_yaw,
                 guard_yaw_extent=self._guard_yaw_extent,
+                sleep_locked=self._published_sleep_locked(),
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
+
+    @staticmethod
+    def _published_sleep_locked() -> bool:
+        try:
+            return bool(sleep_lock.is_locked())
+        except Exception:
+            return False
 
     def _on_state_change(self, from_state, to_state) -> None:
         """StateMachine.on_change listener — publish the new state (M59.1)."""
@@ -1110,6 +1242,13 @@ class Guardian:
         # conversation" lock left by a restart mid-chat would keep the
         # wake-word mic master switch off (deaf in Statue/Sleep). Restore it.
         self._restore_stale_listening_hold()
+        # Sleep lock (docs/SLEEP_LOCK.md): a lock persisted by a previous run
+        # wins over the boot mode — boot straight into SLEEPING without ever
+        # spawning the subconscious, so a restart never energises the motors.
+        # Must run BEFORE the Statue decision + listener budget below.
+        sleep_locked_boot = self._apply_boot_sleep_lock()
+        if sleep_locked_boot:
+            _boot_mode = "sleep_locked"
         statue_boot = self._apply_boot_statue(_boot_mode)
 
         # Listener thread is always alive (mic + ambient RMS). Detectors
@@ -1119,7 +1258,7 @@ class Guardian:
         self._listener = self._listener_factory(
             self.wake_models, on_detected=self._on_wake_event,
         )
-        if self._wake_word_allowed():
+        if self._wake_word_allowed() or sleep_locked_boot:
             self._prepare_wakeword_budget()
         else:
             # Unload *before* start() so _loop never instantiates TFLite.
@@ -1132,6 +1271,13 @@ class Guardian:
         # M67 — baseline the armed-set file signature AFTER the listener is
         # up so the poll below only reacts to changes made from now on.
         self._wake_armed_sig = wake_armed_set.file_signature()
+        if sleep_locked_boot:
+            # Same resting setup sleep() does (minus the subconscious
+            # teardown — it was never spawned): sensitivity curve + fade the
+            # speaker down (ExecStartPre resets PCM to 100% on every start).
+            self._engage_sleep_sensitivity()
+            self._amp_remember()
+            self._start_volume_fade_to_silence()   # then mutes the amp
 
         # M59.1 — publish once at startup so the WebUI shows the real state
         # before any transition happens (e.g. boot-into-IDLE). MUST come
@@ -1352,6 +1498,14 @@ class Guardian:
         with self._lifecycle_lock:
             if self.state.current == State.SLEEPING:
                 log.info("sleep: already SLEEPING")
+                # Sleep lock (docs/SLEEP_LOCK.md): an explicit sleep while
+                # already asleep still (re-)locks.
+                if not sleep_lock.is_locked():
+                    self._set_sleep_lock(reason)
+                    if sleep_lock.is_locked():
+                        self._arm_wake_word()  # honours pause-listener knob
+                        self._publish_state()
+                self._amp_down_for_sleep()
                 return True
             log.info("sleep: entering SLEEPING (reason=%s)", reason)
             # M86 — if guard mode is engaged, tear it down on the way to sleep:
@@ -1373,6 +1527,9 @@ class Guardian:
             # 3. Mark SLEEPING first so wake-word Sleep-only policy allows arm.
             if not self.state.transition(State.SLEEPING, reason=f"sleep:{reason}"):
                 return False
+            # 3a. Sleep lock (docs/SLEEP_LOCK.md): persist BEFORE arming so the
+            # arm below sees it; only a deliberate wake clears it.
+            self._set_sleep_lock(reason)
             # Sleep excludes Statue (no wave detector while resting); the
             # wakeword budget below also releases the pose model.
             self._drop_statue("sleep")
@@ -1394,6 +1551,9 @@ class Guardian:
             # inactivity timer commits its sleep through this method). Non-
             # blocking + best-effort, so the sleep transition is never delayed or
             # broken by the ~10 s fade; a genuine wake cancels it.
+            # 4c'. speaker amp (PCM,1): remember its level now; the fade
+            # thread mutes it once the fade is done.
+            self._amp_remember()
             self._start_volume_fade_to_silence()
             # 4d. M27 — nudge the live mood toward winding-down. Best-effort
             # bookkeeping (same contract as the activity diary): mood must
@@ -1407,7 +1567,8 @@ class Guardian:
             return True
 
     def wake(self, reason: str = "manual", *,
-             start_conversation: bool = True) -> bool:
+             start_conversation: bool = True,
+             deliberate: bool = False) -> bool:
         """Transition out of SLEEPING into IDLE/LISTENING (with subconscious back up).
 
         M73: serialised under ``_lifecycle_lock``. The SLEEPING guard is now
@@ -1421,8 +1582,19 @@ class Guardian:
         ``start_conversation`` (default True): Active-mode path starts chat.
         Pass False for body-only wakes (Puppet tools, motor re-energize) —
         conversation is restricted to Active mode only.
+
+        ``deliberate`` (docs/SLEEP_LOCK.md): True only for an explicit operator /
+        user wake (the ``wake`` verb — WebUI Wake / ``POST /wake``). It clears
+        the sleep lock. Every other caller (wake-words, urgent notify,
+        reset_head, …) is refused while the lock is set: returns False and
+        the robot stays asleep with the motors untouched.
         """
         with self._lifecycle_lock:
+            if self._sleep_locked() and not deliberate:
+                self._note_sleep_lock_block(f"wake({reason})")
+                return False
+            if deliberate and self._clear_sleep_lock(f"wake:{reason}"):
+                self._publish_state()
             if self.state.current != State.SLEEPING:
                 log.info("wake: not SLEEPING (current=%s) — ack flick for mode switch", self.state.current.value)
                 # Lift prior e-stop so motor writers may run again after operator
@@ -1743,6 +1915,9 @@ class Guardian:
             if cur in (State.LISTENING, State.THINKING, State.SPEAKING, State.MUTED):
                 log.info("help wake ignored mid-interaction (state=%s)", cur.value)
                 return
+            if cur == State.SLEEPING and self._sleep_locked():
+                self._note_sleep_lock_block(f"help wake ({model_name})")
+                return
             if cur == State.SLEEPING:
                 log.info("help wake from SLEEPING: waking to announce (no conv)")
                 if not self.state.transition(State.IDLE, reason=f"help:{model_name}"):
@@ -1864,7 +2039,12 @@ class Guardian:
                         "guard enter: could not leave %s for IDLE — aborting",
                         cur.value)
                     return
+            elif cur == State.SLEEPING and self._sleep_locked() and not force:
+                self._note_sleep_lock_block(f"guard wake ({model_name})")
+                return
             elif cur == State.SLEEPING:
+                if force and self._clear_sleep_lock(f"enter_guard:{model_name}"):
+                    log.info("guard enter (operator) cleared the sleep lock")
                 log.info("guard wake from SLEEPING: waking to IDLE to watch (no conv)")
                 if not self.state.transition(State.IDLE, reason=f"guard:{model_name}"):
                     return
@@ -3572,6 +3752,13 @@ class Guardian:
             )
         except Exception:
             log.debug("wake-event history append failed (non-fatal)", exc_info=True)
+        # Sleep lock (docs/SLEEP_LOCK.md): logged + ledgered above, but a
+        # wake-word never leaves a locked Sleep (no persona switch, no ack
+        # flick, no sensitivity reset).
+        if self._sleep_locked():
+            self._note_sleep_lock_block(
+                f"wake-word {model_name} (score={score:.2f})")
+            return
         # M89 — a wake was ACCEPTED (it already cleared the lockout + raised
         # threshold inside the listener), so disengage the sleep→wake curve
         # immediately. This is the genuine-wake clear: it stops the curve from
@@ -4069,7 +4256,8 @@ class Guardian:
         return (self._reachy is not None
                 and self._active_idle()
                 and not self._active.active
-                and not self._motor_estop.is_set())
+                and not self._motor_estop.is_set()
+                and not self._sleep_locked())
 
     def _wave_estimator(self):
         if self._wave_pose is None:
@@ -4212,6 +4400,9 @@ class Guardian:
         """Enter chat from IDLE — the wake-word IDLE re-summon path, minus the
         persona switch (no wake-word was said) and minus the spoken greet
         (the wave-back desire already carries it)."""
+        if self._sleep_locked():
+            self._note_sleep_lock_block("wave")
+            return
         if not self._conversation_allowed():
             log.info("wave-to-chat: chat not allowed now — skipped")
             return
@@ -4282,6 +4473,26 @@ class Guardian:
         except Exception:
             log.debug("stale listening hold restore failed", exc_info=True)
         return False
+
+    def _apply_boot_sleep_lock(self) -> bool:
+        """Boot-time sleep-lock decision (docs/SLEEP_LOCK.md). Returns True iff a
+        persisted lock is in force, after moving the state machine to
+        SLEEPING (no subconscious, no motor energise, no boot chat)."""
+        try:
+            if not sleep_lock.is_locked():
+                return False
+        except Exception:
+            log.debug("boot sleep-lock read failed (non-fatal)", exc_info=True)
+            return False
+        if self.state.current != State.SLEEPING:
+            if not self.state.transition(State.SLEEPING,
+                                         reason="boot:sleep_locked"):
+                log.warning("boot: sleep lock set but could not enter "
+                            "SLEEPING (state=%s)", self.state.current.value)
+                return False
+        log.info("boot: sleep lock set — staying asleep (motors untouched) "
+                 "until a deliberate wake")
+        return True
 
     def _apply_boot_statue(self, boot_mode: str) -> bool:
         """Boot-time Statue decision (called from run() before the listener
@@ -4831,6 +5042,14 @@ class Guardian:
     def _chat_volume_up(self, reason: str = "") -> None:
         """Chat entry: remember the current level (once per chat) and force
         the speaker to 100%. Never raises."""
+        if _guardian_asleep(self):
+            # No chat while asleep; never raise the speaker/amp in Sleep.
+            log.info("volume: chat entry ignored while SLEEPING (reason=%s)",
+                     reason)
+            return
+        amp_restore = getattr(self, "_amp_restore", None)
+        if amp_restore is not None:
+            amp_restore(f"chat:{reason}")
         try:
             self._volume_fade_cancel.set()
             if self._pre_chat_volume is None:
@@ -4874,6 +5093,8 @@ class Guardian:
             not self._stop.is_set()
             and self._chat_active()
             and gen == self._chat_volume_gen
+            # Sleep lock (docs/SLEEP_LOCK.md): never re-assert while asleep.
+            and not _guardian_asleep(self)
         ):
             if not saw_live:
                 try:
@@ -5177,6 +5398,9 @@ class Guardian:
         from ..core.motor_nudge import write_pose, zero_pose
         if self._motor_estop.is_set():
             log.info("reset_head: blocked by e-stop")
+            return
+        if self._sleep_locked():
+            self._note_sleep_lock_block("reset_head")
             return
         try:
             write_pose(zero_pose())
@@ -5592,9 +5816,11 @@ class Guardian:
                     # Explicit Puppet / body-only: Statue is no longer home.
                     self._wait_in_statue = False
                     self._leave_statue(f"wake:{arg_l}")
+                # Deliberate operator/user wake — clears the sleep lock.
                 self.wake(
                     reason=f"request:{reason}",
                     start_conversation=not body_only,
+                    deliberate=True,
                 )
                 if body_only:
                     # Ensure chat is down even if it was already running.
@@ -5603,6 +5829,8 @@ class Guardian:
                     self._wait_in_statue = True
                     if self._statue_wait_allowed():
                         self._enter_statue("webui")
+            elif action == live_contracts.VERB_SLEEP_UNLOCK:
+                self._sleep_unlock(reason=reason)
             elif action == live_contracts.VERB_KILL_MOTORS:
                 self.kill_motors(reason=f"request:{reason}")
             elif action == live_contracts.VERB_TERMINATE_CONV:
@@ -5610,6 +5838,15 @@ class Guardian:
             elif action == live_contracts.VERB_SIMULATE_WAKE:
                 # M71: operator-simulated wake-word — run the full wake path
                 # for the requested model (arg), score=1.0 as if mic-detected.
+                # Sleep lock (docs/SLEEP_LOCK.md): ``simulate_wake:<model>,force``
+                # (or ``simulate_wake:force``) is a deliberate wake and clears
+                # the lock; a plain sim respects it (via _on_wake_event).
+                parts = [t.strip() for t in (arg or "").split(",") if t.strip()]
+                forced = any(t.lower() == "force" for t in parts)
+                parts = [t for t in parts if t.lower() != "force"]
+                arg = parts[0] if parts else None
+                if forced and self._clear_sleep_lock(f"simulate_wake:{arg}"):
+                    self._publish_state()
                 model = arg or (self.wake_models[0] if self.wake_models else "okay_nabu")
                 # M91: faithfulness — a sim wake bypasses the audio listener,
                 # so without this it could wake the robot DURING the M89 hard
