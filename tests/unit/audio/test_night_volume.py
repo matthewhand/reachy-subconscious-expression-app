@@ -528,3 +528,18 @@ def test_night_noop_while_chat_holds_100(tmp_path):
     )
     assert sched.tick(now=at("22:00")) == "noop"
     assert ctl.sets == []
+
+
+def test_conv_is_active_accepts_fresh_activity_stamp(tmp_path, monkeypatch):
+    """Night dim skip must see local-pipeline activity, not only CONV_ALIVE."""
+    from reachy_subconscious_expression_app.audio import night_volume as nv
+    from reachy_subconscious_expression_app.conscious import conv_activity as ca
+    from reachy_subconscious_expression_app.agents import completion_handler as ch
+
+    alive = tmp_path / "alive"
+    act = tmp_path / "activity"
+    monkeypatch.setattr(ch, "CONV_ALIVE_FILE", alive)
+    monkeypatch.setattr(ca, "CONV_ACTIVITY_FILE", act)
+    # No CONV_ALIVE, but fresh activity
+    ca.mark_conversation_activity()
+    assert nv._conv_is_active() is True

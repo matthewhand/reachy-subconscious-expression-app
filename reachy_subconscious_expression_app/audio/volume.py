@@ -36,10 +36,29 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 from typing import Callable, List, Optional, Sequence
 
 log = logging.getLogger("volume")
+
+# Chat silence-tool latch: when True, the guardian chat re-assert loop must
+# NOT force 100%. Cleared on chat entry / hang-up restore / wake.
+_chat_user_muted = False
+_chat_user_muted_lock = threading.Lock()
+
+
+def set_chat_user_muted(muted: bool) -> None:
+    """Latch or clear the in-chat silence-tool mute (process-wide)."""
+    global _chat_user_muted
+    with _chat_user_muted_lock:
+        _chat_user_muted = bool(muted)
+
+
+def chat_user_muted() -> bool:
+    """True iff the conversation silence tool has muted the speaker."""
+    with _chat_user_muted_lock:
+        return _chat_user_muted
 
 
 # ---- defaults / env knobs -----------------------------------------------
@@ -132,32 +151,60 @@ class VolumeController:
 
     # ---- public API -----------------------------------------------------
 
-    def set_percent(self, p: int) -> bool:
-        """Set the control to ``p`` percent (clamped 0..100) and unmute.
+    def _controls_to_touch(self) -> List[str]:
+        """ALSA mixer names to move together.
 
+        Reachy's card exposes both ``PCM,0`` and ``PCM,1``. Setting only the
+        bare ``PCM`` name (index 0) left the heard path on ``PCM,1`` untouched
+        (or vice versa). When ``self.control`` has no comma we touch the base
+        name and ``{name},1``. An explicit ``PCM,0`` / env override with an
+        index stays single-control.
+        """
+        c = self.control
+        if "," in c:
+            return [c]
+        dual = os.environ.get("REACHY_VOLUME_DUAL", "1").strip().lower()
+        if dual in ("0", "false", "no", "off"):
+            return [c]
+        return [c, f"{c},1"]
+
+    def set_percent(self, p: int) -> bool:
+        """Set the control(s) to ``p`` percent (clamped 0..100) and unmute.
+
+        Touches both PCM indices by default (see ``_controls_to_touch``).
         ``unmute`` is appended so any earlier mute is lifted when we raise
         the level — otherwise restoring volume on wake would be silent.
-        Returns True on success, False on any amixer failure. Never raises.
+        Returns True if at least one amixer call succeeded. Never raises.
         """
         p = max(0, min(100, int(p)))
-        result = self._amixer("sset", self.control, f"{p}%", "unmute")
-        return result is not None
+        ok_any = False
+        for ctl in self._controls_to_touch():
+            result = self._amixer("sset", ctl, f"{p}%", "unmute")
+            if result is not None:
+                ok_any = True
+        return ok_any
 
     def current_percent(self) -> Optional[int]:
         """Read the current level via ``amixer sget`` → int percent, or None.
 
-        Parses the first ``[NN%]`` token. Returns None on amixer failure or
-        if no percent token is present. Never raises.
+        When dual PCM is enabled, returns the **minimum** of the readable
+        controls so a quiet PCM,0 with a loud PCM,1 (or the reverse) still
+        looks quiet to chat re-assert / night dim. Never raises.
         """
-        result = self._amixer("sget", self.control)
-        if result is None:
+        vals: List[int] = []
+        for ctl in self._controls_to_touch():
+            result = self._amixer("sget", ctl)
+            if result is None:
+                continue
+            out = getattr(result, "stdout", "") or ""
+            m = _PERCENT_RE.search(out)
+            if not m:
+                log.warning("could not parse percent from amixer sget %s", ctl)
+                continue
+            vals.append(int(m.group(1)))
+        if not vals:
             return None
-        out = getattr(result, "stdout", "") or ""
-        m = _PERCENT_RE.search(out)
-        if not m:
-            log.warning("could not parse percent from amixer sget %s", self.control)
-            return None
-        return int(m.group(1))
+        return min(vals)
 
     def fade(
         self,
@@ -241,9 +288,11 @@ class VolumeController:
         )
 
     def restore_full(self) -> bool:
-        """Snap to 100% immediately (and unmute). Used on wake.
+        """Snap to 100% immediately (and unmute). Used on wake / chat entry.
 
-        No fade — we want the greeting audible right away. Returns whatever
-        ``set_percent(100)`` returns. Never raises.
+        Clears the chat silence-tool latch so a prior hush cannot keep the
+        re-assert loop suppressed after a new wake. No fade — we want the
+        greeting audible right away. Never raises.
         """
+        set_chat_user_muted(False)
         return self.set_percent(100)

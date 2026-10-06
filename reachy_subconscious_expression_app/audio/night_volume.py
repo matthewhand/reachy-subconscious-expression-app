@@ -421,10 +421,18 @@ def _open_notification_quiet(seconds: float) -> None:
 
 
 def _conv_is_active() -> bool:
-    """True while the conversation app's heartbeat file is fresh."""
+    """True while a conversation owns the speaker.
+
+    Prefer the conv-alive heartbeat (inject reader). Also treat a fresh
+    conversation-activity stamp as live so night dim stays skipped when the
+    local pipeline is chatting but CONV_ALIVE was slow to appear (Refs #53).
+    """
     try:
-        from ..agents.completion_handler import conv_app_is_active
-        return bool(conv_app_is_active())
+        from ..agents.completion_handler import CONV_ALIVE_MAX_AGE_S, conv_app_is_active
+        if conv_app_is_active():
+            return True
+        from ..conscious.conv_activity import conversation_activity_age_s
+        return conversation_activity_age_s() <= CONV_ALIVE_MAX_AGE_S
     except Exception:
         return False
 

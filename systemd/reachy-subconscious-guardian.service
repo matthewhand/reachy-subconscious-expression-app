@@ -25,6 +25,7 @@ EnvironmentFile=-/home/pollen/reachy-boot/.env
 # M22.6: ensure audible on every (re)start (a prior mute must not carry over
 # and silence the boot announce). `-` prefix = non-fatal if no sound card.
 ExecStartPre=-/usr/bin/amixer -q sset PCM 100% unmute
+ExecStartPre=-/usr/bin/amixer -q sset PCM,1 100% unmute
 ExecStart=/bin/bash -lc 'source /venvs/apps_venv/bin/activate && python -m reachy_subconscious_expression_app.folded_app'
 Restart=on-failure
 RestartSec=5

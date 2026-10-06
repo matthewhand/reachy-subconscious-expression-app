@@ -98,11 +98,12 @@ def _best_effort_unmute() -> None:
     failure (no amixer, no sound card) is logged and ignored.
     """
     try:
-        subprocess.run(
-            ["/usr/bin/amixer", "-q", "sset", "PCM", "100%", "unmute"],
-            check=False, timeout=10,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        for ctl in ("PCM", "PCM,1"):
+            subprocess.run(
+                ["/usr/bin/amixer", "-q", "sset", ctl, "100%", "unmute"],
+                check=False, timeout=10,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
     except Exception:
         log.warning("amixer unmute failed (non-fatal)", exc_info=True)
 

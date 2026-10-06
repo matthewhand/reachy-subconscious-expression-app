@@ -72,6 +72,11 @@ BROKEN_MODELS: dict[str, str] = {
         "Python scalar' on every chunk) — needs a replacement model before "
         "Boris is wake-summonable"
     ),
+    "hey_luna": (
+        "false-fires too often with nobody present (removed from defaults in "
+        "7ab48b0); kept out of the armed set so a persisted wake-armed.json "
+        "cannot re-enable it"
+    ),
 }
 
 
@@ -223,7 +228,7 @@ def set_armed(armed: list[str], default: str | None = None,
     """WebUI write path: validate + persist the armed set (+ default + library).
 
     Raises ValueError (the route 400s with the message) on: empty list,
-    unknown name, the stop-word, a known-broken model (hey_monster — with
+    unknown name, the stop-word, a known-broken model (hey_monster / hey_luna — with
     the incompatibility explanation), or a default outside the armed set.
     `library` if given must be one of SUPPORTED_LIBRARIES.
     The armed list is filtered to the (target) library.

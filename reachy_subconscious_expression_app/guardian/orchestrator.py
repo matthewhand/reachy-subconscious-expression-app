@@ -382,9 +382,11 @@ class Guardian:
         self._statue = False
         self._wait_in_statue = False
         self._statue_left_ts = 0.0
-        # Chat volume (issue #48): every chat entry forces the speaker to
-        # 100%; the pre-chat level is restored when the chat ends.
+        # Chat volume (issue #48 / #53): every chat entry forces the speaker to
+        # 100%; the pre-chat level is restored when the chat ends. Generation
+        # token invalidates orphan re-assert threads from a prior chat.
         self._pre_chat_volume: int | None = None
+        self._chat_volume_gen: int = 0
 
         # Wake-word routing: the pure model_name -> route decision (M64
         # precedence: action words first, then the mode map) lives in the
@@ -4790,6 +4792,14 @@ class Guardian:
             self.conscious.stop()
         except Exception:
             log.exception("conscious.stop failed (reason=%s)", reason)
+        # Drop any TTS still buffered in the media player (Refs #53).
+        try:
+            from ..tts.audio_sink import _flush_media_player
+            if getattr(self, "_reachy", None) is not None:
+                _flush_media_player(self._reachy)
+        except Exception:
+            log.debug("media flush on hang-up failed (reason=%s)", reason,
+                      exc_info=True)
         self._chat_volume_restore(reason)
         try:
             from ..conscious.conv_activity import clear_conversation_activity
@@ -4826,6 +4836,11 @@ class Guardian:
             if self._pre_chat_volume is None:
                 cur = self._volume.current_percent()
                 self._pre_chat_volume = int(cur) if cur is not None else -1
+            # Bump generation so any prior re-assert thread exits (Refs #53).
+            self._chat_volume_gen += 1
+            gen = self._chat_volume_gen
+            from ..audio.volume import set_chat_user_muted
+            set_chat_user_muted(False)
             self._volume.restore_full()
             log.info("volume: chat entry -> 100%% (reason=%s, was %s)",
                      reason, self._pre_chat_volume)
@@ -4835,21 +4850,31 @@ class Guardian:
         if self.CHAT_VOLUME_REASSERT_S <= 0 and self.CHAT_LIVE_TIMEOUT_S <= 0:
             return
         started_at = time.time()
-        threading.Thread(target=self._chat_volume_reassert, args=(started_at,),
-                         name="guardian-chat-volume", daemon=True).start()
+        threading.Thread(
+            target=self._chat_volume_reassert, args=(started_at, gen),
+            name="guardian-chat-volume", daemon=True,
+        ).start()
 
-    def _chat_volume_reassert(self, started_at: float) -> None:
+    def _chat_volume_reassert(self, started_at: float, gen: int = 0) -> None:
         """Keep the speaker at 100% for the life of the chat.
 
         Waits until the conversation heartbeat is fresh (or the live timeout
         elapses), then re-asserts 100% every CHAT_VOLUME_REASSERT_S until the
         chat ends. Night-volume is told to skip dimming while chat is active;
         this loop is the belt-and-braces if anything else moves the mixer.
+
+        ``gen`` must match ``self._chat_volume_gen``; hang-up / a newer chat
+        bumps the generation so orphan threads cannot undo restore or silence.
         """
         from ..agents import completion_handler as ch
+        from ..audio.volume import chat_user_muted
         live_deadline = time.monotonic() + max(0.0, self.CHAT_LIVE_TIMEOUT_S)
         saw_live = self.CHAT_LIVE_TIMEOUT_S <= 0
-        while not self._stop.is_set() and self._chat_active():
+        while (
+            not self._stop.is_set()
+            and self._chat_active()
+            and gen == self._chat_volume_gen
+        ):
             if not saw_live:
                 try:
                     saw_live = ch.CONV_ALIVE_FILE.stat().st_mtime >= started_at - 1.0
@@ -4860,10 +4885,25 @@ class Guardian:
                     continue
                 saw_live = True  # timeout: assert anyway while chat is up
             try:
-                cur = self._volume.current_percent()
-                if cur is None or cur < 100:
-                    self._volume.restore_full()
-                    log.info("volume: chat live -> re-asserted 100%% (was %s)", cur)
+                # Silence tool owns the mixer until unmute / hang-up / new chat.
+                if chat_user_muted():
+                    pass
+                elif not self._chat_active() or gen != self._chat_volume_gen:
+                    return
+                else:
+                    cur = self._volume.current_percent()
+                    if cur is None or cur < 100:
+                        # Re-check after the read — hang-up may have won the race.
+                        if (
+                            not self._chat_active()
+                            or gen != self._chat_volume_gen
+                            or chat_user_muted()
+                        ):
+                            return
+                        self._volume.set_percent(100)
+                        log.info(
+                            "volume: chat live -> re-asserted 100%% (was %s)", cur,
+                        )
             except Exception:
                 log.debug("chat volume re-assert failed", exc_info=True)
             if self.CHAT_VOLUME_REASSERT_S <= 0:
@@ -4873,6 +4913,10 @@ class Guardian:
     def _chat_volume_restore(self, reason: str = "") -> None:
         """Chat end: restore the pre-chat level (e.g. the night-volume dim or
         an SFX mute-all 0%). No-op if no chat raised it. Never raises."""
+        # Invalidate re-assert workers before touching the mixer (Refs #53).
+        self._chat_volume_gen += 1
+        from ..audio.volume import set_chat_user_muted
+        set_chat_user_muted(False)
         prev, self._pre_chat_volume = self._pre_chat_volume, None
         if prev is None or prev < 0 or prev >= 100:
             return

@@ -145,6 +145,34 @@ class _LocalConnection:
         self.response = _LocalConnectionResponse(handler)
 
 
+
+_PCM_RATES = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+
+
+def _try_strip_wav_header(buf: bytearray) -> tuple[bool, int | None]:
+    """If ``buf`` holds a complete RIFF/WAV header, strip it.
+
+    Returns (done, sample_rate). ``done`` is False while incomplete, or when
+    the buffer is not a WAV (caller may treat it as raw PCM). Requires a real
+    ``RIFF....WAVE`` prefix — never treats a stray ``data`` substring in PCM
+    as a header.
+    """
+    if len(buf) < 12:
+        return False, None
+    if not (buf.startswith(b"RIFF") and buf[8:12] == b"WAVE"):
+        return False, None
+    sample_rate = None
+    if len(buf) >= 28:
+        sr = int.from_bytes(buf[24:28], "little")
+        if sr in _PCM_RATES:
+            sample_rate = sr
+    idx = buf.find(b"data")
+    if idx == -1 or len(buf) < idx + 8:
+        return False, sample_rate
+    del buf[: idx + 8]
+    return True, sample_rate
+
+
 class LocalPipelineHandler(ConversationHandler):
     """Realtime conversation handler driving local STT, LLM, and TTS pipelines."""
 
@@ -372,14 +400,18 @@ class LocalPipelineHandler(ConversationHandler):
         ``(N, 2)``). Casting float→int16 truncates every sample to 0, so VAD
         never fires and the robot is deaf for the whole chat. Scale floats;
         leave already-int samples alone.
+
+        Stereo: select channel 0 only (AEC residual). Averaging L/R can
+        cancel speech when ch1 carries an inverted reference (see barge_in).
         """
         arr = np.asarray(audio_data)
         if arr.ndim > 1:
-            # Prefer averaging channels: (N, C) or (C, N) with C in {1,2}.
+            # (C, N) with C in {1,2}: take first channel along axis 0.
             if arr.shape[0] in (1, 2) and arr.shape[1] > arr.shape[0]:
-                arr = arr.mean(axis=0)
+                arr = arr[0]
             else:
-                arr = arr.mean(axis=-1)
+                # (N, C) — take column 0
+                arr = arr[..., 0]
         if np.issubdtype(arr.dtype, np.floating):
             return np.clip(arr * 32767.0, -32768, 32767).astype(np.int16)
         return np.asarray(arr, dtype=np.int16)
@@ -806,26 +838,39 @@ class LocalPipelineHandler(ConversationHandler):
                 )
 
             header_parsed = False
+            raw_pcm_mode = False
             raw_buffer = bytearray()
             sample_rate = self.SAMPLE_RATE
+            # Decide WAV vs raw PCM after we have enough bytes (or stream ends).
+            content_type = ((getattr(response, "headers", None) or {}).get("content-type") or "").lower()
+            prefer_raw = "wav" not in content_type and (
+                "pcm" in content_type or "octet-stream" in content_type
+            )
 
             async for chunk in response.aiter_bytes():
                 if not chunk:
                     continue
                 raw_buffer.extend(chunk)
 
-                if not header_parsed:
-                    idx = raw_buffer.find(b"data")
-                    if idx != -1 and len(raw_buffer) >= idx + 8:
-                        if len(raw_buffer) >= 28:
-                            sr = int.from_bytes(raw_buffer[24:28], "little")
-                            if sr in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
-                                sample_rate = sr
-                                play_sr = sr
-                        pcm_start = idx + 8
-                        del raw_buffer[:pcm_start]
+                if not header_parsed and not raw_pcm_mode:
+                    done, sr = _try_strip_wav_header(raw_buffer)
+                    if done:
+                        header_parsed = True
+                        if sr:
+                            sample_rate = sr
+                            play_sr = sr
+                    elif prefer_raw and len(raw_buffer) >= 4:
+                        # Hub returned raw int16 PCM (no RIFF header).
+                        raw_pcm_mode = True
+                        header_parsed = True
+                    elif len(raw_buffer) >= 12 and not (
+                        raw_buffer.startswith(b"RIFF") and raw_buffer[8:12] == b"WAVE"
+                    ):
+                        # Not a WAV — treat as raw PCM at the pipeline rate.
+                        raw_pcm_mode = True
                         header_parsed = True
                     else:
+                        # Incomplete WAV header — keep buffering.
                         continue
 
                 # Parse 16-bit PCM frames
@@ -855,6 +900,23 @@ class LocalPipelineHandler(ConversationHandler):
                     await self.output_queue.put((sample_rate, pcm_chunk))
                     # Observability: prove PCM reached the play path (bytes +
                     # duration of this chunk). Cumulative per-sentence below.
+                    n = int(pcm_chunk.size)
+                    self._tts_play_bytes = getattr(self, "_tts_play_bytes", 0) + n * 2
+                    self._tts_play_samples = getattr(self, "_tts_play_samples", 0) + n
+
+            # Stream ended: if we never saw a WAV header but still hold bytes,
+            # play them as raw PCM (hub often streams bare int16).
+            if not header_parsed and len(raw_buffer) >= 2:
+                done, sr = _try_strip_wav_header(raw_buffer)
+                if done and sr:
+                    sample_rate = sr
+                    play_sr = sr
+                n_samples = len(raw_buffer) // 2
+                if n_samples > 0:
+                    pcm_bytes = bytes(raw_buffer[: n_samples * 2])
+                    pcm_chunk = np.frombuffer(pcm_bytes, dtype=np.int16).reshape(1, -1)
+                    mark_conversation_activity()
+                    await self.output_queue.put((sample_rate, pcm_chunk))
                     n = int(pcm_chunk.size)
                     self._tts_play_bytes = getattr(self, "_tts_play_bytes", 0) + n * 2
                     self._tts_play_samples = getattr(self, "_tts_play_samples", 0) + n

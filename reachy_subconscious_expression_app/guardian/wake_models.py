@@ -307,9 +307,15 @@ def resolve_wake_models(
                           "using requested set as-is")
             return raw
     known = set(available.keys())
+    broken = wake_armed_set.BROKEN_MODELS
     valid: list[str] = []
     for name in raw:
-        if name in known:
+        if name in broken:
+            log.warning(
+                "REACHY_WAKE_MODELS: known-broken model %r — skipping (%s)",
+                name, broken[name],
+            )
+        elif name in known:
             valid.append(name)
         else:
             log.warning(
