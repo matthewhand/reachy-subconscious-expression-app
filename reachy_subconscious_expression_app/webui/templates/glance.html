@@ -141,7 +141,8 @@
                 :aria-pressed="wakeListeningShown() ? 'true' : 'false'"
                 :disabled="wakeBusy || wakeLockedByChat()"
                 @click="setWakeListening(!wakeListening)"
-                :title="wakeLockedByChat() ? 'Wake-word off while in chat' : (wakeListeningShown() ? ('Listening for: ' + wakeArmedSpoken().join(', ') + ' — click to stop') : 'Wake-word off — click to listen')">
+                :title="wakeListeningButtonTitle()"
+                :aria-label="wakeListeningButtonTitle()">
           <svg class="hud-icon" x-show="wakeListeningShown()" x-cloak viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M16 8.2a4.8 4.8 0 0 1 0 7.6"/><path d="M19.2 5.5a8.5 8.5 0 0 1 0 13"/></svg>
           <svg class="hud-icon" x-show="!wakeListeningShown()" x-cloak viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M3.2 20v-.4a4.8 4.8 0 0 1 9.6 0V20"/><path d="M2 2l20 20"/></svg>
           <span x-text="wakeListeningButtonLabel()"></span>

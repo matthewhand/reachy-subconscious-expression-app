@@ -1101,6 +1101,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap; /* short state label only; full list is in title/aria-label */
 }
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;

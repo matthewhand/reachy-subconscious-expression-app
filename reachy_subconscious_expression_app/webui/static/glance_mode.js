@@ -1501,11 +1501,18 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (w.length === 2) return w[0] + ' or ' + w[1];
       return w.slice(0, -1).join(', ') + ', or ' + w[w.length - 1];
     },
+    // Button text stays a short state label so the toggle matches its
+    // neighbours; the full armed phrase list lives in wakeListeningButtonTitle()
+    // (title tooltip + aria-label).
     wakeListeningButtonLabel() {
-      if (!this.wakeListeningShown()) return 'Wake off';
+      return this.wakeListeningShown() ? 'Listening' : 'Wake words off';
+    },
+    wakeListeningButtonTitle() {
+      if (this.wakeLockedByChat()) return 'Wake words off while in chat';
+      if (!this.wakeListeningShown()) return 'Wake words off — click to listen';
       const w = this.wakeArmedSpoken();
-      if (!w.length) return 'Listening';
-      return 'Listening · ' + w.join(', ');
+      if (!w.length) return 'Listening for wake words — click to stop';
+      return 'Listening for: ' + w.join(', ') + ' — click to stop';
     },
     _syncHudWakeArmed() {
       try {
