@@ -3980,11 +3980,17 @@ class Guardian:
         """Issue #54: the sticky operator e-stop (``kill_motors``) is set."""
         return self._motor_estop.is_set()
 
-    def _drop_reenable_after_kill(self, verbs):
+    def _drop_reenable_after_kill(self, verbs, *, killed_in_batch: bool):
         """Issue #54: the request loop runs ``kill_motors`` ahead of the rest of
         a drained batch; an ``enable_motors`` in that same batch must not then
-        lift the fresh e-stop (it may have been queued before the kill)."""
-        if self._estop_latched() and any(
+        lift the fresh e-stop (it may have been queued before the kill).
+
+        Issue #60: ONLY a kill drained in this same batch drops the re-enable.
+        A standalone ``enable_motors`` against an older (or boot-restored)
+        latch is the operator's deliberate clear and must run — previously
+        any latched e-stop swallowed it, so the latch could never be lifted
+        from the WebUI or the verb."""
+        if killed_in_batch and any(
                 v[0] == live_contracts.VERB_ENABLE_MOTORS for v in verbs):
             log.warning("enable_motors dropped: kill_motors in the same "
                         "request batch")
@@ -3995,10 +4001,13 @@ class Guardian:
     def enable_motors(self, reason: str = "manual") -> bool:
         """Issue #54 — the explicit operator re-enable after ``kill_motors``.
 
-        Clears the sticky e-stop latch (guardian + live subconscious). Awake:
-        the subconscious re-energises (enable + upright) on its next tick.
-        Asleep: motors stay resting; the next wake energises. Re-applies the
-        wake-word policy (disarmed while e-stopped).
+        Clears the sticky e-stop latch (guardian + live subconscious + the
+        persisted file) and re-applies the wake-word policy (disarmed while
+        e-stopped).
+
+        Issue #60: re-enabling never stands Reachy up by itself. Motors stay
+        at rest in the current mode (asleep, or a rested Statue when awake)
+        until a real trigger — wake word, wave or desire — energises them.
         """
         was = self._motor_estop.is_set()
         log.warning("enable_motors verb (reason=%s, was_estopped=%s)", reason, was)
@@ -4012,8 +4021,15 @@ class Guardian:
                 svc.clear_estop()
             except Exception:
                 log.debug("clear_estop failed", exc_info=True)
-            if self.state.current != State.SLEEPING:
-                self._ensure_motors_energized(f"enable_motors:{reason}")
+            # Issue #60: no energise here. The e-stop left the motors
+            # torque-off in place, so treat that as a Statue rest: the next
+            # wake / wave energises without yanking the torso to centre.
+            if getattr(svc, "motors_resting", None) is not False:
+                try:
+                    svc.statue_rested = True
+                except Exception:
+                    log.debug("enable_motors: statue_rested flag failed",
+                              exc_info=True)
         try:
             self._arm_wake_word()
         except Exception:
@@ -5782,8 +5798,11 @@ class Guardian:
             except Exception:
                 log.exception("request drain failed")
                 verbs = []
+            killed_in_batch = False
             while verbs and verbs[0][0] in live_contracts.PRIORITY_VERBS:
                 action, arg = verbs.pop(0)
+                if action == live_contracts.VERB_KILL_MOTORS:
+                    killed_in_batch = True
                 try:
                     self._handle_request_verb(action, "request", arg=arg)
                 except Exception:
@@ -5791,7 +5810,8 @@ class Guardian:
             # Issue #54: the e-stop jumps the queue, so an ``enable_motors``
             # drained in the same batch would otherwise lift a kill that was
             # requested AFTER it. A kill in the batch wins; drop the re-enable.
-            verbs = self._drop_reenable_after_kill(verbs)
+            verbs = self._drop_reenable_after_kill(
+                verbs, killed_in_batch=killed_in_batch)
             # Conversation never outside Active; wake-word only in Sleep.
             try:
                 self._enforce_conversation_active_only()

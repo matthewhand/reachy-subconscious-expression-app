@@ -145,7 +145,8 @@ def test_estop_published_to_guardian_state(g):
     assert live_contracts.read_guardian_state()["motor_estop"] is True
 
 
-def test_enable_motors_awake_requests_energise(g):
+def test_enable_motors_awake_does_not_energise(g):
+    """Issue #60: re-enable clears the latch but never stands Reachy up."""
     gd = g(State.IDLE)
 
     class Svc:
@@ -164,7 +165,8 @@ def test_enable_motors_awake_requests_energise(g):
     gd._subconscious = Svc()
     gd.kill_motors("operator")
     gd.enable_motors("operator")
-    assert Svc.cleared == 1 and Svc.energize == 1
+    assert Svc.cleared == 1 and Svc.energize == 0
+    assert gd._subconscious.statue_rested is True
 
 
 def test_missing_verbs_now_defined():
@@ -300,10 +302,10 @@ def test_reenable_in_same_batch_as_kill_is_dropped(g):
     ])
     assert batch[0][0] == live_contracts.VERB_KILL_MOTORS
     gd._handle_request_verb(*batch.pop(0))
-    rest = gd._drop_reenable_after_kill(batch)
+    rest = gd._drop_reenable_after_kill(batch, killed_in_batch=True)
     assert rest == [(live_contracts.VERB_WAKE, "statue")]
     assert gd._motor_estop.is_set()
     # Without a latched e-stop the batch is untouched.
     gd2 = g(State.IDLE)
     b2 = [(live_contracts.VERB_ENABLE_MOTORS, None)]
-    assert gd2._drop_reenable_after_kill(b2) == b2
+    assert gd2._drop_reenable_after_kill(b2, killed_in_batch=False) == b2
