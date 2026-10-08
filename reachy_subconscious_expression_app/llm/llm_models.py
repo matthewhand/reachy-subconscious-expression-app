@@ -192,8 +192,12 @@ def analysis_endpoint() -> dict:
     }
 
 
-def analysis_client(model: str | None = None, timeout_s: float = 20.0):
+def analysis_client(model: str | None = None, timeout_s: float = 20.0,
+                    max_retries: int | None = None):
     """Return (instructor_client, chosen_model) for analysis tasks.
+
+    ``max_retries`` (issue #61) caps the OpenAI client's own transport
+    retries (its default is 2); None keeps the SDK default.
 
     When mode is 'md_json', uses instructor.from_openai(..., mode=instructor.Mode.MD_JSON).
     When mode is 'tools', uses instructor.from_openai(..., mode=instructor.Mode.TOOLS).
@@ -210,14 +214,15 @@ def analysis_client(model: str | None = None, timeout_s: float = 20.0):
     if not api_key:
         raise ValueError("No API key available for analysis endpoint")
 
+    retry_kw = {} if max_retries is None else {"max_retries": max(0, int(max_retries))}
     if mode == "md_json":
         client = instructor.from_openai(
-            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s),
+            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s, **retry_kw),
             mode=instructor.Mode.MD_JSON,
         )
     else:
         client = instructor.from_openai(
-            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s),
+            OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s, **retry_kw),
             mode=instructor.Mode.TOOLS,
         )
     return client, chosen_model

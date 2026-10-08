@@ -38,6 +38,20 @@ T_THROTTLE_S = float(os.environ.get("EXPRESS_T_THROTTLE", "2.0"))
 # more.  When the executor falls behind (motor latency, busy signal), we skip
 # the enqueue so LLM cost doesn't grow with the backlog.
 MAX_QUEUE_DEPTH = int(os.environ.get("EXPRESS_MAX_QUEUE_DEPTH", "3"))
+
+
+def express_max_retries() -> int:
+    """Issue #61 — total retries for one expression call, capped at 1.
+
+    ``EXPRESS_LLM_MAX_RETRIES`` (default 1, clamped to 0..1) is applied to the
+    OpenAI transport (timeouts / connection errors); instructor gets a single
+    attempt, so one call costs at most two HTTP requests. Previously the SDK
+    default (2 transport retries) multiplied with instructor's 2 attempts."""
+    try:
+        v = int(float(os.environ.get("EXPRESS_LLM_MAX_RETRIES", "1") or 1))
+    except ValueError:
+        v = 1
+    return max(0, min(1, v))
 CHAT_HISTORY_FILE = path_for("chat_history")
 
 
@@ -122,12 +136,13 @@ def _call_instructor_hf(
     """
     from ..llm import llm_models
     try:
-        client, chosen_model = llm_models.analysis_client(model=model, timeout_s=timeout_s)
+        client, chosen_model = llm_models.analysis_client(
+            model=model, timeout_s=timeout_s, max_retries=express_max_retries())
         return client.chat.completions.create(
             model=chosen_model,
             response_model=MotionDesire,
             messages=messages,
-            max_retries=2,
+            max_retries=1,   # instructor: total attempts (1 = no re-ask)
         )
     except Exception as e:
         log.warning("instructor/HF call failed: %s", e)
@@ -304,6 +319,22 @@ def _current_express_model() -> str:
         return os.environ.get("EXPRESS_HF_MODEL") or llm_models.EXPRESSION_DEFAULT_MODEL_ID
 
 
+def _barge_storm_active() -> bool:
+    try:
+        from ..core import barge_signal
+        return barge_signal.storm_active()
+    except Exception:
+        return False
+
+
+def _barge_cancel_gen() -> int:
+    try:
+        from ..core import barge_signal
+        return barge_signal.cancel_generation()
+    except Exception:
+        return 0
+
+
 class ExpressionLLM:
     """Periodic gated runner. Owns its own timer thread."""
 
@@ -348,6 +379,7 @@ class ExpressionLLM:
         self._cum_words: int = 0
         self._lines_consumed: int = 0
         self._words_at_last_call: int = 0
+        self._last_storm_log_ts: float = 0.0
 
     # ---- public lifecycle ------------------------------------------------
 
@@ -458,6 +490,15 @@ class ExpressionLLM:
         # Consume the word budget: the next expression needs another
         # word_threshold words of fresh transcript, whatever the LLM returns.
         self._words_at_last_call = self._cum_words
+        # Issue #61 — an interruption storm (e.g. a TV talking over the chat)
+        # makes every expression stale before it lands: skip the call.
+        if _barge_storm_active():
+            now = time.monotonic()
+            if now - self._last_storm_log_ts > 10.0:
+                self._last_storm_log_ts = now
+                log.info("expression-llm: skipping calls during an interruption storm")
+            return None
+        gen0 = _barge_cancel_gen()
         history = load_history()
         prompt = load_express_prompt()
         t0 = time.monotonic()
@@ -468,6 +509,12 @@ class ExpressionLLM:
             return None
         latency_s = time.monotonic() - t0
         if desire is None:
+            return None
+        # Issue #61 — the turn this call reacted to was cancelled while the
+        # (uncancellable, synchronous) call was in flight: drop the result.
+        if _barge_cancel_gen() != gen0:
+            log.info("expression-llm: discarding result — the conversation turn "
+                     "was cancelled mid-call (%.1fs)", latency_s)
             return None
         # M60 follow-through — publish the heard line + this categorisation to
         # the M59 transcript ring (the conv introspection tool and the WebUI

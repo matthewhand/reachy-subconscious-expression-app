@@ -199,5 +199,36 @@ def main() -> int:
     return app.run()
 
 
+def _exit_quietly(rc) -> None:
+    """Issue #61 — exit without racing daemon threads at finalisation.
+
+    Daemon threads (wake-word listener, expression model, publishers) can still
+    hold the stderr lock when the interpreter finalises, which aborts the
+    process with "Fatal Python error: _enter_buffered_busy" on every guardian
+    stop. The app has already torn down (motors, guardian) inside run(), so run
+    the atexit handlers, flush logging and stdio, then ``os._exit``.
+    ``REACHY_QUIET_EXIT=0`` restores a plain ``sys.exit``.
+    """
+    import atexit
+
+    code = rc if isinstance(rc, int) else (0 if rc is None else 1)
+    if (os.environ.get("REACHY_QUIET_EXIT") or "1").strip().lower() in ("0", "false", "no", "off"):
+        sys.exit(rc)
+    try:
+        atexit._run_exitfuncs()
+    except Exception:
+        pass
+    try:
+        logging.shutdown()
+    except Exception:
+        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
+    os._exit(code)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    _exit_quietly(main())

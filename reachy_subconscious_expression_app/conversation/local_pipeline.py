@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import time
 import wave
 from typing import Any, Callable, Optional
 
@@ -47,6 +48,12 @@ except ImportError:
     webrtcvad = None
 
 from . import onboard_stt
+from .barge_policy import CANDIDATE, SKIP, BargeConfig, BargePolicy, UtteranceStats, read_ambient
+
+try:
+    from ..core import barge_signal
+except Exception:  # pragma: no cover - keeps the pipeline importable standalone
+    barge_signal = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -285,6 +292,29 @@ class LocalPipelineHandler(ConversationHandler):
         self._is_speaking = False
         self._silence_frames = 0
 
+        # Issue #61 — barge-in / STT gating (see barge_policy + docs/BARGE_IN.md).
+        self._now: Callable[[], float] = time.monotonic
+        self._barge_cfg = BargeConfig.from_env()
+        self._barge = BargePolicy(self._barge_cfg)
+        self._utt_start_ts = 0.0
+        self._utt_speech_frames = 0
+        self._utt_sq_sum = 0.0
+        self._utt_tts = False
+        self._tts_play_until = 0.0          # monotonic: queued speech ends
+        self._last_barge_ts = 0.0           # last ACCEPTED interruption
+        self._last_utt_end_ts = 0.0
+        self._turn_audio: Optional[bytes] = None
+        self._turn_stats: Optional[UtteranceStats] = None
+        self._turn_transcribed = False
+        self._candidate_task: Optional[asyncio.Task[None]] = None
+        self._cand_id = 0
+        self._ambient_cache: tuple[float, Optional[float]] = (-1e9, None)
+        try:
+            from ..core.ephemeral_paths import path_for
+            self._ambient_path = path_for("ambient_noise")
+        except Exception:
+            self._ambient_path = None
+
         # Queues and lifecycle
         self._running = False
         self.output_queue: asyncio.Queue[QueueItem] = asyncio.Queue()
@@ -454,6 +484,10 @@ class LocalPipelineHandler(ConversationHandler):
                     self._silence_frames = 0
                     logger.info("Local pipeline: VAD started (speech)")
                     self._current_utterance = list(self._preroll_buffer)
+                    self._utt_start_ts = self._now()
+                    self._utt_speech_frames = 0
+                    self._utt_sq_sum = 0.0
+                    self._utt_tts = self._tts_playing()
                     if self.deps and hasattr(self.deps, "movement_manager") and self.deps.movement_manager:
                         try:
                             self.deps.movement_manager.set_listening(True)
@@ -462,6 +496,7 @@ class LocalPipelineHandler(ConversationHandler):
                 else:
                     self._silence_frames = 0
                 self._current_utterance.append(chunk_bytes)
+                self._note_speech_frame(chunk_bytes)
 
                 # Cap max utterance length at 30 seconds to prevent unbounded buffering
                 if len(self._current_utterance) >= 1500:
@@ -473,7 +508,9 @@ class LocalPipelineHandler(ConversationHandler):
                             pass
                     utterance_bytes = b"".join(self._current_utterance)
                     self._current_utterance.clear()
-                    self._trigger_turn_processing(utterance_bytes)
+                    logger.info("Local pipeline: utterance hit the 30 s cap")
+                    self._trigger_turn_processing(
+                        utterance_bytes, stats=self._close_stats(utterance_bytes, capped=True))
             else:
                 if self._is_speaking:
                     self._current_utterance.append(chunk_bytes)
@@ -497,7 +534,8 @@ class LocalPipelineHandler(ConversationHandler):
                                 "Local pipeline: utterance ended (%.2fs) — transcribing",
                                 dur,
                             )
-                            self._trigger_turn_processing(utterance_bytes)
+                            self._trigger_turn_processing(
+                                utterance_bytes, stats=self._close_stats(utterance_bytes))
                         else:
                             logger.info(
                                 "Local pipeline: utterance discarded (too short, %.0f ms)",
@@ -514,6 +552,9 @@ class LocalPipelineHandler(ConversationHandler):
         is cancelled with it, not awaited), drain now and once more on the
         next loop tick to catch anything already in flight."""
         self._turn_gen += 1
+        self._tts_play_until = 0.0
+        if barge_signal is not None:
+            barge_signal.note_turn_cancelled()
         task = self._current_turn_task
         if task and not task.done():
             logger.info("Local pipeline: %s; cancelling active turn.", why)
@@ -546,12 +587,154 @@ class LocalPipelineHandler(ConversationHandler):
     def _is_current_gen(self, gen: Optional[int]) -> bool:
         return gen is None or gen == self._turn_gen
 
-    def _trigger_turn_processing(self, audio_bytes: bytes) -> None:
-        """Trigger asynchronous turn processing, interrupting any ongoing response."""
-        if self._current_turn_task and not self._current_turn_task.done():
-            self._interrupt_active_turn("user interrupted previous turn")
+    # ---- Issue #61: utterance measurement + barge-in gating ---------------
 
+    def _note_speech_frame(self, chunk_bytes: bytes) -> None:
+        try:
+            s = np.frombuffer(chunk_bytes, dtype=np.int16).astype(np.float32)
+            self._utt_sq_sum += float(np.mean(s * s)) if s.size else 0.0
+            self._utt_speech_frames += 1
+        except Exception:
+            pass
+
+    def _close_stats(self, utterance_bytes: bytes, capped: bool = False) -> UtteranceStats:
+        now = self._now()
+        return UtteranceStats(
+            duration_s=len(utterance_bytes) / 32000.0,
+            speech_frames=self._utt_speech_frames,
+            sq_sum=self._utt_sq_sum,
+            tts_overlap=bool(self._utt_tts or self._tts_playing(now)),
+            capped=capped,
+            start_ts=self._utt_start_ts or now,
+            end_ts=now,
+        )
+
+    def _tts_playing(self, now: Optional[float] = None) -> bool:
+        """Reachy's queued reply audio has not finished playing yet."""
+        t = self._now() if now is None else now
+        return t < self._tts_play_until + 0.3
+
+    def _turn_active(self) -> bool:
+        return bool(self._current_turn_task and not self._current_turn_task.done())
+
+    def _ambient_level(self, now: float) -> Optional[float]:
+        ts, val = self._ambient_cache
+        if now - ts < 2.0:
+            return val
+        val = None
+        if self._ambient_path is not None:
+            val = read_ambient(self._ambient_path, self._barge_cfg.ambient_stale_s)
+        self._ambient_cache = (now, val)
+        return val
+
+    def _note_barge(self, kind: str) -> None:
+        if barge_signal is not None:
+            try:
+                barge_signal.note_barge_event(kind)
+            except Exception:
+                pass
+
+    def _start_audio_turn(self, audio_bytes: bytes, stats: Optional[UtteranceStats]) -> None:
+        self._turn_audio = audio_bytes
+        self._turn_stats = stats
+        self._turn_transcribed = False
         self._current_turn_task = asyncio.create_task(self._process_turn(audio_bytes))
+
+    def _trigger_turn_processing(self, audio_bytes: bytes, stats: Optional[UtteranceStats] = None) -> None:
+        """Route one closed utterance (issue #61).
+
+        Idle: start a turn unless it is too quiet to be speech worth
+        transcribing. Busy (a turn running or Reachy's audio still playing):
+        never cancel on VAD alone — merge a continuation, or transcribe the
+        utterance as a *candidate* and interrupt only for real words that are
+        long and loud enough, at most once per debounce window.
+        ``REACHY_BARGE_ENABLED=0`` restores the legacy always-interrupt path.
+        """
+        if not self._barge_cfg.enabled:
+            if self._turn_active():
+                self._interrupt_active_turn("user interrupted previous turn")
+            self._start_audio_turn(audio_bytes, stats)
+            return
+
+        now = self._now()
+        if stats is None:
+            stats = UtteranceStats.from_pcm(audio_bytes, frame_bytes=self._frame_bytes, now=now)
+            stats.tts_overlap = self._tts_playing(now)
+        prev_end = self._last_utt_end_ts
+        self._last_utt_end_ts = stats.end_ts or now
+
+        # Merge: the previous utterance's turn has no transcript yet and this
+        # one followed it closely — one sentence with a pause, not a barge-in.
+        if (self._turn_active() and not self._turn_transcribed
+                and self._turn_audio is not None and self._turn_stats is not None
+                and self._barge_cfg.merge_s > 0
+                and (stats.start_ts - (self._turn_stats.end_ts or prev_end)) <= self._barge_cfg.merge_s
+                and self._turn_stats.duration_s + stats.duration_s < 30.0):
+            merged_audio = self._turn_audio + audio_bytes
+            merged_stats = self._turn_stats.merged(stats)
+            logger.info(
+                "Local pipeline: merging back-to-back utterance (%.2fs + %.2fs) "
+                "— restarting STT on the joined audio",
+                self._turn_stats.duration_s, stats.duration_s)
+            self._interrupt_active_turn("merged back-to-back utterance")
+            self._start_audio_turn(merged_audio, merged_stats)
+            return
+
+        busy = self._turn_active() or self._tts_playing(now)
+        decision = self._barge.decide(stats, busy=busy, ambient=self._ambient_level(now),
+                                      now=now, last_barge_ts=self._last_barge_ts)
+        if decision.action == SKIP:
+            logger.info("Local pipeline: utterance %.2fs not transcribed — %s",
+                        stats.duration_s, decision.describe())
+            if busy:
+                self._note_barge("rejected")
+            return
+        if decision.action == CANDIDATE:
+            logger.info("Local pipeline: possible barge-in (%.2fs) — transcribing "
+                        "without interrupting: %s", stats.duration_s, decision.describe())
+            self._cand_id += 1
+            cid = self._cand_id
+            self._candidate_task = asyncio.create_task(
+                self._process_candidate(audio_bytes, stats, cid))
+            return
+        self._start_audio_turn(audio_bytes, stats)
+
+    async def _process_candidate(self, audio_bytes: bytes, stats: UtteranceStats, cid: int) -> None:
+        """STT a possible barge-in; interrupt only if it carries real words."""
+        try:
+            wav_bytes = self._pcm_to_wav(audio_bytes, sample_rate=16000)
+            transcript = await self._transcribe_audio(
+                wav_bytes, gen=self._turn_gen, is_current=lambda: cid == self._cand_id)
+            if cid != self._cand_id:
+                return
+            transcript = (transcript or "").strip()
+            now = self._now()
+            if not (self._turn_active() or self._tts_playing(now)):
+                # Reachy finished meanwhile: an ordinary turn, no interrupt.
+                if transcript:
+                    self._turn_audio, self._turn_stats = audio_bytes, stats
+                    self._turn_transcribed = True
+                    self._current_turn_task = asyncio.create_task(
+                        self._respond_to_transcript(transcript))
+                return
+            ok, why = self._barge.accept_transcript(
+                transcript, now=now, last_barge_ts=self._last_barge_ts)
+            if not ok:
+                logger.info("Local pipeline: barge-in rejected (%s) — reply continues", why)
+                self._note_barge("rejected")
+                return
+            logger.info("Local pipeline: barge-in accepted (%s, %.2fs, level=%.4f)",
+                        why, stats.duration_s, stats.level)
+            self._note_barge("interrupt")
+            self._last_barge_ts = now
+            self._interrupt_active_turn("user interrupted previous turn")
+            self._turn_audio, self._turn_stats = audio_bytes, stats
+            self._turn_transcribed = True
+            self._current_turn_task = asyncio.create_task(self._respond_to_transcript(transcript))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Local pipeline: barge-in candidate failed: %s", e, exc_info=True)
 
     async def _process_turn(self, audio_bytes: bytes) -> None:
         """Process one speech turn: STT -> LLM -> Streaming TTS."""
@@ -568,6 +751,20 @@ class LocalPipelineHandler(ConversationHandler):
                 )
                 return
 
+            self._turn_transcribed = True
+            await self._respond_to_transcript(transcript, _wrapped=True)
+        except asyncio.CancelledError:
+            logger.debug("Local pipeline: turn processing cancelled.")
+            raise
+        except Exception as e:
+            logger.error("Local pipeline turn processing error: %s", e, exc_info=True)
+            await self.output_queue.put(
+                AdditionalOutputs({"role": "assistant", "content": f"[Error: {e}]"})
+            )
+
+    async def _respond_to_transcript(self, transcript: str, _wrapped: bool = False) -> None:
+        """Log + record the user's words, then LLM -> streaming TTS."""
+        try:
             transcript = transcript.strip()
             logger.info("Local pipeline user transcript: %r", transcript)
 
@@ -577,9 +774,12 @@ class LocalPipelineHandler(ConversationHandler):
 
             await self._run_llm_and_tts(transcript)
         except asyncio.CancelledError:
-            logger.debug("Local pipeline: turn processing cancelled.")
+            if not _wrapped:
+                logger.debug("Local pipeline: turn processing cancelled.")
             raise
         except Exception as e:
+            if _wrapped:
+                raise
             logger.error("Local pipeline turn processing error: %s", e, exc_info=True)
             await self.output_queue.put(
                 AdditionalOutputs({"role": "assistant", "content": f"[Error: {e}]"})
@@ -596,7 +796,8 @@ class LocalPipelineHandler(ConversationHandler):
             wf.writeframes(pcm_data)
         return buf.getvalue()
 
-    async def _transcribe_audio(self, wav_bytes: bytes, gen: Optional[int] = None) -> str:
+    async def _transcribe_audio(self, wav_bytes: bytes, gen: Optional[int] = None,
+                                is_current: Optional[Callable[[], bool]] = None) -> str:
         """Transcribe one utterance per ``LOCAL_STT_MODE``.
 
         ``auto`` (default): on-board faster-whisper first — no network hop, so
@@ -607,14 +808,18 @@ class LocalPipelineHandler(ConversationHandler):
         """
         mode = onboard_stt.stt_mode()
         if mode in ("auto", "onboard"):
-            text = await self._transcribe_onboard(wav_bytes, gen=gen)
+            if is_current is None:
+                text = await self._transcribe_onboard(wav_bytes, gen=gen)
+            else:
+                text = await self._transcribe_onboard(wav_bytes, gen=gen, is_current=is_current)
             if text is not None:
                 return text
             if mode == "onboard":
                 return ""
         return await self._transcribe_remote(wav_bytes)
 
-    async def _transcribe_onboard(self, wav_bytes: bytes, gen: Optional[int] = None) -> Optional[str]:
+    async def _transcribe_onboard(self, wav_bytes: bytes, gen: Optional[int] = None,
+                                  is_current: Optional[Callable[[], bool]] = None) -> Optional[str]:
         """On-board STT; None when unavailable/failed (caller may fall back).
 
         Issue #56 (C7): the worker thread cannot be cancelled, so the model
@@ -626,7 +831,7 @@ class LocalPipelineHandler(ConversationHandler):
                 pcm = wf.readframes(wf.getnframes())
             return await asyncio.to_thread(
                 onboard_stt.shared().transcribe_pcm16, pcm, rate,
-                is_current=lambda: self._is_current_gen(gen))
+                is_current=is_current or (lambda: self._is_current_gen(gen)))
         except Exception as e:
             logger.warning("On-board STT failed: %s", e, exc_info=True)
             return None
@@ -984,6 +1189,7 @@ class LocalPipelineHandler(ConversationHandler):
                     # Observability: prove PCM reached the play path (bytes +
                     # duration of this chunk). Cumulative per-sentence below.
                     n = int(pcm_chunk.size)
+                    self._note_tts_queued(n, sample_rate)
                     self._tts_play_bytes = getattr(self, "_tts_play_bytes", 0) + n * 2
                     self._tts_play_samples = getattr(self, "_tts_play_samples", 0) + n
 
@@ -1003,6 +1209,7 @@ class LocalPipelineHandler(ConversationHandler):
                     mark_conversation_activity()
                     await self.output_queue.put((sample_rate, pcm_chunk))
                     n = int(pcm_chunk.size)
+                    self._note_tts_queued(n, sample_rate)
                     self._tts_play_bytes = getattr(self, "_tts_play_bytes", 0) + n * 2
                     self._tts_play_samples = getattr(self, "_tts_play_samples", 0) + n
 
@@ -1017,6 +1224,15 @@ class LocalPipelineHandler(ConversationHandler):
                 sentence,
             )
 
+    def _note_tts_queued(self, n_samples: int, sample_rate: int) -> None:
+        """Issue #61: track when the queued reply audio will finish playing."""
+        try:
+            now = self._now()
+            base = max(getattr(self, "_tts_play_until", 0.0), now)
+            self._tts_play_until = base + n_samples / float(sample_rate or self.SAMPLE_RATE)
+        except Exception:
+            pass
+
     async def inject_text(self, role: str, text: str) -> None:
         """Inject user or system text directly into the conversation session."""
         logger.info("Local pipeline: inject_text called (role=%s, text=%r)", role, text)
@@ -1028,6 +1244,7 @@ class LocalPipelineHandler(ConversationHandler):
                 self._interrupt_active_turn("text injected mid-turn")
             await self.output_queue.put(AdditionalOutputs({"role": "user", "content": text}))
             self.conversation_history.append({"role": "user", "content": text})
+            self._turn_audio, self._turn_stats, self._turn_transcribed = None, None, True
             self._current_turn_task = asyncio.create_task(self._wrap_coroutine_safe(self._run_llm_and_tts(text)))
         else:
             self.conversation_history.append({"role": "system", "content": text})
