@@ -53,7 +53,8 @@ from ..subconscious.state_machine import State, StateMachine
 from ..tts import wake_cache as _wake_cache
 from ..audio.volume import VolumeController
 from ..audio.sleep_amp import SleepAmp
-from ..behaviours import sleep_lock
+from ..behaviours import estop_latch, sleep_lock
+from ..core import daemon_motors
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
@@ -1263,14 +1264,25 @@ class Guardian:
         # conversation" lock left by a restart mid-chat would keep the
         # wake-word mic master switch off (deaf in Statue/Sleep). Restore it.
         self._restore_stale_listening_hold()
+        # Persisted e-stop (issue #54 latch, now on disk): restore it FIRST so
+        # every writer spawned below is gated, then make sure torque is off.
+        estop_restored = self._restore_persisted_estop()
         # Sleep lock (docs/SLEEP_LOCK.md): a lock persisted by a previous run
         # wins over the boot mode — boot straight into SLEEPING without ever
-        # spawning the subconscious, so a restart never energises the motors.
-        # Must run BEFORE the Statue decision + listener budget below.
+        # spawning the subconscious. The guardian never energises here, but
+        # the DAEMON does on its own start (wake_up_on_start), so after a
+        # reboot the locked boot must actively torque the motors off (see
+        # _apply_boot_sleep_lock). Must run BEFORE the Statue decision +
+        # listener budget below.
         sleep_locked_boot = self._apply_boot_sleep_lock()
         if sleep_locked_boot:
             _boot_mode = "sleep_locked"
+        elif estop_restored:
+            self._boot_torque_off("boot:estop_latched")
         statue_boot = self._apply_boot_statue(_boot_mode)
+        if estop_restored and statue_boot:
+            # Same as kill_motors: e-stop excludes Statue.
+            self._drop_statue("estop")
 
         # Listener thread is always alive (mic + ambient RMS). Detectors
         # themselves are Sleep-only — Active/Guard unload them so YOLO can
@@ -3955,6 +3967,7 @@ class Guardian:
         was = self._motor_estop.is_set()
         log.warning("enable_motors verb (reason=%s, was_estopped=%s)", reason, was)
         self._motor_estop.clear()
+        estop_latch.clear(reason=f"enable_motors:{reason}")
         if self._look_at_thread is None or not self._look_at_thread.is_alive():
             self._look_at_cancel.clear()
         svc = self._subconscious
@@ -4770,7 +4783,8 @@ class Guardian:
     def _apply_boot_sleep_lock(self) -> bool:
         """Boot-time sleep-lock decision (docs/SLEEP_LOCK.md). Returns True iff a
         persisted lock is in force, after moving the state machine to
-        SLEEPING (no subconscious, no motor energise, no boot chat)."""
+        SLEEPING (no subconscious, no motor energise, no boot chat) and
+        torquing off whatever the daemon energised on its own start."""
         try:
             if not sleep_lock.is_locked():
                 return False
@@ -4783,8 +4797,101 @@ class Guardian:
                 log.warning("boot: sleep lock set but could not enter "
                             "SLEEPING (state=%s)", self.state.current.value)
                 return False
-        log.info("boot: sleep lock set — staying asleep (motors untouched) "
+        # The daemon energises the motors on its own start (wake_up_on_start)
+        # — after a reboot a locked robot used to sit in SLEEPING holding
+        # torque (motor whine). Torque off now (never energise).
+        self._boot_torque_off("boot:sleep_locked")
+        log.info("boot: sleep lock set — staying asleep with torque off "
                  "until a deliberate wake")
+        return True
+
+    @staticmethod
+    def _boot_animate_enabled() -> bool:
+        """``REACHY_SLEEP_LOCK_BOOT_ANIMATE`` (default 1): lower the head with
+        ``goto_sleep`` before disabling torque on a locked boot. 0 → just
+        disable (the head drops under gravity)."""
+        raw = (os.environ.get("REACHY_SLEEP_LOCK_BOOT_ANIMATE") or "1")
+        return raw.strip().lower() not in ("0", "off", "false", "no")
+
+    def _daemon_motor_mode(self) -> str | None:
+        """Daemon motor mode (``enabled``/``disabled``/…) or None if unknown."""
+        return daemon_motors.motor_mode()
+
+    def _boot_torque_off(self, reason: str) -> bool:
+        """Boot-time torque-off for a sleep-locked / e-stopped start.
+
+        * Daemon already ``disabled`` (e.g. launched with
+          ``--no-wake-up-on-start``): no ``goto_sleep`` (it must never
+          re-energise a resting robot) — just publish rest.
+        * ``enabled``: ``goto_sleep`` first (unless the animate knob is off or
+          the e-stop is latched) so the head lowers gently, then disable.
+        * Unknown / gravity-compensation: disable without animating.
+
+        Then verify the daemon reports ``disabled`` (one retry, falling back
+        to the daemon's own ``set_mode/disabled``). Returns True iff torque is
+        confirmed off. Never raises.
+        """
+        try:
+            mode = self._daemon_motor_mode()
+            if mode == daemon_motors.MODE_DISABLED:
+                log.info("%s: daemon motors already disabled — skipping "
+                         "goto_sleep (no re-energise)", reason)
+                self._publish_motors_resting(reason)
+                return True
+            animate = (mode == daemon_motors.MODE_ENABLED
+                       and self._boot_animate_enabled())
+            log.warning("%s: daemon motor mode=%s — torque off (animate=%s)",
+                        reason, mode, animate)
+            self._ensure_torque_off(reason, animate=animate)
+            mode = self._daemon_motor_mode()
+            if mode is None or mode == daemon_motors.MODE_DISABLED:
+                if mode is None:
+                    log.warning("%s: could not read daemon motor mode to "
+                                "verify torque-off", reason)
+                    return False
+                log.info("%s: daemon confirms motors disabled", reason)
+                return True
+            log.warning("%s: daemon still reports mode=%s after disable — "
+                        "retrying", reason, mode)
+            self._ensure_torque_off(f"{reason}:retry", animate=False)
+            mode = self._daemon_motor_mode()
+            if mode != daemon_motors.MODE_DISABLED:
+                daemon_motors.set_mode_disabled()
+                mode = self._daemon_motor_mode()
+            if mode == daemon_motors.MODE_DISABLED:
+                log.info("%s: daemon confirms motors disabled (retry)", reason)
+                self._publish_motors_resting(reason)
+                return True
+            log.error("%s: motors may still be energised (daemon mode=%s)",
+                      reason, mode)
+            return False
+        except Exception:
+            log.exception("%s: boot torque-off failed (non-fatal)", reason)
+            return False
+
+    @staticmethod
+    def _publish_motors_resting(reason: str) -> None:
+        try:
+            from ..subconscious import motor_state
+            motor_state.write_motors_resting()
+        except Exception:
+            log.debug("%s: write_motors_resting failed", reason, exc_info=True)
+
+    def _restore_persisted_estop(self) -> bool:
+        """Restore a persisted ``kill_motors`` latch into ``_motor_estop``.
+        Returns True iff the latch was set on disk (and is now set in memory).
+        Only the ``enable_motors`` verb clears it."""
+        try:
+            if not estop_latch.is_latched():
+                return False
+        except Exception:
+            log.debug("boot estop-latch read failed (non-fatal)", exc_info=True)
+            return False
+        self._motor_estop.set()
+        rec = estop_latch.read() or {}
+        log.warning("boot: persisted motor e-stop restored (reason=%s) — "
+                    "motors stay off until enable_motors",
+                    rec.get("reason"))
         return True
 
     def _apply_boot_statue(self, boot_mode: str) -> bool:
@@ -6284,6 +6391,8 @@ class Guardian:
         ok = False
         # 1) Freeze all motor-writing paths (patrol antennas, pans, finally).
         self._motor_estop.set()
+        # …and persist it so a guardian restart / reboot keeps it latched.
+        estop_latch.latch(reason=f"kill_motors:{reason}")
         # E-stop excludes Statue (no wave/wake-word chat while frozen).
         self._drop_statue("estop")
         # Issue #54 — and the wake word: a false hit used to clear the e-stop

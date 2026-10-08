@@ -192,7 +192,7 @@ def test_wake_word_is_logged_but_ignored_while_locked(env, caplog):
     g, hook = _asleep(env)
     g._on_wake_event("hey_luna", 0.91)
     assert g.state.current == State.SLEEPING
-    assert g._spawned == []                     # motors never energised
+    assert g._spawned == []                     # no subconscious → no energise
     assert "start" not in hook.events           # no chat
     assert g.queue.depth() == 0                 # no ack flick / greet
     assert sleep_lock.is_locked()
@@ -298,14 +298,16 @@ def test_next_sleep_relocks_after_a_deliberate_wake(env):
 
 # ---- persistence across a restart ----------------------------------------------
 
-def _run_boot(env, monkeypatch, amp=None):
+def _run_boot(env, monkeypatch, amp=None, reachy=None):
     monkeypatch.setattr(orch, "WakeWordListener", _StubListener)
     hook = _Hook()
     g = Guardian(state=StateMachine(initial=State.IDLE),
                  queue=DesiresQueue(path=env / "desires.jsonl"),
-                 conscious=hook, volume=_FakeVolume(),
+                 conscious=hook, volume=_FakeVolume(), reachy=reachy,
                  amp=amp if amp is not None else sleep_amp.SleepAmp(
                      runner=_FakeMixer()))
+    if isinstance(reachy, _DaemonReachy):
+        monkeypatch.setattr(g, "_daemon_motor_mode", lambda: reachy.mode)
     spawned: list[int] = []
     monkeypatch.setattr(g, "_spawn_subconscious", lambda: spawned.append(1))
     for name in ("_prebuild_wake_cache_worker", "_inactivity_loop",
@@ -330,7 +332,7 @@ def test_lock_persists_across_a_guardian_restart(env, monkeypatch):
     boot.set_mode("statue")                       # lock beats the boot mode
     g2, hook, spawned = _run_boot(env, monkeypatch)
     assert g2.state.current == State.SLEEPING
-    assert spawned == []                          # motors never energised
+    assert spawned == []                          # subconscious never spawned
     assert "start" not in hook.events             # no boot chat
     assert not g2._statue
     assert _published()["sleep_locked"] is True
@@ -342,6 +344,154 @@ def test_lock_persists_across_a_guardian_restart(env, monkeypatch):
     g2._handle_request_verb(live_contracts.VERB_WAKE, arg="no_conv")
     assert g2.state.current == State.IDLE
     assert not sleep_lock.is_locked()
+
+
+# ---- reboot whine: the daemon energises on start; a locked boot torques off ----
+
+class _DaemonReachy(_Reachy):
+    """Shared-handle double wired to a fake daemon motor mode. Records every
+    call so a test can assert goto_sleep ran (or did not) before disable."""
+
+    def __init__(self, mode="enabled", sticky=False):
+        self.mode = mode
+        self.calls: list[str] = []
+        self._sticky = sticky              # disable_motors leaves it enabled
+
+    def goto_sleep(self):
+        self.calls.append("goto_sleep")
+
+    def disable_motors(self, ids=None):
+        self.calls.append("disable_motors" if ids is None
+                          else "disable_antennas")
+        if not self._sticky:
+            self.mode = "disabled"
+
+    def enable_motors(self, ids=None):     # must never be called
+        self.calls.append("enable_motors")
+        self.mode = "enabled"
+
+    def wake_up(self):                     # must never be called
+        self.calls.append("wake_up")
+
+
+def _motor_rest():
+    from reachy_subconscious_expression_app.subconscious import motor_state
+    st = motor_state.read_state()
+    return None if st is None else st.get("motors_at_rest")
+
+
+def test_locked_boot_torques_off_daemon_enabled_motors(env, monkeypatch):
+    """Reboot: daemon wake_up_on_start energised the motors. The locked boot
+    must lower the head (goto_sleep) then disable — not leave them whining."""
+    _asleep(env)
+    (env / "motor_state.json").unlink(missing_ok=True)
+    r = _DaemonReachy(mode="enabled")
+    g, hook, spawned = _run_boot(env, monkeypatch, reachy=r)
+    assert g.state.current == State.SLEEPING
+    assert spawned == []
+    assert r.calls[:2] == ["goto_sleep", "disable_motors"]
+    assert "enable_motors" not in r.calls and "wake_up" not in r.calls
+    assert r.mode == "disabled"
+    assert _motor_rest() is True
+    assert _published()["sleep_locked"] is True
+    assert "start" not in hook.events
+
+
+def test_locked_boot_animate_knob_off_disables_without_goto_sleep(env, monkeypatch):
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_BOOT_ANIMATE", "0")
+    _asleep(env)
+    r = _DaemonReachy(mode="enabled")
+    g, _hook, _spawned = _run_boot(env, monkeypatch, reachy=r)
+    assert g.state.current == State.SLEEPING
+    assert "goto_sleep" not in r.calls
+    assert r.calls[0] == "disable_motors"
+    assert r.mode == "disabled"
+    assert _motor_rest() is True
+
+
+def test_locked_boot_with_daemon_already_disabled_never_moves(env, monkeypatch):
+    """--no-wake-up-on-start: the daemon boots disabled. No goto_sleep (it
+    would re-energise a resting robot), no enable — just publish rest."""
+    _asleep(env)
+    (env / "motor_state.json").unlink(missing_ok=True)
+    r = _DaemonReachy(mode="disabled")
+    g, _hook, spawned = _run_boot(env, monkeypatch, reachy=r)
+    assert g.state.current == State.SLEEPING
+    assert spawned == []
+    assert "goto_sleep" not in r.calls
+    assert "enable_motors" not in r.calls and "wake_up" not in r.calls
+    assert r.mode == "disabled"
+    assert _motor_rest() is True
+
+
+def test_locked_boot_retries_then_asks_daemon_when_disable_does_not_stick(
+        env, monkeypatch):
+    from reachy_subconscious_expression_app.core import daemon_motors
+    _asleep(env)
+    r = _DaemonReachy(mode="enabled", sticky=True)
+    posted: list[int] = []
+
+    def _post(**_k):
+        posted.append(1)
+        r.mode = "disabled"
+        return True
+
+    monkeypatch.setattr(daemon_motors, "set_mode_disabled", _post)
+    g, _hook, _spawned = _run_boot(env, monkeypatch, reachy=r)
+    assert g.state.current == State.SLEEPING
+    assert r.calls.count("disable_motors") == 2      # first try + one retry
+    assert posted == [1]
+    assert r.mode == "disabled"
+    assert _motor_rest() is True
+
+
+def test_persisted_estop_is_restored_on_restart(env, monkeypatch):
+    from reachy_subconscious_expression_app.behaviours import estop_latch
+    g1, _ = _guardian(env)
+    g1.kill_motors(reason="test")
+    assert estop_latch.is_latched()
+    assert (env / "motor-estop").exists() or estop_latch.latch_file().exists()
+    del g1                                            # "reboot"
+    boot.set_mode("statue")                           # not sleep-locked
+    r = _DaemonReachy(mode="enabled")
+    g2, hook, _spawned = _run_boot(env, monkeypatch, reachy=r)
+    assert g2._motor_estop.is_set()
+    assert _published()["motor_estop"] is True
+    assert "goto_sleep" not in r.calls                # e-stop: no animation
+    assert "disable_motors" in r.calls and r.mode == "disabled"
+    assert not g2._statue                             # e-stop excludes Statue
+    assert not g2._wake_word_allowed()
+    # A deliberate wake does NOT clear it; only enable_motors does.
+    g2._handle_request_verb(live_contracts.VERB_WAKE, arg="no_conv")
+    assert g2._motor_estop.is_set() and estop_latch.is_latched()
+    g2.enable_motors(reason="test")
+    assert not g2._motor_estop.is_set()
+    assert not estop_latch.is_latched()
+
+
+def test_locked_boot_restores_both_lock_and_estop(env, monkeypatch):
+    from reachy_subconscious_expression_app.behaviours import estop_latch
+    g1, _ = _asleep(env)
+    g1.kill_motors(reason="test")
+    del g1
+    r = _DaemonReachy(mode="enabled")
+    g2, _hook, spawned = _run_boot(env, monkeypatch, reachy=r)
+    assert g2.state.current == State.SLEEPING
+    assert spawned == []
+    assert g2._motor_estop.is_set() and estop_latch.is_latched()
+    assert "goto_sleep" not in r.calls                # e-stop: no animation
+    assert r.mode == "disabled"
+    pub = _published()
+    assert pub["sleep_locked"] is True and pub["motor_estop"] is True
+
+
+def test_estop_persist_knob_off_ignores_the_file(env, monkeypatch):
+    from reachy_subconscious_expression_app.behaviours import estop_latch
+    estop_latch.latch(reason="stale")
+    monkeypatch.setenv("REACHY_ESTOP_PERSIST", "off")
+    boot.set_mode("statue")
+    g, _hook, _spawned = _run_boot(env, monkeypatch)
+    assert not g._motor_estop.is_set()
 
 
 def test_unlocked_restart_boots_normally(env, monkeypatch):

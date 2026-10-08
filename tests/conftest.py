@@ -459,5 +459,10 @@ def _isolate_sleep_lock_and_amp(monkeypatch, tmp_path):
     """
     monkeypatch.setenv("REACHY_SLEEP_LOCK_FILE", str(tmp_path / "sleep-lock"))
     monkeypatch.setenv("REACHY_SLEEP_LOCK", "off")
+    # Persisted e-stop latch: a test calling kill_motors must never latch the
+    # LIVE robot (nor boot into a stale latch). Same XDG dir as the lock.
+    monkeypatch.setenv("REACHY_ESTOP_LATCH_FILE", str(tmp_path / "motor-estop"))
+    # Never ask a real daemon for its motor mode (localhost:8000) from tests.
+    monkeypatch.setenv("REACHY_DAEMON_MOTORS_URL", "off")
     monkeypatch.setenv("REACHY_AMP_CONTROL", "none")
     monkeypatch.setenv("REACHY_AMP_PRE_SLEEP_FILE", str(tmp_path / "amp-pre-sleep"))

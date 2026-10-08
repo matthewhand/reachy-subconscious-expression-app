@@ -44,6 +44,32 @@ subconscious, which is torn down while asleep.
 | `REACHY_AMP_CONTROL` | `PCM,1` | amp control; `none` disables the amp handling |
 | `REACHY_SLEEP_AMP_PCT` | `0` | amp level while asleep (0 also mutes) |
 | `REACHY_WAKE_AMP_PCT` | `100` | restore level when no pre-sleep level was saved |
+| `REACHY_SLEEP_LOCK_BOOT_ANIMATE` | `1` | locked boot with daemon motors enabled: `goto_sleep` (head lowers gently) before disabling; `0` just disables |
+| `REACHY_ESTOP_PERSIST` | `on` | persist the `kill_motors` e-stop latch across restarts/reboots; `off` ignores the file |
+| `REACHY_ESTOP_LATCH_FILE` | XDG `motor-estop` | e-stop latch path override |
+| `REACHY_DAEMON_MOTORS_URL` | `http://localhost:8000` | daemon motor-mode API base; `off` disables the cross-check |
+
+## Reboot: torque off on a locked boot (issue #58)
+
+The Reachy Mini daemon energises the motors on its own start
+(`wake_up_on_start`) unless launched with `--no-wake-up-on-start`. A locked
+guardian (re)start therefore asks the daemon for its motor mode and:
+
+- `disabled` → leaves the motors alone (no `goto_sleep`, which would
+  re-energise) and publishes rest;
+- `enabled` → `goto_sleep` (unless the e-stop is latched or
+  `REACHY_SLEEP_LOCK_BOOT_ANIMATE=0`) then disables torque;
+- verifies the daemon reports `disabled` (one retry, then the daemon's own
+  `set_mode/disabled`).
+
+The operator e-stop (`kill_motors`) is persisted next to the lock file and
+restored on start; only `enable_motors` clears it. The WebUI reports
+`motors_at_rest: null` (unknown) rather than guessing when neither the daemon
+nor a live motor-state record can say.
+
+Recommended ops setting: run the daemon with `--no-wake-up-on-start` (a
+systemd drop-in overriding `ExecStart`) so a reboot never energises the motors
+in the first place; the guardian energises them on a deliberate wake.
 
 ## Waking deliberately
 

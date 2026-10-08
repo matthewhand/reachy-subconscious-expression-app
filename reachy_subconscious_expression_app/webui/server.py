@@ -702,7 +702,10 @@ class _StateSubconscious(BaseModel):
     started_at: float | None
     duration_s: float | None
     completed_count: int
-    motors_at_rest: bool
+    # None = unknown (no fresh motor-state record and the daemon could not
+    # be asked) — never guess "at rest".
+    motors_at_rest: bool | None
+    motors_rest_source: str | None = None  # "daemon" | "file" | None
     holding_for_silence: bool | None  # M47 future; null until wired
 
 
@@ -860,6 +863,61 @@ class StateResponse(BaseModel):
 _STATE_TRANSCRIPT_TAIL = 10
 
 
+# Daemon motor-mode cross-check cache: /state is polled every WS tick, so the
+# localhost daemon is asked at most once per window.
+_DAEMON_MODE_CACHE_S = 2.0
+_daemon_mode_cache: dict = {"ts": 0.0, "mode": None}
+
+
+def _cached_daemon_motor_mode() -> str | None:
+    from reachy_subconscious_expression_app.core import daemon_motors
+    now = time.monotonic()
+    if now - float(_daemon_mode_cache["ts"]) < _DAEMON_MODE_CACHE_S:
+        return _daemon_mode_cache["mode"]
+    mode = daemon_motors.motor_mode(timeout_s=0.5)
+    _daemon_mode_cache.update(ts=now, mode=mode)
+    return mode
+
+
+def _pid_alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _motors_rest_state(record: dict | None) -> tuple[bool | None, str | None]:
+    """``(motors_at_rest, source)`` for /state + /glance.
+
+    The daemon's live motor mode wins when reachable. Otherwise the
+    motor-state file is trusted only when it plausibly describes the live
+    motors: present, from this boot, and (when it names one) written by a
+    still-running process. A missing / previous-boot / dead-writer record is
+    UNKNOWN (None) — after a reboot the daemon energises the motors on start,
+    so the old "missing file → at rest" default lied while the robot whined.
+    """
+    from reachy_subconscious_expression_app.core import daemon_motors
+    from reachy_subconscious_expression_app.subconscious import motor_state as ms
+    at_rest = daemon_motors.at_rest_from_mode(_cached_daemon_motor_mode())
+    if at_rest is not None:
+        return at_rest, "daemon"
+    if not isinstance(record, dict) or "motors_at_rest" not in record:
+        return None, None
+    bid = record.get("boot_id")
+    if bid is not None and ms._BOOT_ID is not None and bid != ms._BOOT_ID:
+        return None, None
+    pid = record.get("pid")
+    if pid is not None and not _pid_alive(pid):
+        return None, None
+    val = record.get("motors_at_rest")
+    if not isinstance(val, bool):
+        return None, None
+    return val, "file"
+
+
 def _state_subconscious() -> dict:
     """Liveness + current-primitive snapshot from the motor state file.
 
@@ -879,7 +937,9 @@ def _state_subconscious() -> dict:
             alive = age <= _MOTOR_STATE_FRESH_S
         except OSError:
             alive = False
-    state = ms.read_state(path) or ms._empty_state()
+    raw = ms.read_state(path)
+    state = raw or ms._empty_state()
+    at_rest, rest_source = _motors_rest_state(raw)
     return {
         "alive": alive,
         "tick_interval_s": float(SubconsciousService.POLL_INTERVAL_S),
@@ -889,7 +949,8 @@ def _state_subconscious() -> dict:
         "started_at": state.get("started_at"),
         "duration_s": state.get("duration_s"),
         "completed_count": int(state.get("completed_count") or 0),
-        "motors_at_rest": bool(state.get("motors_at_rest", True)),
+        "motors_at_rest": at_rest,
+        "motors_rest_source": rest_source,
         "holding_for_silence": None,  # M47 hook; null until wired
     }
 
