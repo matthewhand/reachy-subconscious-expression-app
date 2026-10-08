@@ -864,6 +864,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     personaListErr: null,
     guardEngaged: false,
     sleepLocked: false,
+    // Issue #59 follow-up: live guardian e-stop / wake-word-armed, so the
+    // Sleep panel never invites a wake word that cannot work.
+    estopLatchedLive: false,
+    wakeArmedLive: null,
     guardStreamKey: 0,
     guardStreamErr: false,
     guardLatest: null,
@@ -1323,6 +1327,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'sleep_locked')) {
         this.sleepLocked = !!st.guardian.sleep_locked;
       }
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'motor_estop')) {
+        this.estopLatchedLive = !!st.guardian.motor_estop;
+      }
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'wake_word_armed')) {
+        this.wakeArmedLive = st.guardian.wake_word_armed;
+      }
       const live = this.modeFromLive(st);
       if (live === 'sleep') this.guardEngaged = false;
       if (!live) {
@@ -1493,6 +1503,16 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     },
     wakeArmedSpoken() {
       return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
+    },
+    // Issue #59 follow-up: why a sleeping Reachy will NOT answer a wake word
+    // ('' when it will). E-stop wins, then the sleep lock, then a disarmed /
+    // switched-off listener — the Sleep panel shows this instead of
+    // "say okay nabu".
+    sleepWakeBlockedText() {
+      if (this.estopLatchedLive) return 'asleep — motors e-stopped; re-enable motors to clear';
+      if (this.sleepLocked) return 'asleep — locked; wake words ignored until you tap Active';
+      if (!this.wakeListening || this.wakeArmedLive === false) return 'asleep — silent until Active';
+      return '';
     },
     wakeArmedPhrase() {
       const w = this.wakeArmedSpoken();

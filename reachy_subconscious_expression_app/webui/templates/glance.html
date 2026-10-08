@@ -165,7 +165,7 @@
            title="Wake words and waves are ignored until you tap Active (deliberate wake)">
           &#128274; Sleep locked — wake words &amp; waves ignored until you tap Active</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
-           x-text="wakeListening ? ('asleep — say ' + wakeArmedPhrase() + ' or tap Active') : 'asleep — silent until Active'">asleep — say a wake word or tap Active</p>
+           x-text="sleepWakeBlockedText() || ('asleep — say ' + wakeArmedPhrase() + ' or tap Active')">asleep — say a wake word or tap Active</p>
 
         <div class="stack-row" style="margin-top:8px" data-testid="sleep-persona">
           <button type="button" class="btn"
