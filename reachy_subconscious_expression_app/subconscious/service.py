@@ -384,6 +384,7 @@ class SubconsciousService:
         motor_busy_event=None,
         statue_idle_fn=None,
         estop_latched: bool = False,
+        start_resting: bool = False,
     ) -> None:
         self.queue = queue or DesiresQueue()
         self.state = state_machine or StateMachine(initial=State.IDLE)
@@ -453,6 +454,11 @@ class SubconsciousService:
         # guard / look-at). Default => never, so behaviour is unchanged
         # outside the folded guardian.
         self._statue_idle_fn = statue_idle_fn or (lambda: False)
+        # Issue #59 — unlocked Statue/Sleep boot with the daemon's motors
+        # already disabled (``--no-wake-up-on-start``): start RESTING — no
+        # enable_motors / wake_up. The first wake / wave / desire energises
+        # through the normal ``_wake_motors`` path.
+        self._start_resting = bool(start_resting)
         # Cross-thread energise request (wave / wake out of a Statue rest).
         self._energize_req = threading.Event()
         # Live mirrors of the run() loop's torque bookkeeping, for the
@@ -660,6 +666,20 @@ class SubconsciousService:
                     # Treat as at-rest so the FIRST non-paused desire (after
                     # guard exit) fires wake_motors_fn and re-energises us.
                     motors_at_rest_init = True
+                elif self._start_resting:
+                    log.info(
+                        "subconscious starting RESTING (boot: daemon motors "
+                        "disabled) — no enable/wake_up; a wake word, wave or "
+                        "desire energises"
+                    )
+                    self._start_resting = False   # one-shot (boot only)
+                    motors_at_rest_init = True
+                    self.motors_resting = True
+                    self.statue_rested = True
+                    try:
+                        motor_state.write_motors_resting()
+                    except Exception:
+                        log.debug("write_motors_resting failed", exc_info=True)
                 elif START_ASLEEP:
                     # M12: stay quiet on boot; first desire wakes us up.
                     log.info(

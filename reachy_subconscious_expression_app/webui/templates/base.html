@@ -436,8 +436,18 @@
     wakeArmedSpoken() {
       return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
     },
+    /* Issue #59 — the header strip reflects the LIVE detector, not just the
+       'listening' master switch: never say 'listening' while the guardian
+       reports the wake word disarmed or the e-stop is latched. */
+    wakeLiveNow() {
+      if (!this.wakeListeningShown()) return false;
+      if (this.estopLatched()) return false;
+      const g = this.wsState && this.wsState.guardian;
+      if (g && g.wake_word_armed === false) return false;
+      return true;
+    },
     wakeListeningText() {
-      if (!this.wakeListeningShown()) return '';
+      if (!this.wakeLiveNow()) return '';
       const words = this.wakeArmedSpoken();
       if (!words.length) return 'listening';
       return 'listening · ' + words.join(', ');
@@ -445,6 +455,8 @@
     wakeListeningTitle() {
       const words = this.wakeArmedSpoken();
       if (!this.wakeListeningShown()) return 'Wake-word off';
+      if (this.estopLatched()) return 'Wake-word off — e-stop latched';
+      if (!this.wakeLiveNow()) return 'Wake-word not armed';
       if (!words.length) return 'Listening for wake words';
       return 'Listening for: ' + words.join(', ');
     },
@@ -1013,7 +1025,7 @@
               x-show="personaName() || (wsState && wsState.signals && wsState.signals.current_state)">
           <span class="brand__persona" x-text="personaName() || '—'"></span>
           <span class="brand__listen" data-testid="brand-listening"
-                x-show="wakeListeningShown()" x-cloak
+                x-show="wakeLiveNow()" x-cloak
                 :title="wakeListeningTitle()"
                 x-text="wakeListeningText()">listening</span>
         </span>

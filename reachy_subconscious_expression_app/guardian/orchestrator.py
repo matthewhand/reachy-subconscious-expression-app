@@ -460,6 +460,10 @@ class Guardian:
         # explicit ``enable_motors`` verb (:meth:`enable_motors`) does. While
         # set, the wake-word listener and wave-to-chat stay disarmed.
         self._motor_estop = threading.Event()
+        # Issue #59 — unlocked Statue/Sleep boot with the daemon's motors
+        # already off: the FIRST subconscious spawn starts resting (one-shot).
+        self._boot_rest_pending = False
+        self._boot_rested = False
         # Read by the subconscious/expression path to skip autonomous PRIMITIVE
         # motion while the patrol thread owns the motors (TTS announce still
         # works). Default False => zero effect when guard mode is off.
@@ -1283,6 +1287,19 @@ class Guardian:
         if estop_restored and statue_boot:
             # Same as kill_motors: e-stop excludes Statue.
             self._drop_statue("estop")
+        # Issue #59 — boot listening with the motors off: an unlocked Statue /
+        # Sleep boot whose daemon left the motors disabled
+        # (--no-wake-up-on-start) starts the subconscious RESTING; the wake
+        # word / wave energise and stand up. Daemon-enabled boots unchanged.
+        boot_rest = False
+        if not sleep_locked_boot and _boot_mode in ("statue", "sleep", "disabled"):
+            boot_rest = self._daemon_motor_mode() == daemon_motors.MODE_DISABLED
+            if boot_rest:
+                log.info("boot mode = %s with daemon motors disabled — "
+                         "starting rested (wake word / wave stands up)",
+                         _boot_mode)
+        self._boot_rest_pending = boot_rest
+        self._boot_rested = boot_rest
 
         # Listener thread is always alive (mic + ambient RMS). Detectors
         # themselves are Sleep-only — Active/Guard unload them so YOLO can
@@ -1515,7 +1532,9 @@ class Guardian:
             # ('sleep'/'disabled') — the _boot_into_sleep worker rests the robot
             # as soon as the motors are up, so a wake-flick + capability spiel
             # would be noise.
-            if _boot_mode not in ("sleep", "disabled"):
+            # Issue #59 — nor on a rested boot: the flick is a motor desire
+            # and would energise the robot we just booted torque-off.
+            if _boot_mode not in ("sleep", "disabled") and not boot_rest:
                 try:
                     self._enqueue_wake_ack_flick()
                     from .boot_announce import active as _boot_announce_active
@@ -1610,6 +1629,10 @@ class Guardian:
             # and a join timeout leaves it half done. Disable on the shared
             # handle and publish rest.
             _rested = bool(getattr(svc, "rested_on_shutdown", False))
+            if not _rested and (self._daemon_motor_mode()
+                                == daemon_motors.MODE_DISABLED):
+                # Issue #59 — goto_sleep would re-energise a resting robot.
+                _rested = True
             self._ensure_torque_off("sleep", animate=not _rested,
                                     rested=_rested or svc is None)
             # 3. Mark SLEEPING first so wake-word Sleep-only policy allows arm.
@@ -2065,19 +2088,24 @@ class Guardian:
         (we bail if no longer the boot path)."""
         from ..subconscious import motor_state
 
-        deadline = time.monotonic() + 90.0
+        # Issue #59 — a rested boot (daemon motors disabled) never energises:
+        # wait for the subconscious to publish its resting start instead, so
+        # sleep()'s teardown sees rested_on_shutdown and never animates.
+        want_rest = bool(self._boot_rested)
+        deadline = time.monotonic() + (30.0 if want_rest else 90.0)
         while not self._stop.is_set() and time.monotonic() < deadline:
             st = motor_state.read_state(same_process=True)  # #54 staleness
-            if st is not None and st.get("motors_at_rest") is False:
-                break  # subconscious connected + motors energized
-            self._stop.wait(1.5)
+            if st is not None and st.get("motors_at_rest") is want_rest:
+                break  # subconscious connected (+ energised, unless rested)
+            self._stop.wait(0.5 if want_rest else 1.5)
         # Bail if shutting down, already asleep, or a wake-word/guard already
         # moved us out of the plain boot-idle state.
         if self._stop.is_set() or self.state.current == State.SLEEPING:
             return
         if self._guard_mode_active:
             return  # a guard wake beat us to it — don't sleep out from under it
-        log.info("boot mode sleep: motors energized — going to sleep")
+        log.info("boot mode sleep: motors %s — going to sleep",
+                 "resting (rested boot)" if want_rest else "energized")
         try:
             self.sleep("boot")
         except Exception:
@@ -3736,6 +3764,7 @@ class Guardian:
                 # Issue #54 — Statue hold timeout + sticky e-stop.
                 statue_idle_fn=self._statue_rest_eligible,
                 estop_latched=self._motor_estop.is_set(),
+                start_resting=self._take_boot_rest(),
             )
             self._subconscious_thread = threading.Thread(
                 target=self._subconscious.run, name="subconscious", daemon=True,
@@ -3939,6 +3968,13 @@ class Guardian:
         # The cancel flag gates every look-at motor write, so the pause it
         # held for the subconscious can be released either way.
         self._look_at_busy = False
+
+    def _take_boot_rest(self) -> bool:
+        """Issue #59 — one-shot: True for the first subconscious spawn of a
+        rested (daemon-disabled, unlocked Statue/Sleep) boot only."""
+        v = bool(self._boot_rest_pending)
+        self._boot_rest_pending = False
+        return v
 
     def _estop_latched(self) -> bool:
         """Issue #54: the sticky operator e-stop (``kill_motors``) is set."""

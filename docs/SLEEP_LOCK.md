@@ -9,12 +9,13 @@ energise the motors. Only a deliberate wake clears the lock.
 
 | Event | Locked Sleep |
 |---|---|
-| Sleep entered (WebUI `/sleep`, conversation sleep tool, idle auto-sleep, boot-into-sleep) | lock set (`REACHY_SLEEP_LOCK_SCOPE=explicit` → operator/user sleeps only) |
+| User Sleep (WebUI `/sleep`, `sleep` verb, conversation sleep tool) | lock set (persists across reboots) |
+| Idle auto-sleep, boot-into-sleep (issue #59) | **no lock** by default — the wake word wakes it (`REACHY_SLEEP_LOCK_SCOPE=all` → every sleep locks, the old default) |
 | Wake-word (any route: chat, idle, help, guard) | logged + ledgered, ignored |
 | Wave | ignored (wave detector is ineligible while asleep anyway) |
 | Urgent notification | stays queued, spoken after the next deliberate wake |
 | `simulate_wake:<model>` | ignored |
-| Guardian restart | boots straight into SLEEPING; the subconscious (motor owner) is not spawned, so motors are not energised |
+| Guardian restart | boots straight into SLEEPING; the subconscious (motor owner) is not spawned, and torque is forced off (issue #58) |
 | **WebUI Wake / Active, `POST /wake`, `wake` verb (incl. `wake:no_conv`, `wake:statue`)** | **clears the lock and wakes** |
 | WebUI Guard (enter_guard) | clears the lock and enters Guard |
 | `simulate_wake:<model>,force` | clears the lock, then runs the wake path |
@@ -39,7 +40,7 @@ subconscious, which is torn down while asleep.
 | Env | Default | Meaning |
 |---|---|---|
 | `REACHY_SLEEP_LOCK` | `on` | `off` disables the lock entirely (an existing lock file is ignored) |
-| `REACHY_SLEEP_LOCK_SCOPE` | `all` | `explicit`: only operator/user sleeps lock |
+| `REACHY_SLEEP_LOCK_SCOPE` | `explicit` | only operator/user sleeps lock (issue #59); `all`: every sleep locks |
 | `REACHY_SLEEP_LOCK_PAUSE_LISTENER` | `off` | `on`: pause wake-word detectors while locked (saves CPU; ignored detections are then not logged) |
 | `REACHY_AMP_CONTROL` | `PCM,1` | amp control; `none` disables the amp handling |
 | `REACHY_SLEEP_AMP_PCT` | `0` | amp level while asleep (0 also mutes) |
@@ -70,6 +71,17 @@ nor a live motor-state record can say.
 Recommended ops setting: run the daemon with `--no-wake-up-on-start` (a
 systemd drop-in overriding `ExecStart`) so a reboot never energises the motors
 in the first place; the guardian energises them on a deliberate wake.
+
+## Unlocked boot: listen with the motors off (issue #59)
+
+With no lock set and the daemon started `--no-wake-up-on-start` (motors
+`disabled`), a Statue or Sleep/disabled boot starts the subconscious
+**resting**: no `enable_motors`, no `wake_up`, no boot flick. Statue waits for
+a wave or wake word; the wake word / wave energises the motors and stands
+Reachy up into chat; after the chat it returns to Statue, which rests after
+`REACHY_STATUE_REST_S`. A Sleep boot goes to SLEEPING without energising and
+the wake word wakes it. A daemon that energised on start (no drop-in) keeps
+the old boot behaviour. A persisted e-stop always wins.
 
 ## Waking deliberately
 

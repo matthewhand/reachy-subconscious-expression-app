@@ -6,10 +6,12 @@ undone by ambient triggers.
 
 Contract:
 
-* Entering Sleep sets a persistent lock (a tiny JSON file in the XDG state
-  dir, so it survives guardian restarts and reboots). By default *every*
-  sleep locks (operator/user sleep, idle auto-sleep, boot-into-sleep); with
-  ``REACHY_SLEEP_LOCK_SCOPE=explicit`` only operator/user sleeps lock.
+* An operator/user Sleep (WebUI Sleep / ``POST /sleep``, the control-channel
+  ``sleep`` verb, ``Guardian.sleep()``'s ``manual`` default) sets a persistent
+  lock (a tiny JSON file in the XDG state dir, so it survives guardian
+  restarts and reboots). Issue #59: idle auto-sleep and the boot-into-sleep
+  mode do NOT lock by default — a wake word wakes those. With
+  ``REACHY_SLEEP_LOCK_SCOPE=all`` every sleep locks (the pre-#59 default).
 * While locked the guardian logs wake-word + wave detections but does NOT
   leave SLEEPING or energise the motors. In-process schedulers (urgent
   notify, idle/statue reconcile, …) can't leave Sleep either.
@@ -23,7 +25,7 @@ Knobs (read live, so tests and ops can flip them without a restart):
 
 * ``REACHY_SLEEP_LOCK`` — ``on`` (default) | ``off``. Off disables the whole
   behaviour: no lock is written and an existing lock file is ignored.
-* ``REACHY_SLEEP_LOCK_SCOPE`` — ``all`` (default) | ``explicit``.
+* ``REACHY_SLEEP_LOCK_SCOPE`` — ``explicit`` (default, issue #59) | ``all``.
 * ``REACHY_SLEEP_LOCK_PAUSE_LISTENER`` — ``off`` (default) | ``on``. On pauses
   the wake-word detectors while locked (saves CPU) instead of logging the
   ignored detections.
@@ -61,9 +63,10 @@ _ON_TOKENS = frozenset({"1", "on", "true", "yes", "enabled"})
 
 # Sleep reasons that count as an operator/user request under the
 # ``explicit`` scope. ``request:*`` = control-channel ``sleep`` verb (WebUI
-# /sleep, the conversation sleep tool); ``boot`` = the operator-chosen
-# 'sleep'/'disabled' boot mode; ``manual`` = the Guardian.sleep() default.
-_EXPLICIT_PREFIXES = ("request", "boot", "manual", "operator", "user", "webui")
+# /sleep, the conversation sleep tool); ``manual`` = the Guardian.sleep()
+# default. Issue #59: ``boot`` (the 'sleep'/'disabled' boot mode) is NOT a
+# user lock — that boot listens for the wake word, and the wake word wakes it.
+_EXPLICIT_PREFIXES = ("request", "manual", "operator", "user", "webui")
 
 
 def lock_file() -> Path:
@@ -78,8 +81,9 @@ def enabled() -> bool:
 
 
 def scope() -> str:
+    """``explicit`` (default, issue #59) unless ``REACHY_SLEEP_LOCK_SCOPE=all``."""
     raw = (os.environ.get(ENV_SCOPE) or "").strip().lower()
-    return SCOPE_EXPLICIT if raw == SCOPE_EXPLICIT else SCOPE_ALL
+    return SCOPE_ALL if raw == SCOPE_ALL else SCOPE_EXPLICIT
 
 
 def pause_listener() -> bool:

@@ -169,7 +169,35 @@ def test_sleep_sets_persistent_lock_and_publishes_it(env):
     assert g._sleep_locked()
 
 
-def test_idle_auto_sleep_also_locks_by_default(env):
+def test_idle_auto_sleep_does_not_lock_by_default(env):
+    """Issue #59: the lock is user-set only — idle auto-sleep never locks."""
+    g, _ = _guardian(env)
+    g.sleep(reason="idle-mode")
+    assert g.state.current == State.SLEEPING
+    assert not sleep_lock.is_locked()
+    g2, _ = _guardian(env)
+    g2.sleep(reason="inactivity-timer")
+    assert not sleep_lock.is_locked()
+
+
+def test_boot_into_sleep_does_not_lock_by_default(env):
+    """Issue #59: 'boot' is no longer an explicit (user) lock reason."""
+    assert sleep_lock.scope() == sleep_lock.SCOPE_EXPLICIT
+    assert not sleep_lock.should_lock_for("boot")
+    g, _ = _guardian(env)
+    g.sleep("boot")
+    assert g.state.current == State.SLEEPING
+    assert not sleep_lock.is_locked()
+
+
+def test_user_sleep_reasons_still_lock_by_default(env):
+    for reason in ("request:request", "request:conv_sleep_tool", "manual",
+                   "webui", "operator"):
+        assert sleep_lock.should_lock_for(reason), reason
+
+
+def test_scope_all_restores_lock_on_every_sleep(env, monkeypatch):
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_SCOPE", "all")
     g, _ = _guardian(env)
     g.sleep(reason="idle-mode")
     assert sleep_lock.is_locked()
@@ -292,7 +320,7 @@ def test_next_sleep_relocks_after_a_deliberate_wake(env):
     g, _ = _asleep(env)
     g._handle_request_verb(live_contracts.VERB_WAKE, arg="no_conv")
     assert not sleep_lock.is_locked()
-    g.sleep(reason="idle-mode")
+    g.sleep(reason="request:request")
     assert sleep_lock.is_locked()
 
 
