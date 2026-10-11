@@ -13,7 +13,7 @@ Every UI change is checked at these viewports, in a real headless browser:
 
 | Device class | Viewport |
 |---|---|
-| Phone | 360x800 and 390x844 |
+| Phone | 320x537 (Galaxy S10e, the smallest real one), 360x800 and 390x844 |
 | Tablet portrait | 768x1024 |
 | Tablet landscape | 1024x768 |
 | Laptop (tightest case) | 1280x720 |
@@ -23,6 +23,7 @@ Every UI change is checked at these viewports, in a real headless browser:
 For each viewport: no console errors, no horizontal overflow, E-STOP on screen, and the main controls reachable.
 Screenshots are dark theme, plus one light-theme shot. Mask the camera area, and keep LAN addresses, tokens and home paths out of them.
 Reference test: `tests/webui/test_workspace_ui_68.py` (run with `PYTHONPATH=<playwright install> pytest`; set `REACHY_UI_SHOTS=<dir>` to write screenshots). It answers every non-GET request itself, so it cannot move a motor.
+Also required (issue #69): phone tap targets are at least 44 px; swipes are tested with real touch events (CDP `Input.dispatchTouchEvent`), because a touch pan cancels pointer events; and opening any page (`/workspace`, `/glance`, `/lab`) must send no non-GET request (`test_workspace_phone_69.py`). Camera capture (`POST /camera/capture`) only ever follows an explicit tap.
 A headless pass is not a sign-off: say so, and have the UI checked on a real phone and desktop.
 
 ## Web UI map
