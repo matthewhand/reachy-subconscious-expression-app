@@ -996,7 +996,15 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         ov.set('puppet', true, { auto: true });
         return;
       }
-      if (m === 'sleep') ov.set('modes', true, { auto: true });
+      if (m === 'sleep') {
+        // Issue #66: leaving Active for Sleep must not leave the Puppet pane
+        // covering the Sleep panel (compact layout shows one exclusive pane).
+        if (this.puppetToolsOpen || ov.focus() === 'puppet') {
+          this.puppetToolsOpen = false;
+          ov.set('puppet', false, { auto: true });
+        }
+        ov.set('modes', true, { auto: true });
+      }
       else if (m === 'guard') ov.set('guard', true, { auto: true });
       else if (m === 'active' && !dismiss) {
         this.puppetToolsOpen = true;

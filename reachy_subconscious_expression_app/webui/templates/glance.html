@@ -81,11 +81,21 @@
           <button type="button" class="btn" :class="modeHighlight('sleep') ? 'btn--primary' : ''" @click="selectMode('sleep')">
             Sleep
           </button>
-          <button type="button" class="btn" :class="hud().chatEnabled ? 'btn--primary' : ''" :disabled="hud().chatBusy" @click="hud().toggleChat()">
-            Chat
+          {# Issue #66: these two are feature TOGGLES (chat allowed / camera
+             stream on), not lifecycle modes — shown with an on/off pill, never
+             with the selected-mode highlight (they looked like active modes
+             while Reachy was asleep). #}
+          <button type="button" class="btn btn--toggle" data-testid="toggle-chat-gate"
+                  :aria-pressed="hud().chatEnabled ? 'true' : 'false'"
+                  :title="hud().chatEnabled ? 'Chat allowed (not necessarily running) — click to disallow' : 'Chat disallowed — click to allow'"
+                  :disabled="hud().chatBusy" @click="hud().toggleChat()">
+            Chat <span class="tog-state" x-text="hud().chatEnabled ? 'on' : 'off'"></span>
           </button>
-          <button type="button" class="btn" :class="hud().cameraStreamOn ? 'btn--primary' : ''" :disabled="hud().cameraStreamBusy" @click="hud().toggleCameraStream()">
-            Webcam
+          <button type="button" class="btn btn--toggle" data-testid="toggle-webcam"
+                  :aria-pressed="hud().cameraStreamOn ? 'true' : 'false'"
+                  :title="hud().cameraStreamOn ? 'Webcam stream on — click to turn off' : 'Webcam stream off — click to turn on'"
+                  :disabled="hud().cameraStreamBusy" @click="hud().toggleCameraStream()">
+            Webcam <span class="tog-state" x-text="hud().cameraStreamOn ? 'on' : 'off'"></span>
           </button>
         </div>
         <button type="button" class="btn" :class="modeHighlight('statue') ? 'btn--primary' : ''" @click="selectView('statue'); selectMode('active')">

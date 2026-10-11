@@ -98,7 +98,10 @@
       var mode = "active";
       try { mode = new URLSearchParams(location.search).get("mode") || "active"; } catch (e) {}
       if (mode === "guard") return "guard";
-      return "puppet";
+      // Issue #66: a phone's first visit used to default to the Puppet pane,
+      // which covered the Sleep/Modes panel of a sleeping Reachy. No exclusive
+      // pane by default; the mode (Active/Guard) opens its own pane on sync.
+      return "none";
     }
     function paintFocus(name) {
       setFocus(name || "none");

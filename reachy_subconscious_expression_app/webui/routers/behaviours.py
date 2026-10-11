@@ -278,7 +278,7 @@ def register(app) -> None:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
         return JSONResponse({"ok": True, "mode": boot.mode()})
 
-    @app.get("/camera/stream", tags=["control"])
+    @app.get("/camera/stream", tags=["control"], dependencies=_FAMILY)  # issue #67
     async def get_camera_stream() -> dict:
         """Whether the persistent camera stream (JPEG + optional RTSP) is on.
 

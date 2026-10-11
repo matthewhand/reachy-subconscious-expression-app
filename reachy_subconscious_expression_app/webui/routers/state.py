@@ -385,6 +385,7 @@ def register(app) -> None:
         "/ambient_noise/history",
         response_model=_AmbientHistoryResponse,
         tags=["state"],
+        dependencies=_FAMILY,  # issue #67: reveals when the room is occupied
         responses={400: _ERR_400},
     )
     async def ambient_noise_history(
