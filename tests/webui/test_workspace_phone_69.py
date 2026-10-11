@@ -25,6 +25,20 @@ PHONES = [("s10e", 320, 537), ("phone360", 360, 800), ("phone390", 390, 844)]
 TABS = ["talk", "state", "score", "ctl", "more"]
 
 
+def live_like(p):
+    """The live robot also reports daemon motors ('motors off'), which lengthens the header pill (via subconscious.motors_at_rest in /state)."""
+    def _state(r):
+        resp = r.fetch()
+        try:
+            body = resp.json()
+            body.setdefault("subconscious", {})["motors_at_rest"] = True
+            r.fulfill(response=resp, body=json.dumps(body))
+        except Exception:  # noqa: BLE001
+            r.fulfill(response=resp)
+    p.ctx.route("**/state", _state)
+    return p
+
+
 def _tab(p, name):
     p.pg.click(f"[data-tab={name}]")
     p.pg.wait_for_function(f"WS.state().tab === '{name}'")
@@ -44,7 +58,8 @@ def _rect(p, sel):
 
 @pytest.mark.parametrize("name,w,h", PHONES)
 def test_header_fits_and_estop_fully_visible_on_every_phone_tab(mk, name, w, h):
-    p = mk(w, h).open()
+    p = live_like(mk(w, h)).open()
+    p.pg.wait_for_function("document.querySelector('[data-live=status]').textContent.includes('motors')")
     for tab in TABS:
         _tab(p, tab)
         assert _no_overflow(p), f"overflow at {w}px on tab {tab}"
@@ -64,7 +79,7 @@ def test_header_fits_with_estop_latched(mk, base_url, name, w, h):
     snap = json.loads(g.read_text())
     snap.update(motor_estop=True)
     g.write_text(json.dumps(snap))
-    p = mk(w, h).open(expect="E-stopped")
+    p = live_like(mk(w, h)).open(expect="E-stopped")
     p.pg.wait_for_selector(".btn.reen")
     assert _no_overflow(p)
     hdr = p.pg.evaluate("(()=>{const t=document.querySelector('.top');return [t.scrollWidth,t.clientWidth]})()")
