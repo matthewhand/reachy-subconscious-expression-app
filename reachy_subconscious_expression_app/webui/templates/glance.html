@@ -89,7 +89,7 @@
                   :aria-pressed="hud().chatEnabled ? 'true' : 'false'"
                   :title="hud().chatEnabled ? 'Chat allowed (not necessarily running) — click to disallow' : 'Chat disallowed — click to allow'"
                   :disabled="hud().chatBusy" @click="hud().toggleChat()">
-            Chat <span class="tog-state" x-text="hud().chatEnabled ? 'on' : 'off'"></span>
+            Allow chat <span class="tog-state" x-text="hud().chatEnabled ? 'on' : 'off'"></span>
           </button>
           <button type="button" class="btn btn--toggle" data-testid="toggle-webcam"
                   :aria-pressed="hud().cameraStreamOn ? 'true' : 'false'"
@@ -172,8 +172,8 @@
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
         <p class="meta text-meta" data-testid="sleep-locked-badge" x-show="sleepLocked" x-cloak
-           title="Wake words and waves are ignored until you tap Active or say a wake word then 'unlock sleep'">
-          &#128274; Sleep locked — wake words &amp; waves ignored until you tap Active or say 'unlock sleep'</p>
+           title="Wake words and waves won't wake it while locked. Say a wake word, then 'unlock sleep', or tap Active.">
+          &#128274; Sleep locked — say a wake word, then 'unlock sleep', or tap Active</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
            x-text="sleepWakeBlockedText() || ('asleep — say ' + wakeArmedPhrase() + ' or tap Active')">asleep — say a wake word or tap Active</p>
 

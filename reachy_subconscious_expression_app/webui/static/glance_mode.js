@@ -1504,6 +1504,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       const a = (this.wakeArmed || []).length;
       const t = this.wakeModels().length;
       if (!t && !a) return this.wakeBusy ? ' · loading…' : '';
+      // Issue #66: never claim "listening" while the lock or the master
+      // switch means the words are ignored.
+      if (this.sleepLocked) return ' · ' + a + ' of ' + t + ' armed, ignored while locked';
+      if (this.wakeListening === false) return ' · ' + a + ' of ' + t + ' armed, listening is off';
       return ' · listening for ' + a + ' of ' + t;
     },
     wakeWordSpoken(n) {
@@ -1518,7 +1522,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     // "say okay nabu".
     sleepWakeBlockedText() {
       if (this.estopLatchedLive) return 'asleep — motors e-stopped; re-enable motors to clear';
-      if (this.sleepLocked) return 'asleep — locked; wake words ignored. Say a wake word then \'unlock sleep\', or tap Active';
+      if (this.sleepLocked) return 'asleep — locked';
       if (!this.wakeListening || this.wakeArmedLive === false) return 'asleep — silent until Active';
       return '';
     },
@@ -1538,6 +1542,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     wakeListeningButtonTitle() {
       if (this.wakeLockedByChat()) return 'Wake words off while in chat';
       if (!this.wakeListeningShown()) return 'Wake words off — click to listen';
+      if (this.sleepLocked) return 'Wake words are on but ignored while sleep is locked — say a wake word, then \'unlock sleep\', or tap Active';
       const w = this.wakeArmedSpoken();
       if (!w.length) return 'Listening for wake words — click to stop';
       return 'Listening for: ' + w.join(', ') + ' — click to stop';

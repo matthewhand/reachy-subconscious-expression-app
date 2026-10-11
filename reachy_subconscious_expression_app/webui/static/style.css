@@ -4650,3 +4650,12 @@ nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } 
   html .puppet-overlay.puppet-slideout,
   html [data-testid="panel-puppet"].puppet-slideout { top: 150px; }
 }
+
+/* Issue #66 — the side panel is taller than the viewport on a laptop: keep a
+   visible thin scrollbar and bottom padding so the last line is never cut off
+   under the sensor strip without a hint that it scrolls. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  scrollbar-width: thin;
+  padding-bottom: 36px;
+  scroll-padding-bottom: 36px;
+}
