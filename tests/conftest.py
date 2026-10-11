@@ -11,6 +11,7 @@ enforcement opt in by monkeypatching the env vars.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -58,6 +59,42 @@ def _isolate_announce_marker(monkeypatch, tmp_path):
     monkeypatch.setenv(
         "REACHY_ANNOUNCE_MARKER_FILE", str(tmp_path / "announce-last.ts")
     )
+
+
+_REAL_STATE_DIR = (
+    Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+    / "reachy"
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_persistent_state_paths(monkeypatch, tmp_path):
+    """Issue #64/#67 — no test may read or write the operator's real
+    ``~/.local/state/reachy``.
+
+    Many modules bind ``persistent_path(...)`` constants at IMPORT time
+    (``listening.LISTENING_FILE``, ``active_mode``, ...), so an env var set now
+    cannot redirect them. Walk the loaded app modules and re-point every module
+    level ``Path`` that lives under the real state dir into this test's tmp
+    dir. (A robot-side test run that toggled ``listening`` once left the live
+    wake word disarmed for days.) Also sets ``XDG_STATE_HOME`` so anything
+    resolved lazily is redirected too.
+    """
+    import sys
+    st = tmp_path / "xdg-state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(st))
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "user-settings.json"))
+    real = str(_REAL_STATE_DIR)
+    for name, mod in list(sys.modules.items()):
+        if not name.startswith("reachy_subconscious_expression_app") or mod is None:
+            continue
+        try:
+            items = list(vars(mod).items())
+        except Exception:
+            continue
+        for attr, val in items:
+            if isinstance(val, Path) and str(val).startswith(real):
+                monkeypatch.setattr(mod, attr, st / "reachy" / val.name, raising=False)
 
 
 @pytest.fixture(autouse=True)

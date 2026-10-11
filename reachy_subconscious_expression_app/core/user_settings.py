@@ -1,0 +1,180 @@
+"""User settings the robot owner can change by voice (issue #65).
+
+One small JSON file in the XDG state dir (``user-settings.json``; override with
+``REACHY_USER_SETTINGS_FILE``). It is NOT ``.env``, it is never committed, and
+it holds only the allow-listed keys below — every value is validated and
+clamped on write AND on read, so a hand-edited or corrupt file can never push
+an out-of-range number into the guardian.
+
+Allow-list (the complete voice-reachable surface — no credentials, no network,
+no provider or URL settings exist here, by construction):
+
+==========================  ========  ================  ====================================
+key                         type      range / values    consumer
+==========================  ========  ================  ====================================
+``statue_rest_s``           float     5 .. 3600         seconds idle in Statue before the
+                                                        motors rest (torque off)
+``idle_sleep_s``            float     60 .. 86400       idle seconds before auto-Sleep
+``noise_wake_enabled``      bool      true / false      sustained noise: Sleep -> Statue
+``noise_wake_sensitivity``  str       low|normal|high   noise-wake ratio over ambient
+``volume_pct``              int       5 .. 100          speaker level restored on wake
+==========================  ========  ================  ====================================
+
+Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
+and sleep lock by ``behaviours.sleep_lock``; the voice tools drive those
+directly. Reads are cheap (mtime-cached) so consumers read live.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .state_paths import persistent_path
+
+log = logging.getLogger("user_settings")
+
+ENV_FILE = "REACHY_USER_SETTINGS_FILE"
+
+
+@dataclass(frozen=True)
+class Spec:
+    kind: str                       # float | int | bool | enum
+    lo: float | None = None
+    hi: float | None = None
+    choices: tuple[str, ...] = ()
+    doc: str = ""
+
+
+ALLOWED: dict[str, Spec] = {
+    "statue_rest_s": Spec("float", 5, 3600,
+                          doc="idle seconds in Statue before the motors rest"),
+    "idle_sleep_s": Spec("float", 60, 86400,
+                         doc="idle seconds before Reachy goes to Sleep"),
+    "noise_wake_enabled": Spec("bool",
+                               doc="sustained noise moves Sleep to Statue"),
+    "noise_wake_sensitivity": Spec("enum", choices=("low", "normal", "high"),
+                                   doc="how far above ambient counts as noise"),
+    "volume_pct": Spec("int", 5, 100,
+                       doc="speaker volume restored when Reachy wakes"),
+}
+
+_lock = threading.Lock()
+_cache: dict[str, Any] = {"key": None, "data": {}}
+
+
+class SettingError(ValueError):
+    """Unknown key or un-parseable value (the message is safe to speak)."""
+
+
+def settings_file() -> Path:
+    return persistent_path(ENV_FILE, "user-settings.json")
+
+
+def coerce(key: str, value: Any) -> Any:
+    """Validate + clamp ``value`` for ``key``; raise SettingError otherwise."""
+    spec = ALLOWED.get(key)
+    if spec is None:
+        raise SettingError(f"I can't change '{key}' by voice.")
+    if spec.kind == "bool":
+        if isinstance(value, bool):
+            return value
+        v = str(value).strip().lower()
+        if v in ("1", "true", "yes", "on", "enable", "enabled"):
+            return True
+        if v in ("0", "false", "no", "off", "disable", "disabled"):
+            return False
+        raise SettingError(f"'{value}' is not on or off.")
+    if spec.kind == "enum":
+        v = str(value).strip().lower()
+        if v not in spec.choices:
+            raise SettingError("Choose one of: " + ", ".join(spec.choices) + ".")
+        return v
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        raise SettingError(f"'{value}' is not a number.") from None
+    if num != num or num in (float("inf"), float("-inf")):
+        raise SettingError(f"'{value}' is not a usable number.")
+    num = max(spec.lo, min(spec.hi, num))
+    return int(round(num)) if spec.kind == "int" else float(num)
+
+
+def _read_all() -> dict[str, Any]:
+    p = settings_file()
+    try:
+        st = p.stat()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return {}
+    sig = (str(p), st.st_mtime_ns, st.st_size)
+    with _lock:
+        if _cache["key"] == sig:
+            return dict(_cache["data"])
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8") or "{}")
+    except Exception:  # noqa: BLE001 — corrupt file == no overrides
+        log.warning("user settings unreadable; ignoring", exc_info=True)
+        raw = {}
+    data: dict[str, Any] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            try:
+                data[k] = coerce(k, v)
+            except SettingError:
+                continue            # unknown / invalid keys are dropped
+    with _lock:
+        _cache["key"], _cache["data"] = sig, dict(data)
+    return data
+
+
+def all_settings() -> dict[str, Any]:
+    """Every explicitly set (valid) key."""
+    return _read_all()
+
+
+def get(key: str, default: Any = None) -> Any:
+    if key not in ALLOWED:
+        return default
+    return _read_all().get(key, default)
+
+
+def set_value(key: str, value: Any) -> Any:
+    """Validate, clamp and persist (atomic). Returns the stored value."""
+    v = coerce(key, value)
+    p = settings_file()
+    data = _read_all()
+    data[key] = v
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".tmp.{os.getpid()}")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, sort_keys=True, indent=1))
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, p)
+    with _lock:
+        _cache["key"] = None
+    log.info("user setting %s = %r", key, v)
+    return v
+
+
+def clear(key: str) -> bool:
+    """Drop one override (back to the env / built-in default)."""
+    if key not in ALLOWED:
+        return False
+    data = _read_all()
+    if key not in data:
+        return False
+    del data[key]
+    p = settings_file()
+    tmp = p.with_name(p.name + f".tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(data, sort_keys=True, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+    with _lock:
+        _cache["key"] = None
+    return True
