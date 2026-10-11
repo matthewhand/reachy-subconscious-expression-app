@@ -718,6 +718,15 @@ class _StateConscious(BaseModel):
 class _StateGuardian(BaseModel):
     state: str  # SLEEPING / IDLE / LISTENING / unknown
     wake_word_armed: bool | None  # null when the guardian file is missing
+    # Issue #68: the same fields the 1 Hz /ws/state push already carries, so a
+    # one-shot GET /state client (the /workspace Inspector) can show them too.
+    # Additive + optional; same family-tier auth as the rest of /state.
+    online: bool | None = None
+    liveness: str | None = None
+    updated_at: float | None = None
+    guard_mode_engaged: bool = False
+    sleep_locked: bool = False
+    motor_estop: bool = False
 
 
 class _StateConvBackend(BaseModel):
