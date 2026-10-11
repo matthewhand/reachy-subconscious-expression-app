@@ -320,7 +320,7 @@ kbd{font:600 10px var(--mono);padding:2px 6px;border-radius:5px;border:1px solid
 .meter u{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--faint);text-decoration:none}
 .insp-grid .sched{margin-top:5px;height:10px}
 @container body (min-height:420px){.insp-grid{gap:8px;padding:10px}.insp-grid .tile{padding:8px 11px;gap:3px}}
-@container body (max-height:300px){.t-sched,.t-link,.t-trail{display:none}}
+/* #69: the Inspector scrolls, so nothing is hidden to fit a short pane */
 @container body (max-height:260px){.insp-grid .tile .meter{display:none}.insp-grid{padding:6px;gap:5px}.insp-grid .tile{padding:3px 8px}}
 
 /* ---- controls ---- */
@@ -589,3 +589,48 @@ button.mrow,button.backrow{background:transparent;border:0;border-bottom:1px sol
 button.mrow:last-child{border-bottom:0}
 button.mcard{cursor:pointer}
 .lane.tl .lane-label .ic{display:none}
+
+/* ---- issue #69: real-phone hardening (320 CSS px Galaxy S10e up to tablets) ---- */
+.top{min-width:0}
+.status{min-width:0;max-width:100%;overflow:hidden}
+.status>span:not(.dot){min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mini .r1{flex-wrap:wrap;row-gap:6px}
+.mini .r1 .status{flex:0 1 auto}
+.mini .r1 .mchips{flex:0 0 auto;margin-left:auto;overflow:visible}
+.ctl .lbl{flex-wrap:wrap}
+.ctl .lbl .lk{white-space:nowrap}
+.phone-pane{touch-action:pan-y}
+.phone-pane .score-scroll{touch-action:pan-x pan-y}
+.pc.scroll{min-height:0}
+.pc.scroll>*{flex-shrink:0}          /* a scrolling pane scrolls; its tiles never collapse to zero height */
+.pc.scroll>.insp-grid{flex:none;min-height:auto;overflow:visible;grid-auto-rows:min-content}
+.tile{min-height:44px}
+@media (max-width:699px){
+  .top{height:56px;gap:6px;padding:0 8px 0 10px}
+  .top .nm{font-size:14px}
+  .top .status{flex:0 1 auto}
+  .estopwrap{flex:none;gap:6px}
+  .estop{height:44px;min-width:44px;padding:0 12px;gap:6px}
+  .btn.reen{height:44px;padding:0 10px;font-size:11.5px}
+  .mic,.sendb,.btn.icon.sendb{width:44px;height:44px;min-width:44px}
+  .composer .field{height:44px}
+  .ctl .btn,.ctl .modes .btn,.togs .btn{min-height:44px;height:44px}
+  .ctl .vrow .btn{height:44px}
+  .ctl .btn,.modes .btn,.togs .btn{overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .tab{min-height:44px}
+}
+@media (max-width:420px){
+  .modes,.togs{grid-template-columns:repeat(2,1fr)}
+  .modes .btn:last-child:nth-child(odd),.togs .btn:last-child:nth-child(odd){grid-column:1/-1}
+  .linkrow .btn{flex:1 1 auto}
+  .vrow{flex-wrap:wrap}
+  .agenda{padding:8px 10px}
+}
+@media (max-width:380px){
+  .top .status .muted{display:none}
+}
+@media (max-width:359px){
+  .top .nm{display:none}
+  .btn.reen .long{display:none}
+}
+

@@ -76,7 +76,7 @@ def base_url(monkeypatch, tmp_path):
         "guard_mode_engaged": False, "sleep_locked": True, "motor_estop": False,
         "updated_at": now}))
     from reachy_subconscious_expression_app.core import live_contracts
-    mp.setattr(live_contracts, "guardian_state_liveness", lambda snap: "online")  # no heartbeat thread in tests
+    mp.setattr(live_contracts, "guardian_state_liveness", lambda snap, **kw: "online")  # no heartbeat thread in tests
     rows = lambda *r: "".join(json.dumps(x) + "\n" for x in r)  # noqa: E731
     (tmp / "wake.jsonl").write_text(rows({"ts": now - 40, "model": "okay_nabu", "score": .9, "state": "SLEEPING"}))
     (tmp / "gs.jsonl").write_text(rows({"ts": now - 39, "from": "SLEEPING", "to": "IDLE", "reason": "wake"}))
@@ -134,11 +134,11 @@ class Page:
         self.pg.on("pageerror", lambda e: self.errors.append(str(e)))
         self.base, self.theme = base, theme
 
-    def open(self, qs=""):
+    def open(self, qs="", expect="Sleep"):
         self.pg.goto(f"{self.base}/workspace?theme={self.theme}{qs}", wait_until="domcontentloaded")
         self.pg.wait_for_function("window.WS && document.querySelector('.estop')")
         try:
-            self.pg.wait_for_function("document.querySelector('[data-live=status]').textContent.includes('Sleep')",
+            self.pg.wait_for_function("document.querySelector('[data-live=status]').textContent.includes('" + expect + "')",
                                       timeout=8000)
         except Exception:
             dbg = self.pg.evaluate("""async () => [document.querySelector('[data-live=status]').textContent,

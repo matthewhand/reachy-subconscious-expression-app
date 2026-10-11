@@ -20,7 +20,7 @@ var PANES={
 var ORDER=['talk','state','score','cam','ctl','face','lab'];
 var CLS_NAME={ultrawide:'Ultrawide',desktop:'Desktop','laptop':'Laptop','tablet-landscape':'Tablet ↔','tablet-portrait':'Tablet ↕',phone:'Phone'};
 var CLS_VP={ultrawide:'≥ 2200 px',desktop:'1500–2199 px',laptop:'1100–1499 px','tablet-landscape':'700–1099 px, wide','tablet-portrait':'700–1099 px, tall',phone:'< 700 px'};
-var PRESET_NAMES={focus:'Focus',talk:'Talk',operator:'Operator',everything:'Everything'};
+var PRESET_NAMES={focus:'Focus',talk:'Talk',operator:'Operator',everything:'Everything',custom:'Custom'};  /* 'custom' = panes picked by hand on a tablet; not a menu preset */
 var PRESET_KEYS=['focus','talk','operator','everything'];
 
 /* ---- layout trees ---- */
@@ -40,7 +40,6 @@ var TREES={
   talk:C([1,R([1.5,'talk'],[1,'face'])],['224px','score']),
   focus:C([1,'talk'],['64px','score'])},
  'tablet-landscape':{
-  everything:C([1,R([1,'talk'],[1,'state'])],['232px','score']),
   operator:C([1,R([1,'ctl'],[1,'cam'])],['232px','score']),
   talk:C([1,R([1,'talk'],[1,'face'])],['232px','score']),
   focus:C([1,'talk'],['60px','score'])}
@@ -50,7 +49,7 @@ var PRESET_DESC={
  desktop:{focus:'One pane, Score as a thin strip',talk:'Conversation + Face + Inspector',operator:'Camera + Controls + Inspector (like /glance)',everything:'All 7 panes tiled'},
  ultrawide:{focus:'One pane, Score as a thin strip',talk:'Conversation + Face + Inspector',operator:'Camera + Controls + Inspector (like /glance)',everything:'All 7 panes, Score under Talk'},
  laptop:{focus:'One pane, Score as a thin strip',talk:'Conversation + Face',operator:'Camera + Controls + Inspector',everything:'3 tiled panes + Score strip'},
- 'tablet-landscape':{focus:'One pane, Score collapsed',talk:'Conversation + Face',operator:'Controls + Camera',everything:'Conversation + Inspector'},
+ 'tablet-landscape':{focus:'One pane, Score collapsed',talk:'Conversation + Face',operator:'Controls + Camera',everything:'Needs a wider screen'},
  'tablet-portrait':{focus:'Primary pane, Score collapsed',talk:'Primary pane + Score dock',operator:'Primary pane + Score dock',everything:'Needs a wider screen'},
  phone:{focus:'One pane at a time',talk:'One pane at a time',operator:'One pane at a time',everything:'Needs a wider screen'}
 };
@@ -76,6 +75,9 @@ function loadLayout(){
  if(d.tab!=='more'&&!PANES[d.tab])d.tab='talk';
  if(!d.sizes||typeof d.sizes!=='object')d.sizes={};if(!d.perm||typeof d.perm!=='object')d.perm={};
  if(!lsGet(lsKey())&&CLS==='tablet-portrait')d.preset='talk';
+ if(!lsGet(lsKey())&&CLS==='tablet-landscape')d.preset='custom';  /* Conversation + Inspector, picked by hand */
+ if(d.preset==='everything'&&CLS==='tablet-landscape')d.preset='custom';
+ if(d.preset==='everything'&&CLS==='tablet-portrait')d.preset='talk';
  if(Q.get('preset')&&PRESET_NAMES[Q.get('preset')])d.preset=Q.get('preset');
  if(Q.get('closed'))d.closed=list('closed');if(Q.get('min'))d.min=list('min');
  if(Q.get('tab'))d.tab=Q.get('tab')==='controls'?'ctl':Q.get('tab');
@@ -377,7 +379,7 @@ function statusHTML(){var mi=modeInfo();
  return '<span class="dot '+mi.dot+'"></span><span>'+esc(mi.l)+'</span>'+(motorsShort()?'<span class="muted">· motors '+motorsShort()+'</span>':'')+(!D.auth?'<span class="muted">· sign-in needed</span>':'');
 }
 function estopHTML(){
- var h='';if(G().motor_estop)h+='<button class="btn reen" data-do="reenable" title="Clear the e-stop latch">Re-enable motors</button>';
+ var h='';if(G().motor_estop)h+='<button class="btn reen" data-do="reenable" title="Clear the e-stop latch">Re-enable<span class="long"> motors</span></button>';
  return h+'<button class="estop" data-do="estop" aria-label="Emergency stop">'+ic('octagon-x')+'E-STOP</button>';
 }
 function headerHTML(){
@@ -419,7 +421,7 @@ function railHTML(openIds){
  h+='<span class="sp"></span><button class="sw pre" data-menu="presets">'+ic('layout-grid')+'Layout</button><button class="sw pre" data-theme-toggle>'+ic('sun')+'Theme</button></nav>';
  return h;
 }
-function presetAvailable(k){return TREES[CLS]?!!TREES[CLS][k]:true;}
+function presetAvailable(k){if(k==='everything'&&(CLS==='tablet-landscape'||CLS==='tablet-portrait'||CLS==='phone'))return false;return TREES[CLS]?!!TREES[CLS][k]:true;}
 function presetsMenu(){
  var cls=CLS;var T=TREES[cls];var items='';
  PRESET_KEYS.forEach(function(k,i){
@@ -490,8 +492,8 @@ function tabletP(){
 }
 function tabletL(){
  var a=PANES[S.p1]?S.p1:'talk',b=PANES[S.p2]?S.p2:'state';if(a==='score')a='talk';if(b==='score')b='state';if(a===b)b=ORDER.filter(function(x){return x!==a&&x!=='score';})[0];
- var tree=C([1,R([1,a],[1,b])],['232px','score']);
- if(S.dock==='collapsed')tree=C([1,tree.k[0][1]],['60px','score']);
+ var tree=S.preset==='focus'?C([1,a],['60px','score']):C([1,R([1,a],[1,b])],['232px','score']);   /* Focus = one pane */
+ if(S.dock==='collapsed'&&S.preset!=='focus')tree=C([1,tree.k[0][1]],['60px','score']);
  VIS=leaves(tree);
  var ws='<main class="ws" style="flex:1 1 0">'+nodeEl(prune(tree,[]))+'</main>';
  return headerHTML()+'<div style="display:flex;flex:1 1 0;min-height:0;min-width:0">'+railHTML(VIS)+ws+'</div>';
@@ -639,8 +641,8 @@ function chipTap(id){
   if(id==='score'||VIS.indexOf(id)>=0)return;
   var sl=(S.slots&&S.preset==='everything')?S.slots.slice():['talk','state','cam'];
   if(sl.indexOf(id)<0){sl=[sl[0],sl[1],id];}S.slots=sl;S.preset='everything';S.closed=[];S.min=[];commit();}
- else if(CLS==='tablet-portrait'){if(id==='score')S.dock=(S.dock==='collapsed')?'open':'collapsed';else S.p1=id;commit();}
- else if(CLS==='tablet-landscape'){if(id!=='score'){if(S.p1===id){S.p1=S.p2;}S.p2=id;commit();}else{S.dock=(S.dock==='collapsed')?'open':'collapsed';commit();}}
+ else if(CLS==='tablet-portrait'){if(id==='score')S.dock=(S.dock==='collapsed')?'open':'collapsed';else{S.p1=id;S.preset='custom';}commit();}
+ else if(CLS==='tablet-landscape'){if(id!=='score'){if(S.preset==='focus'){S.p1=id;}else{if(S.p1===id){S.p1=S.p2;}S.p2=id;S.preset='custom';}commit();}else{S.dock=(S.dock==='collapsed')?'open':'collapsed';commit();}}
 }
 function setPreset(k){
  if(!PRESET_NAMES[k])return;
@@ -727,9 +729,18 @@ document.addEventListener('pointerdown',function(e){
  function end(){clearTimeout(tm);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);}
  addEventListener('pointerup',end);addEventListener('pointercancel',end);
 });
-/* phone swipe: left/right between the five tabs (mostly-horizontal drags only) */
-(function(){var x0=null,y0=null;document.addEventListener('pointerdown',function(e){var p=e.target.closest('.phone-pane');var sc=e.target.closest('.score-scroll');x0=(p&&!sc)?e.clientX:null;y0=e.clientY;});
- document.addEventListener('pointerup',function(e){if(x0===null||CLS!=='phone')return;var d=e.clientX-x0,dy=e.clientY-y0;x0=null;if(Math.abs(d)<70||Math.abs(d)<Math.abs(dy)*1.5)return;var i=PH_TABS.indexOf(S.tab)+(d<0?1:-1);if(i<0||i>=PH_TABS.length)return;S.tab=PH_TABS[i];S.more=null;commit();});})();
+/* phone swipe: left/right between the five tabs (mostly-horizontal drags only).
+   Real touch: the browser turns a drag into a pan and cancels pointer events, so touch uses
+   touchstart/touchend (the pane is touch-action:pan-y, so horizontal drags reach us) and
+   the pointer path is kept for mouse only. */
+(function(){var x0=null,y0=null,t0=0;
+ function begin(t,el){var p=el.closest&&el.closest('.phone-pane');var sc=el.closest&&el.closest('.score-scroll,input,textarea,select');x0=(p&&!sc)?t.clientX:null;y0=t.clientY;t0=Date.now();}
+ function finish(cx,cy){if(x0===null||CLS!=='phone'){x0=null;return;}var d=cx-x0,dy=cy-y0;x0=null;if(Math.abs(d)<60||Math.abs(d)<Math.abs(dy)*1.5)return;var i=PH_TABS.indexOf(S.tab)+(d<0?1:-1);if(i<0||i>=PH_TABS.length)return;S.tab=PH_TABS[i];S.more=null;commit();}
+ document.addEventListener('touchstart',function(e){if(e.touches.length!==1){x0=null;return;}begin(e.touches[0],e.target);},{passive:true});
+ document.addEventListener('touchend',function(e){var t=e.changedTouches&&e.changedTouches[0];if(t)finish(t.clientX,t.clientY);else x0=null;},{passive:true});
+ document.addEventListener('touchcancel',function(){x0=null;},{passive:true});
+ document.addEventListener('pointerdown',function(e){if(e.pointerType!=='mouse')return;begin(e,e.target);});
+ document.addEventListener('pointerup',function(e){if(e.pointerType!=='mouse')return;finish(e.clientX,e.clientY);});})();
 /* resize / rotate across a breakpoint loads that class's own layout */
 (function(){var t=null;addEventListener('resize',function(){clearTimeout(t);t=setTimeout(function(){if(FORCED)return;var n=detectCls();if(n!==CLS){saveLayout();CLS=n;loadLayout();render();}},120);});})();
 window.WS={detectCls:detectCls,state:function(){return {cls:CLS,preset:S.preset,vis:VIS.slice(),closed:S.closed.slice(),min:S.min.slice(),tab:S.tab,key:lsKey()};},setPreset:setPreset};
