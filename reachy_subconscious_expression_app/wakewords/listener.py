@@ -103,6 +103,14 @@ class WakeWordListener:
         # Back-compat: callers (tests, log lines) still read .model_name.
         self.model_name = self.model_names[0]
         self.on_detected = on_detected
+        # Optional in-process taps, both called from the audio thread with the
+        # block just read (never stored, never written to disk):
+        #   noise_tap(rms: float)   - per-block RMS (noise-to-Statue, #63)
+        #   frame_tap(pcm: bytes)   - raw int16 PCM of the block; only set for
+        #                             the short voice-release window (#62)
+        # Both must be cheap and must never raise (exceptions are swallowed).
+        self.noise_tap: Optional[Callable[[float], None]] = None
+        self.frame_tap: Optional[Callable[[bytes], None]] = None
         self.models_dir = models_dir or wakeword_registry.MODELS_DIR
         self.sample_rate = sample_rate
         self.block_size = block_size
@@ -468,6 +476,20 @@ class WakeWordListener:
                         if self._stop.wait(0.5):
                             break
                         continue
+                    # Taps (#62/#63): fed from the same block, before anything
+                    # else can fail. Best-effort; never break detection.
+                    _ntap = self.noise_tap
+                    if _ntap is not None:
+                        try:
+                            _ntap(ambient_noise.compute_rms(audio.flatten()))
+                        except Exception:
+                            log.debug("noise tap raised", exc_info=True)
+                    _ftap = self.frame_tap
+                    if _ftap is not None:
+                        try:
+                            _ftap(audio.flatten().tobytes())
+                        except Exception:
+                            log.debug("frame tap raised", exc_info=True)
                     # M50.1 — compute + record RMS BEFORE feature extraction
                     # so even cheap-RMS failures cannot break wake detection.
                     if publisher is not None:

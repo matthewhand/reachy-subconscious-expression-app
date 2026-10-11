@@ -89,3 +89,35 @@ the old boot behaviour. A persisted e-stop always wins.
 - HTTP: `POST /wake` (form `conversation=false` for a body-only wake).
 - Control channel: append `wake` (or `sleep_unlock` to unlock without waking)
   to the guardian request file.
+
+## Voice: plain sleep by default, lock on request, release by voice (issue #62)
+
+The lock is **opt-in for voice**. The conversation `go_to_sleep` tool writes
+`sleep:plain` (no lock: motors off, still listening, the wake word wakes it; a
+sustained noise brings it to a rested Statue, see `docs/NOISE_WAKE.md`). It
+writes `sleep:lock` only when the user explicitly asks ("lock sleep", "don't
+wake until I say"). The WebUI Sleep button (bare `sleep` verb) still locks.
+
+A locked Reachy can be released **by voice from its own mic**, no web UI:
+say a wake word, then within a few seconds:
+
+* "unlock sleep" / "release the lock" -> lock cleared, stays asleep (the wake
+  word works again).
+* "wake up for real" -> deliberate wake into chat (clears the lock).
+
+While locked, a wake-word detection opens one short listen window: the next few
+seconds of mic audio are held **in memory only**, ended by a pause after speech
+or a hard cap, transcribed on-board (no network) and dropped. Nothing is
+written to disk and the transcript is not logged, only the decision. Unmatched
+speech is ignored and the lock stays.
+
+| Env | Default | Meaning |
+|---|---|---|
+| `REACHY_VOICE_RELEASE` | `on` | `off` restores the old "ignore" behaviour |
+| `REACHY_VOICE_RELEASE_MAX_S` | 7 | window cap |
+| `REACHY_VOICE_RELEASE_SILENCE_S` | 1.0 | pause after speech that ends the window |
+| `REACHY_VOICE_RELEASE_MIN_RMS` | 0.012 | level that counts as speech |
+
+Reachy stays silent while asleep, so a voice unlock gives no spoken
+confirmation; the web UI header/Sleep panel drop the lock notice, and the wake
+word works again.

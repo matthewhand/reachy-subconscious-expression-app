@@ -58,6 +58,8 @@ from ..core import daemon_motors
 from ..wakewords import armed_set as wake_armed_set
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
+from . import noise_wake as _noise_wake
+from . import voice_release as _voice_release
 from ..wakewords.registry import DEFAULT_WAKE
 
 # S3 — re-exports from sub-modules (all public + private names tests reference)
@@ -342,6 +344,12 @@ class Guardian:
         # callers that read it (e.g. log scrapers) keep working.
         self.wake_model = self.wake_models[0]
         self.t_idle_sleep_s = t_idle_sleep_s
+        # Issue #62/#63 — sleep-entry clock (noise-wake grace), the noise-to-
+        # Statue policy, and the single-flight voice-release window flag.
+        self._sleep_since_mono = time.monotonic()
+        self._noise_policy = _noise_wake.NoiseWakePolicy()
+        self._noise_busy = threading.Event()
+        self._release_busy = threading.Event()
 
         # Idle mode (behaviours/idle_mode): an awake-but-unengaged state the
         # inactivity timer enters once the robot idles past t_idle_sleep_s. While
@@ -908,6 +916,7 @@ class Guardian:
                         unload()
                 old.stop()
                 self._listener = new
+                self._attach_listener_taps()
                 new.start()
             except Exception:
                 log.exception("listener re-arm failed; keeping current set %s",
@@ -1016,6 +1025,132 @@ class Guardian:
             if self.state.current == State.SLEEPING:
                 self._arm_wake_word()
             self._publish_state()
+
+    # ---- voice release of a locked sleep (issue #62) ------------------------
+
+    def _begin_voice_release(self, model_name: str) -> None:
+        """Locked + wake word: open ONE short in-memory listen window."""
+        try:
+            if not _voice_release.enabled() or self._release_busy.is_set():
+                return
+            lst = self._listener
+            if lst is None or not hasattr(lst, "frame_tap"):
+                return
+            self._release_busy.set()
+            win = _voice_release.ReleaseWindow()
+            lst.frame_tap = win.push
+            threading.Thread(target=self._voice_release_worker,
+                             args=(win, lst, model_name),
+                             name="voice-release", daemon=True).start()
+            log.info("voice release: listening for 'unlock sleep' / 'wake up "
+                     "for real' (window <= %.0fs, in memory only)", win.max_s)
+        except Exception:
+            self._release_busy.clear()
+            log.debug("voice release start failed (non-fatal)", exc_info=True)
+
+    def _transcribe_release(self, pcm: bytes) -> str | None:
+        """On-board STT of the held window (injectable in tests)."""
+        from ..conversation import onboard_stt
+        return onboard_stt.shared().transcribe_pcm16(pcm, 16000)
+
+    def _voice_release_worker(self, win, lst, model_name: str) -> None:
+        action = None
+        try:
+            win.wait()
+        finally:
+            try:
+                lst.frame_tap = None
+            except Exception:
+                pass
+            win.close()
+        try:
+            if win.speech_seen and not self._stop.is_set():
+                pcm = win.take_audio()
+                try:
+                    text = self._transcribe_release(pcm)
+                finally:
+                    del pcm                       # never kept, never written
+                action = _voice_release.classify(text)
+            log.info("voice release: decision=%s", action or "no match")
+            if action is None or not self._sleep_locked():
+                return
+            if action == _voice_release.ACTION_UNLOCK:
+                self._sleep_unlock(reason="voice")
+            elif action == _voice_release.ACTION_WAKE:
+                self.wake(reason="voice-release", start_conversation=True,
+                          deliberate=True)
+        except Exception:
+            log.warning("voice release failed (non-fatal)", exc_info=True)
+        finally:
+            self._release_busy.clear()
+
+    # ---- noise-to-Statue (issue #63) -----------------------------------------
+
+    def _attach_listener_taps(self) -> None:
+        lst = self._listener
+        if lst is not None:
+            try:
+                lst.noise_tap = self._on_noise_sample
+            except Exception:
+                log.debug("attach noise tap failed (non-fatal)", exc_info=True)
+
+    def _noise_wake_blocked(self) -> bool:
+        """Cheap gate, safe on the audio thread: noise only counts for an
+        unlocked, un-e-stopped, un-guarded SLEEPING Reachy."""
+        return (self.state.current != State.SLEEPING
+                or self._guard_mode_active
+                or self._motor_estop.is_set()
+                or self._noise_busy.is_set()
+                or not _noise_wake.user_enabled()
+                or self._sleep_locked())
+
+    def _on_noise_sample(self, rms: float) -> None:
+        """One mic-block RMS from the wake-word listener's audio thread."""
+        try:
+            if self._noise_wake_blocked():
+                if self._noise_policy._above_since is not None:
+                    self._noise_policy.reset()
+                return
+            asleep_for = time.monotonic() - self._sleep_since_mono
+            if self._noise_policy.feed(rms, asleep_for_s=asleep_for):
+                self._noise_busy.set()
+                threading.Thread(target=self._noise_wake_worker,
+                                 args=("noise",), name="noise-to-statue",
+                                 daemon=True).start()
+        except Exception:
+            log.debug("noise sample failed (non-fatal)", exc_info=True)
+
+    def _noise_wake_worker(self, reason: str) -> None:
+        try:
+            self.noise_to_statue(reason)
+        except Exception:
+            log.warning("noise-to-statue failed (non-fatal)", exc_info=True)
+        finally:
+            self._noise_busy.clear()
+
+    def noise_to_statue(self, reason: str = "noise") -> bool:
+        """SLEEPING (unlocked) -> Statue, RESTED: motors stay off, no chat, no
+        greeting, no volume restore. The wake word / a wave stands it up."""
+        with self._lifecycle_lock:
+            if (self.state.current != State.SLEEPING or self._sleep_locked()
+                    or self._motor_estop.is_set() or self._guard_mode_active):
+                return False
+            log.info("noise-to-statue: sustained noise (threshold %.3f) — "
+                     "Sleep -> Statue, motors stay off, no chat",
+                     self._noise_policy.last_threshold)
+            self._clear_sleep_sensitivity()
+            if not self.state.transition(State.IDLE,
+                                         reason=f"noise:{reason}"):
+                return False
+            # Resting start: the subconscious must not enable/wake_up. Make
+            # sure torque really is off first (never energise here).
+            if self._daemon_motor_mode() != daemon_motors.MODE_DISABLED:
+                self._ensure_torque_off("noise-to-statue", animate=False)
+            self._boot_rest_pending = True
+            self._spawn_subconscious()
+            self._wait_in_statue = True
+            self._enter_statue(f"noise:{reason}")
+            return True
 
     def _amp_remember(self) -> None:
         """Sleep: note the amp (``PCM,1``) level BEFORE the fade moves it."""
@@ -1312,6 +1447,7 @@ class Guardian:
         self._listener = self._listener_factory(
             self.wake_models, on_detected=self._on_wake_event,
         )
+        self._attach_listener_taps()
         if self._wake_word_allowed() or sleep_locked_boot:
             self._prepare_wakeword_budget()
         else:
@@ -1642,6 +1778,7 @@ class Guardian:
             # 3. Mark SLEEPING first so wake-word Sleep-only policy allows arm.
             if not self.state.transition(State.SLEEPING, reason=f"sleep:{reason}"):
                 return False
+            self._sleep_since_mono = time.monotonic()
             # 3a. Sleep lock (docs/SLEEP_LOCK.md): persist BEFORE arming so the
             # arm below sees it; only a deliberate wake clears it.
             self._set_sleep_lock(reason)
@@ -4066,6 +4203,10 @@ class Guardian:
         if self._sleep_locked():
             self._note_sleep_lock_block(
                 f"wake-word {model_name} (score={score:.2f})")
+            # Issue #62 — a locked Reachy can still be released by voice:
+            # hold the next few seconds in memory and listen for "unlock
+            # sleep" / "wake up for real".
+            self._begin_voice_release(model_name)
             return
         # Issue #54 — the listener is disarmed while e-stopped; a detection
         # racing that disarm must not wake (or re-energise) anything either.
@@ -6332,7 +6473,16 @@ class Guardian:
         """Dispatch a single control verb. Never raises (caller is the loop)."""
         try:
             if action == live_contracts.VERB_SLEEP:
-                self.sleep(reason=f"request:{reason}")
+                # Issue #62 — ``sleep:plain`` (voice default) does NOT set the
+                # sleep lock; ``sleep:lock`` ("lock sleep") does; a bare
+                # ``sleep`` (WebUI Sleep button) keeps locking as before.
+                _sa = (arg or "").strip().lower()
+                if _sa in ("plain", "nolock", "voice"):
+                    self.sleep(reason="voice")
+                elif _sa in ("lock", "voice-lock"):
+                    self.sleep(reason="request:voice-lock")
+                else:
+                    self.sleep(reason=f"request:{reason}")
             elif action == live_contracts.VERB_WAKE:
                 # wake / wake:no_conv / wake:puppet — body-only for Puppet
                 # tools pad (motors up, no chat). Default starts conversation
