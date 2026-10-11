@@ -1510,7 +1510,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     // "say okay nabu".
     sleepWakeBlockedText() {
       if (this.estopLatchedLive) return 'asleep — motors e-stopped; re-enable motors to clear';
-      if (this.sleepLocked) return 'asleep — locked; wake words ignored until you tap Active';
+      if (this.sleepLocked) return 'asleep — locked; wake words ignored. Say a wake word then \'unlock sleep\', or tap Active';
       if (!this.wakeListening || this.wakeArmedLive === false) return 'asleep — silent until Active';
       return '';
     },

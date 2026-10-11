@@ -162,8 +162,8 @@
            {% if _im != 'sleep' %}x-cloak style="display:none"{% endif %}>
         <p class="mode-panel__blurb">Motors at rest. Wake words below.</p>
         <p class="meta text-meta" data-testid="sleep-locked-badge" x-show="sleepLocked" x-cloak
-           title="Wake words and waves are ignored until you tap Active (deliberate wake)">
-          &#128274; Sleep locked — wake words &amp; waves ignored until you tap Active</p>
+           title="Wake words and waves are ignored until you tap Active or say a wake word then 'unlock sleep'">
+          &#128274; Sleep locked — wake words &amp; waves ignored until you tap Active or say 'unlock sleep'</p>
         <p class="simple-primary" data-testid="simple-primary-sleep"
            x-text="sleepWakeBlockedText() || ('asleep — say ' + wakeArmedPhrase() + ' or tap Active')">asleep — say a wake word or tap Active</p>
 

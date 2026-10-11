@@ -200,3 +200,23 @@ def test_user_lock_still_survives_a_restart(env, monkeypatch):
     assert g2.state.current == State.SLEEPING
     assert spawns == []
     assert sleep_lock.is_locked()
+
+
+# ---- issue #64: wake words armed by default at boot ----------------------------
+
+def test_stale_listening_off_is_reset_and_wake_word_armed_at_boot_64(
+        env, monkeypatch):
+    from reachy_subconscious_expression_app.behaviours import listening
+    listening.set_enabled(False)                  # stale dashboard toggle
+    g, _hook, _r, _spawns = _boot(env, monkeypatch, "statue", "disabled")
+    assert listening.enabled() is True
+    assert g._wake_word_armed() is True
+    assert live_contracts.read_guardian_state()["wake_word_armed"] is True
+
+
+def test_voice_owned_listening_off_stays_off_at_boot_64(env, monkeypatch):
+    from reachy_subconscious_expression_app.behaviours import listening
+    listening.set_enabled(False, source="voice")
+    g, _hook, _r, _spawns = _boot(env, monkeypatch, "statue", "disabled")
+    assert listening.enabled() is False
+    assert g._wake_word_armed() is False

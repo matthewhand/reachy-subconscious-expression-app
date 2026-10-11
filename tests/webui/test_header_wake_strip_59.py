@@ -35,3 +35,9 @@ def test_listening_text_is_empty_unless_live():
     assert body.strip().startswith("if (!this.wakeLiveNow()) return '';")
     title = _fn(src, "wakeListeningTitle")
     assert "e-stop latched" in title
+
+
+def test_strip_and_title_never_claim_listening_while_sleep_locked_64():
+    src = BASE.read_text(encoding="utf-8")
+    assert "sleep_locked === true) return false" in _fn(src, "wakeLiveNow")
+    assert "Sleep locked" in _fn(src, "wakeListeningTitle")

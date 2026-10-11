@@ -32,23 +32,43 @@ log = logging.getLogger("listening")
 LISTENING_FILE: Path = persistent_path("REACHY_LISTENING_FILE", "listening")
 
 
+_OFF_TOKENS = ("off", "0", "false", "no")
+VOICE_SUFFIX = ":voice"
+
+
+def _read_raw() -> str | None:
+    """Raw persisted value (lower-cased) or None when missing/unreadable."""
+    try:
+        return LISTENING_FILE.read_text().strip().lower()
+    except FileNotFoundError:
+        return None
+    except Exception:  # noqa: BLE001
+        log.debug("listening read failed; treating as unset", exc_info=True)
+        return None
+
+
+def _raw_is_off(raw: str | None) -> bool:
+    if raw is None:
+        return False
+    return raw.split(":", 1)[0] in _OFF_TOKENS
+
+
 def enabled() -> bool:
     """Whether the wake-word mic is live. Default ON: a missing file (or an
     unreadable one) means on, so a transient read error never silently deafens
-    the robot. Only an explicit ``off`` (or an off-synonym) disables it."""
-    try:
-        raw = LISTENING_FILE.read_text().strip().lower()
-    except FileNotFoundError:
-        return True
-    except Exception:  # noqa: BLE001
-        log.debug("listening enabled() read failed; defaulting on", exc_info=True)
-        return True
-    return raw not in ("off", "0", "false", "no")  # "on", "", anything else -> on
+    the robot. Only an explicit ``off`` (or ``off:voice``, or an off-synonym)
+    disables it."""
+    return not _raw_is_off(_read_raw())
 
 
-def set_enabled(value: bool) -> None:
-    """Persist the listening toggle. Atomic write (tmp + os.replace)."""
-    v = "on" if value else "off"
+def voice_owned_off() -> bool:
+    """True iff wake words were switched off by an explicit *voice* command
+    (``off:voice``). Only that kind of off survives a reboot (issue #64)."""
+    raw = _read_raw()
+    return _raw_is_off(raw) and raw.endswith(VOICE_SUFFIX)
+
+
+def _write_raw(v: str) -> None:
     LISTENING_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = LISTENING_FILE.with_suffix(LISTENING_FILE.suffix + f".tmp.{os.getpid()}")
     with open(tmp, "w", encoding="utf-8") as _f:
@@ -56,7 +76,40 @@ def set_enabled(value: bool) -> None:
         _f.flush()
         os.fsync(_f.fileno())
     os.replace(tmp, LISTENING_FILE)
+
+
+def set_enabled(value: bool, *, source: str = "user") -> None:
+    """Persist the listening toggle. Atomic write (tmp + os.replace).
+
+    ``source="voice"`` marks an explicit spoken "stop listening for wake
+    words" (``off:voice``): the only off that survives a reboot (issue #64).
+    """
+    if value:
+        v = "on"
+    else:
+        v = "off" + (VOICE_SUFFIX if source == "voice" else "")
+    _write_raw(v)
     log.info("listening set to %s", v)
+
+
+def reset_on_boot() -> bool:
+    """Boot policy (issue #64): wake words are armed by default at every boot.
+
+    A persisted ``off`` that is NOT voice-owned (a stale dashboard toggle, a
+    crashed chat's hold, a test run) is reset to ``on`` and logged. A
+    voice-owned off stays. Returns True iff the value was reset."""
+    raw = _read_raw()
+    if _raw_is_off(raw) and not raw.endswith(VOICE_SUFFIX):
+        log.warning("listening: persisted %r from a previous run reset to on "
+                    "at boot (wake words are armed by default; only a voice "
+                    "command keeps them off across a reboot)", raw)
+        try:
+            _write_raw("on")
+        except Exception:  # noqa: BLE001
+            log.warning("listening boot reset failed", exc_info=True)
+            return False
+        return True
+    return False
 
 # Saved previous /listening flag while a live conversation holds the mic.
 # Presence of this file means chat currently owns the master switch.
@@ -81,10 +134,11 @@ def suspend_for_conversation() -> bool:
     already = held_by_conversation()
     if not already:
         prev = enabled()
+        prev_raw = _read_raw() if not prev else "on"
         PREV_FILE.parent.mkdir(parents=True, exist_ok=True)
         tmp = PREV_FILE.with_suffix(PREV_FILE.suffix + f".tmp.{os.getpid()}")
         with open(tmp, "w", encoding="utf-8") as _f:
-            _f.write("on" if prev else "off")
+            _f.write(prev_raw if not prev and prev_raw else "on")
             _f.flush()
             os.fsync(_f.fileno())
         os.replace(tmp, PREV_FILE)
@@ -103,9 +157,10 @@ def restore_after_conversation() -> bool:
     if not held_by_conversation():
         return False
     prev = True
+    raw = "on"
     try:
         raw = PREV_FILE.read_text().strip().lower()
-        prev = raw not in ("off", "0", "false", "no")
+        prev = not _raw_is_off(raw)
     except Exception:  # noqa: BLE001
         log.debug("listening-before-chat read failed; restoring on",
                   exc_info=True)
@@ -114,7 +169,10 @@ def restore_after_conversation() -> bool:
         PREV_FILE.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001
         log.debug("listening-before-chat unlink failed", exc_info=True)
-    set_enabled(prev)
+    if prev:
+        set_enabled(True)
+    else:
+        set_enabled(False, source="voice" if raw.endswith(VOICE_SUFFIX) else "user")
     log.info("listening restored after conversation -> %s",
              "on" if prev else "off")
     return True

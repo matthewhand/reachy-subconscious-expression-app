@@ -444,6 +444,9 @@
       if (this.estopLatched()) return false;
       const g = this.wsState && this.wsState.guardian;
       if (g && g.wake_word_armed === false) return false;
+      // Issue #64 — a sleep-locked Reachy ignores wake words, so the strip
+      // must not claim it is listening.
+      if (g && g.sleep_locked === true) return false;
       return true;
     },
     wakeListeningText() {
@@ -456,6 +459,8 @@
       const words = this.wakeArmedSpoken();
       if (!this.wakeListeningShown()) return 'Wake-word off';
       if (this.estopLatched()) return 'Wake-word off — e-stop latched';
+      const gg = this.wsState && this.wsState.guardian;
+      if (gg && gg.sleep_locked === true) return 'Sleep locked — wake words ignored';
       if (!this.wakeLiveNow()) return 'Wake-word not armed';
       if (!words.length) return 'Listening for wake words';
       return 'Listening for: ' + words.join(', ');

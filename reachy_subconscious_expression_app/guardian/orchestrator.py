@@ -1268,6 +1268,10 @@ class Guardian:
         # conversation" lock left by a restart mid-chat would keep the
         # wake-word mic master switch off (deaf in Statue/Sleep). Restore it.
         self._restore_stale_listening_hold()
+        # Issue #64 — wake words are armed by default at EVERY boot. A stale
+        # non-voice ``listening=off`` (old dashboard toggle / crashed hold)
+        # used to keep the listener paused for days (wake_word_armed=false).
+        self._reset_stale_listening_off()
         # Persisted e-stop (issue #54 latch, now on disk): restore it FIRST so
         # every writer spawned below is gated, then make sure torque is off.
         estop_restored = self._restore_persisted_estop()
@@ -4831,6 +4835,15 @@ class Guardian:
         except Exception:
             log.debug("stale listening hold restore failed", exc_info=True)
         return False
+
+    @staticmethod
+    def _reset_stale_listening_off() -> bool:
+        try:
+            from ..behaviours import listening
+            return bool(listening.reset_on_boot())
+        except Exception:
+            log.debug("listening boot reset failed (non-fatal)", exc_info=True)
+            return False
 
     def _apply_boot_sleep_lock(self) -> bool:
         """Boot-time sleep-lock decision (docs/SLEEP_LOCK.md). Returns True iff a
