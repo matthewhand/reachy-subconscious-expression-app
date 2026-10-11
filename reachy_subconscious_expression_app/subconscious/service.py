@@ -146,7 +146,15 @@ STATUE_REST_MODES = ("torque_off", "sleep_pose", "compliant")
 
 
 def statue_rest_s() -> float:
-    """Idle seconds in Statue before resting the motors (env, live)."""
+    """Idle seconds in Statue before resting the motors. The voice-settable
+    user setting (issue #65) wins, then the env knob, then the default."""
+    try:
+        from ..core import user_settings
+        v = user_settings.get("statue_rest_s")
+        if v is not None:
+            return float(v)
+    except Exception:
+        pass
     raw = os.environ.get("REACHY_STATUE_REST_S", "").strip()
     if not raw:
         return STATUE_REST_DEFAULT_S

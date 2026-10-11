@@ -1026,6 +1026,18 @@ class Guardian:
                 self._arm_wake_word()
             self._publish_state()
 
+    def _idle_sleep_s(self) -> float:
+        """Idle seconds before auto-Sleep: the voice-settable user setting
+        (issue #65) wins over the constructor / env default."""
+        try:
+            from ..core import user_settings
+            v = user_settings.get("idle_sleep_s")
+            if v is not None:
+                return float(v)
+        except Exception:
+            log.debug("idle_sleep_s user setting read failed", exc_info=True)
+        return float(self.t_idle_sleep_s)
+
     # ---- voice release of a locked sleep (issue #62) ------------------------
 
     def _begin_voice_release(self, model_name: str) -> None:
@@ -4378,9 +4390,9 @@ class Guardian:
         `_subconscious_thread.is_alive()` today. Renamed in M51-era cleanup
         to honor the M8 sweep finding (org-audit weak-point #5).
         """
-        log.info("inactivity-timer started (T_idle_sleep=%.0fs)", self.t_idle_sleep_s)
+        log.info("inactivity-timer started (T_idle_sleep=%.0fs)", self._idle_sleep_s())
         while not self._stop.is_set():
-            self._stop.wait(min(self.t_idle_sleep_s / 5, 30.0))
+            self._stop.wait(min(self._idle_sleep_s() / 5, 30.0))
             if self._stop.is_set():
                 return
             # M24/bug5 — guard the loop body. touch_activity()/last_user_event_age()
@@ -4419,7 +4431,7 @@ class Guardian:
                     self.touch_activity()
                     continue
                 age = self.last_user_event_age()
-                if age <= self.t_idle_sleep_s:
+                if age <= self._idle_sleep_s():
                     # Active again within the window — leave idle mode if we were
                     # in it so a fresh idle window must elapse before it animates
                     # or sleeps again.

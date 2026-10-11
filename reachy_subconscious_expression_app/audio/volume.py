@@ -288,11 +288,17 @@ class VolumeController:
         )
 
     def restore_full(self) -> bool:
-        """Snap to 100% immediately (and unmute). Used on wake / chat entry.
+        """Snap to the preferred level (default 100%) immediately and unmute. Used on wake / chat entry.
 
         Clears the chat silence-tool latch so a prior hush cannot keep the
         re-assert loop suppressed after a new wake. No fade — we want the
         greeting audible right away. Never raises.
         """
         set_chat_user_muted(False)
-        return self.set_percent(100)
+        pct = 100
+        try:                      # issue #65: the owner's preferred level
+            from ..core import user_settings
+            pct = int(user_settings.get("volume_pct", 100))
+        except Exception:
+            pct = 100
+        return self.set_percent(pct)

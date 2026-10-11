@@ -92,6 +92,27 @@ def set_enabled(value: bool, *, source: str = "user") -> None:
     log.info("listening set to %s", v)
 
 
+def set_persistent(value: bool, *, source: str = "voice") -> str:
+    """Set the *lasting* wake-word listening preference (issue #65).
+
+    While a chat holds the master switch (it forces the live value off and
+    remembers the previous one), writing the live file would be undone when the
+    chat ends — so the change goes to the remembered value instead. Returns
+    ``"live"`` or ``"after_chat"``."""
+    if held_by_conversation():
+        v = "on" if value else ("off" + (VOICE_SUFFIX if source == "voice" else ""))
+        tmp = PREV_FILE.with_suffix(PREV_FILE.suffix + f".tmp.{os.getpid()}")
+        with open(tmp, "w", encoding="utf-8") as _f:
+            _f.write(v)
+            _f.flush()
+            os.fsync(_f.fileno())
+        os.replace(tmp, PREV_FILE)
+        log.info("listening preference set to %s (applies when the chat ends)", v)
+        return "after_chat"
+    set_enabled(value, source=source)
+    return "live"
+
+
 def reset_on_boot() -> bool:
     """Boot policy (issue #64): wake words are armed by default at every boot.
 

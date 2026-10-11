@@ -57,6 +57,7 @@ from .conv_introspection_tool import (
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
 from .conv_silence_tool import install_silence_tool, remove_silence_tool
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
+from .conv_settings_tool import install_settings_tools, remove_settings_tools
 from .conv_guard_tool import install_enter_guard_tool, remove_enter_guard_tool
 from .conv_ping_tool import install_ping_tool, remove_ping_tool
 from .conv_saas_upgrade_tool import (
@@ -651,6 +652,10 @@ class ConvManager:
                 # audio_control tool (Issue #16) — volume & SFX toggle + query.
                 self._audio_tool_token = install_audio_tool()
 
+                # Issue #65 — voice self-configuration (rest/sleep times, noise
+                # wake, wake-word listening, volume preference, report).
+                self._settings_tools_token = install_settings_tools()
+
                 # M60 — give the conv model READ-ONLY introspection over its own body.
                 # Since M79 all body language comes from the subconscious in a separate
                 # process, so the model can't answer "what was that dance?" / "how are
@@ -799,6 +804,7 @@ class ConvManager:
                 remove_guide_tool(getattr(self, "_guide_tool_token", None))
                 remove_introspection_tool(
                     getattr(self, "_introspection_tool_token", None))
+                remove_settings_tools(getattr(self, "_settings_tools_token", None))
                 remove_audio_tool(getattr(self, "_audio_tool_token", None))
                 remove_silence_tool(getattr(self, "_silence_tool_token", None))
                 remove_camera_tool(getattr(self, "_camera_tool_token", None))

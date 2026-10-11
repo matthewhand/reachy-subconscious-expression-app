@@ -46,7 +46,11 @@ def target_percent(now: datetime | None = None) -> int | None:
             return int(st.get("volume_pct", night_volume.DEFAULT_PCT))
     except Exception:
         log.debug("night-volume status failed; using day level", exc_info=True)
-    return 100
+    try:                      # issue #65: the owner's preferred level
+        from ..core import user_settings
+        return int(user_settings.get("volume_pct", 100))
+    except Exception:
+        return 100
 
 
 def main(argv: list[str] | None = None, controller=None) -> int:
