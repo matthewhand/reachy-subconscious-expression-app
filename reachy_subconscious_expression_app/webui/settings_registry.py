@@ -538,6 +538,29 @@ def _active_mode_put(v: dict) -> tuple[bool, str]:
             else "min_level must be a noise band; presence_grace_s>0; cooldown_s>=0")
 
 
+def _wave_to_chat_get() -> dict:
+    from ..behaviours import wave_to_chat
+    return wave_to_chat.config()._asdict()
+
+
+def _wave_to_chat_put(v: dict) -> tuple[bool, str]:
+    from ..behaviours import wave_to_chat
+    if not isinstance(v, dict) or not v:
+        return False, "expected one of {enabled, cooldown_s, min_waves}"
+    kw: dict = {}
+    try:
+        if "enabled" in v:
+            kw["enabled"] = bool(v["enabled"])
+        if "cooldown_s" in v:
+            kw["cooldown_s"] = float(v["cooldown_s"])
+        if "min_waves" in v:
+            kw["min_waves"] = int(v["min_waves"])
+    except (TypeError, ValueError):
+        return False, "expected {enabled: bool, cooldown_s: number>=0, min_waves: 1-6}"
+    ok = wave_to_chat.set_config(**kw)
+    return (ok, "" if ok else "cooldown_s must be >= 0; min_waves 1-6")
+
+
 def _active_mode_levels() -> list[str]:
     from ..behaviours.active_mode import NOISE_LEVELS
     return list(NOISE_LEVELS)
@@ -578,7 +601,7 @@ REGISTRY: list[Setting] = [
               "animals), captures frames to the gallery, and pauses all its other "
               "movement. Survives a reboot — a sentry for while you're away. "
               "Off by default; applies at next power-on "
-              "(switching off returns boot mode to awake)."),
+              "(switching off returns boot mode to the Statue default)."),
         fields=[Field("enabled", "bool", "Guard mode on boot")],
         get=_guard_boot_get, put=_guard_boot_put, tier="family", auto_save=True,
         section="vision",
@@ -858,6 +881,28 @@ REGISTRY: list[Setting] = [
                   enabled_by="enabled"),
         ],
         get=_active_mode_get, put=_active_mode_put,
+        tier="family", auto_save=False, section="behaviour",
+    ),
+    Setting(
+        key="wave_to_chat",
+        label="Wave to chat",
+        help=("When on (default), while the robot is awake and idle in Active "
+              "mode it watches the camera for someone waving (hand above the "
+              "shoulder, swinging side to side). A wave makes it wave back with "
+              "a greeting and start a conversation, like saying its wake word. "
+              "Never runs in Sleep, Guard or mid-chat. 'cooldown' blocks a "
+              "re-trigger after a wave and after a chat ends (so a goodbye wave "
+              "doesn't restart it). 'waves needed' is how many side-to-side "
+              "direction changes count as a wave. Needs yolov8n-pose.pt on the "
+              "robot; read live, no restart."),
+        fields=[
+            Field("enabled", "bool", "Wave to chat"),
+            Field("cooldown_s", "number", "cooldown (s)",
+                  min=0, step=5, enabled_by="enabled"),
+            Field("min_waves", "number", "waves needed",
+                  min=1, max=6, step=1, enabled_by="enabled"),
+        ],
+        get=_wave_to_chat_get, put=_wave_to_chat_put,
         tier="family", auto_save=False, section="behaviour",
     ),
     Setting(

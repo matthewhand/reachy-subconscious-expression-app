@@ -428,20 +428,31 @@ def _resolve_primitive_sequence(
     return [single] if single else []
 
 
+_EMOTIONS_DATASET = "pollen-robotics/reachy-mini-emotions-library"
+# Issue #54 — one RecordedMoves per dataset (it scans the whole snapshot on
+# construction; building one per emotion play was pure overhead).
+_recorded_moves_cache: dict[str, object] = {}
+
+
 def build_move(name: str, kind: PrimitiveKind):
     """Return the SDK Move object for the named primitive."""
+    # Compat: reachy_mini >=1.8 imports huggingface_hub.errors.
+    # LocalEntryNotFoundError at module import. Applied for dances too — the
+    # vendor dance_emotion_moves module imports RecordedMoves at import time.
+    try:
+        from ..expression.hf_hub_compat import ensure_local_entry_not_found
+        ensure_local_entry_not_found()
+    except Exception:
+        pass
     if kind == "dance":
         from reachy_mini_conversation_app.dance_emotion_moves import DanceQueueMove
         return DanceQueueMove(name)
     if kind == "emotion":
-        # Compat: reachy_mini 1.8 needs LocalEntryNotFoundError on older hubs.
-        try:
-            from ..expression.hf_hub_compat import ensure_local_entry_not_found
-            ensure_local_entry_not_found()
-        except Exception:
-            pass
-        from reachy_mini.motion.recorded_move import RecordedMoves
-        moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
+        moves = _recorded_moves_cache.get(_EMOTIONS_DATASET)
+        if moves is None:
+            from reachy_mini.motion.recorded_move import RecordedMoves
+            moves = RecordedMoves(_EMOTIONS_DATASET)
+            _recorded_moves_cache[_EMOTIONS_DATASET] = moves
         return moves.get(name)
     raise ValueError(f"unknown kind {kind!r}")
 
@@ -679,7 +690,8 @@ def _execute_desire_body(
                 pose = create_head_pose(pitch=0.0, yaw=0.0, degrees=True)
                 _cancel_in_flight_goto(reachy)
                 try:
-                    reachy.goto_target(head=pose, duration=0.8)
+                    # body_yaw=None: level the head, keep the torso (#54).
+                    reachy.goto_target(head=pose, duration=0.8, body_yaw=None)
                 except Exception:
                     head = getattr(reachy, "head", None)
                     if head is not None and hasattr(head, "goto_pose"):
@@ -1000,6 +1012,13 @@ def _execute_desire_body(
         )
         try:
             move = build_move(stage_name, stage_kind)
+            # Issue #54 — play relative to the live torso yaw so a greeting /
+            # micro-expression doesn't snap a turned (tracking) body to centre.
+            try:
+                from ..core.body_yaw import relative_to_current_yaw
+                move = relative_to_current_yaw(move, reachy)
+            except Exception:
+                log.debug("body-yaw re-base failed (non-fatal)", exc_info=True)
             _notify_watchdog_if_attached(reachy)
             # Per-primitive animation-sound policy (Settings → Animation audio).
             # SDK defaults sound=True; we pass False when the operator muted

@@ -1101,6 +1101,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap; /* short state label only; full list is in title/aria-label */
 }
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -4568,3 +4569,93 @@ html[data-ui-density="simple"][data-stage="kiosk"] .r3d-overlay.r3d-failed {
   display: none;
 }
 nav.subnav::-webkit-scrollbar, .mode-tabs::-webkit-scrollbar { display: none; } nav.subnav, .mode-tabs { scrollbar-width: none; }
+
+/* Issue #66: a feature toggle (Chat gate, Webcam stream) must not look like the
+   selected lifecycle mode. Mode buttons keep ``btn--primary``; toggles show a
+   small on/off state instead. */
+.btn--toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn--toggle .tog-state {
+  font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted);
+}
+.btn--toggle[aria-pressed="true"] .tog-state {
+  color: var(--ok, #6ee7a8); border-color: color-mix(in srgb, var(--ok, #6ee7a8) 55%, var(--border));
+}
+
+/* Issue #66 — phone layout (<= 700px): the kiosk's side rail (148px at <=900px)
+   was narrower than the mode card's own controls, so the Sleep/Chat/Webcam
+   and Statue/Animated/Guard buttons were cut off. Stack instead: camera, then
+   the full-width mode card, then the sensor strip; the page scrolls. */
+@media (max-width: 700px) {
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-shell--stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(140px, 26vh) auto auto;
+    grid-template-areas:
+      "camera"
+      "modes"
+      "sensors";
+    height: auto;
+    min-height: calc(100vh - 64px);
+    overflow: visible;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+    border-left: 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    overflow: visible;
+    max-height: none;
+    padding: 10px 10px 18px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card__avatar .view-slot--side {
+    width: 96px; height: 96px; min-height: 96px; max-height: 96px;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .mode-card .btn {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html[data-ui-density="simple"][data-stage="kiosk"] .pane-edge { display: none !important; }
+  html[data-ui-density="simple"][data-stage="kiosk"] .sensor-strip { min-width: 0; }
+}
+
+/* Issue #66 — phone header (<= 600px): two stacked rows (identity, then
+   controls) instead of squeezing the brand to 18px ("Reac") beside a 446px
+   island. Specificity matches the density rules above so it wins. */
+@media (max-width: 600px) {
+  html[data-ui-density] header.hud-bar,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    height: auto;
+    min-width: 0;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--id,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--id {
+    grid-column: 1; grid-row: 1; justify-self: stretch; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--safety,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--safety {
+    grid-column: 1; grid-row: 2; justify-self: stretch;
+    flex-wrap: wrap; justify-content: space-between; min-width: 0; max-width: 100%;
+  }
+  html[data-ui-density] header.hud-bar .hud-island--sound,
+  html:not([data-ui-density]) body[data-ui-density] header.hud-bar .hud-island--sound {
+    grid-column: 1; grid-row: 3; justify-self: stretch;
+  }
+  html[data-ui-density] header.hud-bar .brand,
+  html[data-ui-density] header.hud-bar .brand h1 { min-width: 0; max-width: 100%; }
+  html .puppet-overlay.puppet-slideout,
+  html [data-testid="panel-puppet"].puppet-slideout { top: 150px; }
+}
+
+/* Issue #66 — the side panel is taller than the viewport on a laptop: keep a
+   visible thin scrollbar and bottom padding so the last line is never cut off
+   under the sensor strip without a hint that it scrolls. */
+html[data-ui-density="simple"][data-stage="kiosk"] .mode-card {
+  scrollbar-width: thin;
+  padding-bottom: 36px;
+  scroll-padding-bottom: 36px;
+}

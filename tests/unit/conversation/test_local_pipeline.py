@@ -598,3 +598,44 @@ async def test_safe_run_llm_and_tts_handles_exceptions():
     assert len(queued) == 1
     assert isinstance(queued[0], AdditionalOutputs)
     assert "Simulated network crash" in queued[0].args[0]["content"]
+
+
+# --------------------------------------------------------------------------
+# Mic float32 must not be truncated to silence (live deaf-STT bug)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_receive_float32_stereo_is_scaled_not_zeroed(monkeypatch):
+    """media.get_audio_sample() returns float32 (N, 2) in [-1, 1]. Casting
+    that to int16 zeros every sample — VAD never fires. Scale instead."""
+    deps = type("D", (), {"head_wobbler": None, "movement_manager": None})()
+    handler = LocalPipelineHandler(deps=deps, vad_mode=2, silence_duration_s=0.1, rms_threshold=100.0)
+    handler.vad = None  # force RMS path so we can see energy
+
+    # Loud-ish float speech (~0.2 FS) for ~600 ms at 16 kHz stereo
+    n = int(0.6 * 16000)
+    t = np.linspace(0, 40 * np.pi, n, dtype=np.float32)
+    mono = (0.25 * np.sin(t)).astype(np.float32)
+    stereo = np.stack([mono, mono], axis=-1)  # (N, 2)
+
+    seen = []
+    real_detect = handler._detect_speech
+
+    def spy(chunk):
+        samples = np.frombuffer(chunk, dtype=np.int16)
+        seen.append(int(np.max(np.abs(samples))))
+        return real_detect(chunk)
+
+    monkeypatch.setattr(handler, "_detect_speech", spy)
+    await handler.receive((16000, stereo))
+    assert seen, "VAD never saw a chunk"
+    assert max(seen) > 1000, f"float mic was zeroed (peak={max(seen)}); scale fix missing"
+
+
+def test_to_pcm16_mono_scales_float_and_passes_int16():
+    f = (np.array([0.5, -0.5, 0.0], dtype=np.float32))
+    out = LocalPipelineHandler._to_pcm16_mono(f)
+    assert out.dtype == np.int16 and int(out[0]) == 16383 and int(out[1]) == -16383
+    i = np.array([1000, -2000], dtype=np.int16)
+    assert np.array_equal(LocalPipelineHandler._to_pcm16_mono(i), i)

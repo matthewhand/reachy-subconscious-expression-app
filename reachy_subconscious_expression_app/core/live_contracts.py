@@ -42,6 +42,7 @@ import logging
 import math
 import os
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -163,11 +164,31 @@ VERB_EXIT_GUARD = "exit_guard"
 VERB_LOOK_AT = "look_at"
 # Capture-only: publish one live JPEG to the camera-frame contract. No motors.
 VERB_CAPTURE = "capture"
+# Sleep lock (docs/SLEEP_LOCK.md): clear the persistent sleep lock WITHOUT waking
+# (the robot stays asleep, but wake-words / waves work again). The ``wake``
+# verb itself is the deliberate wake and also clears the lock.
+VERB_SLEEP_UNLOCK = "sleep_unlock"
+# Puppet / motors tab: level the head on the live motor owner (Guard / Sleep /
+# Awake). Written by POST /control/reset_head. Issue #56 (C1): this and
+# VERB_NUDGE were referenced by the route + guardian dispatch but never defined,
+# so the route 500'd and every verb past VERB_CAPTURE raised AttributeError.
+VERB_RESET_HEAD = "reset_head"
+# Puppet joint nudge on the guardian-owned handle. Arg is ``<joint>,<delta_deg>``
+# (see core.motor_nudge.parse_arg).
+VERB_NUDGE = "nudge"
+# Issue #54 — the operator re-enable for a ``kill_motors`` e-stop. The e-stop
+# is a sticky latch: wake / sleep-lock unlock / respawn never clear it; only
+# this verb does.
+VERB_ENABLE_MOTORS = "enable_motors"
 KNOWN_VERBS = frozenset(
     {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
      VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
-     VERB_LOOK_AT, VERB_CAPTURE}
+     VERB_LOOK_AT, VERB_CAPTURE, VERB_SLEEP_UNLOCK,
+     VERB_RESET_HEAD, VERB_NUDGE, VERB_ENABLE_MOTORS}
 )
+# Verbs that jump the queue (issue #56, C2): an e-stop must never wait behind a
+# slow wake / look_at / guard entry queued ahead of it.
+PRIORITY_VERBS = (VERB_KILL_MOTORS,)
 
 # M102 — the three manual-pan directions the WebUI may request and the guard
 # PatrolController honours cooperatively on its next sweep step. 'left'/'right'
@@ -334,6 +355,8 @@ def write_guardian_state(
     guard_tracked_label: str | None = None,
     guard_body_yaw: float | None = None,
     guard_yaw_extent: float | None = None,
+    sleep_locked: bool = False,
+    motor_estop: bool = False,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -351,9 +374,15 @@ def write_guardian_state(
     ``guard_body_yaw`` (+ ``guard_yaw_extent``) is the patrol's last commanded
     base yaw and its sweep extent (radians), so the WebUI angle slider can show
     the live position vs. the requested one; both default to None when unknown.
+    ``sleep_locked`` (docs/SLEEP_LOCK.md) is True while the persistent sleep lock
+    holds — the robot ignores wake-words / waves until a deliberate wake.
+    ``motor_estop`` (issue #54) is True while the operator e-stop latch holds —
+    motors stay off until the explicit ``enable_motors`` verb.
     """
     now = time.time()
     payload = {
+        "online": True,
+        "pid": os.getpid(),
         "state": str(state),
         "wake_word_armed": bool(wake_word_armed),
         "since_ts": float(since_ts) if since_ts is not None else now,
@@ -365,9 +394,92 @@ def write_guardian_state(
             float(guard_body_yaw) if guard_body_yaw is not None else None),
         "guard_yaw_extent": (
             float(guard_yaw_extent) if guard_yaw_extent is not None else None),
+        "sleep_locked": bool(sleep_locked),
+        "motor_estop": bool(motor_estop),
         "updated_at": now,
     }
-    return _atomic_write_json(path or guardian_state_file(), payload)
+    with _GUARDIAN_STATE_LOCK:
+        return _atomic_write_json(path or guardian_state_file(), payload)
+
+
+# Issue #56 (C6) — guardian liveness. The state file used to be written only
+# on a transition and never cleared, so after a crash / stop the WebUI kept
+# painting the last state (Active / IDLE) forever. The guardian now
+# heartbeats ``updated_at`` and marks the file stopped on shutdown; WebUI
+# readers go through ``read_live_guardian_state`` which treats a stale or
+# stopped file as offline.
+_GUARDIAN_STATE_LOCK = threading.Lock()
+# Readers treat a state file older than this as offline. The guardian
+# heartbeats every 5 s, so 20 s tolerates a few missed beats under Pi load.
+GUARDIAN_STATE_STALE_S_DEFAULT = 20.0
+
+
+def guardian_state_stale_s() -> float:
+    try:
+        v = float(os.environ.get("REACHY_GUARDIAN_STATE_STALE_S", ""))
+        return v if v > 0 else GUARDIAN_STATE_STALE_S_DEFAULT
+    except ValueError:
+        return GUARDIAN_STATE_STALE_S_DEFAULT
+
+
+def _merge_guardian_state(updates: dict[str, Any], path: Path | None) -> bool:
+    p = path or guardian_state_file()
+    with _GUARDIAN_STATE_LOCK:
+        try:
+            data = json.loads(p.read_text()) if p.exists() else None
+        except Exception:
+            data = None
+        if not isinstance(data, dict):
+            return False
+        data.update(updates)
+        return _atomic_write_json(p, data)
+
+
+def touch_guardian_heartbeat(path: Path | None = None) -> bool:
+    """Refresh ``updated_at`` (+ ``online``) without touching ``since_ts`` or
+    any other field. No-op (False) when no state has been published yet."""
+    return _merge_guardian_state(
+        {"updated_at": time.time(), "online": True}, path)
+
+
+def mark_guardian_stopped(path: Path | None = None) -> bool:
+    """Shutdown: keep the last state for diagnostics but flag it offline."""
+    now = time.time()
+    return _merge_guardian_state(
+        {"online": False, "stopped_at": now, "updated_at": now}, path)
+
+
+def guardian_state_liveness(
+    data: dict[str, Any] | None, *, now: float | None = None,
+    max_age_s: float | None = None,
+) -> str:
+    """``"online"`` | ``"stale"`` | ``"stopped"`` | ``"missing"``."""
+    if not isinstance(data, dict):
+        return "missing"
+    if data.get("online") is False:
+        return "stopped"
+    if data.get("updated_at") is None:
+        # Pre-heartbeat / hand-written file with no timestamp: nothing to judge
+        # staleness by. Every real guardian publish carries updated_at.
+        return "online"
+    try:
+        ts = float(data.get("updated_at"))
+    except (TypeError, ValueError):
+        return "stale"
+    age = (now if now is not None else time.time()) - ts
+    limit = max_age_s if max_age_s is not None else guardian_state_stale_s()
+    return "online" if age <= limit else "stale"
+
+
+def read_live_guardian_state(
+    path: Path | None = None, *, max_age_s: float | None = None,
+) -> dict[str, Any] | None:
+    """``read_guardian_state`` for UI readers: None unless the guardian is
+    demonstrably alive (fresh heartbeat, not marked stopped)."""
+    data = read_guardian_state(path)
+    if guardian_state_liveness(data, max_age_s=max_age_s) != "online":
+        return None
+    return data
 
 
 def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
@@ -390,6 +502,8 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("guard_tracked_label", None)
         data.setdefault("guard_body_yaw", None)
         data.setdefault("guard_yaw_extent", None)
+        data.setdefault("sleep_locked", False)
+        data.setdefault("motor_estop", False)
         return data
     except Exception:
         return None
@@ -678,27 +792,147 @@ def write_guardian_request(
     ``verb:arg`` (e.g. ``simulate_wake:okay_nabu``).
 
     Verbs are **queued** (append a line), not last-writer-wins: rapid WebUI
-    sequences like exit_guard → wake → terminate_conv must all run. The
-    guardian processes every pending line in order each poll tick.
+    sequences like exit_guard → wake → terminate_conv must all run.
+
+    Issue #56 (C2): the append is serialised with the consumer under an
+    exclusive flock on ``<file>.lock``, so a verb written while the guardian
+    drains the queue is neither lost (read → unlink window) nor run twice.
     """
     token = verb.strip()
     if not token:
         return False
     if arg is not None and str(arg).strip():
         token = f"{token}:{str(arg).strip()}"
+    # One verb per line — an embedded newline would smuggle a second verb.
+    token = token.replace("\r", " ").replace("\n", " ")
     p = path or guardian_request_file()
     try:
-        existing = ""
-        if p.exists():
-            try:
-                existing = p.read_text(encoding="utf-8")
-            except OSError:
-                existing = ""
-        if existing and not existing.endswith("\n"):
-            existing += "\n"
-        return _atomic_write_text(p, existing + token + "\n")
+        with _flock_ctx(p):
+            existing = ""
+            if p.exists():
+                try:
+                    existing = p.read_text(encoding="utf-8")
+                except OSError:
+                    existing = ""
+            if existing and not existing.endswith("\n"):
+                existing += "\n"
+            return _atomic_write_text(p, existing + token + "\n")
     except Exception:
         return False
+
+
+def _parse_request_lines(raw: str) -> list[tuple[str, str | None]]:
+    verbs: list[tuple[str, str | None]] = []
+    for ln in raw.splitlines():
+        tok = (ln or "").strip()
+        if not tok:
+            continue
+        # Legacy two-line payload was action\nreason — a bare "request"
+        # reason line is not a verb; skip it.
+        if tok == "request" and verbs:
+            continue
+        action, _, arg = tok.partition(":")
+        action = action.strip()
+        if not action:
+            continue
+        verbs.append((action, (arg.strip() or None)))
+    return verbs
+
+
+def prioritise_requests(
+    verbs: list[tuple[str, str | None]],
+) -> list[tuple[str, str | None]]:
+    """Stable reorder: ``PRIORITY_VERBS`` (e-stop) first, rest in FIFO order."""
+    hi = [v for v in verbs if v[0] in PRIORITY_VERBS]
+    lo = [v for v in verbs if v[0] not in PRIORITY_VERBS]
+    return hi + lo
+
+
+def drain_guardian_requests(
+    path: Path | None = None,
+) -> list[tuple[str, str | None]]:
+    """Atomically take EVERY queued request (FIFO) and empty the queue.
+
+    Holds the same flock as ``write_guardian_request`` across read + unlink,
+    so a concurrent writer either lands before (and is returned) or after
+    (and stays queued for the next drain). Never raises.
+    """
+    p = path or guardian_request_file()
+    try:
+        if not p.exists():
+            return []
+        with _flock_ctx(p):
+            if not p.exists():
+                return []
+            raw = p.read_text(encoding="utf-8")
+            p.unlink(missing_ok=True)
+        return _parse_request_lines(raw)
+    except OSError:
+        return []
+
+
+def discard_stale_guardian_requests(
+    max_age_s: float = 10.0, path: Path | None = None,
+) -> list[str]:
+    """Startup hygiene (issue #56, C2): drop a queue left by a previous run.
+
+    A request file older than ``max_age_s`` was written for a guardian that
+    is gone (crash / restart); replaying a stale ``wake``/``sleep`` after a
+    restart surprises the household. A file written in the last few seconds
+    (e.g. an e-stop clicked during the restart) is kept. Returns the dropped
+    tokens (for logging). Never raises.
+    """
+    p = path or guardian_request_file()
+    try:
+        if not p.exists():
+            return []
+        with _flock_ctx(p):
+            if not p.exists():
+                return []
+            age = time.time() - p.stat().st_mtime
+            if age <= max_age_s:
+                return []
+            raw = p.read_text(encoding="utf-8")
+            p.unlink(missing_ok=True)
+        return [f"{a}:{g}" if g else a for a, g in _parse_request_lines(raw)]
+    except OSError:
+        return []
+
+
+def retain_priority_guardian_requests(
+    path: Path | None = None,
+) -> list[str]:
+    """Sleep-locked boot hygiene (issues #55/#56): keep only ``PRIORITY_VERBS``.
+
+    A leftover ``wake`` (or ``enable_motors``) in the queue must not clear the
+    sleep lock / e-stop on the first poll after a restart. Appending
+    ``kill_motors`` during deploy refreshes the file mtime, so
+    ``discard_stale_guardian_requests`` would keep the whole queue — including
+    that wake. Returns the dropped tokens (for logging). Never raises.
+    """
+    p = path or guardian_request_file()
+    try:
+        if not p.exists():
+            return []
+        with _flock_ctx(p):
+            if not p.exists():
+                return []
+            raw = p.read_text(encoding="utf-8")
+            verbs = _parse_request_lines(raw)
+            keep = [v for v in verbs if v[0] in PRIORITY_VERBS]
+            drop = [v for v in verbs if v[0] not in PRIORITY_VERBS]
+            if not drop:
+                return []
+            if keep:
+                body = "\n".join(
+                    f"{a}:{g}" if g else a for a, g in keep
+                ) + "\n"
+                _atomic_write_text(p, body)
+            else:
+                p.unlink(missing_ok=True)
+        return [f"{a}:{g}" if g else a for a, g in drop]
+    except OSError:
+        return []
 
 
 def consume_guardian_request(path: Path | None = None) -> str | None:
@@ -718,22 +952,25 @@ def consume_guardian_request_full(
 
     Leaves any remaining queue lines on disk so a multi-verb burst is not
     discarded. ``arg`` is the inline argument after the first ``:`` on the
-    line, or None when absent.
+    line, or None when absent. Serialised with writers under the queue flock.
     """
     p = path or guardian_request_file()
     try:
         if not p.exists():
             return None, None
-        raw = p.read_text(encoding="utf-8")
-        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
-        if not lines:
-            p.unlink(missing_ok=True)
-            return None, None
-        first, rest = lines[0], lines[1:]
-        if rest:
-            _atomic_write_text(p, "\n".join(rest) + "\n")
-        else:
-            p.unlink(missing_ok=True)
+        with _flock_ctx(p):
+            if not p.exists():
+                return None, None
+            raw = p.read_text(encoding="utf-8")
+            lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+            if not lines:
+                p.unlink(missing_ok=True)
+                return None, None
+            first, rest = lines[0], lines[1:]
+            if rest:
+                _atomic_write_text(p, "\n".join(rest) + "\n")
+            else:
+                p.unlink(missing_ok=True)
         verb, _, arg = first.partition(":")
         return (verb.strip() or None), (arg.strip() or None)
     except OSError:

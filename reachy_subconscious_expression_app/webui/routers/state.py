@@ -230,7 +230,8 @@ def register(app) -> None:
     # NOTE: no return annotations on the two response_model routes below —
     # the models live on the server module (S.*) which isn't resolvable from
     # this module's globals; `response_model=` carries the schema instead.
-    @app.get("/state", response_model=S.StateResponse, tags=["state"])
+    @app.get("/state", response_model=S.StateResponse, tags=["state"],
+             dependencies=_FAMILY)  # issue #56 (C3)
     async def state_aggregator():
         """M49.4 — one-call snapshot of the live system state.
 
@@ -273,7 +274,8 @@ def register(app) -> None:
     # independently. `model_id` is the currently-selected expression LLM so
     # the UI can show which model produced the categorisations.
 
-    @app.get("/transcript", response_model=S.TranscriptResponse, tags=["state"])
+    @app.get("/transcript", response_model=S.TranscriptResponse, tags=["state"],
+             dependencies=_FAMILY)  # issue #56 (C3): household speech
     async def transcript_feed(
         since_s: float | None = Query(
             None, description="Keep only events within the last N seconds."
@@ -383,6 +385,7 @@ def register(app) -> None:
         "/ambient_noise/history",
         response_model=_AmbientHistoryResponse,
         tags=["state"],
+        dependencies=_FAMILY,  # issue #67: reveals when the room is occupied
         responses={400: _ERR_400},
     )
     async def ambient_noise_history(

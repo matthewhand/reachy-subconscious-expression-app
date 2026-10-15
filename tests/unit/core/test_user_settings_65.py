@@ -1,0 +1,73 @@
+"""Issue #65 — user-settings file: allow-list, clamp, persistence, safety."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from reachy_subconscious_expression_app.core import user_settings as us
+
+
+def test_unknown_key_is_refused_and_credentials_unreachable():
+    for bad in ("api_key", "wifi_password", "openai_api_key", "network",
+                "base_url", "hf_token", "../etc/passwd"):
+        with pytest.raises(us.SettingError):
+            us.set_value(bad, "x")
+    assert us.all_settings() == {}
+
+
+def test_allow_list_has_no_secret_or_network_keys():
+    banned = ("key", "token", "secret", "password", "url", "host", "wifi",
+              "network", "ssid", "provider", "endpoint")
+    for k in us.ALLOWED:
+        assert not any(b in k for b in banned), k
+
+
+@pytest.mark.parametrize("key,val,expect", [
+    ("statue_rest_s", 1, 5.0),
+    ("statue_rest_s", 999999, 3600.0),
+    ("statue_rest_s", "45", 45.0),
+    ("idle_sleep_s", 5, 60.0),
+    ("idle_sleep_s", 10 ** 9, 86400.0),
+    ("volume_pct", 0, 5),
+    ("volume_pct", 250, 100),
+    ("volume_pct", 61.6, 62),
+    ("noise_wake_enabled", "off", False),
+    ("noise_wake_enabled", "Yes", True),
+    ("noise_wake_sensitivity", "HIGH", "high"),
+])
+def test_values_are_clamped_and_persisted(key, val, expect):
+    assert us.set_value(key, val) == expect
+    assert us.get(key) == expect
+    assert json.loads(us.settings_file().read_text())[key] == expect
+
+
+@pytest.mark.parametrize("key,val", [
+    ("statue_rest_s", "soon"), ("statue_rest_s", float("nan")),
+    ("noise_wake_enabled", "maybe"), ("noise_wake_sensitivity", "ultra"),
+])
+def test_bad_values_raise_and_do_not_write(key, val):
+    with pytest.raises(us.SettingError):
+        us.set_value(key, val)
+    assert not us.settings_file().exists()
+
+
+def test_corrupt_or_hand_edited_file_is_sanitised_on_read():
+    us.settings_file().write_text(json.dumps(
+        {"statue_rest_s": -50, "volume_pct": "loud", "hf_token": "abc",
+         "noise_wake_enabled": True}))
+    assert us.all_settings() == {"statue_rest_s": 5.0,
+                                 "noise_wake_enabled": True}
+    us.settings_file().write_text("{not json")
+    assert us.all_settings() == {}
+
+
+def test_clear_restores_default():
+    us.set_value("statue_rest_s", 60)
+    assert us.clear("statue_rest_s") is True
+    assert us.get("statue_rest_s", 30.0) == 30.0
+    assert us.clear("statue_rest_s") is False
+
+
+def test_file_lives_under_isolated_state_not_real_home(tmp_path):
+    assert str(us.settings_file()).startswith(str(tmp_path))

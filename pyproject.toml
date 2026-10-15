@@ -20,6 +20,9 @@ dependencies = [
     "uvicorn",
     "websockets",
     "pydantic>=2",
+    # FastAPI form parsing (the WebUI's legacy form endpoints) — the WebUI
+    # server fails to import without it (issue #56, C16).
+    "python-multipart",
 ]
 
 [project.optional-dependencies]

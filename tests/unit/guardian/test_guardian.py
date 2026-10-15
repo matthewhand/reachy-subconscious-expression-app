@@ -547,8 +547,12 @@ def test_lifecycle_lock_is_reentrant(queue):
     spawned = []
 
     class _FakeThread:
-        def __init__(self, *a, **k): pass
-        def start(self): spawned.append(True)
+        def __init__(self, *a, name=None, **k): self.name = name
+        # Count only the subconscious spawn: wake() also starts helper
+        # threads (e.g. guardian-chat-volume) that are not under test here.
+        def start(self):
+            if self.name == "subconscious":
+                spawned.append(True)
         def is_alive(self): return False
 
     class _FakeService:
@@ -682,9 +686,9 @@ def lc_paths(tmp_path, monkeypatch):
     # isolate both to tmp — otherwise these tests pick up ambient machine state.
     # Module-level Paths, computed at import from persistent_path(), so setenv
     # wouldn't take — patch the attributes. The boot file is pinned to an
-    # explicit 'awake' (not left missing): the default is now 'disabled', and a
-    # disabled/sleep boot would suppress the announce + sleep, breaking the
-    # awake-boot assertions here. Listening left default (on).
+    # explicit 'awake' (not left missing): the default is now 'statue' (no boot
+    # chat, issue #48), and a statue/disabled/sleep boot would break the
+    # awake-boot (auto-chat + announce) assertions here. Listening left default (on).
     from reachy_subconscious_expression_app.guard import boot as _boot
     from reachy_subconscious_expression_app.behaviours import listening as _listening
     boot_file = tmp_path / "guard-on-boot"

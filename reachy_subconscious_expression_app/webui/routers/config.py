@@ -24,7 +24,7 @@ def register(app) -> None:
     _FAMILY = S._FAMILY
     ErrorResponse = S.ErrorResponse
 
-    @app.get("/config", tags=["state"])
+    @app.get("/config", tags=["state"], dependencies=_FAMILY)  # issue #56 (C3)
     async def get_config() -> dict:
         """Every operator-tunable setting: its spec + current value."""
         return {"settings": reg.snapshot()}

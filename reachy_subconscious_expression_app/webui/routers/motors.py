@@ -18,7 +18,7 @@ def motor_locks_snapshot() -> dict:
     from ...core import live_contracts, motor_groups as mg
     from ...subconscious import motor_state
 
-    gs = live_contracts.read_guardian_state() or {}
+    gs = live_contracts.read_live_guardian_state() or {}
     state = gs.get("state")
     guard_engaged = bool(gs.get("guard_mode_engaged"))
     ms = motor_state.read_state() or {}

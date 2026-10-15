@@ -182,7 +182,12 @@ function bust(url) {
 
 let _captureInFlight = false;
 
-async function requestLiveCapture() {
+// Issue #69: POST /camera/capture takes a camera frame, so it must only ever follow an
+// explicit user tap (see the poster click handler below). It used to fire from
+// page load / the kiosk poster poll (since the Simple-kiosk makeover), which meant
+// merely opening /glance captured camera images, even while the robot was asleep.
+async function requestLiveCapture(explicit = false) {
+  if (explicit !== true) return;
   if (!cameraStreamOn() || _captureInFlight) return;
   _captureInFlight = true;
   try {
@@ -259,9 +264,7 @@ function applyCameraStream() {
     _streamApplied = true;
     return;
   }
-  const turningOn = _streamApplied !== true;
   _streamApplied = true;
-  if (turningOn) requestLiveCapture();
   loadPosterSrc().then((src) => {
     if (!cameraStreamOn() || !src) return;
     showPoster(src);
@@ -271,13 +274,24 @@ function applyCameraStream() {
   startPosterPoll();
 }
 
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (ev) => {
+    const t = ev.target;
+    const img = t && t.closest ? t.closest('#' + POSTER_ID) : null;
+    if (!img || img.hidden) return;
+    requestLiveCapture(true)
+      .then(() => loadPosterSrc())
+      .then((src) => { if (src) showPoster(src); })
+      .catch(() => {});
+  });
+}
+
 function armPosterFallback() {
   if (kioskHero() && !cameraStreamOn()) {
     hidePoster();
     return;
   }
   const delay = kioskHero() ? 0 : POSTER_FALLBACK_MS;
-  if (kioskHero()) requestLiveCapture();
   loadPosterSrc().then((src) => {
     const wait = delay;
     setTimeout(() => {

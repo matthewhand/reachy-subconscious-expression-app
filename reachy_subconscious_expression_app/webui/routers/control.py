@@ -312,6 +312,26 @@ def register(app) -> None:
             log.exception("terminate_motors request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    @app.post("/control/enable_motors", tags=["control"],
+              dependencies=_TERMINATE_TIER,
+              responses={500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def control_enable_motors() -> JSONResponse:
+        """Issue #54 — the explicit re-enable after an e-stop. The e-stop is a
+        sticky latch (wake / sleep-lock unlock / respawn never clear it);
+        this writes the ``enable_motors`` verb so the guardian lifts it."""
+        try:
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_ENABLE_MOTORS)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("control: enable_motors verb written")
+            _write_activity_marker("UI: re-enabled motors after e-stop")
+            return JSONResponse({"ok": True, "verb": live_contracts.VERB_ENABLE_MOTORS})
+        except Exception as e:
+            log.exception("enable_motors request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
     @app.post("/control/terminate_conversation", tags=["control"],
               dependencies=_TERMINATE_TIER,
               responses={500: {"model": ErrorResponse,
@@ -567,7 +587,9 @@ def register(app) -> None:
 
         ``conversation`` (default true): when false/0/no, writes ``wake:no_conv`` so
         the robot energises without starting chat (Puppet tools pad). Conversation
-        is Active-mode only.
+        is Active-mode only. With ``pad_view=statue`` it writes ``wake:statue``
+        instead: the guardian then waits in Statue for a wave or a wake-word
+        (issue #48).
         """
         try:
             truthy = str(conversation).strip().lower() in (
@@ -579,9 +601,16 @@ def register(app) -> None:
                     truthy = False
             except Exception:
                 pass
+            # Statue pad (issue #48): body-only wake that then WAITS in
+            # Statue (wave detector + wake-word) instead of plain no-chat.
+            if truthy:
+                wake_arg = None
+            elif pad_view == "statue":
+                wake_arg = "statue"
+            else:
+                wake_arg = "no_conv"
             ok = live_contracts.write_guardian_request(
-                live_contracts.VERB_WAKE,
-                arg=None if truthy else "no_conv",
+                live_contracts.VERB_WAKE, arg=wake_arg,
             )
             if not ok:
                 raise RuntimeError("write_guardian_request returned False")

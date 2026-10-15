@@ -437,7 +437,7 @@ class SupertonicEngine:
 
 NETWORK_URL_ENV = "REACHY_TTS_NETWORK_URL"        # base URL e.g. https://api.openai.com/v1
 NETWORK_KEY_ENV = "REACHY_TTS_NETWORK_KEY"
-NETWORK_MODEL_ENV = "REACHY_TTS_NETWORK_MODEL"    # default 'tts-1'
+NETWORK_MODEL_ENV = "REACHY_TTS_NETWORK_MODEL"    # default 'breeze' (tts.network_config)
 NETWORK_VOICE_ENV = "REACHY_TTS_NETWORK_VOICE"    # default 'alloy'
 NETWORK_INSTRUCTIONS_ENV = "REACHY_TTS_NETWORK_INSTRUCTIONS"  # optional stage-direction
 
@@ -563,9 +563,8 @@ class NetworkTTSEngine:
             return None
         # Speak-time resolution (M93): fresh .env beats the stale unit-start
         # process-env snapshot; see resolve_network_env for the precedence.
-        url = resolve_network_env(NETWORK_URL_ENV).rstrip("/")
-        if not url.endswith("/v1"):
-            url = url + "/v1"
+        from .network_config import normalize_tts_model, speech_url
+        url = speech_url(resolve_network_env(NETWORK_URL_ENV))
         key = resolve_network_env(NETWORK_KEY_ENV)
         model = resolve_network_env(NETWORK_MODEL_ENV) or ""
         if not model:
@@ -574,7 +573,7 @@ class NetworkTTSEngine:
                 model = persisted_tts_model_hint() or ""
             except Exception:
                 model = ""
-        model = model or "tts-1"
+        model = normalize_tts_model(model)
         chosen_voice = voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
         instructions = instructions or resolve_network_env(NETWORK_INSTRUCTIONS_ENV) or None
         if not instructions:
@@ -609,7 +608,7 @@ class NetworkTTSEngine:
                 _headers["Authorization"] = f"Bearer {key}"
             t0 = time.time()
             r = httpx.post(
-                f"{url}/audio/speech",
+                url,
                 headers=_headers,
                 json=payload,
                 timeout=20.0,

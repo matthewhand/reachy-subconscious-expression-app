@@ -649,3 +649,56 @@ def test_recency_disabled_means_uniform_mood_pool_draw(_mood_isolation, monkeypa
     picks = [d.primitives[0] for d in enqueued]
     # Both names appear in force: ~50/50 with a generous band.
     assert 25 <= picks.count("uh_huh_tilt") <= 75
+
+
+# ---- motor-whine fix: the interval is a QUIET gap after motion -------------
+
+def test_interval_counts_from_end_of_last_motion(monkeypatch):
+    """A clip that played for 5 s must be followed by a full interval of
+    stillness, not interval-minus-clip (clips ran nearly back-to-back)."""
+    monkeypatch.delenv(MICRO_EXPR_INTERVAL_ENV, raising=False)
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = _make_emitter(clock=clock, enqueued=enqueued)
+    em.step()                                          # seed
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S + 0.1)
+    em.step()                                          # fire #1
+    assert len(enqueued) == 1
+    clock.advance(5.0)                                 # the clip plays ~5 s
+    em.note_activity()                                 # service: desire done
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S - 1.0)  # old code would fire here
+    em.step()
+    assert len(enqueued) == 1
+    clock.advance(1.1)
+    em.step()
+    assert len(enqueued) == 2
+
+
+def test_busy_queue_restarts_the_quiet_gap(monkeypatch):
+    monkeypatch.delenv(MICRO_EXPR_INTERVAL_ENV, raising=False)
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    state = {"idle": True}
+    em = MicroExpressionEmitter(
+        enqueue=enqueued.append, now=clock, engaged_fn=lambda: True,
+        queue_idle_fn=lambda: state["idle"], selector=CapturingSelector())
+    em.step()                                          # seed
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S - 2.0)
+    state["idle"] = False
+    em.step()                                          # something queued
+    state["idle"] = True
+    clock.advance(3.0)                                 # past the old anchor...
+    em.step()
+    assert enqueued == []                              # ...but not a full gap
+    clock.advance(DEFAULT_MICRO_EXPR_INTERVAL_S)
+    em.step()
+    assert len(enqueued) == 1
+
+
+def test_note_activity_before_seed_is_harmless():
+    clock = FakeClock()
+    enqueued: list[MotionDesire] = []
+    em = _make_emitter(clock=clock, enqueued=enqueued)
+    em.note_activity()                                 # not seeded: no-op
+    em.step()                                          # still only seeds
+    assert enqueued == []

@@ -60,6 +60,9 @@ def desires_path(tmp_path, monkeypatch):
      {"verb": live_contracts.VERB_KILL_MOTORS}),
     ("/control/terminate_conversation", live_contracts.VERB_TERMINATE_CONV,
      {"verb": live_contracts.VERB_TERMINATE_CONV}),
+    # Issue #54 — the explicit e-stop re-enable.
+    ("/control/enable_motors", live_contracts.VERB_ENABLE_MOTORS,
+     {"verb": live_contracts.VERB_ENABLE_MOTORS}),
     ("/guard/enter", live_contracts.VERB_ENTER_GUARD,
      {"verb": live_contracts.VERB_ENTER_GUARD}),
     ("/guard/exit", live_contracts.VERB_EXIT_GUARD,
@@ -88,6 +91,7 @@ def test_sleep_does_not_force_listening_on(client, verbs, monkeypatch):
 @pytest.mark.parametrize("path", [
     "/sleep", "/wake",
     "/control/terminate_motors", "/control/terminate_conversation",
+    "/control/enable_motors",
     "/guard/enter", "/guard/exit",
 ])
 def test_route_500s_when_contract_write_fails(client, write_fails, path):

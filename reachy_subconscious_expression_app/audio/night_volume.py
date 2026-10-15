@@ -19,6 +19,9 @@ Design (M58.1, the substrate):
 - The apply is skipped when the level is already where it should be, and
   the phase transition is tracked in the same JSON file so a process
   restart mid-night doesn't re-dim (or worse, "restore" a wrong level).
+- While a conversation is live (``chat_active_fn``, defaulting to the
+  conversation heartbeat), night dim is skipped so chat can hold the
+  speaker at 100%. Outside chat, a drifted-high PCM is re-dimmed.
 - Belt-and-braces try/except everywhere — the scheduler must never take
   down the body service (same contract as auto_quiet / power / watchdog).
 
@@ -189,11 +192,25 @@ class NightVolumeScheduler:
     # with the seconds until the window end to (re)open a notification quiet
     # window while in the night phase. None => notification-hold is not wired.
     quiet_fn: Callable[[float], None] | None = None
+    # When True, an active conversation owns the speaker at 100%. Night dim
+    # must not pull it back down; chat exit restores the pre-chat (night) level.
+    chat_active_fn: Callable[[], bool] | None = None
 
     def __post_init__(self) -> None:
         self._ctl = self.controller or VolumeController()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def _chat_active(self) -> bool:
+        """True while a conversation is live (chat owns the speaker at 100%)."""
+        fn = self.chat_active_fn
+        if fn is None:
+            return False
+        try:
+            return bool(fn())
+        except Exception:
+            log.debug("night-volume: chat_active_fn failed", exc_info=True)
+            return False
 
     @staticmethod
     def _sfx_master_muted() -> bool:
@@ -256,7 +273,20 @@ class NightVolumeScheduler:
                           exc_info=True)
 
         if night and applied != "night":
-            # day → night: remember the day level, then dim.
+            # day → night: remember the day level, then dim — unless a live chat
+            # owns the speaker at 100%. Record the phase so we don't retry every
+            # tick; chat exit restores the pre-chat (night) level itself.
+            if self._chat_active():
+                current = self._ctl.current_percent()
+                if current is not None:
+                    state["pre_night_volume"] = current
+                state["applied_phase"] = "night"
+                _write_state_file(state)
+                log.info(
+                    "night-volume: skipped dim — chat active (pre_night=%s)",
+                    state.get("pre_night_volume"),
+                )
+                return "skipped-chat"
             muted = self._sfx_master_muted()
             if muted:
                 # PCM is 0% under mute-all — true day level is the SFX latch.
@@ -290,6 +320,11 @@ class NightVolumeScheduler:
             return "dimmed"
 
         if not night and applied == "night":
+            # Sleep lock (docs/SLEEP_LOCK.md): never RAISE the mixer (PCM and
+            # PCM,1) while the robot is asleep — defer the morning restore
+            # (phase stays "night") until it is awake again.
+            if _robot_sleeping():
+                return "deferred-sleeping"
             # night → day: restore the stored day level.
             restore = state.get("pre_night_volume")
             try:
@@ -315,6 +350,23 @@ class NightVolumeScheduler:
             log.info("night-volume: restored day level %d%%", restore)
             return "restored"
 
+        # Already in the right phase. During a live chat never pull the speaker
+        # down; the chat re-assert loop holds 100%. Outside chat, if PCM has
+        # drifted above the night target (e.g. a chat restored poorly), re-dim.
+        if night and applied == "night" and not self._chat_active():
+            cur = self._ctl.current_percent()
+            target = int(cfg["volume_pct"])
+            if cur is not None and cur > target + 2:
+                if self._sfx_master_muted():
+                    return "noop"
+                ok = self._ctl.set_percent(target)
+                if ok:
+                    log.info(
+                        "night-volume: re-dimmed to %d%% (was %s, chat not active)",
+                        target, cur,
+                    )
+                    return "re-dimmed"
+                return "dim-failed"
         return "noop"
 
     @staticmethod
@@ -366,6 +418,18 @@ class NightVolumeScheduler:
             t.join(timeout=2.0)
 
 
+def _robot_sleeping() -> bool:
+    """True iff the guardian publishes SLEEPING (best-effort; False on any
+    read problem so day restore is never wedged by a missing file)."""
+    try:
+        from ..core.live_contracts import read_guardian_state
+        gs = read_guardian_state()
+        return bool(isinstance(gs, dict)
+                    and str(gs.get("state") or "").upper() == "SLEEPING")
+    except Exception:
+        return False
+
+
 def _open_notification_quiet(seconds: float) -> None:
     """Open/refresh a notification quiet window (lazy import keeps the audio
     module decoupled from the notifications package)."""
@@ -373,11 +437,32 @@ def _open_notification_quiet(seconds: float) -> None:
     set_quiet_window(seconds)
 
 
+def _conv_is_active() -> bool:
+    """True while a conversation owns the speaker.
+
+    Prefer the conv-alive heartbeat (inject reader). Also treat a fresh
+    conversation-activity stamp as live so night dim stays skipped when the
+    local pipeline is chatting but CONV_ALIVE was slow to appear (Refs #53).
+    """
+    try:
+        from ..agents.completion_handler import CONV_ALIVE_MAX_AGE_S, conv_app_is_active
+        if conv_app_is_active():
+            return True
+        from ..conscious.conv_activity import conversation_activity_age_s
+        return conversation_activity_age_s() <= CONV_ALIVE_MAX_AGE_S
+    except Exception:
+        return False
+
+
 def spawn_default_scheduler() -> NightVolumeScheduler:
     """Construct from env/file config + start the daemon thread.
 
     Wires the notification-hold seam so that, when ``quiet_notifications`` is on,
-    the night phase also batches notifications until morning."""
-    sched = NightVolumeScheduler(quiet_fn=_open_notification_quiet)
+    the night phase also batches notifications until morning. Also skips dimming
+    while a conversation is live (chat owns the speaker at 100%)."""
+    sched = NightVolumeScheduler(
+        quiet_fn=_open_notification_quiet,
+        chat_active_fn=_conv_is_active,
+    )
     sched.start()
     return sched

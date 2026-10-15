@@ -57,6 +57,7 @@ from .conv_introspection_tool import (
 from .conv_prompt import install_prompt_filter, remove_prompt_filter
 from .conv_silence_tool import install_silence_tool, remove_silence_tool
 from .conv_sleep_tool import install_sleep_tool, remove_sleep_tool
+from .conv_settings_tool import install_settings_tools, remove_settings_tools
 from .conv_guard_tool import install_enter_guard_tool, remove_enter_guard_tool
 from .conv_ping_tool import install_ping_tool, remove_ping_tool
 from .conv_saas_upgrade_tool import (
@@ -118,6 +119,42 @@ def _llm_saas_desired() -> bool:
     return (os.environ.get("CONVERSATION_BACKEND") or "").lower().strip() in ("openai", "gemini", "local")
 
 
+def _apply_wake_openai_realtime() -> bool:
+    """Point THIS session at OpenAI Realtime when the live wake-word asks for it.
+
+    Returns True when the env was switched. Needs ``REACHY_OPENAI_REALTIME_KEY``
+    (never ``OPENAI_API_KEY`` -- that is the LAN LiteLLM key). Without a key the
+    wake is NOT lost: we warn and let the robot-wide backend answer.
+    """
+    try:
+        from ..wakewords import pipeline_map
+        pipe = pipeline_map.current_pipeline()
+        if pipe.conversation != pipeline_map.CONVERSATION_OPENAI:
+            return False
+        key = pipeline_map.realtime_key()
+        if not key:
+            log.warning(
+                "wake pipeline asks for OpenAI Realtime but "
+                "REACHY_OPENAI_REALTIME_KEY is unset -- using the robot-wide backend")
+            return False
+        os.environ["OPENAI_API_KEY"] = key
+        # LiteLLM base URLs would send the real key to the LAN proxy.
+        os.environ.pop("OPENAI_BASE_URL", None)
+        os.environ.pop("OPENAI_API_BASE", None)
+        if pipe.realtime_model:
+            os.environ["MODEL_NAME"] = pipe.realtime_model
+        else:
+            os.environ.pop("MODEL_NAME", None)
+        os.environ["CONVERSATION_BACKEND"] = "openai"
+        os.environ["BACKEND_PROVIDER"] = "openai"
+        log.info("wake pipeline: OpenAI Realtime for this session (model=%s)",
+                 pipe.realtime_model or "default")
+        return True
+    except Exception:
+        log.exception("wake pipeline OpenAI override failed -- using robot-wide backend")
+        return False
+
+
 def prepare_hf_conv_environment() -> dict[str, str | None]:
     """Top-level prepare: sanitize OPENAI_* env, force HF_TOKEN/BACKEND/CONVERSATION_BACKEND,
     and bind our HuggingFaceRealtimeHandler into the stock openai_realtime module.
@@ -138,9 +175,15 @@ def prepare_hf_conv_environment() -> dict[str, str | None]:
     for k in list(os.environ.keys()):
         if k.startswith("OPENAI_"):
             snapshot[k] = os.environ.get(k)
-    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND", "MODEL_NAME"):
         if k not in snapshot:
             snapshot[k] = os.environ.get(k)
+
+    # Per-wake-word pipeline (wakewords.pipeline_map): the summoned agent may
+    # ask for OpenAI Realtime for this session. Takes precedence over the
+    # robot-wide backend; the managed session restores the env afterwards.
+    if _apply_wake_openai_realtime():
+        return snapshot
 
     saas_backend = None
     try:
@@ -242,9 +285,9 @@ def managed_hf_conv_session():
     # _load exceptions etc). OPENAI_* grief is removed only inside prepare.
     pre_snapshot: dict[str, str | None] = {}
     for k in list(_os.environ.keys()):
-        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+        if k.startswith("OPENAI_") or k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND", "MODEL_NAME"):
             pre_snapshot[k] = _os.environ.get(k)
-    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND"):
+    for k in ("BACKEND_PROVIDER", "HF_TOKEN", "CONVERSATION_BACKEND", "MODEL_NAME"):
         pre_snapshot.setdefault(k, None)
 
     snapshot = None
@@ -651,6 +694,10 @@ class ConvManager:
                 # audio_control tool (Issue #16) — volume & SFX toggle + query.
                 self._audio_tool_token = install_audio_tool()
 
+                # Issue #65 — voice self-configuration (rest/sleep times, noise
+                # wake, wake-word listening, volume preference, report).
+                self._settings_tools_token = install_settings_tools()
+
                 # M60 — give the conv model READ-ONLY introspection over its own body.
                 # Since M79 all body language comes from the subconscious in a separate
                 # process, so the model can't answer "what was that dance?" / "how are
@@ -799,6 +846,7 @@ class ConvManager:
                 remove_guide_tool(getattr(self, "_guide_tool_token", None))
                 remove_introspection_tool(
                     getattr(self, "_introspection_tool_token", None))
+                remove_settings_tools(getattr(self, "_settings_tools_token", None))
                 remove_audio_tool(getattr(self, "_audio_tool_token", None))
                 remove_silence_tool(getattr(self, "_silence_tool_token", None))
                 remove_camera_tool(getattr(self, "_camera_tool_token", None))

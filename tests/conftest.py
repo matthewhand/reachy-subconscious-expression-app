@@ -11,6 +11,7 @@ enforcement opt in by monkeypatching the env vars.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -58,6 +59,42 @@ def _isolate_announce_marker(monkeypatch, tmp_path):
     monkeypatch.setenv(
         "REACHY_ANNOUNCE_MARKER_FILE", str(tmp_path / "announce-last.ts")
     )
+
+
+_REAL_STATE_DIR = (
+    Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+    / "reachy"
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_persistent_state_paths(monkeypatch, tmp_path):
+    """Issue #64/#67 — no test may read or write the operator's real
+    ``~/.local/state/reachy``.
+
+    Many modules bind ``persistent_path(...)`` constants at IMPORT time
+    (``listening.LISTENING_FILE``, ``active_mode``, ...), so an env var set now
+    cannot redirect them. Walk the loaded app modules and re-point every module
+    level ``Path`` that lives under the real state dir into this test's tmp
+    dir. (A robot-side test run that toggled ``listening`` once left the live
+    wake word disarmed for days.) Also sets ``XDG_STATE_HOME`` so anything
+    resolved lazily is redirected too.
+    """
+    import sys
+    st = tmp_path / "xdg-state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(st))
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "user-settings.json"))
+    real = str(_REAL_STATE_DIR)
+    for name, mod in list(sys.modules.items()):
+        if not name.startswith("reachy_subconscious_expression_app") or mod is None:
+            continue
+        try:
+            items = list(vars(mod).items())
+        except Exception:
+            continue
+        for attr, val in items:
+            if isinstance(val, Path) and str(val).startswith(real):
+                monkeypatch.setattr(mod, attr, st / "reachy" / val.name, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -144,6 +181,31 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-at-request.json"))
     monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "camera-frame.jpg"))
     monkeypatch.setenv("REACHY_CONV_ALIVE_FILE", str(tmp_path / "conv-alive"))
+    # Issue #54 — sleep()/kill_motors()/the subconscious now always publish
+    # motor rest/wake; never clobber the live robot's motor-state contract.
+    monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "motor-state.json"))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_wave_to_chat(monkeypatch, tmp_path):
+    """Issue #48 — keep wave-to-chat hermetic: its persistent toggle file goes
+    to tmp, and the pose estimator can never find the robot's real
+    ``yolov8n-pose.pt`` (so a test that runs the guardian loop with a fake
+    camera never loads torch/ultralytics). Tests opt in with an injected
+    estimator or their own ``REACHY_POSE_WEIGHTS``."""
+    from reachy_subconscious_expression_app.behaviours import wave_to_chat
+    from reachy_subconscious_expression_app.guard import pose
+    monkeypatch.setattr(wave_to_chat, "WAVE_TO_CHAT_FILE", tmp_path / "wave-to-chat")
+    monkeypatch.setattr(pose, "_KNOWN_LOCATIONS", ())
+    monkeypatch.delenv("REACHY_POSE_WEIGHTS", raising=False)
+    monkeypatch.setattr(pose, "_shared", None)
+    monkeypatch.setattr(pose, "_wakeword_coexist", False)
+    # The wave hello waits for the live chat session in a background thread;
+    # under test, check once synchronously so no thread outlives the
+    # tmp-path monkeypatches (it must never write the live conv inbox).
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    monkeypatch.setattr(Guardian, "WAVE_HELLO_TIMEOUT_S", 0.0)
+    monkeypatch.setattr(Guardian, "CHAT_LIVE_TIMEOUT_S", 0.0)
 
 
 @pytest.fixture(autouse=True)
@@ -294,6 +356,22 @@ def _isolate_credentials_env_file(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _onboard_stt_unavailable_by_default(monkeypatch):
+    """On-board STT (faster-whisper) is installed on the robot: never load the
+    real model in tests. Default to an instance that reports unavailable, so
+    LOCAL_STT_MODE=auto falls through to the (mocked) remote path exactly as
+    before; on-board tests inject their own fake loader."""
+    from reachy_subconscious_expression_app.conversation import onboard_stt
+
+    def _no_model(*_a, **_k):
+        raise RuntimeError("on-board STT disabled in tests")
+
+    monkeypatch.setattr(onboard_stt, "_shared",
+                        onboard_stt.OnboardWhisper("test", loader=_no_model))
+    monkeypatch.delenv(onboard_stt.MODE_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_conv_inject_and_pre_prompt_files(monkeypatch, tmp_path):
     """Redirect the conv-inject inbox, conv-alive heartbeat and M21.5
     pre-prompt store into the test's tmp dir (M20 reader close-out).
@@ -401,3 +479,27 @@ def _reset_feature_budget():
     feature_budget.reset()
     yield
     feature_budget.reset()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_sleep_lock_and_amp(monkeypatch, tmp_path):
+    """Sleep lock + speaker-amp (docs/SLEEP_LOCK.md) hermeticity.
+
+    * The lock file resolves to the XDG state dir by default — a test calling
+      ``Guardian.sleep()`` must never lock the LIVE robot (nor be blocked by a
+      live lock). Redirect it per-test.
+    * The behaviour is default-ON in production; most of the suite predates it
+      and does sleep → wake-word → wake round-trips, so it is OFF here. The
+      sleep-lock tests opt back in (``monkeypatch.delenv``/``setenv``).
+    * The amp control (``PCM,1``) is disabled so no test shells out to amixer
+      on a real card; amp tests inject a fake runner and re-enable it.
+    """
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_FILE", str(tmp_path / "sleep-lock"))
+    monkeypatch.setenv("REACHY_SLEEP_LOCK", "off")
+    # Persisted e-stop latch: a test calling kill_motors must never latch the
+    # LIVE robot (nor boot into a stale latch). Same XDG dir as the lock.
+    monkeypatch.setenv("REACHY_ESTOP_LATCH_FILE", str(tmp_path / "motor-estop"))
+    # Never ask a real daemon for its motor mode (localhost:8000) from tests.
+    monkeypatch.setenv("REACHY_DAEMON_MOTORS_URL", "off")
+    monkeypatch.setenv("REACHY_AMP_CONTROL", "none")
+    monkeypatch.setenv("REACHY_AMP_PRE_SLEEP_FILE", str(tmp_path / "amp-pre-sleep"))

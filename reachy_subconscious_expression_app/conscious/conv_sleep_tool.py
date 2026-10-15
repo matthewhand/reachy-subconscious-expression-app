@@ -43,7 +43,12 @@ _DESCRIPTION = (
     "the user says goodbye, asks you to sleep, stop, power down, or otherwise "
     "clearly wants to end the conversation. The robot plays a short goodbye, "
     "powers down its motors, and waits for its wake word to be summoned again. "
-    "Say a brief goodbye to the user before or as you call this."
+    "Say a brief goodbye to the user before or as you call this. By default "
+    "this is a plain sleep: the wake word (or a loud sound, which only brings "
+    "the robot to a resting statue) brings it back. Set lock=true ONLY when the "
+    "user explicitly asks to lock sleep or says not to wake until they say so; "
+    "a locked robot ignores wake words until the user says 'unlock sleep' (after "
+    "a wake word) or 'wake up for real'."
 )
 
 _PARAMETERS_SCHEMA: Dict[str, Any] = {
@@ -52,13 +57,18 @@ _PARAMETERS_SCHEMA: Dict[str, Any] = {
         "reason": {
             "type": "string",
             "description": "Short reason for sleeping, e.g. 'user said goodbye'.",
-        }
+        },
+        "lock": {
+            "type": "boolean",
+            "description": ("True only on an explicit request to lock sleep "
+                            "('lock sleep', 'don't wake until I say'). Default false."),
+        },
     },
     "required": [],
 }
 
 
-def _default_sleep_signal(reason: str) -> bool:
+def _default_sleep_signal(reason: str, lock: bool = False) -> bool:
     """Signal the guardian to sleep via the shared control channel.
 
     Reuses ``write_guardian_request(VERB_SLEEP)`` — the same file-backed verb
@@ -69,8 +79,12 @@ def _default_sleep_signal(reason: str) -> bool:
     """
     from ..core import live_contracts
 
-    log.info("go_to_sleep: writing guardian sleep verb (reason=%s)", reason)
-    return live_contracts.write_guardian_request(live_contracts.VERB_SLEEP)
+    # Issue #62: ``sleep:plain`` = no sleep lock (the voice default);
+    # ``sleep:lock`` only on an explicit user request to lock.
+    log.info("go_to_sleep: writing guardian sleep verb (reason=%s, lock=%s)",
+             reason, lock)
+    return live_contracts.write_guardian_request(
+        live_contracts.VERB_SLEEP, arg="lock" if lock else "plain")
 
 
 class GoToSleepTool:
@@ -99,12 +113,21 @@ class GoToSleepTool:
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
         reason = str(kwargs.get("reason") or "model requested sleep")
+        lock = kwargs.get("lock") is True or str(kwargs.get("lock")).lower() == "true"
         try:
-            ok = self._sleep_signal(reason)
+            ok = (self._sleep_signal(reason, lock=True) if lock
+                  else self._sleep_signal(reason))
         except Exception:
             log.exception("go_to_sleep: sleep signal raised")
             return {"status": "error", "detail": "could not signal sleep"}
         if ok:
+            if lock:
+                return {
+                    "status": "sleeping_locked",
+                    "detail": ("Going to sleep and locking: I will ignore wake "
+                               "words until you say a wake word and then "
+                               "'unlock sleep', or 'wake up for real'."),
+                }
             return {
                 "status": "sleeping",
                 "detail": "Going to sleep now — say the wake word to bring me back.",

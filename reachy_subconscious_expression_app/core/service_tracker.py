@@ -66,7 +66,8 @@ class ServiceTracker:
         # 1. Network TTS
         from ..tts.engines import resolve_network_env, NETWORK_URL_ENV, NETWORK_MODEL_ENV
         tts_url = resolve_network_env(NETWORK_URL_ENV) or "http://10.0.0.36:18080/v1"
-        tts_model = resolve_network_env(NETWORK_MODEL_ENV) or "breeze"
+        from ..tts.network_config import normalize_tts_model
+        tts_model = normalize_tts_model(resolve_network_env(NETWORK_MODEL_ENV))
         self._register(
             "network_tts",
             "Network TTS (Breeze)",

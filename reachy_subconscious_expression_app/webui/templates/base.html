@@ -98,7 +98,10 @@
       var mode = "active";
       try { mode = new URLSearchParams(location.search).get("mode") || "active"; } catch (e) {}
       if (mode === "guard") return "guard";
-      return "puppet";
+      // Issue #66: a phone's first visit used to default to the Puppet pane,
+      // which covered the Sleep/Modes panel of a sleeping Reachy. No exclusive
+      // pane by default; the mode (Active/Guard) opens its own pane on sync.
+      return "none";
     }
     function paintFocus(name) {
       setFocus(name || "none");
@@ -369,7 +372,7 @@
         const b = await r.json().catch(() => ({}));
         this.killMsg = (r.ok && b.ok !== false)
           ? (this.wsConnected
-              ? 'E-stop requested · awaiting motors rest · wake/Active clears'
+              ? 'E-stop requested · awaiting motors rest · Re-enable motors to clear'
               : 'E-stop requested · offline — may not run until guardian is up')
           : ('failed: ' + (b.error || r.status || '?'));
         // Prefer error styling until we see motors_at_rest (request ≠ kill confirmed)
@@ -378,6 +381,27 @@
           clearTimeout(this._killPendingT);
           this._killPendingT = setTimeout(() => { this.killPending = false; }, 15000);
         }
+      } catch (e) { this.killMsg = 'failed: ' + e; }
+      finally {
+        this.killBusy = false;
+        setTimeout(() => { this.killMsg = null; }, 20000);
+      }
+    },
+    /* Issue #54 — the e-stop is a sticky latch: wake / Active no longer
+       clear it. This is the explicit operator re-enable. */
+    estopLatched() {
+      try { return !!(this.wsState && this.wsState.guardian && this.wsState.guardian.motor_estop); }
+      catch (e) { return false; }
+    },
+    async enableMotors() {
+      this.killBusy = true; this.killMsg = null;
+      try {
+        const r = await this._fetch('/control/enable_motors', { method: 'POST' });
+        const b = await r.json().catch(() => ({}));
+        this.killMsg = (r.ok && b.ok !== false)
+          ? 'Re-enable requested · motors energise on next move'
+          : ('failed: ' + (b.error || r.status || '?'));
+        this.killPending = false;
       } catch (e) { this.killMsg = 'failed: ' + e; }
       finally {
         this.killBusy = false;
@@ -415,8 +439,21 @@
     wakeArmedSpoken() {
       return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
     },
+    /* Issue #59 — the header strip reflects the LIVE detector, not just the
+       'listening' master switch: never say 'listening' while the guardian
+       reports the wake word disarmed or the e-stop is latched. */
+    wakeLiveNow() {
+      if (!this.wakeListeningShown()) return false;
+      if (this.estopLatched()) return false;
+      const g = this.wsState && this.wsState.guardian;
+      if (g && g.wake_word_armed === false) return false;
+      // Issue #64 — a sleep-locked Reachy ignores wake words, so the strip
+      // must not claim it is listening.
+      if (g && g.sleep_locked === true) return false;
+      return true;
+    },
     wakeListeningText() {
-      if (!this.wakeListeningShown()) return '';
+      if (!this.wakeLiveNow()) return '';
       const words = this.wakeArmedSpoken();
       if (!words.length) return 'listening';
       return 'listening · ' + words.join(', ');
@@ -424,6 +461,10 @@
     wakeListeningTitle() {
       const words = this.wakeArmedSpoken();
       if (!this.wakeListeningShown()) return 'Wake-word off';
+      if (this.estopLatched()) return 'Wake-word off — e-stop latched';
+      const gg = this.wsState && this.wsState.guardian;
+      if (gg && gg.sleep_locked === true) return 'Sleep locked — wake words ignored';
+      if (!this.wakeLiveNow()) return 'Wake-word not armed';
       if (!words.length) return 'Listening for wake words';
       return 'Listening for: ' + words.join(', ');
     },
@@ -992,7 +1033,7 @@
               x-show="personaName() || (wsState && wsState.signals && wsState.signals.current_state)">
           <span class="brand__persona" x-text="personaName() || '—'"></span>
           <span class="brand__listen" data-testid="brand-listening"
-                x-show="wakeListeningShown()" x-cloak
+                x-show="wakeLiveNow()" x-cloak
                 :title="wakeListeningTitle()"
                 x-text="wakeListeningText()">listening</span>
         </span>
@@ -1261,6 +1302,12 @@
         <span class="estop-label-full" x-text="killBusy ? '…' : 'E-STOP'"></span>
         <span class="estop-label-short" aria-hidden="true" x-text="killBusy ? '…' : 'E-STOP'"></span>
       </button>
+      <button type="button" class="btn"
+              data-testid="topbar-enable-motors"
+              x-show="estopLatched()" x-cloak
+              :disabled="killBusy"
+              @click="enableMotors()"
+              title="Lift the e-stop latch (wake / Active do not)">Re-enable motors</button>
       <span class="estop-msg" role="status" aria-live="assertive"
             x-show="killMsg" x-cloak x-text="killMsg"
             :class="(killMsg && (killMsg.indexOf('fail') >= 0 || killMsg.indexOf('offline') >= 0 || killPending)) ? 'estop-msg--err' : 'estop-msg--ok'"></span>
@@ -1313,7 +1360,7 @@
       </template>
       <template x-if="motorsAtRestChip()">
         <span class="chip chip--estop" data-testid="topbar-estop-latch"
-              title="Motors de-energized (e-stop or nap) — wake or Active re-energizes">motors off</span>
+              :title="estopLatched() ? 'E-stop latched — Re-enable motors to clear' : 'Motors de-energized (nap / Statue rest) — wake, wave or Active re-energizes'">motors off</span>
       </template>
     </div>
   </header>

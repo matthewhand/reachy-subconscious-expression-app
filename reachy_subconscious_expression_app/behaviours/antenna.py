@@ -49,11 +49,16 @@ RIGHT = 1
 REST_ANGLE = 0.0  # both antennas down/neutral
 ANTENNA_MOTOR_IDS = ("left_antenna", "right_antenna")
 
-# Kill switch: skip ALL antenna motor commands and drop XL330 torque.
-# The persistent /antenna toggle is ignored while this is True — rest-hold
-# set_target was hunting the servos (the "weird vibrating"). Flip to False
-# once the root cause is known.
-HARD_DISABLE = True
+# Kill switch for ALL antenna motor commands + XL330 torque drop.
+# Was True while the root cause of the servo "weird vibrating" was unknown:
+# rest-hold ``set_target(antennas=0)`` keeps torque on and hunts the XL330s.
+# That root cause is FIXED — the rest path now torque-offs the antennas
+# (``release_antennas``) instead of holding a pose, and pose updates are
+# deadbanded (``POSE_DEADBAND_RAD``) with an adaptive poll (5 s moving /
+# 20 s holding) so a held pose is never continuously poked. The persistent
+# /antenna toggle still gates every write (default OFF; opt in from the
+# dashboard or ``set_enabled(True)``).
+HARD_DISABLE = False
 
 
 # ---- toggle (persistent, default-on) ------------------------------------
@@ -142,6 +147,26 @@ def filter_target_kwargs(kwargs: dict) -> dict:
     return out
 
 
+# Positional index of ``body_yaw`` in SDK ``goto_target(head, antennas,
+# duration, method, body_yaw)``.
+_GOTO_BODY_YAW_POS = 4
+
+
+def keep_body_yaw_kwargs(args: tuple, kwargs: dict) -> dict:
+    """Issue #54 — default ``body_yaw`` to None (keep the torso) on gotos.
+
+    SDK ``goto_target`` defaults ``body_yaw=0.0``, so every head-only or
+    antenna-only goto (nudges, head level, pitch corrections, the SDK's own
+    wake_up/goto_sleep home moves) silently re-centred the torso — the
+    "body yank". Callers that mean centre pass ``body_yaw=0.0`` explicitly.
+    """
+    if "body_yaw" in kwargs or len(args) > _GOTO_BODY_YAW_POS:
+        return kwargs
+    out = dict(kwargs)
+    out["body_yaw"] = None
+    return out
+
+
 def gate_reachy(reachy, *, hold_rest: bool = False):
     """Wrap motor writes so antenna joints are skipped.
 
@@ -170,7 +195,8 @@ def gate_reachy(reachy, *, hold_rest: bool = False):
             reachy._antenna_ungated_set_target = orig_set
         if callable(orig_goto):
             def goto_target(*args, **kwargs):
-                return orig_goto(*args, **filter_target_kwargs(kwargs))
+                return orig_goto(*args, **keep_body_yaw_kwargs(
+                    args, filter_target_kwargs(kwargs)))
             reachy.goto_target = goto_target
             reachy._antenna_ungated_goto_target = orig_goto
         # play_move evaluates frames then calls this — not set_target(antennas=).

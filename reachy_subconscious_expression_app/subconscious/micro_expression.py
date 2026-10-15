@@ -233,6 +233,19 @@ class MicroExpressionEmitter:
         # and means the interval is measured from when stepping actually began.
         self._last: float | None = None
 
+    def note_activity(self, when: float | None = None) -> None:
+        """A desire just finished playing: restart the quiet-gap clock.
+
+        Motor-whine fix: the interval used to run from the previous FIRE, so
+        a 3-6 s recorded clip left only ~5 s of stillness before the next one
+        (live: motors streaming ~45% of every chat). Anchoring on the end of
+        the last motion makes the interval a real quiet gap. Never raises."""
+        try:
+            if self._last is not None:
+                self._last = self._now() if when is None else float(when)
+        except Exception:
+            log.debug("micro-expression note_activity failed", exc_info=True)
+
     def _mood_aware(self) -> bool:
         """Is the mood-aware pick path enabled? A broken gate reads as OFF."""
         try:
@@ -290,6 +303,8 @@ class MicroExpressionEmitter:
             if self._suppressed_fn():
                 return
             if not self._queue_idle_fn():
+                # Something is queued / playing: the quiet gap starts after it.
+                self._last = now
                 return
             if (now - self._last) < _interval_s():
                 return

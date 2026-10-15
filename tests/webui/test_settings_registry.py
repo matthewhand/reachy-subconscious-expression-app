@@ -606,7 +606,27 @@ def test_section_assignment_is_the_documented_mapping():
     assert by_section["behaviour"] == {
         "autosleep", "notify_batch_summary_llm", "notify_interpret_mode",
         "notify_intro_pool", "boot_announce", "notify_expression", "idle_mode",
-        "active_mode", "micro_expr_mood",
+        "active_mode", "wave_to_chat", "micro_expr_mood",
     }
     assert by_section["integrations"] == {"mcp_in_conversation"}
     assert by_section["display"] == {"hud_2d", "topbar_thumb"}
+
+
+# ---- wave_to_chat (issue #48) -----------------------------------------------
+
+def test_wave_to_chat_in_snapshot_default_on():
+    s = next(x for x in reg.snapshot() if x["key"] == "wave_to_chat")
+    assert s["value"] == {"enabled": True, "cooldown_s": 30.0, "min_waves": 1}
+    assert [f["name"] for f in s["fields"]] == ["enabled", "cooldown_s", "min_waves"]
+    assert s["section"] == "behaviour"
+
+
+def test_wave_to_chat_put_roundtrip_and_validation():
+    s = reg.by_key("wave_to_chat")
+    ok, err = s.put({"enabled": False, "cooldown_s": 45, "min_waves": 3})
+    assert ok, err
+    assert s.get() == {"enabled": False, "cooldown_s": 45.0, "min_waves": 3}
+    assert s.put({})[0] is False
+    assert s.put({"cooldown_s": -1})[0] is False
+    assert s.put({"min_waves": "x"})[0] is False
+    assert s.get()["cooldown_s"] == 45.0

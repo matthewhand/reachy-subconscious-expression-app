@@ -863,6 +863,11 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     personaList: [],
     personaListErr: null,
     guardEngaged: false,
+    sleepLocked: false,
+    // Issue #59 follow-up: live guardian e-stop / wake-word-armed, so the
+    // Sleep panel never invites a wake word that cannot work.
+    estopLatchedLive: false,
+    wakeArmedLive: null,
     guardStreamKey: 0,
     guardStreamErr: false,
     guardLatest: null,
@@ -991,7 +996,15 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         ov.set('puppet', true, { auto: true });
         return;
       }
-      if (m === 'sleep') ov.set('modes', true, { auto: true });
+      if (m === 'sleep') {
+        // Issue #66: leaving Active for Sleep must not leave the Puppet pane
+        // covering the Sleep panel (compact layout shows one exclusive pane).
+        if (this.puppetToolsOpen || ov.focus() === 'puppet') {
+          this.puppetToolsOpen = false;
+          ov.set('puppet', false, { auto: true });
+        }
+        ov.set('modes', true, { auto: true });
+      }
       else if (m === 'guard') ov.set('guard', true, { auto: true });
       else if (m === 'active' && !dismiss) {
         this.puppetToolsOpen = true;
@@ -1215,7 +1228,12 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       };
     },
     selectView(v) {
-      if (v !== 'glance' && v !== 'watch' && v !== 'guard' && v !== 'puppet') return;
+      // Issue #54: statue / animated / chat are Active-mode pad views too.
+      // They were missing here, so the Animated + Chat buttons were ignored
+      // and selectMode('active') snapped padView back to 'statue' (posting
+      // wake:statue — which also hung up a live chat).
+      const views = ['glance', 'watch', 'guard', 'puppet', 'statue', 'animated', 'chat'];
+      if (!views.includes(v)) return;
       this.padView = v;
       try { document.documentElement.setAttribute('data-pad-view', v); } catch (e) {}
       if (v === 'glance' || v === 'watch') {
@@ -1312,6 +1330,16 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
               || (st.guard_frame && st.guard_frame.engaged != null)
               || (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'guard_mode_engaged')))) {
         this.guardEngaged = !!gFromState;
+      }
+      // Sleep lock (docs/SLEEP_LOCK.md): asleep until a deliberate wake.
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'sleep_locked')) {
+        this.sleepLocked = !!st.guardian.sleep_locked;
+      }
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'motor_estop')) {
+        this.estopLatchedLive = !!st.guardian.motor_estop;
+      }
+      if (st.guardian && Object.prototype.hasOwnProperty.call(st.guardian, 'wake_word_armed')) {
+        this.wakeArmedLive = st.guardian.wake_word_armed;
       }
       const live = this.modeFromLive(st);
       if (live === 'sleep') this.guardEngaged = false;
@@ -1476,6 +1504,10 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       const a = (this.wakeArmed || []).length;
       const t = this.wakeModels().length;
       if (!t && !a) return this.wakeBusy ? ' · loading…' : '';
+      // Issue #66: never claim "listening" while the lock or the master
+      // switch means the words are ignored.
+      if (this.sleepLocked) return ' · ' + a + ' of ' + t + ' armed, ignored while locked';
+      if (this.wakeListening === false) return ' · ' + a + ' of ' + t + ' armed, listening is off';
       return ' · listening for ' + a + ' of ' + t;
     },
     wakeWordSpoken(n) {
@@ -1484,6 +1516,16 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     wakeArmedSpoken() {
       return (this.wakeArmed || []).map((n) => this.wakeWordSpoken(n));
     },
+    // Issue #59 follow-up: why a sleeping Reachy will NOT answer a wake word
+    // ('' when it will). E-stop wins, then the sleep lock, then a disarmed /
+    // switched-off listener — the Sleep panel shows this instead of
+    // "say okay nabu".
+    sleepWakeBlockedText() {
+      if (this.estopLatchedLive) return 'asleep — motors e-stopped; re-enable motors to clear';
+      if (this.sleepLocked) return 'asleep — locked';
+      if (!this.wakeListening || this.wakeArmedLive === false) return 'asleep — silent until Active';
+      return '';
+    },
     wakeArmedPhrase() {
       const w = this.wakeArmedSpoken();
       if (!w.length) return 'a wake word';
@@ -1491,11 +1533,19 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       if (w.length === 2) return w[0] + ' or ' + w[1];
       return w.slice(0, -1).join(', ') + ', or ' + w[w.length - 1];
     },
+    // Button text stays a short state label so the toggle matches its
+    // neighbours; the full armed phrase list lives in wakeListeningButtonTitle()
+    // (title tooltip + aria-label).
     wakeListeningButtonLabel() {
-      if (!this.wakeListeningShown()) return 'Wake off';
+      return this.wakeListeningShown() ? 'Listening' : 'Wake words off';
+    },
+    wakeListeningButtonTitle() {
+      if (this.wakeLockedByChat()) return 'Wake words off while in chat';
+      if (!this.wakeListeningShown()) return 'Wake words off — click to listen';
+      if (this.sleepLocked) return 'Wake words are on but ignored while sleep is locked — say a wake word, then \'unlock sleep\', or tap Active';
       const w = this.wakeArmedSpoken();
-      if (!w.length) return 'Listening';
-      return 'Listening · ' + w.join(', ');
+      if (!w.length) return 'Listening for wake words — click to stop';
+      return 'Listening for: ' + w.join(', ') + ' — click to stop';
     },
     _syncHudWakeArmed() {
       try {

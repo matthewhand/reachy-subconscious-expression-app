@@ -65,6 +65,10 @@ def register(app) -> None:
         Also pushes a small ``header`` block (persona / voice engine /
         quiet-mode) so the global header chips can stay live without a
         second polling loop. Each sub-block is isolated via `_safe()`."""
+        # Issue #56 (C3): live state / joints are family-tier (cookie, bearer
+        # header or ?token= on the handshake).
+        if not await S._auth.authorize_websocket(ws, "family"):
+            return
         await ws.accept()
         log.info("ws client connected")
         try:
@@ -114,6 +118,10 @@ def register(app) -> None:
         without starving live head motion. Missing/offline joints →
         ``joint_positions: null`` (widget keeps last pose / neutral).
         """
+        # Issue #56 (C3): live state / joints are family-tier (cookie, bearer
+        # header or ?token= on the handshake).
+        if not await S._auth.authorize_websocket(ws, "family"):
+            return
         await ws.accept()
         log.info("ws joints client connected")
         interval = _joints_ws_interval_s()

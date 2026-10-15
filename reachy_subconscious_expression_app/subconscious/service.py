@@ -132,15 +132,55 @@ DAEMON_WAIT_MAX_DELAY_S = float(os.environ.get("REACHY_DAEMON_WAIT_MAX_S", "5"))
 # SDK home antennas (±10°) — keep in sync with reachy_mini INIT_ANTENNAS.
 _INIT_ANTENNAS = (-0.1745, 0.1745)
 
+# Issue #54 — Statue hold timeout. Statue (the boot default) used to hold
+# full position-control torque forever with nothing moving, which is where
+# the servo hold whine comes from. After this many idle seconds in Statue
+# the subconscious rests the motors; a wave / wake / any desire re-energises
+# through the normal wake_motors path. <= 0 disables (legacy hold forever).
+STATUE_REST_DEFAULT_S = 30.0
+# How to rest: ``torque_off`` (default — disable in place, no animation),
+# ``sleep_pose`` (goto_sleep then disable, like auto-sleep; head docks so the
+# wave camera looks down), ``compliant`` (daemon gravity compensation; needs
+# the Placo kinematics engine — falls back to torque_off when refused).
+STATUE_REST_MODES = ("torque_off", "sleep_pose", "compliant")
 
-def _look_ahead_upright(reachy) -> None:
+
+def statue_rest_s() -> float:
+    """Idle seconds in Statue before resting the motors. The voice-settable
+    user setting (issue #65) wins, then the env knob, then the default."""
+    try:
+        from ..core import user_settings
+        v = user_settings.get("statue_rest_s")
+        if v is not None:
+            return float(v)
+    except Exception:
+        pass
+    raw = os.environ.get("REACHY_STATUE_REST_S", "").strip()
+    if not raw:
+        return STATUE_REST_DEFAULT_S
+    try:
+        return float(raw)
+    except ValueError:
+        return STATUE_REST_DEFAULT_S
+
+
+def statue_rest_mode() -> str:
+    raw = os.environ.get("REACHY_STATUE_REST_MODE", "").strip().lower()
+    return raw if raw in STATUE_REST_MODES else "torque_off"
+
+
+def _look_ahead_upright(reachy, *, keep_body_yaw: bool = False) -> None:
     """Go to SDK home: head level, looking forward, antennas init, body yaw 0.
 
     This is the posture leaving Sleep should land in — not the chin-down sleep
     pose, and not the ``wake_up()`` 20° roll emote.
+
+    ``keep_body_yaw`` (issue #54): re-energising from a Statue rest keeps the
+    torso where it is (``body_yaw=None``) instead of yanking it to centre.
     """
     from reachy_mini import INIT_HEAD_POSE
-    kw = {"head": INIT_HEAD_POSE, "body_yaw": 0.0, "duration": 2.0}
+    kw = {"head": INIT_HEAD_POSE,
+          "body_yaw": None if keep_body_yaw else 0.0, "duration": 2.0}
     if antenna_mod.enabled():
         kw["antennas"] = list(_INIT_ANTENNAS)
     try:
@@ -153,7 +193,7 @@ def _look_ahead_upright(reachy) -> None:
             reachy.goto_target(INIT_HEAD_POSE, duration=2.0)
 
 
-def _safe_wake_up(reachy) -> None:
+def _safe_wake_up(reachy, *, keep_body_yaw: bool = False) -> None:
     """Bring the robot upright looking ahead, surviving a slow daemon.
 
     Prefer a direct home ``goto_target`` (level head, yaw 0). Fall back to
@@ -164,7 +204,15 @@ def _safe_wake_up(reachy) -> None:
     """
     try:
         try:
-            _look_ahead_upright(reachy)
+            _look_ahead_upright(reachy, keep_body_yaw=keep_body_yaw)
+            return
+        except TimeoutError:
+            # Issue #54 — the goto WAS sent; the SDK only waited
+            # duration + 1 s for the confirm. Falling back to wake_up() here
+            # issued a second home goto plus the 20° roll emote (the
+            # "violent" double wake at boot) and usually timed out again.
+            log.info("look-ahead upright not confirmed in time (daemon busy) "
+                     "— move already sent; not falling back to wake_up()")
             return
         except Exception:
             log.debug(
@@ -342,6 +390,9 @@ class SubconsciousService:
         suppress_ambient_fn=None,
         motor_paused_fn=None,
         motor_busy_event=None,
+        statue_idle_fn=None,
+        estop_latched: bool = False,
+        start_resting: bool = False,
     ) -> None:
         self.queue = queue or DesiresQueue()
         self.state = state_machine or StateMachine(initial=State.IDLE)
@@ -401,6 +452,29 @@ class SubconsciousService:
         # enough — a concurrent energize/wake_up re-torques antennas after kill
         # (live 2026-07-12: antennas kept shaking after Terminate motors).
         self._estop_latched = False
+        # Issue #54 — the guardian's operator e-stop is sticky across
+        # respawns: a service spawned while the guardian is e-stopped comes up
+        # latched (the start path then torque-offs instead of energising).
+        if estop_latched:
+            self._estop_latched = True
+        # Issue #54 — Statue hold timeout predicate (guardian-injected): True
+        # while the robot is genuinely waiting in Statue (IDLE, no chat, no
+        # guard / look-at). Default => never, so behaviour is unchanged
+        # outside the folded guardian.
+        self._statue_idle_fn = statue_idle_fn or (lambda: False)
+        # Issue #59 — unlocked Statue/Sleep boot with the daemon's motors
+        # already disabled (``--no-wake-up-on-start``): start RESTING — no
+        # enable_motors / wake_up. The first wake / wave / desire energises
+        # through the normal ``_wake_motors`` path.
+        self._start_resting = bool(start_resting)
+        # Cross-thread energise request (wave / wake out of a Statue rest).
+        self._energize_req = threading.Event()
+        # Live mirrors of the run() loop's torque bookkeeping, for the
+        # guardian (read-only outside the motor thread).
+        self.motors_resting: bool | None = None
+        self.statue_rested = False
+        self.rested_on_shutdown = False
+        self._compliant = False
         self._reachy = None  # set on start()
 
     def stop(self) -> None:
@@ -419,11 +493,60 @@ class SubconsciousService:
         self._estop_latched = True
         self._kill_motors.set()
 
+    def latch_estop(self) -> None:
+        """Latch e-stop WITHOUT a kill pulse (respawn under guardian e-stop)."""
+        self._estop_latched = True
+
+    def request_energize(self) -> None:
+        """Ask the motor-owner loop to re-energise if resting (thread-safe).
+
+        No-op under e-stop or guard motor-pause (``_wake_motors`` enforces).
+        """
+        self._energize_req.set()
+
     def clear_estop(self) -> None:
-        """Allow motor writes again after an operator e-stop (called on wake)."""
+        """Allow motor writes again after an operator e-stop.
+
+        Issue #54: called ONLY by the guardian's explicit ``enable_motors``
+        re-enable verb — never by wake / sleep-lock unlock / respawn.
+        """
         self._estop_latched = False
         self._kill_motors.clear()
         log.info("E-STOP cleared — motors may re-energize on next desire")
+
+    def _statue_rest(self, reachy, idle_s: float) -> bool:
+        """Rest the motors after the Statue hold timeout. True on success."""
+        mode = statue_rest_mode()
+        log.info("statue rest: idle %.0fs >= %.0fs — resting motors (mode=%s)",
+                 idle_s, statue_rest_s(), mode)
+        ok = False
+        if mode == "compliant":
+            try:
+                reachy.enable_gravity_compensation()
+                self._compliant = True
+                ok = True
+            except Exception:
+                log.info("statue rest: gravity compensation refused — "
+                         "falling back to torque_off", exc_info=True)
+        if not ok:
+            if mode == "sleep_pose":
+                try:
+                    reachy.goto_sleep()
+                except Exception:
+                    log.exception("statue rest: goto_sleep failed")
+            try:
+                reachy.disable_motors()
+                ok = True
+            except Exception:
+                log.exception("statue rest: disable_motors failed")
+        if ok:
+            self.statue_rested = True
+            try:
+                motor_state.write_motors_resting()
+            except Exception:
+                log.debug("statue rest write_motors_resting failed",
+                          exc_info=True)
+        return ok
 
     def _do_disable_motors(self, reachy) -> bool:
         """Best-effort torque-off. Retries; also targets antennas by name.
@@ -551,6 +674,20 @@ class SubconsciousService:
                     # Treat as at-rest so the FIRST non-paused desire (after
                     # guard exit) fires wake_motors_fn and re-energises us.
                     motors_at_rest_init = True
+                elif self._start_resting:
+                    log.info(
+                        "subconscious starting RESTING (boot: daemon motors "
+                        "disabled) — no enable/wake_up; a wake word, wave or "
+                        "desire energises"
+                    )
+                    self._start_resting = False   # one-shot (boot only)
+                    motors_at_rest_init = True
+                    self.motors_resting = True
+                    self.statue_rested = True
+                    try:
+                        motor_state.write_motors_resting()
+                    except Exception:
+                        log.debug("write_motors_resting failed", exc_info=True)
                 elif START_ASLEEP:
                     # M12: stay quiet on boot; first desire wakes us up.
                     log.info(
@@ -604,6 +741,13 @@ class SubconsciousService:
                             log.info(
                                 "subconscious connected + motors energized")
                             motors_at_rest_init = False
+                            # Issue #54 — publish energised (the boot / conv
+                            # awake waits key on this; nothing wrote it before
+                            # the first primitive).
+                            try:
+                                motor_state.write_motor_wake()
+                            except Exception:
+                                log.debug("write_motor_wake failed", exc_info=True)
 
                 # M1.8: read-only watchdog observing motor positions. Wrapped
                 # because Thread.start() can raise RuntimeError("can't start new
@@ -778,13 +922,38 @@ class SubconsciousService:
                             return
                         if not motors_at_rest:
                             return
-                        log.info("waking motors for new desire(s)")
+                        from_statue = self.statue_rested
+                        log.info("waking motors for new desire(s)%s",
+                                 " (from Statue rest)" if from_statue else "")
                         try:
+                            if self._compliant:
+                                try:
+                                    reachy.disable_gravity_compensation()
+                                except Exception:
+                                    log.debug("disable_gravity_compensation "
+                                              "failed", exc_info=True)
+                                self._compliant = False
                             reachy.enable_motors()
-                            _safe_wake_up(reachy)
+                            # Statue rest is torque-off IN PLACE: keep the
+                            # torso where it is (no centre yank).
+                            _safe_wake_up(reachy, keep_body_yaw=from_statue)
                             motors_at_rest = False
+                            self.motors_resting = False
+                            self.statue_rested = False
+                            try:
+                                motor_state.write_motor_wake()
+                            except Exception:
+                                log.debug("write_motor_wake failed",
+                                          exc_info=True)
                         except Exception:
                             log.exception("wake_up on activity failed")
+                            # Torque may be partly on while we still say
+                            # "at rest" — make the bookkeeping true again.
+                            try:
+                                reachy.disable_motors()
+                            except Exception:
+                                log.debug("disable after failed wake failed",
+                                          exc_info=True)
 
                     while not self._stop.is_set():
                         # M59.4 — e-stop: kill motors NOW, no animation.
@@ -826,9 +995,21 @@ class SubconsciousService:
                                 self._estop_latched = True
                                 self._kill_motors.clear()
                             # Stay latched: do not process desires/antenna until
-                            # clear_estop() (wake).
+                            # clear_estop() (operator enable_motors verb).
+                            self.motors_resting = motors_at_rest
+                            self._energize_req.clear()
                             self._stop.wait(self.POLL_INTERVAL_S)
                             continue
+
+                        # Issue #54 — cross-thread energise (a wave / wake
+                        # out of a Statue rest needs torque BEFORE the
+                        # guardian's own torso-orient write).
+                        if self._energize_req.is_set():
+                            self._energize_req.clear()
+                            if motors_at_rest:
+                                _wake_motors()
+                                last_activity_ts = time.monotonic()
+                        self.motors_resting = motors_at_rest
 
                         # M20.6 — last-mile notification → desire drain.
                         # Runs BEFORE the desires drain so any pending HA/MQTT
@@ -939,6 +1120,11 @@ class SubconsciousService:
                                     if motor_writing:
                                         self._motor_busy_event.clear()
                             last_activity_ts = time.monotonic()
+                            # Motor-whine fix: micro-expressions wait a full
+                            # quiet interval AFTER any motion, not after the
+                            # previous fire (clips were nearly back-to-back).
+                            if micro_expr is not None:
+                                micro_expr.note_activity(last_activity_ts)
                             # M69 — activity (a wake greeting, a response, etc.)
                             # is the "event" that re-anchors the listening
                             # antenna: forget the current choice so the next
@@ -1092,6 +1278,21 @@ class SubconsciousService:
                                         "motor_state write_motors_resting failed",
                                         exc_info=True,
                                     )
+                            # Issue #54 — Statue hold timeout: rest the motors
+                            # after statue_rest_s() idle seconds waiting in
+                            # Statue (no motion = no reason to hold torque).
+                            rest_after = statue_rest_s()
+                            if (
+                                not motors_at_rest
+                                and rest_after > 0
+                                and not motor_paused
+                                and idle > rest_after
+                                and conversation_activity_age_s() >= CONV_NAP_GRACE_S
+                                and self._statue_idle_fn()
+                            ):
+                                if self._statue_rest(reachy, idle):
+                                    motors_at_rest = True
+                                    self.motors_resting = True
                         self._stop.wait(self.POLL_INTERVAL_S)
                 finally:
                     if watchdog is not None:
@@ -1145,8 +1346,20 @@ class SubconsciousService:
                         log.exception("goto_sleep failed during shutdown")
                     try:
                         reachy.disable_motors()
+                        motors_at_rest = True
                     except Exception:
                         log.exception("disable_motors failed during shutdown")
+                if motors_at_rest:
+                    # Issue #54 — publish rest (Sleep used to leave the file
+                    # saying energised until a kill_motors) and tell the
+                    # guardian the teardown really torque-offed.
+                    self.rested_on_shutdown = True
+                    self.motors_resting = True
+                    try:
+                        motor_state.write_motors_resting()
+                    except Exception:
+                        log.debug("shutdown write_motors_resting failed",
+                                  exc_info=True)
 
         except MotorLockHeld as e:
             log.error("subconscious refusing to start — motor lock held: %s", e)
