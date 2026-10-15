@@ -49,11 +49,16 @@ RIGHT = 1
 REST_ANGLE = 0.0  # both antennas down/neutral
 ANTENNA_MOTOR_IDS = ("left_antenna", "right_antenna")
 
-# Kill switch: skip ALL antenna motor commands and drop XL330 torque.
-# The persistent /antenna toggle is ignored while this is True — rest-hold
-# set_target was hunting the servos (the "weird vibrating"). Flip to False
-# once the root cause is known.
-HARD_DISABLE = True
+# Kill switch for ALL antenna motor commands + XL330 torque drop.
+# Was True while the root cause of the servo "weird vibrating" was unknown:
+# rest-hold ``set_target(antennas=0)`` keeps torque on and hunts the XL330s.
+# That root cause is FIXED — the rest path now torque-offs the antennas
+# (``release_antennas``) instead of holding a pose, and pose updates are
+# deadbanded (``POSE_DEADBAND_RAD``) with an adaptive poll (5 s moving /
+# 20 s holding) so a held pose is never continuously poked. The persistent
+# /antenna toggle still gates every write (default OFF; opt in from the
+# dashboard or ``set_enabled(True)``).
+HARD_DISABLE = False
 
 
 # ---- toggle (persistent, default-on) ------------------------------------

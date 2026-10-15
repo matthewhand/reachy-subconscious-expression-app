@@ -12,9 +12,10 @@ from reachy_subconscious_expression_app.audio import sleep_amp
 from reachy_subconscious_expression_app.behaviours import estop_latch, sleep_lock
 from reachy_subconscious_expression_app.core import user_settings
 from reachy_subconscious_expression_app.core.queue import DesiresQueue
-from reachy_subconscious_expression_app.guardian import noise_wake
-from reachy_subconscious_expression_app.guardian import orchestrator as orch
-from reachy_subconscious_expression_app.guardian.noise_wake import (
+from reachy_subconscious_expression_app.audio import night_volume
+from reachy_subconscious_expression_app.guard import noise_wake
+from reachy_subconscious_expression_app.guard import orchestrator as orch
+from reachy_subconscious_expression_app.guard.noise_wake import (
     NoiseWakeConfig, NoiseWakePolicy, read_ambient)
 from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
 from reachy_subconscious_expression_app.subconscious.state_machine import (
@@ -23,6 +24,14 @@ from tests.unit.guardian.test_sleep_lock import (  # noqa: F401 — fixture
     _DaemonReachy, _FakeMixer, _FakeVolume, _StubListener, env)
 from tests.unit.guardian.test_unlocked_boot_59 import _RestingSvc
 from tests.unit.guardian.test_wave_wiring import _Hook
+
+
+@pytest.fixture(autouse=True)
+def _no_quiet_window(env):
+    """Plain voice sleep + noise-to-Statue (issues #62/#63): assume no sleep
+    lock — the scheduled scope outside its quiet window (no schedule set)."""
+    night_volume.STATE_FILE.write_text(json.dumps({"enabled": False}))
+    return env
 
 
 # ---- pure policy ---------------------------------------------------------------

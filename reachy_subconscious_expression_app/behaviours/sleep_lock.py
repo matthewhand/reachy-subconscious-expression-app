@@ -9,9 +9,7 @@ Contract:
 * An operator/user Sleep (WebUI Sleep / ``POST /sleep``, the control-channel
   ``sleep`` verb, ``Guardian.sleep()``'s ``manual`` default) sets a persistent
   lock (a tiny JSON file in the XDG state dir, so it survives guardian
-  restarts and reboots). Issue #59: idle auto-sleep and the boot-into-sleep
-  mode do NOT lock by default — a wake word wakes those. With
-  ``REACHY_SLEEP_LOCK_SCOPE=all`` every sleep locks (the pre-#59 default).
+  restarts and reboots) **only when the scope allows** — see below.
 * While locked the guardian logs wake-word + wave detections but does NOT
   leave SLEEPING or energise the motors. In-process schedulers (urgent
   notify, idle/statue reconcile, …) can't leave Sleep either.
@@ -20,6 +18,20 @@ Contract:
 * Only a deliberate wake clears it: the ``wake`` verb (WebUI Wake /
   ``POST /wake``), WebUI enter-guard, a *forced* simulated wake, or the
   ``sleep_unlock`` verb (clears the lock but stays asleep).
+
+Scopes (``REACHY_SLEEP_LOCK_SCOPE``):
+
+* ``scheduled`` — **default** (live request, Oct 2026): the lock is driven
+  by the daily quiet/night schedule (the night-volume window,
+  ``Settings -> Schedule``). A sleep inside the scheduled window locks
+  (that is bedtime — stay down until a deliberate wake); a sleep OUTSIDE
+  it does NOT lock, so the wake word wakes the robot. This is the fix for
+  the "weeks of a deaf robot" trap: an everyday WebUI Sleep used to set a
+  persistent lock that silently swallowed every wake word afterwards.
+* ``explicit`` — the pre-schedule policy (issue #59): only
+  operator/user-initiated sleeps lock; idle auto-sleep and the
+  boot-into-sleep mode do not.
+* ``all`` — every sleep locks (the pre-#59 default).
 
 Knobs (read live, so tests and ops can flip them without a restart):
 
@@ -43,6 +55,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +70,7 @@ ENV_FILE = "REACHY_SLEEP_LOCK_FILE"
 
 SCOPE_ALL = "all"
 SCOPE_EXPLICIT = "explicit"
+SCOPE_SCHEDULED = "scheduled"
 
 _OFF_TOKENS = frozenset({"0", "off", "false", "no", "disabled"})
 _ON_TOKENS = frozenset({"1", "on", "true", "yes", "enabled"})
@@ -81,9 +95,15 @@ def enabled() -> bool:
 
 
 def scope() -> str:
-    """``explicit`` (default, issue #59) unless ``REACHY_SLEEP_LOCK_SCOPE=all``."""
+    """``scheduled`` (default) unless a valid explicit/all/scheduled value.
+
+    ``scheduled`` ties the lock to the daily quiet/night schedule — unlocked
+    by default, because an ordinary daytime sleep must not deafen the robot.
+    """
     raw = (os.environ.get(ENV_SCOPE) or "").strip().lower()
-    return SCOPE_ALL if raw == SCOPE_ALL else SCOPE_EXPLICIT
+    if raw in (SCOPE_ALL, SCOPE_EXPLICIT, SCOPE_SCHEDULED):
+        return raw
+    return SCOPE_SCHEDULED
 
 
 def pause_listener() -> bool:
@@ -99,8 +119,33 @@ def should_lock_for(reason: str | None) -> bool:
         return False
     if scope() == SCOPE_ALL:
         return True
-    r = (reason or "manual").strip().lower()
-    return r.startswith(_EXPLICIT_PREFIXES)
+    if scope() == SCOPE_EXPLICIT:
+        r = (reason or "manual").strip().lower()
+        return r.startswith(_EXPLICIT_PREFIXES)
+    return scheduler_locks()
+
+
+def scheduler_locks() -> bool:
+    """``scheduled`` scope: lock only INSIDE the quiet/night schedule window.
+
+    Reads the night-volume schedule (Settings -> Schedule) live: no schedule
+    configured, disabled, or a malformed/unreadable one means never lock —
+    fail-open so a config hiccup can never deafen the robot.
+    """
+    try:
+        from ..audio import night_volume
+        cfg = night_volume.config()
+        if not cfg.get("enabled"):
+            return False
+        now = datetime.now()
+        return bool(night_volume.is_night(
+            now.hour * 60 + now.minute,
+            str(cfg.get("start", "")), str(cfg.get("end", "")),
+        ))
+    except Exception:
+        log.debug("scheduler scope check failed; treating as unlocked",
+                  exc_info=True)
+        return False
 
 
 def is_locked() -> bool:

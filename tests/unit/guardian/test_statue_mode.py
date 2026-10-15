@@ -133,7 +133,9 @@ def test_boot_default_is_statue_when_unset(env, monkeypatch):
 
 def test_boot_awake_keeps_auto_chat(env, monkeypatch):
     g, hook = _run_boot(env, monkeypatch, "awake")
-    assert hook.events == ["start"]
+    # Boot starts the conversation; the guardian then hangs it up cleanly on
+    # stop (shutdown hook — never leave a live conv thread behind).
+    assert hook.events == ["start", "stop"]
     assert not g._statue and not g._wait_in_statue
 
 

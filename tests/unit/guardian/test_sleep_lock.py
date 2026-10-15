@@ -117,6 +117,14 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(listening, "suspend_for_conversation", lambda: None)
     monkeypatch.setattr(listening, "restore_after_conversation", lambda: None)
     monkeypatch.setattr(orch, "ACTIVITY_FILE", tmp_path / "activity.ts")
+    # Scheduled scope (the default): the quiet window drives the lock. Point
+    # the night-volume state file at tmp and engage a FULL-DAY window so the
+    # default-assumption "a sleep locks" tests keep their meaning; per-test
+    # rewrites cover the out-of-window / auto-release paths.
+    monkeypatch.setattr(night_volume, "STATE_FILE",
+                        tmp_path / "night-volume.json")
+    (tmp_path / "night-volume.json").write_text(json.dumps(
+        {"enabled": True, "start": "00:00", "end": "23:59"}))
     feature_budget.reset()
     yield tmp_path
     feature_budget.reset()
@@ -169,8 +177,10 @@ def test_sleep_sets_persistent_lock_and_publishes_it(env):
     assert g._sleep_locked()
 
 
-def test_idle_auto_sleep_does_not_lock_by_default(env):
-    """Issue #59: the lock is user-set only — idle auto-sleep never locks."""
+def test_idle_auto_sleep_does_not_lock_outside_the_window(env):
+    """The lock is scheduler-driven: idle auto-sleep OUTSIDE the quiet window
+    never locks (issue #59's intent — a daytime idle must not deafen)."""
+    (env / "night-volume.json").write_text(json.dumps({"enabled": False}))
     g, _ = _guardian(env)
     g.sleep(reason="idle-mode")
     assert g.state.current == State.SLEEPING
@@ -181,19 +191,59 @@ def test_idle_auto_sleep_does_not_lock_by_default(env):
 
 
 def test_boot_into_sleep_does_not_lock_by_default(env):
-    """Issue #59: 'boot' is no longer an explicit (user) lock reason."""
-    assert sleep_lock.scope() == sleep_lock.SCOPE_EXPLICIT
-    assert not sleep_lock.should_lock_for("boot")
+    """Scheduled scope (the default): an out-of-window boot sleep never locks."""
+    assert sleep_lock.scope() == sleep_lock.SCOPE_SCHEDULED
+    (env / "night-volume.json").write_text(json.dumps({"enabled": False}))
     g, _ = _guardian(env)
     g.sleep("boot")
     assert g.state.current == State.SLEEPING
     assert not sleep_lock.is_locked()
 
 
-def test_user_sleep_reasons_still_lock_by_default(env):
+def test_default_scope_is_scheduled(env):
+    assert sleep_lock.scope() == sleep_lock.SCOPE_SCHEDULED
+
+
+def test_scheduled_scope_locks_only_inside_the_window(env):
+    """Inside the quiet window ANY sleep reason locks (it is bedtime);
+    outside it none does — the default unlocked-by-day behaviour."""
+    # Full-day window (the fixture): a sleep locks regardless of reason.
+    assert sleep_lock.scheduler_locks()
     for reason in ("request:request", "request:conv_sleep_tool", "manual",
-                   "webui", "operator"):
+                   "webui", "operator", "idle-mode", "boot"):
         assert sleep_lock.should_lock_for(reason), reason
+    # Empty schedule (never-active window): nothing locks.
+    (env / "night-volume.json").write_text(
+        json.dumps({"enabled": True, "start": "00:00", "end": "00:00"}))
+    assert not sleep_lock.scheduler_locks()
+    for reason in ("request:request", "manual", "idle-mode", "boot"):
+        assert not sleep_lock.should_lock_for(reason), reason
+
+
+def test_scheduled_lock_auto_releases_when_the_window_ends(env):
+    """A night sleep must not stay deaf into the morning: the supervisor
+    reconcile releases the lock once the quiet window ends."""
+    g, hook = _asleep(env)
+    assert sleep_lock.is_locked()
+    assert g.state.current == State.SLEEPING
+    # The window ends (schedule disabled)...
+    (env / "night-volume.json").write_text(json.dumps({"enabled": False}))
+    g._reconcile_scheduled_sleep_lock()
+    # ...and the lock is gone, with the wake word re-armed while still asleep.
+    assert not sleep_lock.is_locked()
+    assert g._listener.is_armed()
+    assert _published()["sleep_locked"] is False
+
+
+def test_scheduled_reconcile_keeps_an_explicit_scope_lock(env, monkeypatch):
+    """``explicit``/``all`` locks are deliberate — the schedule must not
+    release them; only a deliberate wake / sleep_unlock clears those."""
+    monkeypatch.setenv("REACHY_SLEEP_LOCK_SCOPE", "all")
+    g, _ = _asleep(env)
+    assert sleep_lock.is_locked()
+    (env / "night-volume.json").write_text(json.dumps({"enabled": False}))
+    g._reconcile_scheduled_sleep_lock()
+    assert sleep_lock.is_locked()
 
 
 def test_scope_all_restores_lock_on_every_sleep(env, monkeypatch):

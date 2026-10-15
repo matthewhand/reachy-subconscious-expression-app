@@ -1026,6 +1026,36 @@ class Guardian:
                 self._arm_wake_word()
             self._publish_state()
 
+    def _reconcile_scheduled_sleep_lock(self) -> None:
+        """``scheduled`` scope: release the lock once the quiet window ends.
+
+        The lock is presence-based and set by a sleep INSIDE the schedule
+        window, so without this a night sleep would stay deaf all morning —
+        the same trap issue #59 fought (and the "deaf for weeks" live bug).
+        No-op unless locked, and never releases an ``all`` / ``explicit``
+        scope lock (those are deliberate and only a wake/unlock clears them).
+        Cheap: an env read + a stat per tick. Best-effort; never raises into
+        the supervisor loop.
+        """
+        if self._stop.is_set():
+            return
+        try:
+            if sleep_lock.scope() != sleep_lock.SCOPE_SCHEDULED:
+                return
+            if not sleep_lock.is_locked() or sleep_lock.scheduler_locks():
+                return
+        except Exception:
+            log.debug("scheduled sleep-lock probe failed (non-fatal)",
+                      exc_info=True)
+            return
+        log.info("sleep lock: quiet window ended — releasing (wake words "
+                 "work again)")
+        with self._lifecycle_lock:
+            self._clear_sleep_lock("schedule:window-ended")
+        if self.state.current == State.SLEEPING:
+            self._arm_wake_word()
+            self._publish_state()
+
     def _idle_sleep_s(self) -> float:
         """Idle seconds before auto-Sleep: the voice-settable user setting
         (issue #65) wins over the constructor / env default."""
@@ -1721,7 +1751,30 @@ class Guardian:
 
         log.info("guardian stopping")
         try:
+            # Shutdown hook (live 2026-10-12): animate the sleeping position
+            # BEFORE the teardown drops torque. Without this a systemctl
+            # stop/restart shut down mid-pose and Reachy's head simply
+            # COLLAPSED — the motors were de-energised under gravity with no
+            # goto_sleep first. Mirrors sleep(): stop the motor owner first,
+            # then goto_sleep + disable on the shared handle (never fighting a
+            # live writer). Skipped when already SLEEPING (sleep() already
+            # rested us) or e-stopped, and never goto_sleeps a robot the
+            # daemon left disabled (that would re-energise it — issue #59).
+            svc = self._subconscious
+            self._stop_conversation(reason="shutdown")
             self._stop_subconscious()
+            try:
+                if (self.state.current != State.SLEEPING
+                        and not self._motor_estop.is_set()):
+                    _rested = bool(getattr(svc, "rested_on_shutdown", False)) \
+                        or svc is None
+                    if self._daemon_motor_mode() == daemon_motors.MODE_DISABLED:
+                        _rested = True
+                    self._ensure_torque_off("shutdown", animate=not _rested,
+                                            rested=_rested)
+            except Exception:
+                log.debug("shutdown sleep-pose animate failed (non-fatal)",
+                          exc_info=True)
             if self._listener is not None:
                 self._listener.stop()
         finally:
@@ -3968,6 +4021,15 @@ class Guardian:
                 # a voice-wake from SLEEPING. No-op when listening is on and the
                 # state-driven arm logic already matches.
                 self._reconcile_listening_gate()
+                # ``scheduled`` scope: release the lock the moment the quiet
+                # window ends, so a night sleep can never stay deaf into the
+                # morning. Runs in EVERY state (the lock only matters while
+                # SLEEPING, but it is cheap and stat-based).
+                try:
+                    self._reconcile_scheduled_sleep_lock()
+                except Exception:
+                    log.debug("scheduled sleep-lock reconcile failed",
+                              exc_info=True)
                 if self.state.current == State.SLEEPING:
                     continue
                 # M62 — keep the wake-word locked out while a conversation is live
