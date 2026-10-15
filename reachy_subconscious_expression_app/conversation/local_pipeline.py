@@ -35,6 +35,8 @@ from reachy_mini_conversation_app.conversation_handler import (
 from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
 
 from ..tts.network_config import normalize_tts_model, speech_url
+from ..tts.speech_target import F5Health, SpeechTarget, speech_targets
+from ..wakewords import pipeline_map
 
 try:
     from reachy_subconscious_expression_app.conscious.conv_activity import mark_conversation_activity
@@ -266,6 +268,10 @@ class LocalPipelineHandler(ConversationHandler):
             or os.environ.get("REACHY_TTS_NETWORK_MODEL")
             or os.environ.get("LOCAL_TTS_MODEL")
         )
+
+        # Robot-wide target (audio.cpp-hub). A wake-word pipeline may route a
+        # sentence elsewhere (F5) -- see wakewords.pipeline_map / speech_target.
+        self._f5_health = F5Health()
 
         # VAD & silence detection parameters
         self._silence_duration_s = silence_duration_s
@@ -1090,33 +1096,73 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 pass
 
+    def _default_speech_target(self) -> SpeechTarget:
+        """The robot-wide audio.cpp-hub target this handler was built with."""
+        return SpeechTarget(
+            provider=pipeline_map.TTS_AUDIOCPP,
+            url=self._tts_url,
+            key=os.environ.get("REACHY_TTS_NETWORK_KEY") or os.environ.get("LOCAL_TTS_KEY"),
+            model=self._tts_model,
+        )
+
     async def _stream_tts_sentence(self, sentence: str, gen: Optional[int] = None) -> None:
-        """Stream sentence to Breeze TTS and push PCM frames into output queue."""
+        """Synthesise one sentence on the live wake-word's TTS target.
+
+        The target comes from ``wakewords.pipeline_map`` (persona == wake id):
+        audio.cpp-hub by default, or openai-f5-tts. An F5 failure that happens
+        before any audio was queued falls back to the hub for this sentence and
+        parks F5 for a minute, so a powered-off GPU PC costs one timeout.
+        """
         if not sentence or not sentence.strip():
             return
+        targets = speech_targets(
+            pipeline_map.current_pipeline(), self._default_speech_target(), self._f5_health,
+        )
+        last_exc: Optional[BaseException] = None
+        for i, target in enumerate(targets):
+            try:
+                await self._stream_tts_to(sentence, gen, target)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                last_exc = e
+                is_f5 = target.provider == pipeline_map.TTS_F5
+                if is_f5:
+                    self._f5_health.failed(f"{type(e).__name__}: {e}"[:200])
+                if getattr(self, "_tts_play_bytes", 0) == 0 and i + 1 < len(targets):
+                    logger.warning(
+                        "TTS target %s failed (%s: %s); falling back to %s",
+                        target.provider, type(e).__name__, e, targets[i + 1].provider,
+                    )
+                    continue
+                raise
+            else:
+                if target.provider == pipeline_map.TTS_F5:
+                    self._f5_health.ok()
+                return
+        if last_exc is not None:  # pragma: no cover - loop always returns/raises
+            raise last_exc
+
+    async def _stream_tts_to(self, sentence: str, gen: Optional[int],
+                             target: SpeechTarget) -> None:
+        """Stream ``sentence`` from ``target`` and push PCM frames into the output queue."""
         sentence = sentence.strip()
-        logger.info("Local pipeline TTS synthesizing: %r", sentence)
+        logger.info("Local pipeline TTS synthesizing via %s: %r", target.provider, sentence)
         self._tts_play_bytes = 0
         self._tts_play_samples = 0
-        play_sr = self.SAMPLE_RATE
+        play_sr = target.sample_rate or self.SAMPLE_RATE
 
-        payload = {
-            "model": self._tts_model,
-            "input": sentence,
-        }
         instructions = (
             os.environ.get("REACHY_TTS_NETWORK_INSTRUCTIONS")
             or os.environ.get("LOCAL_TTS_INSTRUCTIONS")
         )
-        if instructions:
-            payload["instructions"] = instructions
+        payload = target.payload(sentence, instructions)
+        tts_headers = target.headers()
 
-        tts_headers = {"Content-Type": "application/json"}
-        tts_key = os.environ.get("REACHY_TTS_NETWORK_KEY") or os.environ.get("LOCAL_TTS_KEY")
-        if tts_key:
-            tts_headers["Authorization"] = f"Bearer {tts_key}"
-
-        async with self._http_client.stream("POST", self._tts_url, headers=tts_headers, json=payload, timeout=30.0) as response:
+        async with self._http_client.stream(
+            "POST", target.url, headers=tts_headers, json=payload,
+            timeout=httpx.Timeout(10.0, connect=5.0, read=target.first_byte_timeout_s),
+        ) as response:
             if response.status_code != 200:
                 err_body = await response.aread()
                 raise RuntimeError(
@@ -1126,11 +1172,22 @@ class LocalPipelineHandler(ConversationHandler):
             header_parsed = False
             raw_pcm_mode = False
             raw_buffer = bytearray()
-            sample_rate = self.SAMPLE_RATE
+            # Bare int16 PCM carries no rate: trust X-Sample-Rate (openai-f5-tts
+            # sends 16 kHz), then the target's known rate, then the pipeline rate.
+            resp_headers = getattr(response, "headers", None) or {}
+            sample_rate = target.sample_rate or self.SAMPLE_RATE
+            try:
+                hdr_sr = int(resp_headers.get("x-sample-rate") or 0)
+            except (TypeError, ValueError, AttributeError):
+                hdr_sr = 0
+            if hdr_sr in _PCM_RATES:
+                sample_rate = hdr_sr
+                play_sr = hdr_sr
             # Decide WAV vs raw PCM after we have enough bytes (or stream ends).
-            content_type = ((getattr(response, "headers", None) or {}).get("content-type") or "").lower()
+            content_type = (resp_headers.get("content-type") or "").lower()
             prefer_raw = "wav" not in content_type and (
                 "pcm" in content_type or "octet-stream" in content_type
+                or "l16" in content_type
             )
 
             async for chunk in response.aiter_bytes():
