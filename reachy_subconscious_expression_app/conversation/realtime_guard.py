@@ -31,7 +31,7 @@ import tempfile
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -483,4 +483,5 @@ def wants_realtime_chat(model_name: str | None,
 
 def _reset_for_tests() -> None:
     global _active
-    _active = None
+    with _lock:
+        _active = None
