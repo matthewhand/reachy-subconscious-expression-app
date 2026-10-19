@@ -255,6 +255,7 @@ def test_daily_seconds_budget_shrinks_then_refuses(paths):
     d = _auth(clk)
     assert not d.ok and d.reason == "daily_seconds_spent"
     clk.t += 86400  # next day resets
+    rg.arm(source="webui", clock=clk)
     assert _auth(clk).ok
 
 
