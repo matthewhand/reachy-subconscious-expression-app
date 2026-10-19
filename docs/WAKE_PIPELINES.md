@@ -19,7 +19,7 @@ dropped with a WARN, never fatal. Absent field = inherit the robot-wide setup.
 {
   "okay_nabu":   {"conversation": "local", "tts": "audiocpp", "tts_model": "breeze"},
   "alexa":       {"conversation": "local", "tts": "f5", "tts_voice": "Emilia"},
-  "hey_mycroft": {"conversation": "openai", "realtime_model": "gpt-realtime-2"}
+  "hey_mycroft": {"conversation": "openai", "realtime_model": "gpt-realtime-mini"}
 }
 ```
 
@@ -56,12 +56,36 @@ that name is the LAN LiteLLM proxy key and must never reach api.openai.com.
 - F5's first request for a voice can take 20-40 s (checkpoint load); the
   first-byte budget is 75 s. Warm first-audio is ~3-4 s per sentence.
 - F5 audio is 16 kHz int16; the rate comes from `X-Sample-Rate`.
-- OpenAI wake without `REACHY_OPENAI_REALTIME_KEY`: WARN, the robot-wide
-  backend answers. The env switch is session-scoped and restored on exit.
+- OpenAI wake without `REACHY_OPENAI_REALTIME_KEY`, or refused by the cost
+  guard (below): WARN, the robot-wide backend answers.
 - Persona selection from the WebUI follows the same map (it is persona-keyed).
+
+## OpenAI Realtime cost guard (#71)
+
+OpenAI Realtime is billed per audio token. Every `conversation: openai`
+session goes through `conversation/realtime_guard.py` (policy) and
+`conversation/guarded_realtime.py` (enforcement):
+
+| Guard | Value |
+|---|---|
+| Master switch | `REACHY_RT_ENABLED` (default **off**) |
+| Explicit start | one-shot arm, expires in 2 min: `/workspace` Controls, **Arm 60 s test** (`POST /realtime/arm`), or say "arm the OpenAI voice test" in a local chat. Then say **"hey mycroft"**. |
+| Model | `gpt-realtime-mini` only; anything else is forced to mini |
+| Per session | 60 s hard (asyncio watchdog), plus a backstop thread at 65 s |
+| Idle | closes after 15 s with no speech or audio either way |
+| Per day | 120 s and $0.20 (estimated at mini prices), in `realtime-budget.json`; time is reserved up front |
+| Reconnect | none; one websocket per session |
+| Refused while | sleep-locked, e-stopped, another session is running, or no key |
+| Closes on | sleep-lock, e-stop, conversation stop; afterwards the robot is asked to sleep |
+| Key | only `REACHY_OPENAI_REALTIME_KEY`, explicit api.openai.com base URL; the process env `OPENAI_API_KEY` / `OPENAI_BASE_URL` are never changed |
+| Output | `max_output_tokens` 1024 |
+
+Env can only lower the caps: `REACHY_RT_MAX_S`, `REACHY_RT_DAILY_S`,
+`REACHY_RT_DAILY_USD`, `REACHY_RT_IDLE_S`, `REACHY_RT_MAX_OUTPUT_TOKENS`.
+`GET /realtime/status` shows usage and remaining budget, never the key.
 
 ## Not done
 
 - No WebUI editor for the map (edit the JSON).
-- OpenAI Realtime path is unit-tested at the env/session boundary only; it has
-  not been exercised against api.openai.com.
+- OpenAI Realtime is tested against a fake websocket and a fake clock only;
+  no live session has been run against api.openai.com.
