@@ -301,3 +301,19 @@ def test_wants_realtime_chat_only_when_enabled_armed_and_openai_pipeline(paths, 
     rg.arm(source="webui", clock=clk)
     assert rg.wants_realtime_chat("hey_mycroft", clock=clk) is True
     assert rg.wants_realtime_chat("okay_nabu", clock=clk) is False
+
+
+# ------------------------------------------------------------------ chat handoff
+def test_handoff_pending_is_one_shot(paths):
+    assert rg.handoff_pending() is False
+    rg.request_handoff()
+    assert rg.handoff_pending() is True
+    assert rg.consume_handoff() is True
+    assert rg.handoff_pending() is False
+    assert rg.consume_handoff() is False
+
+
+def test_reset_for_tests_clears_handoff(paths):
+    rg.request_handoff()
+    rg._reset_for_tests()
+    assert rg.handoff_pending() is False
