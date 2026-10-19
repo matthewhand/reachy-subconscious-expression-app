@@ -10,6 +10,8 @@ Rules (env can only LOWER these hard caps, never raise them):
 * Off by default. ``REACHY_RT_ENABLED`` must be on.
 * Explicit start. A one-shot *arm* (WebUI button or voice tool) is needed,
   and it expires after ``ARM_TTL_S``. The next openai-pipeline wake uses it.
+  A local-chat handoff (``request_handoff``) starts that session immediately
+  without sleeping or waiting for a second wake word.
 * Model ``gpt-realtime-mini`` only. Anything else is forced to mini.
 * 60 s per session, 120 s per local day, and $0.20 per local day estimated
   from ``response.done`` usage at mini prices.
@@ -305,6 +307,29 @@ def consume_arm(clock: Callable[[], float] = time.time) -> bool:
         return ok
 
 
+# ------------------------------------------------------------------ chat handoff
+def request_handoff() -> None:
+    """Mark that the next ConvManager session should authorise OpenAI Realtime
+    even if the live persona's pipeline is local (okay_nabu chat → test)."""
+    global _handoff
+    with _lock:
+        _handoff = True
+    log.info("realtime chat handoff requested")
+
+
+def handoff_pending() -> bool:
+    return _handoff
+
+
+def consume_handoff() -> bool:
+    """One-shot. True if a chat handoff was waiting."""
+    global _handoff
+    with _lock:
+        ok = _handoff
+        _handoff = False
+        return ok
+
+
 # ------------------------------------------------------------------ gate
 @dataclass
 class Ticket:
@@ -328,6 +353,7 @@ class Decision:
 
 
 _active: Ticket | None = None
+_handoff: bool = False
 
 
 def active_ticket() -> Ticket | None:
@@ -482,6 +508,7 @@ def wants_realtime_chat(model_name: str | None,
 
 
 def _reset_for_tests() -> None:
-    global _active
+    global _active, _handoff
     with _lock:
         _active = None
+        _handoff = False
