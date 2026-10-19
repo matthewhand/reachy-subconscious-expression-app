@@ -322,9 +322,10 @@ def test_backstop_kills_a_wedged_session(env):
         await asyncio.wait_for(task, 3)
 
     run(go())
-    assert x.h.guard_end_reason in ("backstop", "max_session")
-    assert "backstop" in x.ended or x.h.guard_end_reason == "max_session"
+    assert x.h.guard_end_reason == "backstop"
+    assert x.ended == ["backstop"]
     assert conn.close_calls >= 1
+    assert rg.active_ticket() is None
 
 
 def test_no_reconnect_on_abrupt_drop(env):
