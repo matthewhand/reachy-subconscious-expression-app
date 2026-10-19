@@ -15,19 +15,6 @@ from __future__ import annotations
 from fastapi.responses import JSONResponse
 
 
-def _lock_state() -> tuple[bool, bool]:
-    from ...behaviours import estop_latch, sleep_lock
-    try:
-        locked = bool(sleep_lock.is_locked())
-    except Exception:
-        locked = False
-    try:
-        estopped = bool(estop_latch.is_latched())
-    except Exception:
-        estopped = False
-    return locked, estopped
-
-
 def register(app) -> None:
     from .. import server as S
     from ...conversation import realtime_guard as rg
@@ -46,7 +33,7 @@ def register(app) -> None:
         ``hey mycroft`` wake uses it. Refused (409) when the guard is
         disabled, the budget is spent, the key is missing, the robot is
         sleep-locked or e-stopped, or a session is already running."""
-        locked, estopped = _lock_state()
+        locked, estopped = rg.lock_state()
         why = rg.can_arm(locked=locked, estopped=estopped)
         if why:
             return JSONResponse({"ok": False, "armed": False, "reason": why,

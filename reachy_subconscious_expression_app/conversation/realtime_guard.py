@@ -367,6 +367,20 @@ def _precheck(cfg: GuardConfig, *, locked: bool, estopped: bool,
     return None
 
 
+def lock_state() -> tuple[bool, bool]:
+    """(sleep_locked, estopped) from the shared latch files."""
+    from ..behaviours import estop_latch, sleep_lock
+    try:
+        locked = bool(sleep_lock.is_locked())
+    except Exception:
+        locked = False
+    try:
+        estopped = bool(estop_latch.is_latched())
+    except Exception:
+        estopped = False
+    return locked, estopped
+
+
 def can_arm(cfg: GuardConfig | None = None, *, clock: Callable[[], float] = time.time,
             locked: bool = False, estopped: bool = False) -> str | None:
     """Why an arm would be pointless right now (``None`` = fine)."""

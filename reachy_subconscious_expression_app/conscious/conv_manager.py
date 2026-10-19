@@ -795,6 +795,12 @@ class ConvManager:
                 # Same seam as go_to_sleep: model can ask the guardian to
                 # enter Guard (WebUI /guard/enter verb). Chat ends; patrol starts.
                 self._guard_tool_token = install_enter_guard_tool()
+                # Issue #71: voice arm for the OpenAI Realtime test (local chats
+                # only, and only while the cost guard is enabled).
+                self._rt_arm_tool_token = None
+                if rt_ticket is None:
+                    from .conv_realtime_tool import install_realtime_arm_tool
+                    self._rt_arm_tool_token = install_realtime_arm_tool()
 
                 # Proof tool: desk_ping must appear in the HF session tool list.
                 self._ping_tool_token = install_ping_tool()
@@ -1007,6 +1013,8 @@ class ConvManager:
                 remove_agent_tool(getattr(self, "_agent_tool_token", None))
                 remove_saas_upgrade_tool(getattr(self, "_saas_upgrade_tool_token", None))
                 remove_ping_tool(getattr(self, "_ping_tool_token", None))
+                from .conv_realtime_tool import remove_realtime_arm_tool
+                remove_realtime_arm_tool(getattr(self, "_rt_arm_tool_token", None))
                 remove_enter_guard_tool(getattr(self, "_guard_tool_token", None))
                 remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
                 restore_motion_tools(getattr(self, "_tools_token", None))
