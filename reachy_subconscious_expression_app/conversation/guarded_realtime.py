@@ -76,6 +76,16 @@ def make_guarded_handler_class(base_cls: type) -> type:
     """Return a cost-guarded subclass of ``base_cls``."""
 
     class Guarded(base_cls):  # type: ignore[valid-type, misc]
+        # Stock BaseRealtimeHandler.__init_subclass__ demands these in EVERY
+        # subclass's own __dict__. Costs are mini prices (stock's are full-model).
+        BACKEND_PROVIDER = getattr(base_cls, "BACKEND_PROVIDER", "openai")
+        SAMPLE_RATE = getattr(base_cls, "SAMPLE_RATE", 24000)
+        REFRESH_CLIENT_ON_RECONNECT = False
+        AUDIO_INPUT_COST_PER_1M = rg.PRICES_PER_1M["audio_in"]
+        AUDIO_OUTPUT_COST_PER_1M = rg.PRICES_PER_1M["audio_out"]
+        TEXT_INPUT_COST_PER_1M = rg.PRICES_PER_1M["text_in"]
+        TEXT_OUTPUT_COST_PER_1M = rg.PRICES_PER_1M["text_out"]
+        IMAGE_INPUT_COST_PER_1M = rg.PRICES_PER_1M["image_in"]
         _guard_is_guarded = True
         _guard_clock: Callable[[], float] = staticmethod(time.monotonic)
         _guard_client_factory = staticmethod(_default_client_factory)

@@ -113,6 +113,21 @@ fake_config = NS(MODEL_NAME="gpt-realtime-2", OPENAI_API_KEY=None)
 
 
 class FakeBase:
+    # stock BaseRealtimeHandler (0.6.2) rejects subclasses that don't
+    # redefine these in their own __dict__
+    _REQUIRED = ("BACKEND_PROVIDER", "SAMPLE_RATE", "REFRESH_CLIENT_ON_RECONNECT",
+                 "AUDIO_INPUT_COST_PER_1M", "AUDIO_OUTPUT_COST_PER_1M",
+                 "TEXT_INPUT_COST_PER_1M", "TEXT_OUTPUT_COST_PER_1M",
+                 "IMAGE_INPUT_COST_PER_1M")
+
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        missing = [n for n in cls._REQUIRED if n not in cls.__dict__]
+        if missing:
+            raise TypeError(f"{cls.__name__} must define {missing}")
+
+    BACKEND_PROVIDER = "openai"
+    SAMPLE_RATE = 24000
     REFRESH_CLIENT_ON_RECONNECT = False
     AUDIO_INPUT_COST_PER_1M = 32.0
     AUDIO_OUTPUT_COST_PER_1M = 64.0
@@ -498,3 +513,10 @@ def test_shutdown_cancels_backstop_and_releases(env):
     run(go())
     assert x.timers.timers[0].cancelled
     assert rg.active_ticket() is None
+
+
+def test_guarded_class_satisfies_stock_subclass_contract_with_mini_prices(env):
+    cls = gr.make_guarded_handler_class(FakeBase)
+    assert cls.AUDIO_INPUT_COST_PER_1M == 10.0
+    assert cls.AUDIO_OUTPUT_COST_PER_1M == 20.0
+    assert cls.REFRESH_CLIENT_ON_RECONNECT is False
