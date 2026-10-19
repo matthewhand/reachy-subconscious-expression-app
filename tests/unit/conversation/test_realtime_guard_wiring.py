@@ -138,7 +138,8 @@ def test_ticketed_session_keeps_lan_key_and_base_url_untouched(guard_env, live_w
 def test_guarded_bind_uses_genuine_stock_class_after_rebind(guard_env, live_wake,
                                                            monkeypatch, fake_stock):
     from reachy_subconscious_expression_app.conscious import conv_manager as cm
-    from reachy_subconscious_expression_app.conversation.local_pipeline import LocalPipelineHandler
+    class LocalPipelineHandler:  # stand-in: an earlier local session's rebind
+        pass
     monkeypatch.setenv("REACHY_RT_ENABLED", "1")
     live_wake("hey_mycroft")
     fake_stock.OpenaiRealtimeHandler = LocalPipelineHandler  # earlier local session

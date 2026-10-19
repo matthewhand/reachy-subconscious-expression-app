@@ -68,6 +68,10 @@ class InProcessConsciousHook(ConsciousHook):
             snap = prepare_hf_conv_environment()
             try:
                 import reachy_mini_conversation_app.openai_realtime as stock_oa
+                # Issue #71: remember the genuine stock class before rebinding,
+                # so the realtime cost guard can subclass it later.
+                from .conv_manager import remember_stock_openai_class
+                remember_stock_openai_class(stock_oa)
                 if _os.environ.get("CONVERSATION_BACKEND") == "local":
                     try:
                         from ..conversation.local_pipeline import LocalPipelineHandler
