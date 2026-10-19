@@ -119,36 +119,157 @@ def _llm_saas_desired() -> bool:
     return (os.environ.get("CONVERSATION_BACKEND") or "").lower().strip() in ("openai", "gemini", "local")
 
 
-def _apply_wake_openai_realtime() -> bool:
-    """Point THIS session at OpenAI Realtime when the live wake-word asks for it.
+def _authorize_wake_realtime():
+    """Issue #71: gate an OpenAI Realtime session for THIS conversation.
 
-    Returns True when the env was switched. Needs ``REACHY_OPENAI_REALTIME_KEY``
-    (never ``OPENAI_API_KEY`` -- that is the LAN LiteLLM key). Without a key the
-    wake is NOT lost: we warn and let the robot-wide backend answer.
+    Called once per ``ConvManager.run``, before the env is prepared. It
+    returns a ``realtime_guard.Ticket`` only when the live wake-word's pipeline
+    is ``openai`` AND the cost guard allows it (enabled, armed, budget left,
+    not sleep-locked or e-stopped, no other session, realtime key present).
+    The arm is consumed and the session's seconds are reserved. Otherwise it
+    returns ``None``, and the session uses the robot-wide (local) backend.
     """
     try:
         from ..wakewords import pipeline_map
+        from ..conversation import realtime_guard as rg
         pipe = pipeline_map.current_pipeline()
         if pipe.conversation != pipeline_map.CONVERSATION_OPENAI:
+            return None
+        from ..behaviours import estop_latch, sleep_lock
+        try:
+            locked = bool(sleep_lock.is_locked())
+        except Exception:
+            locked = True  # fail closed
+        try:
+            estopped = bool(estop_latch.is_latched())
+        except Exception:
+            estopped = True  # fail closed
+        d = rg.authorize(locked=locked, estopped=estopped,
+                         requested_model=pipe.realtime_model)
+        if not d.ok:
+            log.warning("wake pipeline asks for OpenAI Realtime but the cost guard "
+                        "refused (%s); using the robot-wide backend", d.reason)
+            return None
+        return d.ticket
+    except Exception:
+        log.exception("realtime guard authorise failed; using robot-wide backend")
+        return None
+
+
+def _stock_openai_class(mod):
+    """The GENUINE stock ``OpenaiRealtimeHandler``, even after a previous
+    session rebound the module attribute to the local or HF handler."""
+    import importlib
+    saved = getattr(mod, "_reachy_stock_OpenaiRealtimeHandler", None)
+    if saved is not None:
+        return saved
+    cur = getattr(mod, "OpenaiRealtimeHandler", None)
+    if (cur is not None and getattr(cur, "__module__", "") == mod.__name__
+            and not getattr(cur, "_guard_is_guarded", False)):
+        mod._reachy_stock_OpenaiRealtimeHandler = cur
+        return cur
+    mod = importlib.reload(mod)
+    cur = mod.OpenaiRealtimeHandler
+    mod._reachy_stock_OpenaiRealtimeHandler = cur
+    return cur
+
+
+def remember_stock_openai_class(mod) -> None:
+    """Record the genuine stock class before anything rebinds it. Best effort."""
+    try:
+        _stock_openai_class(mod)
+    except Exception:
+        log.debug("could not record stock OpenaiRealtimeHandler", exc_info=True)
+
+
+def _realtime_end_callback(stop_event=None):
+    """When the guard ends a session: stop this conv loop and ask the guardian
+    to sleep (plain, no lock), which is the same verb ``go_to_sleep`` uses. The
+    robot then never sits awake with a dead socket."""
+    def _cb(reason: str) -> None:
+        log.warning("realtime guard ended the session (%s); stopping chat + sleeping", reason)
+        if stop_event is not None:
+            try:
+                stop_event.set()
+            except Exception:
+                pass
+        try:
+            from ..core import live_contracts
+            live_contracts.write_guardian_request(live_contracts.VERB_SLEEP, arg="plain")
+        except Exception:
+            log.exception("realtime guard: sleep request failed")
+    return _cb
+
+
+def _realtime_abort_check(stop_event=None):
+    def _chk():
+        from ..behaviours import estop_latch, sleep_lock
+        try:
+            if estop_latch.is_latched():
+                return "estop"
+        except Exception:
+            return "estop"
+        try:
+            if sleep_lock.is_locked():
+                return "sleep_locked"
+        except Exception:
+            return "sleep_locked"
+        if stop_event is not None and stop_event.is_set():
+            return "stopped"
+        return None
+    return _chk
+
+
+def _bind_guarded_openai_handler(stop_event=None):
+    """Bind a cost-guarded subclass of the genuine stock handler into the stock
+    module for this session. Returns the class (``None`` if stock is absent)."""
+    import importlib
+    from ..conversation import realtime_guard as rg
+    from ..conversation.guarded_realtime import make_guarded_handler_class
+    try:
+        mod = importlib.import_module("reachy_mini_conversation_app.openai_realtime")
+    except Exception:
+        log.warning("stock openai_realtime not importable; realtime guard cannot bind")
+        return None
+    base = _stock_openai_class(mod)
+    mod = importlib.import_module("reachy_mini_conversation_app.openai_realtime")
+    cls = make_guarded_handler_class(base)
+    cls._guard_end_callback = staticmethod(_realtime_end_callback(stop_event))
+    cls._guard_abort_check = staticmethod(_realtime_abort_check(stop_event))
+    mod.OpenaiRealtimeHandler = cls
+    try:
+        import reachy_mini_conversation_app.config as stock_config
+        cfg = getattr(stock_config, "config", None)
+        if cfg is not None:
+            cfg.BACKEND_PROVIDER = "openai"
+            cfg.MODEL_NAME = rg.MINI_MODEL
+    except Exception:
+        log.debug("stock config not importable for realtime bind", exc_info=True)
+    log.warning("realtime guard: bound %s (model=%s)", cls.__name__, rg.MINI_MODEL)
+    return cls
+
+
+def _apply_wake_openai_realtime() -> bool:
+    """Point THIS session at OpenAI Realtime, but only with a guard ticket.
+
+    Issue #71: the pipeline alone is not enough. A ticket from
+    ``_authorize_wake_realtime`` (enabled + armed + budget) must be active.
+    The real key is NOT copied into the process env. The guarded handler
+    reads ``REACHY_OPENAI_REALTIME_KEY`` itself, so the LAN ``OPENAI_API_KEY``
+    and ``OPENAI_BASE_URL`` are left alone for every other client in the
+    process.
+    """
+    try:
+        from ..conversation import realtime_guard as rg
+        t = rg.active_ticket()
+        if t is None or t.released:
             return False
-        key = pipeline_map.realtime_key()
-        if not key:
-            log.warning(
-                "wake pipeline asks for OpenAI Realtime but "
-                "REACHY_OPENAI_REALTIME_KEY is unset -- using the robot-wide backend")
-            return False
-        os.environ["OPENAI_API_KEY"] = key
-        # LiteLLM base URLs would send the real key to the LAN proxy.
-        os.environ.pop("OPENAI_BASE_URL", None)
-        os.environ.pop("OPENAI_API_BASE", None)
-        if pipe.realtime_model:
-            os.environ["MODEL_NAME"] = pipe.realtime_model
-        else:
-            os.environ.pop("MODEL_NAME", None)
         os.environ["CONVERSATION_BACKEND"] = "openai"
         os.environ["BACKEND_PROVIDER"] = "openai"
-        log.info("wake pipeline: OpenAI Realtime for this session (model=%s)",
-                 pipe.realtime_model or "default")
+        os.environ["MODEL_NAME"] = t.model
+        _bind_guarded_openai_handler()
+        log.info("wake pipeline: guarded OpenAI Realtime for this session (model=%s, %.0fs)",
+                 t.model, t.limit_s)
         return True
     except Exception:
         log.exception("wake pipeline OpenAI override failed -- using robot-wide backend")
@@ -475,6 +596,34 @@ class ConvManager:
                 import huggingface_hub.errors as _hfe
                 _hfe.LocalEntryNotFoundError = LocalEntryNotFoundError
 
+        # Issue #71: the cost guard decides ONCE per conversation whether this
+        # session may open OpenAI Realtime (consumes the arm, reserves budget).
+        rt_ticket = _authorize_wake_realtime()
+        rt_saved = None
+        if rt_ticket is not None:
+            try:
+                import reachy_mini_conversation_app.openai_realtime as _stock_oa_rt
+                import reachy_mini_conversation_app.config as _stock_cfg_rt
+                _c = getattr(_stock_cfg_rt, "config", None)
+                rt_saved = (_stock_oa_rt, _stock_oa_rt.OpenaiRealtimeHandler, _c,
+                            getattr(_c, "BACKEND_PROVIDER", None), getattr(_c, "MODEL_NAME", None))
+            except Exception:
+                rt_saved = None
+
+        try:
+            self._run_managed(rt_ticket)
+        finally:
+            if rt_ticket is not None:
+                from ..conversation import realtime_guard as _rg
+                _rg.release(rt_ticket)  # idempotent; the handler normally settled it
+                if rt_saved is not None:
+                    mod, cls, c, bp, mn = rt_saved
+                    mod.OpenaiRealtimeHandler = cls
+                    if c is not None:
+                        c.BACKEND_PROVIDER, c.MODEL_NAME = bp, mn
+
+    def _run_managed(self, rt_ticket=None) -> None:
+        import os
         with managed_hf_conv_session() as openai_env_snapshot:
 
             # Early config shims (additional reachy_mini config wiring for HF direct/ws etc).
@@ -646,6 +795,12 @@ class ConvManager:
                 # Same seam as go_to_sleep: model can ask the guardian to
                 # enter Guard (WebUI /guard/enter verb). Chat ends; patrol starts.
                 self._guard_tool_token = install_enter_guard_tool()
+                # Issue #71: voice arm for the OpenAI Realtime test (local chats
+                # only, and only while the cost guard is enabled).
+                self._rt_arm_tool_token = None
+                if rt_ticket is None:
+                    from .conv_realtime_tool import install_realtime_arm_tool
+                    self._rt_arm_tool_token = install_realtime_arm_tool()
 
                 # Proof tool: desk_ping must appear in the HF session tool list.
                 self._ping_tool_token = install_ping_tool()
@@ -827,6 +982,10 @@ class ConvManager:
                 # overwrite openai_env_snapshot; the one from the very first prepare is
                 # used in finally to restore the caller's original polluting values.
                 prepare_hf_conv_environment()
+                if rt_ticket is not None:
+                    # Last bind wins: the guarded handler gets THIS session's
+                    # stop_event for its abort check + end callback.
+                    _bind_guarded_openai_handler(self.stop_event)
 
                 log.info("conv loop starting in-process (motor-free, shared connection)")
                 conv_run(
@@ -854,6 +1013,8 @@ class ConvManager:
                 remove_agent_tool(getattr(self, "_agent_tool_token", None))
                 remove_saas_upgrade_tool(getattr(self, "_saas_upgrade_tool_token", None))
                 remove_ping_tool(getattr(self, "_ping_tool_token", None))
+                from .conv_realtime_tool import remove_realtime_arm_tool
+                remove_realtime_arm_tool(getattr(self, "_rt_arm_tool_token", None))
                 remove_enter_guard_tool(getattr(self, "_guard_tool_token", None))
                 remove_sleep_tool(getattr(self, "_sleep_tool_token", None))
                 restore_motion_tools(getattr(self, "_tools_token", None))

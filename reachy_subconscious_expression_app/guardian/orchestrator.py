@@ -4305,6 +4305,19 @@ class Guardian:
         # handler bodies stay on the guardian (they need deep state). A wake is
         # never lost: an unknown route falls through to the expressive-chat path.
         route = self._wake_router.route(model_name)
+        # Issue #71: an ARMED OpenAI Realtime test overrides this word's mode
+        # (hey_mycroft is mapped 'idle') for one wake, so the next wake opens
+        # the guarded chat. The arm itself is consumed by the conv cost gate.
+        if route not in (ROUTE_HELP, ROUTE_GUARD):
+            try:
+                from ..conversation import realtime_guard as _rt_guard
+                if _rt_guard.wants_realtime_chat(model_name):
+                    log.warning("wake %s: realtime test ARMED; routing to the "
+                                "guarded OpenAI Realtime chat (mode %r overridden)",
+                                model_name, route)
+                    route = None
+            except Exception:
+                log.debug("realtime guard wake check failed", exc_info=True)
         if route == ROUTE_HELP:
             self._handle_help_wake(model_name)
         elif route == ROUTE_GUARD:

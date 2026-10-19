@@ -1,0 +1,332 @@
+"""Issue #71: wiring of the realtime cost guard into conv_manager, the
+guardian wake dispatch, the WebUI arm button and the voice arm tool.
+
+No network anywhere: the stock handler module is a fake written to tmp.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import logging
+import os
+import sys
+import textwrap
+
+import pytest
+
+from reachy_subconscious_expression_app.conversation import realtime_guard as rg
+
+
+@pytest.fixture
+def guard_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_RT_LEDGER_FILE", str(tmp_path / "budget.json"))
+    monkeypatch.setenv("REACHY_RT_ARM_FILE", str(tmp_path / "arm.json"))
+    pf = tmp_path / "pipes.json"
+    pf.write_text(json.dumps({"hey_mycroft": {"conversation": "openai",
+                                              "realtime_model": "gpt-realtime-2"}}))
+    monkeypatch.setenv("REACHY_WAKE_PIPELINE_FILE", str(pf))
+    for k in ("OPENAI_BASE_URL", "OPENAI_API_BASE", "MODEL_NAME", "BACKEND_PROVIDER",
+              "REACHY_RT_ENABLED"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-litellm-lan")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://litellm.invalid/v1")
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.setenv("REACHY_OPENAI_REALTIME_KEY", "sk-test-realtime")
+    rg._reset_for_tests()
+    yield tmp_path
+    rg._reset_for_tests()
+
+
+@pytest.fixture
+def live_wake(monkeypatch):
+    def set_(wake_id):
+        class _P:
+            id = wake_id
+        monkeypatch.setattr(
+            "reachy_subconscious_expression_app.identity.personas.current_persona",
+            lambda: _P())
+    return set_
+
+
+@pytest.fixture
+def fake_stock(tmp_path, monkeypatch):
+    """A fake ``reachy_mini_conversation_app.openai_realtime`` on disk so
+    ``importlib.reload`` can recover the genuine class after another
+    session rebound the module attribute."""
+    root = tmp_path / "fakestock"
+    pkg = root / "reachy_mini_conversation_app"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "openai_realtime.py").write_text(textwrap.dedent("""
+        class OpenaiRealtimeHandler:
+            def __init__(self, *a, **k):
+                self.connection = None
+    """))
+    for name in list(sys.modules):
+        if name.startswith("reachy_mini_conversation_app"):
+            monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(root))
+    mod = importlib.import_module("reachy_mini_conversation_app.openai_realtime")
+    return mod
+
+
+def _ok_ticket():
+    rg.arm(source="test")
+    return rg.authorize(cfg=rg.GuardConfig.from_env(), locked=False, estopped=False)
+
+
+# ------------------------------------------------------------- conv_manager
+def test_openai_wake_without_authorisation_stays_local(guard_env, live_wake, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    live_wake("hey_mycroft")
+    assert cm._apply_wake_openai_realtime() is False  # not armed -> no ticket
+    assert os.environ["CONVERSATION_BACKEND"] == "local"
+    assert os.environ["OPENAI_API_KEY"] == "sk-litellm-lan"
+
+
+def test_authorize_wake_realtime_needs_enabled_and_armed(guard_env, live_wake, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    live_wake("hey_mycroft")
+    rg.arm(source="test")
+    assert cm._authorize_wake_realtime() is None  # disabled by default
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    t = cm._authorize_wake_realtime()
+    assert t is not None and t.model == "gpt-realtime-mini"
+
+
+def test_authorize_wake_realtime_ignores_local_wake(guard_env, live_wake, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    rg.arm(source="test")
+    live_wake("okay_nabu")
+    assert cm._authorize_wake_realtime() is None
+    assert rg.arm_status() is not None  # arm kept for the real target
+
+
+def test_authorize_wake_realtime_refuses_when_locked(guard_env, live_wake, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    from reachy_subconscious_expression_app.behaviours import sleep_lock
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    monkeypatch.setattr(sleep_lock, "is_locked", lambda: True)
+    rg.arm(source="test")
+    live_wake("hey_mycroft")
+    assert cm._authorize_wake_realtime() is None
+
+
+def test_ticketed_session_keeps_lan_key_and_base_url_untouched(guard_env, live_wake,
+                                                               monkeypatch, fake_stock):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    live_wake("hey_mycroft")
+    assert _ok_ticket().ok
+    with cm.managed_hf_conv_session():
+        assert os.environ["CONVERSATION_BACKEND"] == "openai"
+        assert os.environ["BACKEND_PROVIDER"] == "openai"
+        # the real key must NOT be put in the process-wide env: other
+        # threads' OpenAI SDK clients would send it (and bill it).
+        assert os.environ["OPENAI_API_KEY"] == "sk-litellm-lan"
+        assert os.environ["OPENAI_BASE_URL"] == "http://litellm.invalid/v1"
+        assert "sk-test-realtime" not in os.environ.get("OPENAI_API_KEY", "")
+        bound = fake_stock.OpenaiRealtimeHandler
+        assert getattr(bound, "_guard_is_guarded", False) is True
+    assert os.environ["CONVERSATION_BACKEND"] == "local"
+
+
+def test_guarded_bind_uses_genuine_stock_class_after_rebind(guard_env, live_wake,
+                                                           monkeypatch, fake_stock):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    class LocalPipelineHandler:  # stand-in: an earlier local session's rebind
+        pass
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    live_wake("hey_mycroft")
+    fake_stock.OpenaiRealtimeHandler = LocalPipelineHandler  # earlier local session
+    assert _ok_ticket().ok
+    cls = cm._bind_guarded_openai_handler()
+    mod = sys.modules["reachy_mini_conversation_app.openai_realtime"]
+    assert mod.OpenaiRealtimeHandler is cls
+    assert not issubclass(cls, LocalPipelineHandler)
+    assert cls.__mro__[1].__name__ == "OpenaiRealtimeHandler"
+
+
+def test_release_without_connection_refunds_reservation(guard_env, monkeypatch):
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    d = _ok_ticket()
+    rg.release(d.ticket)  # conv crashed before the handler ever connected
+    assert rg.Ledger().today()["seconds"] == 0
+
+
+def test_release_after_connect_keeps_full_reservation(guard_env, monkeypatch):
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    d = _ok_ticket()
+    d.ticket.connected = True
+    rg.release(d.ticket)  # handler never reported usage: assume the worst
+    assert rg.Ledger().today()["seconds"] == 60
+
+
+def test_end_callback_signals_sleep_and_stop(monkeypatch):
+    import threading
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    from reachy_subconscious_expression_app.core import live_contracts
+    written = []
+    monkeypatch.setattr(live_contracts, "write_guardian_request",
+                        lambda verb, arg=None: written.append((verb, arg)) or True)
+    ev = threading.Event()
+    cb = cm._realtime_end_callback(ev)
+    cb("max_session")
+    assert ev.is_set()
+    assert written == [(live_contracts.VERB_SLEEP, "plain")]
+
+
+def test_abort_check_reports_lock_estop_and_stop(monkeypatch):
+    import threading
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    from reachy_subconscious_expression_app.behaviours import estop_latch, sleep_lock
+    ev = threading.Event()
+    state = {"lock": False, "estop": False}
+    monkeypatch.setattr(sleep_lock, "is_locked", lambda: state["lock"])
+    monkeypatch.setattr(estop_latch, "is_latched", lambda: state["estop"])
+    chk = cm._realtime_abort_check(ev)
+    assert chk() is None
+    state["estop"] = True
+    assert chk() == "estop"
+    state["estop"] = False
+    state["lock"] = True
+    assert chk() == "sleep_locked"
+    state["lock"] = False
+    ev.set()
+    assert chk() == "stopped"
+
+
+# ------------------------------------------------------------- guardian wake
+@pytest.fixture
+def sleeping_guardian(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.conscious.hook import ConsciousHook
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    from reachy_subconscious_expression_app.subconscious.state_machine import State, StateMachine
+    from reachy_subconscious_expression_app.wakewords import mode_map
+
+    class RecordingHook(ConsciousHook):
+        def __init__(self):
+            self.events = []
+        def start(self): self.events.append("start")
+        def stop(self): self.events.append("stop")
+
+    monkeypatch.delenv("REACHY_WAKE_MODELS", raising=False)
+    mode_map.set_mode("hey_mycroft", "idle")
+    g = Guardian(state=StateMachine(initial=State.SLEEPING),
+                 queue=DesiresQueue(path=tmp_path / "q.jsonl"),
+                 conscious=RecordingHook())
+    g._spawn_subconscious = lambda: None
+    return g
+
+
+def test_idle_mapped_mycroft_stays_idle_when_not_armed(guard_env, sleeping_guardian, monkeypatch):
+    from reachy_subconscious_expression_app.subconscious.state_machine import State
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    g = sleeping_guardian
+    g._on_wake_event("hey_mycroft", 0.95)
+    assert g.state.current != State.LISTENING
+
+
+def test_armed_mycroft_routes_to_chat_once(guard_env, sleeping_guardian, monkeypatch, caplog):
+    from reachy_subconscious_expression_app.subconscious.state_machine import State
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    rg.arm(source="test")
+    g = sleeping_guardian
+    with caplog.at_level(logging.INFO):
+        g._on_wake_event("hey_mycroft", 0.95)
+    assert g.state.current == State.LISTENING
+    assert "realtime" in caplog.text.lower()
+
+
+def test_armed_but_disabled_mycroft_stays_idle(guard_env, sleeping_guardian):
+    from reachy_subconscious_expression_app.subconscious.state_machine import State
+    rg.arm(source="test")
+    g = sleeping_guardian
+    g._on_wake_event("hey_mycroft", 0.95)
+    assert g.state.current != State.LISTENING
+
+
+# ------------------------------------------------------------- webui
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+    import reachy_subconscious_expression_app.webui.server as server
+    return TestClient(server.app)
+
+
+def test_status_endpoint_reports_without_secrets(guard_env, client):
+    r = client.get("/realtime/status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["enabled"] is False and body["armed"] is False
+    assert body["model"] == "gpt-realtime-mini"
+    assert body["key_present"] is True
+    assert "sk-test-realtime" not in r.text and "sk-litellm" not in r.text
+
+
+def test_arm_endpoint_refuses_when_disabled(guard_env, client):
+    r = client.post("/realtime/arm")
+    assert r.status_code == 409
+    assert r.json()["ok"] is False and r.json()["reason"] == "disabled"
+    assert rg.arm_status() is None
+
+
+def test_arm_endpoint_arms_when_enabled(guard_env, client, monkeypatch):
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    r = client.post("/realtime/arm")
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True and r.json()["armed"] is True
+    assert rg.arm_status()["source"] == "webui"
+
+
+def test_arm_endpoint_refuses_when_budget_spent(guard_env, client, monkeypatch):
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    rg.Ledger().charge(seconds=120, usd=0.0)
+    r = client.post("/realtime/arm")
+    assert r.status_code == 409 and r.json()["reason"] == "daily_seconds_spent"
+
+
+def test_disarm_endpoint(guard_env, client, monkeypatch):
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    client.post("/realtime/arm")
+    r = client.post("/realtime/disarm")
+    assert r.status_code == 200 and rg.arm_status() is None
+
+
+def test_workspace_controls_has_arm_button(client):
+    assert client.get("/workspace").status_code == 200
+    js = client.get("/static/workspace.js")
+    assert js.status_code == 200
+    assert 'data-testid="realtime-arm"' in js.text
+    assert "/realtime/arm" in js.text and "/realtime/status" in js.text
+
+
+# ------------------------------------------------------------- voice arm tool
+def test_voice_arm_tool_arms_and_sleeps(guard_env, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    slept = []
+    tool = t.ArmRealtimeTestTool(sleep_signal=lambda reason: slept.append(reason) or True)
+    out = asyncio.run(tool())
+    assert out["status"] == "armed"
+    assert "hey mycroft" in out["detail"].lower()
+    assert rg.arm_status()["source"] == "voice"
+    assert slept
+
+
+def test_voice_arm_tool_refuses_when_disabled(guard_env):
+    from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
+    tool = t.ArmRealtimeTestTool(sleep_signal=lambda reason: True)
+    out = asyncio.run(tool())
+    assert out["status"] == "refused" and out["reason"] == "disabled"
+    assert rg.arm_status() is None
+
+
+def test_voice_arm_tool_not_installed_when_disabled(guard_env, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
+    assert t.install_realtime_arm_tool() is None

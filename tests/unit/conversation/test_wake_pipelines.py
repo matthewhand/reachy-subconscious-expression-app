@@ -305,21 +305,21 @@ def _openai_env(monkeypatch):
     monkeypatch.setenv("CONVERSATION_BACKEND", "local")
 
 
-def test_openai_wake_switches_session_env_and_restores(pipe_file, live_wake, monkeypatch):
+def test_openai_wake_without_guard_ticket_never_switches_env(pipe_file, live_wake, monkeypatch):
+    """Issue #71: the pipeline alone no longer opens OpenAI Realtime. Without
+    an authorised realtime-guard ticket (enabled + armed + budget) the
+    session stays on the robot-wide backend and the env is untouched."""
     from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    from reachy_subconscious_expression_app.conversation import realtime_guard as rg
+    rg._reset_for_tests()
     _openai_env(monkeypatch)
     monkeypatch.setenv("REACHY_OPENAI_REALTIME_KEY", "sk-real")
     pipe_file({"hey_mycroft": {"conversation": "openai", "realtime_model": "gpt-live-1"}})
     live_wake("hey_mycroft")
     with cm.managed_hf_conv_session():
-        assert os.environ["CONVERSATION_BACKEND"] == "openai"
-        assert os.environ["OPENAI_API_KEY"] == "sk-real"
-        assert os.environ["MODEL_NAME"] == "gpt-live-1"
-        assert "OPENAI_BASE_URL" not in os.environ
-        assert "OPENAI_API_BASE" not in os.environ
+        assert os.environ["CONVERSATION_BACKEND"] == "local"
+        assert os.environ["OPENAI_API_KEY"] == "sk-litellm"
     assert os.environ["OPENAI_API_KEY"] == "sk-litellm"
-    assert os.environ["OPENAI_BASE_URL"] == "http://10.0.0.30:8000/v1"
-    assert os.environ["CONVERSATION_BACKEND"] == "local"
     assert "MODEL_NAME" not in os.environ
 
 

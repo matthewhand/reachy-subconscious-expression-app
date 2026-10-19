@@ -9,7 +9,7 @@ persona ids are the wake-word ids) can carry its own pipeline::
     {
       "okay_nabu": {"conversation": "local", "tts": "audiocpp"},
       "alexa":     {"conversation": "local", "tts": "f5", "tts_voice": "Emilia"},
-      "hey_mycroft": {"conversation": "openai", "realtime_model": "gpt-realtime-2"}
+      "hey_mycroft": {"conversation": "openai", "realtime_model": "gpt-realtime-mini"}
     }
 
 Fields (all optional; absent => inherit the robot-wide setting):
