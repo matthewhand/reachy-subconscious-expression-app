@@ -294,6 +294,17 @@ function stateHTML(){
 function bodyState(){return '<div class="insp-grid" data-live="state">'+stateHTML()+'</div>';}
 function btnOn(c,l,iconN,cmd,on,extra){
  return '<button class="btn'+(on?' on':'')+'" data-do="'+cmd+'"'+(on!=null?' aria-pressed="'+(on?'true':'false')+'"':'')+(D.busy[cmd]?' disabled':'')+(extra||'')+'>'+ic(iconN,'s')+l+'</button>';}
+function rtCardHTML(){
+ /* Issue #71: OpenAI Realtime test (guarded: mini, 60 s, 2 min/day). */
+ var r=D.rt;var st,note,dis=false,armed=r&&r.armed;
+ if(!r){st='…';note='Loading cost guard status.';dis=true;}
+ else if(!r.enabled){st='Off';note='Disabled on the robot (REACHY_RT_ENABLED). Nothing reaches OpenAI.';dis=true;}
+ else if(armed){st='Armed '+(r.arm_expires_in_s||0)+'s';note='Say “hey mycroft” now: one session, max '+Math.round(r.max_session_s)+' s.';}
+ else{st=Math.round(r.remaining_s)+' s left today';note='Arms ONE session of max '+Math.round(r.max_session_s)+' s (gpt-realtime-mini, $'+(r.remaining_usd==null?'?':r.remaining_usd.toFixed(2))+' left today).';}
+ return '<div class="card"><div class="lbl"><span>OpenAI test</span><span class="lk">'+esc(st)+'</span></div><div class="togs">'+
+  '<button class="btn" data-testid="realtime-arm" data-do="'+(armed?'rt:disarm':'rt:arm')+'"'+((dis||D.busy['rt:arm']||D.busy['rt:disarm'])?' disabled':'')+'>'+(armed?'Cancel test':'Arm 60 s test')+'</button>'+
+  '</div><div class="note">'+esc(note)+'</div></div>';
+}
 function ctlHTML(){
  var mi=modeInfo();var g=G();
  var modes=[['moon','Sleep','mode:sleep',mi.k==='sleep'],['message-square','Chat','mode:chat',mi.k==='chat'],['person-standing','Statue','mode:statue',false],['sparkles','Animated','mode:animated',false],['shield','Guard','mode:guard',mi.k==='guard']];
@@ -307,6 +318,7 @@ function ctlHTML(){
   btnOn(0,'Objects','eye','tog:obj',D.obj==null?null:!!D.obj)+'</div></div>';
  h+='<div class="card"><div class="lbl"><span>Head</span></div><div class="headrow"><div class="col" style="flex-direction:row;gap:8px;flex-wrap:wrap"><button class="btn" data-do="head:reset"'+(D.busy['head:reset']?' disabled':'')+'>Reset head</button><button class="btn" data-do="head:stand"'+(D.busy['head:stand']?' disabled':'')+'>Stand straight</button></div></div></div>';
  var voice=(D.state&&D.state.current_persona&&D.state.current_persona.name)||'—';
+ h+=rtCardHTML();
  h+='<div class="card optional"><div class="lbl"><span>Voice</span></div><div class="vrow">'+ic('theater','s')+'<b>'+esc(voice)+'</b><span>'+esc((D.state&&D.state.current_voice_engine)||'')+'</span><a class="btn" href="/glance">Change</a></div></div>';
  h+='<div class="card optional"><div class="lbl"><span>More</span></div><div class="linkrow"><a class="btn" href="/glance">Full /glance</a><a class="btn" href="/schedule">Schedule</a><a class="btn" href="/settings">Settings</a></div></div>';
  return h;
@@ -591,6 +603,7 @@ function pollOnce(){
   jget('/listening').then(function(j){D.listening=!!j.enabled;}),
   jget('/control/conversation').then(function(j){D.chatOn=!!j.enabled;}),
   jget('/camera/stream').then(function(j){D.cam=j;}),
+  jget('/realtime/status').then(function(j){D.rt=j;}),
   jget('/primitives/animation_audio').then(function(j){D.sfx=!!j.enabled;}),
   jget('/config/guard_express').then(function(j){D.obj=!!(j.value&&j.value.enabled);}),
   jget('/wake_words/armed').then(function(j){D.wake=j;})
@@ -625,6 +638,8 @@ function runCmd(cmd){
   case 'tog:obj':p=postReq('/config/guard_express',{method:'PUT',json:{enabled:!D.obj}});msg='Objects '+(!D.obj?'on':'off');break;
   case 'head:reset':p=postReq('/control/reset_head');msg='Head reset requested';break;
   case 'head:stand':p=postReq('/control/stand_up_straight');msg='Stand straight requested';break;
+  case 'rt:arm':p=postReq('/realtime/arm');msg='OpenAI test armed: say “hey mycroft”';break;
+  case 'rt:disarm':p=postReq('/realtime/disarm');msg='OpenAI test cancelled';break;
   case 'estop':p=postReq('/control/terminate_motors');msg='E-stop requested';break;
   case 'reenable':p=postReq('/control/enable_motors');msg='Re-enable requested';break;
   default:return;

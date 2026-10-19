@@ -44,6 +44,7 @@ from . import (
     schedule,
     services_status,
     workspace,
+    realtime,
 )
 
 
@@ -84,3 +85,4 @@ def register_all(app) -> None:
     schedule.register(app)
     services_status.register(app)
     workspace.register(app)
+    realtime.register(app)

@@ -299,9 +299,11 @@ def test_disarm_endpoint(guard_env, client, monkeypatch):
 
 
 def test_workspace_controls_has_arm_button(client):
-    r = client.get("/workspace")
-    assert r.status_code == 200
-    assert 'data-testid="realtime-arm"' in r.text
+    assert client.get("/workspace").status_code == 200
+    js = client.get("/static/workspace.js")
+    assert js.status_code == 200
+    assert 'data-testid="realtime-arm"' in js.text
+    assert "/realtime/arm" in js.text and "/realtime/status" in js.text
 
 
 # ------------------------------------------------------------- voice arm tool
