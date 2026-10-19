@@ -29,6 +29,9 @@ Env knobs (defaults in brackets) — see docs/BARGE_IN.md:
   REACHY_BARGE_MERGE_S            [1.5]  merge an utterance into the previous
                                          one if it starts within this gap and
                                          the previous has no transcript yet
+  REACHY_BARGE_MERGE_MAX_FIRST_S  [0.9]  only merge if the previous utterance
+                                         was shorter than this (a complete
+                                         sentence is not cancelled for STT)
   REACHY_STT_MARGIN_DB            [0]    any utterance: skip STT below
                                          ambient + this margin
   REACHY_STT_MIN_RMS              [0.01] absolute floor (skip STT below)
@@ -85,6 +88,7 @@ class BargeConfig:
     tts_extra_db: float = 6.0
     debounce_s: float = 2.0
     merge_s: float = 1.5
+    merge_max_first_s: float = 0.9
     stt_margin_db: float = 0.0
     stt_min_rms: float = 0.01
     fallback_ambient: float = 0.02
@@ -101,6 +105,7 @@ class BargeConfig:
             tts_extra_db=max(0.0, _env_float("REACHY_BARGE_TTS_EXTRA_DB", 6.0)),
             debounce_s=max(0.0, _env_float("REACHY_BARGE_DEBOUNCE_S", 2.0)),
             merge_s=max(0.0, _env_float("REACHY_BARGE_MERGE_S", 1.5)),
+            merge_max_first_s=max(0.0, _env_float("REACHY_BARGE_MERGE_MAX_FIRST_S", 0.9)),
             stt_margin_db=_env_float("REACHY_STT_MARGIN_DB", 0.0),
             stt_min_rms=max(0.0, _env_float("REACHY_STT_MIN_RMS", 0.01)),
             fallback_ambient=max(0.0, _env_float("REACHY_BARGE_FALLBACK_AMBIENT", 0.02)),
@@ -235,3 +240,18 @@ class BargePolicy:
         if self.debounced(now, last_barge_ts):
             return False, "debounce"
         return True, f"words={words}"
+
+    def should_merge(self, first: UtteranceStats, later: UtteranceStats,
+                     *, prev_end: float = 0.0) -> bool:
+        """Join a short unfinished fragment with a close follow-up.
+
+        A first utterance that is already long enough to be a complete
+        sentence is left running — cancelling it to re-STT the join is what
+        made back-to-back clips look like "no response" when STT was slow.
+        """
+        if self.cfg.merge_s <= 0:
+            return False
+        if first.duration_s >= self.cfg.merge_max_first_s:
+            return False
+        gap_ref = first.end_ts or prev_end
+        return (later.start_ts - gap_ref) <= self.cfg.merge_s

@@ -2,10 +2,12 @@
 
 Implements ConversationHandler connecting:
   1. Audio Input & VAD (webrtcvad / RMS fallback)
-  2. STT: on-board faster-whisper (default ``LOCAL_STT_MODE=auto``) with the
-     remote Whisper services (primary + fallback) as backup — see onboard_stt
-  3. LLM via local OpenAI-compatible chat completion service (streaming)
-  4. TTS via Breeze TTS on audio.cpp-hub (streaming 24kHz PCM)
+  2. STT: remote Whisper first (default ``LOCAL_STT_MODE=auto``, short
+     timeout) with on-board faster-whisper as fallback — see onboard_stt
+  3. LLM via local OpenAI-compatible chat completion service (streaming,
+     capped ``max_tokens``, thinking off unless opted in)
+  4. TTS via Breeze TTS on audio.cpp-hub (streaming 24kHz PCM; first
+     sentence starts as soon as the chunker emits it)
 """
 
 from __future__ import annotations
@@ -111,6 +113,52 @@ class SentenceChunker:
         res = self.buffer.strip()
         self.buffer = ""
         return res
+
+
+class TurnLatency:
+    """Wall-clock stages from speech-end (turn start) to first TTS audio.
+
+    Journal lines are greppable as ``Local pipeline latency: stage=…`` and
+    never include URLs, hosts, or secrets.
+    """
+
+    def __init__(self, now: Callable[[], float]) -> None:
+        self._now = now
+        self.t0 = now()
+        self.stt_s: Optional[float] = None
+        self.stt_backend: Optional[str] = None
+        self.llm_ttft_s: Optional[float] = None
+        self.tts_first_s: Optional[float] = None
+
+    def mark_stt(self, backend: str) -> None:
+        self.stt_s = self._now() - self.t0
+        self.stt_backend = backend
+        logger.info(
+            "Local pipeline latency: stage=stt elapsed=%.2fs backend=%s",
+            self.stt_s, backend,
+        )
+
+    def mark_llm_ttft(self) -> None:
+        if self.llm_ttft_s is not None:
+            return
+        self.llm_ttft_s = self._now() - self.t0
+        logger.info(
+            "Local pipeline latency: stage=llm_ttft elapsed=%.2fs",
+            self.llm_ttft_s,
+        )
+
+    def mark_tts_first(self) -> None:
+        if self.tts_first_s is not None:
+            return
+        self.tts_first_s = self._now() - self.t0
+        logger.info(
+            "Local pipeline latency: stage=tts_first_chunk elapsed=%.2fs "
+            "stt=%s llm_ttft=%s backend=%s",
+            self.tts_first_s,
+            f"{self.stt_s:.2f}s" if self.stt_s is not None else "n/a",
+            f"{self.llm_ttft_s:.2f}s" if self.llm_ttft_s is not None else "n/a",
+            self.stt_backend or "n/a",
+        )
 
 
 class _LocalConnectionItem:
@@ -326,6 +374,8 @@ class LocalPipelineHandler(ConversationHandler):
         self.output_queue: asyncio.Queue[QueueItem] = asyncio.Queue()
         self._clear_queue = self._drain_output_queue
         self._current_turn_task: Optional[asyncio.Task[None]] = None
+        self._turn_lat: Optional[TurnLatency] = None
+        self._last_stt_backend: Optional[str] = None
         # Issue #56 (C7): barge-in generation. Bumped on every interrupt; TTS
         # audio produced for an older generation is dropped instead of being
         # queued after the drain (cancel() only *schedules* the cancellation,
@@ -640,6 +690,10 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 pass
 
+    def _begin_turn_latency(self) -> TurnLatency:
+        self._turn_lat = TurnLatency(self._now)
+        return self._turn_lat
+
     def _start_audio_turn(self, audio_bytes: bytes, stats: Optional[UtteranceStats]) -> None:
         self._turn_audio = audio_bytes
         self._turn_stats = stats
@@ -669,22 +723,30 @@ class LocalPipelineHandler(ConversationHandler):
         prev_end = self._last_utt_end_ts
         self._last_utt_end_ts = stats.end_ts or now
 
-        # Merge: the previous utterance's turn has no transcript yet and this
-        # one followed it closely — one sentence with a pause, not a barge-in.
+        # Merge: the previous utterance is a short fragment with no transcript
+        # yet and this one followed it closely — one sentence with a pause,
+        # not a barge-in. A complete-enough first clip keeps its STT running
+        # (#61 TV gate still applies to the follow-up via decide() below).
         if (self._turn_active() and not self._turn_transcribed
                 and self._turn_audio is not None and self._turn_stats is not None
-                and self._barge_cfg.merge_s > 0
-                and (stats.start_ts - (self._turn_stats.end_ts or prev_end)) <= self._barge_cfg.merge_s
                 and self._turn_stats.duration_s + stats.duration_s < 30.0):
-            merged_audio = self._turn_audio + audio_bytes
-            merged_stats = self._turn_stats.merged(stats)
-            logger.info(
-                "Local pipeline: merging back-to-back utterance (%.2fs + %.2fs) "
-                "— restarting STT on the joined audio",
-                self._turn_stats.duration_s, stats.duration_s)
-            self._interrupt_active_turn("merged back-to-back utterance")
-            self._start_audio_turn(merged_audio, merged_stats)
-            return
+            if self._barge.should_merge(self._turn_stats, stats, prev_end=prev_end):
+                merged_audio = self._turn_audio + audio_bytes
+                merged_stats = self._turn_stats.merged(stats)
+                logger.info(
+                    "Local pipeline: merging back-to-back utterance (%.2fs + %.2fs) "
+                    "— restarting STT on the joined audio",
+                    self._turn_stats.duration_s, stats.duration_s)
+                self._interrupt_active_turn("merged back-to-back utterance")
+                self._start_audio_turn(merged_audio, merged_stats)
+                return
+            if (self._barge_cfg.merge_s > 0
+                    and self._turn_stats.duration_s >= self._barge_cfg.merge_max_first_s):
+                logger.info(
+                    "Local pipeline: not merging (first %.2fs >= %.2fs) "
+                    "— current STT continues",
+                    self._turn_stats.duration_s, self._barge_cfg.merge_max_first_s,
+                )
 
         busy = self._turn_active() or self._tts_playing(now)
         decision = self._barge.decide(stats, busy=busy, ambient=self._ambient_level(now),
@@ -745,6 +807,7 @@ class LocalPipelineHandler(ConversationHandler):
     async def _process_turn(self, audio_bytes: bytes) -> None:
         """Process one speech turn: STT -> LLM -> Streaming TTS."""
         gen = self._turn_gen
+        self._begin_turn_latency()
         try:
             wav_bytes = self._pcm_to_wav(audio_bytes, sample_rate=16000)
             transcript = await self._transcribe_audio(wav_bytes, gen=gen)
@@ -806,23 +869,31 @@ class LocalPipelineHandler(ConversationHandler):
                                 is_current: Optional[Callable[[], bool]] = None) -> str:
         """Transcribe one utterance per ``LOCAL_STT_MODE``.
 
-        ``auto`` (default): on-board faster-whisper first — no network hop, so
-        latency is bounded even when the remote services are down (a dead
-        primary otherwise costs a connect timeout on every turn) — then the
-        remote endpoints only if on-board is unavailable or fails.
-        ``onboard``: never touch the network. ``remote``: HTTP only.
+        ``auto`` (default): remote Whisper first (shared short timeout on
+        primary + fallback) so a live LAN box is preferred over the 5–8 s
+        on-board path; on-board runs only if remote is empty, times out, or
+        fails. ``onboard``: never touch the network. ``remote``: HTTP only.
         """
         mode = onboard_stt.stt_mode()
-        if mode in ("auto", "onboard"):
-            if is_current is None:
-                text = await self._transcribe_onboard(wav_bytes, gen=gen)
-            else:
-                text = await self._transcribe_onboard(wav_bytes, gen=gen, is_current=is_current)
-            if text is not None:
-                return text
-            if mode == "onboard":
-                return ""
-        return await self._transcribe_remote(wav_bytes)
+        backend = "none"
+        result = ""
+        if mode == "onboard":
+            text = await self._transcribe_onboard(
+                wav_bytes, gen=gen, is_current=is_current)
+            backend = "onboard"
+            result = text or ""
+        else:
+            result = await self._transcribe_remote(wav_bytes)
+            backend = getattr(self, "_last_stt_backend", None) or "remote"
+            if not result.strip() and mode == "auto":
+                text = await self._transcribe_onboard(
+                    wav_bytes, gen=gen, is_current=is_current)
+                if text is not None:
+                    backend = "onboard"
+                    result = text
+        if self._turn_lat is not None:
+            self._turn_lat.mark_stt(backend)
+        return result or ""
 
     async def _transcribe_onboard(self, wav_bytes: bytes, gen: Optional[int] = None,
                                   is_current: Optional[Callable[[], bool]] = None) -> Optional[str]:
@@ -842,12 +913,23 @@ class LocalPipelineHandler(ConversationHandler):
             logger.warning("On-board STT failed: %s", e, exc_info=True)
             return None
 
+    def _stt_remote_remaining(self, deadline: float) -> float:
+        return max(0.05, deadline - time.monotonic())
+
     async def _transcribe_remote(self, wav_bytes: bytes) -> str:
-        """Transcribe WAV audio with primary Whisper endpoint and fallback."""
+        """Transcribe WAV audio with primary Whisper endpoint and fallback.
+
+        Primary and fallback share ``LOCAL_STT_REMOTE_TIMEOUT_S`` so a hung
+        remote path fails fast into on-board (auto) instead of a 15 s hang.
+        """
+        self._last_stt_backend = "remote"
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=10.0)
             )
+
+        budget = onboard_stt.remote_timeout_s()
+        deadline = time.monotonic() + budget
 
         # 1. Primary STT
         try:
@@ -857,45 +939,53 @@ class LocalPipelineHandler(ConversationHandler):
             stt_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LOCAL_STT_KEY")
             if stt_key:
                 stt_headers["Authorization"] = f"Bearer {stt_key}"
-            resp = await self._http_client.post(self._stt_url, headers=stt_headers, files=files, data=data, timeout=15.0)
+            resp = await self._http_client.post(
+                self._stt_url, headers=stt_headers, files=files, data=data,
+                timeout=self._stt_remote_remaining(deadline),
+            )
             if resp.status_code == 200:
                 text = resp.json().get("text", "")
                 if text:
+                    self._last_stt_backend = "remote"
                     return text
             else:
                 logger.warning(
-                    "Primary STT at %s returned HTTP %d: %s",
-                    self._stt_url,
+                    "Primary STT returned HTTP %d: %s",
                     resp.status_code,
                     resp.text[:120],
                 )
         except Exception as e:
             logger.warning(
-                "Primary STT at %s failed: %s; attempting fallback %s",
-                self._stt_url,
-                e,
-                self._stt_fallback_url,
+                "Primary STT failed (%s); attempting fallback",
+                type(e).__name__,
             )
+
+        if time.monotonic() >= deadline:
+            logger.warning("Remote STT budget (%.2fs) exhausted after primary", budget)
+            return ""
 
         # 2. Fallback STT
         try:
             files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
             for model_name in ("whisper", "whisper-1"):
+                if time.monotonic() >= deadline:
+                    break
                 try:
                     resp = await self._http_client.post(
                         self._stt_fallback_url,
                         files=files,
                         data={"model": model_name},
-                        timeout=15.0,
+                        timeout=self._stt_remote_remaining(deadline),
                     )
                     if resp.status_code == 200:
                         text = resp.json().get("text", "")
                         if text:
+                            self._last_stt_backend = "remote-fallback"
                             return text
                 except Exception:
                     continue
         except Exception as e:
-            logger.error("Fallback STT at %s failed: %s", self._stt_fallback_url, e)
+            logger.error("Fallback STT failed (%s)", type(e).__name__)
 
         return ""
 
@@ -912,6 +1002,46 @@ class LocalPipelineHandler(ConversationHandler):
             "You are Reachy, a friendly, expressive, and helpful robot assistant. "
             "Keep your responses conversational, concise, and natural."
         )
+
+    def _llm_max_tokens(self) -> int:
+        try:
+            n = int(os.environ.get("LOCAL_LLM_MAX_TOKENS", "192"))
+        except ValueError:
+            n = 192
+        return max(32, min(n, 512))
+
+    def _llm_history(self) -> int:
+        try:
+            n = int(os.environ.get("LOCAL_LLM_HISTORY", "10"))
+        except ValueError:
+            n = 10
+        return max(0, min(n, 40))
+
+    def _llm_enable_thinking(self) -> bool:
+        raw = (os.environ.get("LOCAL_LLM_ENABLE_THINKING") or "").strip().lower()
+        return raw in ("1", "true", "yes", "on")
+
+    def _llm_request_payload(self, user_text: str, model: Optional[str] = None) -> dict:
+        """Streaming chat payload: capped tokens, bounded history, no thinking."""
+        del user_text  # history already holds the latest user turn
+        messages = [{"role": "system", "content": self._get_instructions()}]
+        hist = self._llm_history()
+        if hist:
+            messages.extend(self.conversation_history[-hist:])
+        model_id = model or self._llm_model
+        payload: dict[str, Any] = {
+            "model": model_id,
+            "messages": messages,
+            "stream": True,
+            "max_tokens": self._llm_max_tokens(),
+        }
+        # Qwen3 thinking can burn 10+s before the first audible token.
+        if not self._llm_enable_thinking() and "qwen" in (model_id or "").lower():
+            payload["extra_body"] = {
+                "enable_thinking": False,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+        return payload
 
     async def _wrap_coroutine_safe(self, coro) -> None:
         """Wrap an async coroutine with error logging and output queue error delivery."""
@@ -938,15 +1068,7 @@ class LocalPipelineHandler(ConversationHandler):
                 timeout=httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=10.0)
             )
 
-        system_prompt = self._get_instructions()
-        messages = [{"role": "system", "content": system_prompt}]
-        messages.extend(self.conversation_history[-20:])
-
-        payload = {
-            "model": self._llm_model,
-            "messages": messages,
-            "stream": True,
-        }
+        payload = self._llm_request_payload(user_text)
 
         gen = self._turn_gen
         sentence_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
@@ -1009,6 +1131,8 @@ class LocalPipelineHandler(ConversationHandler):
                                     continue
 
                                 _end_llm_wait()
+                                if self._turn_lat is not None:
+                                    self._turn_lat.mark_llm_ttft()
                                 assistant_tokens.append(delta)
                                 for sentence in chunker.feed(delta):
                                     await sentence_queue.put(sentence)
@@ -1284,6 +1408,8 @@ class LocalPipelineHandler(ConversationHandler):
     def _note_tts_queued(self, n_samples: int, sample_rate: int) -> None:
         """Issue #61: track when the queued reply audio will finish playing."""
         try:
+            if self._turn_lat is not None:
+                self._turn_lat.mark_tts_first()
             now = self._now()
             base = max(getattr(self, "_tts_play_until", 0.0), now)
             self._tts_play_until = base + n_samples / float(sample_rate or self.SAMPLE_RATE)
@@ -1302,6 +1428,7 @@ class LocalPipelineHandler(ConversationHandler):
             await self.output_queue.put(AdditionalOutputs({"role": "user", "content": text}))
             self.conversation_history.append({"role": "user", "content": text})
             self._turn_audio, self._turn_stats, self._turn_transcribed = None, None, True
+            self._begin_turn_latency()
             self._current_turn_task = asyncio.create_task(self._wrap_coroutine_safe(self._run_llm_and_tts(text)))
         else:
             self.conversation_history.append({"role": "system", "content": text})

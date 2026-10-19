@@ -9,9 +9,12 @@ guardian process does not).
 Config (env, read at use time):
 
 * ``LOCAL_STT_MODE``            ``auto`` (default) | ``onboard`` | ``remote``.
-  ``auto`` = on-board first, remote endpoints only if on-board is unavailable
-  or fails. ``onboard`` = never call the network. ``remote`` = the historical
-  HTTP-only behaviour.
+  ``auto`` = remote first (short timeout, then the fallback URL), on-board
+  only if remote is empty, times out, or fails. ``onboard`` = never call the
+  network. ``remote`` = HTTP only (no on-board fallback).
+* ``LOCAL_STT_REMOTE_TIMEOUT_S``  Shared remote budget in seconds (default
+  ``2.0``). Primary + fallback share this deadline so a dead Whisper box
+  cannot add a 15 s hang before on-board runs.
 * ``LOCAL_STT_ONBOARD_MODEL``   faster-whisper model name (default ``tiny.en``: measured ~2x
   faster than base.en on the Pi under live load, accuracy fine for chat).
 * ``LOCAL_STT_ONBOARD_THREADS`` CPU threads for CTranslate2 (default 2, capped
@@ -40,11 +43,13 @@ MODE_ENV = "LOCAL_STT_MODE"
 MODEL_ENV = "LOCAL_STT_ONBOARD_MODEL"
 THREADS_ENV = "LOCAL_STT_ONBOARD_THREADS"
 DOWNLOAD_ENV = "LOCAL_STT_ONBOARD_ALLOW_DOWNLOAD"
+TIMEOUT_ENV = "LOCAL_STT_REMOTE_TIMEOUT_S"
 
 MODES = ("auto", "onboard", "remote")
 DEFAULT_MODE = "auto"
 DEFAULT_MODEL = "tiny.en"
 DEFAULT_THREADS = 2
+DEFAULT_REMOTE_TIMEOUT_S = 2.0
 # Issue #56 (C8): a failed model load is retried with backoff instead of
 # disabling on-board STT for the life of the process.
 RETRY_BASE_S = 30.0
@@ -55,6 +60,20 @@ def stt_mode() -> str:
     """``auto`` | ``onboard`` | ``remote`` (unknown values -> ``auto``)."""
     v = (os.environ.get(MODE_ENV) or DEFAULT_MODE).strip().lower()
     return v if v in MODES else DEFAULT_MODE
+
+
+def prefers_remote(mode: Optional[str] = None) -> bool:
+    """True when this mode should try the remote Whisper path first."""
+    return (mode or stt_mode()) != "onboard"
+
+
+def remote_timeout_s() -> float:
+    """Seconds allowed for remote STT (primary + fallback share this budget)."""
+    try:
+        n = float(os.environ.get(TIMEOUT_ENV) or DEFAULT_REMOTE_TIMEOUT_S)
+    except ValueError:
+        n = DEFAULT_REMOTE_TIMEOUT_S
+    return max(0.3, min(n, 15.0))
 
 
 def _env_threads() -> int:

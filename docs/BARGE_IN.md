@@ -20,7 +20,7 @@ It then asks `conversation/barge_policy.py` what to do.
 |---|---|
 | idle | Too quiet (below ambient + `REACHY_STT_MARGIN_DB`, never below `REACHY_STT_MIN_RMS`): **not transcribed**. A 30 s capped clip that isn't strict-loud: **not transcribed**. Anything else starts a normal turn. |
 | busy (reply generating or playing) | Shorter than `REACHY_BARGE_MIN_MS`, quieter than ambient + `REACHY_BARGE_MARGIN_DB` (plus `REACHY_BARGE_TTS_EXTRA_DB` while Reachy is speaking), or inside the debounce window: **ignored, the reply continues, no STT**. Otherwise it becomes a *candidate*: it is transcribed **without** cancelling the reply, and interrupts only if the transcript has at least `REACHY_BARGE_MIN_WORDS` words (and the debounce window is still clear). |
-| busy, but the previous utterance has no transcript yet and this one started within `REACHY_BARGE_MERGE_S` of it | **Merged**: both clips are joined and STT restarts on the whole sentence. |
+| busy, but the previous utterance is a *short fragment* (under `REACHY_BARGE_MERGE_MAX_FIRST_S`) with no transcript yet and this one started within `REACHY_BARGE_MERGE_S` of it | **Merged**: both clips are joined and STT restarts on the whole sentence. A complete-enough first clip is left running so a follow-up does not cancel a slow STT. |
 
 Ambient comes from `/tmp/reachy-ambient-noise.json`: the 5-min mean, then the
 30-min mean, then `rms_now`. A file that is missing, unreadable, or older than
@@ -47,7 +47,8 @@ The pipeline also reports barge activity to `core/barge_signal.py`:
 | `REACHY_BARGE_MARGIN_DB` | `6` | interrupt only if speech is this many dB above ambient |
 | `REACHY_BARGE_TTS_EXTRA_DB` | `6` | extra dB required while Reachy's audio is playing (also used for 30 s capped clips) |
 | `REACHY_BARGE_DEBOUNCE_S` | `2.0` | at most one accepted interruption per window |
-| `REACHY_BARGE_MERGE_S` | `1.5` | merge into the previous utterance if it starts within this gap and that one has no transcript yet |
+| `REACHY_BARGE_MERGE_S` | `1.5` | merge into the previous utterance if it starts within this gap, that one has no transcript yet, and it was shorter than `REACHY_BARGE_MERGE_MAX_FIRST_S` |
+| `REACHY_BARGE_MERGE_MAX_FIRST_S` | `0.9` | only merge if the previous utterance was shorter than this (complete sentences keep their STT) |
 | `REACHY_STT_MARGIN_DB` | `0` | any utterance: skip STT below ambient + this margin |
 | `REACHY_STT_MIN_RMS` | `0.01` | absolute floor: skip STT below this level |
 | `REACHY_BARGE_FALLBACK_AMBIENT` | `0.02` | ambient RMS used when the ambient file is unusable |
@@ -65,6 +66,10 @@ The pipeline also reports barge activity to `core/barge_signal.py`:
 - **TV still interrupts:** raise `REACHY_BARGE_MARGIN_DB` or
   `REACHY_BARGE_MIN_WORDS`.
 - **Reachy ignores quiet speech when idle:** lower `REACHY_STT_MIN_RMS`.
+- **A follow-up clip cancels a complete sentence before the reply starts:**
+  that is merge-cancel. Raise `REACHY_BARGE_MERGE_MAX_FIRST_S` only if you
+  still want longer first clips joined; the default leaves anything ≥ 0.9 s
+  running.
 
 The INFO log lines show the measured levels to calibrate against.
 

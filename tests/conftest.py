@@ -359,8 +359,9 @@ def _isolate_credentials_env_file(monkeypatch, tmp_path):
 def _onboard_stt_unavailable_by_default(monkeypatch):
     """On-board STT (faster-whisper) is installed on the robot: never load the
     real model in tests. Default to an instance that reports unavailable, so
-    LOCAL_STT_MODE=auto falls through to the (mocked) remote path exactly as
-    before; on-board tests inject their own fake loader."""
+    LOCAL_STT_MODE=auto prefers the (mocked) remote path and only falls
+    through to on-board when remote is empty or fails; on-board tests inject
+    their own fake loader."""
     from reachy_subconscious_expression_app.conversation import onboard_stt
 
     def _no_model(*_a, **_k):

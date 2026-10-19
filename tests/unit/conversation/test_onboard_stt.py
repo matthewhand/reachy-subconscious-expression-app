@@ -1,6 +1,7 @@
 """On-board STT (faster-whisper) for the local pipeline: lazy/warm model,
-LOCAL_STT_MODE routing (auto / onboard / remote), fallback to the remote
-endpoints, no runtime downloads by default. Fake model: no ctranslate2."""
+LOCAL_STT_MODE routing (auto prefers remote / onboard / remote), fallback
+to on-board when remote is empty or down, no runtime downloads by default.
+Fake model: no ctranslate2."""
 
 from __future__ import annotations
 
@@ -116,10 +117,12 @@ def test_mode_parsing(monkeypatch, raw, want):
 
 # ---- LocalPipelineHandler routing ----------------------------------------
 
-def test_auto_uses_onboard_without_network(fake):
+def test_auto_uses_remote_even_when_onboard_ready(fake):
+    model, _ = fake
     h = _handler()
-    assert asyncio.run(h._transcribe_audio(_wav())) == "hello reachy"
-    h._transcribe_remote.assert_not_awaited()
+    assert asyncio.run(h._transcribe_audio(_wav())) == "remote words"
+    h._transcribe_remote.assert_awaited_once()
+    assert model.calls == []
 
 
 def test_auto_falls_back_to_remote_when_onboard_unavailable():
@@ -151,7 +154,8 @@ def test_remote_mode_skips_onboard(fake, monkeypatch):
     assert loads == [] and model.calls == []
 
 
-def test_silence_from_onboard_is_not_a_fallback(fake):
+def test_silence_from_onboard_is_not_a_fallback(fake, monkeypatch):
+    monkeypatch.setenv(onboard_stt.MODE_ENV, "onboard")
     model, _ = fake
     model.text = ""
     h = _handler()
