@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..audio import ambient_noise
+from . import gating as wake_gating
 from . import registry as wakeword_registry
 from .sensitivity import WakeSensitivitySchedule
 
@@ -644,6 +645,15 @@ class WakeWordListener:
                                 )
                                 detected = any(s > threshold for s in detected)
                             if not detected:
+                                continue
+                            # Issue #85 — drop gated words (hey_mycroft unless
+                            # the realtime arm is live) before cooldown so a
+                            # false trigger cannot block a sibling word.
+                            if not wake_gating.accept_wake(name):
+                                log.info(
+                                    "WAKE ignored: %s (requires armed realtime test)",
+                                    name,
+                                )
                                 continue
                             # M89 — HARD LOCKOUT: inside the >=10s shut-out after
                             # sleep, drop the detection unconditionally regardless

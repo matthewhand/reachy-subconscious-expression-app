@@ -30,9 +30,10 @@ def register(app) -> None:
     @app.post("/realtime/arm", tags=["realtime"], dependencies=_FAMILY)
     async def realtime_arm() -> JSONResponse:
         """Arm ONE OpenAI Realtime test (expires in 2 min). The next
-        ``hey mycroft`` wake uses it. Refused (409) when the guard is
-        disabled, the budget is spent, the key is missing, the robot is
-        sleep-locked or e-stopped, or a session is already running."""
+        ``hey mycroft`` wake uses it; that word is ignored unless this
+        arm is live. Refused (409) when the guard is disabled, the
+        budget is spent, the key is missing, the robot is sleep-locked
+        or e-stopped, or a session is already running."""
         locked, estopped = rg.lock_state()
         why = rg.can_arm(locked=locked, estopped=estopped)
         if why:

@@ -56,6 +56,7 @@ from ..audio.sleep_amp import SleepAmp
 from ..behaviours import estop_latch, sleep_lock
 from ..core import daemon_motors
 from ..wakewords import armed_set as wake_armed_set
+from ..wakewords import gating as wake_gating
 from ..wakewords import registry as wakeword_registry
 from ..wakewords.listener import WakeWordListener
 from . import noise_wake as _noise_wake
@@ -4280,6 +4281,13 @@ class Guardian:
 
     def _on_wake_event(self, model_name: str, score: float) -> None:
         """Called by the wake-word listener thread on detection."""
+        # Issue #85 — per-word gate (hey_mycroft needs the realtime arm).
+        # Drop before the ledger / idle reset / motors so a false trigger
+        # cannot leave Statue rest or queue an idle animation.
+        if not wake_gating.accept_wake(model_name):
+            log.info("WAKE ignored: %s score=%.2f (requires armed realtime test)",
+                     model_name, score)
+            return
         log.info("WAKE event: model=%s score=%.2f state=%s",
                  model_name, score, self.state.current.value)
         # M50.3.1 — append one row to the persistent wake-event ledger so the
