@@ -4876,6 +4876,7 @@ class Guardian:
                 and chat_tracking.enabled()
                 and self._chat_active()
                 and self.state.current not in (State.SLEEPING,)
+                and not self._sleep_locked()
                 and not self._guard_mode_active
                 and not self._statue
                 and not self._motor_estop.is_set()
@@ -4942,6 +4943,8 @@ class Guardian:
         from ..behaviours import chat_tracking
         if (not chat_tracking.enabled() or self._reachy is None
                 or self._motor_estop.is_set()
+                or self._sleep_locked()
+                or self._statue
                 or self._guard_mode_active or self._look_at_busy):
             return
         # Issue #54 — single writer: let an in-flight subconscious gesture
@@ -4972,7 +4975,9 @@ class Guardian:
         # just defers the release to a later tick.
         if (self._guard_mode_active or self._look_at_busy
                 or self._motor_estop.is_set()
-                or self.state.current == State.SLEEPING):
+                or self.state.current == State.SLEEPING
+                or self._statue
+                or self._sleep_locked()):
             self._tracker.reset()
             return
         if self._subconscious_motor_busy.is_set():
@@ -4982,7 +4987,9 @@ class Guardian:
             self._chat_track_command(cmd)
 
     def _chat_track_command(self, cmd) -> None:
-        if self._reachy is None or self._motor_estop.is_set():
+        if (self._reachy is None or self._motor_estop.is_set()
+                or self._statue or self._sleep_locked()
+                or self.state.current == State.SLEEPING):
             return
         try:
             from reachy_mini.utils import create_head_pose  # type: ignore

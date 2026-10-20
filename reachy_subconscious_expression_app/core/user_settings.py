@@ -36,6 +36,10 @@ key                         type      range / values    consumer
 ``statue_peek_roll_deg``    float     -40 .. 40         peek roll (°)
 ``statue_peek_ease_s``      float     0.3 .. 2          peek ease duration (s)
 ``statue_peek_hold_s``      float     0.05 .. 1         peek hold before torque-off (s)
+``track_fine_band_deg``     float     2 .. 30           chat-track head-only band (°)
+``track_torso_share``       float     0.3 .. 1          fraction of large yaw to torso
+``track_torso_speed_deg``   float     2 .. 30           max body-yaw step per tick (°)
+``track_head_recenter_deg`` float     1 .. 25           head re-centre rate (° / tick)
 ==========================  ========  ================  ====================================
 
 Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
@@ -104,6 +108,15 @@ ALLOWED: dict[str, Spec] = {
                                doc="seconds to ease the Statue peek pose"),
     "statue_peek_hold_s": Spec("float", 0.05, 1.0,
                                doc="seconds to hold the Statue peek before torque-off"),
+    "track_fine_band_deg": Spec("float", 2.0, 30.0,
+                                doc="chat-track head-only fine-adjust band (degrees)"),
+    "track_torso_share": Spec("float", 0.3, 1.0,
+                              doc="fraction of a large yaw error given to the torso"),
+    "track_torso_speed_deg": Spec("float", 2.0, 30.0,
+                                  doc="max body-yaw step per tracking tick (degrees)"),
+    "track_head_recenter_deg": Spec("float", 1.0, 25.0,
+                                    doc="head re-centre rate while the torso "
+                                        "takes over the offset (degrees/tick)"),
 }
 
 _lock = threading.Lock()
