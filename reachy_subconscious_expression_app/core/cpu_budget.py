@@ -11,8 +11,9 @@ Two levers live here:
   conversation work (STT, waiting for the LLM's first tokens) wraps itself in.
   ``busy()`` tells background vision loops to back off while any is active
   (plus a short grace period), so the conversation gets the cores.
-* ``cap_torch_threads()`` limits torch intra-op threads (default 2,
-  ``REACHY_TORCH_THREADS``) before a vision model is loaded.
+* ``cap_torch_threads()`` limits torch intra-op threads (Statue default 1,
+  ``REACHY_TORCH_THREADS`` or the ``torch_threads`` user setting — both
+  re-read at runtime, issue #82) before a vision model is loaded.
 
 All state is in-process. The folded app runs the guardian (tracker) and the
 conversation pipeline in one process. Nothing here raises.
@@ -30,7 +31,7 @@ from typing import Iterator
 log = logging.getLogger("core.cpu_budget")
 
 TORCH_THREADS_ENV = "REACHY_TORCH_THREADS"
-DEFAULT_TORCH_THREADS = 2
+DEFAULT_TORCH_THREADS = 1  # Statue / idle default (issue #82)
 # Keep vision backed off this long after the last heavy phase ends: a reply's
 # first TTS chunk and the next STT usually follow within a beat.
 GRACE_S = 0.5
@@ -39,6 +40,7 @@ _lock = threading.Lock()
 _active: dict[str, int] = {}
 _last_end = 0.0
 _torch_capped = False
+_torch_capped_n: int | None = None
 
 
 @contextmanager
@@ -76,25 +78,39 @@ def active_kinds() -> list[str]:
 
 
 def torch_threads() -> int:
+    """User setting, then ``$REACHY_TORCH_THREADS``, then the Statue default.
+
+    Re-read every call (issue #82) so a live settings write takes effect.
+    """
     cores = os.cpu_count() or DEFAULT_TORCH_THREADS
+    n: int | None = None
     try:
-        n = int(os.environ.get(TORCH_THREADS_ENV, DEFAULT_TORCH_THREADS))
-    except ValueError:
-        n = DEFAULT_TORCH_THREADS
+        from . import user_settings
+        v = user_settings.get("torch_threads")
+        if v is not None:
+            n = int(v)
+    except Exception:
+        n = None
+    if n is None:
+        try:
+            n = int(os.environ.get(TORCH_THREADS_ENV, DEFAULT_TORCH_THREADS))
+        except ValueError:
+            n = DEFAULT_TORCH_THREADS
     return max(1, min(n, cores))
 
 
 def cap_torch_threads() -> int | None:
-    """Idempotently cap torch intra-op threads. Returns the cap applied, or
-    None if torch is unavailable."""
-    global _torch_capped
+    """Cap torch intra-op threads. Re-applies when the runtime value changes
+    (issue #82). Returns the cap applied, or None if torch is unavailable."""
+    global _torch_capped, _torch_capped_n
     n = torch_threads()
-    if _torch_capped:
+    if _torch_capped and _torch_capped_n == n:
         return n
     try:
         import torch  # heavy; only called right before a vision model loads
         torch.set_num_threads(n)
         _torch_capped = True
+        _torch_capped_n = n
         log.info("cpu_budget: torch intra-op threads capped at %d", n)
         return n
     except Exception:
@@ -103,8 +119,9 @@ def cap_torch_threads() -> int | None:
 
 
 def _reset_for_tests() -> None:
-    global _last_end, _torch_capped
+    global _last_end, _torch_capped, _torch_capped_n
     with _lock:
         _active.clear()
         _last_end = 0.0
     _torch_capped = False
+    _torch_capped_n = None

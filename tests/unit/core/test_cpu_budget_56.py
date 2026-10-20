@@ -29,11 +29,11 @@ def test_busy_during_and_shortly_after_heavy_work():
 
 def test_torch_threads_default_and_cap(monkeypatch):
     monkeypatch.delenv(cpu_budget.TORCH_THREADS_ENV, raising=False)
-    assert cpu_budget.torch_threads() == min(2, os.cpu_count() or 2)
-    monkeypatch.setenv(cpu_budget.TORCH_THREADS_ENV, "1")
     assert cpu_budget.torch_threads() == 1
-    monkeypatch.setenv(cpu_budget.TORCH_THREADS_ENV, "junk")
+    monkeypatch.setenv(cpu_budget.TORCH_THREADS_ENV, "2")
     assert cpu_budget.torch_threads() == min(2, os.cpu_count() or 2)
+    monkeypatch.setenv(cpu_budget.TORCH_THREADS_ENV, "junk")
+    assert cpu_budget.torch_threads() == 1
 
 
 def test_cap_torch_threads_calls_set_num_threads(monkeypatch):

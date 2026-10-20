@@ -18,6 +18,10 @@ key                         type      range / values    consumer
 ``noise_wake_enabled``      bool      true / false      sustained noise: Sleep -> Statue
 ``noise_wake_sensitivity``  str       low|normal|high   noise-wake ratio over ambient
 ``volume_pct``              int       5 .. 100          speaker level restored on wake
+``wave_idle_interval_s``    float     0.5 .. 5          seconds between idle wave pose
+                                                        checks in Statue (issue #82)
+``pose_imgsz``              int       128 .. 640        yolov8n-pose inference size (px)
+``torch_threads``           int       1 .. 4            torch intra-op thread cap
 ==========================  ========  ================  ====================================
 
 Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
@@ -61,6 +65,12 @@ ALLOWED: dict[str, Spec] = {
                                    doc="how far above ambient counts as noise"),
     "volume_pct": Spec("int", 5, 100,
                        doc="speaker volume restored when Reachy wakes"),
+    "wave_idle_interval_s": Spec("float", 0.5, 5.0,
+                                 doc="idle seconds between Statue wave pose checks"),
+    "pose_imgsz": Spec("int", 128, 640,
+                       doc="yolov8n-pose inference size in pixels"),
+    "torch_threads": Spec("int", 1, 4,
+                          doc="torch intra-op threads for vision models"),
 }
 
 _lock = threading.Lock()

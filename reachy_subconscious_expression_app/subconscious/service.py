@@ -104,7 +104,8 @@ START_ASLEEP = (os.environ.get("REACHY_START_ASLEEP", "0").lower()
                 in ("1", "true", "yes", "on"))
 
 # M69 — antenna-listening pose cadence. The motor loop ticks every 100 ms
-# (POLL_INTERVAL_S) for e-stop / queue drain; that cadence must NOT drive
+# while live (POLL_INTERVAL_S) and 0.5-1 s while motors rest (issue #82);
+# that cadence must NOT drive
 # antenna set_target calls — re-commanding a held XL330 pose makes it hunt
 # around a stiff point. Policy lives on the antenna controller: 5 s while a
 # new pose is in flight, 20 s once inside the pose deadband.
@@ -380,6 +381,10 @@ class SubconsciousService:
     """One ReachyMini + one queue drain loop + auto-sleep."""
 
     POLL_INTERVAL_S = 0.1
+    # Issue #82 — while motors rest there is nothing to interpolate; tick
+    # slower so idle Statue does not spin at 10 Hz. E-stop / energise still
+    # interrupt the wait within POLL_INTERVAL_S.
+    POLL_RESTING_S = 0.75
 
     def __init__(
         self,
@@ -479,6 +484,24 @@ class SubconsciousService:
 
     def stop(self) -> None:
         self._stop.set()
+
+    def _tick_interval(self) -> float:
+        """0.5-1 s while motors rest, 0.1 s otherwise (issue #82)."""
+        if self.motors_resting:
+            return self.POLL_RESTING_S
+        return self.POLL_INTERVAL_S
+
+    def _wait_tick(self) -> None:
+        """Sleep until the next tick, but wake early on stop / e-stop / energise."""
+        interval = self._tick_interval()
+        deadline = time.monotonic() + interval
+        while not self._stop.is_set():
+            if self._kill_motors.is_set() or self._energize_req.is_set():
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            self._stop.wait(min(self.POLL_INTERVAL_S, remaining))
 
     def request_kill_motors(self) -> None:
         """Signal the motor-owning loop to disable motors immediately.
@@ -1008,7 +1031,7 @@ class SubconsciousService:
                             # clear_estop() (operator enable_motors verb).
                             self.motors_resting = motors_at_rest
                             self._energize_req.clear()
-                            self._stop.wait(self.POLL_INTERVAL_S)
+                            self._wait_tick()
                             continue
 
                         # Issue #54 — cross-thread energise (a wave / wake
@@ -1303,7 +1326,7 @@ class SubconsciousService:
                                 if self._statue_rest(reachy, idle):
                                     motors_at_rest = True
                                     self.motors_resting = True
-                        self._stop.wait(self.POLL_INTERVAL_S)
+                        self._wait_tick()
                 finally:
                     if watchdog is not None:
                         log.info(

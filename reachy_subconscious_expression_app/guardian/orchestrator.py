@@ -381,6 +381,10 @@ class Guardian:
         # the shared yolov8n-pose estimator, loaded lazily).
         self._wave = WaveToChatController()
         self._wave_pose = None
+        self._wave_person_seen = False
+        self._wave_person_seen_ts = 0.0
+        self._wave_grey = None
+        self._statue_camera_ts = 0.0
 
         # Chat tracking (issue #50): during a chat the same pose loop aims the
         # body (large offsets) + head (fine) at the person. Pure controller in
@@ -793,12 +797,26 @@ class Guardian:
             self._disarm_wake_word()
             self._publish_state()
 
-    def _reconcile_camera_stream(self) -> None:
+    def _statue_camera_due(self, now: float | None = None) -> bool:
+        """In Statue, at most STATUE_CAMERA_MAX_FPS; restored on wake."""
+        if not getattr(self, "_statue", False):
+            return True
+        now = time.monotonic() if now is None else now
+        last = getattr(self, "_statue_camera_ts", 0.0)
+        min_dt = 1.0 / self.STATUE_CAMERA_MAX_FPS
+        if last > 0.0 and (now - last) < min_dt:
+            return False
+        self._statue_camera_ts = now
+        return True
+
+    def _reconcile_camera_stream(self, now: float | None = None) -> None:
         """Keep the operator camera stream alive without a WebUI tab.
 
         When the persistent stream toggle is on, publish a JPEG each tick
         (unless Guard already owns the camera) and keep the RTSP publisher
-        matched to the toggle. Best-effort; never raises into the poll loop.
+        matched to the toggle. In Statue, capture is capped at
+        STATUE_CAMERA_MAX_FPS (issue #82). Best-effort; never raises into
+        the poll loop.
         """
         try:
             from ..behaviours import camera_stream
@@ -807,6 +825,8 @@ class Guardian:
             if not on:
                 return
             if getattr(self, "_guard_mode_active", False):
+                return
+            if not self._statue_camera_due(now):
                 return
             jpeg = self._grab_live_jpeg()
             if jpeg:
@@ -4657,10 +4677,17 @@ class Guardian:
     # sample, so one blurred / mislocated wrist mid-wave doesn't drop the loop
     # back to slow sampling and lose the swings.
     WAVE_IDLE_INTERVAL_S = 0.8
+    # Issue #82 — Statue idle default (~1.5 s); chat/active pacing unchanged.
+    WAVE_STATUE_IDLE_INTERVAL_S = 1.5
     WAVE_PERSON_INTERVAL_S = 0.3
     WAVE_HEARTBEAT_S = 30.0
     WAVE_BURST_INTERVAL_S = 0.0
     WAVE_BURST_HOLD_S = 3.0
+    # Skip pose when the tiny greyscale diff is still and nobody was seen
+    # in this window (issue #82).
+    WAVE_STILL_HOLD_S = 3.0
+    WAVE_DIFF_THRESH = 2.5
+    STATUE_CAMERA_MAX_FPS = 3.0
 
     def _wave_interval(self, now: float | None = None) -> float:
         """Sleep before the next wave-loop pose pass (see pacing above)."""
@@ -4670,6 +4697,15 @@ class Guardian:
             return self.WAVE_BURST_INTERVAL_S
         if getattr(self, "_wave_person_seen", False):
             return self.WAVE_PERSON_INTERVAL_S
+        if getattr(self, "_statue", False):
+            try:
+                from ..core import user_settings
+                v = user_settings.get("wave_idle_interval_s")
+                if v is not None:
+                    return float(v)
+            except Exception:
+                pass
+            return self.WAVE_STATUE_IDLE_INTERVAL_S
         return self.WAVE_IDLE_INTERVAL_S
 
     def _wave_loop(self) -> None:
@@ -4860,8 +4896,56 @@ class Guardian:
             self._wave_pose = shared_estimator()
         return self._wave_pose
 
-    def _wave_grab_keypoints(self):
-        """One camera frame -> primary person's COCO-17 keypoints (or None)."""
+    @staticmethod
+    def _tiny_grey(frame):
+        """Cheap downsampled greyscale for the idle frame-diff (issue #82).
+
+        Returns None when ``frame`` is not an array (existing tests feed
+        ``object()``); the caller then runs pose instead of skipping.
+        """
+        try:
+            import numpy as np
+            arr = np.asarray(frame)
+        except Exception:
+            return None
+        if getattr(arr, "ndim", 0) < 2 or getattr(arr, "size", 0) == 0:
+            return None
+        if arr.ndim == 3:
+            arr = arr.mean(axis=2)
+        h, w = arr.shape[:2]
+        th, tw = 18, 32
+        ys = max(1, h // th)
+        xs = max(1, w // tw)
+        tiny = arr[::ys, ::xs][:th, :tw]
+        try:
+            return tiny.astype("float32", copy=False)
+        except Exception:
+            return None
+
+    def _wave_has_motion(self, frame) -> bool:
+        """True if the tiny greyscale diff moved, or we cannot tell."""
+        tiny = self._tiny_grey(frame)
+        if tiny is None:
+            return True
+        prev = getattr(self, "_wave_grey", None)
+        self._wave_grey = tiny
+        if prev is None or getattr(prev, "shape", None) != getattr(tiny, "shape", None):
+            # No prior still-frame to compare — treat as no motion so a
+            # static empty scene does not pay for pose (issue #82).
+            return False
+        try:
+            import numpy as np
+            diff = float(np.mean(np.abs(tiny - prev)))
+        except Exception:
+            return True
+        return diff >= self.WAVE_DIFF_THRESH
+
+    def _wave_grab_keypoints(self, now: float | None = None):
+        """One camera frame -> primary person's COCO-17 keypoints (or None).
+
+        Issue #82: skip ``primary_keypoints`` when a tiny greyscale frame
+        diff shows no motion and nobody was seen in the last few seconds.
+        """
         reachy = self._reachy
         media = getattr(reachy, "media", None) if reachy is not None else None
         if media is None:
@@ -4872,6 +4956,14 @@ class Guardian:
             log.debug("wave-to-chat: get_frame failed", exc_info=True)
             return None
         if frame is None:
+            return None
+        now = time.monotonic() if now is None else now
+        last_person = getattr(self, "_wave_person_seen_ts", 0.0)
+        recently_seen = last_person > 0 and (now - last_person) < self.WAVE_STILL_HOLD_S
+        if not recently_seen and not self._wave_has_motion(frame):
+            shape = getattr(frame, "shape", None)
+            if shape is not None and len(shape) >= 2:
+                self._wave_last_sample = (None, shape[1], shape[0])
             return None
         kps = self._wave_estimator().primary_keypoints(frame)
         shape = getattr(frame, "shape", None)
@@ -4891,7 +4983,7 @@ class Guardian:
         if not self._wave_eligible():
             return self._wave.on_pose(None, now, enabled=True, eligible=False,
                                       cooldown_s=cfg.cooldown_s, actions=None)
-        kps = self._wave_grab_keypoints()
+        kps = self._wave_grab_keypoints(now=now)
         was_raised = self._wave.detector.hand_raised
         out = self._wave.on_pose(
             kps, now, enabled=True, eligible=True, cooldown_s=cfg.cooldown_s,
@@ -4911,6 +5003,8 @@ class Guardian:
                           now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         self._wave_person_seen = kps is not None
+        if kps is not None:
+            self._wave_person_seen_ts = now
         if self._wave.detector.hand_raised:
             self._wave_burst_until = now + self.WAVE_BURST_HOLD_S
         st = getattr(self, "_wave_stats", None)
@@ -5277,6 +5371,7 @@ class Guardian:
             return
         self._statue = False
         self._statue_left_ts = time.monotonic()
+        self._statue_camera_ts = 0.0
         self._set_pose_coexist(False)
         self._prepare_vision_budget()
         log.info("statue: leaving (reason=%s)", reason)
@@ -5289,6 +5384,7 @@ class Guardian:
             return
         self._statue = False
         self._statue_left_ts = time.monotonic()
+        self._statue_camera_ts = 0.0
         self._set_pose_coexist(False)
         log.info("statue: suspended (%s)", reason)
 
