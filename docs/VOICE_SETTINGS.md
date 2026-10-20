@@ -41,5 +41,7 @@ hand-edited settings file is re-validated on every read.
 * Voice/persona presets: no presets mechanism exists beyond one persona per wake
   word, so there is nothing to select by voice yet.
 * Barge-in knobs (`docs/BARGE_IN.md`) stay env-only for now.
+* Motors-off Statue peek pose (`statue_peek_*` / `REACHY_STATUE_PEEK_*`) is
+  file- and env-tunable (issue #89); no voice tool yet.
 * While asleep Reachy has no conversation, so settings tools run in a chat
   ("okay nabu, ..."); the only asleep-time voice commands are the lock releases.

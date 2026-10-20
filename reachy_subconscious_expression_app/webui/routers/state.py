@@ -227,6 +227,36 @@ def register(app) -> None:
     async def health() -> dict:
         return {"ok": True, "ts": time.time()}
 
+    @app.get("/debug/statue_peek", tags=["state"], dependencies=_FAMILY)
+    async def statue_peek_view() -> JSONResponse:
+        """Issue #89 — read-only peek-view check (metrics only, never images).
+
+        Returns the configured peek pose plus the last guardian occlusion
+        report (and, if a published camera JPEG exists and can be decoded,
+        a fresh analysis of that frame). Never writes or returns image bytes.
+        """
+        from ...guardian import statue_peek
+        pose = statue_peek.pose_view()
+        last = statue_peek.read_peek_view() or {}
+        published = live_contracts.read_camera_frame()
+        live = statue_peek.analyze_published_jpeg(published) if published else None
+        report = live or last
+        return JSONResponse({
+            "pose": pose,
+            "occluded": report.get("occluded") if report else None,
+            "bottom_uniformity": report.get("bottom_uniformity") if report else None,
+            "bottom_std": report.get("bottom_std") if report else None,
+            "frame": "published" if published else "missing",
+            "source": "live_frame" if live else ("last_check" if last else None),
+            "defaults": {
+                "yaw_deg": statue_peek.DEFAULT_YAW_DEG,
+                "pitch_deg": statue_peek.DEFAULT_PITCH_DEG,
+                "roll_deg": statue_peek.DEFAULT_ROLL_DEG,
+                "ease_s": statue_peek.DEFAULT_EASE_S,
+                "hold_s": statue_peek.DEFAULT_HOLD_S,
+            },
+        })
+
     # NOTE: no return annotations on the two response_model routes below —
     # the models live on the server module (S.*) which isn't resolvable from
     # this module's globals; `response_model=` carries the schema instead.

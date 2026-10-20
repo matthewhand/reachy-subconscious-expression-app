@@ -222,6 +222,7 @@ def test_known_verbs_present():
     assert lc.VERB_SLEEP in lc.KNOWN_VERBS
     assert lc.VERB_WAKE in lc.KNOWN_VERBS
     assert lc.VERB_SIMULATE_WAKE in lc.KNOWN_VERBS  # M71
+    assert lc.VERB_STATUE_REST in lc.KNOWN_VERBS  # issue #89
 
 
 def test_simulate_wake_arg_roundtrip():

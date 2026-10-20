@@ -181,6 +181,9 @@ def _isolate_live_contract_files(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_LOOK_AT_REQUEST_FILE", str(tmp_path / "look-at-request.json"))
     monkeypatch.setenv("REACHY_CAMERA_FRAME_FILE", str(tmp_path / "camera-frame.jpg"))
     monkeypatch.setenv("REACHY_CONV_ALIVE_FILE", str(tmp_path / "conv-alive"))
+    # Issue #89 — peek-view metrics (no images). Never write the live tmp file.
+    monkeypatch.setenv("REACHY_STATUE_PEEK_VIEW_FILE",
+                       str(tmp_path / "statue-peek-view.json"))
     # Issue #54 — sleep()/kill_motors()/the subconscious now always publish
     # motor rest/wake; never clobber the live robot's motor-state contract.
     monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "motor-state.json"))

@@ -184,14 +184,18 @@ def test_noise_moves_unlocked_sleep_to_rested_statue(env, monkeypatch):
     assert "VOLUME" not in spawns              # no volume restore / audio
     assert "start" not in hook.events          # no chat
     assert g.queue.depth() == 0                # no greeting / flick desire
-    assert "enable_motors" not in r.calls and "wake_up" not in r.calls
-    assert r.mode == "disabled"                # motors stay off
+    # Issue #89 — peek briefly enables torque, then disables. Motors stay off.
+    assert "wake_up" not in r.calls
+    assert "enable_motors" in r.calls and "goto_target" in r.calls
+    assert r.calls.index("enable_motors") < r.calls.index("goto_target")
+    assert r.mode == "disabled"                # motors end off
     assert g._wake_word_allowed()              # wake word can stand it up
 
 
 def test_noise_never_acts_when_locked_estopped_or_awake(env, monkeypatch):
     g, hook, r, spawns = _guardian(env, monkeypatch)
-    assert g.sleep(reason="request:request")   # WebUI-style sleep: locks
+    _asleep(g)
+    sleep_lock.lock(reason="test")              # lock is independent of Sleep rest
     assert sleep_lock.is_locked()
     assert g.noise_to_statue() is False and g.state.current == State.SLEEPING
     sleep_lock.unlock()

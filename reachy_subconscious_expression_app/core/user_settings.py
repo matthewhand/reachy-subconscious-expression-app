@@ -24,6 +24,12 @@ key                         type      range / values    consumer
                                                         fraction (issue #84)
 ``pose_imgsz``              int       128 .. 640        yolov8n-pose inference size (px)
 ``torch_threads``           int       1 .. 4            torch intra-op thread cap
+``statue_peek_yaw_deg``     float     -40 .. 40         motors-off Statue peek yaw (°)
+``statue_peek_pitch_deg``   float     -40 .. 40         peek pitch (create_head_pose °;
+                                                        negative looks up over the shroud)
+``statue_peek_roll_deg``    float     -40 .. 40         peek roll (°)
+``statue_peek_ease_s``      float     0.3 .. 2          peek ease duration (s)
+``statue_peek_hold_s``      float     0.05 .. 1         peek hold before torque-off (s)
 ==========================  ========  ================  ====================================
 
 Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
@@ -75,6 +81,17 @@ ALLOWED: dict[str, Spec] = {
                        doc="yolov8n-pose inference size in pixels"),
     "torch_threads": Spec("int", 1, 4,
                           doc="torch intra-op threads for vision models"),
+    "statue_peek_yaw_deg": Spec("float", -40, 40,
+                                doc="motors-off Statue peek head yaw (degrees)"),
+    "statue_peek_pitch_deg": Spec("float", -40, 40,
+                                  doc="motors-off Statue peek pitch (degrees; "
+                                      "create_head_pose, negative = look up)"),
+    "statue_peek_roll_deg": Spec("float", -40, 40,
+                                 doc="motors-off Statue peek head roll (degrees)"),
+    "statue_peek_ease_s": Spec("float", 0.3, 2.0,
+                               doc="seconds to ease the Statue peek pose"),
+    "statue_peek_hold_s": Spec("float", 0.05, 1.0,
+                               doc="seconds to hold the Statue peek before torque-off"),
 }
 
 _lock = threading.Lock()
