@@ -216,6 +216,7 @@ _FORM_EXEMPT_PATHS = frozenset({
     "/agents/run_sync",
     "/sleep",
     "/wake",
+    "/statue_rest",     # issue #89/#96 — form `reason` optional, like /sleep
     "/simulate/wake",   # M71 — form POST from the signals-tab Alpine controls
     "/simulate/text",   # M71
 })

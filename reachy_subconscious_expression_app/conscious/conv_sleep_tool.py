@@ -1,5 +1,9 @@
 """Give the conversation model a ``go_to_sleep`` tool (M81).
 
+Issue #96: this is a thin alias of ``set_mode(sleep|sleep_lock)`` — same
+guardian verbs, same sleep-lock / e-stop refusal. Do not add a second
+sleep path here.
+
 The folded conv model can talk and think, but it has no way to *end* the
 conversation: sleep/wake is owned by the guardian, not the realtime model. So
 when a user says "goodbye, go to sleep" the model truthfully answers that it
@@ -112,27 +116,24 @@ class GoToSleepTool:
         }
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
+        # Thin alias of set_mode (issue #96) — same refusal + verb path.
+        from .conv_mode_tool import MODE_SLEEP, MODE_SLEEP_LOCK, request_mode
+
         reason = str(kwargs.get("reason") or "model requested sleep")
         lock = kwargs.get("lock") is True or str(kwargs.get("lock")).lower() == "true"
-        try:
-            ok = (self._sleep_signal(reason, lock=True) if lock
-                  else self._sleep_signal(reason))
-        except Exception:
-            log.exception("go_to_sleep: sleep signal raised")
-            return {"status": "error", "detail": "could not signal sleep"}
-        if ok:
-            if lock:
-                return {
-                    "status": "sleeping_locked",
-                    "detail": ("Going to sleep and locking: I will ignore wake "
-                               "words until you say a wake word and then "
-                               "'unlock sleep', or 'wake up for real'."),
-                }
-            return {
-                "status": "sleeping",
-                "detail": "Going to sleep now — say the wake word to bring me back.",
-            }
-        return {"status": "error", "detail": "sleep request was not accepted"}
+        out = request_mode(
+            MODE_SLEEP_LOCK if lock else MODE_SLEEP,
+            reason,
+            sleep_signal=self._sleep_signal,
+        )
+        if not out.get("ok"):
+            return {"status": "error",
+                    "detail": out.get("say") or "sleep request was not accepted"}
+        if lock:
+            return {"status": "sleeping_locked",
+                    "detail": out.get("say") or "Going to sleep and locking."}
+        return {"status": "sleeping",
+                "detail": out.get("say") or "Going to sleep now."}
 
 
 def install_sleep_tool(tool: GoToSleepTool | None = None):

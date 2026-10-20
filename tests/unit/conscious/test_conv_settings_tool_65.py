@@ -33,7 +33,7 @@ def test_tool_set_is_exactly_the_documented_allow_list():
 
 def test_every_mutating_tool_asks_for_spoken_confirmation():
     for t in cst.build_tools():
-        if t.name != "report_settings":
+        if t.name not in ("report_settings", "get_mode"):
             assert "aloud" in t.description
 
 

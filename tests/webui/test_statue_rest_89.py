@@ -39,6 +39,29 @@ def test_statue_rest_route_writes_verb(client, verbs):
     assert written_verbs(verbs) == [live_contracts.VERB_STATUE_REST]
 
 
+def test_statue_rest_accepts_empty_body(client, verbs):
+    r = client.post("/statue_rest", content=b"",
+                    headers={"Content-Length": "0"})
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+    assert r.json()["reason"] == "webui"
+
+
+def test_statue_rest_accepts_form_body(client, verbs):
+    r = client.post("/statue_rest", data={"reason": "voice"})
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+    assert r.json()["reason"] == "voice"
+    assert written_verbs(verbs) == [live_contracts.VERB_STATUE_REST]
+
+
+def test_statue_rest_accepts_json_body(client, verbs):
+    r = client.post("/statue_rest", json={"reason": "api"})
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+    assert r.json()["reason"] == "api"
+
+
 def written_verbs(verbs):
     return [w[0] for w in verbs]
 
