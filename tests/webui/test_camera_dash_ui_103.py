@@ -38,7 +38,9 @@ _LAYOUT_JS = r"""() => {
   const foot = document.querySelector('.camfoot');
   const slot = document.querySelector('.camslot');
   const footSpan = document.querySelector('.camfoot span');
-  const btn = document.querySelector('.camfoot .btn');
+  const btns = [...document.querySelectorAll('.camhud .cam-live-btn, .camfoot .btn')];
+  const btn = btns.find(b => getComputedStyle(b).display !== 'none') || btns[0];
+  const footShown = foot && getComputedStyle(foot).display !== 'none';
   const secs = [...document.querySelectorAll('.camdash .cd-sec')];
   if (!wrap || !hud || !dash || !foot) return {ok:false, why:'missing-chrome'};
   const wr = wrap.getBoundingClientRect();
@@ -49,6 +51,7 @@ _LAYOUT_JS = r"""() => {
     return ix > 1 && iy > 1;
   };
   const fullyIn = (el, host) => {
+    if (!el) return false;
     const r = el.getBoundingClientRect(), h = host.getBoundingClientRect();
     return r.width > 0 && r.height > 0
       && r.left >= h.left - 1 && r.right <= h.right + 1
@@ -64,8 +67,8 @@ _LAYOUT_JS = r"""() => {
   }).map(s => s.getAttribute('data-testid'));
   const overlaps = [];
   if (overlap(hud, dash)) overlaps.push('hud-dash');
-  if (overlap(dash, foot)) overlaps.push('dash-foot');
-  if (overlap(hud, foot)) overlaps.push('hud-foot');
+  if (footShown && overlap(dash, foot)) overlaps.push('dash-foot');
+  if (footShown && overlap(hud, foot)) overlaps.push('hud-foot');
   const truncated = footSpan && getComputedStyle(footSpan).display !== 'none'
     && footSpan.scrollWidth > footSpan.clientWidth + 1;
   const slotH = slot ? slot.getBoundingClientRect().height : 0;
@@ -86,9 +89,11 @@ _LAYOUT_JS = r"""() => {
     hidden,
     overlaps,
     truncated: !!truncated,
-    footText: (footSpan && getComputedStyle(footSpan).display !== 'none')
+    footText: (footShown && footSpan && getComputedStyle(footSpan).display !== 'none')
       ? (footSpan.textContent || '') : '',
-    btnIn: btn ? fullyIn(btn, wrap) : false,
+    btnIn: !!(btn && btn.getBoundingClientRect().height >= 20
+      && getComputedStyle(btn).display !== 'none'
+      && getComputedStyle(btn).visibility !== 'hidden'),
     slotH,
     live,
     pills,
@@ -96,6 +101,15 @@ _LAYOUT_JS = r"""() => {
     track: ids.includes('cam-track') && !hidden.includes('cam-track'),
     peek: ids.includes('cam-peek') && !hidden.includes('cam-peek'),
     gate: ids.includes('cam-gate') && !hidden.includes('cam-gate'),
+    inView: {
+      slack: fullyIn(document.querySelector('[data-testid=cam-slack]'), wrap),
+      track: fullyIn(document.querySelector('[data-testid=cam-track]'), wrap),
+      peek: fullyIn(document.querySelector('[data-testid=cam-peek]'), wrap),
+      gate: fullyIn(document.querySelector('[data-testid=cam-gate]'), wrap),
+      foot: !footShown || fullyIn(foot, wrap),
+      hud: fullyIn(hud, wrap),
+      btn: fullyIn(btn, wrap),
+    },
   };
 }"""
 
@@ -197,6 +211,8 @@ def test_camera_pane_no_clip_or_overlap(mk, monkeypatch, tmp_path, name, w, h, c
     assert info["dashClips"] is False, info
     assert info["hidden"] == [], info
     assert info["truncated"] is False, info
+    missed = [k for k, v in info["inView"].items() if not v]
+    assert missed == [], info
     assert "Live view is off —" not in info["footText"]
     if info["footText"]:
         assert "Live view off" in info["footText"] or "Live view" in info["footText"]
