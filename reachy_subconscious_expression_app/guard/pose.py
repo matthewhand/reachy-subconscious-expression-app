@@ -2,10 +2,9 @@
 
 Wraps ultralytics ``yolov8n-pose`` (same ultralytics stack as the guard's
 ``yolov8n``) and returns the COCO-17 keypoints of the PRIMARY person (largest
-box) in a BGR frame. Inference runs at ``imgsz`` 320 (``$REACHY_POSE_IMGSZ``
-overrides): ~0.6 s per frame on the loaded Pi CM4. Live dumps showed 256 is
-too coarse for a 1280x720 frame — it snapped a waving wrist back onto its
-resting position, so the wave was never seen raised.
+box) in a BGR frame. Inference runs at ``imgsz`` 256 (``$REACHY_POSE_IMGSZ`` or the
+``pose_imgsz`` user setting, both re-read at runtime — issue #82). Statue
+defaults 256 px so idle pose is cheaper; raise it live if a wave is missed.
 
 * Weights resolve to an existing local file only — ``$REACHY_POSE_WEIGHTS``,
   then the repo root, ``~/reachy-boot``, ``~/.cache/ultralytics``. There is NO
@@ -32,20 +31,38 @@ log = logging.getLogger("guard_pose")
 POSE_WEIGHTS_NAME = "yolov8n-pose.pt"
 POSE_WEIGHTS_ENV = "REACHY_POSE_WEIGHTS"
 POSE_IMGSZ_ENV = "REACHY_POSE_IMGSZ"
-DEFAULT_IMGSZ = 320
+DEFAULT_IMGSZ = 256  # Statue / idle default (issue #82)
+
+
+def _clamp_imgsz(v: int) -> int:
+    """Nearest multiple of 32 in 128..640."""
+    v = max(128, min(640, int(v)))
+    snapped = int(round(v / 32.0) * 32)
+    return max(128, min(640, snapped))
 
 
 def configured_imgsz() -> int:
-    """``$REACHY_POSE_IMGSZ`` (a multiple of 32 in 128..640) or the default."""
+    """User setting, then ``$REACHY_POSE_IMGSZ``, then the Statue default.
+
+    Re-read every call (issue #82) so a live settings write takes effect
+    without restarting. Values snap to a multiple of 32 in 128..640.
+    """
+    try:
+        from ..core import user_settings
+        v = user_settings.get("pose_imgsz")
+        if v is not None:
+            return _clamp_imgsz(int(v))
+    except Exception:
+        pass
     raw = os.environ.get(POSE_IMGSZ_ENV, "").strip()
     if raw:
         try:
             v = int(raw)
         except ValueError:
             v = 0
-        if 128 <= v <= 640 and v % 32 == 0:
-            return v
-        log.warning("guard.pose: ignoring %s=%r (want a multiple of 32 in 128..640)",
+        if 128 <= v <= 640:
+            return _clamp_imgsz(v)
+        log.warning("guard.pose: ignoring %s=%r (want 128..640)",
                     POSE_IMGSZ_ENV, raw)
     return DEFAULT_IMGSZ
 
@@ -108,7 +125,13 @@ def _default_loader(weights: str, imgsz: int) -> Callable:
     model = YOLO(weights)
 
     def _infer(frame) -> Optional[Keypoints]:
-        res = model(frame, imgsz=imgsz, verbose=False)
+        # Re-read at runtime (issue #82) so a settings write applies
+        # without reloading the weights.
+        try:
+            size = configured_imgsz()
+        except Exception:
+            size = imgsz
+        res = model(frame, imgsz=size, verbose=False)
         if not res:
             return None
         r = res[0]
