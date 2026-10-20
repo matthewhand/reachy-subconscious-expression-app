@@ -503,3 +503,259 @@ def _isolate_sleep_lock_and_amp(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_DAEMON_MOTORS_URL", "off")
     monkeypatch.setenv("REACHY_AMP_CONTROL", "none")
     monkeypatch.setenv("REACHY_AMP_PRE_SLEEP_FILE", str(tmp_path / "amp-pre-sleep"))
+
+
+# ---- issue #78: off-robot skip markers ---------------------------------------
+#
+# hardware / needs_models / needs_clips are registered in pyproject.toml.
+# Tests that need the robot venv, wake-word weights, or recorded clips are
+# marked (see pytest_collection_modifyitems) and skipped here when the
+# dependency is missing, so an off-robot run reports only real failures.
+
+_SAFETY_LOOP_TESTS = frozenset({
+    "test_estop_clears_queue_and_disables_motors_no_animation",
+    "test_autosleep_fires_after_idle_and_writes_state",
+})
+
+_INSTRUCTOR_TESTS = frozenset({
+    "test_analysis_client_local_md_json",
+    "test_analysis_client_cloud_tools",
+    "test_analysis_client_cloud_no_token_raises",
+    "test_summarise_batch_with_llm_returns_summary_when_instructor_succeeds",
+    "test_summarise_batch_with_llm_returns_none_on_exception",
+    "test_classify_returns_none_without_hf_token",
+    "test_classify_success_prefixes_title_and_uses_default_model",
+    "test_classify_without_title_sends_bare_message",
+    "test_classify_backfills_mood_category_from_intent",
+    "test_classify_honours_explicit_model_override",
+    "test_classify_returns_none_on_llm_exception",
+    "test_summarise_batch_empty_list_returns_none",
+    "test_summarise_batch_skips_entries_with_invalid_request",
+    "test_summarise_batch_all_invalid_returns_none_without_llm_call",
+    "test_interpret_returns_none_without_hf_token",
+    "test_interpret_success_uses_classified_fields_and_strips_text",
+    "test_interpret_placeholders_when_classified_is_none",
+    "test_interpret_falls_back_to_req_urgency_when_classified_none",
+    "test_interpret_returns_none_on_llm_exception",
+    "test_instructor_llm_forces_source_to_ambient",
+    "test_instructor_llm_uses_env_model_override",
+    "test_instructor_llm_default_model_is_curated",
+    "test_instructor_llm_network_failure_returns_none",
+})
+
+
+def _importable(name: str) -> bool:
+    """True only if the package is a real install, not a test stub in sys.modules."""
+    import importlib.util
+    try:
+        spec = importlib.util.find_spec(name)
+    except (ImportError, ModuleNotFoundError, ValueError):
+        return False
+    if spec is None or spec.origin in (None, "namespace"):
+        return False
+    return True
+
+
+# Cached at first use (collection time) so a later test that injects a fake
+# ``reachy_mini`` into sys.modules cannot flip hardware skips off.
+_SDK_AVAILABLE: bool | None = None
+_WAKE_MODELS_AVAILABLE: bool | None = None
+_CLIPS_AVAILABLE: bool | None = None
+
+
+def robot_sdk_available() -> bool:
+    global _SDK_AVAILABLE
+    if _SDK_AVAILABLE is None:
+        _SDK_AVAILABLE = any(_importable(n) for n in (
+            "reachy_mini",
+            "reachy_mini_conversation_app",
+            "reachy_mini_dances_library",
+        ))
+    return _SDK_AVAILABLE
+
+
+def wake_models_available() -> bool:
+    global _WAKE_MODELS_AVAILABLE
+    if _WAKE_MODELS_AVAILABLE is None:
+        from reachy_subconscious_expression_app.wakewords.registry import MODELS_DIR
+        _WAKE_MODELS_AVAILABLE = (
+            MODELS_DIR.is_dir() and any(MODELS_DIR.glob("*.tflite"))
+        )
+    return _WAKE_MODELS_AVAILABLE
+
+
+def clips_available() -> bool:
+    global _CLIPS_AVAILABLE
+    if _CLIPS_AVAILABLE is None:
+        if robot_sdk_available():
+            _CLIPS_AVAILABLE = True
+        else:
+            try:
+                from reachy_subconscious_expression_app.expression.primitives import (
+                    _load_emotions_from_hf_cache,
+                )
+                _CLIPS_AVAILABLE = bool(_load_emotions_from_hf_cache())
+            except Exception:
+                _CLIPS_AVAILABLE = False
+    return _CLIPS_AVAILABLE
+
+
+def robot_meshes_available() -> bool:
+    meshes = (
+        Path(__file__).resolve().parent.parent
+        / "reachy_subconscious_expression_app" / "webui" / "static"
+        / "robot-3d" / "meshes"
+    )
+    if not meshes.is_dir():
+        return False
+    return sum(1 for _ in meshes.glob("*.stl")) + sum(1 for _ in meshes.glob("*.STL")) >= 5
+
+
+def pytest_collection_modifyitems(config, items):
+    """Auto-mark tests that cannot pass off-robot.
+
+    The two safety-loop tests in test_subconscious_loop_gaps.py are left
+    unmarked on purpose (issue #78): they must stay visible failures.
+    """
+    hardware_files = (
+        "test_daemon_app.py",
+        "test_folded_app.py",
+        "test_huggingface_realtime_token.py",
+        "test_skill_tools.py",
+        "test_ha_tools.py",
+        "test_desire_tools.py",
+    )
+    hardware_names = (
+        "test_install_adds_core_and_secondary_tools",
+        "test_guardian_wave_turns_body_before_greeting",
+        "test_run_self_owned_takes_lock_and_opens_handle",
+        "test_run_injected_skips_lock_and_uses_shared_handle",
+        "test_run_comes_up_motor_paused_skips_energize",
+        "test_run_not_paused_energizes_normally",
+        "test_run_survives_watchdog_start_failure",
+        "test_run_shutdown_does_not_disengage_while_paused",
+        "test_run_rereads_motor_pause_per_desire",
+        "test_run_flags_motor_busy_around_real_motor_write",
+        "test_run_clears_motor_busy_even_when_execute_raises",
+        "test_run_downgrades_to_tts_only_when_guard_engages_in_read_set_gap",
+        "test_run_holds_express_motion_until_guard_releases",
+        "test_recorded_moves_imports_after_shim",
+        "test_autosleep_announces_in_persona_voice",
+        "test_desire_after_rest_reenergizes_motors",
+        "test_executor_records_played_stage",
+        "test_executor_threads_explicit_instructions",
+        "test_executor_derives_from_prosody_when_unset",
+        "test_execute_desire_waits_then_plays",
+        "test_execute_desire_tts_only_path_also_waits",
+        "test_nudge_pose_body_yaw_carries_world_look",
+        "test_sample_real_dance_if_library_present",
+        "test_default_registry_loads_real_libraries",
+        "test_registry_pick_for_mood_chooses_a_known_primitive",
+        "test_registry_by_category_returns_only_tagged_primitives",
+        "test_tags_cover_all_known_dances",
+        "test_tags_cover_most_known_emotions",
+    )
+    models_files = (
+        "test_wakewords.py",
+        "test_wake_armed_set.py",
+        "test_wake_mode_map.py",
+    )
+    models_names = (
+        "test_guardian_default_wake_models_arms_personas_plus_guard_action",
+        "test_guardian_env_override_single_model",
+        "test_guardian_env_override_csv_pair",
+        "test_guard_word_armed_by_default",
+        "test_wakeword_env_source",
+        "test_wakeword_file_source_beats_env",
+        "test_wake_armed_payload_includes_route_labels",
+    )
+    clips_names = (
+        "test_intro_primitive_varies_by_source",
+        "test_intro_primitive_unknown_source_falls_back_to_attentive1",
+        "test_intro_pool_mode_fixed_uses_thoughtful1",
+        "test_intro_pool_mode_random_pool_picks_from_union",
+        "test_content_desire_uses_pool_for_mood_celebrate",
+        "test_content_desire_uses_pool_for_mood_alert_fearful",
+        "test_content_desire_falls_back_when_mood_missing",
+        "test_batch_summary_content_gesture_by_dominant_urgency",
+        "test_m2013_celebrate_yields_three_stage_sequence",
+        "test_m2013_alert_fearful_yields_three_stage_sequence",
+        "test_m2013_inform_curious_yields_three_stage_sequence",
+        "test_m2013_opener_matches_intro_attention_pool_for_source",
+        "test_m2013_critical_urgency_uses_strict_closer",
+        "test_m2013_anim_off_env_falls_back_to_single_primitive",
+        "test_m2013_max_stages_1_equivalent_to_disabled",
+        "test_m2013_max_stages_2_drops_closer",
+        "test_m2013_executor_early_stops_when_tts_finishes_mid_sequence",
+        "test_m2013_executor_closer_holds_when_tts_outlasts_sequence",
+        "test_m2013_executor_single_stage_preserves_legacy_aplay_path",
+        "test_expression_on_by_default_keeps_gesture",
+        "test_express_lists_live_catalog_not_hardcoded_only",
+        "test_express_degraded_when_catalog_empty",
+        "test_primitives_catalog_counts_match_registry",
+        "test_at_least_5_meshes_present_on_disk",
+    )
+
+    for item in items:
+        if item.name in _SAFETY_LOOP_TESTS:
+            continue
+        path = Path(str(item.fspath)).name
+        orig = item.originalname if hasattr(item, "originalname") else item.name
+        if path in hardware_files or orig in hardware_names or item.name in hardware_names:
+            item.add_marker(pytest.mark.hardware)
+        if path in models_files or orig in models_names or item.name in models_names:
+            item.add_marker(pytest.mark.needs_models)
+        if orig in clips_names or item.name in clips_names or orig.startswith("test_m2013_"):
+            item.add_marker(pytest.mark.needs_clips)
+
+
+def pytest_runtest_setup(item):
+    if item.name in _SAFETY_LOOP_TESTS:
+        return
+    if item.get_closest_marker("hardware") and not robot_sdk_available():
+        pytest.skip("robot SDK not installed")
+    if item.get_closest_marker("needs_models") and not wake_models_available():
+        pytest.skip("wake-word / vision model files not installed")
+    if item.get_closest_marker("needs_clips"):
+        if item.name == "test_at_least_5_meshes_present_on_disk":
+            if not robot_meshes_available():
+                pytest.skip("robot STL meshes not installed")
+        elif not clips_available():
+            pytest.skip("recorded motion clips not installed")
+
+    orig = getattr(item, "originalname", item.name)
+    path = Path(str(item.fspath)).name
+    # Robot-venv extras: skip cleanly rather than ERROR/FAIL on ImportError.
+    if path in ("test_notifications_mqtt.py",) or orig in (
+        "test_default_queue_picks_mqtt_when_host_set_and_connect_succeeds",
+        "test_default_queue_falls_back_to_jsonl_when_mqtt_connect_fails",
+    ):
+        if not _importable("paho.mqtt.client"):
+            pytest.skip("paho-mqtt not installed")
+    if path in ("test_entity_search.py", "test_conv_guide_tool.py"):
+        if not _importable("haystack"):
+            pytest.skip("haystack not installed")
+    if orig in _INSTRUCTOR_TESTS or item.name in _INSTRUCTOR_TESTS:
+        if not _importable("instructor"):
+            pytest.skip("instructor not installed")
+    if orig in (
+        "test_get_engine_default_is_piper_or_fallback",
+        "test_unknown_engine_falls_back_to_default",
+    ):
+        # Default engine is piper; off-robot only espeak is typically present.
+        from reachy_subconscious_expression_app.tts import engines as tts
+        name, eng = tts.get_engine()
+        if not eng.is_available():
+            pytest.skip(f"default TTS engine {name!r} is not available")
+    if orig.startswith("test_assemble_animation_") or orig in (
+        "test_on_event_uploads_gif_with_summary",
+        "test_on_event_falls_back_to_text_when_upload_fails",
+    ):
+        if not _importable("PIL"):
+            pytest.skip("Pillow not installed")
+    if orig in (
+        "test_pipeline_and_engine_agree",
+        "test_change_voice_normalises_model",
+    ):
+        if not _importable("fastrtc"):
+            pytest.skip("fastrtc not installed")

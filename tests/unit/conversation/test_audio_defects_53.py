@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+pytest.importorskip("fastrtc")
+
 from reachy_subconscious_expression_app.conversation.local_pipeline import (
     LocalPipelineHandler,
     _try_strip_wav_header,

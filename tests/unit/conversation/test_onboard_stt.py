@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock
 import numpy as np
 import pytest
 
+pytest.importorskip("fastrtc")
+
 from reachy_subconscious_expression_app.conversation import onboard_stt
 from reachy_subconscious_expression_app.conversation.local_pipeline import (
     LocalPipelineHandler,

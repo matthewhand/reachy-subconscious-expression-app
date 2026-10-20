@@ -146,11 +146,10 @@ async def test_probe_http_service_failure(tracker):
 
 @pytest.mark.asyncio
 async def test_probe_systemd_daemon(tracker):
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.communicate = AsyncMock(return_value=(b'active', b''))
-
-    with patch('asyncio.create_subprocess_exec', return_value=mock_proc):
+    with patch(
+        "reachy_subconscious_expression_app.core.service_tracker.subprocess.check_output",
+        return_value="active\n",
+    ):
         res = await tracker.probe('reachy_daemon')
         assert res.status == 'successful'
 
