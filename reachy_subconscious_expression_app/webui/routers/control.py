@@ -640,6 +640,43 @@ def register(app) -> None:
             log.exception("wake request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    @app.post("/statue_rest", tags=["control"], dependencies=_FAMILY,
+              responses={409: {"model": ErrorResponse,
+                               "description": "Refused: sleep lock or e-stop."},
+                         500: {"model": ErrorResponse,
+                               "description": "Guardian request file write failed."}})
+    async def request_statue_rest(reason: str = Form("webui")) -> JSONResponse:
+        """Issue #89 — motors-off Statue (Sleep -> Statue rest + peek).
+
+        Writes the ``statue_rest`` verb. Refused with a clear reason when the
+        sleep lock or e-stop is set. Does not change the motors-on
+        ``POST /wake`` + ``pad_view=statue`` path. No UI control.
+        """
+        try:
+            from reachy_subconscious_expression_app.behaviours import (
+                estop_latch, sleep_lock)
+            if sleep_lock.is_locked():
+                return JSONResponse(
+                    {"ok": False, "error": "sleep lock is set"},
+                    status_code=409)
+            if estop_latch.is_latched():
+                return JSONResponse(
+                    {"ok": False, "error": "e-stop is set"},
+                    status_code=409)
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_STATUE_REST)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("statue_rest request written (reason=%s)", reason)
+            _write_activity_marker(f"UI: requested statue rest ({reason})")
+            return JSONResponse({
+                "ok": True, "action": "statue_rest", "reason": reason,
+                "verb": live_contracts.VERB_STATUE_REST,
+            })
+        except Exception as e:
+            log.exception("statue_rest request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
     # ---------- M71: WebUI simulation controls --------------------------------
     #
     # Two operator-convenience controls so the robot can be exercised without

@@ -182,13 +182,19 @@ VERB_NUDGE = "nudge"
 VERB_ENABLE_MOTORS = "enable_motors"
 # Local-chat handoff into one guarded OpenAI Realtime session (no sleep).
 VERB_HANDOFF_REALTIME = "handoff_realtime"
+# Issue #89 — motors-off Statue on request (Sleep -> Statue rest + peek).
+# Distinct from ``wake:statue`` (motors on, no chat). Aliases ``wake:statue_rest``,
+# ``wake:rest`` and ``wake:motors_off`` dispatch to the same handler.
+VERB_STATUE_REST = "statue_rest"
 KNOWN_VERBS = frozenset(
     {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
      VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
      VERB_LOOK_AT, VERB_CAPTURE, VERB_SLEEP_UNLOCK,
      VERB_RESET_HEAD, VERB_NUDGE, VERB_ENABLE_MOTORS,
-     VERB_HANDOFF_REALTIME}
+     VERB_HANDOFF_REALTIME, VERB_STATUE_REST}
 )
+# ``wake:<arg>`` tokens that mean motors-off Statue rest, not motors-on Statue.
+STATUE_REST_WAKE_ARGS = frozenset({"statue_rest", "rest", "motors_off"})
 # Verbs that jump the queue (issue #56, C2): an e-stop must never wait behind a
 # slow wake / look_at / guard entry queued ahead of it.
 PRIORITY_VERBS = (VERB_KILL_MOTORS,)

@@ -1,11 +1,15 @@
 # Noise-to-Statue (issue #63)
 
 A sustained sound above the room's ambient level moves an **unlocked** SLEEPING
-Reachy to **Statue**: rested (motors off), wave detector and wake word armed.
+Reachy to **Statue rest**: briefly ease a side-tilted peek pose so the camera
+clears the torso shroud, then motors off, wave detector and wake word armed
+(issue #89). The same Sleep → Statue rest path is also available on request
+(`statue_rest` verb / `POST /statue_rest`).
 
-It never energises the motors, never starts a chat, never plays audio and
-never restores the volume. Only a wake word or a wave stands Reachy up into
-chat. It is ignored while sleep-locked, e-stopped or in guard mode.
+It never starts a chat, never plays audio and never restores the volume.
+Torque is on only for the peek ease+hold, then off. Only a wake word or a
+wave stands Reachy up into chat. It is ignored while sleep-locked, e-stopped
+or in guard mode. Sleep's own full rest (no peek) is unchanged.
 
 How it works: the always-on wake-word listener already reads the mic; each
 ~30 ms block's RMS is handed to `guardian/noise_wake.py` (nothing is recorded or

@@ -1195,28 +1195,108 @@ class Guardian:
             self._noise_busy.clear()
 
     def noise_to_statue(self, reason: str = "noise") -> bool:
-        """SLEEPING (unlocked) -> Statue, RESTED: motors stay off, no chat, no
-        greeting, no volume restore. The wake word / a wave stands it up."""
+        """SLEEPING (unlocked) -> Statue rest: peek pose, then motors off.
+
+        No chat, no greeting, no volume restore. The wake word / a wave
+        stands it up. Issue #89: briefly torque on to ease a side-tilted
+        peek so the camera clears the torso shroud after gravity sag;
+        Sleep's own full rest is unchanged.
+        """
         with self._lifecycle_lock:
             if (self.state.current != State.SLEEPING or self._sleep_locked()
                     or self._motor_estop.is_set() or self._guard_mode_active):
                 return False
             log.info("noise-to-statue: sustained noise (threshold %.3f) — "
-                     "Sleep -> Statue, motors stay off, no chat",
+                     "Sleep -> Statue rest (peek then motors off), no chat",
                      self._noise_policy.last_threshold)
             self._clear_sleep_sensitivity()
             if not self.state.transition(State.IDLE,
                                          reason=f"noise:{reason}"):
                 return False
             # Resting start: the subconscious must not enable/wake_up. Make
-            # sure torque really is off first (never energise here).
+            # sure torque really is off first, then the peek briefly
+            # enables, eases, and disables again.
             if self._daemon_motor_mode() != daemon_motors.MODE_DISABLED:
                 self._ensure_torque_off("noise-to-statue", animate=False)
+            if not self._apply_statue_peek():
+                return False
             self._boot_rest_pending = True
             self._spawn_subconscious()
             self._wait_in_statue = True
             self._enter_statue(f"noise:{reason}")
             return True
+
+    def request_statue_rest(self, reason: str = "request") -> tuple[bool, str]:
+        """On-request motors-off Statue: Sleep (unlocked full rest) -> Statue.
+
+        Reuses :meth:`noise_to_statue` for the Sleep -> Statue hop (including
+        the peek). Refused with a clear reason under sleep lock or e-stop.
+        Existing motors-on ``wake:statue`` is a different path.
+        """
+        if sleep_lock.is_locked():
+            log.info("statue_rest refused: sleep lock is set (%s)", reason)
+            return False, "sleep lock is set"
+        if self._motor_estop.is_set() or estop_latch.is_latched():
+            log.info("statue_rest refused: e-stop is set (%s)", reason)
+            return False, "e-stop is set"
+        if self._guard_mode_active:
+            log.info("statue_rest refused: guard mode is active (%s)", reason)
+            return False, "guard mode is active"
+        if self.state.current != State.SLEEPING:
+            if not self.sleep(reason=f"statue_rest:{reason}", lock=False):
+                return False, "could not rest"
+        if sleep_lock.is_locked():
+            return False, "sleep lock is set"
+        if self._motor_estop.is_set() or estop_latch.is_latched():
+            return False, "e-stop is set"
+        if not self.noise_to_statue(reason):
+            if self._motor_estop.is_set() or estop_latch.is_latched():
+                return False, "e-stop is set"
+            if sleep_lock.is_locked():
+                return False, "sleep lock is set"
+            return False, "could not enter statue rest"
+        return True, "ok"
+
+    def _statue_peek_blocked(self) -> bool:
+        return (self._motor_estop.is_set() or estop_latch.is_latched()
+                or sleep_lock.is_locked())
+
+    def _apply_statue_peek(self) -> bool:
+        """Ease the sneaky-peek pose, then drop torque. False if blocked."""
+        if self._statue_peek_blocked():
+            return False
+        from . import statue_peek
+        pose = statue_peek.peek_pose()
+        log.info("statue peek: yaw=%.1f pitch=%.1f roll=%.1f ease=%.2fs "
+                 "hold=%.2fs (create_head_pose deg; neg pitch = look up)",
+                 pose.yaw_deg, pose.pitch_deg, pose.roll_deg,
+                 pose.ease_s, pose.hold_s)
+        ok = statue_peek.apply_peek(
+            self._reachy, blocked_fn=self._statue_peek_blocked)
+        self._record_peek_view()
+        if not ok:
+            log.info("statue peek: aborted (sleep lock or e-stop)")
+        return ok
+
+    def _record_peek_view(self) -> None:
+        """In-memory frame → metrics-only occlusion log. Never writes images."""
+        try:
+            from . import statue_peek
+            frame = None
+            reachy = self._reachy
+            media = getattr(reachy, "media", None) if reachy is not None else None
+            if media is not None:
+                try:
+                    frame = media.get_frame()
+                except Exception:
+                    frame = None
+            report = statue_peek.analyze_peek_view(frame)
+            statue_peek.write_peek_view(report)
+            log.info("statue peek view: occluded=%s bottom_uniformity=%s",
+                     report.get("occluded"), report.get("bottom_uniformity"))
+        except Exception:
+            log.debug("statue peek view check failed (non-fatal)",
+                      exc_info=True)
 
     def _amp_remember(self) -> None:
         """Sleep: note the amp (``PCM,1``) level BEFORE the fade moves it."""
@@ -1813,19 +1893,23 @@ class Guardian:
         self._stop.set()
         self._notify_wave_loop()
 
-    def sleep(self, reason: str = "manual") -> bool:
+    def sleep(self, reason: str = "manual", *, lock: bool | None = None) -> bool:
         """Transition to SLEEPING.
 
         M73: serialised under ``_lifecycle_lock`` so it can't interleave with a
         concurrent ``wake()`` from the wake-word thread (which would otherwise
         respawn the subconscious we're tearing down).
+
+        ``lock``: ``None`` keeps the existing should-lock-for(reason) policy.
+        ``False`` never sets the sleep lock (issue #89 motors-off Statue rest
+        reuses Sleep's full rest without locking).
         """
         with self._lifecycle_lock:
             if self.state.current == State.SLEEPING:
                 log.info("sleep: already SLEEPING")
                 # Sleep lock (docs/SLEEP_LOCK.md): an explicit sleep while
                 # already asleep still (re-)locks.
-                if not sleep_lock.is_locked():
+                if lock is not False and not sleep_lock.is_locked():
                     self._set_sleep_lock(reason)
                     if sleep_lock.is_locked():
                         self._arm_wake_word()  # honours pause-listener knob
@@ -1872,7 +1956,10 @@ class Guardian:
             self._sleep_since_mono = time.monotonic()
             # 3a. Sleep lock (docs/SLEEP_LOCK.md): persist BEFORE arming so the
             # arm below sees it; only a deliberate wake clears it.
-            self._set_sleep_lock(reason)
+            # Issue #89: motors-off Statue rest reuses this full rest with
+            # ``lock=False`` so the request cannot deafen the robot.
+            if lock is not False:
+                self._set_sleep_lock(reason)
             # Sleep excludes Statue (no wave detector while resting); the
             # wakeword budget below also releases the pose model.
             self._drop_statue("sleep")
@@ -6776,13 +6863,32 @@ class Guardian:
                     self.sleep(reason="request:voice-lock")
                 else:
                     self.sleep(reason=f"request:{reason}")
+            elif action == live_contracts.VERB_STATUE_REST:
+                result = self.request_statue_rest(reason)
+                if isinstance(result, tuple):
+                    ok, why = result
+                else:
+                    ok, why = bool(result), "refused"
+                if not ok:
+                    log.info("statue_rest verb refused: %s", why)
             elif action == live_contracts.VERB_WAKE:
                 # wake / wake:no_conv / wake:puppet — body-only for Puppet
                 # tools pad (motors up, no chat). Default starts conversation
                 # (Active tab / legacy /wake).
                 # wake:statue (issue #48) — WebUI Statue pad: motors up, no
                 # chat, then wait in Statue for a wave / wake-word.
+                # wake:statue_rest / rest / motors_off (issue #89) — motors-off
+                # Statue rest; do NOT take the motors-on wake path.
                 arg_l = (arg or "").lower()
+                if arg_l in live_contracts.STATUE_REST_WAKE_ARGS:
+                    result = self.request_statue_rest(reason)
+                    if isinstance(result, tuple):
+                        ok, why = result
+                    else:
+                        ok, why = bool(result), "refused"
+                    if not ok:
+                        log.info("wake:%s refused: %s", arg_l, why)
+                    return
                 statue = arg_l == "statue"
                 body_only = statue or arg_l in (
                     "no_conv", "noconv", "puppet", "body",

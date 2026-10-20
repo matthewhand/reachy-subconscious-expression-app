@@ -448,6 +448,10 @@ class _DaemonReachy(_Reachy):
         self.calls.append("enable_motors")
         self.mode = "enabled"
 
+    def goto_target(self, *a, **k):
+        self.calls.append("goto_target")
+        self.last_goto = (a, k)
+
     def wake_up(self):                     # must never be called
         self.calls.append("wake_up")
 

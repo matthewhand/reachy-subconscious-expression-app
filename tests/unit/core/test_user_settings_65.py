@@ -43,6 +43,11 @@ def test_allow_list_has_no_secret_or_network_keys():
     ("pose_imgsz", 999, 640),
     ("torch_threads", 0, 1),
     ("torch_threads", 16, 4),
+    ("statue_peek_yaw_deg", 90, 40.0),
+    ("statue_peek_pitch_deg", -90, -40.0),
+    ("statue_peek_roll_deg", 12, 12.0),
+    ("statue_peek_ease_s", 0.01, 0.3),
+    ("statue_peek_hold_s", 9, 1.0),
 ])
 def test_values_are_clamped_and_persisted(key, val, expect):
     assert us.set_value(key, val) == expect
