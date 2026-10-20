@@ -48,6 +48,10 @@ def test_allow_list_has_no_secret_or_network_keys():
     ("statue_peek_roll_deg", 12, 12.0),
     ("statue_peek_ease_s", 0.01, 0.3),
     ("statue_peek_hold_s", 9, 1.0),
+    ("wave_settle_s", -1, 0.0),
+    ("wave_settle_s", 99, 15.0),
+    ("wave_reseed_s", 0.5, 2.0),
+    ("wave_reseed_s", 999, 60.0),
 ])
 def test_values_are_clamped_and_persisted(key, val, expect):
     assert us.set_value(key, val) == expect
