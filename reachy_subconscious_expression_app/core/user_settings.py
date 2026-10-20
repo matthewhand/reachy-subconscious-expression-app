@@ -20,6 +20,8 @@ key                         type      range / values    consumer
 ``volume_pct``              int       5 .. 100          speaker level restored on wake
 ``wave_idle_interval_s``    float     0.5 .. 5          seconds between idle wave pose
                                                         checks in Statue (issue #82)
+``wave_diff_thresh``        float     0.005 .. 0.25     Statue stage-1 changed-pixel
+                                                        fraction (issue #84)
 ``pose_imgsz``              int       128 .. 640        yolov8n-pose inference size (px)
 ``torch_threads``           int       1 .. 4            torch intra-op thread cap
 ==========================  ========  ================  ====================================
@@ -67,6 +69,8 @@ ALLOWED: dict[str, Spec] = {
                        doc="speaker volume restored when Reachy wakes"),
     "wave_idle_interval_s": Spec("float", 0.5, 5.0,
                                  doc="idle seconds between Statue wave pose checks"),
+    "wave_diff_thresh": Spec("float", 0.005, 0.25,
+                             doc="Statue stage-1 changed-pixel fraction"),
     "pose_imgsz": Spec("int", 128, 640,
                        doc="yolov8n-pose inference size in pixels"),
     "torch_threads": Spec("int", 1, 4,

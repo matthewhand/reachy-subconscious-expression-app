@@ -24,7 +24,7 @@ from typing import Callable
 from ..behaviours import idle_mode
 from .active_controller import ActiveModeActions, ActiveModeController
 from .idle_controller import IdleActions, IdleController
-from .wave_controller import WaveActions, WaveToChatController
+from .wave_controller import INELIGIBLE, WaveActions, WaveToChatController
 from .wake_router import (
     ROUTE_GUARD,
     ROUTE_HA_ASSIST,
@@ -385,6 +385,9 @@ class Guardian:
         self._wave_person_seen = False
         self._wave_person_seen_ts = 0.0
         self._wave_grey = None
+        self._wave_last_pose_ts = 0.0
+        self._wave_mode_event = threading.Event()
+        self._wave_motion = None
         self._statue_camera_ts = 0.0
 
         # Chat tracking (issue #50): during a chat the same pose loop aims the
@@ -1808,6 +1811,7 @@ class Guardian:
 
     def stop(self) -> None:
         self._stop.set()
+        self._notify_wave_loop()
 
     def sleep(self, reason: str = "manual") -> bool:
         """Transition to SLEEPING.
@@ -1864,6 +1868,7 @@ class Guardian:
             # 3. Mark SLEEPING first so wake-word Sleep-only policy allows arm.
             if not self.state.transition(State.SLEEPING, reason=f"sleep:{reason}"):
                 return False
+            self._notify_wave_loop()
             self._sleep_since_mono = time.monotonic()
             # 3a. Sleep lock (docs/SLEEP_LOCK.md): persist BEFORE arming so the
             # arm below sees it; only a deliberate wake clears it.
@@ -1971,6 +1976,7 @@ class Guardian:
             # 1. transition state first
             if not self.state.transition(State.IDLE, reason=f"wake:{reason}"):
                 return False
+            self._notify_wave_loop()
             # 1b. Leaving Sleep: drop wake models BEFORE any vision (look-at,
             # guard patrol, optional person-on-wake YOLO) can load.
             self._prepare_vision_budget()
@@ -4694,7 +4700,12 @@ class Guardian:
     # Skip pose when the tiny greyscale diff is still and nobody was seen
     # in this window (issue #82).
     WAVE_STILL_HOLD_S = 3.0
-    WAVE_DIFF_THRESH = 2.5
+    # Issue #84 — changed-pixel fraction on the <=64 px grey+blur frame
+    # after area-downsample. 0.02 skips typical webcam noise (>=80%) and
+    # still fires on a hand-sized moving block. Overridable at runtime via
+    # user_settings ``wave_diff_thresh``.
+    WAVE_DIFF_THRESH = 0.02
+    WAVE_FORCE_POSE_S = 10.0
     STATUE_CAMERA_MAX_FPS = 3.0
 
     def _wave_interval(self, now: float | None = None) -> float:
@@ -4726,14 +4737,21 @@ class Guardian:
                 self._wave_heartbeat()
             except Exception:
                 log.debug("wave heartbeat failed", exc_info=True)
+            # Issue #84 — Sleep is audio-only. Park on the mode-change event
+            # so we do not grab/decode frames, run frame-diff, or pose.
+            if self._wave_sleeping():
+                self._wave_wait_until_awake()
+                continue
             tracking = self._chat_track_eligible()
             if tracking:
                 interval = self._chat_track_interval()
             else:
                 interval = self._wave_interval()
-            self._stop.wait(interval)
+            self._wave_pace(interval)
             if self._stop.is_set():
                 return
+            if self._wave_sleeping():
+                continue
             try:
                 if tracking:
                     self._chat_track_tick()
@@ -4906,54 +4924,83 @@ class Guardian:
 
     @staticmethod
     def _tiny_grey(frame):
-        """Cheap downsampled greyscale for the idle frame-diff (issue #82).
+        """Cheap downsampled greyscale for the idle frame-diff (issue #84).
 
         Returns None when ``frame`` is not an array (existing tests feed
         ``object()``); the caller then runs pose instead of skipping.
         """
+        from ..behaviours.wave_motion import preprocess
+        return preprocess(frame)
+
+    def _wave_motion_gate(self):
+        gate = getattr(self, "_wave_motion", None)
+        if gate is None:
+            from ..behaviours.wave_motion import WaveMotionGate
+            gate = WaveMotionGate()
+            self._wave_motion = gate
+        return gate
+
+    def _wave_diff_thresh(self) -> float:
         try:
-            import numpy as np
-            arr = np.asarray(frame)
+            from ..core import user_settings
+            v = user_settings.get("wave_diff_thresh")
+            if v is not None:
+                return float(v)
         except Exception:
-            return None
-        if getattr(arr, "ndim", 0) < 2 or getattr(arr, "size", 0) == 0:
-            return None
-        if arr.ndim == 3:
-            arr = arr.mean(axis=2)
-        h, w = arr.shape[:2]
-        th, tw = 18, 32
-        ys = max(1, h // th)
-        xs = max(1, w // tw)
-        tiny = arr[::ys, ::xs][:th, :tw]
-        try:
-            return tiny.astype("float32", copy=False)
-        except Exception:
-            return None
+            pass
+        return float(self.WAVE_DIFF_THRESH)
 
     def _wave_has_motion(self, frame) -> bool:
-        """True if the tiny greyscale diff moved, or we cannot tell."""
-        tiny = self._tiny_grey(frame)
-        if tiny is None:
-            return True
-        prev = getattr(self, "_wave_grey", None)
-        self._wave_grey = tiny
-        if prev is None or getattr(prev, "shape", None) != getattr(tiny, "shape", None):
-            # No prior still-frame to compare — treat as no motion so a
-            # static empty scene does not pay for pose (issue #82).
-            return False
-        try:
-            import numpy as np
-            diff = float(np.mean(np.abs(tiny - prev)))
-        except Exception:
-            return True
-        return diff >= self.WAVE_DIFF_THRESH
+        """True if stage-1 sees motion, or we cannot tell (opaque frame)."""
+        return self._wave_motion_gate().has_motion(
+            frame, thresh=self._wave_diff_thresh())
+
+    def _bump_wave_stat(self, key: str, n: int = 1) -> None:
+        st = getattr(self, "_wave_stats", None)
+        if st is None:
+            return
+        st[key] = st.get(key, 0) + n
+
+    def _wave_sleeping(self) -> bool:
+        return _guardian_asleep(self)
+
+    def _notify_wave_loop(self) -> None:
+        ev = getattr(self, "_wave_mode_event", None)
+        if ev is not None:
+            ev.set()
+
+    def _wave_wait_until_awake(self) -> None:
+        """Park the wave loop in Sleep: no frames, no diff, no pose."""
+        ev = getattr(self, "_wave_mode_event", None)
+        while not self._stop.is_set() and self._wave_sleeping():
+            if ev is None:
+                self._stop.wait(30.0)
+                continue
+            ev.wait(timeout=30.0)
+            ev.clear()
+
+    def _wave_pace(self, interval: float) -> None:
+        """Wait for the next tick, or until stop / a mode change."""
+        if self._stop.is_set():
+            return
+        ev = getattr(self, "_wave_mode_event", None)
+        if ev is None:
+            self._stop.wait(interval)
+            return
+        ev.wait(timeout=interval)
+        ev.clear()
 
     def _wave_grab_keypoints(self, now: float | None = None):
         """One camera frame -> primary person's COCO-17 keypoints (or None).
 
-        Issue #82: skip ``primary_keypoints`` when a tiny greyscale frame
-        diff shows no motion and nobody was seen in the last few seconds.
+        Issue #84 Statue two-stage: stage 1 is a cheap motion pass (tiny
+        grey + blur vs a slow background). Stage 2 (pose) runs only when
+        stage 1 sees motion, or when the forced periodic check fires, so
+        a slowly entering person is never missed forever. Sleep never
+        grabs.
         """
+        if self._wave_sleeping():
+            return None
         reachy = self._reachy
         media = getattr(reachy, "media", None) if reachy is not None else None
         if media is None:
@@ -4966,14 +5013,28 @@ class Guardian:
         if frame is None:
             return None
         now = time.monotonic() if now is None else now
-        last_person = getattr(self, "_wave_person_seen_ts", 0.0)
-        recently_seen = last_person > 0 and (now - last_person) < self.WAVE_STILL_HOLD_S
-        if not recently_seen and not self._wave_has_motion(frame):
+        tiny = self._tiny_grey(frame)
+        motion = True
+        if tiny is not None:
+            self._bump_wave_stat("stage1_ticks")
+            motion = self._wave_motion_gate().has_motion_tiny(
+                tiny, thresh=self._wave_diff_thresh())
+            if motion:
+                self._bump_wave_stat("stage1_motion")
+        last_pose = getattr(self, "_wave_last_pose_ts", 0.0)
+        if last_pose <= 0:
+            self._wave_last_pose_ts = now
+            last_pose = now
+        forced = (now - last_pose) >= self.WAVE_FORCE_POSE_S
+        if tiny is not None and not motion and not forced:
+            self._bump_wave_stat("diff_skips")
             shape = getattr(frame, "shape", None)
             if shape is not None and len(shape) >= 2:
                 self._wave_last_sample = (None, shape[1], shape[0])
             return None
         kps = self._wave_estimator().primary_keypoints(frame)
+        self._wave_last_pose_ts = now
+        self._bump_wave_stat("pose_runs")
         shape = getattr(frame, "shape", None)
         if shape is not None and len(shape) >= 2:
             self._wave_last_sample = (kps, shape[1], shape[0])
@@ -4983,6 +5044,9 @@ class Guardian:
         """One wave-to-chat step; returns the controller outcome."""
         from ..behaviours import wave_to_chat
         now = time.monotonic() if now is None else now
+        if self._wave_sleeping():
+            # Sleep: audio-only wake. No grab, no frame-diff, no pose.
+            return INELIGIBLE
         cfg = wave_to_chat.config()
         self._wave.set_min_waves(cfg.min_waves)
         if not cfg.enabled:
@@ -5004,7 +5068,9 @@ class Guardian:
 
     def _wave_stats_reset(self) -> None:
         self._wave_stats = {"ticks": 0, "eligible": 0, "person": 0,
-                            "shoulders": 0, "raised": 0}
+                            "shoulders": 0, "raised": 0,
+                            "pose_runs": 0, "diff_skips": 0,
+                            "stage1_ticks": 0, "stage1_motion": 0}
         self._wave_stats_ts = time.monotonic()
 
     def _wave_note_sample(self, kps, was_raised: bool,
@@ -5047,10 +5113,14 @@ class Guardian:
         except Exception:
             pass
         log.info("wave-to-chat heartbeat: %ds ticks=%d eligible=%d person=%d "
-                 "shoulders=%d hand-raised=%d | statue=%s chat=%s wake_armed=%s",
+                 "shoulders=%d hand-raised=%d pose_runs=%d diff_skips=%d "
+                 "stage1_ticks=%d stage1_motion=%d | statue=%s chat=%s "
+                 "wake_armed=%s",
                  int(now - self._wave_stats_ts), st["ticks"], st["eligible"],
-                 st["person"], st["shoulders"], st["raised"], self._statue,
-                 self._chat_active(), armed)
+                 st["person"], st["shoulders"], st["raised"],
+                 st.get("pose_runs", 0), st.get("diff_skips", 0),
+                 st.get("stage1_ticks", 0), st.get("stage1_motion", 0),
+                 self._statue, self._chat_active(), armed)
         self._wave_stats_reset()
         return True
 
@@ -5369,6 +5439,7 @@ class Guardian:
         self._idle.reset()
         self._arm_wake_word()
         self._publish_state()
+        self._notify_wave_loop()
         log.info("statue: waiting for a wave or wake word (reason=%s)", reason)
 
     def _leave_statue(self, reason: str) -> None:
