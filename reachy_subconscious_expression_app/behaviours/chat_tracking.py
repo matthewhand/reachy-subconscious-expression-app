@@ -149,10 +149,12 @@ class ChatTracker:
         self.pitch = 0.0
         self.last_seen: Optional[float] = None
         self._resync = False
+        self._actual_after_gesture: Optional[Sequence[float]] = None
         self._ema_yaw = spf.Ema()     # world-frame aim point, degrees
         self._ema_pitch = spf.Ema()
         self._rate = spf.RateLimiter()
         self._sent_body: Optional[float] = None
+        self._sent_pose: Optional[tuple[float, float, float]] = None
 
     def _min_change(self) -> float:
         """Send-deadband (deg): the env knob when set, else the class default."""
@@ -166,13 +168,21 @@ class ChatTracker:
         return (abs(self.body) > 0.1 or abs(self.gaze) > 0.1
                 or abs(self.pitch) > 0.1)
 
-    def pause(self, now: float) -> None:
+    def pause(self, now: float,
+              actual: Optional[Sequence[float]] = None) -> None:
         """A gesture owns the motors: don't count it as a lost target, and
         re-assert our pose before trusting the next frame (the gesture may
-        have moved the head)."""
+        have moved the head).
+
+        Issue #77: ``actual`` is ``(body, gaze, pitch)`` degrees of the live
+        pose after the gesture (unknown axes may be ``None``). A resync is
+        only sent when that pose has drifted beyond the send-deadband from
+        the last commanded track pose — identical resyncs are skipped.
+        """
         if self.last_seen is not None:
             self.last_seen = now
         self._resync = True
+        self._actual_after_gesture = actual
 
     def _cmd(self, reason: str, duration: Optional[float] = None,
              *, force_body: bool = True) -> TrackCommand:
@@ -184,18 +194,45 @@ class ChatTracker:
                         or abs(body - self._sent_body) >= self._min_change())
         if body_changed:
             self._sent_body = body
-        return TrackCommand(body, round(safe.head_yaw, 2),
-                            round(safe.head_pitch, 2),
+        pose = (body, round(safe.head_yaw, 2), round(safe.head_pitch, 2))
+        self._sent_pose = pose
+        return TrackCommand(pose[0], pose[1], pose[2],
                             duration or self.MOVE_DURATION_S, reason,
                             body_changed=body_changed)
+
+    def _pose_drifted(
+        self,
+        desired: Sequence[float],
+        actual: Optional[Sequence[float]],
+    ) -> bool:
+        """True iff a comparable axis of ``actual`` (or last sent) is off."""
+        ref = actual if actual is not None else self._sent_pose
+        if ref is None:
+            return True
+        known: list[float] = []
+        want: list[float] = []
+        for d, a in zip(desired, ref):
+            if a is None:
+                continue
+            try:
+                known.append(float(a))
+                want.append(float(d))
+            except (TypeError, ValueError):
+                continue
+        if not known:
+            return False
+        return spf.exceeds_deadband(want, known, self._min_change())
 
     def step(self, target: Optional[Target], now: float) -> Optional[TrackCommand]:
         if self._resync:
             self._resync = False
-            if self.engaged:
-                self._rate.mark(now)
-                return self._cmd("resync")
-            return None
+            if not self.engaged:
+                return None
+            desired = (self.body, self.gaze, self.pitch)
+            if not self._pose_drifted(desired, self._actual_after_gesture):
+                return None
+            self._rate.mark(now)
+            return self._cmd("resync")
         if target is None:
             if self.last_seen is None or now - self.last_seen < self.LOST_TIMEOUT_S:
                 return None

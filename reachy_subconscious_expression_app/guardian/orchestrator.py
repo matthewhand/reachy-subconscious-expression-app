@@ -4741,15 +4741,37 @@ class Guardian:
         h, w = frame.shape[:2]
         return self._wave_estimator().primary_keypoints(frame), w, h
 
+    def _chat_track_actual_pose(self):
+        """Live (body_yaw_deg, None, None) after a gesture, or None if unknown.
+
+        Head euler is not in ``get_current_joint_positions``; unknown axes are
+        left None so the tracker only resyncs when a comparable axis drifted.
+        """
+        r = self._reachy
+        if r is None:
+            return None
+        getter = getattr(r, "get_current_joint_positions", None)
+        if not callable(getter):
+            return None
+        try:
+            got = getter()
+            head = got[0] if isinstance(got, (tuple, list)) and got else None
+            if head is None:
+                return None
+            body = math.degrees(float(head[0]))
+            return (body, None, None)
+        except Exception:
+            return None
+
     def _chat_track_tick(self, now: float | None = None) -> str:
         from ..behaviours.chat_tracking import target_from_keypoints
         now = time.monotonic() if now is None else now
         if self._subconscious_motor_busy.is_set():
-            self._tracker.pause(now)
+            self._tracker.pause(now, actual=self._chat_track_actual_pose())
             return "busy"
         kps, w, h = self._chat_track_grab()
         if self._subconscious_motor_busy.is_set():   # gesture began mid-grab
-            self._tracker.pause(now)
+            self._tracker.pause(now, actual=self._chat_track_actual_pose())
             return "busy"
         cmd = self._tracker.step(target_from_keypoints(kps, w, h), now)
         if cmd is None:

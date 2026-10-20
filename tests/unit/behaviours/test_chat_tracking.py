@@ -91,8 +91,26 @@ def test_pause_for_gesture_resyncs_without_counting_as_lost():
     tr.step(Target(-1.0, 0.0, "face"), 0.0)
     tr.pause(10.0)                                            # gesture played
     cmd = tr.step(None, 11.0)
-    assert cmd is not None and cmd.reason == "resync"         # re-assert pose
+    # Issue #77: identical resync of the last sent pose is not sent.
+    assert cmd is None
     assert tr.step(None, 12.0) is None                        # not lost yet
+
+
+def test_identical_resync_sends_nothing():
+    tr = ChatTracker()
+    first = tr.step(Target(-1.0, 0.0, "face"), 0.0)
+    assert first is not None
+    tr.pause(10.0)
+    assert tr.step(None, 11.0) is None
+    assert tr.step(None, 11.5) is None
+
+
+def test_resync_sent_when_actual_pose_drifts_beyond_deadband():
+    tr = ChatTracker()
+    tr.step(Target(-1.0, 0.0, "face"), 0.0)
+    tr.pause(10.0, actual=(0.0, 0.0, 0.0))                    # gesture yanked to centre
+    cmd = tr.step(None, 11.0)
+    assert cmd is not None and cmd.reason == "resync"
 
 
 def test_release_returns_neutral_once():
@@ -110,8 +128,12 @@ def test_orient_turns_whole_body_head_centred_then_resyncs():
     cmd = tr.orient(Target(0.8, 0.0, "face"), 0.0)          # person to the right
     assert cmd.body_yaw < -20 and cmd.head_yaw == cmd.body_yaw
     assert cmd.duration == tr.ORIENT_DURATION_S
-    again = tr.step(None, 5.0)                               # after the gesture
-    assert again.reason == "resync" and again.body_yaw == cmd.body_yaw
+    # Identical re-assert after the greeting is not sent (#77).
+    again = tr.step(None, 5.0)
+    assert again is None
+    drifted = tr.pause(6.0, actual=(0.0, 0.0, 0.0)) or tr.step(None, 7.0)
+    assert drifted is not None and drifted.reason == "resync"
+    assert drifted.body_yaw == cmd.body_yaw
 
 
 def test_orient_without_person_does_nothing():
@@ -197,9 +219,9 @@ def test_body_resent_when_it_moves_and_on_resync():
     for i in range(1, 6):
         c = tr.step(Target(-1.0, 0.0, "face"), float(i)) or c
     assert c is not None and c.body_changed and c.body_yaw > 0
-    tr.pause(10.0)
+    tr.pause(10.0, actual=(0.0, 0.0, 0.0))
     r = tr.step(None, 11.0)
-    assert r.reason == "resync" and r.body_changed           # gesture may have moved it
+    assert r.reason == "resync" and r.body_changed           # gesture moved it
 
 
 def test_commands_stay_inside_limits_with_margin():

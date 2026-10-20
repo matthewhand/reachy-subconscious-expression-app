@@ -874,6 +874,14 @@ class SubconsciousService:
                 # (fires only when nothing is queued or playing), so it never
                 # piles on top of a real gesture. With no live conversation it
                 # is a no-op, so default/idle/asleep behaviour is unchanged.
+                def _robot_speaking() -> bool:
+                    try:
+                        from ..core.live_contracts import read_guardian_state
+                        snap = read_guardian_state() or {}
+                        return str(snap.get("state") or "").upper() == "SPEAKING"
+                    except Exception:
+                        return False
+
                 micro_expr = MicroExpressionEmitter(
                     enqueue=self.queue.enqueue,
                     now=time.monotonic,
@@ -892,6 +900,8 @@ class SubconsciousService:
                     # depth additionally rules out a desire another process
                     # appended this tick that we'd otherwise stack on top of.
                     queue_idle_fn=lambda: self.queue.depth() == 0,
+                    # Issue #77: no micro-nod while TTS is in flight.
+                    speaking_fn=_robot_speaking,
                 )
 
                 # M6.5 auto-sleep state. With M12 START_ASLEEP (or M86.2
