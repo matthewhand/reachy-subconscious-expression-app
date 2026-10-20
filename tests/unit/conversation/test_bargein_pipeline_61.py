@@ -202,17 +202,17 @@ async def test_back_to_back_utterances_merge_before_transcript(lp):
         await asyncio.sleep(10)
 
     h._process_turn = fake_process
-    s1 = stats(h, 0.05, 1.0)
-    h._trigger_turn_processing(audio(1.0), stats=s1)       # idle -> turn
+    s1 = stats(h, 0.05, 0.5)
+    h._trigger_turn_processing(audio(0.5), stats=s1)       # short fragment
     await asyncio.sleep(0)
     first = h._current_turn_task
-    h._now.t += 1.4
-    s2 = stats(h, 0.05, 0.8, start=s1.end_ts + 0.6)         # 0.6 s gap
+    h._now.t += 0.9
+    s2 = stats(h, 0.05, 0.8, start=s1.end_ts + 0.4)         # 0.4 s gap
     h._trigger_turn_processing(audio(0.8), stats=s2)
     await asyncio.sleep(0)
     await asyncio.sleep(0)
     assert first.cancelled()
-    assert seen == [len(audio(1.0)), len(audio(1.0)) + len(audio(0.8))]
+    assert seen == [len(audio(0.5)), len(audio(0.5)) + len(audio(0.8))]
     h._current_turn_task.cancel()
 
 
