@@ -1,10 +1,16 @@
-"""Voice arm for the OpenAI Realtime test (issue #71).
+"""Voice start for the OpenAI Realtime test (follow-up to issue #71).
 
 A local (free) conversation gets one extra tool, ``arm_openai_voice_test``.
-The user says something like "arm the OpenAI voice test". The tool sets
-the one-shot realtime arm and asks the guardian to sleep (plain, unlocked).
-The next "hey mycroft" then opens ONE guarded OpenAI Realtime session
-(gpt-realtime-mini, at most 60 s).
+The user says something like "start the OpenAI test". The tool sets the
+one-shot realtime arm, marks a chat handoff, and asks the guardian to
+restart conversation *in place*. The same session's successor is ONE
+guarded OpenAI Realtime session (gpt-realtime-mini, at most 60 s).
+
+No sleep and no second wake word. When that guarded session ends, the
+existing end-callback still puts the robot to sleep.
+
+The button/arm path is unchanged: arm, then ``hey mycroft`` (that model
+uses normal sensitivity while the arm is live).
 
 The tool is installed only while the cost guard is enabled. It never talks
 to OpenAI itself. Same registry seam as ``conv_sleep_tool``.
@@ -19,18 +25,33 @@ log = logging.getLogger("conscious.conv_realtime")
 
 TOOL_NAME = "arm_openai_voice_test"
 
+# Phrases the local chat is told to treat as "start the guarded test now".
+# "okay nabu" is the wake word that opened this local chat; these are what
+# the user says *after* that (or in the same utterance).
+START_PHRASES = (
+    "start the OpenAI test",
+    "start the OpenAI voice test",
+    "arm the OpenAI voice test",
+    "begin the OpenAI realtime test",
+    "start the realtime test",
+)
+
+_PHRASE_LIST = ", ".join(repr(p) for p in START_PHRASES)
+
 _DESCRIPTION = (
-    "Arm ONE short paid OpenAI Realtime voice test. Call this ONLY when the "
-    "user explicitly asks to arm or start the OpenAI voice test (for example "
-    "'arm the OpenAI voice test'). The robot then goes to sleep; the user says "
-    "'hey mycroft' within two minutes to start one session of at most 60 "
-    "seconds. Tell the user exactly that. Never call this on your own."
+    "Start ONE short paid OpenAI Realtime voice test right now. Call this "
+    "ONLY when the user explicitly asks to start or arm the OpenAI / "
+    "realtime voice test (for example " + _PHRASE_LIST + "). The current "
+    "local chat hands off into one session of at most 60 seconds. Do NOT "
+    "ask the user for another wake word. Do not sleep the robot first. Never "
+    "call this on your own."
 )
 
 
-def _default_sleep(reason: str) -> bool:
+def _default_handoff() -> bool:
     from ..core import live_contracts
-    return live_contracts.write_guardian_request(live_contracts.VERB_SLEEP, arg="plain")
+    return live_contracts.write_guardian_request(
+        live_contracts.VERB_HANDOFF_REALTIME)
 
 
 class ArmRealtimeTestTool:
@@ -38,8 +59,10 @@ class ArmRealtimeTestTool:
     description = _DESCRIPTION
     parameters_schema: Dict[str, Any] = {"type": "object", "properties": {}, "required": []}
 
-    def __init__(self, sleep_signal: Callable[[str], bool] = _default_sleep) -> None:
-        self._sleep = sleep_signal
+    def __init__(self, handoff_signal: Callable[[], bool] = _default_handoff,
+                 sleep_signal: Callable[..., bool] | None = None) -> None:
+        # sleep_signal is accepted for older call sites / tests; ignored.
+        self._handoff = handoff_signal
 
     def spec(self) -> Dict[str, Any]:
         return {"type": "function", "name": self.name,
@@ -53,13 +76,13 @@ class ArmRealtimeTestTool:
             return {"status": "refused", "reason": why,
                     "detail": f"The OpenAI voice test can't be armed right now ({why})."}
         rg.arm(source="voice")
+        rg.request_handoff()
         try:
-            self._sleep("arm_openai_voice_test")
+            self._handoff()
         except Exception:
-            log.exception("arm tool: sleep request failed")
-        return {"status": "armed",
-                "detail": ("Armed. I'll go to sleep now. Say 'hey mycroft' within two "
-                           "minutes for one OpenAI test of at most 60 seconds.")}
+            log.exception("arm tool: handoff request failed")
+        return {"status": "starting",
+                "detail": ("Starting one OpenAI test of at most 60 seconds now.")}
 
 
 def install_realtime_arm_tool(tool: ArmRealtimeTestTool | None = None):

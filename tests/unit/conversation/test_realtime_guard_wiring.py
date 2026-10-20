@@ -307,26 +307,113 @@ def test_workspace_controls_has_arm_button(client):
 
 
 # ------------------------------------------------------------- voice arm tool
-def test_voice_arm_tool_arms_and_sleeps(guard_env, monkeypatch):
+def test_voice_tool_start_phrases_are_listed():
+    """User-facing phrases the local chat matches to start the test."""
     from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
+    desc = t.ArmRealtimeTestTool().description.lower()
+    assert t.START_PHRASES
+    for phrase in t.START_PHRASES:
+        assert phrase.lower() in desc, phrase
+    assert "hey mycroft" not in desc
+    assert "go to sleep" not in desc
+
+
+def test_voice_arm_tool_hands_off_without_sleep(guard_env, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
+    from reachy_subconscious_expression_app.core import live_contracts
     monkeypatch.setenv("REACHY_RT_ENABLED", "1")
-    slept = []
-    tool = t.ArmRealtimeTestTool(sleep_signal=lambda reason: slept.append(reason) or True)
+    slept, handed = [], []
+    tool = t.ArmRealtimeTestTool(
+        sleep_signal=lambda reason: slept.append(reason) or True,
+        handoff_signal=lambda: handed.append("handoff") or True,
+    )
     out = asyncio.run(tool())
-    assert out["status"] == "armed"
-    assert "hey mycroft" in out["detail"].lower()
+    assert out["status"] == "starting"
+    assert "60" in out["detail"]
+    assert "hey mycroft" not in out["detail"].lower()
+    assert "sleep" not in out["detail"].lower()
     assert rg.arm_status()["source"] == "voice"
-    assert slept
+    assert rg.handoff_pending() is True
+    assert handed == ["handoff"]
+    assert slept == []
+    assert t.TOOL_NAME == "arm_openai_voice_test"
+    assert live_contracts.VERB_HANDOFF_REALTIME == "handoff_realtime"
+
+
+def test_voice_arm_tool_default_writes_handoff_verb(guard_env, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
+    from reachy_subconscious_expression_app.core import live_contracts
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    out = asyncio.run(t.ArmRealtimeTestTool()())
+    assert out["status"] == "starting"
+    queued = live_contracts.drain_guardian_requests()
+    assert any(verb == live_contracts.VERB_HANDOFF_REALTIME for verb, _arg in queued)
+    assert not any(verb == live_contracts.VERB_SLEEP for verb, _arg in queued)
 
 
 def test_voice_arm_tool_refuses_when_disabled(guard_env):
     from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
-    tool = t.ArmRealtimeTestTool(sleep_signal=lambda reason: True)
+    tool = t.ArmRealtimeTestTool(handoff_signal=lambda: True)
     out = asyncio.run(tool())
     assert out["status"] == "refused" and out["reason"] == "disabled"
     assert rg.arm_status() is None
+    assert rg.handoff_pending() is False
+
+
+def test_voice_arm_tool_refuses_when_locked(guard_env, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
+    from reachy_subconscious_expression_app.behaviours import sleep_lock
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    monkeypatch.setattr(sleep_lock, "is_locked", lambda: True)
+    out = asyncio.run(t.ArmRealtimeTestTool(handoff_signal=lambda: True)())
+    assert out["status"] == "refused" and out["reason"] == "sleep_locked"
+    assert rg.arm_status() is None
+    assert rg.handoff_pending() is False
 
 
 def test_voice_arm_tool_not_installed_when_disabled(guard_env, monkeypatch):
     from reachy_subconscious_expression_app.conscious import conv_realtime_tool as t
     assert t.install_realtime_arm_tool() is None
+
+
+def test_authorize_wake_realtime_honors_handoff_from_local_persona(
+        guard_env, live_wake, monkeypatch):
+    """okay_nabu (local pipeline) can still open the guarded session after a
+    chat handoff — no hey_mycroft wake required."""
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    live_wake("okay_nabu")
+    rg.arm(source="voice")
+    rg.request_handoff()
+    ticket = cm._authorize_wake_realtime()
+    assert ticket is not None and ticket.model == "gpt-realtime-mini"
+    assert rg.handoff_pending() is False
+    assert rg.arm_status() is None  # consumed by authorize
+
+
+def test_authorize_wake_realtime_local_without_handoff_keeps_arm(
+        guard_env, live_wake, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_manager as cm
+    monkeypatch.setenv("REACHY_RT_ENABLED", "1")
+    live_wake("okay_nabu")
+    rg.arm(source="voice")
+    assert cm._authorize_wake_realtime() is None
+    assert rg.arm_status() is not None
+
+
+def test_handoff_verb_restarts_conversation_without_sleep(
+        guard_env, sleeping_guardian, monkeypatch):
+    from reachy_subconscious_expression_app.core import live_contracts
+    from reachy_subconscious_expression_app.subconscious.state_machine import (
+        State, StateMachine,
+    )
+    g = sleeping_guardian
+    g.state = StateMachine(initial=State.LISTENING)
+    slept = []
+    monkeypatch.setattr(g, "sleep", lambda *a, **k: slept.append(k) or True)
+    monkeypatch.setattr(g, "_leave_statue", lambda *a, **k: None)
+    monkeypatch.setattr(g, "_chat_volume_up", lambda *a, **k: None)
+    monkeypatch.setattr(g, "_chat_volume_restore", lambda *a, **k: None)
+    g._handle_request_verb(live_contracts.VERB_HANDOFF_REALTIME, "voice")
+    assert g.conscious.events == ["stop", "start"]
+    assert slept == []

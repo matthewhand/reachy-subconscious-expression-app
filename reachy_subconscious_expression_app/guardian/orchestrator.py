@@ -5661,6 +5661,15 @@ class Guardian:
             return False
         return True
 
+    def _restart_conversation(self, *, reason: str = "") -> None:
+        """Stop the current local chat and start a fresh session in-place.
+
+        Used by the OpenAI Realtime handoff: the robot is already awake and
+        talking; we must not sleep or wait for a second wake word.
+        """
+        self._stop_conversation(reason=f"restart:{reason}")
+        self._start_conversation(reason=f"restart:{reason}")
+
     def _start_conversation(self, *, reason: str = "") -> None:
         """Start the conv loop only when Active-mode policy allows it."""
         if not self._conversation_allowed():
@@ -6606,6 +6615,8 @@ class Guardian:
                 self.enable_motors(reason=f"request:{reason}")
             elif action == live_contracts.VERB_TERMINATE_CONV:
                 self.terminate_conv(reason=f"request:{reason}")
+            elif action == live_contracts.VERB_HANDOFF_REALTIME:
+                self._restart_conversation(reason="handoff_realtime")
             elif action == live_contracts.VERB_SIMULATE_WAKE:
                 # M71: operator-simulated wake-word — run the full wake path
                 # for the requested model (arg), score=1.0 as if mic-detected.
@@ -6628,8 +6639,20 @@ class Guardian:
                 # clears any raised threshold exactly like a clear real
                 # utterance. Best-effort: never wedge the sim button.
                 if self._wake_hard_locked():
-                    log.info("simulate_wake suppressed: sleep lockout active")
-                    return
+                    # Armed realtime target (hey_mycroft) is exempt: the arm
+                    # window lifts that model's post-sleep lockout so the
+                    # button path is startable. Other models stay locked.
+                    try:
+                        from ..conversation import realtime_guard as _rt_guard
+                        if _rt_guard.wants_realtime_chat(model):
+                            log.info("simulate_wake %s: lockout lifted "
+                                     "(realtime test armed)", model)
+                        else:
+                            log.info("simulate_wake suppressed: sleep lockout active")
+                            return
+                    except Exception:
+                        log.info("simulate_wake suppressed: sleep lockout active")
+                        return
                 if self._estop_latched():
                     # Issue #54 — a simulated wake WORD obeys the same
                     # e-stop disarm as the real listener.

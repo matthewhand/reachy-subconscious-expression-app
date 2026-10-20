@@ -123,17 +123,19 @@ def _authorize_wake_realtime():
     """Issue #71: gate an OpenAI Realtime session for THIS conversation.
 
     Called once per ``ConvManager.run``, before the env is prepared. It
-    returns a ``realtime_guard.Ticket`` only when the live wake-word's pipeline
-    is ``openai`` AND the cost guard allows it (enabled, armed, budget left,
-    not sleep-locked or e-stopped, no other session, realtime key present).
-    The arm is consumed and the session's seconds are reserved. Otherwise it
-    returns ``None``, and the session uses the robot-wide (local) backend.
+    returns a ``realtime_guard.Ticket`` when the cost guard allows it
+    (enabled, armed, budget left, not sleep-locked or e-stopped, no other
+    session, realtime key present) AND either the live wake-word's pipeline
+    is ``openai`` or a local-chat handoff is pending. The arm is consumed
+    and the session's seconds are reserved. Otherwise it returns ``None``,
+    and the session uses the robot-wide (local) backend.
     """
     try:
         from ..wakewords import pipeline_map
         from ..conversation import realtime_guard as rg
         pipe = pipeline_map.current_pipeline()
-        if pipe.conversation != pipeline_map.CONVERSATION_OPENAI:
+        handoff = rg.handoff_pending()
+        if pipe.conversation != pipeline_map.CONVERSATION_OPENAI and not handoff:
             return None
         from ..behaviours import estop_latch, sleep_lock
         try:
@@ -144,8 +146,12 @@ def _authorize_wake_realtime():
             estopped = bool(estop_latch.is_latched())
         except Exception:
             estopped = True  # fail closed
+        requested = (pipe.realtime_model
+                     if pipe.conversation == pipeline_map.CONVERSATION_OPENAI
+                     else None)
         d = rg.authorize(locked=locked, estopped=estopped,
-                         requested_model=pipe.realtime_model)
+                         requested_model=requested)
+        rg.consume_handoff()  # one-shot, whether authorise succeeded or not
         if not d.ok:
             log.warning("wake pipeline asks for OpenAI Realtime but the cost guard "
                         "refused (%s); using the robot-wide backend", d.reason)

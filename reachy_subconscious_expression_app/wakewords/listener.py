@@ -324,6 +324,15 @@ class WakeWordListener:
         """
         return self._sensitivity
 
+    def _realtime_arm_exempt(self, name: str) -> bool:
+        """True when this model should ignore the post-sleep curve because a
+        realtime test is armed for it (hey_mycroft / openai pipeline)."""
+        try:
+            from ..conversation import realtime_guard as rg
+            return rg.wants_realtime_chat(name)
+        except Exception:
+            return False
+
     # ---- internal --------------------------------------------------------
 
     def _run(self) -> None:
@@ -594,10 +603,12 @@ class WakeWordListener:
                             # unchanged on the default path. Read the clock once
                             # per detector — same monotonic clock as the cooldown.
                             now = time.monotonic()
+                            arm_exempt = self._realtime_arm_exempt(name)
                             if base_cutoff is not None:
                                 try:
                                     detector.probability_cutoff = (
-                                        self._sensitivity.effective_threshold(
+                                        base_cutoff if arm_exempt
+                                        else self._sensitivity.effective_threshold(
                                             base_cutoff, now,
                                         )
                                     )
@@ -625,23 +636,27 @@ class WakeWordListener:
                             # already gated by its own cutoff, so it is
                             # untouched by _is_score_iterable returning False.
                             if base_cutoff is None and _is_score_iterable(detected):
-                                threshold = self._sensitivity.effective_threshold(
-                                    _DEFAULT_SCORE_BASE, now,
+                                threshold = (
+                                    _DEFAULT_SCORE_BASE if arm_exempt
+                                    else self._sensitivity.effective_threshold(
+                                        _DEFAULT_SCORE_BASE, now,
+                                    )
                                 )
                                 detected = any(s > threshold for s in detected)
                             if not detected:
                                 continue
                             # M89 — HARD LOCKOUT: inside the >=10s shut-out after
                             # sleep, drop the detection unconditionally regardless
-                            # of score. Re-read now is unnecessary; the cutoff
-                            # tick above used the same instant. Not engaged =>
-                            # is_locked is always False, so the default path is
-                            # untouched.
-                            if self._sensitivity.is_locked(now):
+                            # of score — except the armed realtime target
+                            # (hey_mycroft), which uses normal sensitivity for
+                            # the arm window only. Other models stay locked.
+                            if self._sensitivity.is_locked(now) and not arm_exempt:
                                 log.info(
                                     "WAKE suppressed (sleep lockout): %s", name,
                                 )
-                                # Lockout is global; no sibling can fire either.
+                                # This detector is locked; siblings still run so
+                                # an armed realtime model on the same frame can
+                                # fire.
                                 break
                             if now - self._last_detection_ts < COOLDOWN_S:
                                 # Another detector (or this one) just fired

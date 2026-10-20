@@ -180,11 +180,14 @@ VERB_NUDGE = "nudge"
 # is a sticky latch: wake / sleep-lock unlock / respawn never clear it; only
 # this verb does.
 VERB_ENABLE_MOTORS = "enable_motors"
+# Local-chat handoff into one guarded OpenAI Realtime session (no sleep).
+VERB_HANDOFF_REALTIME = "handoff_realtime"
 KNOWN_VERBS = frozenset(
     {VERB_SLEEP, VERB_WAKE, VERB_KILL_MOTORS, VERB_TERMINATE_CONV,
      VERB_SIMULATE_WAKE, VERB_ENTER_GUARD, VERB_EXIT_GUARD,
      VERB_LOOK_AT, VERB_CAPTURE, VERB_SLEEP_UNLOCK,
-     VERB_RESET_HEAD, VERB_NUDGE, VERB_ENABLE_MOTORS}
+     VERB_RESET_HEAD, VERB_NUDGE, VERB_ENABLE_MOTORS,
+     VERB_HANDOFF_REALTIME}
 )
 # Verbs that jump the queue (issue #56, C2): an e-stop must never wait behind a
 # slow wake / look_at / guard entry queued ahead of it.
