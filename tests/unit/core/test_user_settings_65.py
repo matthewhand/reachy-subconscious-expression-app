@@ -52,6 +52,14 @@ def test_allow_list_has_no_secret_or_network_keys():
     ("wave_settle_s", 99, 15.0),
     ("wave_reseed_s", 0.5, 2.0),
     ("wave_reseed_s", 999, 60.0),
+    ("track_fine_band_deg", 0.5, 2.0),
+    ("track_fine_band_deg", 90, 30.0),
+    ("track_torso_share", 0.0, 0.3),
+    ("track_torso_share", 2, 1.0),
+    ("track_torso_speed_deg", 0.5, 2.0),
+    ("track_torso_speed_deg", 90, 30.0),
+    ("track_head_recenter_deg", 0.1, 1.0),
+    ("track_head_recenter_deg", 90, 25.0),
 ])
 def test_values_are_clamped_and_persisted(key, val, expect):
     assert us.set_value(key, val) == expect
