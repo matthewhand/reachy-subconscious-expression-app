@@ -24,6 +24,9 @@ from reachy_subconscious_expression_app.core.queue import DesiresQueue
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(slack_monitor, "MONITORS_FILE", tmp_path / "mons.json")
     monkeypatch.setattr(slack_monitor, "CURSORS_FILE", tmp_path / "cursors.json")
+    # Existing tests use tiny synthetic Slack ts ("2.0"). Those are decades
+    # stale vs wall-clock, so disable the age guard unless a test opts in.
+    monkeypatch.setenv("REACHY_SLACK_CURSOR_MAX_AGE_S", "0")
     slack_monitor.reset_history_backoff()
 
 
@@ -303,6 +306,107 @@ def test_channel_not_found_logged_once_then_backed_off(caplog):
     warns = [r.message for r in caplog.records if "channel_not_found" in r.message]
     assert len(warns) == 1
     assert cl.calls == [("Cgone", "1.0")]  # second poll did not hit Slack
+
+
+# ---- issue #99 follow-up: stale cursor + per-poll cap --------------------
+
+# 2025-07-01 00:00:00 UTC — the live #nemohermes cursor vintage.
+_JULY_TS = 1751328000.0
+
+
+def test_cursor_max_age_and_enqueue_cap_defaults(monkeypatch):
+    monkeypatch.delenv("REACHY_SLACK_CURSOR_MAX_AGE_S", raising=False)
+    monkeypatch.delenv("REACHY_SLACK_MAX_ENQUEUE_PER_POLL", raising=False)
+    assert slack_monitor.DEFAULT_CURSOR_MAX_AGE_S == 6 * 3600
+    assert slack_monitor.cursor_max_age_s() == 6 * 3600
+    assert slack_monitor.DEFAULT_MAX_ENQUEUE_PER_POLL == 5
+    assert slack_monitor.max_enqueue_per_poll() == 5
+
+
+def test_stale_cursor_reseeds_without_enqueueing(monkeypatch, caplog):
+    """A July cursor must not replay three months of bot traffic on deploy."""
+    monkeypatch.setattr(slack_monitor, "cursor_max_age_s",
+                        lambda: slack_monitor.DEFAULT_CURSOR_MAX_AGE_S)
+    now = _JULY_TS + 90 * 24 * 3600
+    newest = f"{now - 10:.0f}.0"
+    slack_monitor.set_monitor("C99", monitor=True, name="nemohermes")
+    slack_monitor._write_cursors({"C99": f"{_JULY_TS:.0f}.0"})
+    cl = _FakeClient({"C99": {"ok": True, "messages": [
+        {"ts": f"{now - 30:.0f}.0", "bot_id": "B1", "username": "hermes",
+         "text": "NOTIFICATION: old one"},
+        {"ts": newest, "bot_id": "B1", "username": "hermes",
+         "text": "NOTIFICATION: latest"},
+    ], "latest_ts": newest}})
+    q = _FakeQueue()
+    with caplog.at_level(logging.INFO, logger="slack_monitor"):
+        assert slack_monitor.poll_once(client=cl, queue=q, now=now) == 0
+    assert q.items == []
+    assert slack_monitor._read_cursors()["C99"] == newest
+    stale_logs = [r.message for r in caplog.records if "stale cursor" in r.message]
+    assert len(stale_logs) == 1
+
+
+def test_stale_cursor_logged_once(monkeypatch, caplog):
+    monkeypatch.setattr(slack_monitor, "cursor_max_age_s",
+                        lambda: slack_monitor.DEFAULT_CURSOR_MAX_AGE_S)
+    now = _JULY_TS + 90 * 24 * 3600
+    newest = f"{now - 10:.0f}.0"
+    slack_monitor.set_monitor("C99", monitor=True, name="nemohermes")
+    payload = {"ok": True, "messages": [
+        {"ts": newest, "user": "U1", "text": "hello"},
+    ], "latest_ts": newest}
+    cl = _FakeClient({"C99": payload})
+    q = _FakeQueue()
+    with caplog.at_level(logging.INFO, logger="slack_monitor"):
+        slack_monitor._write_cursors({"C99": f"{_JULY_TS:.0f}.0"})
+        slack_monitor.poll_once(client=cl, queue=q, now=now)
+        slack_monitor._write_cursors({"C99": f"{_JULY_TS:.0f}.0"})
+        slack_monitor.poll_once(client=cl, queue=q, now=now)
+    stale_logs = [r.message for r in caplog.records if "stale cursor" in r.message]
+    assert len(stale_logs) == 1
+    assert q.items == []
+
+
+def test_fresh_cursor_still_enqueues(monkeypatch):
+    monkeypatch.setattr(slack_monitor, "cursor_max_age_s",
+                        lambda: slack_monitor.DEFAULT_CURSOR_MAX_AGE_S)
+    now = 1_700_000_000.0
+    cursor = f"{now - 600:.0f}.0"  # 10 minutes old — inside the 6h window
+    slack_monitor.set_monitor("C1", monitor=True, name="hive")
+    slack_monitor._write_cursors({"C1": cursor})
+    cl = _FakeClient({"C1": {"ok": True, "messages": [
+        {"ts": f"{now - 30:.0f}.0", "user": "U1", "text": "just in"},
+    ]}})
+    q = _FakeQueue()
+    assert slack_monitor.poll_once(client=cl, queue=q, now=now) == 1
+    assert q.items[0][0].message == "just in"
+
+
+def test_enqueue_cap_summarises_overflow(monkeypatch):
+    monkeypatch.setattr(slack_monitor, "max_enqueue_per_poll", lambda: 5)
+    slack_monitor.set_monitor("C1", monitor=True, name="hive")
+    slack_monitor._write_cursors({"C1": "2.0"})
+    cl = _FakeClient({"C1": {"ok": True, "messages": [
+        {"ts": str(3.0 + i), "user": "U1", "text": f"msg-{i}"} for i in range(8)
+    ]}})
+    q = _FakeQueue()
+    assert slack_monitor.poll_once(client=cl, queue=q) == 6  # 5 + summary
+    texts = [item[0].message for item in q.items]
+    assert texts[:5] == [f"msg-{i}" for i in range(5)]
+    assert texts[5] == "3 more Slack messages"
+    assert q.items[5][0].title == "Slack #hive"
+
+
+def test_enqueue_cap_exact_limit_has_no_summary(monkeypatch):
+    monkeypatch.setattr(slack_monitor, "max_enqueue_per_poll", lambda: 5)
+    slack_monitor.set_monitor("C1", monitor=True, name="hive")
+    slack_monitor._write_cursors({"C1": "2.0"})
+    cl = _FakeClient({"C1": {"ok": True, "messages": [
+        {"ts": str(3.0 + i), "user": "U1", "text": f"msg-{i}"} for i in range(5)
+    ]}})
+    q = _FakeQueue()
+    assert slack_monitor.poll_once(client=cl, queue=q) == 5
+    assert [item[0].message for item in q.items] == [f"msg-{i}" for i in range(5)]
 
 
 def test_prefixed_bypasses_classifier_but_respects_quiet(

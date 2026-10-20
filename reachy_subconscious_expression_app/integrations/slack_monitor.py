@@ -18,10 +18,15 @@ no-audio-while-asleep still apply. Other messages follow ``slack_unprefixed``
 named from ``username`` / ``bot_profile.name``. Cursors
 (``slack-monitor-cursors.json``): ``{channel_id: last_ts}`` — advanced from
 the newest raw Slack ts (including bots and system subtypes) so a bot-only
-channel cannot stall the cursor. A ``channel_not_found`` monitor is logged
-once then backed off. The FIRST poll of a newly-monitored channel only seeds
-the cursor (no backlog flood); only messages arriving AFTER you start
-monitoring notify.
+channel cannot stall the cursor. A stored cursor older than
+``REACHY_SLACK_CURSOR_MAX_AGE_S`` (default 6 h) is re-seeded to the newest
+ts without enqueueing (logged once) so a July cursor cannot replay months of
+backlog on deploy. Each poll enqueues at most
+``REACHY_SLACK_MAX_ENQUEUE_PER_POLL`` (default 5) messages per channel; the
+rest become one ``N more Slack messages`` line. A ``channel_not_found``
+monitor is logged once then backed off. The FIRST poll of a newly-monitored
+channel only seeds the cursor (no backlog flood); only messages arriving
+AFTER you start monitoring notify.
 
 Requires ``SLACK_BOT_TOKEN`` with read scopes (``channels:read`` +
 ``channels:history``; ``groups:*`` for private) and the bot invited to the
@@ -63,9 +68,20 @@ _NOTIFICATION_PREFIX_RE = re.compile(r"^\s*NOTIFICATION:\s*", re.IGNORECASE)
 CHANNEL_NOT_FOUND_BACKOFF_S = 15 * 60.0
 _channel_backoff_until: dict[str, float] = {}
 _channel_not_found_logged: set[str] = set()
+_stale_cursor_logged: set[str] = set()
 
 ENV_POLL_S = "REACHY_SLACK_MONITOR_POLL_S"
 _DEFAULT_POLL_S = 30.0
+
+# Skip replaying a cursor that has sat untouched longer than this (a July
+# cursor must not dump three months of bot traffic on the first poll after
+# deploy). 0 disables the guard (used by synthetic-ts tests).
+ENV_CURSOR_MAX_AGE_S = "REACHY_SLACK_CURSOR_MAX_AGE_S"
+DEFAULT_CURSOR_MAX_AGE_S = 6 * 3600.0
+
+# Burst cap per channel per poll. Overflow is one summarised line.
+ENV_MAX_ENQUEUE_PER_POLL = "REACHY_SLACK_MAX_ENQUEUE_PER_POLL"
+DEFAULT_MAX_ENQUEUE_PER_POLL = 5
 
 # Bot Slack status while ≥1 channel is monitored (cleared when none). Shown on
 # the bot's profile so people in the workspace can see it's relaying to the
@@ -221,9 +237,45 @@ def _ts_le(a: str, b: str) -> bool:
 
 
 def reset_history_backoff() -> None:
-    """Test helper: clear in-memory channel_not_found backoff."""
+    """Test helper: clear in-memory channel_not_found + stale-cursor logs."""
     _channel_backoff_until.clear()
     _channel_not_found_logged.clear()
+    _stale_cursor_logged.clear()
+
+
+def cursor_max_age_s() -> float:
+    """Seconds after which a stored cursor is re-seeded, not replayed.
+
+    ``0`` (or a negative value) disables the guard. Invalid env → default 6 h.
+    """
+    raw = os.environ.get(ENV_CURSOR_MAX_AGE_S)
+    if raw is None:
+        return DEFAULT_CURSOR_MAX_AGE_S
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_CURSOR_MAX_AGE_S
+
+
+def max_enqueue_per_poll() -> int:
+    """Per-channel enqueue cap for one poll. ``<= 0`` means uncapped."""
+    raw = os.environ.get(ENV_MAX_ENQUEUE_PER_POLL)
+    if raw is None:
+        return DEFAULT_MAX_ENQUEUE_PER_POLL
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_ENQUEUE_PER_POLL
+
+
+def _cursor_is_stale(oldest: str, now: float, max_age_s: float) -> bool:
+    if not oldest or max_age_s <= 0:
+        return False
+    try:
+        ts = float(oldest)
+    except (TypeError, ValueError):
+        return True
+    return (now - ts) > max_age_s
 
 
 # ---- bot status (reflects "I'm relaying to the robot") -------------------
@@ -265,11 +317,14 @@ def sync_bot_status(*, client=None) -> dict | None:
 
 # ---- the poll ------------------------------------------------------------
 
-def poll_once(*, client=None, queue=None) -> int:
+def poll_once(*, client=None, queue=None, now: float | None = None) -> int:
     """Poll every monitored channel once; enqueue a notification per NEW message
     (per policy). Returns the count enqueued. Best-effort: a failing channel is
     logged + skipped. No-op without a bot token or monitored channels. First
-    sight of a channel only seeds the cursor — no backlog flood."""
+    sight of a channel only seeds the cursor — no backlog flood. A cursor
+    older than :func:`cursor_max_age_s` is re-seeded without enqueueing.
+    ``now`` is the wall clock (epoch seconds) used for the stale check;
+    tests inject it."""
     mons = monitors()
     if not mons:
         return 0
@@ -309,6 +364,9 @@ def poll_once(*, client=None, queue=None) -> int:
 
     unprefixed = unprefixed_mode()
     now_mono = time.monotonic()
+    now_wall = time.time() if now is None else float(now)
+    max_age_s = cursor_max_age_s()
+    cap = max_enqueue_per_poll()
 
     for cid, cfg in mons.items():
         try:
@@ -339,6 +397,7 @@ def poll_once(*, client=None, queue=None) -> int:
             raw_latest = str(res.get("latest_ts") or "")
             if raw_latest and (not newest or _ts_newer(raw_latest, newest)):
                 newest = raw_latest
+            pending: list[NotificationRequest] = []
             for m in res.get("messages", []):
                 ts = str(m.get("ts", "") or "")
                 if ts and (not newest or _ts_newer(ts, newest)):
@@ -376,18 +435,49 @@ def poll_once(*, client=None, queue=None) -> int:
                         "urgency": "high",
                         "data": {"classified": _prefixed_classification(text)},
                     }
+                pending.append(NotificationRequest(
+                    message=text,
+                    title=title,
+                    source=f"slack:{cid}",
+                    intro_text=intro_text,
+                    **extra,
+                ))
+            if newest and newest != oldest:
+                cursors[cid] = newest
+            if _cursor_is_stale(oldest, now_wall, max_age_s):
+                if cid not in _stale_cursor_logged:
+                    try:
+                        age_s = now_wall - float(oldest)
+                    except (TypeError, ValueError):
+                        age_s = float("inf")
+                    log.info(
+                        "slack_monitor: stale cursor for %s "
+                        "(age=%.0fs > %.0fs) — re-seeding to %s, "
+                        "not replaying backlog",
+                        cid, age_s, max_age_s, newest or oldest)
+                    _stale_cursor_logged.add(cid)
+                continue
+            _stale_cursor_logged.discard(cid)
+            overflow = 0
+            if cap > 0 and len(pending) > cap:
+                overflow = len(pending) - cap
+                pending = pending[:cap]
+            for req in pending:
+                q.enqueue(req, source=f"slack:{cid}")
+                enqueued += 1
+            if overflow:
                 q.enqueue(
                     NotificationRequest(
-                        message=text,
-                        title=title,
+                        message=f"{overflow} more Slack messages",
+                        title=f"Slack #{name}",
                         source=f"slack:{cid}",
-                        intro_text=intro_text,
-                        **extra,
+                        intro_text=f"Message via Slack #{name}.",
                     ),
                     source=f"slack:{cid}")
                 enqueued += 1
-            if newest and newest != oldest:
-                cursors[cid] = newest
+                log.info(
+                    "slack_monitor: capped %s at %d; summarised %d more",
+                    cid, cap, overflow)
         except Exception:  # noqa: BLE001
             log.exception("slack_monitor: channel %s poll failed (non-fatal)", cid)
     _write_cursors(cursors)
