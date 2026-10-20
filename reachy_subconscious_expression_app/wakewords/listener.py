@@ -325,14 +325,28 @@ class WakeWordListener:
         """
         return self._sensitivity
 
+    def _realtime_exempt_names(self) -> frozenset[str]:
+        """Models that skip the post-sleep curve for this audio block.
+
+        Issue #88: one enabled+armed snapshot per block, then a cheap
+        per-model pipeline check only when the arm is live. Never opens
+        a session.
+        """
+        try:
+            from ..conversation import realtime_guard as rg
+            if not rg.realtime_test_live():
+                return frozenset()
+            return frozenset(
+                name for name in self.model_names
+                if rg.wants_realtime_chat(name)
+            )
+        except Exception:
+            return frozenset()
+
     def _realtime_arm_exempt(self, name: str) -> bool:
         """True when this model should ignore the post-sleep curve because a
         realtime test is armed for it (hey_mycroft / openai pipeline)."""
-        try:
-            from ..conversation import realtime_guard as rg
-            return rg.wants_realtime_chat(name)
-        except Exception:
-            return False
+        return name in self._realtime_exempt_names()
 
     # ---- internal --------------------------------------------------------
 
@@ -589,10 +603,15 @@ class WakeWordListener:
                     # which is what we were doing wrong by hand before.
                     pcm = audio.flatten().tobytes()
                     micro_frames = list(features_gen.process_streaming(pcm))
+                    # Issue #88 — one realtime-arm snapshot per audio block,
+                    # not once per model (and not once per feature frame).
+                    now = time.monotonic()
+                    exempt_names = self._realtime_exempt_names()
                     for name, detector, base_cutoff in detectors:
                         # Dispatch input by library: micro gets the feature frames
                         # (0..N per block), open gets the raw PCM block bytes.
                         inputs = [pcm] if name in open_names else micro_frames
+                        arm_exempt = name in exempt_names
                         for detector_input in inputs:
                             # M89 — sleep→wake sensitivity curve. When engaged we
                             # RAISE the detector's own probability_cutoff (the
@@ -601,10 +620,9 @@ class WakeWordListener:
                             # utterance no longer trips it; effective_threshold
                             # == base_cutoff while not engaged, so this restores
                             # the original value and the detector is byte-for-byte
-                            # unchanged on the default path. Read the clock once
-                            # per detector — same monotonic clock as the cooldown.
-                            now = time.monotonic()
-                            arm_exempt = self._realtime_arm_exempt(name)
+                            # unchanged on the default path. Clock + arm snapshot
+                            # are taken once per block — same monotonic clock as
+                            # the cooldown.
                             if base_cutoff is not None:
                                 try:
                                     detector.probability_cutoff = (
