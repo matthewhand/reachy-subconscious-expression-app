@@ -37,6 +37,8 @@ def test_allow_list_has_no_secret_or_network_keys():
     ("noise_wake_sensitivity", "HIGH", "high"),
     ("wave_idle_interval_s", 0.1, 0.5),
     ("wave_idle_interval_s", 99, 5.0),
+    ("wave_diff_thresh", 0.0, 0.005),
+    ("wave_diff_thresh", 9, 0.25),
     ("pose_imgsz", 64, 128),
     ("pose_imgsz", 999, 640),
     ("torch_threads", 0, 1),

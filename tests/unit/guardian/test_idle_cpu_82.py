@@ -62,6 +62,8 @@ def _bare_guardian(*, statue=True, frames=None, pose=None, seq=None):
     g._wave_person_seen_ts = 0.0
     g._wave_burst_until = 0.0
     g._wave_grey = None
+    g._wave_last_pose_ts = 0.0
+    g._wave_motion = None
     g._statue = statue
     g._statue_camera_ts = 0.0
     # Minimal wave controller for interval tests.
@@ -109,15 +111,19 @@ def test_motion_runs_pose_and_wave_still_triggers(tmp_path):
     assert g._wave_pose.calls >= 4
 
 
-def test_recent_person_still_runs_pose_without_motion():
+def test_recent_person_still_skips_pose_without_motion():
+    """Issue #84: Statue two-stage — stillness skips pose even if someone
+    was just seen. The forced 10 s check (tested in test_wave_cpu_84)
+    is what catches a slowly entering person."""
     pose = _CountingPose(kps=[(1.0, 2.0, 0.9)] * 17)
     frames = [_still_frame() for _ in range(3)]
     g = _bare_guardian(frames=frames, pose=pose)
     g._wave_person_seen = True
     g._wave_person_seen_ts = 100.0
+    g._wave_last_pose_ts = 100.0
     kps = g._wave_grab_keypoints(now=100.5)
-    assert kps is not None
-    assert pose.calls == 1
+    assert kps is None
+    assert pose.calls == 0
 
 
 def test_opaque_frame_does_not_skip_pose():

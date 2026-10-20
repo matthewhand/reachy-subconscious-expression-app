@@ -7,8 +7,11 @@ above shoulder, swinging side to side — see ``behaviours/wave_detector``) make
 Reachy wave back with a greeting and enter chat, exactly like a wake-word
 summon from IDLE.
 
-* Only runs while IDLE in Active mode — never in Sleep (the wake-word stack
-  owns the RAM), Guard (patrol owns camera + motors) or mid-conversation.
+* Only runs while IDLE in Active/Statue — never in Sleep (audio-only wake:
+  the wave loop parks on a mode-change event and does not grab frames,
+  run frame-diff, or pose), Guard (patrol owns camera + motors) or
+  mid-conversation. Statue is a two-stage pipeline (issue #84): cheap
+  motion first, pose only on motion or a 10 s forced check.
 * ``cooldown_s`` (default 30 s) blocks re-triggering after a trigger AND after
   the robot was last busy, so a goodbye wave as a chat ends does not
   immediately restart it.
