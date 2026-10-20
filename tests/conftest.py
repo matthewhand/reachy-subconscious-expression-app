@@ -752,7 +752,7 @@ def pytest_runtest_setup(item):
         if not eng.is_available():
             pytest.skip(f"default TTS engine {name!r} is not available")
     if orig.startswith("test_assemble_animation_") or orig in (
-        "test_on_event_uploads_gif_with_summary",
+        "test_on_event_utterance_is_text_only_no_gallery_gif",
         "test_on_event_falls_back_to_text_when_upload_fails",
     ):
         if not _importable("PIL"):

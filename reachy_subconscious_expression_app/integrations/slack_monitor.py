@@ -10,10 +10,18 @@ needed" is handled by the same brain that gates every other notification.
 
 Config (``slack-monitors.json``): ``{channel_id: {"name", "policy"}}`` where
 policy is ``"all"`` (every new message) or ``"mentions"`` (only messages with an
-@mention). Cursors (``slack-monitor-cursors.json``): ``{channel_id: last_ts}`` —
-advanced as messages are consumed so each notifies once. The FIRST poll of a
-newly-monitored channel only seeds the cursor (no backlog flood); only messages
-arriving AFTER you start monitoring notify.
+@mention). A message whose text starts with ``NOTIFICATION:`` (case-insensitive)
+is always announced through the notification pipeline with the prefix stripped
+and the LLM classifier bypassed; quiet hours, snooze, sleep and
+no-audio-while-asleep still apply. Other messages follow ``slack_unprefixed``
+(``classify`` default, or ``ignore``). Bot/agent posts pass through and are
+named from ``username`` / ``bot_profile.name``. Cursors
+(``slack-monitor-cursors.json``): ``{channel_id: last_ts}`` — advanced from
+the newest raw Slack ts (including bots and system subtypes) so a bot-only
+channel cannot stall the cursor. A ``channel_not_found`` monitor is logged
+once then backed off. The FIRST poll of a newly-monitored channel only seeds
+the cursor (no backlog flood); only messages arriving AFTER you start
+monitoring notify.
 
 Requires ``SLACK_BOT_TOKEN`` with read scopes (``channels:read`` +
 ``channels:history``; ``groups:*`` for private) and the bot invited to the
@@ -25,7 +33,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -40,6 +50,19 @@ CURSORS_FILE: Path = persistent_path(
 
 VALID_POLICIES = ("all", "mentions")
 DEFAULT_POLICY = "all"
+
+# Unprefixed messages: classify (default, today's LLM gate) or ignore.
+VALID_UNPREFIXED = ("classify", "ignore")
+DEFAULT_UNPREFIXED = "classify"
+
+# Case-insensitive; leading whitespace ok. The rest of the line is spoken.
+_NOTIFICATION_PREFIX_RE = re.compile(r"^\s*NOTIFICATION:\s*", re.IGNORECASE)
+
+# A monitor that keeps returning channel_not_found is logged once, then we
+# stop hammering Slack every poll tick until backoff expires.
+CHANNEL_NOT_FOUND_BACKOFF_S = 15 * 60.0
+_channel_backoff_until: dict[str, float] = {}
+_channel_not_found_logged: set[str] = set()
 
 ENV_POLL_S = "REACHY_SLACK_MONITOR_POLL_S"
 _DEFAULT_POLL_S = 30.0
@@ -138,6 +161,71 @@ def _passes_policy(msg: dict, policy: str) -> bool:
     return True  # 'all'
 
 
+def is_notification_prefixed(text: str) -> bool:
+    """True iff ``text`` starts with ``NOTIFICATION:`` (case-insensitive)."""
+    return bool(_NOTIFICATION_PREFIX_RE.match(text or ""))
+
+
+def strip_notification_prefix(text: str) -> str:
+    """Strip a leading ``NOTIFICATION:`` prefix; unchanged if not present."""
+    return _NOTIFICATION_PREFIX_RE.sub("", text or "", count=1).strip()
+
+
+def unprefixed_mode() -> str:
+    """``classify`` (default) or ``ignore`` for messages without the prefix."""
+    try:
+        from .slack import config
+        mode = str((config() or {}).get("slack_unprefixed") or DEFAULT_UNPREFIXED)
+    except Exception:  # noqa: BLE001
+        mode = DEFAULT_UNPREFIXED
+    mode = mode.strip().lower()
+    return mode if mode in VALID_UNPREFIXED else DEFAULT_UNPREFIXED
+
+
+def _sender_label(msg: dict, display_name) -> str:
+    """Human display name, else bot ``username`` / ``bot_profile.name``."""
+    uid = str(msg.get("user") or "").strip()
+    if uid:
+        return display_name(uid)
+    profile = msg.get("bot_profile") or {}
+    if not isinstance(profile, dict):
+        profile = {}
+    return (
+        str(msg.get("username") or "").strip()
+        or str(profile.get("name") or "").strip()
+        or str(msg.get("bot_id") or "").strip()
+    )
+
+
+def _prefixed_classification(stripped: str) -> dict:
+    """Pre-classified payload: always announce, never critical (quiet/sleep)."""
+    spoken = (stripped or "").strip()[:240] or "Notification."
+    return {
+        "urgency": "high",
+        "intent": "inform",
+        "spoken_announcement": spoken,
+        "prosody": "calm",
+        "mood_category": "curious",
+    }
+
+
+def _ts_newer(a: str, b: str) -> bool:
+    try:
+        return float(a) > float(b)
+    except (TypeError, ValueError):
+        return str(a) > str(b)
+
+
+def _ts_le(a: str, b: str) -> bool:
+    return not _ts_newer(a, b)
+
+
+def reset_history_backoff() -> None:
+    """Test helper: clear in-memory channel_not_found backoff."""
+    _channel_backoff_until.clear()
+    _channel_not_found_logged.clear()
+
+
 # ---- bot status (reflects "I'm relaying to the robot") -------------------
 
 def sync_bot_status(*, client=None) -> dict | None:
@@ -219,29 +307,59 @@ def poll_once(*, client=None, queue=None) -> int:
         user_cache[uid] = name
         return name
 
+    unprefixed = unprefixed_mode()
+    now_mono = time.monotonic()
+
     for cid, cfg in mons.items():
         try:
+            if now_mono < _channel_backoff_until.get(cid, 0.0):
+                continue
             oldest = cursors.get(cid, "")
             res = cl.channel_history(cid, oldest=oldest)
             if not res.get("ok"):
+                err = str(res.get("error") or "unknown")
+                if err == "channel_not_found":
+                    _channel_backoff_until[cid] = (
+                        now_mono + CHANNEL_NOT_FOUND_BACKOFF_S)
+                    if cid not in _channel_not_found_logged:
+                        log.warning(
+                            "slack_monitor: history failed for %s: "
+                            "channel_not_found — backing off %.0fs",
+                            cid, CHANNEL_NOT_FOUND_BACKOFF_S)
+                        _channel_not_found_logged.add(cid)
+                    continue
                 log.warning("slack_monitor: history failed for %s: %s",
-                            cid, res.get("error"))
+                            cid, err)
                 continue
+            _channel_backoff_until.pop(cid, None)
+            _channel_not_found_logged.discard(cid)
             name = cfg.get("name", cid)
             policy = cfg.get("policy", DEFAULT_POLICY)
             newest = oldest
+            raw_latest = str(res.get("latest_ts") or "")
+            if raw_latest and (not newest or _ts_newer(raw_latest, newest)):
+                newest = raw_latest
             for m in res.get("messages", []):
-                ts = str(m.get("ts", ""))
-                if ts and (not newest or float(ts) > float(newest)):
+                ts = str(m.get("ts", "") or "")
+                if ts and (not newest or _ts_newer(ts, newest)):
                     newest = ts
                 if not oldest:
                     continue  # first sync: seed the cursor, don't replay history
+                if ts and _ts_le(ts, oldest):
+                    continue  # Slack oldest is sometimes inclusive
                 if not _passes_policy(m, policy):
                     continue
                 text = (m.get("text") or "").strip()
                 if not text:
                     continue
-                sender = _display_name(m.get("user", ""))
+                prefixed = is_notification_prefixed(text)
+                if prefixed:
+                    text = strip_notification_prefix(text)
+                    if not text:
+                        continue
+                elif unprefixed == "ignore":
+                    continue
+                sender = _sender_label(m, _display_name)
                 # Build a relay-style title so the LLM classifier has full
                 # context: "Slack #general — Matt" → "Matt said sweet on Slack"
                 title = f"Slack #{name}" + (f" — {sender}" if sender else "")
@@ -252,12 +370,19 @@ def poll_once(*, client=None, queue=None) -> int:
                     f"{sender} says, via Slack." if sender
                     else f"Message via Slack #{name}."
                 )
+                extra: dict = {}
+                if prefixed:
+                    extra = {
+                        "urgency": "high",
+                        "data": {"classified": _prefixed_classification(text)},
+                    }
                 q.enqueue(
                     NotificationRequest(
                         message=text,
                         title=title,
                         source=f"slack:{cid}",
                         intro_text=intro_text,
+                        **extra,
                     ),
                     source=f"slack:{cid}")
                 enqueued += 1

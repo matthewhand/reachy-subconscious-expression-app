@@ -488,6 +488,23 @@ def _tts_master_put(v: dict) -> tuple[bool, str]:
         return False, "expected {enabled: bool}"
 
 
+def _slack_unprefixed_get() -> dict:
+    from ..integrations import slack
+    return {"mode": slack.config().get("slack_unprefixed", "classify")}
+
+
+def _slack_unprefixed_put(v: dict) -> tuple[bool, str]:
+    from ..integrations import slack
+    try:
+        mode = str(v["mode"]).strip().lower()
+    except (KeyError, TypeError, AttributeError):
+        return False, "expected {mode: classify|ignore}"
+    if mode not in slack.VALID_UNPREFIXED:
+        return False, "mode must be classify or ignore"
+    slack.set_config(slack_unprefixed=mode)
+    return True, ""
+
+
 def _notify_expression_get() -> dict:
     from ..notifications import notify_expression
     return {"enabled": notify_expression.enabled()}
@@ -713,6 +730,21 @@ REGISTRY: list[Setting] = [
         fields=[Field("enabled", "bool", "2D HUD")],
         get=_hud_2d_get, put=_hud_2d_put, tier="family", auto_save=True,
         section="display",
+    ),
+    Setting(
+        key="slack_unprefixed",
+        label="Slack unprefixed messages",
+        help=("What to do with monitored Slack messages that do not start "
+              "with NOTIFICATION: (case-insensitive). classify (default) is "
+              "today's behaviour: enqueue them and let the notification LLM "
+              "decide whether they are worth announcing. ignore drops them. "
+              "A leading NOTIFICATION: is always announced (prefix stripped), "
+              "still respecting quiet hours, snooze, sleep and no-audio-while-"
+              "asleep."),
+        fields=[Field("mode", "choice", "unprefixed messages",
+                      options=["classify", "ignore"])],
+        get=_slack_unprefixed_get, put=_slack_unprefixed_put,
+        tier="family", auto_save=True, section="integrations",
     ),
     Setting(
         key="mcp_in_conversation",
