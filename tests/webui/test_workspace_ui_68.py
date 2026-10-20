@@ -370,8 +370,8 @@ def test_camera_stream_is_not_requested_until_asked(mk):
     p.pg.on("request", lambda r: seen.append(r.url) if "stream.mjpg" in r.url else None)
     p.pg.wait_for_timeout(1200)
     assert seen == [] and p.pg.locator(".camimg").count() == 0
-    p.pg.click("[data-do='cam:view']")
+    p.pg.locator("[data-do='cam:view']").locator("visible=true").click()
     p.pg.wait_for_timeout(500)
     assert any("stream.mjpg" in u for u in seen)
-    p.pg.click("[data-do='cam:view']")
+    p.pg.locator("[data-do='cam:view']").locator("visible=true").click()
     assert p.pg.locator(".camimg").count() == 0

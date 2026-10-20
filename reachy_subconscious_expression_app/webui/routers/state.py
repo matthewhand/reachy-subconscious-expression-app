@@ -266,6 +266,27 @@ def register(app) -> None:
             S._safe(S._state_subconscious),
         ))
 
+    @app.get("/robot-3d/mesh-index", tags=["state"])
+    async def robot_3d_mesh_index() -> JSONResponse:
+        """Issue #105 — whether the vendored STL meshes are on disk.
+
+        ``*.stl`` is gitignored, so /glance must not 404-spam missing files.
+        Always 200. Names only — never image bytes or home paths.
+        """
+        mesh_dir = Path(__file__).resolve().parent.parent / "static" / "robot-3d" / "meshes"
+        files: list[str] = []
+        if mesh_dir.is_dir():
+            files = sorted(
+                p.name for p in mesh_dir.iterdir()
+                if p.suffix.lower() == ".stl" and p.is_file()
+            )
+        return JSONResponse({
+            "ok": True,
+            "available": len(files) >= 1,
+            "count": len(files),
+            "files": files,
+        })
+
     # NOTE: no return annotations on the two response_model routes below —
     # the models live on the server module (S.*) which isn't resolvable from
     # this module's globals; `response_model=` carries the schema instead.

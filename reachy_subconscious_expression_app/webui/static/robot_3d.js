@@ -214,7 +214,8 @@ async function loadPosterSrc() {
   } catch (e) {}
   try {
     const r = await reachyFetch('/guard/latest_capture');
-    if (r.ok) {
+    if (r.status === 204 || !r.ok) { /* no capture yet */ }
+    else {
       const b = await r.json();
       if (b && b.ok && b.url) return tokenUrl(b.url);
     }
@@ -935,9 +936,24 @@ function bootRobot(canvas) {
 
   const loader = new URDFLoader();
   // URDF references meshes by `meshes/foo.stl` — resolve those against our
-  // static dir.
+  // static dir. When the gitignored STLs are absent, skip those fetches
+  // and use a local BoxGeometry placeholder so /glance does not 404-spam.
   loader.packages = '/static/robot-3d';
-  loader.load(URDF_URL, (loaded) => {
+  function placeholderMesh(_path, _manager, done) {
+    const geom = new THREE.BoxGeometry(0.02, 0.02, 0.02);
+    const mesh = new THREE.Mesh(geom, new THREE.MeshPhongMaterial({ color: 0x8a8ea6 }));
+    done(mesh);
+  }
+  async function meshesAvailable() {
+    try {
+      const r = await reachyFetch('/robot-3d/mesh-index');
+      if (!r.ok) return false;
+      const b = await r.json();
+      return !!(b && b.available);
+    } catch (e) { return false; }
+  }
+  function attachUrdf() {
+    loader.load(URDF_URL, (loaded) => {
     robot = loaded;
     resetAllJoints(robot);
     robotRoot.add(robot);
@@ -975,6 +991,11 @@ function bootRobot(canvas) {
   }, undefined, (err) => {
     console.error('[robot_3d] URDF load failed:', err);
     overlayShowFailure();
+  });
+  }
+  meshesAvailable().then((have) => {
+    if (!have) loader.loadMeshCb = placeholderMesh;
+    attachUrdf();
   });
 
   // ---- sleep: center (home) then drop — matches SDK goto_sleep ------------

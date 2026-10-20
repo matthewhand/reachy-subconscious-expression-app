@@ -1853,7 +1853,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     async loadGuardCaptures() {
       try {
         const r = await this._fetch('/guard/latest_capture');
-        if (!r.ok) { this.guardLatest = null; }
+        if (r.status === 204 || !r.ok) { this.guardLatest = null; }
         else {
           const b = await r.json();
           this.guardLatest = (b && b.ok) ? b : null;
@@ -1861,7 +1861,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
       } catch (e) { this.guardLatest = null; }
       try {
         const r = await this._fetch('/guard/latest_capture?prefer_detection=1');
-        if (!r.ok) { this.guardLatestDet = null; }
+        if (r.status === 204 || !r.ok) { this.guardLatestDet = null; }
         else {
           const b = await r.json();
           this.guardLatestDet = (b && b.ok && b.via_detection) ? b : null;
