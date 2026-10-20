@@ -345,6 +345,83 @@ def _wait_for_quiet_before_announce(
         return 0.0
 
 
+def _chat_is_live() -> bool:
+    """True while the guardian is in a conversation state (issue #77).
+
+    Used so ``stand_up_straight`` does not snap ``body_yaw=0`` mid-chat.
+    Missing/unreadable contract reads as not-in-chat (legacy square-up).
+    """
+    try:
+        from ..core.live_contracts import read_guardian_state
+        snap = read_guardian_state() or {}
+        st = str(snap.get("state") or "").upper()
+        return st in {"LISTENING", "THINKING", "SPEAKING", "MUTED"}
+    except Exception:
+        return False
+
+
+def _execute_micro_head(
+    desire: MotionDesire,
+    reachy: ReachyLike,
+    *,
+    wake_motors_fn: Optional[Callable[[], None]] = None,
+    motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
+) -> MotionPlan | None:
+    """Issue #77 — small head-only nod; never antennas, never body yaw."""
+    from ..motion.micro import MICRO_HEAD_PRIMITIVE, MICRO_HEAD_DURATION_S, MicroHeadMove
+    from ..motion.playback import play_move, prepare_move, rest_from_reachy
+    from ..motion.scale import antenna_scale_for
+
+    if reachy is None:
+        return None
+    if motors_at_rest and wake_motors_fn is not None:
+        try:
+            wake_motors_fn()
+        except Exception:
+            log.exception("wake_motors_fn raised; continuing anyway")
+        _safe_write(
+            motor_state.write_motor_wake,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
+    duration = float(MICRO_HEAD_DURATION_S)
+    plan = desire_to_plan(desire, chosen_primitive=MICRO_HEAD_PRIMITIVE,
+                          duration_s=duration)
+    _safe_write(
+        motor_state.write_primitive_start,
+        name=MICRO_HEAD_PRIMITIVE,
+        kind="emotion",
+        duration_s=duration,
+        queue_depth=queue_depth,
+        path=motor_state_path,
+    )
+    try:
+        move = prepare_move(
+            MicroHeadMove(),
+            intensity=float(getattr(desire, "intensity", 0.2) or 0.2),
+            antenna_scale=antenna_scale_for(desire),
+            rest=rest_from_reachy(reachy),
+        )
+        _notify_watchdog_if_attached(reachy)
+        play_move(reachy, move, sound=False)
+    except Exception:
+        log.debug("micro_head play failed (non-fatal)", exc_info=True)
+        _safe_write(
+            motor_state.write_primitive_done,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
+        return None
+    _safe_write(
+        motor_state.write_primitive_done,
+        queue_depth=queue_depth,
+        path=motor_state_path,
+    )
+    return plan
+
+
 def _persona_voice_or_none() -> str | None:
     """Resolve the current persona's TTS voice, swallowing every failure.
 
@@ -772,7 +849,10 @@ def _execute_desire_body(
                 # [-a, +a] + facing forward (yaw 0) — one atomic goto_target.
                 pose = create_head_pose(pitch=gs.neutral_head_up(), degrees=True)
                 from ..behaviours import antenna as antenna_mod
-                _kw = {"head": pose, "body_yaw": 0.0, "duration": 1.0}
+                _kw = {"head": pose, "duration": 1.0}
+                # Issue #77: during chat the torso is the tracker's; don't
+                # snap body_yaw=0 (SDK None = keep current).
+                _kw["body_yaw"] = None if _chat_is_live() else 0.0
                 if antenna_mod.enabled():
                     _kw["antennas"] = [-a, a]
                 reachy.goto_target(**_kw)
@@ -784,6 +864,16 @@ def _execute_desire_body(
                 log.debug("stand_up_straight failed (non-fatal)", exc_info=True)
                 return None
         return None
+
+    from ..motion.micro import MICRO_HEAD_PRIMITIVE
+    if MICRO_HEAD_PRIMITIVE in desire.primitives:
+        return _execute_micro_head(
+            desire, reachy,
+            wake_motors_fn=wake_motors_fn,
+            motors_at_rest=motors_at_rest,
+            queue_depth=queue_depth,
+            motor_state_path=motor_state_path,
+        )
 
     # M20.13 — resolve the FULL primitive list. When >1, we play each stage
     # sequentially with TTS aplay running in parallel from stage 1 onward
@@ -1012,8 +1102,20 @@ def _execute_desire_body(
         )
         try:
             move = build_move(stage_name, stage_kind)
-            # Issue #54 — play relative to the live torso yaw so a greeting /
-            # micro-expression doesn't snap a turned (tracking) body to centre.
+            # Issue #77 — scale around rest by intensity; antennas 0 for
+            # ambient / micro-expression (dance wiggle only for explicit
+            # gestures). Then issue #54 re-bases torso yaw on the live pose.
+            try:
+                from ..motion.playback import prepare_move, rest_from_reachy
+                from ..motion.scale import antenna_scale_for
+                move = prepare_move(
+                    move,
+                    intensity=float(getattr(desire, "intensity", 1.0) or 1.0),
+                    antenna_scale=antenna_scale_for(desire),
+                    rest=rest_from_reachy(reachy),
+                )
+            except Exception:
+                log.debug("intensity wrap failed (non-fatal)", exc_info=True)
             try:
                 from ..core.body_yaw import relative_to_current_yaw
                 move = relative_to_current_yaw(move, reachy)
@@ -1032,11 +1134,8 @@ def _execute_desire_body(
                 primary_sound_played is None and stage_idx == 0
             ):
                 primary_sound_played = bool(_sound)
-            try:
-                reachy.play_move(move, sound=_sound)
-            except TypeError:
-                # Test doubles / older stubs may not accept sound=
-                reachy.play_move(move)
+            from ..motion.playback import play_move as _play_move
+            _play_move(reachy, move, sound=_sound)
         except Exception as e:
             motion_failed = True
             log.exception(
