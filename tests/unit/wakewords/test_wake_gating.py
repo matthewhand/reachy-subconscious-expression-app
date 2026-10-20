@@ -24,6 +24,7 @@ from reachy_subconscious_expression_app.subconscious.state_machine import (
 )
 from reachy_subconscious_expression_app.wakewords import gating
 from reachy_subconscious_expression_app.wakewords import mode_map
+from reachy_subconscious_expression_app.wakewords.listener import WakeWordListener
 
 
 # Words the REQ lists as unchanged (plus the default chat word).
@@ -119,7 +120,7 @@ def test_accept_wake_fails_closed_when_arm_status_raises(monkeypatch):
 
 # ---- guardian: ignored when unarmed ---------------------------------------
 
-def test_unarmed_hey_mycroft_is_logged_and_does_nothing(guardian, caplog):
+def test_unarmed_hey_mycroft_is_logged_and_does_nothing(guardian, caplog, monkeypatch):
     g = guardian
     mode_map.set_mode("hey_mycroft", "idle")
     side: list[str] = []
@@ -129,10 +130,11 @@ def test_unarmed_hey_mycroft_is_logged_and_does_nothing(guardian, caplog):
     g._enqueue_wake_ack_flick = lambda: side.append("flick")
     g._clear_sleep_sensitivity = lambda: side.append("sens")
     g._idle.reset = lambda: side.append("idle-reset")
-    ledger: list[tuple] = []
+    ledger: list[dict] = []
     from reachy_subconscious_expression_app.core import live_contracts
-    live_contracts.append_wake_event = (  # type: ignore[method-assign]
-        lambda **k: ledger.append(k) or True
+    monkeypatch.setattr(
+        live_contracts, "append_wake_event",
+        lambda **k: ledger.append(k) or True,
     )
 
     with caplog.at_level(logging.INFO):
@@ -159,7 +161,7 @@ def test_unarmed_hey_mycroft_does_not_leave_statue(guardian):
 
 def test_unarmed_hey_mycroft_does_not_wake_from_sleep(guardian):
     g = guardian
-    g.state.current = State.SLEEPING
+    assert g.state.transition(State.SLEEPING, reason="test")
     mode_map.set_mode("hey_mycroft", "idle")
     g._on_wake_event("hey_mycroft", 1.00)
     assert g.state.current == State.SLEEPING
@@ -169,7 +171,7 @@ def test_unarmed_hey_mycroft_does_not_wake_from_sleep(guardian):
 def test_unarmed_hey_mycroft_chat_mapped_still_ignored(guardian):
     """Default mode is expressive_chat; that path must not start either."""
     g = guardian
-    g.state.current = State.SLEEPING
+    assert g.state.transition(State.SLEEPING, reason="test")
     assert mode_map.mode_for("hey_mycroft") == mode_map.MODE_EXPRESSIVE_CHAT
     g._on_wake_event("hey_mycroft", 1.00)
     assert g.state.current == State.SLEEPING
@@ -181,7 +183,7 @@ def test_unarmed_hey_mycroft_chat_mapped_still_ignored(guardian):
 def test_armed_hey_mycroft_idle_path_unchanged_when_disabled(guardian):
     """Armed + RT disabled + idle map: today's idle wake still runs."""
     g = guardian
-    g.state.current = State.SLEEPING
+    assert g.state.transition(State.SLEEPING, reason="test")
     mode_map.set_mode("hey_mycroft", "idle")
     rg.arm(source="test")
     called: list[str] = []
@@ -198,7 +200,7 @@ def test_armed_hey_mycroft_routes_to_chat_when_enabled(guardian, monkeypatch, tm
     mode_map.set_mode("hey_mycroft", "idle")
     rg.arm(source="test")
     g = guardian
-    g.state.current = State.SLEEPING
+    assert g.state.transition(State.SLEEPING, reason="test")
     g._on_wake_event("hey_mycroft", 0.95)
     assert g.state.current == State.LISTENING
     assert "start" in g.conscious.events
@@ -209,7 +211,7 @@ def test_armed_hey_mycroft_routes_to_chat_when_enabled(guardian, monkeypatch, tm
 @pytest.mark.parametrize("name", ["okay_nabu", "choo_choo_homie"])
 def test_other_chat_words_still_wake_when_unarmed(guardian, name):
     g = guardian
-    g.state.current = State.SLEEPING
+    assert g.state.transition(State.SLEEPING, reason="test")
     g._on_wake_event(name, 0.95)
     assert g.state.current == State.LISTENING
     assert "start" in g.conscious.events
@@ -231,3 +233,28 @@ def test_alexa_guard_word_still_dispatches_when_unarmed(guardian):
     g._on_wake_event("alexa", 0.95)
     assert seen == ["alexa"]
     assert g.state.current == State.IDLE
+
+
+# ---- listener: score 1.00 false trigger must not fire or steal cooldown --
+
+def test_listener_drops_unarmed_mycroft_and_lets_sibling_fire(
+        monkeypatch, isolated_rt):
+    """Oct 20 false-triggers were score 1.00 with no arm. The listener
+    must not call on_detected, and must not consume the sibling cooldown."""
+    from tests.unit.wakewords.test_wake_sensitivity_integration import (
+        BASE_CUTOFF,
+        _FakeMicroDetector,
+        _run_loop_with_fake_audio,
+    )
+    fired: list[tuple[str, float]] = []
+    listener = WakeWordListener(
+        ["hey_mycroft", "okay_nabu"],
+        on_detected=lambda name, score: fired.append((name, score)),
+    )
+    myc = _FakeMicroDetector(prob=0.99, probability_cutoff=BASE_CUTOFF)
+    nabu = _FakeMicroDetector(prob=0.99, probability_cutoff=BASE_CUTOFF)
+    _run_loop_with_fake_audio(
+        listener, {"hey_mycroft": myc, "okay_nabu": nabu}, monkeypatch, n_frames=4,
+    )
+    assert all(name != "hey_mycroft" for name, _ in fired), fired
+    assert any(name == "okay_nabu" for name, _ in fired), fired

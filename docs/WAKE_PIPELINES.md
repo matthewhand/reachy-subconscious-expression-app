@@ -69,7 +69,7 @@ session goes through `conversation/realtime_guard.py` (policy) and
 | Guard | Value |
 |---|---|
 | Master switch | `REACHY_RT_ENABLED` (default **off**) |
-| Explicit start | one-shot arm, expires in 2 min. From a local chat, say **"start the OpenAI test"** (or "start the OpenAI voice test" / "arm the OpenAI voice test" / "begin the OpenAI realtime test" / "start the realtime test") — that hands off straight into one session, no sleep and no second wake word. The `/workspace` **Arm 60 s test** button (`POST /realtime/arm`) still waits for **hey mycroft**; that model uses normal sensitivity while the arm is live. |
+| Explicit start | one-shot arm, expires in 2 min. From a local chat, say **"start the OpenAI test"** (or "start the OpenAI voice test" / "arm the OpenAI voice test" / "begin the OpenAI realtime test" / "start the realtime test") — that hands off straight into one session, no sleep and no second wake word. The `/workspace` **Arm 60 s test** button (`POST /realtime/arm`) still waits for **hey mycroft**; that model is ignored unless the arm is live, and uses normal sensitivity while it is. |
 | Model | `gpt-realtime-mini` only; anything else is forced to mini |
 | Per session | 60 s hard (asyncio watchdog), plus a backstop thread at 65 s |
 | Idle | closes after 15 s with no speech or audio either way |
