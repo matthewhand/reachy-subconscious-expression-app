@@ -336,7 +336,7 @@ function camHud(){
  pills+='<span class="pill" data-testid="cam-torque">tq '+esc(torque)+'</span>';
  var c=D.cam;pills+='<span class="pill">'+ic('camera','s')+(c?('stream '+(c.enabled?'on':'off')):'stream —')+'</span>';
  if(c&&c.rtsp_running)pills+='<span class="pill">rtsp up</span>';
- pills+=(D.camOn?'<span class="pill live">live</span>':'');
+ pills+=(D.camOn?'<span class="pill live">live</span>':'<span class="pill cam-live-st" data-testid="cam-live-st">Live off</span>');
  pills+='<button class="btn cam-live-btn" data-do="cam:view">'+ic(D.camOn?'x':'crosshair','s')+(D.camOn?'Stop':'Show')+'</button>';
  return pills;
 }

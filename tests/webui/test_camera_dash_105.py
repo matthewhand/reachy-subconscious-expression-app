@@ -43,7 +43,8 @@ def test_short_pane_keeps_compact_live_off_status():
     assert "Live off" in js
     assert "data-testid=\"cam-live-st\"" in js
     assert "cam-live-st" in css
-    short = css[css.index("@container body (max-height:260px)"):]
+    cam = css[css.index("/* ---- camera"):]
+    short = cam[cam.index("@container body (max-height:260px)"):]
     assert "cam-live-st" in short[:900]
     assert ".camfoot{display:none}" in short[:900].replace(" ", "")
 
