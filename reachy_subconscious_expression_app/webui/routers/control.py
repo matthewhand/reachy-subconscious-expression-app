@@ -1,8 +1,8 @@
 """Guardian lifecycle + simulation control routes.
 
-Routes: ``/sleep``, ``/wake`` (M8), ``/control/terminate_motors`` (M59.4),
-``/control/terminate_conversation`` (M59.5), ``/simulate/wake`` +
-``/simulate/text`` (M71).
+Routes: ``/sleep``, ``/wake`` (M8), ``/statue_rest`` (issue #89),
+``/control/terminate_motors`` (M59.4), ``/control/terminate_conversation``
+(M59.5), ``/simulate/wake`` + ``/simulate/text`` (M71).
 
 M53 — extracted verbatim from ``webui/server.py`` (PURE re-org, ZERO
 behaviour change). Every one of these SIGNALS the guardian/conv app via the
@@ -233,6 +233,11 @@ class _NudgeBody(BaseModel):
     joint: str
     delta_deg: float | None = None
     deg: float | None = None
+
+
+class _StatueRestBody(BaseModel):
+    """Issue #89 — optional reason for POST /statue_rest (JSON)."""
+    reason: str = "webui"
 
 
 def _write_activity_marker(message: str) -> None:
@@ -638,6 +643,53 @@ def register(app) -> None:
             })
         except Exception as e:
             log.exception("wake request failed")
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+    @app.post("/statue_rest", tags=["control"], dependencies=_FAMILY,
+              responses={
+                  409: {"model": ErrorResponse,
+                        "description": "Refused: sleep lock or e-stop."},
+                  500: {"model": ErrorResponse,
+                        "description": "Guardian request file write failed."},
+              })
+    async def request_statue_rest(
+        body: _StatueRestBody | None = None,
+    ) -> JSONResponse:
+        """Issue #89 — request Sleep -> Statue rest (motors stay off).
+
+        Writes the ``statue_rest`` verb to the guardian control channel. The
+        guardian reuses the ``noise_to_statue`` path: torque is never enabled.
+        Existing ``POST /wake`` + ``pad_view=statue`` (``wake:statue``) is
+        unchanged (motors up). Refused with a clear reason when the sleep lock
+        or e-stop latch is set.
+        """
+        reason = (body.reason if body is not None else "webui") or "webui"
+        try:
+            from reachy_subconscious_expression_app.behaviours import (
+                estop_latch, sleep_lock,
+            )
+            if estop_latch.is_latched():
+                return JSONResponse(
+                    {"ok": False, "reason": "estopped",
+                     "error": "statue rest refused: e-stop is latched"},
+                    status_code=409)
+            if sleep_lock.is_locked():
+                return JSONResponse(
+                    {"ok": False, "reason": "sleep_locked",
+                     "error": "statue rest refused: sleep lock is set"},
+                    status_code=409)
+            ok = live_contracts.write_guardian_request(
+                live_contracts.VERB_STATUE_REST)
+            if not ok:
+                raise RuntimeError("write_guardian_request returned False")
+            log.info("statue_rest request written (reason=%s)", reason)
+            _write_activity_marker(f"UI: requested statue rest ({reason})")
+            return JSONResponse({
+                "ok": True, "action": "statue_rest",
+                "verb": live_contracts.VERB_STATUE_REST, "reason": reason,
+            })
+        except Exception as e:
+            log.exception("statue_rest request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
     # ---------- M71: WebUI simulation controls --------------------------------

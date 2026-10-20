@@ -1194,29 +1194,58 @@ class Guardian:
         finally:
             self._noise_busy.clear()
 
-    def noise_to_statue(self, reason: str = "noise") -> bool:
+    def _enter_statue_rest_from_sleep(self, reason: str) -> bool:
         """SLEEPING (unlocked) -> Statue, RESTED: motors stay off, no chat, no
-        greeting, no volume restore. The wake word / a wave stands it up."""
+        greeting, no volume restore. Shared by noise-to-statue and the
+        on-request ``statue_rest`` verb (issue #89). Torque is never enabled.
+        Caller holds or re-enters ``_lifecycle_lock`` (RLock)."""
         with self._lifecycle_lock:
             if (self.state.current != State.SLEEPING or self._sleep_locked()
                     or self._motor_estop.is_set() or self._guard_mode_active):
                 return False
-            log.info("noise-to-statue: sustained noise (threshold %.3f) — "
-                     "Sleep -> Statue, motors stay off, no chat",
-                     self._noise_policy.last_threshold)
+            log.info("statue rest: Sleep -> Statue, motors stay off, no chat "
+                     "(reason=%s)", reason)
             self._clear_sleep_sensitivity()
-            if not self.state.transition(State.IDLE,
-                                         reason=f"noise:{reason}"):
+            if not self.state.transition(State.IDLE, reason=reason):
                 return False
             # Resting start: the subconscious must not enable/wake_up. Make
             # sure torque really is off first (never energise here).
             if self._daemon_motor_mode() != daemon_motors.MODE_DISABLED:
-                self._ensure_torque_off("noise-to-statue", animate=False)
+                self._ensure_torque_off(reason, animate=False)
             self._boot_rest_pending = True
             self._spawn_subconscious()
             self._wait_in_statue = True
-            self._enter_statue(f"noise:{reason}")
+            self._enter_statue(reason)
             return True
+
+    def noise_to_statue(self, reason: str = "noise") -> bool:
+        """SLEEPING (unlocked) -> Statue, RESTED: motors stay off, no chat, no
+        greeting, no volume restore. The wake word / a wave stands it up."""
+        return self._enter_statue_rest_from_sleep(f"noise:{reason}")
+
+    def request_statue_rest(self, reason: str = "request") -> tuple[bool, str]:
+        """On-request motors-off Statue (issue #89).
+
+        Reuses :meth:`_enter_statue_rest_from_sleep` (the ``noise_to_statue``
+        path). Refused with a clear reason under sleep lock or e-stop; never
+        clears the lock and never enables torque.
+        """
+        if self._sleep_locked():
+            log.info("statue_rest refused: sleep_locked (reason=%s)", reason)
+            return False, "sleep_locked"
+        if self._motor_estop.is_set():
+            log.info("statue_rest refused: estopped (reason=%s)", reason)
+            return False, "estopped"
+        if self._enter_statue_rest_from_sleep(f"statue_rest:{reason}"):
+            return True, "ok"
+        if self._guard_mode_active:
+            why = "guard_active"
+        elif self.state.current != State.SLEEPING:
+            why = "not_sleeping"
+        else:
+            why = "refused"
+        log.info("statue_rest refused: %s (reason=%s)", why, reason)
+        return False, why
 
     def _amp_remember(self) -> None:
         """Sleep: note the amp (``PCM,1``) level BEFORE the fade moves it."""
@@ -6776,13 +6805,23 @@ class Guardian:
                     self.sleep(reason="request:voice-lock")
                 else:
                     self.sleep(reason=f"request:{reason}")
+            elif action == live_contracts.VERB_STATUE_REST:
+                # Issue #89 — Sleep -> Statue rest, torque never enabled.
+                # Distinct from wake:statue (motors up). Refused under
+                # sleep lock / e-stop; does not clear the lock.
+                self.request_statue_rest(reason=f"request:{reason}")
             elif action == live_contracts.VERB_WAKE:
                 # wake / wake:no_conv / wake:puppet — body-only for Puppet
                 # tools pad (motors up, no chat). Default starts conversation
                 # (Active tab / legacy /wake).
                 # wake:statue (issue #48) — WebUI Statue pad: motors up, no
                 # chat, then wait in Statue for a wave / wake-word.
+                # wake:statue_rest / wake:motors_off (issue #89) — same
+                # motors-off path as statue_rest; never goes through wake().
                 arg_l = (arg or "").lower()
+                if arg_l in ("statue_rest", "motors_off"):
+                    self.request_statue_rest(reason=f"request:{reason}")
+                    return
                 statue = arg_l == "statue"
                 body_only = statue or arg_l in (
                     "no_conv", "noconv", "puppet", "body",

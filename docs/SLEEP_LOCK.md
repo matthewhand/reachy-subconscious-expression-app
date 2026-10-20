@@ -17,6 +17,7 @@ energise the motors. Only a deliberate wake clears the lock.
 | `simulate_wake:<model>` | ignored |
 | Guardian restart | boots straight into SLEEPING; the subconscious (motor owner) is not spawned, and torque is forced off (issue #58) |
 | **WebUI Wake / Active, `POST /wake`, `wake` verb (incl. `wake:no_conv`, `wake:statue`)** | **clears the lock and wakes** |
+| **`statue_rest` verb / `POST /statue_rest` / `wake:statue_rest`** (issue #89) | **refused** (stays asleep; motors stay off) |
 | WebUI Guard (enter_guard) | clears the lock and enters Guard |
 | `simulate_wake:<model>,force` | clears the lock, then runs the wake path |
 | `sleep_unlock` verb | clears the lock, stays asleep (wake-words work again) |

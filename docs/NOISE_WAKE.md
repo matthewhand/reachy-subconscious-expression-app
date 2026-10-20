@@ -7,6 +7,12 @@ It never energises the motors, never starts a chat, never plays audio and
 never restores the volume. Only a wake word or a wave stands Reachy up into
 chat. It is ignored while sleep-locked, e-stopped or in guard mode.
 
+The same Sleep → Statue rest path can be requested without waiting for room
+noise (issue #89): guardian verb `statue_rest` (also `wake:statue_rest` /
+`wake:motors_off`) or `POST /statue_rest`. That request is refused with a
+clear reason under sleep lock or e-stop. Existing `wake:statue` still
+energises the motors.
+
 How it works: the always-on wake-word listener already reads the mic; each
 ~30 ms block's RMS is handed to `guardian/noise_wake.py` (nothing is recorded or
 stored). The ambient baseline comes from `/tmp/reachy-ambient-noise.json`
