@@ -54,6 +54,10 @@ DEFAULT_MAX_OUTPUT_TOKENS = 1024
 BACKSTOP_GRACE_S = 5.0
 ARM_TTL_S = 120.0
 MIN_SESSION_S = 5.0
+# Issue #88 — the wake-word audio loop used to re-open the arm file
+# (usually missing) on every model on every block. Serve a cached
+# snapshot for this long; in-process arm/disarm invalidate immediately.
+ARM_STATUS_CACHE_TTL_S = 0.5
 
 # USD per 1M tokens, gpt-realtime-mini (checked 2026-10-20).
 PRICES_PER_1M: dict[str, float] = {
@@ -95,6 +99,17 @@ def _num(env: Mapping[str, str], key: str, default: float, hard: float,
     return v
 
 
+_CFG_ENV_KEYS = (
+    ENV_ENABLED,
+    "REACHY_RT_MAX_S",
+    "REACHY_RT_DAILY_S",
+    "REACHY_RT_DAILY_USD",
+    "REACHY_RT_IDLE_S",
+    "REACHY_RT_MAX_OUTPUT_TOKENS",
+)
+_cfg_cache: tuple[tuple[str | None, ...], "GuardConfig"] | None = None
+
+
 @dataclass(frozen=True)
 class GuardConfig:
     enabled: bool
@@ -106,9 +121,16 @@ class GuardConfig:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "GuardConfig":
-        env = os.environ if env is None else env
+        global _cfg_cache
+        use_os = env is None
+        env = os.environ if use_os else env
+        key = tuple(env.get(k) for k in _CFG_ENV_KEYS)
+        if use_os:
+            cached = _cfg_cache
+            if cached is not None and cached[0] == key:
+                return cached[1]
         enabled = str(env.get(ENV_ENABLED, "")).strip().lower() in _TRUE
-        return cls(
+        cfg = cls(
             enabled=enabled,
             max_session_s=_num(env, "REACHY_RT_MAX_S", HARD_MAX_SESSION_S, HARD_MAX_SESSION_S),
             daily_s=_num(env, "REACHY_RT_DAILY_S", HARD_DAILY_S, HARD_DAILY_S),
@@ -117,6 +139,9 @@ class GuardConfig:
             max_output_tokens=int(_num(env, "REACHY_RT_MAX_OUTPUT_TOKENS",
                                        DEFAULT_MAX_OUTPUT_TOKENS, HARD_MAX_OUTPUT_TOKENS)),
         )
+        if use_os:
+            _cfg_cache = (key, cfg)
+        return cfg
 
 
 def resolve_model(requested: str | None) -> str:
@@ -198,6 +223,41 @@ def _atomic_write(path: Path, doc: Any) -> None:
 
 _lock = threading.RLock()
 
+# (arm_path, fetched_at, raw rec or None). Expiry is re-checked against
+# the injected clock so a cached rec can die without another open.
+_arm_status_cache: tuple[str, float, dict | None] | None = None
+
+
+def _invalidate_arm_status_cache() -> None:
+    global _arm_status_cache
+    _arm_status_cache = None
+
+
+def _store_arm_status_cache(path: str, at: float, rec: dict | None) -> None:
+    global _arm_status_cache
+    _arm_status_cache = (path, at, rec)
+
+
+def _arm_rec_live(rec: dict | None, now: float) -> dict | None:
+    if rec is None:
+        return None
+    try:
+        if float(rec.get("expires_at", 0)) <= now:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return rec
+
+
+def _read_arm_file(path: Path) -> dict | None:
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict):
+        return None
+    return rec
+
 
 # ------------------------------------------------------------------ ledger
 class Ledger:
@@ -270,24 +330,27 @@ def arm(source: str = "webui", clock: Callable[[], float] = time.time) -> dict:
     rec = {"source": str(source), "armed_at": now, "expires_at": now + ARM_TTL_S,
            "id": uuid.uuid4().hex[:12]}
     with _lock:
-        _atomic_write(arm_path(), rec)
+        path = arm_path()
+        _atomic_write(path, rec)
+        _store_arm_status_cache(str(path), now, rec)
     log.info("realtime test ARMED by %s (expires in %ds)", source, int(ARM_TTL_S))
     return rec
 
 
 def arm_status(clock: Callable[[], float] = time.time) -> dict | None:
-    try:
-        rec = json.loads(arm_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(rec, dict):
-        return None
-    try:
-        if float(rec.get("expires_at", 0)) <= clock():
-            return None
-    except (TypeError, ValueError):
-        return None
-    return rec
+    now = clock()
+    path = arm_path()
+    key = str(path)
+    with _lock:
+        cached = _arm_status_cache
+        if (cached is not None
+                and cached[0] == key
+                and (now - cached[1]) < ARM_STATUS_CACHE_TTL_S
+                and (now - cached[1]) >= 0):
+            return _arm_rec_live(cached[2], now)
+        rec = _read_arm_file(path)
+        _store_arm_status_cache(key, now, rec)
+        return _arm_rec_live(rec, now)
 
 
 def disarm() -> None:
@@ -298,6 +361,7 @@ def disarm() -> None:
             pass
         except OSError:
             log.warning("could not remove realtime arm file", exc_info=True)
+        _invalidate_arm_status_cache()
 
 
 def consume_arm(clock: Callable[[], float] = time.time) -> bool:
@@ -507,8 +571,22 @@ def wants_realtime_chat(model_name: str | None,
         return False
 
 
+def realtime_test_live(clock: Callable[[], float] = time.time) -> bool:
+    """True when the guard is enabled and the one-shot arm is live.
+
+    One env parse + one (cached) arm-file read. Never opens a session.
+    Used by the wake-word loop to snapshot the exemption once per block.
+    """
+    try:
+        return GuardConfig.from_env().enabled and arm_status(clock=clock) is not None
+    except Exception:
+        return False
+
+
 def _reset_for_tests() -> None:
-    global _active, _handoff
+    global _active, _handoff, _cfg_cache
     with _lock:
         _active = None
         _handoff = False
+        _invalidate_arm_status_cache()
+        _cfg_cache = None
