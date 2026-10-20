@@ -5,8 +5,10 @@ it says back, and where it keeps them.
 
 | Say | Tool | Effect |
 |---|---|---|
-| "go to sleep" | `go_to_sleep` | plain Sleep: motors off, still listening, no lock |
-| "lock sleep" / "don't wake until I say" | `go_to_sleep(lock=true)` | sleeps and sets the sleep lock |
+| "take a break", "go stand still", "rest but keep an eye out" | `set_mode(statue_rest)` | motors-off Statue rest with head peek (`statue_rest` verb). Conversation ends after the spoken confirmation. |
+| "go to sleep", "nap time" | `set_mode(sleep)` or `go_to_sleep` | plain Sleep: motors off, still listening, no lock. `go_to_sleep` is a thin alias. |
+| "lock sleep" / "don't wake until I say" | `set_mode(sleep_lock)` or `go_to_sleep(lock=true)` | sleeps and sets the sleep lock |
+| "what mode are you in?" | `get_mode` (also in `report_settings`) | read-only: chat / statue / statue_rest / sleep / sleep_lock / guard / estop |
 | (wake word) then "unlock sleep" | voice release (#62) / `unlock_sleep` | clears the lock, stays asleep |
 | (wake word) then "wake up for real" | voice release (#62) | clears the lock and wakes into chat |
 | "rest your motors after 2 minutes" | `set_idle_rest_time` | seconds idle in Statue before torque off (5 s - 1 h) |
@@ -21,6 +23,14 @@ it says back, and where it keeps them.
 
 Every change is validated and clamped, then confirmed aloud.
 
+Mode switches (`set_mode`) are chosen by the conversation model from an enum
+(`statue_rest`, `sleep`, `sleep_lock`). There is no phrase list or regex in
+code — free wording maps through the tool description. `go_to_sleep` stays as
+a thin alias of `set_mode(sleep)` / `set_mode(sleep_lock)`. Under sleep lock
+or e-stop the tool refuses with a spoken reason and writes nothing. After the
+spoken confirmation the guardian ends the conversation, then applies the verb
+(the same `statue_rest` / `sleep:plain` / `sleep:lock` path the WebUI uses).
+
 ## Where it is stored
 
 `user-settings.json` in the robot's state directory (`REACHY_USER_SETTINGS_FILE`
@@ -32,7 +42,8 @@ overrides). Not `.env`, not in the repo. Wake-word listening lives in the
 
 `statue_rest_s`, `idle_sleep_s`, `noise_wake_enabled`, `noise_wake_sensitivity`,
 `volume_pct` — plus wake-word listening and the sleep lock via their own state
-files. Anything else is refused. There are **no** voice tools or settings keys
+files, and the live mode tools `set_mode` / `get_mode` (not persisted settings).
+Anything else is refused. There are **no** voice tools or settings keys
 for credentials, API keys, Wi-Fi/network, URLs or provider configuration, and a
 hand-edited settings file is re-validated on every read.
 

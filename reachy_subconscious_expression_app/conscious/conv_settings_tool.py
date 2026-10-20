@@ -3,8 +3,9 @@
 Goal: Reachy can configure itself by talk alone; the web UI is optional.
 
 Existing voice surface (audited): ``audio_control`` (volume + SFX),
-``silence`` (mute), ``go_to_sleep`` (plain or ``lock=true``), ``enter_guard``,
-``describe_current_expression`` (read-only body state). Missing, added here:
+``silence`` (mute), ``go_to_sleep`` (thin alias of ``set_mode`` sleep /
+sleep_lock), ``enter_guard``, ``describe_current_expression`` (read-only
+body state). Missing, added here:
 
 ==========================  ====================================================
 tool                        what it changes
@@ -17,6 +18,7 @@ tool                        what it changes
                             when set here; Reachy must say so aloud)
 ``set_volume_preference``   preferred speaker level (applied now + on wake)
 ``report_settings``         reads every setting back (read-only)
+``set_mode`` / ``get_mode`` rest/sleep switch + read-back (issue #96)
 ==========================  ====================================================
 
 Every tool returns ``{"ok": bool, "say": "<sentence to speak>"}``; the model is
@@ -40,7 +42,7 @@ log = logging.getLogger("conscious.conv_settings")
 
 TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
               "set_noise_wake", "set_wake_listening", "set_volume_preference",
-              "report_settings")
+              "report_settings", "set_mode", "get_mode")
 
 _CONFIRM = " Confirm the change to the user aloud in one short sentence."
 
@@ -237,13 +239,14 @@ class ReportSettingsTool(_Tool):
     name = "report_settings"
     description = ("Read back Reachy's current voice-configurable settings: "
                    "volume, idle rest time, idle sleep time, noise wake, wake "
-                   "word listening and sleep lock. Read-only. Summarise it "
-                   "briefly aloud.")
+                   "word listening, sleep lock and current mode. Read-only. "
+                   "Summarise it briefly aloud.")
 
     def run(self, **kw: Any) -> Dict[str, Any]:
         from ..behaviours import listening, sleep_lock
         from ..subconscious import service as sub_service
         from ..guardian import noise_wake
+        from .conv_mode_tool import describe_mode
         rest = sub_service.statue_rest_s()
         try:
             from ..guardian.guard_config import DEFAULT_T_IDLE_SLEEP_S as _d
@@ -255,23 +258,28 @@ class ReportSettingsTool(_Tool):
         sens = user_settings.get("noise_wake_sensitivity", "normal")
         listening_on = listening.enabled()
         locked = sleep_lock.is_locked()
+        mode_info = describe_mode()
         say = (f"Rest after {_fmt_seconds(rest)} idle, sleep after "
                f"{_fmt_seconds(idle)}. Noise wake is "
                f"{'on, ' + sens + ' sensitivity' if noise_on else 'off'}. "
                f"Wake words are {'on' if listening_on else 'off'}. "
                + ("Sleep is locked. " if locked else "")
-               + (f"Preferred volume {vol} percent." if vol is not None
-                  else "Volume uses the default."))
+               + (f"Preferred volume {vol} percent. " if vol is not None
+                  else "Volume uses the default. ")
+               + mode_info.get("say", ""))
         return {"ok": True, "statue_rest_s": rest, "idle_sleep_s": idle,
                 "noise_wake_enabled": noise_on, "noise_wake_sensitivity": sens,
                 "wake_listening": listening_on, "sleep_locked": locked,
-                "volume_pct": vol, "say": say}
+                "volume_pct": vol, "mode": mode_info.get("mode"),
+                "say": say}
 
 
 def build_tools() -> List[_Tool]:
+    from .conv_mode_tool import build_mode_tools
     return [UnlockSleepTool(), SetIdleRestTimeTool(), SetIdleSleepTimeTool(),
             SetNoiseWakeTool(), SetWakeListeningTool(),
-            SetVolumePreferenceTool(), ReportSettingsTool()]
+            SetVolumePreferenceTool(), ReportSettingsTool(),
+            *build_mode_tools()]
 
 
 def install_settings_tools(tools: Optional[List[_Tool]] = None):

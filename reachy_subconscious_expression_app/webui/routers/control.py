@@ -640,18 +640,37 @@ def register(app) -> None:
             log.exception("wake request failed")
             return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
+    async def _read_statue_rest_reason(request: Request) -> str:
+        """Issue #96 — form, empty body, or JSON ``reason`` (default webui)."""
+        ctype = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ctype:
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            if isinstance(body, dict):
+                return str(body.get("reason") or "webui")
+            return "webui"
+        try:
+            form = await request.form()
+            return str(form.get("reason") or "webui")
+        except Exception:
+            return "webui"
+
     @app.post("/statue_rest", tags=["control"], dependencies=_FAMILY,
               responses={409: {"model": ErrorResponse,
                                "description": "Refused: sleep lock or e-stop."},
                          500: {"model": ErrorResponse,
                                "description": "Guardian request file write failed."}})
-    async def request_statue_rest(reason: str = Form("webui")) -> JSONResponse:
+    async def request_statue_rest(request: Request) -> JSONResponse:
         """Issue #89 — motors-off Statue (Sleep -> Statue rest + peek).
 
-        Writes the ``statue_rest`` verb. Refused with a clear reason when the
+        Writes the ``statue_rest`` verb. Accepts a form, an empty body, or
+        JSON (``reason`` optional). Refused with a clear reason when the
         sleep lock or e-stop is set. Does not change the motors-on
         ``POST /wake`` + ``pad_view=statue`` path. No UI control.
         """
+        reason = await _read_statue_rest_reason(request)
         try:
             from reachy_subconscious_expression_app.behaviours import (
                 estop_latch, sleep_lock)
