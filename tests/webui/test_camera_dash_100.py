@@ -88,16 +88,19 @@ def test_wave_counters_skip_pct_and_knobs(tmp_path, monkeypatch):
     assert parked["parked"] is True
 
 
-def test_tracking_knobs_hidden_unless_present(monkeypatch):
+def test_tracking_knobs_resolve_defaults_and_env(monkeypatch):
     monkeypatch.delenv("REACHY_TRACK_FINE_BAND_DEG", raising=False)
     monkeypatch.delenv("REACHY_TRACK_TORSO_SHARE", raising=False)
     monkeypatch.delenv("REACHY_TRACK_TORSO_SPEED_DEG", raising=False)
     monkeypatch.delenv("REACHY_TRACK_HEAD_RECENTER_DEG", raising=False)
-    assert cd.tracking_knobs() is None
+    got = cd.tracking_knobs()
+    assert got["track_fine_band_deg"] == 20.0
+    assert got["track_torso_share"] == 1.0
     monkeypatch.setenv("REACHY_TRACK_FINE_BAND_DEG", "20")
     monkeypatch.setenv("REACHY_TRACK_TORSO_SHARE", "1")
     got = cd.tracking_knobs()
-    assert got == {"track_fine_band_deg": 20.0, "track_torso_share": 1.0}
+    assert got["track_fine_band_deg"] == 20.0
+    assert got["track_torso_share"] == 1.0
 
 
 def test_slack_images_status_has_no_secrets(monkeypatch):

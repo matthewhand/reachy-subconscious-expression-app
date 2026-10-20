@@ -96,7 +96,7 @@ def test_camera_dash_viewports(mk, monkeypatch, tmp_path, name, w, h, cls):
     assert "UNIF" in dash
     assert "SLEEP PARKS MOTION" in dash
     assert p.pg.locator("[data-testid=cam-placeholder]").count() == 1
-    assert p.pg.locator("[data-testid=cam-track]").count() == 0
+    assert p.pg.locator("[data-testid=cam-track]").count() == 1
     assert p.pg.locator(".camimg").count() == 0
     _open_ctl(p, cls)
     rest = p.pg.locator("[data-do='mode:rest']")

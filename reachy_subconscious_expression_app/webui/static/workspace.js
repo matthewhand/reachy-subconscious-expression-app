@@ -336,7 +336,9 @@ function camHud(){
  pills+='<span class="pill" data-testid="cam-torque">tq '+esc(torque)+'</span>';
  var c=D.cam;pills+='<span class="pill">'+ic('camera','s')+(c?('stream '+(c.enabled?'on':'off')):'stream —')+'</span>';
  if(c&&c.rtsp_running)pills+='<span class="pill">rtsp up</span>';
- return pills+(D.camOn?'<span class="pill live">live</span>':'');
+ pills+=(D.camOn?'<span class="pill live">live</span>':'');
+ pills+='<button class="btn cam-live-btn" data-do="cam:view">'+ic(D.camOn?'x':'crosshair','s')+(D.camOn?'Stop':'Show')+'</button>';
+ return pills;
 }
 function camDash(){
  var d=D.dash;
@@ -349,29 +351,36 @@ function camDash(){
  h+='<span>unif '+esc(_n(p.bottom_uniformity,2))+'</span></div>';
  h+='<div class="cd-sec" data-testid="cam-gate"><span class="lbl">Gate</span>';
  if(w.parked)h+='<span class="pill warn">Sleep parks motion</span>';
- h+='<span>t '+esc(w.stage1_ticks==null?'—':w.stage1_ticks)+' · m '+esc(w.stage1_motion==null?'—':w.stage1_motion)+'</span>';
- h+='<span>pose '+esc(w.pose_runs==null?'—':w.pose_runs)+' · skip '+esc(w.diff_skips==null?'—':w.diff_skips);
- if(w.skip_pct!=null)h+=' ('+esc(_n(w.skip_pct,0))+'%)</span>';else h+='</span>';
- h+='<span>Δ '+esc(_n(w.stage1_diff_mean,3))+'/'+esc(_n(w.stage1_diff_max,3))+' vs '+esc(_n(w.stage1_thresh!=null?w.stage1_thresh:k.wave_diff_thresh,3))+'</span>';
- if(w.settle===true||w.settle==='settle')h+='<span class="pill">settle</span>';
- if(w.reseed===true||w.reseed==='reseed')h+='<span class="pill">reseed</span>';
- h+='<span>th '+esc(_n(k.wave_diff_thresh,3))+' · set '+esc(_n(k.wave_settle_s,1))+'s · rs '+esc(_n(k.wave_reseed_s,0))+'s</span></div>';
- if(tr){h+='<div class="cd-sec" data-testid="cam-track"><span class="lbl">Track</span>';
+ var have=w.available===true||w.stage1_ticks!=null||w.pose_runs!=null||w.diff_skips!=null;
+ if(!have){h+='<span data-testid="cam-gate-na">n/a</span>';}
+ else{
+  h+='<span>t '+esc(w.stage1_ticks==null?'—':w.stage1_ticks)+' · m '+esc(w.stage1_motion==null?'—':w.stage1_motion)+'</span>';
+  h+='<span>pose '+esc(w.pose_runs==null?'—':w.pose_runs)+' · skip '+esc(w.diff_skips==null?'—':w.diff_skips);
+  if(w.skip_pct!=null)h+=' ('+esc(_n(w.skip_pct,0))+'%)</span>';else h+='</span>';
+  h+='<span>Δ '+esc(_n(w.stage1_diff_mean,3))+'/'+esc(_n(w.stage1_diff_max,3))+' vs '+esc(_n(w.stage1_thresh!=null?w.stage1_thresh:k.wave_diff_thresh,3))+'</span>';
+  if(w.settle===true||w.settle==='settle')h+='<span class="pill">settle</span>';
+  if(w.reseed===true||w.reseed==='reseed')h+='<span class="pill">reseed</span>';
+  h+='<span>th '+esc(_n(k.wave_diff_thresh,3))+' · set '+esc(_n(k.wave_settle_s,1))+'s · rs '+esc(_n(k.wave_reseed_s,0))+'s</span>';
+ }
+ h+='</div>';
+ h+='<div class="cd-sec" data-testid="cam-track"><span class="lbl">Track</span>';
+ if(tr){
   if(tr.track_fine_band_deg!=null)h+='<span>fine '+esc(_n(tr.track_fine_band_deg,0))+'°</span>';
   if(tr.track_torso_share!=null)h+='<span>share '+esc(_n(tr.track_torso_share,2))+'</span>';
   if(tr.track_torso_speed_deg!=null)h+='<span>spd '+esc(_n(tr.track_torso_speed_deg,0))+'°</span>';
   if(tr.track_head_recenter_deg!=null)h+='<span>rec '+esc(_n(tr.track_head_recenter_deg,0))+'°</span>';
-  h+='</div>';}
+ }else{h+='<span data-testid="cam-track-na">n/a</span>';}
+ h+='</div>';
  h+='<div class="cd-sec" data-testid="cam-slack"><span class="lbl">Slack</span><span>img '+(sl.images==='on'?'on':'off')+'</span>';
  if(sl.pending)h+='<span class="pill">pending</span>';
  h+='</div>';
  return h;
 }
 function camFoot(){
- return ic('camera')+'<span>'+(D.camOn?(D.camErr?'No video: '+esc(D.camErr):'Live view'):'Live view is off — it starts only when you ask')+'</span><button class="btn" data-do="cam:view">'+ic(D.camOn?'x':'crosshair','s')+(D.camOn?'Stop view':'Show live view')+'</button>';
+ return ic('camera')+'<span>'+(D.camOn?(D.camErr?'No video: '+esc(D.camErr):'Live view'):'Live view off')+'</span><button class="btn" data-do="cam:view">'+ic(D.camOn?'x':'crosshair','s')+(D.camOn?'Stop':'Show')+'</button>';
 }
 function bodyCam(){
- return '<div class="camwrap cam"><div class="camslot" data-camslot><div class="camph" data-testid="cam-placeholder" aria-hidden="true">cam</div></div><div class="camhud" data-live="camhud">'+camHud()+'</div><div class="camdash" data-live="camdash" data-testid="cam-dash">'+camDash()+'</div><div class="camfoot" data-live="camfoot">'+camFoot()+'</div></div>';
+ return '<div class="camwrap cam '+(D.camOn?'live':'off')+'"><div class="camslot" data-camslot><div class="camph" data-testid="cam-placeholder" aria-hidden="true">cam</div></div><div class="camhud" data-live="camhud">'+camHud()+'</div><div class="camdash" data-live="camdash" data-testid="cam-dash">'+camDash()+'</div><div class="camfoot" data-live="camfoot">'+camFoot()+'</div></div>';
 }
 var ORB_OPEN='<g fill="#1d1208"><ellipse cx="36" cy="46" rx="6.2" ry="8.4"/><ellipse cx="64" cy="46" rx="6.2" ry="8.4"/></g><g fill="#fff"><circle cx="38" cy="43" r="2"/><circle cx="66" cy="43" r="2"/></g><path d="M40 64 Q50 70 60 64" fill="none" stroke="#1d1208" stroke-width="2.4" stroke-linecap="round"/>';
 var ORB_SLEEP='<path d="M29 47 Q36 52 43 47 M57 47 Q64 52 71 47" fill="none" stroke="#1d1208" stroke-width="2.6" stroke-linecap="round"/><path d="M43 65 Q50 68 57 65" fill="none" stroke="#1d1208" stroke-width="2.2" stroke-linecap="round"/>';
@@ -608,6 +617,7 @@ function paintHTML(el,html){if(el._h===html)return false;el._h=html;el.innerHTML
 function paintToast(){document.querySelectorAll('[data-live="toast"]').forEach(function(el){var t=D.toast&&Date.now()-D.toast.ts<6000?D.toast.m:'';el.textContent=t;el.classList.toggle('show',!!t);});}
 function toast(m){D.toast={m:m,ts:Date.now()};paintToast();clearTimeout(toast._t);toast._t=setTimeout(paintToast,6200);}
 function paintCam(){
+ document.querySelectorAll('.camwrap').forEach(function(e){e.classList.toggle('live',!!D.camOn);e.classList.toggle('off',!D.camOn);});
  document.querySelectorAll('[data-live="camhud"]').forEach(function(e){paintHTML(e,camHud());});
  document.querySelectorAll('[data-live="camdash"]').forEach(function(e){paintHTML(e,camDash());});
  document.querySelectorAll('[data-live="camfoot"]').forEach(function(e){paintHTML(e,camFoot());});

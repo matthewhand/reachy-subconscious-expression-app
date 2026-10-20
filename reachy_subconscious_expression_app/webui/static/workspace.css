@@ -345,25 +345,37 @@ kbd{font:600 10px var(--mono);padding:2px 6px;border-radius:5px;border:1px solid
 @container body (min-width:560px){.ctl{grid-template-columns:1fr 1fr}.ctl .span2{grid-column:1/-1}}
 @container body (max-height:520px) and (min-width:560px){.ctl .optional{display:none}}
 
-/* ---- camera ---- */
-.camwrap{position:absolute;inset:0;overflow:hidden}
+/* ---- camera (issue #103: stack, don't overlap; short tiles hide the empty slot) ---- */
+.camwrap{position:absolute;inset:0;overflow:auto;display:flex;flex-direction:column;min-height:0;min-width:0}
 .camwrap.cam{border-radius:0}
 .camwrap .box{left:auto;right:16%;top:18%;height:56%;aspect-ratio:3/4;width:auto}
 .camwrap .box b{top:0;left:0;border-radius:4px 0 5px 0;font-size:10px;padding:2px 6px}
-.camhud{position:absolute;left:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap;right:10px;z-index:2}
+.camhud{position:static;flex:none;padding:8px 10px 4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;z-index:2}
 .camhud .pill{background:color-mix(in srgb,var(--panel) 85%,transparent);height:22px;font-size:11px}
+.camhud .cam-live-btn{display:none;height:26px;font-size:11.5px;margin-left:auto;background:var(--panel);color:var(--text);border-color:var(--line2)}
+:root[data-theme=light] .camhud .cam-live-btn{background:var(--panel);color:var(--text);border-color:var(--line2)}
 .camhud .pill .dot{background:var(--faint);box-shadow:none}
-.camdash{position:absolute;left:10px;right:10px;bottom:44px;max-height:42%;overflow:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:4px;z-index:2;min-width:0}
+.camdash{position:static;flex:0 0 auto;max-height:none;overflow:visible;margin:0 10px;display:flex;flex-direction:column;gap:4px;z-index:2;min-width:0}
 .camdash .cd-sec{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;min-width:0;background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:11px;line-height:1.3}
 .camdash .cd-sec .lbl{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
 .camdash .pill{height:20px;font-size:10.5px;padding:0 8px}
 .camdash .pill.warn{border-color:var(--warn);color:var(--warn)}
-.camph{font:700 11px var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);opacity:.55;pointer-events:none}
-.camfoot{position:absolute;left:10px;right:10px;bottom:10px;display:flex;align-items:center;gap:8px;color:var(--faint);font-size:12px;z-index:2;min-width:0}
+.camph{font:700 11px var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);opacity:.85;pointer-events:none;padding:2px 0}
+.camfoot{position:static;flex:none;margin:6px 10px 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;z-index:2;min-width:0}
 .camfoot .ic{width:16px;height:16px;flex:none}
-.camfoot span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.camfoot .btn{height:26px;font-size:11.5px;margin-left:auto;background:color-mix(in srgb,var(--panel) 85%,transparent)}
-@container body (max-height:220px){.camhud .pill:nth-child(n+4){display:none}.camdash{max-height:calc(100% - 68px);bottom:34px}.camfoot span{display:none}}
+.camfoot span{min-width:0;overflow:visible;text-overflow:clip;white-space:normal;flex:1 1 7rem}
+.camfoot .btn{height:26px;font-size:11.5px;margin-left:auto;background:var(--panel);color:var(--text);border-color:var(--line2)}
+:root[data-theme=light] .camfoot .btn{background:var(--panel);color:var(--text);border-color:var(--line2)}
+@container body (max-height:260px){
+  .camwrap.off .camslot{display:none}
+  .camhud{padding:4px 8px 2px}
+  .camhud .cam-live-btn{display:inline-flex}
+  .camdash .cd-sec{padding:2px 6px;font-size:10px;gap:2px 6px}
+  .camfoot{display:none}
+}
+@container body (max-height:260px) and (min-width:360px){
+  .camdash{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+}
 
 /* ---- ambient face ---- */
 .face-pc{align-items:center;justify-content:center;gap:6px;padding:8px 12px;text-align:center;
@@ -567,7 +579,8 @@ kbd{display:inline-block}
 .tryline{flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px;color:var(--muted);font-size:11.5px}
 .tryline em{font-style:normal;border:1px solid var(--line2);border-radius:999px;padding:2px 9px}
 .composer .mic:disabled,.composer .sendb:disabled{opacity:.45;cursor:not-allowed}
-.camslot{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden}
+.camslot{position:relative;flex:1 1 auto;min-height:0;display:grid;place-items:center;overflow:hidden}
+.camwrap.off .camslot{flex:0 0 auto;max-height:28px}
 .camslot:has(.camimg) .camph{display:none}
 .camimg{width:100%;height:100%;object-fit:contain;background:#000}
 .camfoot .btn{flex:none}

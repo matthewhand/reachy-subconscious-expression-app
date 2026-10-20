@@ -18,8 +18,9 @@ import signal
 import subprocess
 import threading
 import time
+import weakref
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from ..behaviours import idle_mode
 from .active_controller import ActiveModeActions, ActiveModeController
@@ -289,6 +290,30 @@ def _guardian_asleep(g) -> bool:
     guardians (tests bind single methods onto a bare namespace)."""
     st = getattr(g, "state", None)
     return st is not None and getattr(st, "current", None) == State.SLEEPING
+
+
+# Issue #103 — Camera pane reads in-process stage-1 counters when the
+# WebUI shares this process with the guardian. Separate-process readers
+# use the wave-stats file published from the same snapshot.
+_LIVE_GUARDIAN: weakref.ReferenceType[Any] | None = None
+
+
+def live_guardian():
+    """The Guardian this process last registered, or None."""
+    ref = _LIVE_GUARDIAN
+    return ref() if ref is not None else None
+
+
+def _register_live(g) -> None:
+    global _LIVE_GUARDIAN
+    _LIVE_GUARDIAN = weakref.ref(g)
+
+
+def _unregister_live(g) -> None:
+    global _LIVE_GUARDIAN
+    if live_guardian() is g:
+        _LIVE_GUARDIAN = None
+
 
 class Guardian:
     """Lifecycle orchestrator. Lives as long as the app runs."""
@@ -560,6 +585,7 @@ class Guardian:
         # synchronously inside StateMachine.transition() after the lock is
         # released; our listener is best-effort and never raises.
         self.state.on_change(self._on_state_change)
+        self._wave_stats_reset()
 
     # ---- public API ------------------------------------------------------
 
@@ -1531,6 +1557,7 @@ class Guardian:
 
     def run(self) -> int:
         """Blocking; runs until stopped."""
+        _register_live(self)
         log.info("guardian starting (initial state=%s)", self.state.current.value)
 
         # On-boot mode: the operator picks what the robot does on power-up —
@@ -1890,11 +1917,13 @@ class Guardian:
                 live_contracts.mark_guardian_stopped()
             except Exception:
                 log.debug("mark guardian stopped failed", exc_info=True)
+            _unregister_live(self)
         return 0
 
     def stop(self) -> None:
         self._stop.set()
         self._notify_wave_loop()
+        _unregister_live(self)
 
     def sleep(self, reason: str = "manual", *, lock: bool | None = None) -> bool:
         """Transition to SLEEPING.
@@ -5202,6 +5231,10 @@ class Guardian:
             return self._wave.on_pose(None, now, enabled=True, eligible=False,
                                       cooldown_s=cfg.cooldown_s, actions=None)
         kps = self._wave_grab_keypoints(now=now)
+        try:
+            self.publish_wave_stats()
+        except Exception:
+            log.debug("wave stats publish failed", exc_info=True)
         was_raised = self._wave.detector.hand_raised
         out = self._wave.on_pose(
             kps, now, enabled=True, eligible=True, cooldown_s=cfg.cooldown_s,
@@ -5220,6 +5253,67 @@ class Guardian:
                             "stage1_diff_sum": 0.0, "stage1_diff_n": 0,
                             "stage1_diff_max": 0.0, "stage1_thresh": 0.0}
         self._wave_stats_ts = time.monotonic()
+
+    @classmethod
+    def live_guardian(cls):
+        return live_guardian()
+
+    @classmethod
+    def _register_live(cls, g) -> None:
+        _register_live(g)
+
+    @classmethod
+    def _unregister_live(cls, g) -> None:
+        _unregister_live(g)
+
+    def wave_dash_snapshot(self) -> dict[str, Any]:
+        """Numbers-only stage-1 snapshot for /debug/camera_dash (#103)."""
+        st = getattr(self, "_wave_stats", None) or {}
+        ticks = int(st.get("stage1_ticks", 0) or 0)
+        motion = int(st.get("stage1_motion", 0) or 0)
+        pose_runs = int(st.get("pose_runs", 0) or 0)
+        skips = int(st.get("diff_skips", 0) or 0)
+        total = pose_runs + skips
+        n = int(st.get("stage1_diff_n", 0) or 0)
+        diff_mean = (float(st.get("stage1_diff_sum", 0.0)) / n) if n else 0.0
+        gate = getattr(self, "_wave_motion", None)
+        settle = None
+        reseed = None
+        if gate is not None:
+            try:
+                settle = bool(gate.settling())
+            except Exception:
+                settle = bool(getattr(gate, "last_settling", False))
+            reseed = bool(getattr(gate, "pending_reseed", False))
+        return {
+            "stage1_ticks": ticks,
+            "stage1_motion": motion,
+            "pose_runs": pose_runs,
+            "diff_skips": skips,
+            "skip_pct": round(100.0 * skips / total, 1) if total else 0.0,
+            "stage1_diff_mean": round(diff_mean, 3),
+            "stage1_diff_max": round(float(st.get("stage1_diff_max", 0.0) or 0.0), 3),
+            "stage1_thresh": round(float(st.get("stage1_thresh", 0.0) or 0.0), 3),
+            "settle": settle,
+            "reseed": reseed,
+        }
+
+    def publish_wave_stats(self) -> None:
+        """Write the in-process snapshot to the wave-stats file (no secrets)."""
+        from ..core.state_paths import persistent_path
+        path = persistent_path("REACHY_WAVE_STATS_FILE", "wave-stats.json")
+        payload = self.wave_dash_snapshot()
+        tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+            log.debug("publish wave stats failed (non-fatal)", exc_info=True)
 
     def _wave_note_sample(self, kps, was_raised: bool,
                           now: float | None = None) -> None:
@@ -5275,6 +5369,10 @@ class Guardian:
                  st.get("stage1_ticks", 0), st.get("stage1_motion", 0),
                  diff_mean, diff_max, thresh,
                  self._statue, self._chat_active(), armed)
+        try:
+            self.publish_wave_stats()
+        except Exception:
+            log.debug("wave stats publish failed", exc_info=True)
         self._wave_stats_reset()
         return True
 

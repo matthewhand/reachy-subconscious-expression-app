@@ -42,10 +42,11 @@ WAVE_SETTLE_DEFAULT = 2.5
 WAVE_RESEED_DEFAULT = 8.0
 
 TRACK_KNOBS = (
-    ("track_fine_band_deg", "REACHY_TRACK_FINE_BAND_DEG"),
-    ("track_torso_share", "REACHY_TRACK_TORSO_SHARE"),
-    ("track_torso_speed_deg", "REACHY_TRACK_TORSO_SPEED_DEG"),
-    ("track_head_recenter_deg", "REACHY_TRACK_HEAD_RECENTER_DEG"),
+    # key, env, default, lo, hi — same clamps as chat_tracking.resolve_knob
+    ("track_fine_band_deg", "REACHY_TRACK_FINE_BAND_DEG", 20.0, 2.0, 30.0),
+    ("track_torso_share", "REACHY_TRACK_TORSO_SHARE", 1.0, 0.3, 1.0),
+    ("track_torso_speed_deg", "REACHY_TRACK_TORSO_SPEED_DEG", 12.0, 2.0, 30.0),
+    ("track_head_recenter_deg", "REACHY_TRACK_HEAD_RECENTER_DEG", 8.0, 1.0, 25.0),
 )
 
 _CHAT_STATES = frozenset({"LISTENING", "THINKING", "SPEAKING"})
@@ -142,11 +143,28 @@ def _read_json_file(path: Path) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def wave_stats_file() -> Path:
+    """XDG / env path the guardian publishes stage-1 counters to (#103)."""
+    from ..core.state_paths import persistent_path
+    return persistent_path(WAVE_STATS_ENV, "wave-stats.json")
+
+
+def _live_wave_stats() -> dict[str, Any] | None:
+    """In-process guardian stage-1 snapshot, if this process hosts one."""
+    try:
+        from ..guardian.orchestrator import live_guardian
+        g = live_guardian()
+        if g is None:
+            return None
+        snap = g.wave_dash_snapshot()
+        return snap if isinstance(snap, dict) else None
+    except Exception:
+        return None
+
+
 def _wave_snapshot(guardian: dict | None) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    env_path = (os.environ.get(WAVE_STATS_ENV) or "").strip()
-    if env_path:
-        out.update(_read_json_file(Path(env_path)))
+    out.update(_read_json_file(wave_stats_file()))
     if isinstance(guardian, dict):
         wave = guardian.get("wave")
         if isinstance(wave, dict):
@@ -154,6 +172,9 @@ def _wave_snapshot(guardian: dict | None) -> dict[str, Any]:
         for k in _WAVE_COUNTERS + _WAVE_DIFFS + ("settle", "reseed", "settling"):
             if k in guardian and k not in out:
                 out[k] = guardian[k]
+    live = _live_wave_stats()
+    if isinstance(live, dict):
+        out.update(live)
     return out
 
 
@@ -182,12 +203,14 @@ def wave_metrics(guardian: dict | None, *, parked: bool) -> dict[str, Any]:
     if settle is None:
         settle = snap.get("settling")
     reseed = snap.get("reseed")
+    available = any(v is not None for v in (ticks, motion, pose_runs, skips))
     return {
         "stage1_ticks": ticks,
         "stage1_motion": motion,
         "pose_runs": pose_runs,
         "diff_skips": skips,
         "skip_pct": skip_pct,
+        "available": available,
         "stage1_diff_mean": _num(snap.get("stage1_diff_mean")),
         "stage1_diff_max": _num(snap.get("stage1_diff_max")),
         "stage1_thresh": _num(snap.get("stage1_thresh")),
@@ -206,23 +229,13 @@ def wave_metrics(guardian: dict | None, *, parked: bool) -> dict[str, Any]:
     }
 
 
-def tracking_knobs() -> dict[str, float] | None:
-    """Torso-first knobs, only when the setting or env is present (#95/#97)."""
-    out: dict[str, float] = {}
-    for key, env in TRACK_KNOBS:
-        present = key in user_settings.ALLOWED or bool(
-            (os.environ.get(env) or "").strip())
-        if not present:
-            continue
-        if key in user_settings.ALLOWED:
-            v = user_settings.get(key)
-            if v is not None:
-                out[key] = float(v)
-                continue
-        env_v = _float_env(env)
-        if env_v is not None:
-            out[key] = env_v
-    return out or None
+def tracking_knobs() -> dict[str, float]:
+    """Torso-first knobs: setting > REACHY_TRACK_* env > built-in default (#97/#103)."""
+    from ..behaviours.chat_tracking import resolve_knob
+    return {
+        key: resolve_knob(key, env, default, lo, hi)
+        for key, env, default, lo, hi in TRACK_KNOBS
+    }
 
 
 def slack_images() -> dict[str, Any]:
