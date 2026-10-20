@@ -1274,6 +1274,9 @@ class Guardian:
         ok = statue_peek.apply_peek(
             self._reachy, blocked_fn=self._statue_peek_blocked)
         self._record_peek_view()
+        # Issue #93 — peek changes the view; wait, then hard re-seed
+        # stage 1 from the parked frame (do not EMA the peek-time bg).
+        self._wave_on_view_change(settle=True)
         if not ok:
             log.info("statue peek: aborted (sleep lock or e-stop)")
         return ok
@@ -4791,6 +4794,9 @@ class Guardian:
     # after area-downsample. 0.02 skips typical webcam noise (>=80%) and
     # still fires on a hand-sized moving block. Overridable at runtime via
     # user_settings ``wave_diff_thresh``.
+    # Issue #93 — after peek/torque-off or a mode change, wait
+    # ``wave_settle_s`` then hard re-seed; if stage 1 stays hot with no
+    # person for ``wave_reseed_s``, re-seed again.
     WAVE_DIFF_THRESH = 0.02
     WAVE_FORCE_POSE_S = 10.0
     STATUE_CAMERA_MAX_FPS = 3.0
@@ -5037,6 +5043,37 @@ class Guardian:
             pass
         return float(self.WAVE_DIFF_THRESH)
 
+    def _wave_settle_s(self) -> float:
+        from ..behaviours.wave_motion import settle_s
+        return settle_s()
+
+    def _wave_reseed_s(self) -> float:
+        from ..behaviours.wave_motion import reseed_s
+        return reseed_s()
+
+    def _wave_on_view_change(self, now: float | None = None,
+                             *, settle: bool = True) -> None:
+        """Mode change or peek/torque-off: settle, then hard re-seed."""
+        gate = self._wave_motion_gate()
+        now = time.monotonic() if now is None else float(now)
+        if settle:
+            gate.begin_settle(now, self._wave_settle_s())
+        else:
+            gate.reset()
+            gate.pending_reseed = True
+
+    def _wave_note_stage1_diff(self, gate) -> None:
+        st = getattr(self, "_wave_stats", None)
+        if st is None:
+            return
+        frac = float(getattr(gate, "last_frac", 0.0) or 0.0)
+        thresh = float(getattr(gate, "last_effective_thresh", 0.0)
+                       or self._wave_diff_thresh())
+        st["stage1_diff_sum"] = float(st.get("stage1_diff_sum", 0.0)) + frac
+        st["stage1_diff_n"] = int(st.get("stage1_diff_n", 0)) + 1
+        st["stage1_diff_max"] = max(float(st.get("stage1_diff_max", 0.0)), frac)
+        st["stage1_thresh"] = thresh
+
     def _wave_has_motion(self, frame) -> bool:
         """True if stage-1 sees motion, or we cannot tell (opaque frame)."""
         return self._wave_motion_gate().has_motion(
@@ -5085,6 +5122,10 @@ class Guardian:
         stage 1 sees motion, or when the forced periodic check fires, so
         a slowly entering person is never missed forever. Sleep never
         grabs.
+
+        Issue #93: after peek/torque-off or a mode change, stage 1 waits
+        a short settle then hard re-seeds from the current frame. If it
+        flags motion for ``wave_reseed_s`` and pose sees nobody, re-seed.
         """
         if self._wave_sleeping():
             return None
@@ -5102,10 +5143,13 @@ class Guardian:
         now = time.monotonic() if now is None else now
         tiny = self._tiny_grey(frame)
         motion = True
+        gate = None
         if tiny is not None:
             self._bump_wave_stat("stage1_ticks")
-            motion = self._wave_motion_gate().has_motion_tiny(
-                tiny, thresh=self._wave_diff_thresh())
+            gate = self._wave_motion_gate()
+            motion = gate.has_motion_tiny(
+                tiny, thresh=self._wave_diff_thresh(), now=now)
+            self._wave_note_stage1_diff(gate)
             if motion:
                 self._bump_wave_stat("stage1_motion")
         last_pose = getattr(self, "_wave_last_pose_ts", 0.0)
@@ -5115,6 +5159,8 @@ class Guardian:
         forced = (now - last_pose) >= self.WAVE_FORCE_POSE_S
         if tiny is not None and not motion and not forced:
             self._bump_wave_stat("diff_skips")
+            if gate is not None:
+                gate.note_still()
             shape = getattr(frame, "shape", None)
             if shape is not None and len(shape) >= 2:
                 self._wave_last_sample = (None, shape[1], shape[0])
@@ -5122,6 +5168,12 @@ class Guardian:
         kps = self._wave_estimator().primary_keypoints(frame)
         self._wave_last_pose_ts = now
         self._bump_wave_stat("pose_runs")
+        if gate is not None and motion:
+            if kps is None:
+                gate.reseed_if_stuck(
+                    now, person=False, duration_s=self._wave_reseed_s())
+            else:
+                gate.reseed_if_stuck(now, person=True)
         shape = getattr(frame, "shape", None)
         if shape is not None and len(shape) >= 2:
             self._wave_last_sample = (kps, shape[1], shape[0])
@@ -5157,7 +5209,9 @@ class Guardian:
         self._wave_stats = {"ticks": 0, "eligible": 0, "person": 0,
                             "shoulders": 0, "raised": 0,
                             "pose_runs": 0, "diff_skips": 0,
-                            "stage1_ticks": 0, "stage1_motion": 0}
+                            "stage1_ticks": 0, "stage1_motion": 0,
+                            "stage1_diff_sum": 0.0, "stage1_diff_n": 0,
+                            "stage1_diff_max": 0.0, "stage1_thresh": 0.0}
         self._wave_stats_ts = time.monotonic()
 
     def _wave_note_sample(self, kps, was_raised: bool,
@@ -5199,14 +5253,20 @@ class Guardian:
             armed = self._listener.is_armed() if self._listener is not None else None
         except Exception:
             pass
+        n = int(st.get("stage1_diff_n", 0) or 0)
+        diff_mean = (float(st.get("stage1_diff_sum", 0.0)) / n) if n else 0.0
+        diff_max = float(st.get("stage1_diff_max", 0.0) or 0.0)
+        thresh = float(st.get("stage1_thresh", 0.0) or self._wave_diff_thresh())
         log.info("wave-to-chat heartbeat: %ds ticks=%d eligible=%d person=%d "
                  "shoulders=%d hand-raised=%d pose_runs=%d diff_skips=%d "
-                 "stage1_ticks=%d stage1_motion=%d | statue=%s chat=%s "
-                 "wake_armed=%s",
+                 "stage1_ticks=%d stage1_motion=%d "
+                 "stage1_diff_mean=%.4f stage1_diff_max=%.4f "
+                 "stage1_thresh=%.4f | statue=%s chat=%s wake_armed=%s",
                  int(now - self._wave_stats_ts), st["ticks"], st["eligible"],
                  st["person"], st["shoulders"], st["raised"],
                  st.get("pose_runs", 0), st.get("diff_skips", 0),
                  st.get("stage1_ticks", 0), st.get("stage1_motion", 0),
+                 diff_mean, diff_max, thresh,
                  self._statue, self._chat_active(), armed)
         self._wave_stats_reset()
         return True
@@ -5525,6 +5585,7 @@ class Guardian:
         self._prepare_statue_budget()
         self._idle.reset()
         self._arm_wake_word()
+        self._wave_on_view_change(settle=True)
         self._publish_state()
         self._notify_wave_loop()
         log.info("statue: waiting for a wave or wake word (reason=%s)", reason)
@@ -5539,6 +5600,7 @@ class Guardian:
         self._statue_left_ts = time.monotonic()
         self._statue_camera_ts = 0.0
         self._set_pose_coexist(False)
+        self._wave_on_view_change(settle=True)
         self._prepare_vision_budget()
         log.info("statue: leaving (reason=%s)", reason)
 
@@ -5552,6 +5614,7 @@ class Guardian:
         self._statue_left_ts = time.monotonic()
         self._statue_camera_ts = 0.0
         self._set_pose_coexist(False)
+        self._wave_on_view_change(settle=True)
         log.info("statue: suspended (%s)", reason)
 
     def _reconcile_statue(self, now: float | None = None) -> bool:

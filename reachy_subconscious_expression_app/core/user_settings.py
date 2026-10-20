@@ -22,6 +22,12 @@ key                         type      range / values    consumer
                                                         checks in Statue (issue #82)
 ``wave_diff_thresh``        float     0.005 .. 0.25     Statue stage-1 changed-pixel
                                                         fraction (issue #84)
+``wave_settle_s``           float     0 .. 15           seconds after torque-off /
+                                                        mode change before stage 1
+                                                        hard re-seeds (issue #93)
+``wave_reseed_s``           float     2 .. 60           seconds of stage-1 motion
+                                                        with no person before a
+                                                        stuck-background re-seed
 ``pose_imgsz``              int       128 .. 640        yolov8n-pose inference size (px)
 ``torch_threads``           int       1 .. 4            torch intra-op thread cap
 ``statue_peek_yaw_deg``     float     -40 .. 40         motors-off Statue peek yaw (°)
@@ -77,6 +83,12 @@ ALLOWED: dict[str, Spec] = {
                                  doc="idle seconds between Statue wave pose checks"),
     "wave_diff_thresh": Spec("float", 0.005, 0.25,
                              doc="Statue stage-1 changed-pixel fraction"),
+    "wave_settle_s": Spec("float", 0.0, 15.0,
+                          doc="seconds after torque-off/mode change before "
+                              "stage-1 hard re-seeds the background"),
+    "wave_reseed_s": Spec("float", 2.0, 60.0,
+                          doc="seconds of stage-1 motion with no person "
+                              "before a stuck-background re-seed"),
     "pose_imgsz": Spec("int", 128, 640,
                        doc="yolov8n-pose inference size in pixels"),
     "torch_threads": Spec("int", 1, 4,

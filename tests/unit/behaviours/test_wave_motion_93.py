@@ -1,4 +1,8 @@
-"""Issue #93 — Statue stage-1: reset/re-seed, settle window, adaptive floor.
+"""Issue #93 — Statue stage-1: settle then hard re-seed, stuck re-seed.
+
+On-robot: a peek-time background plus EMA 0.08 (0.02 on motion) took
+~4 minutes to fade a large offset. Head pose was static — no ongoing
+sag. These tests pin a hard re-seed after the settle delay.
 
 Synthetic frames only. No camera images, no LAN / home paths.
 """
@@ -22,29 +26,6 @@ def _hand_block(base, x=20, y=30, bw=32, bh=36, value=210):
     return f
 
 
-def _person_block(base, x=20, y=10, bw=80, bh=90, value=210):
-    """A person-sized region (~35%+ of a 160×120 frame)."""
-    f = base.copy()
-    f[y:y + bh, x:x + bw] = value
-    return f
-
-
-def _salt_flicker(base, frac, rng, delta=40):
-    """Flip a fixed fraction of pixels by ``delta`` — leftover after blur
-    still exceeds ``wave_diff_thresh`` (0.02) on a still scene."""
-    f = base.astype(np.int16)
-    n = max(1, int(base.shape[0] * base.shape[1] * frac))
-    ys = rng.integers(0, base.shape[0], size=n)
-    xs = rng.integers(0, base.shape[1], size=n)
-    f[ys, xs] = np.clip(f[ys, xs] + delta, 0, 255)
-    return f.astype(np.uint8)
-
-
-def _sag_frame(base, shift):
-    """Head sag: the whole view rolls down a few pixels."""
-    return np.roll(base, shift=int(shift), axis=0)
-
-
 # ---- reset / re-seed -------------------------------------------------------
 
 
@@ -59,88 +40,97 @@ def test_reset_reseeds_so_a_new_still_view_is_not_motion():
     assert gate.has_motion(bright.copy()) is False
 
 
-def test_reset_clears_noise_floor():
+def test_stale_background_stays_motion_until_hard_reseed():
+    """The #93 failure mode: large offset + motion-slowed EMA never
+    catches up in a few ticks. A hard re-seed after settle does."""
     gate = wm.WaveMotionGate()
-    rng = np.random.default_rng(93)
-    base = _still()
-    gate.has_motion(base)
-    for _ in range(6):
-        gate.has_motion(_salt_flicker(base, 0.05, rng), now=1.0)
-    assert gate.floor is not None and gate.floor > 0
-    gate.reset()
-    assert gate.background is None
-    assert gate.floor is None
+    dark = _still(value=40)
+    bright = _still(value=200)
+    assert gate.has_motion(dark, now=1.0) is False
+    for i in range(12):
+        assert gate.has_motion(bright, now=2.0 + i) is True
+    gate.begin_settle(now=20.0, duration_s=2.5)
+    assert gate.has_motion(bright, now=20.4) is False   # settling, no trigger
+    assert gate.has_motion(bright, now=21.0) is False
+    assert gate.has_motion(bright, now=22.6) is False   # first post-settle seed
+    assert gate.has_motion(bright.copy(), now=22.8) is False
 
 
 # ---- settle window ---------------------------------------------------------
 
 
-def test_settle_window_suppresses_sag_then_still_scene_is_quiet():
+def test_settle_does_not_blend_background_into_the_new_view():
+    """Frames seen during settle must not become the new background
+    via EMA. Only the first post-settle frame hard-seeds."""
     gate = wm.WaveMotionGate()
-    base = _still(value=70)
-    # Seed on the pre-torque-off view, then the head sags after release.
-    assert gate.has_motion(base, now=10.0) is False
+    dark = _still(value=40)
+    bright = _still(value=200)
+    gate.has_motion(dark, now=10.0)
     gate.begin_settle(now=10.0, duration_s=2.5)
-    sag_hits = 0
-    for i in range(1, 6):
-        if gate.has_motion(_sag_frame(base, i), now=10.0 + 0.3 * i):
-            sag_hits += 1
-    assert sag_hits == 0, "stage 1 must not trigger during the settle window"
-    # After settle, the last sagged view is the still scene.
-    parked = _sag_frame(base, 5)
-    assert gate.has_motion(parked, now=13.0) is False
-    assert gate.has_motion(parked.copy(), now=13.2) is False
+    for i in range(5):
+        assert gate.has_motion(bright, now=10.1 + 0.4 * i) is False
+    # Still settling: background is the old (dark) one if it exists.
+    assert gate.background is not None
+    # After settle: hard seed from bright, then still bright is quiet.
+    assert gate.has_motion(bright, now=12.6) is False
+    assert gate.has_motion(bright.copy(), now=12.8) is False
+    assert gate.has_motion(_hand_block(bright), now=13.0) is True
 
 
-def test_hand_triggers_on_the_next_tick_after_settle():
+def test_hand_triggers_on_the_next_tick_after_reseed():
     gate = wm.WaveMotionGate()
     base = _still(value=50)
     gate.has_motion(base, now=1.0)
     gate.begin_settle(now=1.0, duration_s=1.0)
     gate.has_motion(base, now=1.4)
-    assert gate.has_motion(base, now=2.1) is False
+    assert gate.has_motion(base, now=2.1) is False      # re-seed
     assert gate.has_motion(_hand_block(base), now=2.2) is True
 
 
-def test_zero_settle_does_not_block():
+def test_zero_settle_reseeds_immediately_then_can_trigger():
     gate = wm.WaveMotionGate()
     base = _still()
     gate.has_motion(base, now=5.0)
     gate.begin_settle(now=5.0, duration_s=0.0)
+    assert gate.has_motion(base, now=5.0) is False      # immediate re-seed
     assert gate.has_motion(_hand_block(base), now=5.0) is True
 
 
-# ---- adaptive noise floor --------------------------------------------------
+# ---- stuck-motion re-seed --------------------------------------------------
 
 
-def test_adaptive_floor_skips_still_scene_above_fixed_thresh():
-    """Salt flicker changes >2% of pixels (fires the #84 fixed thresh)
-    but is still-scene noise: after the floor warms up, skip it."""
-    rng = np.random.default_rng(193)
-    base = _still(value=90)
+def test_stuck_motion_with_no_person_reseeds():
     gate = wm.WaveMotionGate()
-    gate.has_motion(base, now=1.0)                  # seed
-    hits = 0
-    n = 24
-    for i in range(n):
-        if gate.has_motion(_salt_flicker(base, 0.06, rng), now=2.0 + i,
-                           thresh=0.02, noise_k=2.0):
-            hits += 1
-    assert hits / n <= 0.20, f"still-scene flicker ran motion on {hits}/{n}"
-    assert gate.last_effective_thresh >= 0.02
-    assert gate.last_frac > 0
+    dark = _still(value=40)
+    bright = _still(value=200)
+    gate.has_motion(dark, now=1.0)
+    assert gate.has_motion(bright, now=2.0) is True
+    assert gate.reseed_if_stuck(2.0, person=False, duration_s=8.0) is False
+    assert gate.reseed_if_stuck(6.0, person=False, duration_s=8.0) is False
+    assert gate.reseed_if_stuck(10.1, person=False, duration_s=8.0) is True
+    assert gate.background is None
+    assert gate.has_motion(bright, now=10.2) is False
+    assert gate.has_motion(bright.copy(), now=10.3) is False
 
 
-def test_person_still_triggers_in_one_tick_with_warm_floor():
-    rng = np.random.default_rng(293)
-    base = _still(value=90)
+def test_stuck_motion_does_not_reseed_when_person_seen():
     gate = wm.WaveMotionGate()
-    gate.has_motion(base, now=1.0)
-    for i in range(8):
-        gate.has_motion(_salt_flicker(base, 0.05, rng), now=2.0 + i,
-                        thresh=0.02, noise_k=2.0)
-    assert gate.has_motion(_person_block(base), now=20.0,
-                           thresh=0.02, noise_k=2.0) is True
+    dark = _still(value=40)
+    bright = _still(value=200)
+    gate.has_motion(dark, now=1.0)
+    gate.has_motion(bright, now=2.0)
+    gate.reseed_if_stuck(2.0, person=False, duration_s=8.0)
+    assert gate.reseed_if_stuck(20.0, person=True, duration_s=8.0) is False
+    assert gate.background is not None
+    assert gate.has_motion(bright, now=21.0) is True    # still the stale offset
+
+
+def test_still_scene_clears_stuck_timer():
+    gate = wm.WaveMotionGate()
+    gate.has_motion(_still(), now=1.0)
+    gate.reseed_if_stuck(2.0, person=False, duration_s=8.0)
+    gate.note_still()
+    assert gate.stuck_since is None
 
 
 def test_last_frac_and_effective_thresh_are_numbers():
@@ -150,7 +140,7 @@ def test_last_frac_and_effective_thresh_are_numbers():
     assert isinstance(gate.last_frac, float)
     assert isinstance(gate.last_effective_thresh, float)
     assert gate.last_frac >= 0.0
-    assert gate.last_effective_thresh >= wm.DEFAULT_DIFF_THRESH
+    assert gate.last_effective_thresh == pytest.approx(wm.DEFAULT_DIFF_THRESH)
 
 
 # ---- knobs -----------------------------------------------------------------
@@ -158,22 +148,17 @@ def test_last_frac_and_effective_thresh_are_numbers():
 
 def test_defaults_are_documented_and_sane():
     assert wm.DEFAULT_SETTLE_S == pytest.approx(2.5)
-    assert wm.DEFAULT_NOISE_K == pytest.approx(2.0)
-    assert 0.05 <= wm.DEFAULT_FLOOR_ALPHA <= 0.25
+    assert wm.DEFAULT_RESEED_S == pytest.approx(8.0)
     assert wm.settle_s() == pytest.approx(2.5)
-    assert wm.noise_k() == pytest.approx(2.0)
+    assert wm.reseed_s() == pytest.approx(8.0)
 
 
 def test_knobs_read_env_then_user_settings(monkeypatch):
     monkeypatch.setenv("REACHY_WAVE_SETTLE_S", "4")
-    monkeypatch.setenv("REACHY_WAVE_NOISE_K", "3.5")
-    monkeypatch.setenv("REACHY_WAVE_FLOOR_ALPHA", "0.2")
+    monkeypatch.setenv("REACHY_WAVE_RESEED_S", "12")
     assert wm.settle_s() == pytest.approx(4.0)
-    assert wm.noise_k() == pytest.approx(3.5)
-    assert wm.floor_alpha() == pytest.approx(0.2)
+    assert wm.reseed_s() == pytest.approx(12.0)
     us.set_value("wave_settle_s", 1.25)
-    us.set_value("wave_noise_k", 1.5)
-    us.set_value("wave_floor_alpha", 0.08)
+    us.set_value("wave_reseed_s", 6.0)
     assert wm.settle_s() == pytest.approx(1.25)
-    assert wm.noise_k() == pytest.approx(1.5)
-    assert wm.floor_alpha() == pytest.approx(0.08)
+    assert wm.reseed_s() == pytest.approx(6.0)
