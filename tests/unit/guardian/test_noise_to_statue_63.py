@@ -13,9 +13,9 @@ from reachy_subconscious_expression_app.behaviours import estop_latch, sleep_loc
 from reachy_subconscious_expression_app.core import user_settings
 from reachy_subconscious_expression_app.core.queue import DesiresQueue
 from reachy_subconscious_expression_app.audio import night_volume
-from reachy_subconscious_expression_app.guard import noise_wake
-from reachy_subconscious_expression_app.guard import orchestrator as orch
-from reachy_subconscious_expression_app.guard.noise_wake import (
+from reachy_subconscious_expression_app.guardian import noise_wake
+from reachy_subconscious_expression_app.guardian import orchestrator as orch
+from reachy_subconscious_expression_app.guardian.noise_wake import (
     NoiseWakeConfig, NoiseWakePolicy, read_ambient)
 from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
 from reachy_subconscious_expression_app.subconscious.state_machine import (

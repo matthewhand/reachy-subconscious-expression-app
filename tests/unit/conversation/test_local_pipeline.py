@@ -8,10 +8,13 @@ import json
 import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from fastrtc import AdditionalOutputs
 import httpx
 import numpy as np
 import pytest
+
+pytest.importorskip("fastrtc")
+
+from fastrtc import AdditionalOutputs
 
 from reachy_subconscious_expression_app.conversation.local_pipeline import (
     LocalPipelineHandler,

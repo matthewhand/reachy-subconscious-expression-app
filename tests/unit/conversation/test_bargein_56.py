@@ -18,6 +18,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+pytest.importorskip("fastrtc")
+
 from reachy_subconscious_expression_app.conversation import local_pipeline as lp
 from reachy_subconscious_expression_app.conversation import onboard_stt
 from reachy_subconscious_expression_app.core import cpu_budget

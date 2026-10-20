@@ -66,6 +66,11 @@ reachy_subconscious_expression_app = ["webui/templates/**/*.html", "webui/static
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "hardware: needs the robot SDK (reachy_mini / conversation / dances)",
+    "needs_models: needs on-disk model files (wake-word tflite, YOLO weights)",
+    "needs_clips: needs recorded motion clips or robot mesh assets",
+]
 # Ensure repo root is on sys.path so `from tests.webui...` / `from tests.unit...`
 # work under every pytest import mode and when cwd is not the project root.
 # Without this, import-mode=prepend only puts the test file's directory on
