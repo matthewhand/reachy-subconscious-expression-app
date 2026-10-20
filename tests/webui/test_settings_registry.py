@@ -69,6 +69,20 @@ def test_snapshot_shape_and_defaults():
     assert aus["fields"][1]["enabled_by"] == "enabled"   # idle_s gated on enabled
 
 
+def test_slack_unprefixed_setting_default_and_roundtrip():
+    s = reg.by_key("slack_unprefixed")
+    assert s is not None
+    assert s.section == "integrations"
+    assert s.get() == {"mode": "classify"}
+    assert [f.name for f in s.fields] == ["mode"]
+    assert s.fields[0].options == ["classify", "ignore"]
+    assert s.put({"mode": "ignore"})[0] is True
+    assert s.get() == {"mode": "ignore"}
+    assert s.put({"mode": "bogus"})[0] is False
+    assert s.get() == {"mode": "ignore"}
+    assert s.put({"mode": "classify"})[0] is True
+
+
 def test_guard_settings_in_snapshot_with_defaults():
     snap = reg.snapshot()
     keys = [s["key"] for s in snap]
@@ -608,7 +622,7 @@ def test_section_assignment_is_the_documented_mapping():
         "notify_intro_pool", "boot_announce", "notify_expression", "idle_mode",
         "active_mode", "wave_to_chat", "micro_expr_mood",
     }
-    assert by_section["integrations"] == {"mcp_in_conversation"}
+    assert by_section["integrations"] == {"mcp_in_conversation", "slack_unprefixed"}
     assert by_section["display"] == {"hud_2d", "topbar_thumb"}
 
 

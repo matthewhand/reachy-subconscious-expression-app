@@ -5953,29 +5953,14 @@ class Guardian:
                     log.debug("active-mode deep LLM stage failed (non-fatal)", exc_info=True)
 
     def _try_post_active_slack(self, jpeg: bytes, *, labels: list, desc: str) -> None:
-        """Post image + description to Slack for active detection (best effort).
-        Respects the post_detections config like guard.
+        """Active-mode detections do not post camera images to Slack.
+
+        Camera frames go to Slack only for guard-mode intruder detections
+        (issue #99). Kept as a no-op so the active-mode caller stays
+        unchanged; ``post_detections`` outside guard mode posts nothing
+        visual.
         """
-        try:
-            from .integrations.slack import config as slack_cfg, SlackClient, _secret, KEY_BOT_TOKEN
-            cfg = slack_cfg()
-            if not cfg.get("post_detections"):
-                return
-            channel = cfg.get("channel_id")
-            if not channel:
-                return
-            client = SlackClient(_secret(KEY_BOT_TOKEN))
-            caption = f"*Active mode detected:* {desc} ({', '.join(labels)})"
-            res = client.upload_file(
-                channel, data=jpeg,
-                filename="reachy-active-detection.jpg",
-                title="Active mode detection",
-                initial_comment=caption,
-            )
-            if not res.get("ok"):
-                log.debug("active slack upload not ok: %s", res.get("error"))
-        except Exception:
-            log.debug("active slack post failed (non-fatal)", exc_info=True)
+        return
 
     def _read_noise_class(self) -> "str | None":
         """The live ambient-noise band ('silent'..'very_loud'), or None if the

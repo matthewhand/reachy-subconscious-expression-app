@@ -344,8 +344,10 @@
          style="margin-top:20px;border-top:1px solid var(--border,#333);padding-top:14px">
       <h4 style="margin:0 0 4px">Monitor channels (incoming)</h4>
       <p class="muted" style="font-size:11px;margin:0 0 8px">
-        Watch selected channels for new messages — reachy decides whether to
-        notify you (relevance + quiet hours still apply). Needs a bot token with
+        Watch selected channels for new messages. A line starting with
+        <code>NOTIFICATION:</code> is always announced (prefix stripped);
+        other messages follow the Slack unprefixed setting (classify or
+        ignore). Quiet hours still apply. Needs a bot token with
         <code>channels:read</code> + <code>channels:history</code> and the bot
         invited to the channel. Only messages that arrive AFTER you switch a
         channel on are considered (no backlog replay).

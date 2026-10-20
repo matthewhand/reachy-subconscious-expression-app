@@ -1,10 +1,10 @@
 """M95 — Slack integration: categorisation event → channel post.
 
 When enabled, each NEW categorised utterance (from the dispatcher) is posted to
-a Slack channel: a one-line analysis summary (intent / primitives / intensity /
-truncated heard text) plus a deep link back to the WebUI ``/diary``, with an
-animated GIF assembled from the last N guard-gallery frames attached when
-available.
+a Slack channel as a one-line analysis summary (intent / primitives / intensity /
+truncated heard text) plus a deep link back to the WebUI ``/diary``. Utterance
+summaries are text only — no gallery GIF. Camera images (detection frames)
+post only when guard mode detects an intruder and ``post_detections`` is on.
 
 Config & secret model
 ---------------------
@@ -116,6 +116,9 @@ def _pick(file_cfg: dict, file_key: str, env_var: str, default):
 
 
 _DETECTION_FILTER_MODES = ("off", "whitelist", "blacklist")
+VALID_UNPREFIXED = ("classify", "ignore")
+DEFAULT_UNPREFIXED = "classify"
+ENV_UNPREFIXED = "REACHY_SLACK_UNPREFIXED"
 
 
 def config() -> dict:
@@ -136,6 +139,13 @@ def config() -> dict:
         if isinstance(raw_labels, list) else []
     )
 
+    raw_unprefixed = str(
+        _pick(f, "slack_unprefixed", ENV_UNPREFIXED, DEFAULT_UNPREFIXED) or ""
+    ).strip().lower()
+    slack_unprefixed = (
+        raw_unprefixed if raw_unprefixed in VALID_UNPREFIXED else DEFAULT_UNPREFIXED
+    )
+
     return {
         "enabled": enabled,
         "channel_id": channel_id,
@@ -143,6 +153,7 @@ def config() -> dict:
         "post_detections": post_detections,
         "detection_filter_mode": detection_filter_mode,
         "detection_filter_labels": detection_filter_labels,
+        "slack_unprefixed": slack_unprefixed,
     }
 
 
@@ -150,7 +161,8 @@ def set_config(*, enabled: bool | None = None, channel_id: str | None = None,
                public_base_url: str | None = None,
                post_detections: bool | None = None,
                detection_filter_mode: str | None = None,
-               detection_filter_labels: list[str] | None = None) -> dict:
+               detection_filter_labels: list[str] | None = None,
+               slack_unprefixed: str | None = None) -> dict:
     """WebUI write path for the plain (non-secret) config. Merges into the file
     override and returns the effective config."""
     d = _read_config_file()
@@ -169,6 +181,9 @@ def set_config(*, enabled: bool | None = None, channel_id: str | None = None,
         d["detection_filter_labels"] = [
             str(l).strip().lower() for l in detection_filter_labels if str(l).strip()
         ]
+    if slack_unprefixed is not None:
+        mode = str(slack_unprefixed).strip().lower()
+        d["slack_unprefixed"] = mode if mode in VALID_UNPREFIXED else DEFAULT_UNPREFIXED
     _write_config_file(d)
     return config()
 
@@ -496,11 +511,17 @@ class SlackClient:
 
     def channel_history(self, channel: str, *, oldest: str = "",
                         limit: int = 50) -> dict:
-        """conversations.history — real user messages in ``channel`` newer than
-        ``oldest`` (a Slack ts; empty = most recent page). Skips subtype/system
-        and bot messages (incl. our own posts). Returns ``{"ok": True,
-        "messages": [{ts, user, text}, ...]}`` oldest→newest, or an error dict.
-        Needs ``channels:history`` (+ ``groups:history`` for private)."""
+        """conversations.history — messages in ``channel`` newer than
+        ``oldest`` (a Slack ts; empty = most recent page).
+
+        Human and bot/agent posts are returned (named via ``username`` /
+        ``bot_profile``). System subtypes (joins/leaves) are omitted from
+        ``messages`` but still counted in ``latest_ts`` so the monitor cursor
+        can advance past a bot-only or subtype-only page. Returns
+        ``{"ok": True, "messages": [...], "latest_ts": str}`` oldest→newest,
+        or an error dict. Needs ``channels:history`` (+ ``groups:history``
+        for private).
+        """
         payload = {"channel": channel, "limit": str(limit)}
         if oldest:
             payload["oldest"] = oldest
@@ -508,16 +529,26 @@ class SlackClient:
         if not res.get("ok"):
             return res
         msgs = []
+        latest_ts = ""
         for m in res.get("messages", []):
-            if m.get("subtype") or m.get("bot_id"):
-                continue  # joins/leaves/system/bot posts (incl. ours)
+            ts = str(m.get("ts", "") or "")
+            if ts and (not latest_ts or _ts_newer(ts, latest_ts)):
+                latest_ts = ts
+            if m.get("subtype"):
+                continue  # joins/leaves/system — still counted in latest_ts
+            profile = m.get("bot_profile") or {}
+            if not isinstance(profile, dict):
+                profile = {}
             msgs.append({
-                "ts": m.get("ts", ""),
-                "user": m.get("user", ""),
-                "text": m.get("text", ""),
+                "ts": ts,
+                "user": m.get("user", "") or "",
+                "text": m.get("text", "") or "",
+                "bot_id": m.get("bot_id", "") or "",
+                "username": m.get("username", "") or "",
+                "bot_profile": profile,
             })
         msgs.reverse()  # Slack returns newest→oldest; hand back oldest→newest
-        return {"ok": True, "messages": msgs}
+        return {"ok": True, "messages": msgs, "latest_ts": latest_ts}
 
     def users_info(self, user_id: str) -> dict:
         """users.info — return ``{"ok": True, "display_name": str}`` for a
@@ -549,6 +580,24 @@ class SlackClient:
         }
         return self._api_post("users.profile.set",
                               {"profile": json.dumps(profile)}, as_form=True)
+
+
+def _ts_newer(a: str, b: str) -> bool:
+    """True iff Slack ts ``a`` is strictly newer than ``b``."""
+    try:
+        return float(a) > float(b)
+    except (TypeError, ValueError):
+        return str(a) > str(b)
+
+
+def _guard_mode_engaged() -> bool:
+    """True iff the guardian currently publishes guard_mode_engaged."""
+    try:
+        from ..core import live_contracts
+        snap = live_contracts.read_guardian_state()
+        return bool(isinstance(snap, dict) and snap.get("guard_mode_engaged") is True)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # --- detection image helpers -----------------------------------------------
@@ -642,6 +691,7 @@ class SlackIntegration(Integration):
             "post_detections": cfg["post_detections"],
             "detection_filter_mode": cfg["detection_filter_mode"],
             "detection_filter_labels": cfg["detection_filter_labels"],
+            "slack_unprefixed": cfg["slack_unprefixed"],
         })
         return base
 
@@ -682,33 +732,21 @@ class SlackIntegration(Integration):
             log.warning("slack: on_event raised (swallowed)", exc_info=True)
 
     def _on_categorisation_event(self, event: dict) -> None:
-        """Post one categorised utterance to the channel, with GIF/still if available."""
+        """Post one categorised utterance as text only (no gallery GIF)."""
         cfg = config()
         channel = cfg["channel_id"]
         summary = build_summary(event, base_url=cfg["public_base_url"])
-        client = self._client()
-
-        payload, kind = assemble_animation(_latest_frames(_anim_frames()))
-        if payload is None or kind == "none":
-            res = client.post_message(channel, summary)
-        else:
-            filename = "reachy.gif" if kind == "gif" else "reachy.jpg"
-            res = client.upload_file(
-                channel, data=payload, filename="reachy.gif" if kind == "gif" else "reachy.jpg",
-                title="Reachy — recent frames", initial_comment=summary,
-            )
-            if not res.get("ok"):
-                # Files API is flakier than chat.postMessage; degrade gracefully.
-                log.warning("slack: upload failed (%s) — falling back to text",
-                            res.get("error"))
-                res = client.post_message(channel, summary)
+        res = self._client().post_message(channel, summary)
         if not res.get("ok"):
             log.warning("slack: post failed (swallowed): %s", res.get("error"))
 
     def _on_detection_event(self, event: dict) -> None:
-        """Post a detection frame JPEG to the channel when post_detections is on."""
+        """Post a detection frame JPEG only for guard-mode intruder hits."""
         cfg = config()
         if not cfg.get("post_detections"):
+            return
+        if not _guard_mode_engaged():
+            log.debug("slack: detection skipped — guard mode not engaged")
             return
 
         labels: list[str] = event.get("labels") or []
