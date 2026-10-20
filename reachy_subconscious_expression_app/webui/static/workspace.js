@@ -100,7 +100,7 @@ function esl(n){return n==null?'':n;}
 
 /* ---- live data cache ---- */
 var D={state:null,transcript:[],events:[],lanes:{moves:true,sense:true,say:true,tools:false},evVer:0,
- vol:null,listening:null,chatOn:null,cam:null,sfx:null,obj:null,wake:null,auth:true,net:true,offset:0,
+ vol:null,listening:null,chatOn:null,cam:null,dash:null,sfx:null,obj:null,wake:null,auth:true,net:true,offset:0,
  firstOk:false,seen:{},changed:{},busy:{},toast:null,camOn:false,camErr:null};
 function nowS(){return Date.now()/1000+D.offset;}
 function api(path,opts){
@@ -127,7 +127,9 @@ function modeInfo(){var g=G();
  if(s==='SLEEPING')return {k:'sleep',l:g.sleep_locked?'Sleep · locked':'Sleep',face:'Sleeping',dot:'warn'};
  if(s==='LISTENING'||s==='THINKING'||s==='SPEAKING')return {k:'chat',l:'Chat',face:s==='SPEAKING'?'Speaking':(s==='THINKING'?'Thinking':'Listening'),dot:'ok'};
  if(s==='MUTED')return {k:'muted',l:'Muted',face:'Muted',dot:'warn'};
- if(s==='IDLE')return {k:'awake',l:'Awake',face:'Awake',dot:'ok'};
+ if(s==='IDLE'){
+  var rest=((D.state.subconscious)||{}).motors_at_rest===true;
+  return rest?{k:'rest',l:'Rest',face:'Rest',dot:'warn'}:{k:'statue',l:'Statue',face:'Statue',dot:'ok'};}
  return {k:'unknown',l:'Unknown',face:'Unknown',dot:'warn'};}
 function wakeText(){var g=G();
  if(!D.state)return '—';
@@ -307,9 +309,10 @@ function rtCardHTML(){
 }
 function ctlHTML(){
  var mi=modeInfo();var g=G();
- var modes=[['moon','Sleep','mode:sleep',mi.k==='sleep'],['message-square','Chat','mode:chat',mi.k==='chat'],['person-standing','Statue','mode:statue',false],['sparkles','Animated','mode:animated',false],['shield','Guard','mode:guard',mi.k==='guard']];
+ var restOff=!!(g.sleep_locked||g.motor_estop);
+ var modes=[['moon','Sleep','mode:sleep',mi.k==='sleep',null],['person-standing','Rest','mode:rest',mi.k==='rest',restOff?' disabled title="Refused under lock or e-stop"':''],['person-standing','Statue','mode:statue',mi.k==='statue',null],['message-square','Chat','mode:chat',mi.k==='chat',null],['sparkles','Animated','mode:animated',false,null],['shield','Guard','mode:guard',mi.k==='guard',null]];
  var h='<div class="card span2"><div class="lbl"><span>Mode</span><span class="lk">'+ic(g.sleep_locked?'lock':'lock-open','s')+'Sleep lock '+(g.sleep_locked?'on':'off')+'</span></div><div class="modes" data-modes>'+
-  modes.map(function(m){return btnOn(0,m[1],m[0],m[2],m[3]);}).join('')+'</div><div class="note">'+(g.sleep_locked?'Locked: say a wake word, then “unlock sleep”, or tap Chat.':'Tap a mode to switch. Voice works too: “go to sleep”, “okay nabu”.')+'</div></div>';
+  modes.map(function(m){return btnOn(0,m[1],m[0],m[2],m[3],m[4]);}).join('')+'</div><div class="note">'+(g.sleep_locked?'Locked: say a wake word, then “unlock sleep”, or tap Chat.':'Tap a mode to switch. Voice works too: “go to sleep”, “okay nabu”.')+'</div></div>';
  h+='<div class="card"><div class="lbl"><span>Toggles</span></div><div class="togs">'+
   btnOn(0,'Allow chat','message-square','tog:chat',D.chatOn==null?null:!!D.chatOn)+
   btnOn(0,'Webcam','camera','tog:webcam',D.cam==null?null:!!(D.cam&&D.cam.enabled))+
@@ -324,16 +327,51 @@ function ctlHTML(){
  return h;
 }
 function bodyCtl(){return '<div class="ctl" data-live="ctl">'+ctlHTML()+'</div>';}
+function _n(v,d){if(typeof v!=='number'||v!==v)return '—';var n=d==null?2:d;var s=v.toFixed(n);if(n>0)s=s.replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');return s;}
 function camHud(){
- var c=D.cam;var pills='<span class="pill">'+ic('camera','s')+(c?('stream '+(c.enabled?'on':'off')):'stream —')+'</span>';
+ var d=D.dash,mi=modeInfo();
+ var mode=(d&&d.mode&&d.mode.label)||mi.l;
+ var torque=(d&&d.mode&&d.mode.torque)!=null?d.mode.torque:(motorsShort()||'—');
+ var pills='<span class="pill" data-testid="cam-mode">'+ic('radio','s')+esc(mode)+'</span>';
+ pills+='<span class="pill" data-testid="cam-torque">tq '+esc(torque)+'</span>';
+ var c=D.cam;pills+='<span class="pill">'+ic('camera','s')+(c?('stream '+(c.enabled?'on':'off')):'stream —')+'</span>';
  if(c&&c.rtsp_running)pills+='<span class="pill">rtsp up</span>';
  return pills+(D.camOn?'<span class="pill live">live</span>':'');
+}
+function camDash(){
+ var d=D.dash;
+ if(!d)return '<div class="cd-sec" data-testid="cam-dash">…</div>';
+ var p=d.peek||{},w=d.wave||{},k=(w.knobs)||{},tr=d.tracking,sl=d.slack||{};
+ var h='<div class="cd-sec" data-testid="cam-peek"><span class="lbl">Peek</span>';
+ h+='<span>y '+esc(_n(p.yaw_deg,1))+' · p '+esc(_n(p.pitch_deg,1))+' · r '+esc(_n(p.roll_deg,1))+'</span>';
+ if(p.occluded===true)h+='<span class="pill warn">occ</span>';
+ else if(p.occluded===false)h+='<span class="pill">clear</span>';
+ h+='<span>unif '+esc(_n(p.bottom_uniformity,2))+'</span></div>';
+ h+='<div class="cd-sec" data-testid="cam-gate"><span class="lbl">Gate</span>';
+ if(w.parked)h+='<span class="pill warn">Sleep parks motion</span>';
+ h+='<span>t '+esc(w.stage1_ticks==null?'—':w.stage1_ticks)+' · m '+esc(w.stage1_motion==null?'—':w.stage1_motion)+'</span>';
+ h+='<span>pose '+esc(w.pose_runs==null?'—':w.pose_runs)+' · skip '+esc(w.diff_skips==null?'—':w.diff_skips);
+ if(w.skip_pct!=null)h+=' ('+esc(_n(w.skip_pct,0))+'%)</span>';else h+='</span>';
+ h+='<span>Δ '+esc(_n(w.stage1_diff_mean,3))+'/'+esc(_n(w.stage1_diff_max,3))+' vs '+esc(_n(w.stage1_thresh!=null?w.stage1_thresh:k.wave_diff_thresh,3))+'</span>';
+ if(w.settle===true||w.settle==='settle')h+='<span class="pill">settle</span>';
+ if(w.reseed===true||w.reseed==='reseed')h+='<span class="pill">reseed</span>';
+ h+='<span>th '+esc(_n(k.wave_diff_thresh,3))+' · set '+esc(_n(k.wave_settle_s,1))+'s · rs '+esc(_n(k.wave_reseed_s,0))+'s</span></div>';
+ if(tr){h+='<div class="cd-sec" data-testid="cam-track"><span class="lbl">Track</span>';
+  if(tr.track_fine_band_deg!=null)h+='<span>fine '+esc(_n(tr.track_fine_band_deg,0))+'°</span>';
+  if(tr.track_torso_share!=null)h+='<span>share '+esc(_n(tr.track_torso_share,2))+'</span>';
+  if(tr.track_torso_speed_deg!=null)h+='<span>spd '+esc(_n(tr.track_torso_speed_deg,0))+'°</span>';
+  if(tr.track_head_recenter_deg!=null)h+='<span>rec '+esc(_n(tr.track_head_recenter_deg,0))+'°</span>';
+  h+='</div>';}
+ h+='<div class="cd-sec" data-testid="cam-slack"><span class="lbl">Slack</span><span>img '+(sl.images==='on'?'on':'off')+'</span>';
+ if(sl.pending)h+='<span class="pill">pending</span>';
+ h+='</div>';
+ return h;
 }
 function camFoot(){
  return ic('camera')+'<span>'+(D.camOn?(D.camErr?'No video: '+esc(D.camErr):'Live view'):'Live view is off — it starts only when you ask')+'</span><button class="btn" data-do="cam:view">'+ic(D.camOn?'x':'crosshair','s')+(D.camOn?'Stop view':'Show live view')+'</button>';
 }
 function bodyCam(){
- return '<div class="camwrap cam"><div class="camslot" data-camslot></div><div class="camhud" data-live="camhud">'+camHud()+'</div><div class="camfoot" data-live="camfoot">'+camFoot()+'</div></div>';
+ return '<div class="camwrap cam"><div class="camslot" data-camslot><div class="camph" data-testid="cam-placeholder" aria-hidden="true">cam</div></div><div class="camhud" data-live="camhud">'+camHud()+'</div><div class="camdash" data-live="camdash" data-testid="cam-dash">'+camDash()+'</div><div class="camfoot" data-live="camfoot">'+camFoot()+'</div></div>';
 }
 var ORB_OPEN='<g fill="#1d1208"><ellipse cx="36" cy="46" rx="6.2" ry="8.4"/><ellipse cx="64" cy="46" rx="6.2" ry="8.4"/></g><g fill="#fff"><circle cx="38" cy="43" r="2"/><circle cx="66" cy="43" r="2"/></g><path d="M40 64 Q50 70 60 64" fill="none" stroke="#1d1208" stroke-width="2.4" stroke-linecap="round"/>';
 var ORB_SLEEP='<path d="M29 47 Q36 52 43 47 M57 47 Q64 52 71 47" fill="none" stroke="#1d1208" stroke-width="2.6" stroke-linecap="round"/><path d="M43 65 Q50 68 57 65" fill="none" stroke="#1d1208" stroke-width="2.2" stroke-linecap="round"/>';
@@ -571,6 +609,7 @@ function paintToast(){document.querySelectorAll('[data-live="toast"]').forEach(f
 function toast(m){D.toast={m:m,ts:Date.now()};paintToast();clearTimeout(toast._t);toast._t=setTimeout(paintToast,6200);}
 function paintCam(){
  document.querySelectorAll('[data-live="camhud"]').forEach(function(e){paintHTML(e,camHud());});
+ document.querySelectorAll('[data-live="camdash"]').forEach(function(e){paintHTML(e,camDash());});
  document.querySelectorAll('[data-live="camfoot"]').forEach(function(e){paintHTML(e,camFoot());});
 }
 function paintAll(){
@@ -596,7 +635,8 @@ function pollOnce(){
  var jobs=[
   jget('/state').then(function(j){D.state=j;D.net=true;D.firstOk=true;}),
   jget('/transcript?limit=40').then(function(j){D.transcript=(j&&j.events)||[];}),
-  jget('/events?since_s=70&limit=200').then(function(j){D.events=j.events||[];D.lanes=j.lanes_live||D.lanes;if(typeof j.ts_now==='number')D.offset=j.ts_now-Date.now()/1000;})
+  jget('/events?since_s=70&limit=200').then(function(j){D.events=j.events||[];D.lanes=j.lanes_live||D.lanes;if(typeof j.ts_now==='number')D.offset=j.ts_now-Date.now()/1000;}),
+  jget('/debug/camera_dash').then(function(j){D.dash=j;})
  ];
  if(slow)jobs=jobs.concat([
   jget('/audio/volume').then(function(j){D.vol=(j&&typeof j.volume_pct==='number')?Math.round(j.volume_pct):null;}),
@@ -627,6 +667,7 @@ function runCmd(cmd){
  var p,msg;
  switch(cmd){
   case 'mode:sleep':p=postReq('/sleep',{form:{reason:'workspace'}});msg='Sleep requested';break;
+  case 'mode:rest':p=postReq('/statue_rest',{form:{reason:'workspace'}});msg='Rest requested';break;
   case 'mode:chat':p=doWake(true,'chat');msg='Chat requested';break;
   case 'mode:statue':p=doWake(false,'statue');msg='Statue requested';break;
   case 'mode:animated':p=doWake(false,'animated');msg='Animated requested';break;

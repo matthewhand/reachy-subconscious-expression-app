@@ -257,6 +257,15 @@ def register(app) -> None:
             },
         })
 
+    @app.get("/debug/camera_dash", tags=["state"], dependencies=_FAMILY)
+    async def camera_dash_view() -> JSONResponse:
+        """Issue #100 — read-only Camera pane snapshot (numbers, no images)."""
+        from .. import camera_dash as dash
+        return JSONResponse(dash.build_camera_dash(
+            S._safe(S._state_guardian),
+            S._safe(S._state_subconscious),
+        ))
+
     # NOTE: no return annotations on the two response_model routes below —
     # the models live on the server module (S.*) which isn't resolvable from
     # this module's globals; `response_model=` carries the schema instead.
