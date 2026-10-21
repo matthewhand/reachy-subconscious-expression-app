@@ -597,15 +597,16 @@ class AmbientNoisePublisher:
         }
         cutoff = (now if now is not None else time.time()) - HISTORY_WINDOW_S
         with self._history_lock:
-            self._history.append(entry)
+            # Evict stale numeric rows first, then append. Pop only when
+            # ts is numeric and older than the window — a missing/None ts
+            # on a just-appended row must not be discarded (#144 Q).
             while self._history:
                 oldest_ts = self._history[0].get("ts")
-                if (
-                    isinstance(oldest_ts, (int, float))
-                    and oldest_ts >= cutoff
-                ):
-                    break
-                self._history.popleft()
+                if isinstance(oldest_ts, (int, float)) and oldest_ts < cutoff:
+                    self._history.popleft()
+                    continue
+                break
+            self._history.append(entry)
             # Snapshot under the same lock so the file we write matches
             # the deque a concurrent history_snapshot() reader would see.
             snapshot = list(self._history)

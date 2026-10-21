@@ -557,6 +557,24 @@ def test_history_ages_out_older_than_window(tmp_path, monkeypatch):
     assert [e["ts"] for e in rows] == [now - 300, now - 10]
 
 
+def test_history_keeps_entry_with_missing_ts(tmp_path, monkeypatch):
+    """A just-recorded row with ts=None must not be pruned on the same tick."""
+    monkeypatch.setattr(ambient_noise, "HISTORY_WINDOW_S", 600.0)
+    hist_p = tmp_path / "history.json"
+    pub = ambient_noise.AmbientNoisePublisher(
+        path=tmp_path / "ambient.json", sample_interval=99.0,
+        history_path=hist_p,
+    )
+    pub._record_history({
+        "ts": None, "rms_now": 0.05,
+        "classification": "quiet", "suppressed": False,
+    }, now=1_700_000_000.0)
+    kept = pub.history_snapshot()
+    assert len(kept) == 1
+    assert kept[0]["ts"] is None
+    assert _read_history_snapshot(hist_p) == kept
+
+
 def test_history_write_size_stable_after_window_fills(tmp_path, monkeypatch):
     """Once the window is full, each rewrite stays about the same size."""
     monkeypatch.setattr(ambient_noise, "HISTORY_WINDOW_S", 100.0)

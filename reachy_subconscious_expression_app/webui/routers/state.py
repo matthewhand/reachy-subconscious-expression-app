@@ -455,8 +455,9 @@ def register(app) -> None:
             ge=1, le=_AMBIENT_HISTORY_MAX_SINCE_S,
             description=(
                 "How far back to return samples, in seconds. Default 3600 (1 h),"
-                f" capped at {_AMBIENT_HISTORY_MAX_SINCE_S} (5 h — matches the"
-                " publisher's in-memory deque cap)."
+                f" request-capped at {_AMBIENT_HISTORY_MAX_SINCE_S} (5 h)."
+                " The publisher retains 1 h; a larger since_s still returns"
+                " those rows (it is a lower-bound filter, not a required span)."
             ),
         ),
     ) -> _AmbientHistoryResponse:
