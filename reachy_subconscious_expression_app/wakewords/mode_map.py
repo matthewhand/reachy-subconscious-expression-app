@@ -82,6 +82,33 @@ def normalize_wake_model(model: str) -> str:
         return "okay_nabu"
     return key
 
+
+def known_wake_model_names() -> set[str]:
+    """Catalog for /simulate/wake: disk models plus shipped ids/aliases.
+
+    ``list_models()`` can be empty in a checkout without the ``.tflite``
+    weights; ``okay_nabu`` and the persona wake ids still count.
+    """
+    names = {wakeword_registry.DEFAULT_WAKE}
+    names.update(_NABU_ALIASES)
+    names.update(DEFAULT_MODE_MAP)
+    try:
+        names.update(wakeword_registry.list_models())
+    except Exception:
+        log.debug("list_models failed while building wake catalog", exc_info=True)
+    try:
+        from ..identity.personas import WAKE_TO_PERSONA
+        names.update(WAKE_TO_PERSONA)
+    except Exception:
+        log.debug("persona catalog unavailable for wake names", exc_info=True)
+    return {normalize_wake_model(n) for n in names if n}
+
+
+def is_known_wake_model(model: str) -> bool:
+    """True for a real wake-word id (after nabu-alias normalisation)."""
+    key = normalize_wake_model(model)
+    return bool(key) and key in known_wake_model_names()
+
 # Built-in defaults (file entries override). Anything absent here routes to
 # expressive_chat. ``hey_home_assistant`` ships pointing at the (pending)
 # M65 ha_assist mode — until M65 lands the guardian stub falls back to

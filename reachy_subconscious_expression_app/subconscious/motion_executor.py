@@ -618,7 +618,7 @@ def _speak_only(desire: MotionDesire) -> MotionPlan | None:
         # Wake-cache fast path (M55.2): a pre-synthesised self-announce still
         # plays instantly even while paused. Keyed on the effective voice.
         cache_voice = eff_voice or _persona_voice_or_none()
-        if cache_voice and engine_id == "piper":
+        if cache_voice and engine_id in {"piper", "network"}:
             cached_bytes = _wake_cache.get_cached_wav(desire.announce_text, cache_voice)
             if cached_bytes is not None:
                 wav = _wake_cache.cache_path(desire.announce_text, cache_voice)
@@ -944,7 +944,7 @@ def _execute_desire_body(
             # = different waveform; falls through to live synth). The lookup
             # is keyed on the EFFECTIVE voice (persona map / resolve).
             cache_voice = eff_voice or _persona_voice_or_none()
-            if cache_voice and engine_id == "piper":
+            if cache_voice and engine_id in {"piper", "network"}:
                 cached_bytes = _wake_cache.get_cached_wav(
                     desire.announce_text, cache_voice,
                 )

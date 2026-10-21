@@ -155,6 +155,26 @@ def test_simulate_wake_500s_when_write_fails(client, write_fails):
     assert r.status_code == 500
 
 
+def test_simulate_wake_rejects_unknown_model(client, verbs):
+    """Issue #149: /simulate/wake accepted model=you; unknown names are 400."""
+    r = client.post("/simulate/wake", data={"model": "you"})
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert body["ok"] is False
+    assert "unknown" in body["error"].lower()
+    assert verbs == []
+
+
+def test_simulate_wake_still_accepts_okay_nabu_without_disk_models(
+        client, verbs, monkeypatch):
+    from reachy_subconscious_expression_app.wakewords import registry
+
+    monkeypatch.setattr(registry, "list_models", lambda *a, **k: {})
+    r = client.post("/simulate/wake", data={"model": "okay_nabu"})
+    assert r.status_code == 200, r.text
+    assert verbs == [(live_contracts.VERB_SIMULATE_WAKE, "okay_nabu")]
+
+
 # ---- /simulate/text -----------------------------------------------------------
 
 

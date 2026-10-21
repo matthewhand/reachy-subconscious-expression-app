@@ -715,6 +715,17 @@ def register(app) -> None:
         its first armed model."""
         try:
             arg = (model or "").strip() or None
+            if arg is not None:
+                from ...wakewords.mode_map import (
+                    is_known_wake_model,
+                    normalize_wake_model,
+                )
+                if not is_known_wake_model(arg):
+                    return JSONResponse(
+                        {"ok": False, "error": f"unknown wake model {arg!r}"},
+                        status_code=400,
+                    )
+                arg = normalize_wake_model(arg)
             ok = live_contracts.write_guardian_request(
                 live_contracts.VERB_SIMULATE_WAKE, arg=arg)
             if not ok:
