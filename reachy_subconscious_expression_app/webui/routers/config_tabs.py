@@ -796,7 +796,9 @@ def register(app) -> None:
                  "hint": "Check the URL, key, and model name; see the tts log "
                          "for the upstream error."},
                 status_code=502)
-        ok = await asyncio.to_thread(get_sink().play_blocking, wav)
+        def _play() -> bool:
+            return bool(get_sink().play_blocking(wav))
+        ok = await asyncio.to_thread(_play)
         return JSONResponse({"ok": bool(ok), "engine_id": "network"})
 
     # M99 — guard vision DEEP-PASS config (user-provided LLM-vision endpoint).
