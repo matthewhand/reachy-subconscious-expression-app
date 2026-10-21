@@ -577,6 +577,9 @@ def test_estop_persist_knob_off_ignores_the_file(env, monkeypatch):
 
 
 def test_unlocked_restart_boots_normally(env, monkeypatch):
+    # Deliberate wake/unlock inside the window must survive a restart —
+    # do not invent a scheduled lock from the clock alone.
+    night_volume.note_held_wake()
     boot.set_mode("statue")
     g, _hook, spawned = _run_boot(env, monkeypatch)
     assert g.state.current == State.IDLE

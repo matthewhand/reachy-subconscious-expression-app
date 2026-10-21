@@ -357,13 +357,13 @@
     }" x-init="load(true); poll = setInterval(() => load(false), 5000)"
      data-testid="night-volume-panel">
     <div class="setting-row__text">
-      <h3>Night-time volume</h3>
+      <h3>Sleep (quiet)</h3>
       <p class="muted" style="font-size:11px">
-        Dims the speaker to a low level during the night window (default
-        22:00 → 07:00 at 20 %) so late announcements don't wake the house,
-        then restores the pre-night day level in the morning. The window may
-        wrap midnight. Edits apply within a minute — no restart. On by
-        default.
+        One night window (default 22:00 → 07:00). When it starts, Reachy
+        goes to Sleep with the scheduled lock — silent, after chat or idle.
+        Speaker stays capped at the night level. When it ends the lock
+        clears; Reachy stays asleep until a normal wake. Same store as
+        Schedule. Edits apply within a minute.
       </p>
     </div>
     <div class="setting-row__controls">
@@ -377,7 +377,7 @@
       </div>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
         <input type="checkbox" x-model="enabled" data-testid="night-volume-enabled">
-        <span>Night-time volume</span>
+        <span>Sleep (quiet)</span>
       </label>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)"
              :style="!enabled ? 'opacity:0.5' : ''">
