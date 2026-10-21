@@ -92,13 +92,13 @@ class ServiceTracker:
             or os.environ.get("LOCAL_STT_PRIMARY")
             or "http://stt.example:9002/v1"
         )
-        stt_label = remote_stt.primary_label()
+        stt_label = remote_stt.display_stt_label(remote_stt.primary_label())
         self._register(
             "local_stt",
             f"Speech-to-Text ({stt_label})",
             "stt",
             stt_url,
-            f"{stt_label} STT endpoint",
+            f"{stt_label} endpoint",
         )
 
         # 4. LLM Backend / LiteLLM Proxy
@@ -309,11 +309,12 @@ class ServiceTracker:
         is_local_stack = conv_backend in ("local", "local_pipeline")
         if is_local_stack:
             from ..conversation import remote_stt
-            stt_label = remote_stt.primary_label()
+            stt_label = remote_stt.display_stt_label(remote_stt.primary_label())
+            fb_label = remote_stt.display_stt_label(remote_stt.fallback_label())
             stack_label = f"Local Pipeline ({stt_label} + LiteLLM + Breeze)"
             stack_desc = (
-                f"{stt_label} STT, LiteLLM, Breeze TTS "
-                f"(fallback {remote_stt.fallback_label()})"
+                f"{stt_label}, LiteLLM, Breeze TTS "
+                f"(fallback {fb_label})"
             )
         else:
             stack_label = "Hugging Face Realtime"

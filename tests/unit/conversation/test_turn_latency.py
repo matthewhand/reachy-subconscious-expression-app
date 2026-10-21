@@ -349,7 +349,8 @@ async def test_latency_stages_logged_for_a_full_turn(lp, caplog, monkeypatch):
     h._http_client = mock_client
 
     caplog.set_level(logging.INFO)
-    pcm = (np.zeros(16000, dtype=np.int16)).tobytes()
+    t = np.linspace(0, 40, 16000, endpoint=False)
+    pcm = (np.sin(2 * np.pi * t) * 8000).astype(np.int16).tobytes()
     await h._process_turn(pcm)
     joined = "\n".join(r.getMessage() for r in caplog.records)
     assert "stage=stt" in joined

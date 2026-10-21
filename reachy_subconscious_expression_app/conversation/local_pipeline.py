@@ -874,7 +874,15 @@ class LocalPipelineHandler(ConversationHandler):
         Whisper fallback URL (own timeout); on-board runs only if remote is
         empty, times out, or fails. ``onboard``: never touch the network.
         ``remote``: HTTP only.
+
+        Leading/trailing silence is trimmed (issue #121) before any backend
+        sees the clip. An all-silent clip returns empty text and skips STT.
         """
+        trimmed = remote_stt.trim_silence_wav(wav_bytes)
+        if not trimmed:
+            logger.info("Local pipeline STT: silent clip — skipped")
+            return ""
+        wav_bytes = trimmed
         mode = onboard_stt.stt_mode()
         backend = "none"
         result = ""
