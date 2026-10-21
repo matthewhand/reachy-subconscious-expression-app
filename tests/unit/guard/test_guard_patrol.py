@@ -422,6 +422,21 @@ def test_tracking_matches_only_the_tracked_label():
     assert all(t.label == "person" for t in rec.tracks)
 
 
+def test_tracking_keeps_lock_when_person_becomes_face():
+    """Haar face / body is the same person track (issue #40 / Q on #137)."""
+    person = FakeDetection("person", 0.9)
+    face = FakeDetection("face", 0.8)
+    ctrl, rec = make_controller(
+        frames=[[person], [face], [face]], track_lost_k=3
+    )
+    ctrl.step()
+    assert ctrl.tracking is True
+    ctrl.step()
+    ctrl.step()
+    assert ctrl.tracking is True
+    assert [t.label for t in rec.tracks] == ["person", "face", "face"]
+
+
 def test_returns_to_sweep_position_after_dropping_tracking():
     det = FakeDetection("person", 0.9)
     ctrl, rec = make_controller(frames=[[det], [], []], track_lost_k=2)
