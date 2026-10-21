@@ -345,10 +345,15 @@ kbd{font:600 10px var(--mono);padding:2px 6px;border-radius:5px;border:1px solid
 @container body (min-width:560px){.ctl{grid-template-columns:1fr 1fr}.ctl .span2{grid-column:1/-1}}
 @container body (max-height:520px) and (min-width:560px){.ctl .optional{display:none}}
 
-/* ---- camera (issue #107: contain the picture, never clip a stat row) ---- */
+/* ---- camera (issue #109: grow live tiles, hug content when off) ---- */
 .camwrap{position:absolute;inset:0;overflow:auto;display:flex;flex-direction:column;min-height:0;min-width:0}
-.camwrap.off{inset:0 0 auto 0;height:auto;max-height:100%}
+.camwrap.off{position:relative;inset:auto;width:100%;height:auto;max-height:none;overflow:visible}
 .camwrap.cam{border-radius:0}
+.grp.col > div:has(> .pane[data-p=cam] .camwrap.live){flex:0 0 250px!important;min-height:250px}
+.pane:has(.camwrap.live),.phone-pane:has(.camwrap.live){min-height:250px}
+.grp.col > div:has(> .pane[data-p=cam] .camwrap.off){flex:0 1 auto!important}
+.pane:has(.camwrap.off){flex:0 1 auto;align-self:flex-start;width:100%;min-width:0;min-height:0;max-height:100%}
+.pane:has(.camwrap.off) .pb{flex:0 0 auto;width:100%;height:auto;min-height:0;container:body/inline-size}
 .camwrap .box{left:auto;right:16%;top:18%;height:56%;aspect-ratio:3/4;width:auto}
 .camwrap .box b{top:0;left:0;border-radius:4px 0 5px 0;font-size:10px;padding:2px 6px}
 .camhud{position:static;flex:none;padding:8px 10px 4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;z-index:2}
@@ -378,9 +383,10 @@ kbd{font:600 10px var(--mono);padding:2px 6px;border-radius:5px;border:1px solid
   .camdash .cd-sec{padding:2px 6px;font-size:10px;gap:2px 6px}
   .camfoot{display:none}
 }
-@container body (max-height:280px){
-  .camwrap.live .camdash{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-}
+.camwrap.live .camdash{display:flex;flex-flow:row wrap;align-items:center;gap:4px;position:relative}
+.camwrap.live .camdash .cd-sec{flex:1 1 5.5rem}
+.cd-more{height:22px;font-size:10.5px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);margin-left:auto}
+.cd-pop{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:5;display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:10px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 94%,transparent);box-shadow:var(--shadow)}
 @container body (max-height:260px) and (min-width:360px){
   .camdash{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 }
