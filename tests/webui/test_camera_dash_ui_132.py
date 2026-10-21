@@ -43,9 +43,14 @@ def _open_live_any(p, cls, preset):
         from tests.webui.test_camera_dash_ui_105 import _click_live
         p.pg.wait_for_function("document.querySelector('[data-testid=cam-peek]')")
         _click_live(p)
-        p.pg.wait_for_function("window.D && D.camOn === true && document.querySelector('.camimg')")
         p.pg.wait_for_function(
-            "const i=document.querySelector('.camimg'); i && i.naturalWidth > 0")
+            "window.D && D.camOn === true && document.querySelector('.camimg')",
+            timeout=5000,
+        )
+        p.pg.wait_for_function(
+            "const i=document.querySelector('.camimg'); i && i.naturalWidth > 0",
+            timeout=5000,
+        )
         return
     _open_live(p, cls, preset)
 
@@ -80,7 +85,7 @@ def test_live_camera_column_inline_flex_wins(mk, monkeypatch, tmp_path):
     }""")
     assert info["ok"], info
     assert info["basis"] == "400px", info
-    assert info["height"] + 0.5 >= 250, info
+    assert info["height"] + 0.5 >= 390, info
     assert _no_overflow(p)
     assert p.errors == []
 

@@ -60,7 +60,8 @@ def test_inspector_keeps_motors_floor_beside_live_camera():
     js = WS_JS.read_text(encoding="utf-8")
     assert "min-height:250px" in css.replace(" ", "")
     start = js.index("function placeCamPop")
-    chunk = js[start:start + 280]
+    end = js.index("function paintCam", start)
+    chunk = js[start:end]
     assert "querySelectorAll" in chunk
     assert ".cd-pop" in chunk
 
