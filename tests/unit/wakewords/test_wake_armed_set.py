@@ -272,9 +272,9 @@ def test_poll_rearm_carries_pause_state_and_sensitivity(rearm_guardian):
 
 def test_poll_rearms_on_file_delete_back_to_defaults(rearm_guardian, monkeypatch):
     g = rearm_guardian
-    armed_set.set_armed(["okay_nabu"])
+    armed_set.set_armed(["hey_mycroft"])
     assert g._poll_wake_armed_set() is True
-    assert g.wake_models == ["okay_nabu"]
+    assert g.wake_models == ["hey_mycroft"]
     armed_set.armed_file().unlink()
     assert g._poll_wake_armed_set() is True
     assert g.wake_models == list(DEFAULT_WAKE_MODELS)

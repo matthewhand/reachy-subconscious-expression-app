@@ -362,7 +362,7 @@ class Guardian:
         # M67 — change-detection token for the armed-set file ((mtime_ns,
         # size) or None); baselined when the listener starts so a pre-boot
         # file doesn't trigger a spurious re-arm on the first tick.
-        self._wake_armed_sig: tuple[int, int] | None = None
+        self._wake_armed_sig: object | None = None
         # M67 — injectable listener factory so re-arm tests swap in a fake
         # without monkeypatching the module symbol.
         self._listener_factory = WakeWordListener
@@ -839,22 +839,51 @@ class Guardian:
         self._statue_camera_ts = now
         return True
 
+    def _sleeping(self) -> bool:
+        try:
+            return self.state.current == State.SLEEPING
+        except Exception:
+            return False
+
+    def _idle_rtsp_mode(self) -> bool:
+        """1 fps RTSP in Statue/Sleep unless chat or a live viewer is on."""
+        from ..behaviours import camera_stream
+        if camera_stream.live_view_active():
+            return False
+        conscious = getattr(self, "conscious", None)
+        if conscious is not None:
+            try:
+                if conscious.is_active():
+                    return False
+            except Exception:
+                pass
+        return bool(getattr(self, "_statue", False) or self._sleeping())
+
     def _reconcile_camera_stream(self, now: float | None = None) -> None:
         """Keep the operator camera stream alive without a WebUI tab.
 
         When the persistent stream toggle is on, publish a JPEG each tick
         (unless Guard already owns the camera) and keep the RTSP publisher
         matched to the toggle. In Statue, capture is capped at
-        STATUE_CAMERA_MAX_FPS (issue #82). Best-effort; never raises into
-        the poll loop.
+        STATUE_CAMERA_MAX_FPS (issue #82). RTSP re-publish drops to 1 fps
+        in Statue/Sleep (issue #111) and restores on wake, chat, or live
+        view. Sleep does not grab a new frame unless someone is watching.
+        Best-effort; never raises into the poll loop.
         """
         try:
             from ..behaviours import camera_stream
             on = camera_stream.enabled()
+            idle = self._idle_rtsp_mode()
+            camera_stream.set_publish_fps(
+                camera_stream.RTSP_IDLE_FPS if idle
+                else camera_stream.RTSP_ACTIVE_FPS
+            )
             camera_stream.ensure_publisher()
             if not on:
                 return
             if getattr(self, "_guard_mode_active", False):
+                return
+            if self._sleeping() and not camera_stream.live_view_active():
                 return
             if not self._statue_camera_due(now):
                 return
@@ -863,6 +892,19 @@ class Guardian:
                 live_contracts.write_camera_frame(jpeg)
         except Exception:
             log.debug("camera_stream reconcile failed", exc_info=True)
+
+    def _reconcile_idle_cpu(self) -> None:
+        """Apply or restore daemon idle knobs (issue #111). Best-effort."""
+        from ..core import daemon_idle
+        motors_off = False
+        svc = getattr(self, "_subconscious", None)
+        if svc is not None and getattr(svc, "motors_resting", None) is True:
+            motors_off = True
+        if motors_off and (getattr(self, "_statue", False) or self._sleeping()):
+            daemon_idle.apply_idle_control_rate()
+            daemon_idle.pause_idle_encoder()
+        elif not motors_off:
+            daemon_idle.restore_control_rate()
 
     def _reconcile_urgent_notify_wake(self) -> None:
         """If SLEEPING with a high/critical notify pending, stand and max volume.
@@ -917,7 +959,7 @@ class Guardian:
         """
         if self._wake_models_pinned or self._listener is None:
             return False
-        sig = wake_armed_set.file_signature()
+        sig = self._wake_config_sig()
         if sig == self._wake_armed_sig:
             return False
         self._wake_armed_sig = sig
@@ -927,6 +969,16 @@ class Guardian:
                      "set %s — listener kept", self.wake_models)
             return False
         return self._rearm_listener(new_models)
+
+    def _wake_config_sig(self) -> object:
+        """Armed-set file + user-setting wake_words (issue #111)."""
+        setting = None
+        try:
+            from ..core import user_settings
+            setting = user_settings.get("wake_words")
+        except Exception:
+            setting = None
+        return (wake_armed_set.file_signature(), setting)
 
     def _rearm_listener(self, new_models: list[str]) -> bool:
         """Swap the live listener for one armed with ``new_models``.
@@ -1636,7 +1688,7 @@ class Guardian:
             self._disarm_wake_word()
         # M67 — baseline the armed-set file signature AFTER the listener is
         # up so the poll below only reacts to changes made from now on.
-        self._wake_armed_sig = wake_armed_set.file_signature()
+        self._wake_armed_sig = self._wake_config_sig()
         if sleep_locked_boot:
             # Same resting setup sleep() does (minus the subconscious
             # teardown — it was never spawned): sensitivity curve + fade the
@@ -4257,6 +4309,12 @@ class Guardian:
             return False
         if getattr(svc, "motors_resting", None) is not True:
             return True
+        try:
+            from ..core import daemon_idle
+            daemon_idle.restore_control_rate()
+        except Exception:
+            log.debug("restore_control_rate before energise failed",
+                      exc_info=True)
         log.info("energise from rest (%s)", reason)
         try:
             svc.request_energize()
@@ -6516,6 +6574,10 @@ class Guardian:
                 self._reconcile_camera_stream()
             except Exception:
                 log.debug("camera_stream reconcile failed", exc_info=True)
+            try:
+                self._reconcile_idle_cpu()
+            except Exception:
+                log.debug("idle cpu reconcile failed", exc_info=True)
             try:
                 self._reconcile_urgent_notify_wake()
             except Exception:

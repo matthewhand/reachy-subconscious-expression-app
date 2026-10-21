@@ -476,11 +476,26 @@ class SubconsciousService:
         self._energize_req = threading.Event()
         # Live mirrors of the run() loop's torque bookkeeping, for the
         # guardian (read-only outside the motor thread).
-        self.motors_resting: bool | None = None
+        self._motors_resting: bool | None = None
+        self._watchdog = None
         self.statue_rested = False
         self.rested_on_shutdown = False
         self._compliant = False
         self._reachy = None  # set on start()
+
+    @property
+    def motors_resting(self) -> bool | None:
+        return self._motors_resting
+
+    @motors_resting.setter
+    def motors_resting(self, value: bool | None) -> None:
+        self._motors_resting = value
+        w = getattr(self, "_watchdog", None)
+        if w is not None and value is not None:
+            try:
+                w.set_motors_resting(bool(value))
+            except Exception:
+                log.debug("watchdog set_motors_resting failed", exc_info=True)
 
     def stop(self) -> None:
         self._stop.set()
@@ -782,7 +797,9 @@ class SubconsciousService:
                 watchdog = None
                 try:
                     watchdog = MotorWatchdog(reachy)
+                    self._watchdog = watchdog
                     reachy._subconscious_watchdog = watchdog  # type: ignore[attr-defined]
+                    watchdog.set_motors_resting(bool(self.motors_resting))
                     watchdog.start()
                 except Exception:
                     log.exception("motor watchdog failed to start (non-fatal; "

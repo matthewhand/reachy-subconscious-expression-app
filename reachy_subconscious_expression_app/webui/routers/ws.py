@@ -128,15 +128,21 @@ def register(app) -> None:
         try:
             while True:
                 jp = None
+                motors_off = False
                 try:
-                    from ...subconscious.motor_state import read_joint_positions
+                    from ...subconscious.motor_state import (
+                        read_joint_positions,
+                        read_state,
+                    )
                     jp = read_joint_positions()
+                    st = read_state()
+                    motors_off = bool(st and st.get("motors_at_rest"))
                 except Exception:
                     jp = None
                 await ws.send_json({
                     "ts": time.time(),
                     "joint_positions": jp,
                 })
-                await asyncio.sleep(interval)
+                await asyncio.sleep(1.0 if motors_off else interval)
         except WebSocketDisconnect:
             log.info("ws joints client disconnected")

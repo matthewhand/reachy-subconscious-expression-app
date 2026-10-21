@@ -40,6 +40,7 @@ key                         type      range / values    consumer
 ``track_torso_share``       float     0.3 .. 1          fraction of large yaw to torso
 ``track_torso_speed_deg``   float     2 .. 30           max body-yaw step per tick (°)
 ``track_head_recenter_deg`` float     1 .. 25           head re-centre rate (° / tick)
+``wake_words``              csv       model ids         armed wake-word list (issue #111)
 ==========================  ========  ================  ====================================
 
 Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
@@ -51,6 +52,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,7 +67,7 @@ ENV_FILE = "REACHY_USER_SETTINGS_FILE"
 
 @dataclass(frozen=True)
 class Spec:
-    kind: str                       # float | int | bool | enum
+    kind: str                       # float | int | bool | enum | csv
     lo: float | None = None
     hi: float | None = None
     choices: tuple[str, ...] = ()
@@ -117,6 +119,8 @@ ALLOWED: dict[str, Spec] = {
     "track_head_recenter_deg": Spec("float", 1.0, 25.0,
                                     doc="head re-centre rate while the torso "
                                         "takes over the offset (degrees/tick)"),
+    "wake_words": Spec("csv",
+                       doc="comma-separated wake-word model ids (okay_nabu, …)"),
 }
 
 _lock = threading.Lock()
@@ -150,6 +154,23 @@ def coerce(key: str, value: Any) -> Any:
         if v not in spec.choices:
             raise SettingError("Choose one of: " + ", ".join(spec.choices) + ".")
         return v
+    if spec.kind == "csv":
+        if isinstance(value, (list, tuple)):
+            raw_parts = [str(x) for x in value]
+        else:
+            raw_parts = str(value).split(",")
+        cleaned: list[str] = []
+        for part in raw_parts:
+            name = part.strip()
+            if not name:
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9_]+", name):
+                raise SettingError(f"'{name}' is not a wake-word name.")
+            if name not in cleaned:
+                cleaned.append(name)
+        if not cleaned:
+            raise SettingError("Tell me at least one wake word.")
+        return ",".join(cleaned)
     try:
         num = float(value)
     except (TypeError, ValueError):

@@ -18,6 +18,8 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..core.state_paths import persistent_path
@@ -29,9 +31,14 @@ CAMERA_STREAM_FILE: Path = persistent_path(
 
 RTSP_PORT_DEFAULT = 8554
 RTSP_PATH = "live"
+RTSP_IDLE_FPS = 1
+RTSP_ACTIVE_FPS = 5
 _PID_FILE = Path(os.environ.get("REACHY_RTSP_PID_FILE", "/tmp/reachy-rtsp.pid"))
 _lock = threading.Lock()
 _proc: subprocess.Popen | None = None
+_publish_fps = RTSP_ACTIVE_FPS
+_live_viewers = 0
+_live_view_until = 0.0
 
 
 def enabled() -> bool:
@@ -95,6 +102,63 @@ def publisher_running() -> bool:
         return False
 
 
+def publish_fps() -> int:
+    """Current RTSP re-publish rate (issue #111)."""
+    return _publish_fps
+
+
+def set_publish_fps(fps: int) -> bool:
+    """Set the RTSP re-publish rate. Restarts ffmpeg when the rate changes."""
+    global _publish_fps
+    try:
+        fps = int(fps)
+    except (TypeError, ValueError):
+        fps = RTSP_ACTIVE_FPS
+    fps = max(1, min(15, fps))
+    if fps == _publish_fps:
+        return False
+    _publish_fps = fps
+    if publisher_running():
+        stop_publisher()
+        start_publisher()
+    return True
+
+
+def live_view_active() -> bool:
+    """True while a WebUI MJPEG viewer is connected or a short lease is live."""
+    if _live_viewers > 0:
+        return True
+    return time.monotonic() < _live_view_until
+
+
+def note_live_view(ttl_s: float = 15.0) -> None:
+    """Keep the active RTSP rate for ``ttl_s`` after an explicit live view."""
+    global _live_view_until
+    try:
+        ttl_s = float(ttl_s)
+    except (TypeError, ValueError):
+        ttl_s = 15.0
+    _live_view_until = time.monotonic() + max(0.0, ttl_s)
+
+
+@contextmanager
+def live_viewer():
+    """Count one connected live viewer (MJPEG /camera/stream.mjpg)."""
+    global _live_viewers
+    _live_viewers += 1
+    try:
+        yield
+    finally:
+        _live_viewers = max(0, _live_viewers - 1)
+
+
+def _reset_live_view_for_tests() -> None:
+    global _live_viewers, _live_view_until, _publish_fps
+    _live_viewers = 0
+    _live_view_until = 0.0
+    _publish_fps = RTSP_ACTIVE_FPS
+
+
 def status() -> dict:
     on = enabled()
     running = publisher_running() if on else False
@@ -142,7 +206,7 @@ def start_publisher() -> None:
         cmd = [
             ff, "-hide_banner", "-loglevel", "error",
             "-f", "image2", "-loop", "1", "-update", "1",
-            "-framerate", "5", "-i", str(frame),
+            "-framerate", str(publish_fps()), "-i", str(frame),
             "-an",
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
             "-pix_fmt", "yuv420p", "-g", "10", "-bf", "0",

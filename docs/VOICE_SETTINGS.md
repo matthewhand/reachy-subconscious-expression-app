@@ -16,6 +16,7 @@ it says back, and where it keeps them.
 | "turn noise wake off" / "make noise wake more sensitive" | `set_noise_wake` | noise-to-Statue on/off, sensitivity low/normal/high |
 | "stop listening for wake words" | `set_wake_listening(false)` | wake words off; the ONLY off that survives a reboot; Reachy says so aloud |
 | "listen for wake words again" | `set_wake_listening(true)` | back on |
+| "only listen for okay nabu" | `set_wake_words` | armed wake-word list (default `okay_nabu`; also `REACHY_WAKE_WORDS`) |
 | "set your volume to 40 percent" | `set_volume_preference` | applied now and restored on every wake (5-100) |
 | "turn it down a bit", "mute sound effects" | `audio_control` (existing) | temporary volume / SFX |
 | "be quiet" | `silence` (existing) | mute until the next wake word |
@@ -41,8 +42,11 @@ overrides). Not `.env`, not in the repo. Wake-word listening lives in the
 ## Allow-list (the complete voice-reachable surface)
 
 `statue_rest_s`, `idle_sleep_s`, `noise_wake_enabled`, `noise_wake_sensitivity`,
-`volume_pct` — plus wake-word listening and the sleep lock via their own state
-files, and the live mode tools `set_mode` / `get_mode` (not persisted settings).
+`volume_pct`, `wake_words` — plus wake-word listening and the sleep lock via
+their own state files, and the live mode tools `set_mode` / `get_mode` (not
+persisted settings). Default armed wake word is `okay_nabu` only (issue #111);
+`REACHY_WAKE_WORDS` (or legacy `REACHY_WAKE_MODELS`) and the Wake Words tab
+still add more.
 Anything else is refused. There are **no** voice tools or settings keys
 for credentials, API keys, Wi-Fi/network, URLs or provider configuration, and a
 hand-edited settings file is re-validated on every read.

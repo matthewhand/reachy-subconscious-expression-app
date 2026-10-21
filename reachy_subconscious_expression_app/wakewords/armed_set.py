@@ -5,7 +5,8 @@ persisted operator choice. It is deliberately a pure STORE — no listener,
 no guardian import (the guardian imports us) — so the precedence chain
 stays in one obvious place:
 
-    file (this module)  >  REACHY_WAKE_MODELS env  >  DEFAULT_WAKE_MODELS
+    file (this module)  >  user setting wake_words  >  REACHY_WAKE_WORDS
+    / REACHY_WAKE_MODELS env  >  DEFAULT_WAKE_MODELS (okay_nabu only)
 
 ``guardian.orchestrator.resolve_wake_models()`` consults
 :func:`armed_override` first and only falls through to its historical

@@ -41,6 +41,9 @@ def _poll_interval_s() -> float:
 
 
 POLL_INTERVAL_S = _poll_interval_s()
+# Issue #111 — slower position reads while torque is off so we consume the
+# daemon joint stream less often (the daemon itself stays at 50 Hz).
+POLL_RESTING_S = max(0.5, POLL_INTERVAL_S * 5.0)
 SILENT_FAIL_THRESHOLD_S = 2.5  # if commanded but no movement for this long → warn
 SILENT_FAIL_WINDOW_S = 10.0    # stop looking for silent fail after this much time
                                 # has passed since the command (else we keep
@@ -90,6 +93,14 @@ class MotorWatchdog:
         self._lock = threading.Lock()
         self._http_pose_cache: dict | None = None
         self._http_pose_ts: float = 0.0
+        self._motors_resting = False
+
+    def set_motors_resting(self, resting: bool) -> None:
+        """Slow (or restore) joint polling when torque is off (issue #111)."""
+        self._motors_resting = bool(resting)
+
+    def poll_interval_s(self) -> float:
+        return POLL_RESTING_S if self._motors_resting else POLL_INTERVAL_S
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -142,7 +153,7 @@ class MotorWatchdog:
                 self._tick()
             except Exception:
                 log.exception("watchdog tick crashed; continuing")
-            self._stop_event.wait(POLL_INTERVAL_S)
+            self._stop_event.wait(self.poll_interval_s())
 
     def _tick(self) -> None:
         try:
