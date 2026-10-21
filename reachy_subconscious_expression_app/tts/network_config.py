@@ -13,7 +13,19 @@ Before this, each caller had its own idea:
 
 from __future__ import annotations
 
+import base64
+import os
+from pathlib import Path
+
 DEFAULT_TTS_MODEL = "breeze"
+DEFAULT_TTS_VOICE = "alloy"
+DEFAULT_TTS_SEED = 7
+
+VOICE_ENV = "REACHY_TTS_NETWORK_VOICE"
+SEED_ENV = "REACHY_TTS_NETWORK_SEED"
+REF_WAV_ENV = "REACHY_TTS_NETWORK_REFERENCE_WAV"
+REF_TEXT_ENV = "REACHY_TTS_NETWORK_REFERENCE_TEXT"
+_REF_MAX_BYTES = 1_500_000
 
 # Aliases the Breeze hub does not serve; they all mean the one Breeze model.
 _BREEZE_ALIASES = frozenset({
@@ -50,3 +62,54 @@ def speech_url(base: str | None) -> str:
     if u.endswith("/v1"):
         return u + "/audio/speech"
     return u + "/v1/audio/speech"
+
+
+def network_voice() -> str:
+    """Pinned Breeze / OpenAI-compat voice. One knob for chat + announce."""
+    v = (os.environ.get(VOICE_ENV) or DEFAULT_TTS_VOICE).strip()
+    return v or DEFAULT_TTS_VOICE
+
+
+def network_seed() -> int:
+    """Fixed seed so each sentence chunk keeps the same Breeze speaker."""
+    raw = (os.environ.get(SEED_ENV) or "").strip()
+    try:
+        n = int(raw) if raw else DEFAULT_TTS_SEED
+    except (TypeError, ValueError):
+        n = DEFAULT_TTS_SEED
+    return n
+
+
+def network_reference() -> tuple[str | None, str | None]:
+    """Optional reference clip (base64) + transcript. Paths stay in env only."""
+    path = (os.environ.get(REF_WAV_ENV) or "").strip()
+    text = (os.environ.get(REF_TEXT_ENV) or "").strip() or None
+    audio = None
+    if path:
+        try:
+            raw = Path(path).read_bytes()
+        except OSError:
+            raw = b""
+        if (
+            raw
+            and len(raw) <= _REF_MAX_BYTES
+            and raw[:4] == b"RIFF"
+            and len(raw) >= 12
+            and raw[8:12] == b"WAVE"
+        ):
+            audio = base64.b64encode(raw).decode("ascii")
+    return audio, text
+
+
+def hub_voice_fields() -> dict[str, object]:
+    """Fields every hub (Breeze) request must carry for a consistent voice."""
+    fields: dict[str, object] = {
+        "voice": network_voice(),
+        "seed": network_seed(),
+    }
+    audio, text = network_reference()
+    if audio:
+        fields["reference_audio"] = audio
+    if text:
+        fields["reference_text"] = text
+    return fields

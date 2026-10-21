@@ -15,11 +15,13 @@ import re
 import wave
 from functools import lru_cache
 
+import httpx
 import numpy as np
 
 MODEL_ENV = "LOCAL_STT_MODEL"
 FALLBACK_MODEL_ENV = "LOCAL_STT_FALLBACK_MODEL"
 PRIMARY_TIMEOUT_ENV = "LOCAL_STT_PRIMARY_TIMEOUT_S"
+CONNECT_TIMEOUT_ENV = "LOCAL_STT_PRIMARY_CONNECT_S"
 FALLBACK_TIMEOUT_ENV = "LOCAL_STT_FALLBACK_TIMEOUT_S"
 LEGACY_TIMEOUT_ENV = "LOCAL_STT_REMOTE_TIMEOUT_S"
 KEY_ENV = "LOCAL_STT_KEY"
@@ -32,7 +34,10 @@ TRIM_PAD_ENV = "LOCAL_STT_TRIM_PAD_S"
 
 DEFAULT_MODEL = "whisper-1"
 DEFAULT_FALLBACK_MODELS = ("whisper", "whisper-1")
-DEFAULT_PRIMARY_TIMEOUT_S = 2.0
+DEFAULT_PRIMARY_TIMEOUT_S = 9.0
+DEFAULT_CONNECT_TIMEOUT_S = 0.75
+DEFAULT_WRITE_TIMEOUT_S = 5.0
+DEFAULT_POOL_TIMEOUT_S = 1.0
 DEFAULT_FALLBACK_TIMEOUT_S = 5.0
 DEFAULT_NAME_ALIASES = ("riki", "ricky", "reiki", "rikki")
 DEFAULT_FALLBACK_LABEL = "Whisper"
@@ -69,15 +74,43 @@ def _clamp_timeout(raw: str | None, default: float) -> float:
 
 
 def primary_timeout_s() -> float:
-    """Seconds for the primary LAN STT POST.
+    """Read budget (seconds) for the primary LAN STT POST.
 
     ``LOCAL_STT_PRIMARY_TIMEOUT_S`` wins; otherwise the legacy shared
-    ``LOCAL_STT_REMOTE_TIMEOUT_S`` (default 2.0).
+    ``LOCAL_STT_REMOTE_TIMEOUT_S`` (default 9.0). This is the *read*
+    window, not a total cut — see :func:`primary_httpx_timeout`.
     """
     primary = os.environ.get(PRIMARY_TIMEOUT_ENV)
     if (primary or "").strip():
         return _clamp_timeout(primary, DEFAULT_PRIMARY_TIMEOUT_S)
     return _clamp_timeout(os.environ.get(LEGACY_TIMEOUT_ENV), DEFAULT_PRIMARY_TIMEOUT_S)
+
+
+def connect_timeout_s() -> float:
+    """Connect budget for primary/fallback STT (default 0.75 s)."""
+    return _clamp_timeout(
+        os.environ.get(CONNECT_TIMEOUT_ENV), DEFAULT_CONNECT_TIMEOUT_S)
+
+
+def primary_httpx_timeout() -> httpx.Timeout:
+    """Short connect, long read — do not cut a connected MOSS request at 2 s."""
+    return httpx.Timeout(
+        connect=connect_timeout_s(),
+        read=primary_timeout_s(),
+        write=DEFAULT_WRITE_TIMEOUT_S,
+        pool=DEFAULT_POOL_TIMEOUT_S,
+    )
+
+
+def fallback_httpx_timeout(read_s: float | None = None) -> httpx.Timeout:
+    """Same split timeout for fallback Whisper; ``read_s`` caps a shared deadline."""
+    read = fallback_timeout_s() if read_s is None else max(0.05, float(read_s))
+    return httpx.Timeout(
+        connect=connect_timeout_s(),
+        read=read,
+        write=DEFAULT_WRITE_TIMEOUT_S,
+        pool=DEFAULT_POOL_TIMEOUT_S,
+    )
 
 
 def fallback_timeout_s() -> float:

@@ -14,6 +14,7 @@ or e-stop.
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
@@ -59,6 +60,53 @@ _GET_MODE_DESCRIPTION = (
 
 SleepSignal = Callable[..., bool]
 StatueSignal = Callable[..., bool]
+
+_defer = contextvars.ContextVar("mode_defer", default=False)
+_ops: contextvars.ContextVar[Optional[List[Callable[[], bool]]]] = (
+    contextvars.ContextVar("mode_ops", default=None)
+)
+
+
+def defer_mode_writes(on: bool) -> None:
+    """When True, set_mode / go_to_sleep stash the guardian verb until flush.
+
+    Per-task (contextvars) so a barge-in turn cannot drain another turn's
+    pending Sleep. The local voice pipeline speaks the confirmation first,
+    then flushes so Sleep does not hang up mid-sentence.
+    """
+    if on:
+        _defer.set(True)
+        _ops.set([])
+        return
+    leftover = _ops.get()
+    if leftover:
+        log.warning("discarding %d deferred mode write(s)", len(leftover))
+    _ops.set(None)
+    _defer.set(False)
+
+
+def flush_deferred_mode_writes() -> None:
+    """Write any stashed rest/sleep verbs for this task. Safe when empty."""
+    ops = _ops.get()
+    if not ops:
+        return
+    _ops.set([])
+    for op in ops:
+        try:
+            op()
+        except Exception:
+            log.exception("deferred mode write failed")
+
+
+def _maybe_defer(op: Callable[[], bool]) -> bool:
+    if _defer.get():
+        bucket = _ops.get()
+        if bucket is None:
+            bucket = []
+            _ops.set(bucket)
+        bucket.append(op)
+        return True
+    return bool(op())
 
 
 def _blocked_reason() -> Optional[str]:
@@ -114,7 +162,8 @@ def request_mode(
     why = reason or f"model requested {chosen}"
     try:
         if chosen == MODE_STATUE_REST:
-            ok = bool((statue_signal or _default_statue_signal)(why))
+            signal = statue_signal or _default_statue_signal
+            ok = bool(_maybe_defer(lambda: signal(why)))
             return {
                 "ok": ok,
                 "mode": chosen,
@@ -123,8 +172,8 @@ def request_mode(
                         "I couldn't switch to statue rest."),
             }
         lock = chosen == MODE_SLEEP_LOCK
-        ok = bool(_call_sleep_signal(
-            sleep_signal or _default_sleep_signal, why, lock))
+        signal = sleep_signal or _default_sleep_signal
+        ok = bool(_maybe_defer(lambda: _call_sleep_signal(signal, why, lock)))
         if not ok:
             return {"ok": False, "mode": chosen,
                     "say": "I couldn't go to sleep."}

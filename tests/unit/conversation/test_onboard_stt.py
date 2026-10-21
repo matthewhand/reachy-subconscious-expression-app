@@ -163,12 +163,24 @@ def test_silence_from_onboard_is_not_a_fallback(fake, monkeypatch):
     h._transcribe_remote.assert_not_awaited()
 
 
-def test_start_up_warms_onboard_model(fake, monkeypatch):
+def test_start_up_warms_onboard_model_only_in_onboard_mode(fake, monkeypatch):
     _model, loads = fake
     started = []
     monkeypatch.setattr(onboard_stt, "warm_in_background",
                         lambda: started.append(True))
+    monkeypatch.setenv(onboard_stt.MODE_ENV, "onboard")
     h = LocalPipelineHandler(deps=None)
     asyncio.run(h.start_up())
     assert started == [True]
+    asyncio.run(h.shutdown())
+
+
+def test_start_up_auto_does_not_warm_onboard(fake, monkeypatch):
+    started = []
+    monkeypatch.setattr(onboard_stt, "warm_in_background",
+                        lambda: started.append(True))
+    monkeypatch.delenv(onboard_stt.MODE_ENV, raising=False)
+    h = LocalPipelineHandler(deps=None)
+    asyncio.run(h.start_up())
+    assert started == []
     asyncio.run(h.shutdown())

@@ -154,8 +154,11 @@ async def test_fallback_uses_own_timeout_and_whisper_models(lp, monkeypatch):
     primary = [s for s in seen if "stt.example" in s["url"]]
     fallback = [s for s in seen if "stt-fb.example" in s["url"]]
     assert primary and fallback
-    assert float(primary[0]["timeout"]) == pytest.approx(0.4)
-    assert float(fallback[0]["timeout"]) == pytest.approx(0.9, abs=0.05)
+    def _read(t):
+        return float(t.read) if isinstance(t, httpx.Timeout) else float(t)
+
+    assert _read(primary[0]["timeout"]) == pytest.approx(0.4)
+    assert _read(fallback[0]["timeout"]) == pytest.approx(0.9, abs=0.05)
     assert [s["data"]["model"] for s in fallback][0] in ("whisper", "whisper-1")
     assert all(
         not (s.get("headers") or {}).get("Authorization")
@@ -220,7 +223,8 @@ async def test_fallback_shares_one_deadline_across_models(lp, monkeypatch):
         async def post(self, url, **kwargs):
             if "stt-fb.example" not in str(url):
                 raise httpx.TimeoutException("primary hung")
-            timeouts.append(float(kwargs.get("timeout")))
+            t = kwargs.get("timeout")
+            timeouts.append(float(t.read) if isinstance(t, httpx.Timeout) else float(t))
             if len(timeouts) == 1:
                 await __import__("asyncio").sleep(0.2)
                 return _FakeResp("", status=500)

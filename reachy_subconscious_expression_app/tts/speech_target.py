@@ -42,7 +42,8 @@ class SpeechTarget:
     url: str
     key: str | None = None
     model: str | None = None      # audiocpp: hub model name
-    voice: str | None = None      # f5: checkpoint folder name
+    voice: str | None = None      # hub + f5: speaker / checkpoint
+    seed: int | None = None       # hub: fixed Breeze speaker seed
     speed: float | None = None    # f5 only
     sample_rate: int | None = None  # rate of bare PCM when no header says
     first_byte_timeout_s: float = 30.0  # F5 may be cold-loading a checkpoint
@@ -59,7 +60,15 @@ class SpeechTarget:
             if self.speed:
                 body["speed"] = self.speed
             return body
+        from .network_config import hub_voice_fields
+        pin = hub_voice_fields()
         body = {"model": self.model, "input": sentence}
+        body["voice"] = self.voice or pin["voice"]
+        body["seed"] = self.seed if self.seed is not None else pin["seed"]
+        if pin.get("reference_audio"):
+            body["reference_audio"] = pin["reference_audio"]
+        if pin.get("reference_text"):
+            body["reference_text"] = pin["reference_text"]
         if instructions:
             body["instructions"] = instructions
         return body
@@ -136,6 +145,8 @@ def speech_targets(
             url=default.url,
             key=default.key,
             model=normalize_tts_model(pipeline.tts_model),
+            voice=default.voice,
+            seed=default.seed,
             sample_rate=default.sample_rate,
         )]
     return [default]
