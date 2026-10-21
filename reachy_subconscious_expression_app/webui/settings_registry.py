@@ -29,6 +29,58 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional
 
+
+def as_bool(value: Any) -> bool:
+    """Parse a JSON/form bool. ``bool(\"false\")`` is True in Python — never
+    use that. Accept real bools plus the usual true/false strings and 0/1."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(int(value))
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in ("true", "1", "yes", "on"):
+            return True
+        if token in ("false", "0", "no", "off"):
+            return False
+    raise ValueError(f"expected true/false, got {value!r}")
+
+
+def coerce_fields(
+    fields: list["Field"], body: dict
+) -> tuple[Optional[dict], str]:
+    """Validate ``body`` against declared fields. Returns ``(cleaned, \"\")``
+    or ``(None, error)``. Extra keys are left for the setter (some settings
+    accept API-only keys that are not on the Settings card)."""
+    if not isinstance(body, dict):
+        return None, "expected a JSON object"
+    cleaned = dict(body)
+    for spec in fields:
+        if spec.name not in cleaned:
+            continue
+        raw = cleaned[spec.name]
+        if spec.type == "bool":
+            try:
+                cleaned[spec.name] = as_bool(raw)
+            except ValueError as exc:
+                return None, str(exc)
+        elif spec.type == "number":
+            try:
+                num = float(raw)
+            except (TypeError, ValueError):
+                return None, f"{spec.name} must be a number"
+            if spec.min is not None and num < spec.min:
+                return None, f"{spec.name} must be >= {spec.min}"
+            if spec.max is not None and num > spec.max:
+                return None, f"{spec.name} must be <= {spec.max}"
+            cleaned[spec.name] = num
+        elif spec.type == "choice" and spec.options is not None:
+            if raw not in spec.options:
+                return None, (
+                    f"{spec.name} must be one of {list(spec.options)}"
+                )
+    return cleaned, ""
+
 # ---- field + setting descriptors ----------------------------------------
 
 
@@ -113,6 +165,18 @@ class Setting:
     # Settings page. Defaults to DEFAULT_SECTION so an unassigned entry still
     # lands somewhere sensible.
     section: str = DEFAULT_SECTION
+
+    def apply(self, body: dict) -> tuple[bool, str]:
+        """Coerce + validate against ``fields``, then call ``put``.
+
+        The HTTP /config route uses this so stringified booleans and
+        Field.min/max are enforced for every setting, not only the
+        setters that happened to check.
+        """
+        cleaned, err = coerce_fields(self.fields, body if isinstance(body, dict) else {})
+        if cleaned is None:
+            return False, err
+        return self.put(cleaned)
 
     def view(self) -> dict:
         """JSON the UI consumes: spec + current value (best-effort)."""
