@@ -41,6 +41,10 @@ def test_live_camera_tile_grows_for_usable_picture():
     block = css[css.index(":has(.camwrap.live)"):]
     # 16:9 contain needs ≥135px slot height for a 240px-wide picture.
     assert "min-height:250px" in block[:400].replace(" ", "")
+    live_slot = css[css.index(".grp.col > div:has(> .pane[data-p=cam] .camwrap.live)"):]
+    live_slot = live_slot[:160].replace(" ", "")
+    assert "min-height:250px" in live_slot
+    assert "250px!important" not in live_slot
 
 
 def test_off_camera_pane_shrinks_to_content():

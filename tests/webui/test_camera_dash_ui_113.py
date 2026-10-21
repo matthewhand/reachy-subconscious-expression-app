@@ -112,7 +112,10 @@ def _open_more(p):
       const b = document.querySelector('[data-do="cam:dash"]');
       if (b) b.click();
     }""")
-    p.pg.wait_for_function("window.D && D.camDashOpen === true && document.querySelector('[data-testid=cam-dash-pop]')")
+    p.pg.wait_for_function(
+        "window.D && D.camDashOpen === true && document.querySelector('[data-testid=cam-dash-pop]')",
+        timeout=5000,
+    )
 
 
 @pytest.mark.parametrize("name,w,h,cls,preset", [
