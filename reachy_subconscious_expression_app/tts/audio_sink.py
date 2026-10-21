@@ -58,6 +58,18 @@ class AudioSink(Protocol):
 # Optional peak normalization (operator toggle; DEFAULT OFF)
 # --------------------------------------------------------------------------
 
+def _mark_own_speech(wav_path: str | Path, duration_s: float | None = None) -> None:
+    """Tell the conversation pipeline this clip is Reachy speaking (issue #151)."""
+    try:
+        from ..core import barge_signal
+        if duration_s is not None and duration_s > 0:
+            barge_signal.note_own_speech(duration_s)
+        else:
+            barge_signal.note_own_speech_wav(wav_path)
+    except Exception:
+        log.debug("own-speech mark failed (non-fatal)", exc_info=True)
+
+
 def _maybe_normalized_wav(wav_path: str | Path) -> str | Path:
     """Return a peak-normalized WAV path if the toggle is on, else ``wav_path``.
 
@@ -98,6 +110,7 @@ class AplayAudioSink:
 
     def play_blocking(self, wav_path: str | Path) -> bool:
         wav_path = _maybe_normalized_wav(wav_path)
+        _mark_own_speech(wav_path)
         try:
             rc = subprocess.run(
                 ["aplay", "-q", "-D", self._dev(), str(wav_path)],
@@ -113,6 +126,7 @@ class AplayAudioSink:
 
     def play_async(self, wav_path: str | Path) -> PlaybackHandle | None:
         wav_path = _maybe_normalized_wav(wav_path)
+        _mark_own_speech(wav_path)
         try:
             return subprocess.Popen(
                 ["aplay", "-q", "-D", self._dev(), str(wav_path)],
@@ -245,6 +259,7 @@ class MediaAudioSink:
         except Exception:
             log.exception("media play_blocking failed")
             return False
+        _mark_own_speech(wav_path, duration_s)
         # Block for the clip's duration so callers that assume play_blocking
         # only returns once audio is done keep that contract.
         time.sleep(duration_s)
@@ -256,6 +271,7 @@ class MediaAudioSink:
         except Exception:
             log.exception("media play_async failed")
             return None
+        _mark_own_speech(wav_path, duration_s)
         return _MediaPlayback(self._reachy, duration_s)
 
 

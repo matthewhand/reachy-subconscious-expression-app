@@ -71,6 +71,13 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _MULTI_SPACE = re.compile(r"[ \t]+")
 _PLAYBACK_SLACK_S = 0.3
 _PLAYBACK_WAIT_CAP_S = 10.0
+_HYPHEN_TRANSLATE = str.maketrans({
+    "\u2010": "-", "\u2011": "-", "\u2012": "-",
+    "\u2013": "-", "\u2014": "-", "\u2212": "-", "\u2043": "-",
+})
+FALLBACK_SLEEP_LINE = "Okay, going to sleep."
+FALLBACK_TOOL_LINE = "Sorry, I couldn't complete that."
+_SLEEP_TOOL_NAMES = frozenset({"set_mode", "go_to_sleep"})
 
 
 def normalize_tts_text(text: str) -> str:
@@ -79,6 +86,7 @@ def normalize_tts_text(text: str) -> str:
     t = _STRIP_INVISIBLE.sub("", t)
     t = _CTRL.sub("", t)
     t = t.replace("\u2026", "...")
+    t = t.translate(_HYPHEN_TRANSLATE)
     t = _MULTI_SPACE.sub(" ", t)
     return t.strip()
 
@@ -829,7 +837,14 @@ class LocalPipelineHandler(ConversationHandler):
     def _tts_playing(self, now: Optional[float] = None) -> bool:
         """Reachy's queued reply audio has not finished playing yet."""
         t = self._now() if now is None else now
-        return t < self._tts_play_until + 0.3
+        if t < self._tts_play_until + 0.3:
+            return True
+        if barge_signal is None:
+            return False
+        try:
+            return bool(barge_signal.own_speech_playing(t))
+        except Exception:
+            return False
 
     def _turn_active(self) -> bool:
         return bool(self._current_turn_task and not self._current_turn_task.done())
@@ -1236,6 +1251,7 @@ class LocalPipelineHandler(ConversationHandler):
         model: Optional[str] = None,
         *,
         min_history: int = 0,
+        tool_choice: Optional[str] = None,
     ) -> dict:
         """Streaming chat payload: capped tokens, bounded history, no thinking."""
         del user_text  # history already holds the latest user turn
@@ -1253,7 +1269,7 @@ class LocalPipelineHandler(ConversationHandler):
         tools = installed_chat_tools()
         if tools:
             payload["tools"] = tools
-            payload["tool_choice"] = "auto"
+            payload["tool_choice"] = tool_choice or "auto"
         # Qwen3 thinking can burn 10+s before the first audible token.
         if not self._llm_enable_thinking() and "qwen" in (model_id or "").lower():
             payload["extra_body"] = {
@@ -1454,24 +1470,44 @@ class LocalPipelineHandler(ConversationHandler):
             if stream_succeeded and pending_tools:
                 await self._apply_tool_calls(pending_tools)
                 follow = self._llm_request_payload(
-                    user_text, min_history=1 + len(pending_tools))
+                    user_text, min_history=1 + len(pending_tools),
+                    tool_choice="none",
+                )
                 follow["model"] = payload.get("model") or self._llm_model
-                follow.pop("tools", None)
-                follow.pop("tool_choice", None)
-                async with self._http_client.stream(
-                    "POST", self._llm_url, headers=llm_headers, json=follow, timeout=60.0
-                ) as response:
-                    if response.status_code != 200:
-                        err_body = await response.aread()
-                        raise RuntimeError(
-                            f"LLM follow-up failed ({response.status_code}): "
-                            f"{err_body.decode('utf-8', 'replace')[:200]}"
+                # Groq gpt-oss HarmonyError if tools are dropped while the
+                # messages still carry the assistant tool call + results.
+                for follow_attempt in (1, 2):
+                    try:
+                        async with self._http_client.stream(
+                            "POST", self._llm_url, headers=llm_headers,
+                            json=follow, timeout=60.0,
+                        ) as response:
+                            if response.status_code != 200:
+                                err_body = await response.aread()
+                                raise RuntimeError(
+                                    f"LLM follow-up failed ({response.status_code}): "
+                                    f"{err_body.decode('utf-8', 'replace')[:200]}"
+                                )
+                            await self._consume_chat_sse(
+                                response, chunker, sentence_queue,
+                                assistant_tokens, _end_llm_wait,
+                                apply_tools=False,
+                            )
+                        break
+                    except (httpx.HTTPError, RuntimeError) as e:
+                        logger.warning(
+                            "Local pipeline LLM follow-up attempt %d/2 failed: %s",
+                            follow_attempt, e,
                         )
-                    await self._consume_chat_sse(
-                        response, chunker, sentence_queue,
-                        assistant_tokens, _end_llm_wait,
-                        apply_tools=False,
+                if not assistant_tokens:
+                    line = (
+                        FALLBACK_SLEEP_LINE
+                        if any(c.get("name") in _SLEEP_TOOL_NAMES
+                               for c in pending_tools)
+                        else FALLBACK_TOOL_LINE
                     )
+                    assistant_tokens.append(line)
+                    await sentence_queue.put(line)
 
         except asyncio.CancelledError:
             _end_llm_wait()
