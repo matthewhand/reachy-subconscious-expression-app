@@ -15,7 +15,8 @@
   }
   *{box-sizing:border-box}
   html,body{margin:0;background:var(--bg);color:var(--fg);
-    font:14px/1.55 system-ui,-apple-system,'Segoe UI',sans-serif}
+    font:14px/1.55 system-ui,-apple-system,'Segoe UI',sans-serif;
+    max-width:100%;overflow-x:hidden}
   a{color:var(--info);text-decoration:none}
   button{cursor:pointer;font:inherit}
   code,.mono{font-family:var(--mono)}
@@ -92,6 +93,16 @@
   button:focus-visible,a:focus-visible{outline:2px solid var(--info);
     outline-offset:2px}
 
+  @media (max-width:599px){
+    .hud-bar{height:auto;min-height:56px;padding:8px 10px;
+      grid-template-columns:minmax(0,1fr) auto;column-gap:8px}
+    .hud-island--sound{display:none}
+    .hud-island--id{min-width:0}
+    .brand__rest{display:none}
+    .lifecycle a,.estop,.btn,.help{min-height:44px;min-width:44px}
+    .estop{display:inline-flex;align-items:center;justify-content:center}
+    .lab-main{padding:16px 10px 40px}
+  }
   @media (prefers-reduced-motion: reduce){
     *,*::before,*::after{animation-duration:.01ms !important;
       animation-iteration-count:1 !important;
