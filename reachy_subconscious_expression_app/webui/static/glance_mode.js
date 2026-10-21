@@ -876,6 +876,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
     _guardFrameId: null,
     lockedOn: false,
     trackedLabel: null,
+    labelBlacklist: [],
     panBusy: false,
     panMsg: null,
     patrolEnabled: true,
@@ -1804,6 +1805,7 @@ function operatingMode(cat, initialMode, modePinned, initialLiveMode) {
         this.guardEngaged = eng;
         this.lockedOn = !!(s.locked_on);
         this.trackedLabel = s.tracked_label || null;
+        this.labelBlacklist = Array.isArray(s.label_blacklist) ? s.label_blacklist : [];
         if (s.patrol_enabled !== undefined && s.patrol_enabled !== null) {
           this.patrolEnabled = !!s.patrol_enabled;
         }

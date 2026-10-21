@@ -420,6 +420,8 @@
             <span class="chip chip--guard" x-show="lockedOn" x-cloak
                   data-testid="guard-lockon"
                   x-text="'LOCKED ON' + (trackedLabel ? (': ' + trackedLabel) : '')"></span>
+            <span class="muted text-meta" data-testid="guard-label-blacklist"
+                  x-text="'suppressed: ' + (labelBlacklist.length ? labelBlacklist.join(', ') : 'none')"></span>
             <span class="muted text-meta" x-show="!guardEngaged"
                   x-text="isPending() && desiredMode==='guard' ? 'Engaging…' : (mode==='guard' ? 'Standby' : '')"></span>
           </div>
