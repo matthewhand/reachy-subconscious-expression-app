@@ -16,6 +16,7 @@ tool                        what it changes
 ``set_noise_wake``          noise-wakes-Statue on/off and its sensitivity
 ``set_wake_listening``      wake words on/off (off persists across reboots only
                             when set here; Reachy must say so aloud)
+``set_wake_words``          which wake-word models are armed (issue #111)
 ``set_volume_preference``   preferred speaker level (applied now + on wake)
 ``report_settings``         reads every setting back (read-only)
 ``set_mode`` / ``get_mode`` rest/sleep switch + read-back (issue #96)
@@ -41,8 +42,9 @@ from ..core import user_settings
 log = logging.getLogger("conscious.conv_settings")
 
 TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
-              "set_noise_wake", "set_wake_listening", "set_volume_preference",
-              "report_settings", "set_mode", "get_mode")
+              "set_noise_wake", "set_wake_listening", "set_wake_words",
+              "set_volume_preference", "report_settings", "set_mode",
+              "get_mode")
 
 _CONFIRM = " Confirm the change to the user aloud in one short sentence."
 
@@ -205,6 +207,27 @@ class SetWakeListeningTool(_Tool):
                         "listen for wake words again.")}
 
 
+class SetWakeWordsTool(_Tool):
+    name = "set_wake_words"
+    description = ("Set which wake words Reachy listens for. Pass a comma-"
+                   "separated list of model ids such as okay_nabu or "
+                   "okay_nabu,alexa. Default is okay_nabu only." + _CONFIRM)
+    parameters_schema = {"type": "object", "properties": {
+        "words": {"type": "string",
+                  "description": "Comma-separated wake-word model ids."}},
+        "required": ["words"]}
+
+    def run(self, **kw: Any) -> Dict[str, Any]:
+        raw = kw.get("words")
+        if raw is None:
+            raise user_settings.SettingError(
+                "Which wake words should I listen for?")
+        v = user_settings.set_value("wake_words", raw)
+        spoken = v.replace("_", " ").replace(",", ", ")
+        return {"ok": True, "wake_words": v,
+                "say": f"Okay, I'll listen for {spoken}."}
+
+
 class SetVolumePreferenceTool(_Tool):
     name = "set_volume_preference"
     description = ("Set the preferred speaker volume (5 to 100 percent): "
@@ -239,8 +262,8 @@ class ReportSettingsTool(_Tool):
     name = "report_settings"
     description = ("Read back Reachy's current voice-configurable settings: "
                    "volume, idle rest time, idle sleep time, noise wake, wake "
-                   "word listening, sleep lock and current mode. Read-only. "
-                   "Summarise it briefly aloud.")
+                   "word listening, armed wake words, sleep lock and current "
+                   "mode. Read-only. Summarise it briefly aloud.")
 
     def run(self, **kw: Any) -> Dict[str, Any]:
         from ..behaviours import listening, sleep_lock
@@ -259,10 +282,12 @@ class ReportSettingsTool(_Tool):
         listening_on = listening.enabled()
         locked = sleep_lock.is_locked()
         mode_info = describe_mode()
+        armed = user_settings.get("wake_words") or "okay_nabu"
         say = (f"Rest after {_fmt_seconds(rest)} idle, sleep after "
                f"{_fmt_seconds(idle)}. Noise wake is "
                f"{'on, ' + sens + ' sensitivity' if noise_on else 'off'}. "
-               f"Wake words are {'on' if listening_on else 'off'}. "
+               f"Wake words are {'on' if listening_on else 'off'} "
+               f"({armed.replace('_', ' ')}). "
                + ("Sleep is locked. " if locked else "")
                + (f"Preferred volume {vol} percent. " if vol is not None
                   else "Volume uses the default. ")
@@ -277,7 +302,7 @@ class ReportSettingsTool(_Tool):
 def build_tools() -> List[_Tool]:
     from .conv_mode_tool import build_mode_tools
     return [UnlockSleepTool(), SetIdleRestTimeTool(), SetIdleSleepTimeTool(),
-            SetNoiseWakeTool(), SetWakeListeningTool(),
+            SetNoiseWakeTool(), SetWakeListeningTool(), SetWakeWordsTool(),
             SetVolumePreferenceTool(), ReportSettingsTool(),
             *build_mode_tools()]
 

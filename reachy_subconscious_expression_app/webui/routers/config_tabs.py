@@ -155,9 +155,9 @@ def register(app) -> None:
         """Effective armed-set view shared by the tab render + the JSON GET.
 
         ``armed``/``default`` come from the FULL precedence chain
-        (file > REACHY_WAKE_MODELS env > DEFAULT_WAKE_MODELS) via
-        ``resolve_wake_models``; ``source`` says which layer won so the UI
-        can explain itself.
+        (file > user setting > REACHY_WAKE_WORDS / REACHY_WAKE_MODELS
+        > DEFAULT_WAKE_MODELS) via ``resolve_wake_models``; ``source``
+        says which layer won so the UI can explain itself.
         """
         import os as _os
         from reachy_subconscious_expression_app.guardian.orchestrator import (
@@ -172,10 +172,15 @@ def register(app) -> None:
         default = armed_set.effective_default(resolved)
         if armed_set.armed_override() is not None:
             source = "file"
-        elif (_os.environ.get("REACHY_WAKE_MODELS") or "").strip():
-            source = "env"
         else:
-            source = "defaults"
+            from reachy_subconscious_expression_app.core import user_settings as _us
+            if (_us.get("wake_words") or "").strip():
+                source = "user"
+            elif ((_os.environ.get("REACHY_WAKE_WORDS")
+                   or _os.environ.get("REACHY_WAKE_MODELS") or "").strip()):
+                source = "env"
+            else:
+                source = "defaults"
         lib = armed_set.effective_library()
         lib_source = "file" if armed_set.library_override() is not None else "default"
         names = sorted(list_models(library=lib).keys())

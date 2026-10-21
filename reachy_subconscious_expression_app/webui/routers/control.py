@@ -918,18 +918,19 @@ def register(app) -> None:
         from ...behaviours import camera_stream
         boundary = f"--{_CAM_STREAM_BOUNDARY}".encode("ascii")
         last: bytes | None = None
-        while camera_stream.enabled():
-            frame = live_contracts.read_camera_frame()
-            if frame and frame != last:
-                last = frame
-                yield (
-                    boundary + b"\r\n"
-                    + b"Content-Type: image/jpeg\r\n"
-                    + b"Content-Length: " + str(len(frame)).encode("ascii")
-                    + b"\r\n\r\n"
-                    + frame + b"\r\n"
-                )
-            time.sleep(0.15)
+        with camera_stream.live_viewer():
+            while camera_stream.enabled():
+                frame = live_contracts.read_camera_frame()
+                if frame and frame != last:
+                    last = frame
+                    yield (
+                        boundary + b"\r\n"
+                        + b"Content-Type: image/jpeg\r\n"
+                        + b"Content-Length: " + str(len(frame)).encode("ascii")
+                        + b"\r\n\r\n"
+                        + frame + b"\r\n"
+                    )
+                time.sleep(0.15)
 
     @app.get("/camera/stream.mjpg", tags=["control"], dependencies=_FAMILY)
     async def camera_mjpeg():
