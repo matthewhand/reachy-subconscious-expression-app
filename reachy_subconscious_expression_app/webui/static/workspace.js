@@ -101,7 +101,7 @@ function esl(n){return n==null?'':n;}
 /* ---- live data cache ---- */
 var D={state:null,transcript:[],events:[],lanes:{moves:true,sense:true,say:true,tools:false},evVer:0,
  vol:null,listening:null,chatOn:null,cam:null,dash:null,sfx:null,obj:null,wake:null,auth:true,net:true,offset:0,
- firstOk:false,seen:{},changed:{},busy:{},toast:null,camOn:false,camErr:null};
+ firstOk:false,seen:{},changed:{},busy:{},toast:null,camOn:false,camErr:null,camDashOpen:false};
 function nowS(){return Date.now()/1000+D.offset;}
 function api(path,opts){
  var u=new URL(path,location.origin);var t=Q.get('token');if(t&&!u.searchParams.has('token'))u.searchParams.set('token',t);
@@ -340,25 +340,7 @@ function camHud(){
  pills+='<button class="btn cam-live-btn" data-do="cam:view">'+ic(D.camOn?'x':'crosshair','s')+(D.camOn?'Stop':'Show')+'</button>';
  return pills;
 }
-function camDash(){
- var d=D.dash;
- if(!d)return '<div class="cd-sec" data-testid="cam-dash">…</div>';
- var p=d.peek||{},w=d.wave||{},k=(w.knobs)||{},tr=d.tracking,sl=d.slack||{};
- if(D.camOn){
-  var h='<div class="cd-sec" data-testid="cam-peek"><span class="lbl">Peek</span>';
-  h+='<span>y '+esc(_n(p.yaw_deg,1))+' · p '+esc(_n(p.pitch_deg,1))+'</span></div>';
-  h+='<div class="cd-sec" data-testid="cam-gate"><span class="lbl">Gate</span>';
-  if(w.parked)h+='<span class="pill warn">Sleep parks motion</span>';
-  else if(!(w.available===true||w.stage1_ticks!=null||w.pose_runs!=null))h+='<span data-testid="cam-gate-na">n/a</span>';
-  else h+='<span>t '+esc(w.stage1_ticks==null?'—':w.stage1_ticks)+' · skip '+esc(w.diff_skips==null?'—':w.diff_skips)+'</span>';
-  h+='</div>';
-  h+='<div class="cd-sec" data-testid="cam-track"><span class="lbl">Track</span>';
-  if(tr&&tr.track_fine_band_deg!=null)h+='<span>fine '+esc(_n(tr.track_fine_band_deg,0))+'°</span>';
-  else h+='<span data-testid="cam-track-na">n/a</span>';
-  h+='</div>';
-  h+='<div class="cd-sec" data-testid="cam-slack"><span class="lbl">Slack</span><span>img '+(sl.images==='on'?'on':'off')+'</span></div>';
-  return h;
- }
+function camDashFull(p,w,k,tr,sl){
  var h='<div class="cd-sec" data-testid="cam-peek"><span class="lbl">Peek</span>';
  h+='<span>y '+esc(_n(p.yaw_deg,1))+' · p '+esc(_n(p.pitch_deg,1))+' · r '+esc(_n(p.roll_deg,1))+'</span>';
  if(p.occluded===true)h+='<span class="pill warn">occ</span>';
@@ -390,6 +372,35 @@ function camDash(){
  if(sl.pending)h+='<span class="pill">pending</span>';
  h+='</div>';
  return h;
+}
+function camDash(){
+ var d=D.dash;
+ if(!d)return '<div class="cd-sec" data-testid="cam-dash">…</div>';
+ var p=d.peek||{},w=d.wave||{},k=(w.knobs)||{},tr=d.tracking,sl=d.slack||{};
+ if(D.camOn){
+  var occ=p.occluded===true?'occ (not clear)':(p.occluded===false?'clear':'clear —');
+  var peekT='y '+_n(p.yaw_deg,1)+' · p '+_n(p.pitch_deg,1)+' · roll '+_n(p.roll_deg,1)+' · unif '+_n(p.bottom_uniformity,2)+' · '+occ;
+  var gateT='t '+(w.stage1_ticks==null?'—':w.stage1_ticks)+' · m '+(w.stage1_motion==null?'—':w.stage1_motion)+' · pose '+(w.pose_runs==null?'—':w.pose_runs)+' · skip '+(w.diff_skips==null?'—':w.diff_skips)+' · Δ '+_n(w.stage1_diff_mean,3)+' · th '+_n(w.stage1_thresh!=null?w.stage1_thresh:k.wave_diff_thresh,3);
+  if(w.parked)gateT='Sleep parks motion · '+gateT;
+  var trackT=tr?('fine '+_n(tr.track_fine_band_deg,0)+'° · share '+_n(tr.track_torso_share,2)+' · spd '+_n(tr.track_torso_speed_deg,0)+'° · rec '+_n(tr.track_head_recenter_deg,0)+'°'):'fine — · share — · spd — · rec —';
+  var slackT='img '+(sl.images==='on'?'on':'off')+' · '+(sl.pending?'pending':'pending no');
+  var h='<div class="cd-sec" data-testid="cam-peek" title="'+esc(peekT)+'"><span class="lbl">Peek</span>';
+  h+='<span>y '+esc(_n(p.yaw_deg,1))+' · p '+esc(_n(p.pitch_deg,1))+'</span></div>';
+  h+='<div class="cd-sec" data-testid="cam-gate" title="'+esc(gateT)+'"><span class="lbl">Gate</span>';
+  if(w.parked)h+='<span class="pill warn">Sleep parks motion</span>';
+  else if(!(w.available===true||w.stage1_ticks!=null||w.pose_runs!=null))h+='<span data-testid="cam-gate-na">n/a</span>';
+  else h+='<span>t '+esc(w.stage1_ticks==null?'—':w.stage1_ticks)+' · skip '+esc(w.diff_skips==null?'—':w.diff_skips)+'</span>';
+  h+='</div>';
+  h+='<div class="cd-sec" data-testid="cam-track" title="'+esc(trackT)+'"><span class="lbl">Track</span>';
+  if(tr&&tr.track_fine_band_deg!=null)h+='<span>fine '+esc(_n(tr.track_fine_band_deg,0))+'°</span>';
+  else h+='<span data-testid="cam-track-na">n/a</span>';
+  h+='</div>';
+  h+='<div class="cd-sec" data-testid="cam-slack" title="'+esc(slackT)+'"><span class="lbl">Slack</span><span>img '+(sl.images==='on'?'on':'off')+'</span></div>';
+  h+='<button type="button" class="cd-more" data-do="cam:dash" aria-expanded="'+(D.camDashOpen?'true':'false')+'">'+(D.camDashOpen?'Less':'More')+'</button>';
+  if(D.camDashOpen)h+='<div class="cd-pop" data-testid="cam-dash-pop">'+camDashFull(p,w,k,tr,sl)+'</div>';
+  return h;
+ }
+ return camDashFull(p,w,k,tr,sl);
 }
 function camFoot(){
  return ic('camera')+'<span>'+(D.camOn?(D.camErr?'No video: '+esc(D.camErr):'Live view'):'Live view off')+'</span><button class="btn" data-do="cam:view">'+ic(D.camOn?'x':'crosshair','s')+(D.camOn?'Stop':'Show')+'</button>';
@@ -621,7 +632,7 @@ function mountCam(){
  if(D.camOn&&slot){slot.appendChild(CAM_IMG);}
 }
 function camToggle(){
- D.camOn=!D.camOn;D.camErr=null;
+ D.camOn=!D.camOn;D.camErr=null;if(!D.camOn)D.camDashOpen=false;
  if(D.camOn){var u=new URL('/camera/stream.mjpg',location.origin);var t=Q.get('token');if(t)u.searchParams.set('token',t);u.searchParams.set('ws',String(Date.now()));CAM_IMG.src=u.toString();}
  else{CAM_IMG.removeAttribute('src');}
  mountCam();if(!D.camOn)detachCam();paintCam();
@@ -754,7 +765,7 @@ document.addEventListener('click',function(ev){
  var mc=t.closest('[data-more]');if(mc){S.more=mc.dataset.more;commit();return;}
  if(t.closest('[data-back]')){S.more=null;commit();return;}
  var fol=t.closest('[data-follow]');if(fol){var h=document.querySelector('.score-host');if(h&&h._follow)h._follow();return;}
- var dd=t.closest('[data-do]');if(dd){var c=dd.dataset.do;if(c==='cam:view'){camToggle();return;}runCmd(c);return;}
+ var dd=t.closest('[data-do]');if(dd){var c=dd.dataset.do;if(c==='cam:view'){camToggle();return;}if(c==='cam:dash'){D.camDashOpen=!D.camDashOpen;paintCam();return;}runCmd(c);return;}
 });
 document.addEventListener('keydown',function(e){
  if(e.key==='Escape'){var had=S.max||S.menu;S.max=null;S.menu=null;if(had)render();return;}
