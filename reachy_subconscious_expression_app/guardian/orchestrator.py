@@ -893,19 +893,6 @@ class Guardian:
         except Exception:
             log.debug("camera_stream reconcile failed", exc_info=True)
 
-    def _reconcile_idle_cpu(self) -> None:
-        """Apply or restore daemon idle knobs (issue #111). Best-effort."""
-        from ..core import daemon_idle
-        motors_off = False
-        svc = getattr(self, "_subconscious", None)
-        if svc is not None and getattr(svc, "motors_resting", None) is True:
-            motors_off = True
-        if motors_off and (getattr(self, "_statue", False) or self._sleeping()):
-            daemon_idle.apply_idle_control_rate()
-            daemon_idle.pause_idle_encoder()
-        elif not motors_off:
-            daemon_idle.restore_control_rate()
-
     def _reconcile_urgent_notify_wake(self) -> None:
         """If SLEEPING with a high/critical notify pending, stand and max volume.
 
@@ -4324,12 +4311,6 @@ class Guardian:
             return False
         if getattr(svc, "motors_resting", None) is not True:
             return True
-        try:
-            from ..core import daemon_idle
-            daemon_idle.restore_control_rate()
-        except Exception:
-            log.debug("restore_control_rate before energise failed",
-                      exc_info=True)
         log.info("energise from rest (%s)", reason)
         try:
             svc.request_energize()
@@ -6598,10 +6579,6 @@ class Guardian:
                 self._reconcile_camera_stream()
             except Exception:
                 log.debug("camera_stream reconcile failed", exc_info=True)
-            try:
-                self._reconcile_idle_cpu()
-            except Exception:
-                log.debug("idle cpu reconcile failed", exc_info=True)
             try:
                 self._reconcile_urgent_notify_wake()
             except Exception:
