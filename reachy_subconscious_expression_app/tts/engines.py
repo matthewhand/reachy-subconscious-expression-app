@@ -594,11 +594,13 @@ class NetworkTTSEngine:
             log.warning("httpx not importable, network TTS disabled: %s", e)
             return None
 
+        from .network_config import network_seed
         payload: dict = {
             "model": model,
             "voice": chosen_voice,
             "input": text,
             "response_format": "wav",
+            "seed": network_seed(),
         }
         if instructions:
             payload["instructions"] = instructions

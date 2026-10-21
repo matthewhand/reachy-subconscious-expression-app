@@ -40,7 +40,7 @@ def test_primary_and_fallback_timeouts_are_separate(monkeypatch):
     monkeypatch.delenv(remote_stt.PRIMARY_TIMEOUT_ENV, raising=False)
     monkeypatch.delenv(remote_stt.FALLBACK_TIMEOUT_ENV, raising=False)
     monkeypatch.delenv("LOCAL_STT_REMOTE_TIMEOUT_S", raising=False)
-    assert remote_stt.primary_timeout_s() == pytest.approx(2.0)
+    assert remote_stt.primary_timeout_s() == pytest.approx(9.0)
     assert remote_stt.fallback_timeout_s() == pytest.approx(5.0)
     monkeypatch.setenv(remote_stt.PRIMARY_TIMEOUT_ENV, "1.5")
     monkeypatch.setenv(remote_stt.FALLBACK_TIMEOUT_ENV, "6.0")

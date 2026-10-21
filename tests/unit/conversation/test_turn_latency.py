@@ -135,7 +135,7 @@ def _handler(lp, remote_text="remote words"):
 
 
 # ---------------------------------------------------------------------------
-# STT routing — remote preferred, short timeout, onboard is fallback
+# STT routing — remote preferred; live auto does not call onboard
 # ---------------------------------------------------------------------------
 
 def test_remote_timeout_default_is_fast(monkeypatch):
@@ -162,17 +162,20 @@ async def test_auto_uses_remote_even_when_onboard_is_ready(lp, fake_onboard):
 
 
 @pytest.mark.asyncio
-async def test_auto_empty_remote_falls_back_to_onboard(lp, fake_onboard):
+async def test_auto_empty_remote_does_not_call_onboard(lp, fake_onboard):
+    model, _loads = fake_onboard
     h = _handler(lp, remote_text="")
     text = await h._transcribe_audio(_wav())
-    assert text == "hello reachy"
+    assert text == ""
     h._transcribe_remote.assert_awaited()
+    assert model.calls == []
 
 
 @pytest.mark.asyncio
-async def test_auto_remote_timeout_falls_back_to_onboard(lp, fake_onboard, monkeypatch):
+async def test_auto_remote_timeout_does_not_call_onboard(lp, fake_onboard, monkeypatch):
     monkeypatch.setenv("LOCAL_STT_PRIMARY_TIMEOUT_S", "0.4")
     monkeypatch.setenv("LOCAL_STT_FALLBACK_TIMEOUT_S", "0.5")
+    model, _loads = fake_onboard
     h = lp.LocalPipelineHandler(
         deps=None, llm_url="http://llm.test/v1",
         tts_url="http://tts.test/v1/audio/speech",
@@ -181,20 +184,24 @@ async def test_auto_remote_timeout_falls_back_to_onboard(lp, fake_onboard, monke
     )
     seen = []
 
+    def _read(t):
+        return float(t.read) if isinstance(t, httpx.Timeout) else float(t)
+
     class FakeClient:
         is_closed = False
 
         async def post(self, url, **kwargs):
             seen.append((str(url), kwargs.get("timeout")))
-            raise httpx.TimeoutException("remote STT hung")
+            raise httpx.ReadTimeout("remote STT hung")
 
     h._http_client = FakeClient()
     text = await h._transcribe_audio(_wav())
-    assert text == "hello reachy"
+    assert text == ""
+    assert model.calls == []
     primary = [t for u, t in seen if "stt.test" in u]
     fallback = [t for u, t in seen if "stt-fb.test" in u]
-    assert primary and all(float(t) == pytest.approx(0.4) for t in primary)
-    assert fallback and all(float(t) == pytest.approx(0.5) for t in fallback)
+    assert primary and all(_read(t) == pytest.approx(0.4) for t in primary)
+    assert fallback and all(_read(t) == pytest.approx(0.5, abs=0.05) for t in fallback)
 
 
 @pytest.mark.asyncio

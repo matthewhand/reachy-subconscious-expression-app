@@ -60,6 +60,39 @@ _GET_MODE_DESCRIPTION = (
 SleepSignal = Callable[..., bool]
 StatueSignal = Callable[..., bool]
 
+_defer_writes = False
+_deferred_ops: List[Callable[[], bool]] = []
+
+
+def defer_mode_writes(on: bool) -> None:
+    """When True, set_mode / go_to_sleep stash the guardian verb until flush.
+
+    The local voice pipeline speaks the confirmation first, then flushes so
+    Sleep does not hang up mid-sentence.
+    """
+    global _defer_writes
+    _defer_writes = bool(on)
+    if not on:
+        _deferred_ops.clear()
+
+
+def flush_deferred_mode_writes() -> None:
+    """Write any stashed rest/sleep verbs. Safe to call when empty."""
+    ops = list(_deferred_ops)
+    _deferred_ops.clear()
+    for op in ops:
+        try:
+            op()
+        except Exception:
+            log.exception("deferred mode write failed")
+
+
+def _maybe_defer(op: Callable[[], bool]) -> bool:
+    if _defer_writes:
+        _deferred_ops.append(op)
+        return True
+    return bool(op())
+
 
 def _blocked_reason() -> Optional[str]:
     from ..behaviours import estop_latch, sleep_lock
@@ -114,7 +147,8 @@ def request_mode(
     why = reason or f"model requested {chosen}"
     try:
         if chosen == MODE_STATUE_REST:
-            ok = bool((statue_signal or _default_statue_signal)(why))
+            signal = statue_signal or _default_statue_signal
+            ok = bool(_maybe_defer(lambda: signal(why)))
             return {
                 "ok": ok,
                 "mode": chosen,
@@ -123,8 +157,8 @@ def request_mode(
                         "I couldn't switch to statue rest."),
             }
         lock = chosen == MODE_SLEEP_LOCK
-        ok = bool(_call_sleep_signal(
-            sleep_signal or _default_sleep_signal, why, lock))
+        signal = sleep_signal or _default_sleep_signal
+        ok = bool(_maybe_defer(lambda: _call_sleep_signal(signal, why, lock)))
         if not ok:
             return {"ok": False, "mode": chosen,
                     "say": "I couldn't go to sleep."}

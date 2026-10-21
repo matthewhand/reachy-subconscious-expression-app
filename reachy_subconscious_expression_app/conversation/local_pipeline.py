@@ -3,8 +3,8 @@
 Implements ConversationHandler connecting:
   1. Audio Input & VAD (webrtcvad / RMS fallback)
   2. STT: remote primary first (``LOCAL_STT_MODEL``, default ``whisper-1``;
-     MOSS diarize on the robot) with a separate Whisper fallback timeout,
-     then on-board faster-whisper — see onboard_stt / remote_stt
+     MOSS diarize on the robot) with a split connect/read timeout, then
+     Whisper fallback. Live ``auto`` chat does not call onboard tiny.en.
   3. LLM via local OpenAI-compatible chat completion service (streaming,
      capped ``max_tokens``, thinking off unless opted in)
   4. TTS via Breeze TTS on audio.cpp-hub (streaming 24kHz PCM; first
@@ -533,8 +533,8 @@ class LocalPipelineHandler(ConversationHandler):
             self._llm_url,
             self._tts_url,
         )
-        if stt_mode != "remote":
-            # Load (or keep) the on-board model warm off the audio path.
+        if stt_mode == "onboard":
+            # Live auto/remote chat does not use tiny.en (issue #147).
             onboard_stt.warm_in_background()
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(
@@ -981,9 +981,9 @@ class LocalPipelineHandler(ConversationHandler):
                                 is_current: Optional[Callable[[], bool]] = None) -> str:
         """Transcribe one utterance per ``LOCAL_STT_MODE``.
 
-        ``auto`` (default): remote primary first (own timeout), then the
-        Whisper fallback URL (own timeout); on-board runs only if remote is
-        empty, times out, or fails. ``onboard``: never touch the network.
+        ``auto`` (default): remote primary first (split connect/read
+        timeout), then the Whisper fallback URL. On-board tiny.en is not
+        in the live chat chain. ``onboard``: never touch the network.
         ``remote``: HTTP only.
 
         Leading/trailing silence is trimmed (issue #121) before any backend
@@ -1006,12 +1006,6 @@ class LocalPipelineHandler(ConversationHandler):
         else:
             result = await self._transcribe_remote(wav_bytes)
             backend = getattr(self, "_last_stt_backend", None) or "primary"
-            if not result.strip() and mode == "auto":
-                text = await self._transcribe_onboard(
-                    wav_bytes, gen=gen, is_current=is_current)
-                if text is not None:
-                    backend = "onboard"
-                    result = text
         result = remote_stt.polish_transcript(result or "")
         elapsed = time.monotonic() - t0
         label = remote_stt.backend_label(backend)
@@ -1069,10 +1063,10 @@ class LocalPipelineHandler(ConversationHandler):
     async def _transcribe_remote_http(self, wav_bytes: bytes) -> str:
         """Transcribe WAV via primary then fallback LAN STT.
 
-        Primary and fallback have separate timeouts so a 2 s MOSS miss can
-        still succeed on a slower Whisper box. Fallback models share one
-        deadline; a timeout or connect error skips the rest. On-board
-        ``tiny.en`` stays the last resort in ``auto`` mode (caller).
+        Primary uses a split httpx timeout (short connect, long read) so a
+        connected MOSS request is not cut at 2 s. Fallback only after a
+        connect error or a real read timeout — never while the primary
+        request is still in flight. Fallback models share one deadline.
         Transcript polish is applied once by ``_transcribe_audio``.
         """
         self._last_stt_backend = "primary"
@@ -1085,12 +1079,11 @@ class LocalPipelineHandler(ConversationHandler):
         files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
 
         # 1. Primary STT
-        primary_budget = remote_stt.primary_timeout_s()
         try:
             resp = await self._http_client.post(
                 self._stt_url, headers=headers, files=files,
                 data={"model": remote_stt.remote_model()},
-                timeout=primary_budget,
+                timeout=remote_stt.primary_httpx_timeout(),
             )
             if resp.status_code == 200:
                 text = resp.json().get("text", "") or ""
@@ -1103,6 +1096,13 @@ class LocalPipelineHandler(ConversationHandler):
                     resp.status_code,
                     resp.text[:120],
                 )
+        except asyncio.CancelledError:
+            raise
+        except (httpx.ConnectError, httpx.ReadTimeout) as e:
+            logger.warning(
+                "Primary STT failed (%s); attempting fallback",
+                type(e).__name__,
+            )
         except Exception as e:
             logger.warning(
                 "Primary STT failed (%s); attempting fallback",
@@ -1110,8 +1110,7 @@ class LocalPipelineHandler(ConversationHandler):
             )
 
         # 2. Fallback STT — one shared deadline across models. A timeout or
-        # connect error skips the rest so a dead box cannot burn 5s+5s
-        # before onboard STT. polish_transcript lives in _transcribe_audio.
+        # connect error skips the rest so a dead box cannot burn 5s+5s.
         fallback_budget = remote_stt.fallback_timeout_s()
         deadline = time.monotonic() + fallback_budget
         try:
@@ -1125,13 +1124,15 @@ class LocalPipelineHandler(ConversationHandler):
                         headers=headers,
                         files=files,
                         data={"model": model_name},
-                        timeout=remaining,
+                        timeout=remote_stt.fallback_httpx_timeout(remaining),
                     )
                     if resp.status_code == 200:
                         text = resp.json().get("text", "") or ""
                         if text:
                             self._last_stt_backend = "fallback"
                             return text
+                except asyncio.CancelledError:
+                    raise
                 except (httpx.TimeoutException, httpx.ConnectError):
                     logger.warning(
                         "Fallback STT %s failed (%s); skipping remaining models",
@@ -1141,6 +1142,8 @@ class LocalPipelineHandler(ConversationHandler):
                     break
                 except Exception:
                     continue
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.error("Fallback STT failed (%s)", type(e).__name__)
 
@@ -1346,10 +1349,12 @@ class LocalPipelineHandler(ConversationHandler):
         if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
             models_to_try.append(self._llm_fallback_model)
 
+        from ..conscious import conv_mode_tool as _mode_tool
         from ..core.cpu_budget import heavy_inference
         _llm_wait = heavy_inference("llm")
         _llm_wait.__enter__()  # until the first token (or the stream ends)
         _llm_wait_open = True
+        _mode_tool.defer_mode_writes(True)
 
         def _end_llm_wait() -> None:
             nonlocal _llm_wait_open
@@ -1425,18 +1430,23 @@ class LocalPipelineHandler(ConversationHandler):
             # awaiting it, so no more audio for this turn is synthesised and
             # queued after the drain.
             tts_task.cancel()
+            _mode_tool.flush_deferred_mode_writes()
             raise
         except BaseException:
             _end_llm_wait()
             # LLM failure: still speak what was already generated, then raise.
             await sentence_queue.put(None)
             await tts_task
+            _mode_tool.flush_deferred_mode_writes()
             raise
         else:
             _end_llm_wait()
             # Signal TTS worker completion and await it
             await sentence_queue.put(None)
             await tts_task
+            _mode_tool.flush_deferred_mode_writes()
+        finally:
+            _mode_tool.defer_mode_writes(False)
 
         if not self._is_current_gen(gen):
             return
@@ -1484,11 +1494,14 @@ class LocalPipelineHandler(ConversationHandler):
 
     def _default_speech_target(self) -> SpeechTarget:
         """The robot-wide audio.cpp-hub target this handler was built with."""
+        from ..tts.network_config import network_seed, network_voice
         return SpeechTarget(
             provider=pipeline_map.TTS_AUDIOCPP,
             url=self._tts_url,
             key=os.environ.get("REACHY_TTS_NETWORK_KEY") or os.environ.get("LOCAL_TTS_KEY"),
             model=self._tts_model,
+            voice=network_voice(),
+            seed=network_seed(),
         )
 
     async def _stream_tts_sentence(self, sentence: str, gen: Optional[int] = None) -> None:

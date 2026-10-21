@@ -9,13 +9,12 @@ guardian process does not).
 Config (env, read at use time):
 
 * ``LOCAL_STT_MODE``            ``auto`` (default) | ``onboard`` | ``remote``.
-  ``auto`` = remote first (short timeout, then the fallback URL), on-board
-  only if remote is empty, times out, or fails. ``onboard`` = never call the
-  network. ``remote`` = HTTP only (no on-board fallback).
-* ``LOCAL_STT_REMOTE_TIMEOUT_S``  Legacy primary remote budget in seconds
-  (default ``2.0``). Prefer ``LOCAL_STT_PRIMARY_TIMEOUT_S`` /
-  ``LOCAL_STT_FALLBACK_TIMEOUT_S`` (issue #119); fallback no longer shares
-  this deadline so a slower Whisper box can still succeed.
+  ``auto`` = remote first (split connect/read timeout, then the fallback
+  URL). Live chat does not call on-board tiny.en (issue #147).
+  ``onboard`` = never call the network. ``remote`` = HTTP only.
+* ``LOCAL_STT_REMOTE_TIMEOUT_S``  Legacy primary *read* budget in seconds
+  (default ``9.0`` via ``remote_stt``). Prefer ``LOCAL_STT_PRIMARY_TIMEOUT_S`` /
+  ``LOCAL_STT_FALLBACK_TIMEOUT_S`` (issue #119).
 * ``LOCAL_STT_ONBOARD_MODEL``   faster-whisper model name (default ``tiny.en``: measured ~2x
   faster than base.en on the Pi under live load, accuracy fine for chat).
 * ``LOCAL_STT_ONBOARD_THREADS`` CPU threads for CTranslate2 (default 2, capped

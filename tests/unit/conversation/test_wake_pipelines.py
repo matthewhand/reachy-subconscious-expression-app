@@ -167,9 +167,17 @@ def test_f5_target_payload_and_auth(monkeypatch):
     assert t2.voice == st.DEFAULT_F5_VOICE
 
 
-def test_hub_payload_unchanged():
+def test_hub_payload_unchanged(monkeypatch):
+    monkeypatch.delenv("REACHY_TTS_NETWORK_VOICE", raising=False)
+    monkeypatch.delenv("REACHY_TTS_NETWORK_SEED", raising=False)
+    monkeypatch.delenv("REACHY_TTS_NETWORK_REFERENCE_WAV", raising=False)
+    monkeypatch.delenv("REACHY_TTS_NETWORK_REFERENCE_TEXT", raising=False)
     t = st.SpeechTarget(provider="audiocpp", url="u", model="breeze")
-    assert t.payload("hi") == {"model": "breeze", "input": "hi"}
+    body = t.payload("hi")
+    assert body["model"] == "breeze"
+    assert body["input"] == "hi"
+    assert body["voice"] == "alloy"
+    assert body["seed"] == 7
     assert t.payload("hi", "calm")["instructions"] == "calm"
     assert "Authorization" not in t.headers()
 
