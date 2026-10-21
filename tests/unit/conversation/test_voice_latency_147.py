@@ -20,6 +20,7 @@ import httpx
 import numpy as np
 import pytest
 
+from reachy_subconscious_expression_app.conscious import conv_mode_tool as cmt
 from reachy_subconscious_expression_app.conscious.conv_mode_tool import SetModeTool
 from reachy_subconscious_expression_app.conversation import onboard_stt, remote_stt
 from reachy_subconscious_expression_app.core import live_contracts
@@ -206,7 +207,7 @@ def test_hub_payload_uses_configured_voice(monkeypatch):
 
 def test_hub_payload_includes_reference_when_configured(monkeypatch, tmp_path):
     clip = tmp_path / "ref.wav"
-    clip.write_bytes(b"RIFF....")
+    clip.write_bytes(b"RIFF\x00\x00\x00\x00WAVEfmt ")
     monkeypatch.setenv(network_config.REF_WAV_ENV, str(clip))
     monkeypatch.setenv(network_config.REF_TEXT_ENV, "a short reference line")
     t = st.SpeechTarget(provider="audiocpp", url="u", model="breeze")
@@ -214,6 +215,15 @@ def test_hub_payload_includes_reference_when_configured(monkeypatch, tmp_path):
     assert body.get("reference_text") == "a short reference line"
     assert body.get("reference_audio")
     assert "home" not in json.dumps(body).lower()
+
+
+def test_non_wav_reference_is_not_sent(monkeypatch, tmp_path):
+    clip = tmp_path / "notes.txt"
+    clip.write_bytes(b"not a wave file")
+    monkeypatch.setenv(network_config.REF_WAV_ENV, str(clip))
+    monkeypatch.delenv(network_config.REF_TEXT_ENV, raising=False)
+    t = st.SpeechTarget(provider="audiocpp", url="u", model="breeze")
+    assert "reference_audio" not in t.payload("Hi")
 
 
 def test_pipeline_default_target_wires_network_voice(lp, monkeypatch):
@@ -334,3 +344,98 @@ async def test_mode_tool_queues_audio_before_sleep_verb(
         assert got and got[0][0] == live_contracts.VERB_SLEEP
     finally:
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
+
+
+@pytest.mark.asyncio
+async def test_defer_ops_are_isolated_per_task():
+    seen: list[str] = []
+
+    async def keep():
+        cmt.defer_mode_writes(True)
+        cmt._maybe_defer(lambda: seen.append("keep") or True)
+        await asyncio.sleep(0.05)
+        cmt.flush_deferred_mode_writes()
+        cmt.defer_mode_writes(False)
+
+    async def drop():
+        await asyncio.sleep(0.01)
+        cmt.defer_mode_writes(True)
+        cmt._maybe_defer(lambda: seen.append("drop") or True)
+        cmt.defer_mode_writes(False)
+
+    await asyncio.gather(keep(), drop())
+    assert seen == ["keep"]
+
+
+@pytest.mark.asyncio
+async def test_barge_in_discards_deferred_sleep(lp, tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "req.txt"))
+    monkeypatch.delenv("REACHY_SLEEP_LOCK", raising=False)
+    from reachy_subconscious_expression_app.behaviours import estop_latch, sleep_lock
+    if sleep_lock.is_locked():
+        sleep_lock.unlock(reason="test")
+    if estop_latch.is_latched():
+        estop_latch.clear(reason="test")
+
+    import reachy_mini_conversation_app.tools.core_tools as core
+    saved = (dict(getattr(core, "ALL_TOOLS", {})),
+             list(getattr(core, "ALL_TOOL_SPECS", [])))
+    tool = SetModeTool()
+    core.ALL_TOOLS = {**getattr(core, "ALL_TOOLS", {}), tool.name: tool}
+    core.ALL_TOOL_SPECS = (
+        [s for s in getattr(core, "ALL_TOOL_SPECS", []) if s.get("name") != "set_mode"]
+        + [tool.spec()]
+    )
+    try:
+        h = _handler(lp)
+        h.conversation_history = [{"role": "user", "content": "please rest"}]
+        follow_started = asyncio.Event()
+
+        class _HangFollow:
+            status_code = 200
+
+            async def __aenter__(self):
+                follow_started.set()
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def aiter_lines(self):
+                await asyncio.sleep(30)
+                yield _sse({"choices": [{"delta": {"content": "nope"}}]})
+
+        streams = [
+            [
+                _sse({"choices": [{"delta": {"tool_calls": [{
+                    "index": 0, "id": "call_sleep", "type": "function",
+                    "function": {"name": "set_mode",
+                                 "arguments": '{"mode":"sleep"}'},
+                }]}}]}),
+                _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+                "data: [DONE]",
+            ],
+        ]
+
+        class _Client:
+            is_closed = False
+
+            def stream(self, method, url, **kwargs):
+                if "chat/completions" in str(url):
+                    if streams:
+                        return _FakeLLM(streams.pop(0))
+                    return _HangFollow()
+                return _FakeTTS()
+
+        h._http_client = _Client()
+        task = asyncio.create_task(h._run_llm_and_tts("please rest"))
+        await asyncio.wait_for(follow_started.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        got = live_contracts.drain_guardian_requests(
+            live_contracts.guardian_request_file())
+        assert got == []
+    finally:
+        core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
+        cmt.defer_mode_writes(False)

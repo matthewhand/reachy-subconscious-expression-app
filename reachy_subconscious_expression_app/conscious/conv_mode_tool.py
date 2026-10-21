@@ -14,6 +14,7 @@ or e-stop.
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
@@ -60,26 +61,36 @@ _GET_MODE_DESCRIPTION = (
 SleepSignal = Callable[..., bool]
 StatueSignal = Callable[..., bool]
 
-_defer_writes = False
-_deferred_ops: List[Callable[[], bool]] = []
+_defer = contextvars.ContextVar("mode_defer", default=False)
+_ops: contextvars.ContextVar[Optional[List[Callable[[], bool]]]] = (
+    contextvars.ContextVar("mode_ops", default=None)
+)
 
 
 def defer_mode_writes(on: bool) -> None:
     """When True, set_mode / go_to_sleep stash the guardian verb until flush.
 
-    The local voice pipeline speaks the confirmation first, then flushes so
-    Sleep does not hang up mid-sentence.
+    Per-task (contextvars) so a barge-in turn cannot drain another turn's
+    pending Sleep. The local voice pipeline speaks the confirmation first,
+    then flushes so Sleep does not hang up mid-sentence.
     """
-    global _defer_writes
-    _defer_writes = bool(on)
-    if not on:
-        _deferred_ops.clear()
+    if on:
+        _defer.set(True)
+        _ops.set([])
+        return
+    leftover = _ops.get()
+    if leftover:
+        log.warning("discarding %d deferred mode write(s)", len(leftover))
+    _ops.set(None)
+    _defer.set(False)
 
 
 def flush_deferred_mode_writes() -> None:
-    """Write any stashed rest/sleep verbs. Safe to call when empty."""
-    ops = list(_deferred_ops)
-    _deferred_ops.clear()
+    """Write any stashed rest/sleep verbs for this task. Safe when empty."""
+    ops = _ops.get()
+    if not ops:
+        return
+    _ops.set([])
     for op in ops:
         try:
             op()
@@ -88,8 +99,12 @@ def flush_deferred_mode_writes() -> None:
 
 
 def _maybe_defer(op: Callable[[], bool]) -> bool:
-    if _defer_writes:
-        _deferred_ops.append(op)
+    if _defer.get():
+        bucket = _ops.get()
+        if bucket is None:
+            bucket = []
+            _ops.set(bucket)
+        bucket.append(op)
         return True
     return bool(op())
 

@@ -90,7 +90,13 @@ def network_reference() -> tuple[str | None, str | None]:
             raw = Path(path).read_bytes()
         except OSError:
             raw = b""
-        if raw and len(raw) <= _REF_MAX_BYTES:
+        if (
+            raw
+            and len(raw) <= _REF_MAX_BYTES
+            and raw[:4] == b"RIFF"
+            and len(raw) >= 12
+            and raw[8:12] == b"WAVE"
+        ):
             audio = base64.b64encode(raw).decode("ascii")
     return audio, text
 

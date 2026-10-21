@@ -1428,9 +1428,9 @@ class LocalPipelineHandler(ConversationHandler):
             _end_llm_wait()
             # Issue #56 (C7): barge-in — cancel the TTS worker instead of
             # awaiting it, so no more audio for this turn is synthesised and
-            # queued after the drain.
+            # queued after the drain. Drop the stashed Sleep verb: the
+            # confirmation was not spoken (issue #147).
             tts_task.cancel()
-            _mode_tool.flush_deferred_mode_writes()
             raise
         except BaseException:
             _end_llm_wait()
