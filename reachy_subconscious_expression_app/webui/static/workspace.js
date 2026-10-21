@@ -344,6 +344,21 @@ function camDash(){
  var d=D.dash;
  if(!d)return '<div class="cd-sec" data-testid="cam-dash">…</div>';
  var p=d.peek||{},w=d.wave||{},k=(w.knobs)||{},tr=d.tracking,sl=d.slack||{};
+ if(D.camOn){
+  var h='<div class="cd-sec" data-testid="cam-peek"><span class="lbl">Peek</span>';
+  h+='<span>y '+esc(_n(p.yaw_deg,1))+' · p '+esc(_n(p.pitch_deg,1))+'</span></div>';
+  h+='<div class="cd-sec" data-testid="cam-gate"><span class="lbl">Gate</span>';
+  if(w.parked)h+='<span class="pill warn">Sleep parks motion</span>';
+  else if(!(w.available===true||w.stage1_ticks!=null||w.pose_runs!=null))h+='<span data-testid="cam-gate-na">n/a</span>';
+  else h+='<span>t '+esc(w.stage1_ticks==null?'—':w.stage1_ticks)+' · skip '+esc(w.diff_skips==null?'—':w.diff_skips)+'</span>';
+  h+='</div>';
+  h+='<div class="cd-sec" data-testid="cam-track"><span class="lbl">Track</span>';
+  if(tr&&tr.track_fine_band_deg!=null)h+='<span>fine '+esc(_n(tr.track_fine_band_deg,0))+'°</span>';
+  else h+='<span data-testid="cam-track-na">n/a</span>';
+  h+='</div>';
+  h+='<div class="cd-sec" data-testid="cam-slack"><span class="lbl">Slack</span><span>img '+(sl.images==='on'?'on':'off')+'</span></div>';
+  return h;
+ }
  var h='<div class="cd-sec" data-testid="cam-peek"><span class="lbl">Peek</span>';
  h+='<span>y '+esc(_n(p.yaw_deg,1))+' · p '+esc(_n(p.pitch_deg,1))+' · r '+esc(_n(p.roll_deg,1))+'</span>';
  if(p.occluded===true)h+='<span class="pill warn">occ</span>';

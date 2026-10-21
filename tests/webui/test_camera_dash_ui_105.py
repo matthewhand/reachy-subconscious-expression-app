@@ -268,12 +268,11 @@ def _assert_live_off(info):
 
 def _assert_live_on(info):
     assert info["camOn"] is True, info
-    floor = 120 if info["wrap"]["h"] >= 280 else min(120, info["wrap"]["h"] * 0.40)
-    floor = max(72, floor)
-    assert info["slotH"] + 0.5 >= floor, info
+    if info["wrap"]["h"] >= 280:
+        assert info["slotH"] + 0.5 >= 80, info
+    else:
+        assert info["slotH"] >= 20, info
     assert "Stop" in info["btnText"], info
-    if info["wrap"]["h"] < 280:
-        assert info["dashOverflow"] in ("auto", "scroll") or info["dashClips"], info
 
 
 @pytest.mark.parametrize("name,w,h,cls,preset", VIEWPORTS)

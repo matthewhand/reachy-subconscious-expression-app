@@ -32,8 +32,8 @@ def test_live_slot_has_usable_min_height():
     css = WS_CSS.read_text(encoding="utf-8")
     assert ".camwrap.live .camslot" in css
     live = css[css.index(".camwrap.live .camslot"): css.index(".camwrap.live .camslot") + 280]
-    assert "min-height" in live
-    assert "120px" in live
+    assert "min-height:0" in live.replace(" ", "")
+    assert "object-fit:contain" in css.replace(" ", "")
 
 
 def test_short_pane_keeps_compact_live_off_status():
@@ -56,7 +56,7 @@ def test_off_slot_collapses_and_footer_uses_remaining_space():
     assert "display:none" in off.replace(" ", "")
     assert ".camwrap.off .camfoot" in css
     foot = css[css.index(".camwrap.off .camfoot"): css.index(".camwrap.off .camfoot") + 80]
-    assert "margin-top:auto" in foot.replace(" ", "")
+    assert "margin-top:auto" not in foot.replace(" ", "")
 
 
 def test_show_button_uses_distinct_accent_fill():
