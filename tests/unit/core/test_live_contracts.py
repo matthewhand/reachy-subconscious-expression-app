@@ -335,6 +335,30 @@ def test_look_at_result_roundtrip():
     assert "ts" in got
 
 
+def test_look_at_result_ring_keeps_earlier_query():
+    """Issue #36 — a later write must not erase an earlier query's result."""
+    assert lc.write_look_at_result(
+        {"ok": True, "reason": "centered", "status": "done", "query": "cat"})
+    assert lc.write_look_at_result(
+        {"ok": False, "reason": "pending", "status": "pending", "query": "dog"})
+    cat = lc.look_at_result_for("cat")
+    dog = lc.look_at_result_for("dog")
+    assert cat is not None and cat["reason"] == "centered"
+    assert dog is not None and dog["status"] == "pending"
+    assert "recent" not in cat
+
+
+def test_look_at_result_for_prefers_newest_same_query():
+    assert lc.write_look_at_result(
+        {"ok": False, "reason": "pending", "status": "pending", "query": "cat"})
+    assert lc.write_look_at_result(
+        {"ok": False, "reason": "pending", "status": "pending", "query": "dog"})
+    assert lc.write_look_at_result(
+        {"ok": True, "reason": "centered", "status": "done", "query": "cat"})
+    cat = lc.look_at_result_for("cat")
+    assert cat is not None and cat["reason"] == "centered"
+
+
 def test_camera_frame_age_none_when_missing():
     assert lc.read_camera_frame() is None
     assert lc.camera_frame_age_s() is None
