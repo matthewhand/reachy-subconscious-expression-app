@@ -40,6 +40,9 @@ def test_deliberate_wake_notes_held_wake_so_scheduler_backs_off(env):
 
 def test_daytime_deliberate_wake_does_not_note_held_wake(env):
     """Wake outside the quiet window must not suppress tonight's lock."""
+    # start==end is the is_night() degenerate-window rule (always False),
+    # so this config is "outside the window" at any clock time — not a
+    # 00:00 midnight instant.
     (env / "night-volume.json").write_text(json.dumps({
         "enabled": True, "start": "00:00", "end": "00:00",
     }))
@@ -49,6 +52,7 @@ def test_daytime_deliberate_wake_does_not_note_held_wake(env):
 
 
 def test_daytime_sleep_unlock_does_not_note_held_wake(env):
+    # Same degenerate start==end window as above: always daytime.
     (env / "night-volume.json").write_text(json.dumps({
         "enabled": True, "start": "00:00", "end": "00:00",
     }))
