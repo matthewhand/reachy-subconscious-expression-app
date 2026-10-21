@@ -2255,6 +2255,17 @@ class Guardian:
             p = None
         text = (p.greeting if p and getattr(p, "greeting", None) else _next_wake_greeting())
         voice = p.voice if p else None
+        announce_engine = None
+        # Issue #149: greet through the pinned network (Breeze) voice;
+        # piper is the offline fallback via get_engine cascade.
+        try:
+            from ..tts.engines import network_configured
+            if network_configured():
+                announce_engine = "network"
+                voice = None
+        except Exception:
+            log.debug("network TTS probe failed; greet will use piper fallback",
+                      exc_info=True)
         # M19 — if the person-detect-on-wake greeting is enabled (default OFF)
         # AND a person is visible in the most-recent camera frame, prepend a
         # short greeting variant ("Human! <persona line>"). Best-effort +
@@ -2269,6 +2280,7 @@ class Guardian:
             intensity=0.4, duration_hint_s=1.0,
             announce_text=text,
             announce_voice=voice,
+            announce_engine=announce_engine,
         ))
 
     def _maybe_prepend_person_greeting(self, text: str) -> str:
@@ -7419,15 +7431,17 @@ class Guardian:
         prebuild is "first wake is slow" — exactly the pre-M55.2 status quo.
         """
         try:
-            from ..tts.engines import get_engine
+            from ..tts.engines import get_engine, resolve_announce_voice
 
-            engine_id, eng = get_engine("piper")
+            engine_id, eng = get_engine()
             try:
                 persona = current_persona()
                 voice = persona.voice
             except Exception:
                 log.exception("wake-cache: could not resolve current persona; aborting prebuild")
                 return
+            if engine_id == "network":
+                voice = resolve_announce_voice(engine_id="network", explicit=None)
 
             self._last_prebuilt_voice = voice  # persona-change detection
 
@@ -7437,11 +7451,10 @@ class Guardian:
             log.info("wake-cache prebuild starting (engine=%s voice=%s, %d phrases)",
                      engine_id, voice, len(WAKE_GREETINGS))
             _wake_cache.prebuild_wake_cache(WAKE_GREETINGS, voice, synth_fn=_synth)
-            # Same pass: indoor guard lines under the *system* voice (the
-            # lock-on / enter / exit announce path). Phrase-set edits are
-            # detected by fingerprint on the next boot or guard engage.
+            # Guard alerts stay on the system/on-device voice (not the
+            # wake greeting). Rebuild with piper rather than the greet engine.
             try:
-                self._prebuild_guard_alert_cache(synth_fn=_synth)
+                self._prebuild_guard_alert_cache()
             except Exception:
                 log.exception("guard-cache prebuild failed (degraded; "
                               "lock-on will pay live-synth if needed)")

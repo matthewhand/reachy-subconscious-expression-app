@@ -40,6 +40,19 @@ def _poll_interval_s() -> float:
     return max(0.05, min(2.0, v))
 
 
+_CHAT_STATES = frozenset({"LISTENING", "THINKING", "SPEAKING", "MUTED"})
+
+
+def _guardian_chat_state() -> str:
+    """Guardian operating state, or '' when the contract is unreadable."""
+    try:
+        from ..core.live_contracts import read_guardian_state
+        snap = read_guardian_state() or {}
+        return str(snap.get("state") or "").upper()
+    except Exception:
+        return ""
+
+
 POLL_INTERVAL_S = _poll_interval_s()
 # Issue #111 — slower position reads while torque is off so we consume the
 # daemon joint stream less often (the daemon itself stays at 50 Hz).
@@ -194,6 +207,11 @@ class MotorWatchdog:
             with self._lock:
                 self.state.movement_detected_ts = now
                 self.state.samples_with_motion += 1
+            return
+
+        # Chat holds motors on purpose (listen / think / speak). A still
+        # pose there is not a silent fail (issue #149).
+        if _guardian_chat_state() in _CHAT_STATES:
             return
 
         # Silent-fail check: did we recently command motion but see no movement?

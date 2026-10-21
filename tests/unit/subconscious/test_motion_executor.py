@@ -250,13 +250,48 @@ def test_cache_miss_when_voice_does_not_match(monkeypatch, fake_reachy, tmp_path
     assert len(synth_calls) == 1, f"expected one synth call, got {synth_calls!r}"
 
 
+def test_cache_hit_for_network_engine(monkeypatch, fake_reachy):
+    """Issue #149: wake greetings cached under the pinned network voice
+    should skip a second synth the same way piper cache hits do."""
+    reg = _stub_registry(emotions=("welcoming1",))
+    voice = "alloy"
+    _seed_cache("Yes?", voice)
+    monkeypatch.setattr(motion_executor, "_persona_voice_or_none", lambda: voice)
+    monkeypatch.setattr(motion_executor, "_tts_master_on", lambda: True)
+
+    synth_calls: list[str] = []
+
+    class _SpyEngine:
+        engine_id = "network"
+        def is_available(self): return True
+        def synthesize_to_wav(self, text, voice=None, instructions=None):
+            synth_calls.append(text)
+            return Path("/never/written.wav")
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.get_engine",
+        lambda override=None: ("network", _SpyEngine()),
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.tts.engines.resolve_announce_voice",
+        lambda **k: voice,
+    )
+
+    d = MotionDesire(
+        source="reaction", intent="greet", intensity=0.4,
+        announce_text="Yes?", announce_engine="network", announce_voice=voice,
+    )
+    execute_desire(d, fake_reachy, reg)
+    assert synth_calls == [], f"expected network cache hit, got {synth_calls!r}"
+
+
 def test_cache_miss_for_non_piper_engine(monkeypatch, fake_reachy, tmp_path):
-    """Cache is piper-only (different engines = different waveforms).
-    A desire pinned to espeak should never hit the wake cache."""
+    """espeak waveforms are not interchangeable with the greeting cache."""
     reg = _stub_registry(emotions=("welcoming1",))
     voice = "en_US-lessac-low"
     _seed_cache("Yes?", voice)  # cached, but irrelevant for espeak.
     monkeypatch.setattr(motion_executor, "_persona_voice_or_none", lambda: voice)
+    monkeypatch.setattr(motion_executor, "_tts_master_on", lambda: True)
 
     synth_calls: list[str] = []
     real_wav = tmp_path / "espeak.wav"

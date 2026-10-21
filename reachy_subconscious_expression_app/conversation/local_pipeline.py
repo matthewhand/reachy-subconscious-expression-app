@@ -63,6 +63,25 @@ except Exception:  # pragma: no cover - keeps the pipeline importable standalone
 
 logger = logging.getLogger(__name__)
 
+# Unicode spaces (NBSP, narrow NBSP, figure/thin/hair, ideographic, …)
+# plus zero-width / soft-hyphen junk that made TTS skip words (#149).
+_UNICODE_SPACE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]")
+_STRIP_INVISIBLE = re.compile(r"[\u200b-\u200d\u2060\ufeff\u00ad]")
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_MULTI_SPACE = re.compile(r"[ \t]+")
+_PLAYBACK_SLACK_S = 0.3
+_PLAYBACK_WAIT_CAP_S = 10.0
+
+
+def normalize_tts_text(text: str) -> str:
+    """Plain ASCII spaces; drop zero-width / control leftovers before TTS."""
+    t = _UNICODE_SPACE.sub(" ", text or "")
+    t = _STRIP_INVISIBLE.sub(" ", t)
+    t = _CTRL.sub("", t)
+    t = t.replace("\u2026", "...")
+    t = _MULTI_SPACE.sub(" ", t)
+    return t.strip()
+
 
 def merge_tool_call_delta(acc: dict, deltas) -> None:
     """Assemble streamed ``delta.tool_calls`` fragments by index."""
@@ -177,18 +196,45 @@ class SentenceChunker:
 
     # Punctuation: . ! ? , \n and Chinese punctuation 。 ！ ？ ， ； :
     PUNCT_SPLIT_REGEX = re.compile(r"([.!?,;\n。！？，；:])")
+    # Titles / common shortenings: do not treat the period as a sentence end.
+    _ABBREVS = frozenset({
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "vs", "etc",
+        "st", "inc", "ltd", "no", "fig", "approx", "est", "dept",
+    })
 
     def __init__(self, min_chunk_len: int = 2, max_buffer_chars: int = 120) -> None:
         self.min_chunk_len = min_chunk_len
         self.max_buffer_chars = max_buffer_chars
         self.buffer = ""
 
+    def _word_before(self, punct_idx: int) -> str:
+        i = punct_idx - 1
+        while i >= 0 and self.buffer[i].isalpha():
+            i -= 1
+        return self.buffer[i + 1:punct_idx]
+
+    def _hold_punct(self, m: re.Match[str]) -> bool:
+        """True when this hit is a decimal, grouping comma, or abbreviation."""
+        mark = m.group(1)
+        start = m.start()
+        at_end = start == len(self.buffer) - 1
+        if mark in (".", ","):
+            prev_digit = start > 0 and self.buffer[start - 1].isdigit()
+            if prev_digit and (at_end or self.buffer[start + 1].isdigit()):
+                return True
+        if mark == ".":
+            word = self._word_before(start).lower()
+            if word in self._ABBREVS:
+                return True
+        return False
+
     def feed(self, text: str) -> list[str]:
         """Feed a new token delta into the buffer and return any completed chunks."""
         self.buffer += text
         chunks: list[str] = []
+        search_from = 0
         while True:
-            m = self.PUNCT_SPLIT_REGEX.search(self.buffer)
+            m = self.PUNCT_SPLIT_REGEX.search(self.buffer, search_from)
             if not m:
                 # If buffer is getting too long without punctuation, split at the last space
                 if len(self.buffer) > self.max_buffer_chars:
@@ -198,21 +244,21 @@ class SentenceChunker:
                         self.buffer = self.buffer[last_space:].lstrip()
                         if len(part) >= self.min_chunk_len:
                             chunks.append(part)
+                        search_from = 0
                         continue
                 break
 
-            idx = m.end()
-            # Avoid splitting within decimal numbers (e.g. 3.14) or digit groupings (e.g. 1,000)
-            if m.group(1) in (".", ",") and 0 < m.start() < len(self.buffer) - 1:
-                if self.buffer[m.start() - 1].isdigit() and self.buffer[m.start() + 1].isdigit():
-                    m2 = self.PUNCT_SPLIT_REGEX.search(self.buffer, idx)
-                    if m2:
-                        idx = m2.end()
-                    else:
-                        break
+            # Hold ".3" / "1." / "Dr." until more tokens arrive (issue #149).
+            if self._hold_punct(m):
+                if m.start() == len(self.buffer) - 1:
+                    break
+                search_from = m.end()
+                continue
 
+            idx = m.end()
             part = self.buffer[:idx].strip()
             self.buffer = self.buffer[idx:].lstrip()
+            search_from = 0
             if len(part) >= self.min_chunk_len:
                 chunks.append(part)
 
@@ -1429,7 +1475,7 @@ class LocalPipelineHandler(ConversationHandler):
             # Issue #56 (C7): barge-in — cancel the TTS worker instead of
             # awaiting it, so no more audio for this turn is synthesised and
             # queued after the drain. Drop the stashed Sleep verb: the
-            # confirmation was not spoken (issue #147).
+            # confirmation was not spoken (issue #147 / #149).
             tts_task.cancel()
             raise
         except BaseException:
@@ -1437,6 +1483,7 @@ class LocalPipelineHandler(ConversationHandler):
             # LLM failure: still speak what was already generated, then raise.
             await sentence_queue.put(None)
             await tts_task
+            await self._wait_for_queued_playback()
             _mode_tool.flush_deferred_mode_writes()
             raise
         else:
@@ -1444,6 +1491,9 @@ class LocalPipelineHandler(ConversationHandler):
             # Signal TTS worker completion and await it
             await sentence_queue.put(None)
             await tts_task
+            # Sleep clears the player queue; wait until playback has actually
+            # ended, not just until synthesis finished (issue #149).
+            await self._wait_for_queued_playback()
             _mode_tool.flush_deferred_mode_writes()
         finally:
             _mode_tool.defer_mode_writes(False)
@@ -1504,6 +1554,24 @@ class LocalPipelineHandler(ConversationHandler):
             seed=network_seed(),
         )
 
+    async def _wait_for_queued_playback(self) -> None:
+        """Block until queued PCM should have left the speaker (issue #149).
+
+        ``_tts_play_until`` is a monotonic clock of queued audio. Sleep
+        until that instant plus a short slack, capped so a stuck clock
+        cannot hang the turn. Barge-in cancels this wait and the finally
+        block still discards a deferred Sleep.
+        """
+        deadline = float(getattr(self, "_tts_play_until", 0.0) or 0.0)
+        if deadline <= 0:
+            return
+        remain = min(
+            _PLAYBACK_WAIT_CAP_S,
+            max(0.0, deadline + _PLAYBACK_SLACK_S - self._now()),
+        )
+        if remain > 0:
+            await asyncio.sleep(remain)
+
     async def _stream_tts_sentence(self, sentence: str, gen: Optional[int] = None) -> None:
         """Synthesise one sentence on the live wake-word's TTS target.
 
@@ -1512,7 +1580,8 @@ class LocalPipelineHandler(ConversationHandler):
         before any audio was queued falls back to the hub for this sentence and
         parks F5 for a minute, so a powered-off GPU PC costs one timeout.
         """
-        if not sentence or not sentence.strip():
+        sentence = normalize_tts_text(sentence)
+        if not sentence:
             return
         targets = speech_targets(
             pipeline_map.current_pipeline(), self._default_speech_target(), self._f5_health,
