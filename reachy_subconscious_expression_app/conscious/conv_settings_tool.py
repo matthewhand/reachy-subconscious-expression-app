@@ -19,6 +19,7 @@ tool                        what it changes
 ``set_wake_words``          which wake-word models are armed (issue #111)
 ``set_volume_preference``   preferred speaker level (applied now + on wake)
 ``report_settings``         reads every setting back (read-only)
+``quiet_hours``             read or set the night-volume window (issue #123)
 ``set_mode`` / ``get_mode`` rest/sleep switch + read-back (issue #96)
 ==========================  ====================================================
 
@@ -43,8 +44,8 @@ log = logging.getLogger("conscious.conv_settings")
 
 TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
               "set_noise_wake", "set_wake_listening", "set_wake_words",
-              "set_volume_preference", "report_settings", "set_mode",
-              "get_mode")
+              "set_volume_preference", "report_settings", "quiet_hours",
+              "set_mode", "get_mode")
 
 _CONFIRM = " Confirm the change to the user aloud in one short sentence."
 
@@ -258,6 +259,51 @@ class SetVolumePreferenceTool(_Tool):
                 "say": f"Okay, my volume is {v} percent."}
 
 
+class QuietHoursTool(_Tool):
+    name = "quiet_hours"
+    description = (
+        "Read or set Reachy's quiet hours — the night-volume window stored "
+        "in the same place as the Schedule page and Settings. Omit every "
+        "argument to read the current start, end and night volume percent. "
+        "Pass start and/or end as HH:MM (overnight windows wrap midnight, "
+        "for example 20:00 to 08:00) and/or volume_pct (0 to 100) and/or "
+        "enabled to save. This is the single schedule that caps speaker "
+        "volume at night."
+        + _CONFIRM
+    )
+    parameters_schema = {"type": "object", "properties": {
+        "start": {"type": "string",
+                  "description": "Window start as HH:MM."},
+        "end": {"type": "string",
+                "description": "Window end as HH:MM."},
+        "volume_pct": {"type": "integer", "minimum": 0, "maximum": 100,
+                       "description": "Night speaker level, 0 to 100."},
+        "enabled": {"type": "boolean",
+                    "description": "true = quiet hours on."},
+    }, "required": []}
+
+    def run(self, **kw: Any) -> Dict[str, Any]:
+        from ..audio import night_volume
+        mutating = any(kw.get(k) is not None
+                       for k in ("start", "end", "volume_pct", "enabled"))
+        if mutating:
+            try:
+                night_volume.set_config(
+                    enabled=kw.get("enabled"),
+                    start=kw.get("start"),
+                    end=kw.get("end"),
+                    volume_pct=kw.get("volume_pct"),
+                )
+            except ValueError as exc:
+                raise user_settings.SettingError(str(exc)) from exc
+        st = night_volume.status()
+        start, end, pct = st["start"], st["end"], st["volume_pct"]
+        on = "on" if st["enabled"] else "off"
+        say = (f"Quiet hours are {on} from {start} to {end} at {pct} percent.")
+        return {"ok": True, "enabled": st["enabled"], "start": start,
+                "end": end, "volume_pct": pct, "say": say}
+
+
 class ReportSettingsTool(_Tool):
     name = "report_settings"
     description = ("Read back Reachy's current voice-configurable settings: "
@@ -283,6 +329,16 @@ class ReportSettingsTool(_Tool):
         locked = sleep_lock.is_locked()
         mode_info = describe_mode()
         armed = user_settings.get("wake_words") or "okay_nabu"
+        try:
+            from ..audio import night_volume as _nv
+            qh = _nv.status()
+        except Exception:
+            qh = None
+        qh_say = ""
+        if qh:
+            qh_say = (f"Quiet hours {'on' if qh.get('enabled') else 'off'} "
+                      f"{qh.get('start')} to {qh.get('end')} at "
+                      f"{qh.get('volume_pct')} percent. ")
         say = (f"Rest after {_fmt_seconds(rest)} idle, sleep after "
                f"{_fmt_seconds(idle)}. Noise wake is "
                f"{'on, ' + sens + ' sensitivity' if noise_on else 'off'}. "
@@ -291,19 +347,20 @@ class ReportSettingsTool(_Tool):
                + ("Sleep is locked. " if locked else "")
                + (f"Preferred volume {vol} percent. " if vol is not None
                   else "Volume uses the default. ")
+               + qh_say
                + mode_info.get("say", ""))
         return {"ok": True, "statue_rest_s": rest, "idle_sleep_s": idle,
                 "noise_wake_enabled": noise_on, "noise_wake_sensitivity": sens,
                 "wake_listening": listening_on, "sleep_locked": locked,
                 "volume_pct": vol, "mode": mode_info.get("mode"),
-                "say": say}
+                "quiet_hours": qh, "say": say}
 
 
 def build_tools() -> List[_Tool]:
     from .conv_mode_tool import build_mode_tools
     return [UnlockSleepTool(), SetIdleRestTimeTool(), SetIdleSleepTimeTool(),
             SetNoiseWakeTool(), SetWakeListeningTool(), SetWakeWordsTool(),
-            SetVolumePreferenceTool(), ReportSettingsTool(),
+            SetVolumePreferenceTool(), ReportSettingsTool(), QuietHoursTool(),
             *build_mode_tools()]
 
 

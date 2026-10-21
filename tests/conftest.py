@@ -43,6 +43,10 @@ def _disable_security_middleware_by_default(monkeypatch):
     """
     monkeypatch.setenv("REACHY_RATE_LIMIT_MODE", "off")
     monkeypatch.setenv("REACHY_CORS_ORIGINS", "")
+    # restore_full is night-capped (#123). Default tests to daytime so a
+    # CI run after 22:00 does not suddenly expect 20% instead of 100%.
+    # Night-volume tests delete this env in their own isolate fixture.
+    monkeypatch.setenv("REACHY_NIGHT_VOLUME_ENABLED", "0")
 
 
 @pytest.fixture(autouse=True)

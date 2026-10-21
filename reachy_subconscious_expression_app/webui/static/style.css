@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0f1115;
   --bg-2: #161922;
   --bg-3: #1e2230;
@@ -30,6 +31,26 @@
   --state-animating: #a78bfa;
   --state-blocked: var(--blocked);
   --state-error: var(--blocked);
+}
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #f3f3f8;
+  --bg-2: #e9e9f1;
+  --bg-3: #ffffff;
+  --fg: #14151f;
+  --muted: #5a5e78;
+  --accent: #d9700f;
+  --accent-dim: #f3d4b0;
+  --ok: #15803d;
+  --ok-dim: #c7ebd0;
+  --warn: #b45309;
+  --wip: #b45309;
+  --todo: #8a8ea6;
+  --blocked: #d62645;
+  --blocked-dim: #f4c9cf;
+  --border: #d6d8e5;
+  --info: #1f5fd6;
+  --info-dim: #d5e3f8;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -1090,10 +1111,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
 }
 .modal-card--wide { max-width: 960px; }
 .schedule-modal-overlay { align-items: flex-start; padding: 24px 12px; }
+@media (max-width: 600px) {
+  .schedule-modal-overlay { padding: 8px 6px; }
+}
 .schedule-modal {
   max-width: min(1100px, 96vw);
   width: 96vw;
   max-height: 92vh;
+  overflow-x: hidden;
 }
 .schedule-modal .rh-wrap { margin-top: 8px; }
 .schedule-modal .rh-panel { position: static; }

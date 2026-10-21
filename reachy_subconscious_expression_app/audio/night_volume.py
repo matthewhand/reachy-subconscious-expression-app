@@ -140,6 +140,53 @@ def config() -> dict:
             "quiet_notifications": quiet_notifications}
 
 
+def cap_raise(pct: int, now: datetime | None = None) -> int:
+    """Cap a volume raise at the night ``volume_pct`` while quiet hours are on.
+
+    Outside the window (or when disabled) ``pct`` is unchanged. Used by every
+    ``restore_full`` / wake / chat raise so a night wave cannot jump to 100%.
+    """
+    try:
+        pct = int(pct)
+    except (TypeError, ValueError):
+        pct = 100
+    pct = max(0, min(100, pct))
+    try:
+        st = status(now)
+    except Exception:
+        return pct
+    if st.get("phase") != "night":
+        return pct
+    try:
+        night = int(st.get("volume_pct", DEFAULT_PCT))
+    except (TypeError, ValueError):
+        night = DEFAULT_PCT
+    return min(pct, max(0, min(100, night)))
+
+
+def day_restore_percent(pre_night) -> int:
+    """Morning un-dim target: stored day level, never 0.
+
+    If ``pre_night`` is 0 / missing / unreadable, fall back to the configured
+    day preference (``user_settings.volume_pct``) and then 100.
+    """
+    try:
+        v = int(pre_night) if pre_night is not None else None
+    except (TypeError, ValueError):
+        v = None
+    if v is not None and v > 0:
+        return max(1, min(100, v))
+    try:
+        from ..core import user_settings
+        pref = user_settings.get("volume_pct", 100)
+        pref_i = int(pref) if pref is not None else 100
+        if pref_i > 0:
+            return max(1, min(100, pref_i))
+    except Exception:
+        pass
+    return 100
+
+
 def set_config(*, enabled: bool | None = None, start: str | None = None,
                end: str | None = None, volume_pct: int | None = None,
                quiet_notifications: bool | None = None) -> dict:
@@ -325,13 +372,9 @@ class NightVolumeScheduler:
             # (phase stays "night") until it is awake again.
             if _robot_sleeping():
                 return "deferred-sleeping"
-            # night → day: restore the stored day level.
-            restore = state.get("pre_night_volume")
-            try:
-                restore = int(restore) if restore is not None else 100
-            except Exception:
-                restore = 100
-            restore = max(0, min(100, restore))
+            # night → day: restore the stored day level. Never 0 — a dim
+            # captured while muted would otherwise un-dim to silence.
+            restore = day_restore_percent(state.get("pre_night_volume"))
             if self._sfx_master_muted():
                 # Keep speakers at 0%; rewrite mute-all latch so unmute → day %.
                 self._rewrite_sfx_latch(restore)

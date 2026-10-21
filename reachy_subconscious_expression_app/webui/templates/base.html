@@ -26,6 +26,13 @@
     } catch (e) {
       document.documentElement.setAttribute("data-ui-density", "simple");
     }
+    try {
+      var tq = new URLSearchParams(location.search).get("theme");
+      var tv = (tq === "light" || tq === "dark") ? tq : "dark";
+      document.documentElement.setAttribute("data-theme", tv);
+    } catch (e3) {
+      document.documentElement.setAttribute("data-theme", "dark");
+    }
   })();
   </script>
   <script>
