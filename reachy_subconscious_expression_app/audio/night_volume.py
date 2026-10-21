@@ -60,6 +60,10 @@ DEFAULT_END = "07:00"
 DEFAULT_PCT = 20
 DEFAULT_QUIET_NOTIF = False
 POLL_S = 60.0
+# Issue #46 item 3: skip set_quiet_window when the implied until has not
+# moved by more than one poll. Minute-by-minute countdown of the same
+# window end must not fsync the quiet file all night.
+QUIET_DEADLINE_SLOP_S = 60.0
 
 
 def _parse_hhmm(text: str) -> int | None:
@@ -317,6 +321,7 @@ class NightVolumeScheduler:
         self._ctl = self.controller or VolumeController()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._last_quiet_until: float | None = None
 
     def _chat_active(self) -> bool:
         """True while a conversation is live (chat owns the speaker at 100%)."""
@@ -380,18 +385,22 @@ class NightVolumeScheduler:
         night = is_night(minutes, cfg["start"], cfg["end"])
         applied = state.get("applied_phase")
 
-        # Notification hold: while in the night phase, (re)open a quiet window
+        # Notification hold: while in the night phase, open a quiet window
         # that expires at the window end — so non-critical notifications are
-        # batched overnight and delivered in one morning summary. Refreshed every
-        # tick so it survives a mid-night restart and never lapses early.
-        # Critical urgency still drains during quiet (batching bypass). Spoken
-        # delivery still requires Announcement TTS. Best-effort.
-        if night and cfg.get("quiet_notifications") and self.quiet_fn is not None:
+        # batched overnight and delivered in one morning summary. A new
+        # scheduler (mid-night restart) still opens once; later ticks skip
+        # unless the implied until moved by more than QUIET_DEADLINE_SLOP_S
+        # (window-end edit, clock jump). Critical urgency still drains
+        # during quiet (batching bypass). Spoken delivery still requires
+        # Announcement TTS. Best-effort.
+        if night:
             try:
-                self.quiet_fn(self._seconds_until_end(t, cfg["end"]))
+                self._maybe_hold_notifications(t, cfg)
             except Exception:
                 log.debug("night-volume: quiet-notifications refresh failed",
                           exc_info=True)
+        else:
+            self._last_quiet_until = None
 
         if night and applied != "night":
             # A leftover daytime held_wake must not suppress this window.
@@ -521,6 +530,25 @@ class NightVolumeScheduler:
             log.info("night-volume: requested Sleep (quiet) with scheduled lock")
             return "sleep-requested"
         return None
+
+    def _maybe_hold_notifications(self, now: datetime, cfg: dict) -> None:
+        """Open the overnight quiet window at most once per unchanged deadline.
+
+        ``set_quiet_window`` fsyncs. Calling it every 60 s poll wrote a
+        byte-identical until all night (#46 item 3). Compare the implied
+        until (``now + remaining``) so a minute-by-minute countdown of the
+        same window end is a no-op, while a moved end or a new scheduler
+        still writes once.
+        """
+        if not cfg.get("quiet_notifications") or self.quiet_fn is None:
+            return
+        secs = self._seconds_until_end(now, cfg["end"])
+        implied_until = now.timestamp() + secs
+        last = self._last_quiet_until
+        if last is not None and abs(implied_until - last) <= QUIET_DEADLINE_SLOP_S:
+            return
+        self.quiet_fn(secs)
+        self._last_quiet_until = implied_until
 
     @staticmethod
     def _seconds_until_end(now: datetime, end: str) -> float:
