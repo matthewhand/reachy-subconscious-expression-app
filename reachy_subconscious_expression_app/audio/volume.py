@@ -288,17 +288,35 @@ class VolumeController:
         )
 
     def restore_full(self) -> bool:
-        """Snap to the preferred level (default 100%) immediately and unmute. Used on wake / chat entry.
+        """Snap to the preferred (night-capped) level immediately and unmute.
 
-        Clears the chat silence-tool latch so a prior hush cannot keep the
-        re-assert loop suppressed after a new wake. No fade — we want the
-        greeting audible right away. Never raises.
+        Used on wake / chat entry. Clears the chat silence-tool latch so a
+        prior hush cannot keep the re-assert loop suppressed after a new
+        wake. No fade — we want the greeting audible right away. Never raises.
         """
         set_chat_user_muted(False)
+        return self.set_percent(raise_target_percent())
+
+
+def raise_target_percent(now=None) -> int:
+    """Speaker level for a wake/chat raise: preferred %, capped at night.
+
+    Issue #123: inside the quiet-hours window this is the night
+    ``volume_pct`` (never a jump to 100%). Outside the window this is the
+    owner's preferred level (default 100%). Never raises.
+    """
+    pct = 100
+    try:
+        from ..core import user_settings
+        pct = int(user_settings.get("volume_pct", 100))
+    except Exception:
         pct = 100
-        try:                      # issue #65: the owner's preferred level
-            from ..core import user_settings
-            pct = int(user_settings.get("volume_pct", 100))
-        except Exception:
-            pct = 100
-        return self.set_percent(pct)
+    try:
+        from . import night_volume
+        pct = night_volume.cap_raise(pct, now=now)
+    except Exception:
+        pass
+    try:
+        return max(0, min(100, int(pct)))
+    except (TypeError, ValueError):
+        return 100

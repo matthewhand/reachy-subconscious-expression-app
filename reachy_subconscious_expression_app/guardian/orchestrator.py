@@ -1473,8 +1473,9 @@ class Guardian:
         """Cancel any in-flight sleep fade and snap the volume back to full (wake).
 
         Sets the cancel Event so a still-running ``fade_to_silence`` stops at its
-        next step, then calls ``volume.restore_full()`` (set 100% + unmute) so the
-        wake greeting is audible. MUST be called BEFORE the greeting is enqueued.
+        next step, then calls ``volume.restore_full()`` (preferred level,
+        capped at the night volume_pct inside quiet hours) so the wake
+        greeting is audible. MUST be called BEFORE the greeting is enqueued.
 
         Exception: when Animation audio master is **completely silent** (sidecars
         off + operator-latched volume 0), keep the speaker at 0% so wake does not
@@ -6235,15 +6236,16 @@ class Guardian:
             log.debug("listening restore after conversation failed (reason=%s)",
                       reason, exc_info=True)
 
-    # Hold the speaker at 100% for the whole chat: re-assert every
-    # CHAT_VOLUME_REASSERT_S so night-volume (or anything else) cannot dim it.
-    # First wait up to CHAT_LIVE_TIMEOUT_S for the session audio to come up.
+    # Hold the speaker at the preferred (night-capped) level for the whole
+    # chat: re-assert every CHAT_VOLUME_REASSERT_S. Inside quiet hours this
+    # is the night volume_pct, not 100%. First wait up to
+    # CHAT_LIVE_TIMEOUT_S for the session audio to come up.
     CHAT_LIVE_TIMEOUT_S = 30.0
     CHAT_VOLUME_REASSERT_S = 5.0
 
     def _chat_volume_up(self, reason: str = "") -> None:
-        """Chat entry: remember the current level (once per chat) and force
-        the speaker to 100%. Never raises."""
+        """Chat entry: remember the current level (once per chat) and raise
+        the speaker to the preferred (night-capped) level. Never raises."""
         if _guardian_asleep(self):
             # No chat while asleep; never raise the speaker/amp in Sleep.
             log.info("volume: chat entry ignored while SLEEPING (reason=%s)",
@@ -6263,7 +6265,7 @@ class Guardian:
             from ..audio.volume import set_chat_user_muted
             set_chat_user_muted(False)
             self._volume.restore_full()
-            log.info("volume: chat entry -> 100%% (reason=%s, was %s)",
+            log.info("volume: chat entry -> preferred/night-capped (reason=%s, was %s)",
                      reason, self._pre_chat_volume)
         except Exception:
             log.debug("chat volume up failed (non-fatal)", exc_info=True)
@@ -6277,18 +6279,18 @@ class Guardian:
         ).start()
 
     def _chat_volume_reassert(self, started_at: float, gen: int = 0) -> None:
-        """Keep the speaker at 100% for the life of the chat.
+        """Keep the speaker at the preferred (night-capped) level for the chat.
 
         Waits until the conversation heartbeat is fresh (or the live timeout
-        elapses), then re-asserts 100% every CHAT_VOLUME_REASSERT_S until the
-        chat ends. Night-volume is told to skip dimming while chat is active;
-        this loop is the belt-and-braces if anything else moves the mixer.
+        elapses), then re-asserts raise_target_percent() every
+        CHAT_VOLUME_REASSERT_S until the chat ends. Inside quiet hours that
+        target is the night volume_pct, not 100%.
 
         ``gen`` must match ``self._chat_volume_gen``; hang-up / a newer chat
         bumps the generation so orphan threads cannot undo restore or silence.
         """
         from ..agents import completion_handler as ch
-        from ..audio.volume import chat_user_muted
+        from ..audio.volume import chat_user_muted, raise_target_percent
         live_deadline = time.monotonic() + max(0.0, self.CHAT_LIVE_TIMEOUT_S)
         saw_live = self.CHAT_LIVE_TIMEOUT_S <= 0
         while (
@@ -6315,7 +6317,8 @@ class Guardian:
                     return
                 else:
                     cur = self._volume.current_percent()
-                    if cur is None or cur < 100:
+                    target = raise_target_percent()
+                    if cur is None or cur < target:
                         # Re-check after the read — hang-up may have won the race.
                         if (
                             not self._chat_active()
@@ -6323,9 +6326,10 @@ class Guardian:
                             or chat_user_muted()
                         ):
                             return
-                        self._volume.set_percent(100)
+                        self._volume.set_percent(target)
                         log.info(
-                            "volume: chat live -> re-asserted 100%% (was %s)", cur,
+                            "volume: chat live -> re-asserted %d%% (was %s)",
+                            target, cur,
                         )
             except Exception:
                 log.debug("chat volume re-assert failed", exc_info=True)
