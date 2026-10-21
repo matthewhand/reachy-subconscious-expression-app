@@ -23,6 +23,7 @@
 10c. **#36 leftover** — ``_camera_mjpeg_generator`` is a sync iterator with ``time.sleep(0.15)``. It is not an ``async def`` (out of the #36 source-contract). Moving it to ``iterate_in_threadpool`` is a separate stream-ownership change.
 10d. **#38 leftover** — Copilot ``guard_window`` has no live endpoint (the schedule page is still proposed). A real guard-hours write is a product decision, not this honesty fix.
 10e. **#43 leftover** — a per-label confidence floor (instead of a name list) and dropping Haar from the patrol decision path are product decisions, not this evidence-store / face-pitch fix.
+10f. **#46 leftover** — idle 10 Hz subconscious tick still has no mtime gate; ``ambient_noise`` still rewrites ``HISTORY_MAXLEN=3600`` every 5 s; ``/camera/detections`` still runs Haar in the WebUI process. This PR only stops ``night_volume`` from calling ``set_quiet_window`` on every 60 s poll of an unchanged window end.
 11. Hermes webhook path if Hermes adds push (debt D4).
 12. Remove Voice WIP banner when Phase 3 criteria in `VOICE_UNIFICATION.md` are met.
 13. Full USER_GUIDE prose rewrite (banner + retired-tab sweep landed 2026-08-13).

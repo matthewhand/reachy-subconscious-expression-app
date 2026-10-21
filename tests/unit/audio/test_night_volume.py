@@ -453,14 +453,37 @@ def test_tick_opens_quiet_window_while_night_when_enabled():
     assert held and held[-1] == 10 * 3600  # quiet window opened until 07:00
 
 
-def test_tick_refreshes_quiet_window_every_night_tick():
+def test_tick_skips_quiet_refresh_when_deadline_unmoved():
+    """Issue #46 item 3: same night-end must not fsync every 60 s poll."""
     nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
     held = []
     sched = nv.NightVolumeScheduler(controller=FakeVolume(),
                                     quiet_fn=lambda secs: held.append(secs))
-    sched.tick(at("21:00"))  # day->night (also dims)
-    sched.tick(at("23:00"))  # still night -> refresh (survives a restart)
+    sched.tick(at("21:00"))  # day->night: open once until 07:00
+    sched.tick(at("21:01"))  # next poll; remaining dropped by 60 s
+    sched.tick(at("23:00"))  # hours later, same window end
+    assert held == [10 * 3600]
+
+
+def test_tick_reopens_quiet_window_on_new_scheduler():
+    """A mid-night restart (new scheduler) still opens once."""
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
+    held = []
+    qfn = lambda secs: held.append(secs)
+    nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("21:00"))
+    nv.NightVolumeScheduler(controller=FakeVolume(), quiet_fn=qfn).tick(at("23:00"))
     assert held == [10 * 3600, 8 * 3600]
+
+
+def test_tick_refreshes_quiet_window_when_end_moves():
+    nv.set_config(enabled=True, start="20:15", end="07:00", quiet_notifications=True)
+    held = []
+    sched = nv.NightVolumeScheduler(controller=FakeVolume(),
+                                    quiet_fn=lambda secs: held.append(secs))
+    sched.tick(at("21:00"))
+    nv.set_config(end="08:00")
+    sched.tick(at("21:01"))
+    assert held == [10 * 3600, 11 * 3600 - 60]
 
 
 def test_tick_does_not_hold_when_flag_off_or_daytime():
