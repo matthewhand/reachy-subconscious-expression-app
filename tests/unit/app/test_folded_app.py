@@ -223,7 +223,10 @@ def test_run_reacquires_released_media_before_constructing_reachy(monkeypatch):
             return _Resp(b'{"status": "ok"}')
         raise AssertionError(url)
 
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    from reachy_subconscious_expression_app.subconscious import service as _svc
+    opener = type("O", (), {"open": staticmethod(_fake_urlopen)})()
+    monkeypatch.setattr(_svc, "_http_opener", lambda: opener)
+    _svc.reset_media_hold()
 
     app = folded_app.FoldedApp()
     assert app.run() == 0
@@ -241,7 +244,10 @@ def test_run_survives_media_acquire_failure(monkeypatch):
     def _boom(req, timeout=None):
         raise OSError("daemon hiccup")
 
-    monkeypatch.setattr("urllib.request.urlopen", _boom)
+    from reachy_subconscious_expression_app.subconscious import service as _svc
+    opener = type("O", (), {"open": staticmethod(_boom)})()
+    monkeypatch.setattr(_svc, "_http_opener", lambda: opener)
+    _svc.reset_media_hold()
 
     app = folded_app.FoldedApp()
     assert app.run() == 0

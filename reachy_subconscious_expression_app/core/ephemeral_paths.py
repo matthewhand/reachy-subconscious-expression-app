@@ -89,6 +89,22 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "purpose": "Latest JPEG for Guard live view / look-at / kiosk",
         "ephemeral": True,
     },
+    "rtsp_pid": {
+        "default": "/tmp/reachy-rtsp.pid",
+        "env": "REACHY_RTSP_PID_FILE",
+        "writer": "behaviours.camera_stream (in-repo RTSP publisher)",
+        "reader": "behaviours.camera_stream.publisher_running",
+        "purpose": "PID of the in-repo RTSP publisher process",
+        "ephemeral": True,
+    },
+    "rtsp_fps": {
+        "default": "/tmp/reachy-rtsp-fps",
+        "env": "REACHY_RTSP_FPS_FILE",
+        "writer": "behaviours.camera_stream.set_publish_fps",
+        "reader": "behaviours.rtsp_publisher (live fps, 1 Statue/Sleep / 5 awake)",
+        "purpose": "Requested RTSP republish rate; publisher re-reads without restart",
+        "ephemeral": True,
+    },
     "look_at_request": {
         "default": "/tmp/reachy-look-at-request.json",
         "env": "REACHY_LOOK_AT_REQUEST_FILE",
