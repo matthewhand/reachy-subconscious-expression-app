@@ -76,7 +76,7 @@ _PLAYBACK_WAIT_CAP_S = 10.0
 def normalize_tts_text(text: str) -> str:
     """Plain ASCII spaces; drop zero-width / control leftovers before TTS."""
     t = _UNICODE_SPACE.sub(" ", text or "")
-    t = _STRIP_INVISIBLE.sub(" ", t)
+    t = _STRIP_INVISIBLE.sub("", t)
     t = _CTRL.sub("", t)
     t = t.replace("\u2026", "...")
     t = _MULTI_SPACE.sub(" ", t)
@@ -220,6 +220,9 @@ class SentenceChunker:
         at_end = start == len(self.buffer) - 1
         if mark in (".", ","):
             prev_digit = start > 0 and self.buffer[start - 1].isdigit()
+            # Hold a trailing "1." until the next token (streamed "1.3")
+            # or flush(). A finished "The answer is 3." still leaves via
+            # flush() — it is not stuck in the buffer.
             if prev_digit and (at_end or self.buffer[start + 1].isdigit()):
                 return True
         if mark == ".":

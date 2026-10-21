@@ -107,6 +107,8 @@ class MotorWatchdog:
         self._http_pose_cache: dict | None = None
         self._http_pose_ts: float = 0.0
         self._motors_resting = False
+        self._chat_state = ""
+        self._chat_state_ts = 0.0
 
     def set_motors_resting(self, resting: bool) -> None:
         """Slow (or restore) joint polling when torque is off (issue #111)."""
@@ -114,6 +116,14 @@ class MotorWatchdog:
 
     def poll_interval_s(self) -> float:
         return POLL_RESTING_S if self._motors_resting else POLL_INTERVAL_S
+
+    def _cached_chat_state(self, now: float) -> str:
+        """Guardian chat state, reused for one poll interval (issue #149)."""
+        if self._chat_state_ts > 0 and (now - self._chat_state_ts) < self.poll_interval_s():
+            return self._chat_state
+        self._chat_state = _guardian_chat_state()
+        self._chat_state_ts = now
+        return self._chat_state
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -211,7 +221,7 @@ class MotorWatchdog:
 
         # Chat holds motors on purpose (listen / think / speak). A still
         # pose there is not a silent fail (issue #149).
-        if _guardian_chat_state() in _CHAT_STATES:
+        if self._cached_chat_state(now) in _CHAT_STATES:
             return
 
         # Silent-fail check: did we recently command motion but see no movement?

@@ -261,12 +261,28 @@ def test_chunker_holds_common_abbreviations(lp):
     assert chunks == ["Dr. Smith is here."]
 
 
+def test_chunker_integer_sentence_still_flushes(lp):
+    """A finished '3.' is held only until flush / the next token — not stuck."""
+    chunker = lp.SentenceChunker(min_chunk_len=2)
+    assert chunker.feed("The answer is 3.") == []
+    assert chunker.flush() == "The answer is 3."
+    chunker = lp.SentenceChunker(min_chunk_len=2)
+    chunks: list[str] = []
+    chunks.extend(chunker.feed("The answer is 3."))
+    chunks.extend(chunker.feed(" Next."))
+    leftover = chunker.flush()
+    if leftover:
+        chunks.append(leftover)
+    assert chunks == ["The answer is 3.", "Next."]
+
+
 def test_normalize_tts_text_collapses_unicode_space(lp):
-    raw = "Going\u00a0to\u202fsleep\u200bnow."
+    raw = "Going\u00a0to\u202fsle\u200bep now."
     cleaned = lp.normalize_tts_text(raw)
     assert cleaned == "Going to sleep now."
     assert "\u00a0" not in cleaned
     assert "\u202f" not in cleaned
+    assert "\u200b" not in cleaned
 
 
 def test_stream_tts_normalises_before_payload(lp):

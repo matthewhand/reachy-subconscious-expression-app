@@ -142,3 +142,20 @@ def test_silent_fail_still_fires_when_idle(monkeypatch):
     w = mw.MotorWatchdog(reachy)
     _force_silent_fail(w)
     assert w.state.silent_fail_count == 1
+
+
+def test_chat_state_is_cached_for_one_poll(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        mw, "_guardian_chat_state",
+        lambda: calls.append(1) or "LISTENING",
+    )
+    clock = [100.0]
+    monkeypatch.setattr(mw.time, "monotonic", lambda: clock[0])
+    w = mw.MotorWatchdog(FakeReachy(positions=[0.0] * 5))
+    w._tick()
+    w._tick()
+    assert len(calls) == 1
+    clock[0] += w.poll_interval_s() + 0.01
+    w._tick()
+    assert len(calls) == 2
