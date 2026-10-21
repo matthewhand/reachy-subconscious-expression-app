@@ -204,6 +204,12 @@ _core_agent_runner = _create_agent_runner("hermes_core")
 _secondary_agent_runner = _create_agent_runner("hermes_secondary")
 
 
+def _count_tool_choice(key: str) -> None:
+    """Record which delegation tool the model picked (D3 / issue #45)."""
+    from .agent_tool_usage import record
+    record(key)
+
+
 class DelegateToAgentTool:
     name = DELEGATE_TOOL_NAME
     description = _DESCRIPTION_GENERIC
@@ -217,11 +223,7 @@ class DelegateToAgentTool:
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
         task = str(kwargs.get("task") or "").strip()
-        try:
-            from .conscious_bridge import _record_tool_choice
-            _record_tool_choice("sync")
-        except Exception:
-            pass
+        _count_tool_choice("blocking")
         try:
             return await self._runner(task)
         except Exception:
@@ -242,11 +244,7 @@ class DelegateToCoreHermesTool:
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
         task = str(kwargs.get("task") or "").strip()
-        try:
-            from .conscious_bridge import _record_tool_choice
-            _record_tool_choice("sync_core")
-        except Exception:
-            pass
+        _count_tool_choice("sync_core")
         try:
             return await self._runner(task)
         except Exception:
@@ -267,11 +265,7 @@ class DelegateToSecondaryHermesTool:
 
     async def __call__(self, deps: Any = None, **kwargs: Any) -> Dict[str, Any]:
         task = str(kwargs.get("task") or "").strip()
-        try:
-            from .conscious_bridge import _record_tool_choice
-            _record_tool_choice("sync_secondary")
-        except Exception:
-            pass
+        _count_tool_choice("sync_secondary")
         try:
             return await self._runner(task)
         except Exception:
@@ -315,11 +309,7 @@ class SubmitAgentTaskTool:
         task = str(kwargs.get("task") or "").strip()
         if not task:
             return {"status": "error", "detail": "No task was provided."}
-        try:
-            from .agent_tool_usage import record as _record_tool_choice
-            _record_tool_choice("async")
-        except Exception:
-            pass
+        _count_tool_choice("async")
         try:
             return await self._runner(task)
         except Exception:
