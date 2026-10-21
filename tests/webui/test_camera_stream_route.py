@@ -23,6 +23,26 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
     monkeypatch.setattr(camera_stream, "_PID_FILE", tmp_path / "rtsp.pid")
     monkeypatch.setattr(camera_stream, "_FPS_FILE", tmp_path / "rtsp.fps")
+
+    class _Popen:
+        def __init__(self, cmd, **_kw):
+            self.pid = 4242
+            self._dead = False
+
+        def poll(self):
+            return None if not self._dead else 0
+
+        def terminate(self):
+            self._dead = True
+
+        def wait(self, timeout=2):
+            return 0
+
+        def kill(self):
+            self._dead = True
+
+    monkeypatch.setattr(camera_stream.subprocess, "Popen", _Popen)
+    camera_stream._proc = None
     camera_stream.stop_publisher()
 
 
@@ -67,10 +87,37 @@ def test_capture_forbidden_when_off(client):
     assert "disabled" in (r.json().get("error") or "").lower()
 
 
-def test_status_helper_waiting_for_frame(tmp_path, monkeypatch):
+def test_status_no_frame_still_starts_publisher(tmp_path, monkeypatch):
+    """Sleep / boot with no JPEG: publisher still listens (dark-frame hold)."""
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
+    monkeypatch.setattr(camera_stream, "_PID_FILE", tmp_path / "rtsp.pid")
+    monkeypatch.setattr(camera_stream, "_FPS_FILE", tmp_path / "rtsp.fps")
+    cmds: list[list[str]] = []
+
+    class _Popen:
+        def __init__(self, cmd, **_kw):
+            cmds.append(list(cmd))
+            self.pid = 4242
+            self._dead = False
+
+        def poll(self):
+            return None if not self._dead else 0
+
+        def terminate(self):
+            self._dead = True
+
+        def wait(self, timeout=2):
+            return 0
+
+        def kill(self):
+            self._dead = True
+
+    monkeypatch.setattr(camera_stream.subprocess, "Popen", _Popen)
+    camera_stream._proc = None
     camera_stream.set_enabled(True)
     st = camera_stream.status()
     assert st["enabled"] is True
+    assert st["rtsp_running"] is True
+    assert cmds, "publisher must start without a prior camera frame"
     assert "ffmpeg" not in (st.get("rtsp_error") or "").lower()
-    assert "not running" in (st.get("rtsp_error") or "")
+    camera_stream.stop_publisher()

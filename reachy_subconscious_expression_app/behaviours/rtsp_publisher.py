@@ -4,9 +4,13 @@ Launched as ``python -m reachy_subconscious_expression_app.behaviours.rtsp_publi
 so the guardian never consults PATH ``ffmpeg`` (issue #116: a local shim was
 swallowing ``-framerate`` and hardcoding 5 fps).
 
-Honours ``--fps`` and a live ``--fps-file`` (1 fps in Statue/Sleep, 5 fps
-awake). Same listen URL as before: ``rtsp://<host>:8554/live``. RTP JPEG is
-only sent after PLAY — no clients means listen-only.
+Honours ``--fps`` and a live ``--fps-file`` (0.2 fps hold in Sleep, 1 fps
+in Statue, 5 fps awake). Sleep re-sends the last live JPEG held in memory
+(or one cached dark frame encoded once); no camera poll and no re-encode
+until the fps file leaves the Sleep rate. Same listen URL as before:
+``rtsp://<host>:8554/live``. RTP JPEG is only sent after PLAY — no clients
+means listen-only. PLAY sends a frame immediately so a 5 s Sleep keepalive
+still beats a typical ffmpeg / Home Assistant 5 s ``stimeout``.
 """
 
 from __future__ import annotations
@@ -25,9 +29,33 @@ log = logging.getLogger("rtsp_publisher")
 DEFAULT_PORT = 8554
 DEFAULT_PATH = "live"
 DEFAULT_FPS = 5
+MIN_FPS = 0.2
+MAX_FPS = 15.0
 RTP_PT_JPEG = 26
 RTP_CLOCK = 90000
 RTP_MTU = 1400
+
+# Last live JPEG snapshotted for Sleep hold. Cleared only by tests.
+_held_jpeg: bytes | None = None
+_dark_jpeg: bytes | None = None
+_dark_encode_count = 0
+
+# Minimal 8×8 grayscale JPEG used when Sleep starts with no prior frame.
+# Materialized once via :func:`dark_frame_jpeg`.
+_DARK_JPEG_TEMPLATE = bytes.fromhex(
+    "ffd8"
+    "ffe000104a46494600010100000100010000"
+    "ffdb004300"
+    + ("00" * 64)
+    + "ffc0000b080008000801011100"
+    "ffc4001f000001050101010101010000000000000000"
+    "000102030405060708090a0b"
+    "ffc4001f100001050101010101010000000000000000"
+    "0102030405060708090a0b"
+    "ffda0008010100003f00"
+    "00"
+    "ffd9"
+)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -36,33 +64,96 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     p.add_argument("--path", default=DEFAULT_PATH)
-    p.add_argument("--fps", type=int, default=DEFAULT_FPS)
+    p.add_argument("--fps", type=float, default=DEFAULT_FPS)
     p.add_argument("--fps-file", default="", help="live fps override file")
     return p.parse_args(argv)
 
 
-def read_fps(path: Path | str | None, fallback: int = DEFAULT_FPS) -> int:
-    """Read a live fps file. Invalid / missing → ``fallback`` (clamped 1–15)."""
+def read_fps(path: Path | str | None, fallback: float = DEFAULT_FPS) -> float:
+    """Read a live fps file. Invalid / missing → ``fallback`` (clamped 0.2–15).
+
+    ``0.2`` is Sleep keepalive (5 s). ``<= 0`` clamps to 1 so existing
+    callers that pass 0 still get a 1 s interval.
+    """
     fb = _clamp_fps(fallback)
     if not path:
         return fb
     try:
         raw = Path(path).read_text(encoding="ascii").strip()
-        return _clamp_fps(int(raw))
+        return _clamp_fps(float(raw))
     except (FileNotFoundError, OSError, ValueError, TypeError):
         return fb
 
 
-def _clamp_fps(fps: int) -> int:
+def _clamp_fps(fps) -> float:
     try:
-        fps = int(fps)
+        fps = float(fps)
     except (TypeError, ValueError):
-        fps = DEFAULT_FPS
-    return max(1, min(15, fps))
+        fps = float(DEFAULT_FPS)
+    if fps != fps:
+        fps = float(DEFAULT_FPS)
+    if fps <= 0:
+        fps = 1.0
+    return max(MIN_FPS, min(MAX_FPS, fps))
 
 
-def frame_interval(fps: int) -> float:
+def frame_interval(fps) -> float:
     return 1.0 / float(_clamp_fps(fps))
+
+
+def reset_hold_for_tests() -> None:
+    """Drop the in-memory hold and dark-frame cache (unit tests only)."""
+    global _held_jpeg, _dark_jpeg, _dark_encode_count
+    _held_jpeg = None
+    _dark_jpeg = None
+    _dark_encode_count = 0
+
+
+def dark_frame_encode_count() -> int:
+    return _dark_encode_count
+
+
+def dark_frame_jpeg() -> bytes:
+    """One cached dark JPEG, encoded once (issue #129 boot-into-Sleep)."""
+    global _dark_jpeg, _dark_encode_count
+    if _dark_jpeg is not None:
+        return _dark_jpeg
+    _dark_jpeg = _DARK_JPEG_TEMPLATE
+    _dark_encode_count += 1
+    return _dark_jpeg
+
+
+def _read_jpeg_file(path: Path | str) -> bytes:
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return b""
+    if len(data) >= 4 and data[:2] == b"\xff\xd8":
+        return data
+    return b""
+
+
+def load_stream_jpeg(path: Path | str, hold: bool = False) -> bytes:
+    """Return the JPEG to publish this tick.
+
+    ``hold=True`` (Sleep, fps < 1): re-send the last live JPEG already
+    in memory. Snapshot a leftover file once if we have never seen a
+    frame; otherwise use the cached dark frame. Does not re-read after
+    the snapshot and does not re-encode.
+
+    ``hold=False``: read the live file and remember it for a later hold.
+    """
+    global _held_jpeg
+    if hold and _held_jpeg is not None:
+        return _held_jpeg
+    jpeg = _read_jpeg_file(path)
+    if jpeg:
+        _held_jpeg = jpeg
+        return jpeg
+    if hold:
+        _held_jpeg = dark_frame_jpeg()
+        return _held_jpeg
+    return _held_jpeg or b""
 
 
 def _sdp(host: str, path: str) -> str:
@@ -162,7 +253,7 @@ class RtspSession:
         self._seq = (self._seq + len(packets)) & 0xFFFF
         return packets
 
-    def advance_clock(self, fps: int) -> None:
+    def advance_clock(self, fps) -> None:
         self._ts = (self._ts + int(RTP_CLOCK / _clamp_fps(fps))) & 0xFFFFFFFF
 
 
@@ -354,11 +445,8 @@ def _pump_one(sock: socket.socket, udp: socket.socket | None,
               stop: threading.Event) -> None:
     fps = read_fps(args.fps_file, fallback=args.fps)
     interval = frame_interval(fps)
-    jpeg = b""
-    try:
-        jpeg = Path(args.frame).read_bytes()
-    except OSError:
-        jpeg = b""
+    # fps < 1 is the Sleep keepalive signal: hold last JPEG, no re-read.
+    jpeg = load_stream_jpeg(args.frame, hold=fps < 1)
     if jpeg and sess.streaming:
         for pkt in sess.next_packets(jpeg):
             if stop.is_set() or not sess.streaming:

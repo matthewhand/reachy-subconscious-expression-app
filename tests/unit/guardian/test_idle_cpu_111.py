@@ -84,7 +84,7 @@ def test_sleep_does_not_grab_camera_when_no_live_view(tmp_path, monkeypatch):
     g._grab_live_jpeg = lambda: grabs.append(1) or b"x"
     g._reconcile_camera_stream(now=1.0)
     assert grabs == []
-    assert camera_stream.publish_fps() == 1
+    assert camera_stream.publish_fps() == camera_stream.RTSP_SLEEP_FPS
 
 
 def test_wave_still_triggers_in_statue(tmp_path):
