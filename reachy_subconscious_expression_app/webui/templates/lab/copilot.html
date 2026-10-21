@@ -35,14 +35,15 @@
   .cop-conf{font-size:10px;text-transform:uppercase;letter-spacing:.06em}
   .cop-conf--exact{color:#0f1115;background:var(--ok);border-color:var(--ok)}
   .cop-conf--inferred{color:#0f1115;background:var(--warn);border-color:var(--warn)}
-  .cop-diff{width:100%;border-collapse:collapse;margin:9px 0 0;font-family:var(--mono);font-size:12px}
+  .cop-diff{width:100%;table-layout:fixed;border-collapse:collapse;margin:9px 0 0;font-family:var(--mono);font-size:12px}
   .cop-diff td{padding:3px 0;border-top:1px dashed var(--border)}
   .cop-diff tr:first-child td{border-top:none}
   .cop-diff .k{color:var(--muted);width:34%;overflow-wrap:anywhere}
   .cop-diff .a{color:var(--muted);text-decoration:line-through;
-    text-decoration-color:color-mix(in srgb,var(--bad) 65%,transparent);padding-right:8px}
+    text-decoration-color:color-mix(in srgb,var(--bad) 65%,transparent);padding-right:8px;
+    overflow-wrap:anywhere}
   .cop-diff .ar{color:var(--muted);width:20px}
-  .cop-diff .b{color:var(--fg);font-weight:700}
+  .cop-diff .b{color:var(--fg);font-weight:700;overflow-wrap:anywhere}
   .cop-note{margin:8px 0 0;font-size:11.5px;color:var(--muted)}
   .cop-sup{margin:8px 0 0;font-size:11px;color:var(--muted)}
   .cop-sup summary{cursor:pointer;color:var(--muted);font-size:11px}
@@ -50,6 +51,7 @@
   .cop-act .btn{padding:4px 12px;font-size:12.5px}
   .cop-done{font-size:13px}
   .cop-done .okc{color:var(--ok);font-weight:700;margin-right:6px}
+  .cop-done .bad{color:var(--bad);font-weight:700;margin-right:6px}
   .cop-done .undone{color:var(--muted)}
   .cop-chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
   .cop-chips .chip{cursor:pointer;background:var(--bg);transition:.15s}
@@ -231,6 +233,78 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
   function save() {
     try { localStorage.setItem(LS, JSON.stringify({state: state, applied: applied})); } catch (e) {}
   }
+  /* Issue #38 — every META key is either written here or explicitly refused.
+     Failures must show; never stamp Applied for a no-op. */
+  var COPILOT_UNWIRED = ['guard_window'];
+  var COPILOT_WIRED = [
+    'guard_on_boot', 'night_volume', 'wakewords.armed', 'urgent_media',
+    'tts_enabled', 'audio_normalize.target',
+    'active_mode.dance_on_person_detection', 'autosleep.idle_s'
+  ];
+  function jsonSend(path, method, body) {
+    try {
+      if (typeof window.labFetch !== 'function')
+        return Promise.resolve({ok: false, error: 'labFetch missing'});
+      return window.labFetch(path, {
+        method: method,
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok || j.ok === false)
+            return {ok: false, error: (j && j.error) || ('HTTP ' + r.status)};
+          return {ok: true};
+        }, function () {
+          return {ok: false, error: 'HTTP ' + r.status};
+        });
+      }).catch(function (e) {
+        return {ok: false, error: (e && e.message) || 'save failed'};
+      });
+    } catch (e) {
+      return Promise.resolve({
+        ok: false, error: (e && e.message) || 'save failed'
+      });
+    }
+  }
+  function writeLive(key, val) {
+    try {
+      if (COPILOT_UNWIRED.indexOf(key) > -1 || COPILOT_WIRED.indexOf(key) < 0)
+        return Promise.resolve({
+          ok: false,
+          error: 'Not wired yet — no endpoint for ' + key
+        });
+      var req;
+      if (key === 'night_volume')
+        req = jsonSend('/night_volume', 'POST', val);
+      else if (key === 'autosleep.idle_s')
+        req = jsonSend('/config/autosleep', 'PUT', {idle_s: val});
+      else if (key === 'audio_normalize.target')
+        req = jsonSend('/config/audio_normalize', 'PUT', {target: val});
+      else if (key === 'wakewords.armed')
+        req = jsonSend('/wake_words/armed', 'POST', {armed: val});
+      else if (key === 'guard_on_boot')
+        req = jsonSend('/config/guard_on_boot', 'PUT', {enabled: val});
+      else if (key === 'urgent_media')
+        req = jsonSend('/urgent_media', 'POST', {entity_ids: val});
+      else if (key === 'tts_enabled')
+        req = jsonSend('/config/tts_enabled', 'PUT', {enabled: val});
+      else if (key === 'active_mode.dance_on_person_detection')
+        req = jsonSend('/config/active_mode', 'PUT',
+          {dance_on_person_detection: val});
+      else
+        return Promise.resolve({
+          ok: false,
+          error: 'Not wired yet — no endpoint for ' + key
+        });
+      return req.catch(function (e) {
+        return {ok: false, error: (e && e.message) || 'save failed'};
+      });
+    } catch (e) {
+      return Promise.resolve({
+        ok: false, error: (e && e.message) || 'save failed'
+      });
+    }
+  }
   /* ---------- drawer ---------- */
   function buildRows() {
     cfgBox.innerHTML = '';
@@ -355,36 +429,55 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     });
     yes.addEventListener('click', function () {
       if (rec.dead) return;
-      rec.dead = true;
-      liveCards = liveCards.filter(function (c) { return c !== rec; });
-      supersedeOthers(d.key, n);
-      pushOp(d.key, state[d.key]);
-      state[d.key] = d.next();
-      applied[d.key] = true;
-      save(); bump(d.key, -1);
-      card.classList.remove('is-out');
-      card.classList.add('is-done');
-      card.innerHTML = '';
-      var done = el('p', 'cop-done');
-      done.appendChild(el('span', 'okc')).textContent = '\u2713 Applied';
-      done.appendChild(document.createTextNode(d.headline + ' \u00b7 '));
-      var undo = el('a');
-      undo.href = '#'; undo.textContent = 'undo';
-      undo.setAttribute('data-testid', 'lab-copilot-undo-' + n);
-      undo.addEventListener('click', function (ev) {
-        ev.preventDefault();
-        var stk = ops[d.key];
-        if (!stk || !stk.length) return;
-        state[d.key] = stk.pop().prev;
-        if (!stk.length) delete applied[d.key];
-        save(); renderRow(d.key);
-        done.innerHTML = '';
-        done.appendChild(el('span', 'undone')).textContent =
-          'Reverted \u2014 ' + d.headline.toLowerCase() + '.';
+      yes.disabled = true; no.disabled = true;
+      var next = d.next();
+      writeLive(d.key, next).then(function (res) {
+        if (!res.ok) {
+          yes.disabled = false; no.disabled = false;
+          var fail = card.querySelector('.cop-fail') || el('p', 'cop-done cop-fail');
+          fail.innerHTML = '';
+          fail.appendChild(el('span', 'bad')).textContent = res.error;
+          if (!fail.parentNode) card.appendChild(fail);
+          return;
+        }
+        rec.dead = true;
+        liveCards = liveCards.filter(function (c) { return c !== rec; });
+        supersedeOthers(d.key, n);
+        pushOp(d.key, state[d.key]);
+        state[d.key] = next;
+        applied[d.key] = true;
+        save(); bump(d.key, -1);
+        card.classList.remove('is-out');
+        card.classList.add('is-done');
+        card.innerHTML = '';
+        var done = el('p', 'cop-done');
+        done.appendChild(el('span', 'okc')).textContent = '\u2713 Applied';
+        done.appendChild(document.createTextNode(d.headline + ' \u00b7 '));
+        var undo = el('a');
+        undo.href = '#'; undo.textContent = 'undo';
+        undo.setAttribute('data-testid', 'lab-copilot-undo-' + n);
+        undo.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          var stk = ops[d.key];
+          if (!stk || !stk.length) return;
+          state[d.key] = stk.pop().prev;
+          if (!stk.length) delete applied[d.key];
+          save(); renderRow(d.key);
+          done.innerHTML = '';
+          done.appendChild(el('span', 'undone')).textContent =
+            'Reverted \u2014 ' + d.headline.toLowerCase() + '.';
+        });
+        done.appendChild(undo);
+        card.appendChild(done);
+        scrollDown();
+      }).catch(function (e) {
+        yes.disabled = false; no.disabled = false;
+        var fail = card.querySelector('.cop-fail') || el('p', 'cop-done cop-fail');
+        fail.innerHTML = '';
+        fail.appendChild(el('span', 'bad')).textContent =
+          (e && e.message) || 'save failed';
+        if (!fail.parentNode) card.appendChild(fail);
       });
-      done.appendChild(undo);
-      card.appendChild(done);
-      scrollDown();
     });
     bubble.appendChild(card);
     scrollDown();

@@ -1,7 +1,8 @@
 """Experimental ``/lab`` pages — reimagined operator surfaces (prototypes).
 
-Most pages are simulated-data explorations. Rhythm is the exception:
-it can apply night volume to the live robot via ``POST /night_volume``.
+Most pages are simulated-data explorations. Rhythm can apply night volume
+via ``POST /night_volume``. Copilot writes the keys in ``COPILOT_WIRED``
+and refuses the rest (issue #38).
 Pages are standalone (own CSS/JS, no production chrome) and deliberately
 absent from the nav; they are reached by URL. See ``templates/lab/``.
 """
