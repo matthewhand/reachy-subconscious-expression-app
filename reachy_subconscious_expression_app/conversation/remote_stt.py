@@ -9,8 +9,12 @@ No hosts or secrets live here; the robot sets URLs and keys in env.
 
 from __future__ import annotations
 
+import io
 import os
 import re
+import wave
+
+import numpy as np
 
 MODEL_ENV = "LOCAL_STT_MODEL"
 FALLBACK_MODEL_ENV = "LOCAL_STT_FALLBACK_MODEL"
@@ -22,6 +26,8 @@ NAME_ALIASES_ENV = "LOCAL_STT_NAME_ALIASES"
 PRIMARY_LABEL_ENV = "LOCAL_STT_LABEL"
 FALLBACK_LABEL_ENV = "LOCAL_STT_FALLBACK_LABEL"
 ONBOARD_LABEL_ENV = "LOCAL_STT_ONBOARD_LABEL"
+TRIM_ENV = "LOCAL_STT_TRIM_SILENCE"
+TRIM_PAD_ENV = "LOCAL_STT_TRIM_PAD_S"
 
 DEFAULT_MODEL = "whisper-1"
 DEFAULT_FALLBACK_MODELS = ("whisper", "whisper-1")
@@ -30,6 +36,10 @@ DEFAULT_FALLBACK_TIMEOUT_S = 5.0
 DEFAULT_NAME_ALIASES = ("riki", "ricky", "reiki", "rikki")
 DEFAULT_FALLBACK_LABEL = "Whisper"
 DEFAULT_ONBOARD_LABEL = "onboard tiny.en"
+DEFAULT_TRIM_PAD_S = 0.2
+_TRIM_FRAME_S = 0.02
+_TRIM_ABS_FLOOR = 400.0
+_TRIM_REL = 0.12
 
 _TS_TAG = re.compile(r"\[\d+(?:\.\d+)?\]")
 _SPEAKER_TAG = re.compile(r"\[S\d+\]")
@@ -116,6 +126,95 @@ def polish_transcript(text: str) -> str:
     return fix_name_mishearings(strip_moss_tags(text))
 
 
+def display_stt_label(label: str) -> str:
+    """Show a configured label as-is when it already says STT; else append it."""
+    text = (label or "").strip()
+    if not text:
+        return "STT"
+    if re.search(r"\bstt\b", text, re.IGNORECASE):
+        return text
+    return f"{text} STT"
+
+
+def trim_silence_enabled() -> bool:
+    raw = (os.environ.get(TRIM_ENV) or "1").strip().lower()
+    return raw not in ("0", "off", "false", "no")
+
+
+def trim_pad_s() -> float:
+    try:
+        n = float(os.environ.get(TRIM_PAD_ENV) or DEFAULT_TRIM_PAD_S)
+    except (TypeError, ValueError):
+        n = DEFAULT_TRIM_PAD_S
+    return max(0.05, min(n, 0.6))
+
+
+def trim_silence_pcm16(pcm: bytes, sample_rate: int = 16000) -> bytes:
+    """Drop leading/trailing near-silent frames; keep ``trim_pad_s`` of pad.
+
+    Cheap RMS on ~20 ms frames (numpy only). All-silent clips return ``b""``.
+    Disabled via ``LOCAL_STT_TRIM_SILENCE=0``.
+    """
+    if not pcm:
+        return b""
+    if not trim_silence_enabled():
+        return pcm
+    try:
+        rate = int(sample_rate) or 16000
+    except (TypeError, ValueError):
+        rate = 16000
+    samples = np.frombuffer(pcm, dtype=np.int16)
+    if samples.size == 0:
+        return b""
+    frame = max(1, int(rate * _TRIM_FRAME_S))
+    n = (samples.size // frame) * frame
+    if n == 0:
+        return pcm
+    framed = samples[:n].astype(np.float32).reshape(-1, frame)
+    rms = np.sqrt(np.mean(framed * framed, axis=1))
+    peak = float(rms.max()) if rms.size else 0.0
+    if peak < _TRIM_ABS_FLOOR:
+        return b""
+    thresh = max(_TRIM_ABS_FLOOR, peak * _TRIM_REL)
+    voiced = np.nonzero(rms >= thresh)[0]
+    if voiced.size == 0:
+        return b""
+    pad = int(round(trim_pad_s() / _TRIM_FRAME_S))
+    start = max(0, int(voiced[0]) - pad) * frame
+    end = min(samples.size, (int(voiced[-1]) + 1 + pad) * frame)
+    return samples[start:end].tobytes()
+
+
+def trim_silence_wav(wav_bytes: bytes) -> bytes:
+    """Trim a mono WAV; all-silent → ``b""``. Pass-through when trim is off."""
+    if not wav_bytes:
+        return b""
+    if not trim_silence_enabled():
+        return wav_bytes
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            rate = wf.getframerate()
+            sw = wf.getsampwidth()
+            ch = wf.getnchannels()
+            pcm = wf.readframes(wf.getnframes())
+    except Exception:
+        return wav_bytes
+    if sw != 2 or ch != 1:
+        return wav_bytes
+    trimmed = trim_silence_pcm16(pcm, rate)
+    if not trimmed:
+        return b""
+    if trimmed == pcm:
+        return wav_bytes
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(trimmed)
+    return buf.getvalue()
+
+
 def _label_from_model(model: str) -> str:
     m = (model or "").lower()
     if "moss" in m:
@@ -160,7 +259,7 @@ def backend_label(which: str) -> str:
 def stack_notes() -> str:
     """Operator-facing local-stack blurb. No hosts or LAN addresses."""
     return (
-        f"100% local LAN stack: {primary_label()} STT "
-        f"(fallback {fallback_label()}), LiteLLM, and Breeze TTS. "
-        "Zero Hugging Face cloud dependency."
+        f"100% local LAN stack: {display_stt_label(primary_label())} "
+        f"(fallback {display_stt_label(fallback_label())}), LiteLLM, "
+        "and Breeze TTS. Zero Hugging Face cloud dependency."
     )
