@@ -54,7 +54,9 @@ def record(path: str) -> None:
         data = _read()
         data[key] = int(data.get(key) or 0) + 1
         data["updated_at"] = time.time()
-        tmp = USAGE_FILE.with_suffix(USAGE_FILE.suffix + f".tmp.{os.getpid()}")
+        tmp = USAGE_FILE.with_suffix(
+            USAGE_FILE.suffix + f".tmp.{os.getpid()}.{time.time_ns()}"
+        )
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
             f.flush()

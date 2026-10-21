@@ -219,6 +219,9 @@ class ServiceTracker:
         import httpx
         url = s.endpoint.strip()
         headers = {}
+        if s_id == "local_stt":
+            from ..conversation import remote_stt
+            headers = remote_stt.lan_stt_headers()
         if "v1" in url:
             test_url = url.rstrip("/") + "/models"
         elif "8123" in url:

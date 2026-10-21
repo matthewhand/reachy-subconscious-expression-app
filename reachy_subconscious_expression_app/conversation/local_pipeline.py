@@ -934,8 +934,10 @@ class LocalPipelineHandler(ConversationHandler):
         """Transcribe WAV via primary then fallback LAN STT.
 
         Primary and fallback have separate timeouts so a 2 s MOSS miss can
-        still succeed on a slower Whisper box. On-board ``tiny.en`` stays
-        the last resort in ``auto`` mode (caller).
+        still succeed on a slower Whisper box. Fallback models share one
+        deadline; a timeout or connect error skips the rest. On-board
+        ``tiny.en`` stays the last resort in ``auto`` mode (caller).
+        Transcript polish is applied once by ``_transcribe_audio``.
         """
         self._last_stt_backend = "primary"
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
@@ -955,7 +957,7 @@ class LocalPipelineHandler(ConversationHandler):
                 timeout=primary_budget,
             )
             if resp.status_code == 200:
-                text = remote_stt.polish_transcript(resp.json().get("text", "") or "")
+                text = resp.json().get("text", "") or ""
                 if text:
                     self._last_stt_backend = "primary"
                     return text
@@ -971,24 +973,36 @@ class LocalPipelineHandler(ConversationHandler):
                 type(e).__name__,
             )
 
-        # 2. Fallback STT — own budget, not whatever primary left over.
+        # 2. Fallback STT — one shared deadline across models. A timeout or
+        # connect error skips the rest so a dead box cannot burn 5s+5s
+        # before onboard STT. polish_transcript lives in _transcribe_audio.
         fallback_budget = remote_stt.fallback_timeout_s()
+        deadline = time.monotonic() + fallback_budget
         try:
             for model_name in remote_stt.fallback_models():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
                 try:
                     resp = await self._http_client.post(
                         self._stt_fallback_url,
                         headers=headers,
                         files=files,
                         data={"model": model_name},
-                        timeout=fallback_budget,
+                        timeout=remaining,
                     )
                     if resp.status_code == 200:
-                        text = remote_stt.polish_transcript(
-                            resp.json().get("text", "") or "")
+                        text = resp.json().get("text", "") or ""
                         if text:
                             self._last_stt_backend = "fallback"
                             return text
+                except (httpx.TimeoutException, httpx.ConnectError):
+                    logger.warning(
+                        "Fallback STT %s failed (%s); skipping remaining models",
+                        model_name,
+                        "timeout/connect",
+                    )
+                    break
                 except Exception:
                     continue
         except Exception as e:

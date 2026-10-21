@@ -13,6 +13,7 @@ import io
 import os
 import re
 import wave
+from functools import lru_cache
 
 import numpy as np
 
@@ -80,7 +81,7 @@ def primary_timeout_s() -> float:
 
 
 def fallback_timeout_s() -> float:
-    """Seconds for each fallback LAN STT POST (default 5.0). Independent of primary."""
+    """Shared deadline (seconds) across fallback LAN STT models (default 5.0)."""
     return _clamp_timeout(os.environ.get(FALLBACK_TIMEOUT_ENV), DEFAULT_FALLBACK_TIMEOUT_S)
 
 
@@ -108,6 +109,14 @@ def name_aliases() -> tuple[str, ...]:
     return aliases or DEFAULT_NAME_ALIASES
 
 
+@lru_cache(maxsize=16)
+def _mishearing_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(
+        r"\b(" + "|".join(re.escape(w) for w in words) + r")\b",
+        re.IGNORECASE,
+    )
+
+
 def fix_name_mishearings(text: str, aliases: tuple[str, ...] | None = None) -> str:
     """Map common robot-name mishearings to ``Reachy`` (word-boundary only)."""
     if not text:
@@ -115,11 +124,7 @@ def fix_name_mishearings(text: str, aliases: tuple[str, ...] | None = None) -> s
     words = aliases if aliases is not None else name_aliases()
     if not words:
         return text
-    pat = re.compile(
-        r"\b(" + "|".join(re.escape(w) for w in words) + r")\b",
-        re.IGNORECASE,
-    )
-    return pat.sub("Reachy", text)
+    return _mishearing_pattern(words).sub("Reachy", text)
 
 
 def polish_transcript(text: str) -> str:
@@ -169,7 +174,7 @@ def trim_silence_pcm16(pcm: bytes, sample_rate: int = 16000) -> bytes:
     frame = max(1, int(rate * _TRIM_FRAME_S))
     n = (samples.size // frame) * frame
     if n == 0:
-        return pcm
+        return b""
     framed = samples[:n].astype(np.float32).reshape(-1, frame)
     rms = np.sqrt(np.mean(framed * framed, axis=1))
     peak = float(rms.max()) if rms.size else 0.0

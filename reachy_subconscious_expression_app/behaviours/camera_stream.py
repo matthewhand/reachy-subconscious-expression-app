@@ -146,9 +146,9 @@ def set_publish_fps(fps: float) -> bool:
     """
     global _publish_fps
     fps = _clamp_publish_fps(fps)
-    _write_fps_file(fps)
     if fps == _publish_fps:
         return False
+    _write_fps_file(fps)
     _publish_fps = fps
     return True
 
@@ -174,11 +174,13 @@ def note_live_view(ttl_s: float = 15.0) -> None:
 def live_viewer():
     """Count one connected live viewer (MJPEG /camera/stream.mjpg)."""
     global _live_viewers
-    _live_viewers += 1
+    with _lock:
+        _live_viewers += 1
     try:
         yield
     finally:
-        _live_viewers = max(0, _live_viewers - 1)
+        with _lock:
+            _live_viewers = max(0, _live_viewers - 1)
 
 
 def _reset_live_view_for_tests() -> None:
