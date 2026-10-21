@@ -52,13 +52,20 @@ def test_every_meta_key_is_wired_or_refused():
 
 def test_apply_waits_for_writeLive_before_marking_applied():
     html = _copilot()
-    apply = html.split("yes.addEventListener('click'")[1].split(
-        "bubble.appendChild(card)")[0]
-    assert "writeLive(" in apply
+    m = re.search(
+        r"yes\.addEventListener\('click',\s*function\s*\(\)\s*\{(.*?)\n    \}\);",
+        html, re.S)
+    assert m, "Apply click handler missing"
+    apply = m.group(1)
     assert re.search(r"writeLive\([^)]+\)\.then", apply)
     before, after = apply.split("writeLive(", 1)
     assert "applied[" not in before
     assert "applied[" in after
+    assert "window.labFetch" in (
+        Path(__file__).resolve().parents[2]
+        / "reachy_subconscious_expression_app" / "webui" / "templates"
+        / "lab" / "_base.html"
+    ).read_text(encoding="utf-8")
 
 
 def test_lab_md_cites_the_contract():

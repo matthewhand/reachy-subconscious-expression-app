@@ -242,52 +242,68 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
     'active_mode.dance_on_person_detection', 'autosleep.idle_s'
   ];
   function jsonSend(path, method, body) {
-    return window.labFetch(path, {
-      method: method,
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body)
-    }).then(function (r) {
-      return r.json().then(function (j) {
-        if (!r.ok || j.ok === false)
-          return {ok: false, error: (j && j.error) || ('HTTP ' + r.status)};
-        return {ok: true};
-      }, function () {
-        return {ok: false, error: 'HTTP ' + r.status};
+    try {
+      if (typeof window.labFetch !== 'function')
+        return Promise.resolve({ok: false, error: 'labFetch missing'});
+      return window.labFetch(path, {
+        method: method,
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok || j.ok === false)
+            return {ok: false, error: (j && j.error) || ('HTTP ' + r.status)};
+          return {ok: true};
+        }, function () {
+          return {ok: false, error: 'HTTP ' + r.status};
+        });
+      }).catch(function (e) {
+        return {ok: false, error: (e && e.message) || 'save failed'};
       });
-    });
+    } catch (e) {
+      return Promise.resolve({
+        ok: false, error: (e && e.message) || 'save failed'
+      });
+    }
   }
   function writeLive(key, val) {
-    if (COPILOT_UNWIRED.indexOf(key) > -1 || COPILOT_WIRED.indexOf(key) < 0)
-      return Promise.resolve({
-        ok: false,
-        error: 'Not wired yet — no endpoint for ' + key
+    try {
+      if (COPILOT_UNWIRED.indexOf(key) > -1 || COPILOT_WIRED.indexOf(key) < 0)
+        return Promise.resolve({
+          ok: false,
+          error: 'Not wired yet — no endpoint for ' + key
+        });
+      var req;
+      if (key === 'night_volume')
+        req = jsonSend('/night_volume', 'POST', val);
+      else if (key === 'autosleep.idle_s')
+        req = jsonSend('/config/autosleep', 'PUT', {idle_s: val});
+      else if (key === 'audio_normalize.target')
+        req = jsonSend('/config/audio_normalize', 'PUT', {target: val});
+      else if (key === 'wakewords.armed')
+        req = jsonSend('/wake_words/armed', 'POST', {armed: val});
+      else if (key === 'guard_on_boot')
+        req = jsonSend('/config/guard_on_boot', 'PUT', {enabled: val});
+      else if (key === 'urgent_media')
+        req = jsonSend('/urgent_media', 'POST', {entity_ids: val});
+      else if (key === 'tts_enabled')
+        req = jsonSend('/config/tts_enabled', 'PUT', {enabled: val});
+      else if (key === 'active_mode.dance_on_person_detection')
+        req = jsonSend('/config/active_mode', 'PUT',
+          {dance_on_person_detection: val});
+      else
+        return Promise.resolve({
+          ok: false,
+          error: 'Not wired yet — no endpoint for ' + key
+        });
+      return req.catch(function (e) {
+        return {ok: false, error: (e && e.message) || 'save failed'};
       });
-    var req;
-    if (key === 'night_volume')
-      req = jsonSend('/night_volume', 'POST', val);
-    else if (key === 'autosleep.idle_s')
-      req = jsonSend('/config/autosleep', 'PUT', {idle_s: val});
-    else if (key === 'audio_normalize.target')
-      req = jsonSend('/config/audio_normalize', 'PUT', {target: val});
-    else if (key === 'wakewords.armed')
-      req = jsonSend('/wake_words/armed', 'POST', {armed: val});
-    else if (key === 'guard_on_boot')
-      req = jsonSend('/config/guard_on_boot', 'PUT', {enabled: val});
-    else if (key === 'urgent_media')
-      req = jsonSend('/urgent_media', 'POST', {entity_ids: val});
-    else if (key === 'tts_enabled')
-      req = jsonSend('/config/tts_enabled', 'PUT', {enabled: val});
-    else if (key === 'active_mode.dance_on_person_detection')
-      req = jsonSend('/config/active_mode', 'PUT',
-        {dance_on_person_detection: val});
-    else
+    } catch (e) {
       return Promise.resolve({
-        ok: false,
-        error: 'Not wired yet — no endpoint for ' + key
+        ok: false, error: (e && e.message) || 'save failed'
       });
-    return req.catch(function (e) {
-      return {ok: false, error: (e && e.message) || 'save failed'};
-    });
+    }
   }
   /* ---------- drawer ---------- */
   function buildRows() {
@@ -454,6 +470,13 @@ change-cards with the exact diff; nothing sticks until you press apply.</p>
         done.appendChild(undo);
         card.appendChild(done);
         scrollDown();
+      }).catch(function (e) {
+        yes.disabled = false; no.disabled = false;
+        var fail = card.querySelector('.cop-fail') || el('p', 'cop-done cop-fail');
+        fail.innerHTML = '';
+        fail.appendChild(el('span', 'bad')).textContent =
+          (e && e.message) || 'save failed';
+        if (!fail.parentNode) card.appendChild(fail);
       });
     });
     bubble.appendChild(card);
