@@ -101,7 +101,7 @@ EPHEMERAL_PATHS: dict[str, dict[str, Any]] = {
         "default": "/tmp/reachy-rtsp-fps",
         "env": "REACHY_RTSP_FPS_FILE",
         "writer": "behaviours.camera_stream.set_publish_fps",
-        "reader": "behaviours.rtsp_publisher (live fps, 1 Statue/Sleep / 5 awake)",
+        "reader": "behaviours.rtsp_publisher (live fps, 0.2 Sleep hold / 1 Statue / 5 awake)",
         "purpose": "Requested RTSP republish rate; publisher re-reads without restart",
         "ephemeral": True,
     },

@@ -1,4 +1,4 @@
-"""Issue #111 — RTSP re-publisher 1 fps in Statue/Sleep, restore on live view."""
+"""Issue #111 — RTSP re-publisher 1 fps in Statue, restore on live view."""
 
 from __future__ import annotations
 

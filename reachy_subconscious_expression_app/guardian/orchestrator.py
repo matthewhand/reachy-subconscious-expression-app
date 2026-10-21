@@ -846,7 +846,7 @@ class Guardian:
             return False
 
     def _idle_rtsp_mode(self) -> bool:
-        """1 fps RTSP in Statue/Sleep unless chat or a live viewer is on."""
+        """1 fps RTSP in Statue unless chat or a live viewer is on."""
         from ..behaviours import camera_stream
         if camera_stream.live_view_active():
             return False
@@ -859,31 +859,38 @@ class Guardian:
                 pass
         return bool(getattr(self, "_statue", False) or self._sleeping())
 
+    def _rtsp_publish_fps(self) -> float:
+        """Sleep 0.2 / Statue 1 / awake 5 — existing fps-file signal (#129)."""
+        from ..behaviours import camera_stream
+        if self._sleeping():
+            return camera_stream.RTSP_SLEEP_FPS
+        if self._idle_rtsp_mode():
+            return camera_stream.RTSP_IDLE_FPS
+        return camera_stream.RTSP_ACTIVE_FPS
+
     def _reconcile_camera_stream(self, now: float | None = None) -> None:
         """Keep the operator camera stream alive without a WebUI tab.
 
         When the persistent stream toggle is on, publish a JPEG each tick
         (unless Guard already owns the camera) and keep the RTSP publisher
         matched to the toggle. In Statue, capture is capped at
-        STATUE_CAMERA_MAX_FPS (issue #82). RTSP re-publish drops to 1 fps
-        in Statue/Sleep (issue #111) and restores on wake, chat, or live
-        view. Sleep does not grab a new frame unless someone is watching.
-        Best-effort; never raises into the poll loop.
+        STATUE_CAMERA_MAX_FPS (issue #82). RTSP re-publish is 1 fps in
+        Statue (issue #111) and 0.2 fps in Sleep (issue #129 last-JPEG
+        hold); it restores to 5 fps on wake, chat, or live view. Sleep
+        never grabs a new frame — the publisher re-sends the last live
+        JPEG (or one cached dark frame). Best-effort; never raises into
+        the poll loop.
         """
         try:
             from ..behaviours import camera_stream
             on = camera_stream.enabled()
-            idle = self._idle_rtsp_mode()
-            camera_stream.set_publish_fps(
-                camera_stream.RTSP_IDLE_FPS if idle
-                else camera_stream.RTSP_ACTIVE_FPS
-            )
+            camera_stream.set_publish_fps(self._rtsp_publish_fps())
             camera_stream.ensure_publisher()
             if not on:
                 return
             if getattr(self, "_guard_mode_active", False):
                 return
-            if self._sleeping() and not camera_stream.live_view_active():
+            if self._sleeping():
                 return
             if not self._statue_camera_due(now):
                 return

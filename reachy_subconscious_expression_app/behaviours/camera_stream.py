@@ -4,7 +4,8 @@ The kiosk HUD Stream button writes this file. The guardian re-reads it live
 and keeps publishing camera JPEGs even when no browser tab is open. An
 in-repo RTSP publisher (``python -m …rtsp_publisher``, never PATH ffmpeg)
 advertises ``rtsp://<host>:8554/live`` so VLC / Home Assistant can subscribe
-without the WebUI.
+without the WebUI. Sleep writes ``0.2`` to the fps file so the publisher
+re-sends the last live JPEG (or one cached dark frame) every 5 s.
 
 Default ON (missing file == on) so glance still shows the camera unless the
 operator turns it off. Off stops extra capture ticks and the RTSP publisher.
@@ -31,8 +32,16 @@ CAMERA_STREAM_FILE: Path = persistent_path(
 
 RTSP_PORT_DEFAULT = 8554
 RTSP_PATH = "live"
+# Sleep keepalive: 5.0 s (0.2 fps). Slowest in the REQ 2–5 s band.
+# Typical ffmpeg / Home Assistant ``stimeout`` is 5 s; PLAY sends a
+# frame immediately so the first packet beats that timeout, then each
+# 5 s resend resets it. Faster keepalives would only add CPU.
+RTSP_SLEEP_INTERVAL_S = 5.0
+RTSP_SLEEP_FPS = 0.2
 RTSP_IDLE_FPS = 1
 RTSP_ACTIVE_FPS = 5
+_FPS_MIN = RTSP_SLEEP_FPS
+_FPS_MAX = 15.0
 PUBLISHER_MODULE = (
     "reachy_subconscious_expression_app.behaviours.rtsp_publisher"
 )
@@ -102,26 +111,41 @@ def publisher_running() -> bool:
         return False
 
 
-def publish_fps() -> int:
-    """Current RTSP re-publish rate (issue #111 / #116)."""
+def publish_fps() -> float:
+    """Current RTSP re-publish rate (issue #111 / #116 / #129)."""
     return _publish_fps
 
 
-def _write_fps_file(fps: int) -> None:
+def _clamp_publish_fps(fps) -> float:
     try:
-        _FPS_FILE.write_text(str(int(fps)), encoding="ascii")
+        fps = float(fps)
+    except (TypeError, ValueError):
+        return float(RTSP_ACTIVE_FPS)
+    if fps != fps:
+        return float(RTSP_ACTIVE_FPS)
+    if fps <= 0:
+        fps = float(RTSP_IDLE_FPS)
+    return max(_FPS_MIN, min(_FPS_MAX, fps))
+
+
+def _format_fps(fps: float) -> str:
+    return "%g" % float(fps)
+
+
+def _write_fps_file(fps: float) -> None:
+    try:
+        _FPS_FILE.write_text(_format_fps(fps), encoding="ascii")
     except Exception:
         log.debug("camera_stream fps write failed", exc_info=True)
 
 
-def set_publish_fps(fps: int) -> bool:
-    """Set the RTSP re-publish rate. The running publisher re-reads the fps file."""
+def set_publish_fps(fps: float) -> bool:
+    """Set the RTSP re-publish rate. The running publisher re-reads the fps file.
+
+    Sleep writes ``0.2`` (5 s keepalive). Statue writes ``1``. Awake writes ``5``.
+    """
     global _publish_fps
-    try:
-        fps = int(fps)
-    except (TypeError, ValueError):
-        fps = RTSP_ACTIVE_FPS
-    fps = max(1, min(15, fps))
+    fps = _clamp_publish_fps(fps)
     _write_fps_file(fps)
     if fps == _publish_fps:
         return False
@@ -174,7 +198,7 @@ def status() -> dict:
         "rtsp_fps": publish_fps() if on else None,
     }
     if on and not running:
-        out["rtsp_error"] = "rtsp publisher not running (waiting for a camera frame)"
+        out["rtsp_error"] = "rtsp publisher not running"
     return out
 
 
@@ -195,7 +219,7 @@ def publisher_cmd(frame: Path) -> list[str]:
         "--host", host,
         "--port", str(rtsp_port()),
         "--path", RTSP_PATH,
-        "--fps", str(publish_fps()),
+        "--fps", _format_fps(publish_fps()),
         "--fps-file", str(_FPS_FILE),
     ]
 
@@ -211,8 +235,8 @@ def start_publisher() -> None:
     except Exception:
         log.debug("camera_stream: no frame path", exc_info=True)
         return
-    if not frame.exists() or frame.stat().st_size < 32:
-        return
+    # Sleep may start with no prior JPEG; the publisher holds the last
+    # live frame or one cached dark frame (issue #129).
     _write_fps_file(publish_fps())
     with _lock:
         if _proc is not None and _proc.poll() is None:
