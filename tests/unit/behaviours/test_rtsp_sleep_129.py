@@ -10,6 +10,7 @@ import argparse
 import socket
 import struct
 import threading
+import time
 from types import SimpleNamespace
 
 from reachy_subconscious_expression_app.behaviours import camera_stream
@@ -218,6 +219,40 @@ class _PartialRecv:
         out = bytes(self._buf[:take])
         del self._buf[:take]
         return out
+
+
+def test_concurrent_hold_encodes_dark_once(tmp_path, monkeypatch):
+    """Two RTSP clients entering Sleep hold must encode the dark frame once."""
+    rtsp_publisher.reset_hold_for_tests()
+    barrier = threading.Barrier(2)
+    orig_read = rtsp_publisher._read_jpeg_file
+    orig_dark = rtsp_publisher.dark_frame_jpeg
+
+    def gated(path):
+        barrier.wait(timeout=2)
+        return orig_read(path)
+
+    def slow_dark():
+        time.sleep(0.05)
+        return orig_dark()
+
+    monkeypatch.setattr(rtsp_publisher, "_read_jpeg_file", gated)
+    monkeypatch.setattr(rtsp_publisher, "dark_frame_jpeg", slow_dark)
+    p = tmp_path / "missing.jpg"
+    out: list[bytes | None] = [None, None]
+
+    def worker(i: int):
+        out[i] = rtsp_publisher.load_stream_jpeg(p, hold=True)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(2)
+        assert not t.is_alive()
+    dark = rtsp_publisher.dark_frame_jpeg()
+    assert out[0] == out[1] == dark
+    assert rtsp_publisher.dark_frame_encode_count() == 1
 
 
 def test_recv_exact_loops_across_short_reads():

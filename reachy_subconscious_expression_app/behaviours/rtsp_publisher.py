@@ -39,6 +39,7 @@ RTP_MTU = 1400
 _held_jpeg: bytes | None = None
 _dark_jpeg: bytes | None = None
 _dark_encode_count = 0
+_hold_lock = threading.RLock()
 
 # Minimal 8×8 grayscale JPEG used when Sleep starts with no prior frame.
 # Materialized once via :func:`dark_frame_jpeg`.
@@ -104,23 +105,26 @@ def frame_interval(fps) -> float:
 def reset_hold_for_tests() -> None:
     """Drop the in-memory hold and dark-frame cache (unit tests only)."""
     global _held_jpeg, _dark_jpeg, _dark_encode_count
-    _held_jpeg = None
-    _dark_jpeg = None
-    _dark_encode_count = 0
+    with _hold_lock:
+        _held_jpeg = None
+        _dark_jpeg = None
+        _dark_encode_count = 0
 
 
 def dark_frame_encode_count() -> int:
-    return _dark_encode_count
+    with _hold_lock:
+        return _dark_encode_count
 
 
 def dark_frame_jpeg() -> bytes:
     """One cached dark JPEG, encoded once (issue #129 boot-into-Sleep)."""
     global _dark_jpeg, _dark_encode_count
-    if _dark_jpeg is not None:
+    with _hold_lock:
+        if _dark_jpeg is not None:
+            return _dark_jpeg
+        _dark_jpeg = _DARK_JPEG_TEMPLATE
+        _dark_encode_count += 1
         return _dark_jpeg
-    _dark_jpeg = _DARK_JPEG_TEMPLATE
-    _dark_encode_count += 1
-    return _dark_jpeg
 
 
 def _read_jpeg_file(path: Path | str) -> bytes:
@@ -144,16 +148,20 @@ def load_stream_jpeg(path: Path | str, hold: bool = False) -> bytes:
     ``hold=False``: read the live file and remember it for a later hold.
     """
     global _held_jpeg
-    if hold and _held_jpeg is not None:
-        return _held_jpeg
+    with _hold_lock:
+        if hold and _held_jpeg is not None:
+            return _held_jpeg
     jpeg = _read_jpeg_file(path)
-    if jpeg:
-        _held_jpeg = jpeg
-        return jpeg
-    if hold:
-        _held_jpeg = dark_frame_jpeg()
-        return _held_jpeg
-    return _held_jpeg or b""
+    with _hold_lock:
+        if jpeg:
+            _held_jpeg = jpeg
+            return jpeg
+        if hold:
+            if _held_jpeg is not None:
+                return _held_jpeg
+            _held_jpeg = dark_frame_jpeg()
+            return _held_jpeg
+        return _held_jpeg or b""
 
 
 def _sdp(host: str, path: str) -> str:
