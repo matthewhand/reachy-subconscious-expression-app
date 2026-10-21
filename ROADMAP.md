@@ -18,6 +18,7 @@
 ## Later
 
 10. Daemon 50 Hz control loop has no supported rate knob; revisit if upstream adds one.
+10a. **#41 leftover** — guardian-state publish is still a full overwrite. Same-process writers share ``_GUARDIAN_STATE_LOCK``; a cross-process merge-under-flock (so a concurrent publish cannot drop ``guard_mode_engaged``) is not in the verb-queue cap PR.
 11. Hermes webhook path if Hermes adds push (debt D4).
 12. Remove Voice WIP banner when Phase 3 criteria in `VOICE_UNIFICATION.md` are met.
 13. Full USER_GUIDE prose rewrite (banner + retired-tab sweep landed 2026-08-13).

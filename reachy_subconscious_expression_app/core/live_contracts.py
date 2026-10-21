@@ -126,6 +126,10 @@ PATROL_ENABLED_FILE_DEFAULT = default_for("guard_patrol_enabled")
 
 # Bound the transcript ring so a long session can't grow /tmp unbounded.
 MAX_TRANSCRIPT_LINES = 500
+# Issue #41 — same ceiling for the guardian verb queue. A wedged poll loop
+# used to append forever on tmpfs; keep the newest verbs (an e-stop after a
+# look_at flood must still land).
+MAX_QUEUED_VERBS = 500
 
 # --- M50.3.1 — activation-history feeds (state transitions + wake fires) ---
 #
@@ -806,6 +810,9 @@ def write_guardian_request(
     Issue #56 (C2): the append is serialised with the consumer under an
     exclusive flock on ``<file>.lock``, so a verb written while the guardian
     drains the queue is neither lost (read → unlink window) nor run twice.
+
+    Issue #41: trim to ``MAX_QUEUED_VERBS`` (newest kept), matching the other
+    append-only rings in this module.
     """
     token = verb.strip()
     if not token:
@@ -823,9 +830,11 @@ def write_guardian_request(
                     existing = p.read_text(encoding="utf-8")
                 except OSError:
                     existing = ""
-            if existing and not existing.endswith("\n"):
-                existing += "\n"
-            return _atomic_write_text(p, existing + token + "\n")
+            lines = [ln for ln in existing.splitlines() if ln.strip()]
+            lines.append(token)
+            if len(lines) > MAX_QUEUED_VERBS:
+                lines = lines[-MAX_QUEUED_VERBS:]
+            return _atomic_write_text(p, "\n".join(lines) + "\n")
     except Exception:
         return False
 
