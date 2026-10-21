@@ -26,6 +26,7 @@ files.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional
 
@@ -69,6 +70,8 @@ def coerce_fields(
                 num = float(raw)
             except (TypeError, ValueError):
                 return None, f"{spec.name} must be a number"
+            if not math.isfinite(num):
+                return None, f"{spec.name} must be a finite number"
             if spec.min is not None and num < spec.min:
                 return None, f"{spec.name} must be >= {spec.min}"
             if spec.max is not None and num > spec.max:
@@ -934,7 +937,7 @@ REGISTRY: list[Setting] = [
               "when Announcement TTS is on."),
         fields=[
             Field("enabled", "bool", "Normalize TTS loudness"),
-            Field("target", "number", "peak target (0–1)", min=0, max=1, step=0.05,
+            Field("target", "number", "peak target (0.05–1)", min=0.05, max=1, step=0.05,
                   enabled_by="enabled"),
         ],
         get=_audio_normalize_get, put=_audio_normalize_put,

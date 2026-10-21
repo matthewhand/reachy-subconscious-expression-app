@@ -14,8 +14,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from reachy_subconscious_expression_app.behaviours import active_mode, antenna
+from reachy_subconscious_expression_app.tts import normalize
 from reachy_subconscious_expression_app.webui import server
 from reachy_subconscious_expression_app.webui import settings_registry as reg
+from reachy_subconscious_expression_app.webui.auth import require_tier
 
 
 @pytest.fixture
@@ -28,6 +30,9 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(antenna, "ANTENNA_LISTENING_FILE", tmp_path / "antenna")
     monkeypatch.setattr(antenna, "HARD_DISABLE", False)
     monkeypatch.setattr(active_mode, "ACTIVE_MODE_FILE", tmp_path / "active-mode.json")
+    monkeypatch.setattr(normalize, "NORMALIZE_FILE", tmp_path / "tts-normalize.json")
+    from reachy_subconscious_expression_app import notifications as notif_mod
+    monkeypatch.setattr(notif_mod, "BATCH_SUMMARY_LLM_FILE", tmp_path / "batch-llm")
 
 
 def test_put_string_false_does_not_enable_antenna(client):
@@ -123,3 +128,71 @@ def test_admin_tier_setting_rejects_family_token(monkeypatch):
         headers={"Authorization": "Bearer adm-token"},
     )
     assert allowed.status_code == 200, allowed.text
+
+
+def test_coerce_fields_rejects_nonfinite_numbers():
+    fields = reg.by_key("guard_pan_interval").fields
+    for raw in ("inf", "-inf", "nan", float("inf"), float("nan")):
+        cleaned, err = reg.coerce_fields(fields, {"seconds": raw})
+        assert cleaned is None, f"accepted non-finite {raw!r}"
+        assert "finite" in err
+
+
+def test_audio_normalize_target_zero_is_400_from_coerce_fields():
+    """Setter range is (0, 1]; field min must match so 0 is rejected here."""
+    fields = reg.by_key("audio_normalize").fields
+    target = next(f for f in fields if f.name == "target")
+    assert target.min == 0.05
+    cleaned, err = reg.coerce_fields(fields, {"target": 0})
+    assert cleaned is None
+    assert "target" in err
+
+
+@pytest.mark.parametrize("mode", ["off", "warn", "enforce"])
+def test_require_tier_dep_is_awaitable_in_every_mode(mode, monkeypatch):
+    """require_tier always returns an async def; mode is checked inside."""
+    import inspect
+
+    monkeypatch.setenv("REACHY_AUTH_MODE", mode)
+    monkeypatch.setenv("REACHY_TOKEN", "fam-token")
+    dep = require_tier("family")
+    assert inspect.iscoroutinefunction(dep)
+    result = dep(None)
+    assert inspect.iscoroutine(result)
+    result.close()
+
+
+def test_delete_admin_tier_rejects_family_token(monkeypatch):
+    from dataclasses import replace
+
+    orig = reg.by_key
+
+    def _admin_batch(key: str):
+        s = orig(key)
+        if s is not None and key == "notify_batch_summary_llm":
+            return replace(s, tier="admin")
+        return s
+
+    monkeypatch.setattr(reg, "by_key", _admin_batch)
+    monkeypatch.setenv("REACHY_AUTH_MODE", "enforce")
+    monkeypatch.setenv("REACHY_TOKEN", "fam-token")
+    monkeypatch.setenv("REACHY_ADMIN_TOKEN", "adm-token")
+    lan = TestClient(server.app, client=("203.0.113.10", 1))
+    denied = lan.delete(
+        "/config/notify_batch_summary_llm",
+        headers={"Authorization": "Bearer fam-token"},
+    )
+    assert denied.status_code == 401
+    allowed = lan.delete(
+        "/config/notify_batch_summary_llm",
+        headers={"Authorization": "Bearer adm-token"},
+    )
+    assert allowed.status_code == 200, allowed.text
+
+
+def test_delete_open_mode_works_without_token(monkeypatch):
+    monkeypatch.setenv("REACHY_AUTH_MODE", "off")
+    lan = TestClient(server.app, client=("203.0.113.10", 1))
+    r = lan.delete("/config/notify_batch_summary_llm")
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True

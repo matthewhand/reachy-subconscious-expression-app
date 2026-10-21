@@ -49,7 +49,8 @@ def register(app) -> None:
         s = reg.by_key(key)
         if s is None:
             return JSONResponse({"ok": False, "error": "unknown setting"}, status_code=404)
-        # Route is family-tier by default; honour a per-setting admin tier.
+        # require_tier always returns async def _dep; off/warn/enforce is
+        # decided inside, so this await is valid in every auth mode.
         await require_tier("admin" if s.tier == "admin" else "family")(request)
         ok, err = s.apply(body if isinstance(body, dict) else {})
         if not ok:
@@ -67,6 +68,7 @@ def register(app) -> None:
         s = reg.by_key(key)
         if s is None:
             return JSONResponse({"ok": False, "error": "unknown setting"}, status_code=404)
+        # Same awaitable as PUT: require_tier is always an async def.
         await require_tier("admin" if s.tier == "admin" else "family")(request)
         if s.clear is None:
             return JSONResponse({"ok": False, "error": "setting is not resettable"},
