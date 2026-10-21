@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+import inspect
 import io
 import json
 import logging
@@ -61,6 +62,114 @@ except Exception:  # pragma: no cover - keeps the pipeline importable standalone
     barge_signal = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+
+def merge_tool_call_delta(acc: dict, deltas) -> None:
+    """Assemble streamed ``delta.tool_calls`` fragments by index."""
+    for raw in deltas or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            idx = int(raw.get("index") or 0)
+        except (TypeError, ValueError):
+            idx = 0
+        slot = acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+        if raw.get("id"):
+            slot["id"] = str(raw["id"])
+        fn = raw.get("function") or {}
+        if fn.get("name"):
+            slot["name"] += str(fn["name"])
+        if fn.get("arguments") is not None:
+            slot["arguments"] += str(fn["arguments"])
+
+
+def finished_tool_calls(acc: dict) -> list[dict]:
+    """Return assembled tool calls in index order."""
+    out: list[dict] = []
+    for idx in sorted(acc):
+        slot = acc[idx]
+        name = (slot.get("name") or "").strip()
+        if not name:
+            continue
+        out.append({
+            "id": slot.get("id") or f"call_{idx}",
+            "name": name,
+            "arguments": slot.get("arguments") or "{}",
+        })
+    return out
+
+
+def _openai_function_tool(spec_or_tool) -> dict | None:
+    """Normalize a registry spec or Tool instance to chat-completions format."""
+    if spec_or_tool is None:
+        return None
+    if isinstance(spec_or_tool, dict):
+        fn = spec_or_tool.get("function")
+        if isinstance(fn, dict) and fn.get("name"):
+            return {
+                "type": "function",
+                "function": {
+                    "name": fn["name"],
+                    "description": fn.get("description") or "",
+                    "parameters": fn.get("parameters")
+                    or {"type": "object", "properties": {}},
+                },
+            }
+        name = spec_or_tool.get("name")
+        if not name:
+            return None
+        return {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": spec_or_tool.get("description") or "",
+                "parameters": spec_or_tool.get("parameters")
+                or {"type": "object", "properties": {}},
+            },
+        }
+    name = getattr(spec_or_tool, "name", None)
+    if not name:
+        return None
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": getattr(spec_or_tool, "description", "") or "",
+            "parameters": getattr(spec_or_tool, "parameters_schema", None)
+            or {"type": "object", "properties": {}},
+        },
+    }
+
+
+def installed_chat_tools() -> list[dict]:
+    """Installed conv-registry tools in OpenAI chat-completions function format."""
+    tools: list[dict] = []
+    seen: set[str] = set()
+    try:
+        from reachy_mini_conversation_app.tools import core_tools as core
+        specs = list(getattr(core, "ALL_TOOL_SPECS", None) or [])
+        mapping = getattr(core, "ALL_TOOLS", None) or {}
+    except Exception:
+        specs, mapping = [], {}
+    for spec in specs:
+        item = _openai_function_tool(spec)
+        if item is None:
+            continue
+        name = item["function"]["name"]
+        if name in seen:
+            continue
+        seen.add(name)
+        tools.append(item)
+    if isinstance(mapping, dict):
+        for name, tool in mapping.items():
+            if name in seen:
+                continue
+            item = _openai_function_tool(tool)
+            if item is None:
+                continue
+            seen.add(item["function"]["name"])
+            tools.append(item)
+    return tools
 
 
 class SentenceChunker:
@@ -377,13 +486,15 @@ class LocalPipelineHandler(ConversationHandler):
         self._current_turn_task: Optional[asyncio.Task[None]] = None
         self._turn_lat: Optional[TurnLatency] = None
         self._last_stt_backend: Optional[str] = None
+        self._stt_flight_task: Optional[asyncio.Task] = None
+        self._stt_flight_seq = 0
         # Issue #56 (C7): barge-in generation. Bumped on every interrupt; TTS
         # audio produced for an older generation is dropped instead of being
         # queued after the drain (cancel() only *schedules* the cancellation,
         # so a still-running TTS task could push chunks past the drain).
         self._turn_gen = 0
         self._http_client: Optional[httpx.AsyncClient] = None
-        self.conversation_history: list[dict[str, str]] = []
+        self.conversation_history: list[dict] = []
 
         # Duck-typed connection for conv_inject.py
         self._connection = _LocalConnection(self)
@@ -931,6 +1042,31 @@ class LocalPipelineHandler(ConversationHandler):
             return None
 
     async def _transcribe_remote(self, wav_bytes: bytes) -> str:
+        """Single-flight remote STT: a newer barge-in drops the older POST."""
+        self._stt_flight_seq += 1
+        seq = self._stt_flight_seq
+        prev = self._stt_flight_task
+        if prev is not None and not prev.done():
+            prev.cancel()
+            try:
+                await prev
+            except (asyncio.CancelledError, Exception):
+                pass
+        task = asyncio.create_task(self._transcribe_remote_http(wav_bytes))
+        self._stt_flight_task = task
+        try:
+            text = await task
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+            if seq != self._stt_flight_seq:
+                return ""
+            raise
+        if seq != self._stt_flight_seq:
+            return ""
+        return text
+
+    async def _transcribe_remote_http(self, wav_bytes: bytes) -> str:
         """Transcribe WAV via primary then fallback LAN STT.
 
         Primary and fallback have separate timeouts so a 2 s MOSS miss can
@@ -1042,11 +1178,17 @@ class LocalPipelineHandler(ConversationHandler):
         raw = (os.environ.get("LOCAL_LLM_ENABLE_THINKING") or "").strip().lower()
         return raw in ("1", "true", "yes", "on")
 
-    def _llm_request_payload(self, user_text: str, model: Optional[str] = None) -> dict:
+    def _llm_request_payload(
+        self,
+        user_text: str,
+        model: Optional[str] = None,
+        *,
+        min_history: int = 0,
+    ) -> dict:
         """Streaming chat payload: capped tokens, bounded history, no thinking."""
         del user_text  # history already holds the latest user turn
         messages = [{"role": "system", "content": self._get_instructions()}]
-        hist = self._llm_history()
+        hist = max(self._llm_history(), max(0, int(min_history)))
         if hist:
             messages.extend(self.conversation_history[-hist:])
         model_id = model or self._llm_model
@@ -1056,6 +1198,10 @@ class LocalPipelineHandler(ConversationHandler):
             "stream": True,
             "max_tokens": self._llm_max_tokens(),
         }
+        tools = installed_chat_tools()
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         # Qwen3 thinking can burn 10+s before the first audible token.
         if not self._llm_enable_thinking() and "qwen" in (model_id or "").lower():
             payload["extra_body"] = {
@@ -1080,6 +1226,101 @@ class LocalPipelineHandler(ConversationHandler):
     async def _safe_run_llm_and_tts(self, text: str) -> None:
         """Run LLM and TTS pipeline with error handling for background tasks."""
         await self._wrap_coroutine_safe(self._run_llm_and_tts(text))
+
+    async def _dispatch_registry_tool(self, name: str, arguments: str) -> str:
+        """Run one registry tool and return a JSON string for ``role: tool``."""
+        try:
+            args = json.loads(arguments or "{}")
+            if not isinstance(args, dict):
+                args = {}
+        except Exception:
+            args = {}
+        tool = None
+        try:
+            from reachy_mini_conversation_app.tools import core_tools as core
+            tool = (getattr(core, "ALL_TOOLS", None) or {}).get(name)
+        except Exception:
+            tool = None
+        if tool is None:
+            return json.dumps({"ok": False, "error": f"unknown tool {name}"})
+        try:
+            result = tool(self.deps, **args)
+            if inspect.isawaitable(result):
+                result = await result
+        except Exception as e:
+            logger.exception("chat tool %s failed", name)
+            return json.dumps({"ok": False, "error": type(e).__name__})
+        if isinstance(result, str):
+            return result
+        try:
+            return json.dumps(result)
+        except Exception:
+            return json.dumps({"ok": False, "error": "unserializable tool result"})
+
+    async def _apply_tool_calls(self, calls: list[dict]) -> None:
+        """Dispatch assembled calls via the registry and append tool messages."""
+        assistant_tc = [{
+            "id": c["id"],
+            "type": "function",
+            "function": {"name": c["name"], "arguments": c["arguments"]},
+        } for c in calls]
+        self.conversation_history.append({
+            "role": "assistant",
+            "content": None,
+            "tool_calls": assistant_tc,
+        })
+        for c in calls:
+            content = await self._dispatch_registry_tool(c["name"], c["arguments"])
+            self.conversation_history.append({
+                "role": "tool",
+                "tool_call_id": c["id"],
+                "content": content,
+            })
+
+    async def _consume_chat_sse(
+        self,
+        response,
+        chunker: SentenceChunker,
+        sentence_queue: asyncio.Queue,
+        assistant_tokens: list[str],
+        end_llm_wait,
+        *,
+        apply_tools: bool,
+    ) -> list[dict]:
+        """Read one SSE chat stream. Feed content to TTS; assemble tool_calls."""
+        tool_acc: dict = {}
+        async for line in response.aiter_lines():
+            if not line or line.startswith(":"):
+                continue
+            if not line.startswith("data: "):
+                continue
+            data_str = line[6:].strip()
+            if data_str == "[DONE]":
+                break
+            try:
+                chunk_obj = json.loads(data_str)
+            except Exception:
+                continue
+            choice = (chunk_obj.get("choices") or [{}])[0] or {}
+            delta = choice.get("delta") or {}
+            if apply_tools:
+                tcs = delta.get("tool_calls")
+                if tcs:
+                    merge_tool_call_delta(tool_acc, tcs)
+            text = delta.get("content") or ""
+            if not text:
+                continue
+            end_llm_wait()
+            if self._turn_lat is not None:
+                self._turn_lat.mark_llm_ttft()
+            assistant_tokens.append(text)
+            for sentence in chunker.feed(text):
+                await sentence_queue.put(sentence)
+        end_llm_wait()
+        remaining = chunker.flush()
+        if remaining:
+            await sentence_queue.put(remaining)
+        return finished_tool_calls(tool_acc) if apply_tools else []
 
     async def _run_llm_and_tts(self, user_text: str) -> None:
         """Stream chat completions from LLM, chunk into sentences, and stream TTS."""
@@ -1118,6 +1359,8 @@ class LocalPipelineHandler(ConversationHandler):
 
         try:
             stream_succeeded = False
+            pending_tools: list[dict] = []
+            chunker = SentenceChunker()
             for model_candidate in models_to_try:
                 payload["model"] = model_candidate
                 max_attempts = 2
@@ -1132,36 +1375,12 @@ class LocalPipelineHandler(ConversationHandler):
                                     f"LLM request ({model_candidate}) failed ({response.status_code}): "
                                     f"{err_body.decode("utf-8", "replace")[:200]}"
                                 )
-
                             chunker = SentenceChunker()
-                            async for line in response.aiter_lines():
-                                if not line or line.startswith(":"):
-                                    continue
-                                if not line.startswith("data: "):
-                                    continue
-                                data_str = line[6:].strip()
-                                if data_str == "[DONE]":
-                                    break
-                                try:
-                                    chunk_obj = json.loads(data_str)
-                                except Exception:
-                                    continue
-
-                                delta = chunk_obj.get("choices", [{}])[0].get("delta", {}).get("content", "")
-                                if not delta:
-                                    continue
-
-                                _end_llm_wait()
-                                if self._turn_lat is not None:
-                                    self._turn_lat.mark_llm_ttft()
-                                assistant_tokens.append(delta)
-                                for sentence in chunker.feed(delta):
-                                    await sentence_queue.put(sentence)
-
-                            remaining = chunker.flush()
-                            if remaining:
-                                await sentence_queue.put(remaining)
-
+                            pending_tools = await self._consume_chat_sse(
+                                response, chunker, sentence_queue,
+                                assistant_tokens, _end_llm_wait,
+                                apply_tools=True,
+                            )
                             stream_succeeded = True
                             break
                     except (httpx.HTTPError, RuntimeError) as e:
@@ -1177,6 +1396,28 @@ class LocalPipelineHandler(ConversationHandler):
                         await asyncio.sleep(1.0)
                 if stream_succeeded:
                     break
+
+            if stream_succeeded and pending_tools:
+                await self._apply_tool_calls(pending_tools)
+                follow = self._llm_request_payload(
+                    user_text, min_history=1 + len(pending_tools))
+                follow["model"] = payload.get("model") or self._llm_model
+                follow.pop("tools", None)
+                follow.pop("tool_choice", None)
+                async with self._http_client.stream(
+                    "POST", self._llm_url, headers=llm_headers, json=follow, timeout=60.0
+                ) as response:
+                    if response.status_code != 200:
+                        err_body = await response.aread()
+                        raise RuntimeError(
+                            f"LLM follow-up failed ({response.status_code}): "
+                            f"{err_body.decode('utf-8', 'replace')[:200]}"
+                        )
+                    await self._consume_chat_sse(
+                        response, chunker, sentence_queue,
+                        assistant_tokens, _end_llm_wait,
+                        apply_tools=False,
+                    )
 
         except asyncio.CancelledError:
             _end_llm_wait()
