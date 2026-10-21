@@ -785,8 +785,9 @@ def register(app) -> None:
         """Locate ``query``: current frame, then a yaw/pitch seek if needed.
 
         The WebUI never drives motors. Writes ``look_at:<query>`` for the
-        guardian (or patrol, if Guard owns motors) and polls the result file
-        until status is ``done`` (or timeout).
+        guardian (or patrol, if Guard owns motors) and polls the result ring
+        until status is ``done`` (or timeout). The wait loop uses
+        ``asyncio.sleep`` so the event loop stays free (issue #36).
         """
         query = (await _read_look_at_query(request)).strip()
         if not query:
@@ -827,7 +828,7 @@ def register(app) -> None:
         last = None
         _busy = ("pending", "seeking", "loading")
         while time.monotonic() < deadline:
-            last = live_contracts.read_look_at_result()
+            last = live_contracts.look_at_result_for(query)
             if isinstance(last, dict):
                 ts = float(last.get("ts") or 0.0)
                 status = str(last.get("status") or "")
@@ -836,7 +837,7 @@ def register(app) -> None:
                 if ts >= started - 0.05 and not in_flight:
                     last.setdefault("query", query)
                     return JSONResponse(last)
-            time.sleep(0.2)
+            await asyncio.sleep(0.2)
         body = last if isinstance(last, dict) else {}
         body.update({"ok": False, "reason": "timeout", "query": query})
         return JSONResponse(body)

@@ -1081,11 +1081,42 @@ def consume_look_at_request(path: Path | None = None) -> str | None:
     return None
 
 
+# Issue #36 — two concurrent /look_at waiters share one result file. Keep a
+# short ring so a later pending write cannot erase the earlier query's done
+# payload. GET /look_at still reads the newest head.
+MAX_LOOK_AT_RESULTS = 8
+
+
+def _look_at_result_head(data: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(data, dict):
+        return None
+    return {k: v for k, v in data.items() if k != "recent"}
+
+
 def write_look_at_result(payload: dict[str, Any], *, path: Path | None = None) -> bool:
-    """Publish the last look-at outcome for POST /look_at to poll."""
+    """Publish a look-at outcome. Newest head + a short ``recent`` ring."""
     body = dict(payload)
+    body.pop("recent", None)
     body.setdefault("ts", time.time())
-    return _atomic_write_json(path or look_at_result_file(), body)
+    p = path or look_at_result_file()
+    try:
+        with _flock_ctx(p):
+            prev = read_look_at_result(p)
+            older: list[dict[str, Any]] = []
+            if isinstance(prev, dict):
+                older.extend(
+                    x for x in (prev.get("recent") or []) if isinstance(x, dict)
+                )
+                head = _look_at_result_head(prev)
+                if head:
+                    older.append(head)
+            older.append(body)
+            older = older[-MAX_LOOK_AT_RESULTS:]
+            out = dict(body)
+            out["recent"] = older[:-1]
+            return _atomic_write_json(p, out)
+    except Exception:
+        return False
 
 
 def read_look_at_result(path: Path | None = None) -> dict[str, Any] | None:
@@ -1098,6 +1129,24 @@ def read_look_at_result(path: Path | None = None) -> dict[str, Any] | None:
     except (OSError, TypeError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def look_at_result_for(
+    query: str, path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Newest result whose ``query`` matches, searching the recent ring."""
+    q = (query or "").strip()
+    if not q:
+        return None
+    data = read_look_at_result(path)
+    if not isinstance(data, dict):
+        return None
+    head = _look_at_result_head(data) or {}
+    older = [x for x in (data.get("recent") or []) if isinstance(x, dict)]
+    for item in (head, *reversed(older)):
+        if str(item.get("query") or "").strip() == q:
+            return dict(item)
+    return None
 
 
 # --- manual pan request (Guard mode WebUI controls, M102) ---------------

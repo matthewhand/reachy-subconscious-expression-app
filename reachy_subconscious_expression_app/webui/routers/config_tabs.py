@@ -16,6 +16,7 @@ are captured from the live ``server`` module inside ``register(app)`` — see
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from pathlib import Path
@@ -601,7 +602,8 @@ def register(app) -> None:
         """
         from reachy_subconscious_expression_app.tts import packages as tts_pkgs
         try:
-            result = tts_pkgs.install(body.engine.strip().lower())
+            result = await asyncio.to_thread(
+                tts_pkgs.install, body.engine.strip().lower())
             return JSONResponse(result)
         except tts_pkgs.PackageError as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
@@ -619,7 +621,8 @@ def register(app) -> None:
         """
         from reachy_subconscious_expression_app.tts import packages as tts_pkgs
         try:
-            result = tts_pkgs.uninstall(
+            result = await asyncio.to_thread(
+                tts_pkgs.uninstall,
                 body.engine.strip().lower(),
                 clear_models=bool(body.clear_models),
             )
@@ -786,14 +789,14 @@ def register(app) -> None:
                 {"ok": False, "error": "network TTS not configured",
                  "hint": "Set URL and KEY in the panel above, then save."},
                 status_code=400)
-        wav = eng.synthesize_to_wav(text)
+        wav = await asyncio.to_thread(eng.synthesize_to_wav, text)
         if wav is None:
             return JSONResponse(
                 {"ok": False, "error": "network synthesis failed",
                  "hint": "Check the URL, key, and model name; see the tts log "
                          "for the upstream error."},
                 status_code=502)
-        ok = get_sink().play_blocking(wav)
+        ok = await asyncio.to_thread(get_sink().play_blocking, wav)
         return JSONResponse({"ok": bool(ok), "engine_id": "network"})
 
     # M99 — guard vision DEEP-PASS config (user-provided LLM-vision endpoint).
