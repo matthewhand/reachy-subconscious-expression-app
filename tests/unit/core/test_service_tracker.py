@@ -117,6 +117,29 @@ def test_get_summary_detects_battery(tracker, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_probe_local_stt_sends_lan_stt_headers(tracker, monkeypatch):
+    monkeypatch.setenv("LOCAL_STT_KEY", "lan-stt-token")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-must-not-leave")
+    seen = []
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value = mock_client
+
+    async def _get(url, headers=None):
+        seen.append(dict(headers or {}))
+        return mock_resp
+
+    mock_client.get.side_effect = _get
+    with patch("httpx.AsyncClient", return_value=mock_client):
+        res = await tracker.probe("local_stt")
+    assert res.status == "successful"
+    assert seen
+    assert seen[0].get("Authorization") == "Bearer lan-stt-token"
+    assert "sk-must-not-leave" not in str(seen)
+
+
+@pytest.mark.asyncio
 async def test_probe_http_service_success(tracker):
     mock_resp = MagicMock()
     mock_resp.status_code = 200

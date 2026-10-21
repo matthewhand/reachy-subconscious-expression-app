@@ -124,6 +124,13 @@ def test_trim_silence_all_silent_is_empty():
     assert remote_stt.trim_silence_pcm16(pcm, 16000) == b""
 
 
+def test_trim_silence_sub_frame_silent_clip_is_empty():
+    """A 10 ms clip is shorter than one 20 ms frame; treat as silent."""
+    pcm = _pcm([(0.01, 0.0)])
+    assert len(pcm) == 320  # 160 samples * 2 bytes
+    assert remote_stt.trim_silence_pcm16(pcm, 16000) == b""
+
+
 def test_trim_silence_disabled_returns_original(monkeypatch):
     monkeypatch.setenv(remote_stt.TRIM_ENV, "0")
     pcm = _pcm([(0.5, 0.0), (0.3, 0.4), (0.5, 0.0)])

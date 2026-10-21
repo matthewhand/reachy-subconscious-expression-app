@@ -122,7 +122,8 @@ async def test_primary_posts_configured_model(lp, monkeypatch):
     assert auth == "Bearer lan-stt-token"
     dumped = str(seen)
     assert "sk-litellm" not in dumped
-    assert text == "Hey Reachy."
+    # polish_transcript is applied once in _transcribe_audio, not here.
+    assert text == "[0.07][S01] Hey Riki.[1.44]"
     assert h._last_stt_backend == "primary"
 
 
@@ -154,12 +155,107 @@ async def test_fallback_uses_own_timeout_and_whisper_models(lp, monkeypatch):
     fallback = [s for s in seen if "stt-fb.example" in s["url"]]
     assert primary and fallback
     assert float(primary[0]["timeout"]) == pytest.approx(0.4)
-    assert all(float(s["timeout"]) == pytest.approx(0.9) for s in fallback)
+    assert float(fallback[0]["timeout"]) == pytest.approx(0.9, abs=0.05)
     assert [s["data"]["model"] for s in fallback][0] in ("whisper", "whisper-1")
     assert all(
         not (s.get("headers") or {}).get("Authorization")
         for s in seen
     )
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_next_model_after_timeout(lp, monkeypatch):
+    monkeypatch.setenv(remote_stt.FALLBACK_TIMEOUT_ENV, "0.9")
+    monkeypatch.setenv(remote_stt.FALLBACK_MODEL_ENV, "whisper,whisper-1")
+    h = _handler(lp)
+    seen = []
+
+    class FakeClient:
+        is_closed = False
+
+        async def post(self, url, **kwargs):
+            seen.append({"url": str(url), "data": kwargs.get("data")})
+            if "stt-fb.example" in str(url):
+                raise httpx.TimeoutException("fallback hung")
+            raise httpx.TimeoutException("primary hung")
+
+    h._http_client = FakeClient()
+    text = await h._transcribe_remote(_wav())
+    assert text == ""
+    fallback = [s for s in seen if "stt-fb.example" in s["url"]]
+    assert len(fallback) == 1
+    assert fallback[0]["data"]["model"] == "whisper"
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_next_model_after_connect_error(lp, monkeypatch):
+    monkeypatch.setenv(remote_stt.FALLBACK_MODEL_ENV, "whisper,whisper-1")
+    h = _handler(lp)
+    seen = []
+
+    class FakeClient:
+        is_closed = False
+
+        async def post(self, url, **kwargs):
+            seen.append(str(url))
+            if "stt-fb.example" in str(url):
+                raise httpx.ConnectError("fallback refused")
+            raise httpx.ConnectError("primary refused")
+
+    h._http_client = FakeClient()
+    assert await h._transcribe_remote(_wav()) == ""
+    assert sum(1 for u in seen if "stt-fb.example" in u) == 1
+
+
+@pytest.mark.asyncio
+async def test_fallback_shares_one_deadline_across_models(lp, monkeypatch):
+    monkeypatch.setenv(remote_stt.FALLBACK_TIMEOUT_ENV, "0.9")
+    monkeypatch.setenv(remote_stt.FALLBACK_MODEL_ENV, "whisper,whisper-1")
+    h = _handler(lp)
+    timeouts = []
+
+    class FakeClient:
+        is_closed = False
+
+        async def post(self, url, **kwargs):
+            if "stt-fb.example" not in str(url):
+                raise httpx.TimeoutException("primary hung")
+            timeouts.append(float(kwargs.get("timeout")))
+            if len(timeouts) == 1:
+                await __import__("asyncio").sleep(0.2)
+                return _FakeResp("", status=500)
+            return _FakeResp("hello from second model")
+
+    h._http_client = FakeClient()
+    text = await h._transcribe_remote(_wav())
+    assert text == "hello from second model"
+    assert len(timeouts) == 2
+    assert timeouts[0] == pytest.approx(0.9, abs=0.05)
+    assert timeouts[1] < 0.8
+    assert timeouts[1] > 0.5
+
+
+@pytest.mark.asyncio
+async def test_transcribe_audio_polishes_once(lp, monkeypatch):
+    h = _handler(lp)
+
+    class FakeClient:
+        is_closed = False
+
+        async def post(self, url, **kwargs):
+            return _FakeResp("[0.07][S01] Hey Riki.[1.44]")
+
+    h._http_client = FakeClient()
+    calls = []
+    real = remote_stt.polish_transcript
+
+    def spy(text):
+        calls.append(text)
+        return real(text)
+
+    monkeypatch.setattr(lp.remote_stt, "polish_transcript", spy)
+    assert await h._transcribe_audio(_wav()) == "Hey Reachy."
+    assert len(calls) == 1
 
 
 @pytest.mark.asyncio

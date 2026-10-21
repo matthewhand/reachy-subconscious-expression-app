@@ -64,6 +64,24 @@ def test_snapshot_exposes_all_four_counters_when_empty():
     assert snap["sync_secondary"] == 0
 
 
+def test_record_temp_name_is_unique(monkeypatch):
+    import os
+
+    seen = []
+    real_replace = os.replace
+
+    def spy_replace(src, dst):
+        seen.append(str(src))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy_replace)
+    u.record("blocking")
+    u.record("async")
+    assert len(seen) == 2
+    assert seen[0] != seen[1]
+    assert all(str(os.getpid()) in name for name in seen)
+
+
 def test_record_rejects_unknown_key():
     with pytest.raises(ValueError, match="nope"):
         u.record("nope")

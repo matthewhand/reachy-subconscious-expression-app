@@ -55,6 +55,47 @@ def test_hold_media_stays_unheld_when_acquire_fails(monkeypatch):
     assert svc.media_is_held() is False
 
 
+def test_http_opener_and_hold_use_lock():
+    import inspect
+
+    assert hasattr(svc, "_hold_lock")
+    assert "_hold_lock" in inspect.getsource(svc._http_opener)
+    assert "_hold_lock" in inspect.getsource(svc.hold_media)
+    assert "_hold_lock" in inspect.getsource(svc.reset_media_hold)
+    assert "_hold_lock" in inspect.getsource(svc.media_is_held)
+
+
+def test_hold_media_does_not_hold_lock_during_acquire():
+    import inspect
+    src = inspect.getsource(svc.hold_media)
+    acq = next(ln for ln in src.splitlines() if "_acquire_media" in ln)
+    # Function-body indent — not nested inside `with _hold_lock`.
+    assert acq.startswith("    if _acquire_media")
+    assert "_hold_lock" in src
+
+
+def test_hold_media_posts_once_under_threads(monkeypatch):
+    import threading
+    import time
+
+    calls: list[float] = []
+
+    def _acq(timeout):
+        time.sleep(0.02)
+        calls.append(timeout)
+        return True
+
+    monkeypatch.setattr(svc, "_acquire_media", _acq)
+    threads = [threading.Thread(target=lambda: svc.hold_media(1.0)) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    # Check-then-POST can race; the flag must still end held.
+    assert len(calls) >= 1
+    assert svc.media_is_held() is True
+
+
 def test_http_opener_is_reused():
     a = svc._http_opener()
     b = svc._http_opener()

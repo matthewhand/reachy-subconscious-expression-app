@@ -311,39 +311,46 @@ def _daemon_http_url(path: str) -> str:
 # opening a new TCP connection on every Statue frame (~53/min).
 _http_opener_obj = None
 _media_held = False
+_hold_lock = threading.RLock()
 
 
 def _http_opener():
     """Process-wide urllib opener. Reused for status + acquire."""
     global _http_opener_obj
-    if _http_opener_obj is None:
-        import urllib.request
-        _http_opener_obj = urllib.request.build_opener()
-    return _http_opener_obj
+    with _hold_lock:
+        if _http_opener_obj is None:
+            import urllib.request
+            _http_opener_obj = urllib.request.build_opener()
+        return _http_opener_obj
 
 
 def reset_media_hold() -> None:
     """Forget the local hold so the next :func:`hold_media` POSTs acquire."""
     global _media_held
-    _media_held = False
+    with _hold_lock:
+        _media_held = False
 
 
 def media_is_held() -> bool:
-    return _media_held
+    with _hold_lock:
+        return _media_held
 
 
 def hold_media(timeout: float) -> bool:
     """Acquire daemon media once and keep it held.
 
     Re-acquire only after :func:`reset_media_hold` (get_frame error / release)
-    or a failed previous acquire. Never raises.
+    or a failed previous acquire. Never raises. The HTTP POST runs without
+    holding ``_hold_lock`` so status readers are not blocked.
     """
     global _media_held
-    if _media_held:
-        return True
+    with _hold_lock:
+        if _media_held:
+            return True
     if _acquire_media(timeout):
-        _media_held = True
-        return True
+        with _hold_lock:
+            _media_held = True
+            return True
     return False
 
 
@@ -400,7 +407,8 @@ def ensure_media_acquired(timeout: float | None = None) -> None:
     timeout = MEDIA_ACQUIRE_TIMEOUT_S if timeout is None else timeout
     released = _media_released(timeout)
     if released is False:
-        _media_held = True
+        with _hold_lock:
+            _media_held = True
         log.debug("daemon media already acquired; no re-acquire needed")
         return
     if released:
@@ -411,7 +419,8 @@ def ensure_media_acquired(timeout: float | None = None) -> None:
     else:
         log.info("daemon media status unreadable — acquiring media defensively")
     if _acquire_media(timeout):
-        _media_held = True
+        with _hold_lock:
+            _media_held = True
         log.info("daemon media (re)acquired via POST /api/media/acquire")
     else:
         log.warning(

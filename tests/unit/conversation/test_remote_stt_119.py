@@ -92,6 +92,16 @@ def test_polish_strips_tags_then_fixes_name():
     ) == "Hey Reachy."
 
 
+def test_mishearing_regex_is_cached(monkeypatch):
+    monkeypatch.delenv(remote_stt.NAME_ALIASES_ENV, raising=False)
+    remote_stt._mishearing_pattern.cache_clear()
+    assert remote_stt.fix_name_mishearings("Hey Riki") == "Hey Reachy"
+    assert remote_stt.fix_name_mishearings("Hey Rikki") == "Hey Reachy"
+    info = remote_stt._mishearing_pattern.cache_info()
+    assert info.hits >= 1
+    assert info.currsize >= 1
+
+
 def test_backend_labels_derived_and_overridable(monkeypatch):
     monkeypatch.delenv(remote_stt.PRIMARY_LABEL_ENV, raising=False)
     monkeypatch.delenv(remote_stt.FALLBACK_LABEL_ENV, raising=False)
