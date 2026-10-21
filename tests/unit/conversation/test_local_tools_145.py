@@ -8,7 +8,6 @@ request. No phrase matching. MOSS STT is single-flight per conversation.
 from __future__ import annotations
 
 import asyncio
-import ast
 import importlib
 import inspect
 import io
@@ -16,7 +15,6 @@ import json
 import sys
 import types
 import wave
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -155,17 +153,17 @@ def test_assemble_streamed_tool_call_deltas(lp):
 
 
 def test_no_phrase_matching_in_local_pipeline(lp):
-    src = Path(lp.__file__).read_text()
-    tree = ast.parse(src)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            assert all(alias.name != "re" or True for alias in node.names)
-        if isinstance(node, ast.ImportFrom) and node.module == "re":
-            # SentenceChunker already uses re; mode routing must not.
-            pass
-    src_lower = inspect.getsource(lp.LocalPipelineHandler._run_llm_and_tts).lower()
-    for phrase in ("go to sleep", "nap time", "goodnight"):
-        assert phrase not in src_lower
+    """Mode routing is LLM tools. SentenceChunker may import re; dispatch must not."""
+    for meth in (
+        lp.LocalPipelineHandler._run_llm_and_tts,
+        lp.LocalPipelineHandler._apply_tool_calls,
+        lp.LocalPipelineHandler._dispatch_registry_tool,
+    ):
+        src = inspect.getsource(meth).lower()
+        for phrase in ("go to sleep", "nap time", "goodnight"):
+            assert phrase not in src
+        for fn in ("re.search", "re.match", "re.findall", "re.compile"):
+            assert fn not in src
 
 
 class _FakeLLM:
@@ -202,6 +200,42 @@ def _sse(obj) -> str:
     return "data: " + json.dumps(obj)
 
 
+def _set_mode_sleep_streams():
+    tool_lines = [
+        _sse({"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "id": "call_sleep", "type": "function",
+            "function": {"name": "se", "arguments": ""},
+        }]}}]}),
+        _sse({"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "function": {"name": "t_mode", "arguments": '{"mode":'},
+        }]}}]}),
+        _sse({"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "function": {"arguments": '"sleep"}'},
+        }]}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        "data: [DONE]",
+    ]
+    speak_lines = [
+        _sse({"choices": [{"delta": {"content": "Going to sleep now."}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+        "data: [DONE]",
+    ]
+    return [tool_lines, speak_lines]
+
+
+def _recording_client(payloads, streams):
+    class _Client:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            payloads.append(kwargs.get("json") or {})
+            if "chat/completions" in str(url):
+                return _FakeLLM(streams.pop(0))
+            return _FakeTTS()
+
+    return _Client()
+
+
 @pytest.mark.asyncio
 async def test_streamed_set_mode_sleep_writes_sleep_request(
         lp, tmp_path, monkeypatch):
@@ -218,38 +252,7 @@ async def test_streamed_set_mode_sleep_writes_sleep_request(
         h = _handler(lp)
         h.conversation_history = [{"role": "user", "content": "go to sleep"}]
         payloads: list[dict] = []
-
-        tool_lines = [
-            _sse({"choices": [{"delta": {"tool_calls": [{
-                "index": 0, "id": "call_sleep", "type": "function",
-                "function": {"name": "se", "arguments": ""},
-            }]}}]}),
-            _sse({"choices": [{"delta": {"tool_calls": [{
-                "index": 0, "function": {"name": "t_mode", "arguments": '{"mode":'},
-            }]}}]}),
-            _sse({"choices": [{"delta": {"tool_calls": [{
-                "index": 0, "function": {"arguments": '"sleep"}'},
-            }]}}]}),
-            _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
-            "data: [DONE]",
-        ]
-        speak_lines = [
-            _sse({"choices": [{"delta": {"content": "Going to sleep now."}}]}),
-            _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
-            "data: [DONE]",
-        ]
-        streams = [tool_lines, speak_lines]
-
-        class _Client:
-            is_closed = False
-
-            def stream(self, method, url, **kwargs):
-                payloads.append(kwargs.get("json") or {})
-                if "chat/completions" in str(url):
-                    return _FakeLLM(streams.pop(0))
-                return _FakeTTS()
-
-        h._http_client = _Client()
+        h._http_client = _recording_client(payloads, _set_mode_sleep_streams())
         await h._run_llm_and_tts("go to sleep")
 
         assert len(payloads) >= 2
@@ -271,6 +274,42 @@ async def test_streamed_set_mode_sleep_writes_sleep_request(
         got = live_contracts.drain_guardian_requests(
             live_contracts.guardian_request_file())
         assert got and got[0][0] == live_contracts.VERB_SLEEP
+    finally:
+        core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
+
+
+@pytest.mark.asyncio
+async def test_follow_up_keeps_tool_results_when_history_is_tiny(
+        lp, tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "req.txt"))
+    monkeypatch.delenv("REACHY_SLEEP_LOCK", raising=False)
+    monkeypatch.setenv("LOCAL_LLM_HISTORY", "1")
+    from reachy_subconscious_expression_app.behaviours import estop_latch, sleep_lock
+    if sleep_lock.is_locked():
+        sleep_lock.unlock(reason="test")
+    if estop_latch.is_latched():
+        estop_latch.clear(reason="test")
+
+    core, saved, _tool = _install_set_mode()
+    try:
+        h = _handler(lp)
+        h.conversation_history = (
+            [{"role": "user", "content": f"old{i}"} for i in range(8)]
+            + [{"role": "user", "content": "go to sleep"}]
+        )
+        payloads: list[dict] = []
+        h._http_client = _recording_client(payloads, _set_mode_sleep_streams())
+        await h._run_llm_and_tts("go to sleep")
+        assert len(payloads) >= 2
+        follow = payloads[1]
+        roles = [m.get("role") for m in follow.get("messages") or []]
+        assert "tool" in roles
+        assert any(
+            m.get("role") == "assistant" and m.get("tool_calls")
+            for m in follow.get("messages") or []
+        )
+        tool_msg = next(m for m in follow["messages"] if m.get("role") == "tool")
+        assert tool_msg.get("tool_call_id") == "call_sleep"
     finally:
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
 

@@ -1178,11 +1178,17 @@ class LocalPipelineHandler(ConversationHandler):
         raw = (os.environ.get("LOCAL_LLM_ENABLE_THINKING") or "").strip().lower()
         return raw in ("1", "true", "yes", "on")
 
-    def _llm_request_payload(self, user_text: str, model: Optional[str] = None) -> dict:
+    def _llm_request_payload(
+        self,
+        user_text: str,
+        model: Optional[str] = None,
+        *,
+        min_history: int = 0,
+    ) -> dict:
         """Streaming chat payload: capped tokens, bounded history, no thinking."""
         del user_text  # history already holds the latest user turn
         messages = [{"role": "system", "content": self._get_instructions()}]
-        hist = self._llm_history()
+        hist = max(self._llm_history(), max(0, int(min_history)))
         if hist:
             messages.extend(self.conversation_history[-hist:])
         model_id = model or self._llm_model
@@ -1310,6 +1316,7 @@ class LocalPipelineHandler(ConversationHandler):
             assistant_tokens.append(text)
             for sentence in chunker.feed(text):
                 await sentence_queue.put(sentence)
+        end_llm_wait()
         remaining = chunker.flush()
         if remaining:
             await sentence_queue.put(remaining)
@@ -1392,7 +1399,8 @@ class LocalPipelineHandler(ConversationHandler):
 
             if stream_succeeded and pending_tools:
                 await self._apply_tool_calls(pending_tools)
-                follow = self._llm_request_payload(user_text)
+                follow = self._llm_request_payload(
+                    user_text, min_history=1 + len(pending_tools))
                 follow["model"] = payload.get("model") or self._llm_model
                 follow.pop("tools", None)
                 follow.pop("tool_choice", None)
