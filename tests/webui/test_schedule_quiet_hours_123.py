@@ -51,17 +51,19 @@ def test_schedule_js_apply_omits_volume_pct():
 
 def test_schedule_js_apply_uses_quiet_hours_band():
     js = _js()
-    assert "state.quiet" in js
-    # curWindow (or equivalent) must prefer the Quiet lane.
-    assert "quiet" in js[js.find("curWindow"):js.find("curWindow") + 400]
+    assert "state.sleep" in js
+    # curWindow (or equivalent) reads the single Sleep (quiet) lane.
+    chunk = js[js.find("curWindow"):js.find("curWindow") + 400]
+    assert "sleep" in chunk
+    assert "state.quiet" not in js
 
 
 def test_schedule_js_hydrates_quiet_band_from_live_store():
     js = _js()
     assert "windowToSegs" in js or "window_to_segs" in js
-    assert "state.quiet" in js
+    assert "state.sleep" in js
     assert "loadLive" in js
-    # After GET /night_volume the Quiet lane is painted from start/end.
+    # After GET /night_volume the Sleep (quiet) lane is painted from start/end.
     assert "applyLiveWindow" in js or "windowToSegs" in js
 
 
@@ -73,8 +75,8 @@ def test_schedule_js_derived_quiet_hours_not_proposed():
 
 def test_schedule_editor_copy_says_quiet_hours_are_live():
     html = EDITOR.read_text(encoding="utf-8")
-    assert "proposed" not in html.lower() or "Quiet hours" in html
-    assert "night-volume" in html.lower() or "quiet hours" in html.lower()
+    assert "Sleep (quiet)" in html
+    assert "night-volume" in html.lower() or "night volume" in html.lower()
 
 
 def test_schedule_apply_shape_preserves_volume_pct(client, nv_isolated):

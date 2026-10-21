@@ -172,7 +172,7 @@ def test_schedule_quiet_hours_layout_and_hydrate(mk, name, w, h):
     p.pg.wait_for_function(
         """() => {
           const segs = [...document.querySelectorAll(
-            '[data-testid^="lab-rhythm-seg-quiet-"] .rh-seg-time')];
+            '[data-testid^="lab-rhythm-seg-sleep-"] .rh-seg-time')];
           const t = segs.map(s => s.textContent || '').join(' ');
           return t.includes('20:00') && (t.includes('08:00') || t.includes('24:00'));
         }""",
@@ -213,3 +213,62 @@ def test_schedule_one_light_theme_shot(mk):
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
         _mask_camera(p)
         p.pg.screenshot(path=str(Path(SHOTS) / "schedule_light_laptop.png"))
+
+
+# Issue follow-up: one Sleep (quiet) band. Requested viewports + one light.
+SLEEP_QUIET_VIEWPORTS = [
+    ("phone360", 360, 800),
+    ("phone390", 390, 844),
+    ("tablet_portrait", 768, 1024),
+    ("laptop", 1280, 720),
+    ("desktop", 1920, 1080),
+]
+
+
+@pytest.mark.parametrize("name,w,h", SLEEP_QUIET_VIEWPORTS)
+def test_schedule_sleep_quiet_one_band(mk, name, w, h):
+    p = mk(w, h).open()
+    p.pg.wait_for_timeout(400)
+    assert p.errors == []
+    assert _no_overflow(p), f"horizontal overflow at {w}x{h}"
+    assert p.pg.locator(".btn-estop").count() >= 1
+    assert p.pg.locator('[data-testid="lab-rhythm-lane-sleep"]').count() == 1
+    assert p.pg.locator('[data-testid="lab-rhythm-lane-quiet"]').count() == 0
+    assert p.pg.locator('[data-testid="lab-rhythm-lane-guard"]').count() == 1
+    body = p.pg.inner_text("body")
+    assert "Sleep (quiet)" in body
+    p.pg.wait_for_function(
+        """() => {
+          const segs = [...document.querySelectorAll(
+            '[data-testid^="lab-rhythm-seg-sleep-"] .rh-seg-time')];
+          const t = segs.map(s => s.textContent || '').join(' ');
+          return t.includes('20:00') && (t.includes('08:00') || t.includes('24:00'));
+        }""",
+        timeout=5000,
+    )
+    apply_btn = p.pg.locator('[data-testid="lab-rhythm-apply"]')
+    assert apply_btn.is_visible()
+    if w <= 390:
+        box = apply_btn.bounding_box()
+        assert box and box["height"] >= 44
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        _mask_camera(p)
+        p.pg.screenshot(
+            path=str(Path(SHOTS) / f"schedule_sleep_quiet_{name}.png"),
+            full_page=False,
+        )
+
+
+def test_schedule_sleep_quiet_one_light_shot(mk):
+    p = mk(1280, 720, "light").open()
+    p.pg.wait_for_timeout(300)
+    assert p.pg.evaluate("document.documentElement.dataset.theme") == "light"
+    assert _no_overflow(p) and p.errors == []
+    assert "Sleep (quiet)" in p.pg.inner_text("body")
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        _mask_camera(p)
+        p.pg.screenshot(
+            path=str(Path(SHOTS) / "schedule_sleep_quiet_light_laptop.png"),
+        )

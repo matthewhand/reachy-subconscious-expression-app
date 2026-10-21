@@ -1120,6 +1120,12 @@ class Guardian:
         wake-word (and other triggers) work again. Re-arms the detectors if
         the pause-listener knob had paused them."""
         with self._lifecycle_lock:
+            try:
+                from ..audio import night_volume
+                night_volume.note_held_wake()
+            except Exception:
+                log.debug("note_held_wake on sleep_unlock failed",
+                          exc_info=True)
             removed = self._clear_sleep_lock(f"sleep_unlock:{reason}")
             log.info("sleep_unlock verb: lock %s; state=%s (staying put)",
                      "cleared" if removed else "was not set",
@@ -2108,6 +2114,13 @@ class Guardian:
             if self._sleep_locked() and not deliberate:
                 self._note_sleep_lock_block(f"wake({reason})")
                 return False
+            if deliberate:
+                try:
+                    from ..audio import night_volume
+                    night_volume.note_held_wake()
+                except Exception:
+                    log.debug("note_held_wake on deliberate wake failed",
+                              exc_info=True)
             if deliberate and self._clear_sleep_lock(f"wake:{reason}"):
                 self._publish_state()
             if self.state.current != State.SLEEPING:
@@ -5585,7 +5598,13 @@ class Guardian:
         SLEEPING (no subconscious, no motor energise, no boot chat) and
         torquing off whatever the daemon energised on its own start."""
         try:
-            if not sleep_lock.is_locked():
+            locked = sleep_lock.is_locked()
+            if not locked:
+                from ..audio import night_volume
+                if night_volume.should_sleep_locked_now():
+                    sleep_lock.lock(reason="boot:sleep-quiet")
+                    locked = sleep_lock.is_locked()
+            if not locked:
                 return False
         except Exception:
             log.debug("boot sleep-lock read failed (non-fatal)", exc_info=True)
@@ -7084,6 +7103,9 @@ class Guardian:
                 _sa = (arg or "").strip().lower()
                 if _sa in ("plain", "nolock", "voice"):
                     self.sleep(reason="voice")
+                elif _sa in ("quiet", "schedule"):
+                    # Sleep (quiet) window start: scheduled lock, no speech.
+                    self.sleep(reason="schedule:window-start")
                 elif _sa in ("lock", "voice-lock"):
                     self.sleep(reason="request:voice-lock")
                 else:

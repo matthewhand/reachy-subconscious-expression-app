@@ -187,6 +187,61 @@ def day_restore_percent(pre_night) -> int:
     return 100
 
 
+def held_wake() -> bool:
+    """True when the owner deliberately woke/unlocked inside this window."""
+    return bool(_read_state_file().get("held_wake"))
+
+
+def note_held_wake() -> None:
+    """Remember a deliberate wake/unlock so the scheduler does not re-sleep."""
+    d = _read_state_file()
+    d["held_wake"] = True
+    _write_state_file(d)
+
+
+def should_sleep_locked_now(now: datetime | None = None) -> bool:
+    """True when a boot / scheduler tick should enter Sleep (quiet) locked.
+
+    False outside the window, when disabled, or after a deliberate wake
+    inside this window.
+    """
+    try:
+        if held_wake():
+            return False
+        return status(now).get("phase") == "night"
+    except Exception:
+        return False
+
+
+def _chat_wait_s() -> float:
+    """How long to wait on a live chat before Sleep (quiet) still fires."""
+    try:
+        from ..core import user_settings
+        v = user_settings.get("idle_sleep_s")
+        if v is not None:
+            return max(0.0, float(v))
+    except Exception:
+        pass
+    return 300.0
+
+
+def request_scheduled_sleep() -> bool:
+    """Ask the guardian to Sleep with the scheduled lock. No speech."""
+    try:
+        from ..core import live_contracts
+        return bool(live_contracts.write_guardian_request(
+            live_contracts.VERB_SLEEP, arg="quiet"))
+    except Exception:
+        log.debug("scheduled Sleep (quiet) request failed", exc_info=True)
+        return False
+
+
+def _clear_window_flags(state: dict) -> None:
+    state.pop("held_wake", None)
+    state.pop("sleep_requested", None)
+    state.pop("chat_block_since", None)
+
+
 def set_config(*, enabled: bool | None = None, start: str | None = None,
                end: str | None = None, volume_pct: int | None = None,
                quiet_notifications: bool | None = None) -> dict:
@@ -298,12 +353,16 @@ class NightVolumeScheduler:
     def tick(self, now: datetime | None = None) -> str:
         """Returns a small verdict string for tests/logging."""
         cfg = config()
+        state = _read_state_file()
         if not cfg["enabled"]:
+            if any(k in state for k in ("held_wake", "sleep_requested",
+                                        "chat_block_since")):
+                _clear_window_flags(state)
+                _write_state_file(state)
             return "disabled"
         t = now or datetime.now()
         minutes = t.hour * 60 + t.minute
         night = is_night(minutes, cfg["start"], cfg["end"])
-        state = _read_state_file()
         applied = state.get("applied_phase")
 
         # Notification hold: while in the night phase, (re)open a quiet window
@@ -333,7 +392,8 @@ class NightVolumeScheduler:
                     "night-volume: skipped dim — chat active (pre_night=%s)",
                     state.get("pre_night_volume"),
                 )
-                return "skipped-chat"
+                slept = self._maybe_request_sleep(state)
+                return slept if slept == "deferred-chat" else "skipped-chat"
             muted = self._sfx_master_muted()
             if muted:
                 # PCM is 0% under mute-all — true day level is the SFX latch.
@@ -350,6 +410,7 @@ class NightVolumeScheduler:
                     "night-volume: skipped dim — SFX mute-all (pre_night=%s)",
                     state.get("pre_night_volume"),
                 )
+                self._maybe_request_sleep(state)
                 return "skipped-sfx-mute"
             current = self._ctl.current_percent()
             if current is not None:
@@ -364,13 +425,16 @@ class NightVolumeScheduler:
             _write_state_file(state)
             log.info("night-volume: dimmed to %d%% (day level was %s)",
                      cfg["volume_pct"], state.get("pre_night_volume"))
+            self._maybe_request_sleep(state)
             return "dimmed"
 
         if not night and applied == "night":
+            _clear_window_flags(state)
             # Sleep lock (docs/SLEEP_LOCK.md): never RAISE the mixer (PCM and
             # PCM,1) while the robot is asleep — defer the morning restore
             # (phase stays "night") until it is awake again.
             if _robot_sleeping():
+                _write_state_file(state)
                 return "deferred-sleeping"
             # night → day: restore the stored day level. Never 0 — a dim
             # captured while muted would otherwise un-dim to silence.
@@ -396,12 +460,15 @@ class NightVolumeScheduler:
         # Already in the right phase. During a live chat never pull the speaker
         # down; the chat re-assert loop holds 100%. Outside chat, if PCM has
         # drifted above the night target (e.g. a chat restored poorly), re-dim.
+        # Sleep (quiet) is requested as a side effect and only becomes the
+        # verdict when volume does not also need a re-dim.
+        slept = self._maybe_request_sleep(state) if night else None
         if night and applied == "night" and not self._chat_active():
             cur = self._ctl.current_percent()
             target = int(cfg["volume_pct"])
             if cur is not None and cur > target + 2:
                 if self._sfx_master_muted():
-                    return "noop"
+                    return slept or "noop"
                 ok = self._ctl.set_percent(target)
                 if ok:
                     log.info(
@@ -410,7 +477,33 @@ class NightVolumeScheduler:
                     )
                     return "re-dimmed"
                 return "dim-failed"
-        return "noop"
+        return slept or "noop"
+
+    def _maybe_request_sleep(self, state: dict) -> str | None:
+        """Enter Sleep (quiet) locked once per window, after chat/idle wait."""
+        if held_wake() or state.get("held_wake"):
+            return None
+        if state.get("sleep_requested"):
+            return None
+        if self._chat_active():
+            started = state.get("chat_block_since")
+            if started is None:
+                state["chat_block_since"] = time.time()
+                _write_state_file(state)
+                return "deferred-chat"
+            try:
+                waited = time.time() - float(started)
+            except (TypeError, ValueError):
+                waited = 0.0
+            if waited < _chat_wait_s():
+                return "deferred-chat"
+        if request_scheduled_sleep():
+            state["sleep_requested"] = True
+            state.pop("chat_block_since", None)
+            _write_state_file(state)
+            log.info("night-volume: requested Sleep (quiet) with scheduled lock")
+            return "sleep-requested"
+        return None
 
     @staticmethod
     def _seconds_until_end(now: datetime, end: str) -> float:

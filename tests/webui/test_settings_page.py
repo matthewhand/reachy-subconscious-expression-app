@@ -359,7 +359,7 @@ def test_settings_page_renders_night_volume_panel(client):
     fields, a Save button, and the message span validation errors land in."""
     r = client.get("/settings")
     assert r.status_code == 200
-    assert "Night-time volume" in r.text
+    assert "Sleep (quiet)" in r.text
     assert "/night_volume" in r.text
     for tid in ("night-volume-panel", "night-volume-phase",
                 "night-volume-enabled", "night-volume-start",

@@ -351,7 +351,8 @@ def test_tick_restart_mid_night_does_not_redim():
     # Process restarts at 02:00 with the transition already applied —
     # the persisted applied_phase must prevent a second dim (which would
     # clobber pre_night_volume with the already-dimmed level).
-    nv._write_state_file({"applied_phase": "night", "pre_night_volume": 80})
+    nv._write_state_file({"applied_phase": "night", "pre_night_volume": 80,
+                          "sleep_requested": True})
     sched, vol = make(current=20)
     assert sched.tick(at("02:00")) == "noop"
     assert vol.sets == []
@@ -491,7 +492,7 @@ def test_night_skips_dim_while_chat_active(tmp_path):
         controller=ctl, chat_active_fn=lambda: True,
     )
     nv.set_config(enabled=True, start="20:15", end="07:00", volume_pct=1)
-    assert sched.tick(now=at("21:00")) == "skipped-chat"
+    assert sched.tick(now=at("21:00")) == "deferred-chat"
     assert ctl.sets == []  # never touched the mixer
     assert ctl.current == 100
     st = json.loads((tmp_path / "night-volume.json").read_text())
@@ -526,7 +527,7 @@ def test_night_noop_while_chat_holds_100(tmp_path):
     sched = nv.NightVolumeScheduler(
         controller=ctl, chat_active_fn=lambda: True,
     )
-    assert sched.tick(now=at("22:00")) == "noop"
+    assert sched.tick(now=at("22:00")) == "deferred-chat"
     assert ctl.sets == []
 
 
