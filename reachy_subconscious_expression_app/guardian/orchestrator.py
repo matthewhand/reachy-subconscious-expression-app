@@ -185,6 +185,29 @@ def _pitch_delta(vert_offset: float | None) -> float:
     return max(-max_d, min(max_d, -vert_offset * gain))
 
 
+def _filter_alert_detections(dets, blacklist: frozenset | None = None) -> list:
+    """Drop announce/lock-on labels. Face is never dropped (issue #43)."""
+    skip = frozenset(
+        s for s in (blacklist if blacklist is not None else _guard_label_blacklist())
+        if s != "face")
+    if not skip:
+        return list(dets)
+    return [d for d in dets
+            if getattr(d, "label", "").lower() not in skip]
+
+
+def _annotate_then_filter_detections(
+    dets, *, gallery, eid: str | None, blacklist: frozenset | None = None,
+) -> list:
+    """Write every detection to the gallery sidecar, then filter for alert/track."""
+    if gallery is not None and eid:
+        if dets:
+            gallery.annotate(eid, [_det_to_dict(d) for d in dets])
+        else:
+            gallery.mark_analyzed(eid)
+    return _filter_alert_detections(dets, blacklist)
+
+
 # M86 — module-level singleton TieredDetector for the guard patrol. Lazily
 # constructed on first use (the import pulls in cv2 + builds the Haar cascades),
 # so importing the orchestrator stays cheap and offline. The first real
@@ -3392,27 +3415,16 @@ class Guardian:
             except Exception:
                 log.debug("guard detect failed (non-fatal)", exc_info=True)
                 return []
-            # Drop blacklisted labels (e.g. "cat" false positives) BEFORE they
-            # can be announced, tracked, or written to a gallery sidecar.
-            if _label_blacklist:
-                dets = [d for d in dets
-                        if getattr(d, "label", "").lower() not in _label_blacklist]
-            # Attach what we saw to the frame we just saved (best-effort) so the
-            # gallery sidecar carries the detections alongside the angle + time.
-            # M100 — record the detector's verdict on EVERY analyzed frame: a
-            # hit annotates the detections (which also marks it analyzed); a
-            # miss marks the frame analyzed-with-no-detection so detection-aware
-            # retention may rotate it out by age/space (an un-analyzed frame is
-            # exempt from pruning so the pipeline can still process it).
-            if gallery is not None and _glast["id"]:
-                try:
-                    if dets:
-                        gallery.annotate(
-                            _glast["id"], [_det_to_dict(d) for d in dets])
-                    else:
-                        gallery.mark_analyzed(_glast["id"])
-                except Exception:
-                    log.debug("guard gallery annotate failed (non-fatal)", exc_info=True)
+            # Issue #43 — record every label in the gallery first, then drop
+            # announce/lock-on labels. A real cat stays in the evidence store;
+            # face boxes stay available for pitch centering.
+            try:
+                dets = _annotate_then_filter_detections(
+                    dets, gallery=gallery, eid=_glast["id"],
+                    blacklist=_label_blacklist)
+            except Exception:
+                log.debug("guard gallery annotate failed (non-fatal)", exc_info=True)
+                dets = _filter_alert_detections(dets, _label_blacklist)
             # Right antenna: step up on person, down when clear (2–3 hits → full).
             if _guard_ants is not None and not self._motor_estop.is_set():
                 try:
