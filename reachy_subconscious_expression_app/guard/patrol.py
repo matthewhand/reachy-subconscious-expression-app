@@ -950,7 +950,10 @@ class PatrolController:
         self, detections: Sequence[Detection]
     ) -> Optional[Detection]:
         """Best detection matching the tracked label, or None if absent."""
-        candidates = [d for d in detections if d.label == self._tracked_label]
+        candidates = [
+            d for d in detections
+            if same_track_label(self._tracked_label, getattr(d, "label", None))
+        ]
         if not candidates:
             return None
         return self._best(candidates)
