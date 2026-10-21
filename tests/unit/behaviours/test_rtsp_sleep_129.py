@@ -6,6 +6,10 @@ frame) at the keepalive interval. Statue stays 1 fps, awake 5 fps.
 
 from __future__ import annotations
 
+import argparse
+import socket
+import struct
+import threading
 from types import SimpleNamespace
 
 from reachy_subconscious_expression_app.behaviours import camera_stream
@@ -194,3 +198,48 @@ def test_sleep_to_awake_resumes_active_fps_and_grab(tmp_path, monkeypatch):
     g._reconcile_camera_stream(now=2.0)
     assert camera_stream.publish_fps() == camera_stream.RTSP_ACTIVE_FPS
     assert grabs == [1]
+
+
+class _PartialRecv:
+    """TCP stand-in: at most one byte per recv, so short reads are forced."""
+
+    def __init__(self, data: bytes):
+        self._buf = bytearray(data)
+
+    def settimeout(self, _t):
+        return None
+
+    def recv(self, n, flags=0):
+        if not self._buf:
+            return b""
+        if flags & socket.MSG_PEEK:
+            return bytes(self._buf[:1])
+        take = min(1, max(0, int(n)), len(self._buf))
+        out = bytes(self._buf[:take])
+        del self._buf[:take]
+        return out
+
+
+def test_recv_exact_loops_across_short_reads():
+    sock = _PartialRecv(b"ABCDEF")
+    assert rtsp_publisher.recv_exact(sock, 4) == b"ABCD"
+    assert rtsp_publisher.recv_exact(sock, 2) == b"EF"
+    assert rtsp_publisher.recv_exact(sock, 3) == b""
+
+
+def test_rtcp_drain_tolerates_partial_tcp_reads(tmp_path):
+    """A short recv of the $ header must not leave RTCP bytes for RTSP parse."""
+    rtsp_publisher.reset_hold_for_tests()
+    payload = b"hello"
+    leftover = b"OPTIONS leftover"
+    framed = (
+        b"$" + bytes([1]) + struct.pack("!H", len(payload)) + payload + leftover
+    )
+    sock = _PartialRecv(framed)
+    args = argparse.Namespace(
+        fps=5, fps_file="", frame=str(tmp_path / "missing.jpg"))
+    sess = rtsp_publisher.RtspSession()
+    sess.streaming = True
+    rtsp_publisher._pump_one(
+        sock, None, sess, ("127.0.0.1", 0), args, threading.Event())
+    assert bytes(sock._buf) == leftover

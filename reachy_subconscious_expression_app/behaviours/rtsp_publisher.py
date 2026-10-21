@@ -392,6 +392,22 @@ def _send_response(sock: socket.socket, cseq: str, code: int,
     sock.sendall("\r\n".join(lines).encode("ascii") + payload)
 
 
+def recv_exact(sock: socket.socket, n: int) -> bytes:
+    """Read ``n`` bytes. TCP may return a short read; loop until full or EOF.
+
+    A single ``recv(4)`` / ``recv(payload)`` on an interleaved RTCP frame
+    can leave leftover bytes that the next RTSP parse treats as a request
+    and drops the Home Assistant session (issue #118 / #129).
+    """
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def _send_interleaved(sock: socket.socket, channel: int, packet: bytes) -> None:
     sock.sendall(b"$" + bytes([channel & 0xFF]) + struct.pack("!H", len(packet))
                  + packet)
@@ -476,9 +492,9 @@ def _pump_one(sock: socket.socket, udp: socket.socket | None,
         # Interleaved keep-alive / RTCP — drain one framed packet.
         try:
             sock.settimeout(0.2)
-            hdr = sock.recv(4)
+            hdr = recv_exact(sock, 4)
             if len(hdr) == 4:
-                sock.recv(int.from_bytes(hdr[2:4], "big"))
+                recv_exact(sock, int.from_bytes(hdr[2:4], "big"))
         except OSError:
             pass
         return
