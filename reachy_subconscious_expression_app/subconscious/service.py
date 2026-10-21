@@ -307,6 +307,46 @@ def _daemon_http_url(path: str) -> str:
     return f"http://{DAEMON_HOST}:{DAEMON_PORT}{path}"
 
 
+# One opener for the daemon media HTTP (issue #116). urlopen-per-call was
+# opening a new TCP connection on every Statue frame (~53/min).
+_http_opener_obj = None
+_media_held = False
+
+
+def _http_opener():
+    """Process-wide urllib opener. Reused for status + acquire."""
+    global _http_opener_obj
+    if _http_opener_obj is None:
+        import urllib.request
+        _http_opener_obj = urllib.request.build_opener()
+    return _http_opener_obj
+
+
+def reset_media_hold() -> None:
+    """Forget the local hold so the next :func:`hold_media` POSTs acquire."""
+    global _media_held
+    _media_held = False
+
+
+def media_is_held() -> bool:
+    return _media_held
+
+
+def hold_media(timeout: float) -> bool:
+    """Acquire daemon media once and keep it held.
+
+    Re-acquire only after :func:`reset_media_hold` (get_frame error / release)
+    or a failed previous acquire. Never raises.
+    """
+    global _media_held
+    if _media_held:
+        return True
+    if _acquire_media(timeout):
+        _media_held = True
+        return True
+    return False
+
+
 def _media_released(timeout: float):
     """GET /api/media/status -> the ``released`` flag.
 
@@ -318,9 +358,8 @@ def _media_released(timeout: float):
     import urllib.request
 
     try:
-        with urllib.request.urlopen(
-            _daemon_http_url("/api/media/status"), timeout=timeout
-        ) as resp:
+        req = urllib.request.Request(_daemon_http_url("/api/media/status"))
+        with _http_opener().open(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         return bool(body.get("released"))
     except Exception as e:  # noqa: BLE001 — best-effort probe, never fatal
@@ -337,7 +376,7 @@ def _acquire_media(timeout: float) -> bool:
     try:
         req = urllib.request.Request(
             _daemon_http_url("/api/media/acquire"), data=b"", method="POST")
-        with urllib.request.urlopen(req, timeout=timeout):
+        with _http_opener().open(req, timeout=timeout):
             return True
     except Exception as e:  # noqa: BLE001 — best-effort, never fatal
         log.warning("media acquire POST failed (%s)", e)
@@ -357,9 +396,11 @@ def ensure_media_acquired(timeout: float | None = None) -> None:
     ReachyMini(). We log a WARNING specifically when media was found released, so
     a recurrence of the deadlock is visible in the journal.
     """
+    global _media_held
     timeout = MEDIA_ACQUIRE_TIMEOUT_S if timeout is None else timeout
     released = _media_released(timeout)
     if released is False:
+        _media_held = True
         log.debug("daemon media already acquired; no re-acquire needed")
         return
     if released:
@@ -370,6 +411,7 @@ def ensure_media_acquired(timeout: float | None = None) -> None:
     else:
         log.info("daemon media status unreadable — acquiring media defensively")
     if _acquire_media(timeout):
+        _media_held = True
         log.info("daemon media (re)acquired via POST /api/media/acquire")
     else:
         log.warning(

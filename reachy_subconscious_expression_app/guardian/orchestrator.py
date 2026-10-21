@@ -3290,8 +3290,9 @@ class Guardian:
                         "re-acquiring camera media to heal the pipeline",
                         run, mean)
             try:
-                from ..subconscious.service import _acquire_media
-                _acquire_media(5.0)               # POST /api/media/acquire; never raises
+                from ..subconscious.service import hold_media, reset_media_hold
+                reset_media_hold()
+                hold_media(5.0)               # POST /api/media/acquire; never raises
             except Exception:
                 log.debug("guard camera heal re-acquire failed", exc_info=True)
 
@@ -7044,8 +7045,8 @@ class Guardian:
         if reachy is None:
             return None, None
         try:
-            from ..subconscious.service import _acquire_media
-            _acquire_media(3.0)
+            from ..subconscious.service import hold_media
+            hold_media(3.0)
         except Exception:
             pass
         try:
@@ -7053,6 +7054,11 @@ class Guardian:
             frame = media.get_frame() if media is not None else None
         except Exception:
             log.debug("look_at: get_frame failed", exc_info=True)
+            try:
+                from ..subconscious.service import reset_media_hold
+                reset_media_hold()
+            except Exception:
+                pass
             return None, None
         if frame is None:
             return None, None

@@ -283,7 +283,7 @@ def register(app) -> None:
         """Whether the persistent camera stream (JPEG + optional RTSP) is on.
 
         Survives closing the WebUI. The guardian keeps publishing frames while
-        this is enabled; ffmpeg (if installed) serves ``rtsp://<host>:8554/live``.
+        this is enabled; the in-repo publisher serves ``rtsp://<host>:8554/live``.
         """
         from reachy_subconscious_expression_app.behaviours import camera_stream
 

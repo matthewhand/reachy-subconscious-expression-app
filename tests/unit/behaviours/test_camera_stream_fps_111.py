@@ -11,10 +11,10 @@ def test_idle_and_active_fps_constants():
     assert camera_stream.RTSP_ACTIVE_FPS == 5
 
 
-def test_set_publish_fps_changes_ffmpeg_framerate(tmp_path, monkeypatch):
+def test_set_publish_fps_writes_requested_rate(tmp_path, monkeypatch):
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "cam")
     monkeypatch.setattr(camera_stream, "_PID_FILE", tmp_path / "rtsp.pid")
-    monkeypatch.setattr(camera_stream, "ffmpeg_bin", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(camera_stream, "_FPS_FILE", tmp_path / "rtsp.fps")
     frame = tmp_path / "frame.jpg"
     frame.write_bytes(b"\xff\xd8" + b"x" * 40)
     monkeypatch.setattr(live_contracts, "camera_frame_file", lambda: frame)
@@ -40,16 +40,15 @@ def test_set_publish_fps_changes_ffmpeg_framerate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(camera_stream.subprocess, "Popen", _Popen)
     camera_stream._proc = None
-    camera_stream.set_enabled(True)
     camera_stream.set_publish_fps(1)
+    camera_stream.set_enabled(True)
     camera_stream.start_publisher()
-    assert cmds, "ffmpeg should have started"
-    fr = cmds[-1].index("-framerate")
-    assert cmds[-1][fr + 1] == "1"
+    assert cmds, "in-repo publisher should have started"
+    assert cmds[-1][cmds[-1].index("--fps") + 1] == "1"
+    assert camera_stream._FPS_FILE.read_text().strip() == "1"
 
     camera_stream.set_publish_fps(5)
-    fr = cmds[-1].index("-framerate")
-    assert cmds[-1][fr + 1] == "5"
+    assert camera_stream._FPS_FILE.read_text().strip() == "5"
     camera_stream.stop_publisher()
 
 

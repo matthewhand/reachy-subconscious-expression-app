@@ -1,9 +1,9 @@
 """Persistent camera-stream master switch — JPEG publish + optional RTSP.
 
 The kiosk HUD Stream button writes this file. The guardian re-reads it live
-and keeps publishing camera JPEGs even when no browser tab is open. When
-ffmpeg is available we also advertise an RTSP URL (``rtsp://<host>:8554/live``)
-fed from the same JPEG contract, so VLC / Home Assistant can subscribe
+and keeps publishing camera JPEGs even when no browser tab is open. An
+in-repo RTSP publisher (``python -m …rtsp_publisher``, never PATH ffmpeg)
+advertises ``rtsp://<host>:8554/live`` so VLC / Home Assistant can subscribe
 without the WebUI.
 
 Default ON (missing file == on) so glance still shows the camera unless the
@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -33,7 +33,11 @@ RTSP_PORT_DEFAULT = 8554
 RTSP_PATH = "live"
 RTSP_IDLE_FPS = 1
 RTSP_ACTIVE_FPS = 5
+PUBLISHER_MODULE = (
+    "reachy_subconscious_expression_app.behaviours.rtsp_publisher"
+)
 _PID_FILE = Path(os.environ.get("REACHY_RTSP_PID_FILE", "/tmp/reachy-rtsp.pid"))
+_FPS_FILE = Path(os.environ.get("REACHY_RTSP_FPS_FILE", "/tmp/reachy-rtsp-fps"))
 _lock = threading.Lock()
 _proc: subprocess.Popen | None = None
 _publish_fps = RTSP_ACTIVE_FPS
@@ -84,10 +88,6 @@ def rtsp_url() -> str:
     return f"rtsp://{host}:{rtsp_port()}/{RTSP_PATH}"
 
 
-def ffmpeg_bin() -> str | None:
-    return shutil.which("ffmpeg")
-
-
 def publisher_running() -> bool:
     proc = _proc
     if proc is not None and proc.poll() is None:
@@ -103,24 +103,29 @@ def publisher_running() -> bool:
 
 
 def publish_fps() -> int:
-    """Current RTSP re-publish rate (issue #111)."""
+    """Current RTSP re-publish rate (issue #111 / #116)."""
     return _publish_fps
 
 
+def _write_fps_file(fps: int) -> None:
+    try:
+        _FPS_FILE.write_text(str(int(fps)), encoding="ascii")
+    except Exception:
+        log.debug("camera_stream fps write failed", exc_info=True)
+
+
 def set_publish_fps(fps: int) -> bool:
-    """Set the RTSP re-publish rate. Restarts ffmpeg when the rate changes."""
+    """Set the RTSP re-publish rate. The running publisher re-reads the fps file."""
     global _publish_fps
     try:
         fps = int(fps)
     except (TypeError, ValueError):
         fps = RTSP_ACTIVE_FPS
     fps = max(1, min(15, fps))
+    _write_fps_file(fps)
     if fps == _publish_fps:
         return False
     _publish_fps = fps
-    if publisher_running():
-        stop_publisher()
-        start_publisher()
     return True
 
 
@@ -162,15 +167,13 @@ def _reset_live_view_for_tests() -> None:
 def status() -> dict:
     on = enabled()
     running = publisher_running() if on else False
-    ff = ffmpeg_bin()
     out: dict = {
         "enabled": on,
         "rtsp_url": rtsp_url() if on else None,
         "rtsp_running": running,
+        "rtsp_fps": publish_fps() if on else None,
     }
-    if on and not ff:
-        out["rtsp_error"] = "ffmpeg not installed — JPEG / MJPEG still publish"
-    elif on and ff and not running:
+    if on and not running:
         out["rtsp_error"] = "rtsp publisher not running (waiting for a camera frame)"
     return out
 
@@ -183,13 +186,24 @@ def ensure_publisher() -> None:
     start_publisher()
 
 
+def publisher_cmd(frame: Path) -> list[str]:
+    """argv for the in-repo publisher. Never PATH ffmpeg (issue #116)."""
+    host = (os.environ.get("REACHY_RTSP_HOST") or "0.0.0.0").strip() or "0.0.0.0"
+    return [
+        sys.executable, "-m", PUBLISHER_MODULE,
+        "--frame", str(frame),
+        "--host", host,
+        "--port", str(rtsp_port()),
+        "--path", RTSP_PATH,
+        "--fps", str(publish_fps()),
+        "--fps-file", str(_FPS_FILE),
+    ]
+
+
 def start_publisher() -> None:
-    """Best-effort ffmpeg RTSP listen, fed from the live JPEG contract."""
+    """Best-effort in-repo RTSP listen, fed from the live JPEG contract."""
     global _proc
     if not enabled():
-        return
-    ff = ffmpeg_bin()
-    if not ff:
         return
     try:
         from ..core import live_contracts
@@ -199,20 +213,12 @@ def start_publisher() -> None:
         return
     if not frame.exists() or frame.stat().st_size < 32:
         return
+    _write_fps_file(publish_fps())
     with _lock:
         if _proc is not None and _proc.poll() is None:
             return
         _kill_stale()
-        cmd = [
-            ff, "-hide_banner", "-loglevel", "error",
-            "-f", "image2", "-loop", "1", "-update", "1",
-            "-framerate", str(publish_fps()), "-i", str(frame),
-            "-an",
-            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-pix_fmt", "yuv420p", "-g", "10", "-bf", "0",
-            "-f", "rtsp", "-rtsp_transport", "tcp", "-rtsp_flags", "listen",
-            rtsp_url(),
-        ]
+        cmd = publisher_cmd(frame)
         try:
             _proc = subprocess.Popen(
                 cmd,
@@ -222,10 +228,13 @@ def start_publisher() -> None:
                 start_new_session=True,
             )
             _write_pid(_proc.pid)
-            log.info("camera_stream RTSP publisher pid=%s url=%s", _proc.pid, rtsp_url())
+            log.info(
+                "camera_stream RTSP publisher pid=%s module=%s url=%s fps=%s",
+                _proc.pid, PUBLISHER_MODULE, rtsp_url(), publish_fps(),
+            )
         except Exception:
             _proc = None
-            log.debug("camera_stream ffmpeg start failed", exc_info=True)
+            log.debug("camera_stream publisher start failed", exc_info=True)
 
 
 def stop_publisher() -> None:
@@ -266,7 +275,7 @@ def _terminate(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
     except Exception:
-        log.debug("camera_stream ffmpeg stop failed", exc_info=True)
+        log.debug("camera_stream publisher stop failed", exc_info=True)
 
 
 def _kill_stale() -> None:

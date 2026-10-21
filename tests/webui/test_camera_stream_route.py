@@ -1,7 +1,7 @@
 """Persistent camera/RTSP stream toggle — /camera/stream.
 
 GET reports enabled (default ON). POST flips it (FAMILY). The file is isolated
-to tmp_path; ffmpeg is stubbed so tests never spawn a publisher.
+to tmp_path; the RTSP publisher is not spawned.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ def client():
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
     monkeypatch.setattr(camera_stream, "_PID_FILE", tmp_path / "rtsp.pid")
-    monkeypatch.setattr(camera_stream, "ffmpeg_bin", lambda: None)
+    monkeypatch.setattr(camera_stream, "_FPS_FILE", tmp_path / "rtsp.fps")
     camera_stream.stop_publisher()
 
 
@@ -67,9 +67,10 @@ def test_capture_forbidden_when_off(client):
     assert "disabled" in (r.json().get("error") or "").lower()
 
 
-def test_status_helper_without_ffmpeg(tmp_path, monkeypatch):
+def test_status_helper_waiting_for_frame(tmp_path, monkeypatch):
     monkeypatch.setattr(camera_stream, "CAMERA_STREAM_FILE", tmp_path / "camera-stream")
     camera_stream.set_enabled(True)
     st = camera_stream.status()
     assert st["enabled"] is True
-    assert "ffmpeg not installed" in (st.get("rtsp_error") or "")
+    assert "ffmpeg" not in (st.get("rtsp_error") or "").lower()
+    assert "not running" in (st.get("rtsp_error") or "")

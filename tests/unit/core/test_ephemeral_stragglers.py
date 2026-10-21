@@ -27,6 +27,14 @@ def test_active_detection_registered():
     )
 
 
+def test_rtsp_paths_registered():
+    assert "rtsp_pid" in known_names()
+    assert "rtsp_fps" in known_names()
+    assert str(default_for("rtsp_pid")).endswith("reachy-rtsp.pid")
+    assert str(default_for("rtsp_fps")).endswith("reachy-rtsp-fps")
+    assert env_for("rtsp_fps") == "REACHY_RTSP_FPS_FILE"
+
+
 def test_look_at_paths_registered():
     assert "look_at_request" in known_names()
     assert "look_at_result" in known_names()
