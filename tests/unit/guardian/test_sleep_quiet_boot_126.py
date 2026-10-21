@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from reachy_subconscious_expression_app.audio import night_volume
 from reachy_subconscious_expression_app.behaviours import sleep_lock
 from reachy_subconscious_expression_app.subconscious.state_machine import State
@@ -38,6 +36,25 @@ def test_deliberate_wake_notes_held_wake_so_scheduler_backs_off(env):
     assert g.wake(reason="request:webui", deliberate=True) is True
     assert night_volume.held_wake() is True
     assert night_volume.should_sleep_locked_now() is False
+
+
+def test_daytime_deliberate_wake_does_not_note_held_wake(env):
+    """Wake outside the quiet window must not suppress tonight's lock."""
+    (env / "night-volume.json").write_text(json.dumps({
+        "enabled": True, "start": "00:00", "end": "00:00",
+    }))
+    g, _ = _asleep(env)
+    assert g.wake(reason="request:webui", deliberate=True) is True
+    assert night_volume.held_wake() is False
+
+
+def test_daytime_sleep_unlock_does_not_note_held_wake(env):
+    (env / "night-volume.json").write_text(json.dumps({
+        "enabled": True, "start": "00:00", "end": "00:00",
+    }))
+    g, _ = _asleep(env)
+    g._sleep_unlock(reason="voice")
+    assert night_volume.held_wake() is False
 
 
 def test_sleep_unlock_notes_held_wake(env):

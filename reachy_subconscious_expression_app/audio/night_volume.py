@@ -199,6 +199,21 @@ def note_held_wake() -> None:
     _write_state_file(d)
 
 
+def note_held_wake_if_night(now: datetime | None = None) -> bool:
+    """Note a held wake only during the night phase.
+
+    A daytime Wake / sleep_unlock must not set held_wake — that would
+    suppress tonight's scheduled Sleep (quiet) lock (issue #132).
+    """
+    try:
+        if status(now).get("phase") != "night":
+            return False
+        note_held_wake()
+        return True
+    except Exception:
+        return False
+
+
 def should_sleep_locked_now(now: datetime | None = None) -> bool:
     """True when a boot / scheduler tick should enter Sleep (quiet) locked.
 
@@ -379,6 +394,8 @@ class NightVolumeScheduler:
                           exc_info=True)
 
         if night and applied != "night":
+            # A leftover daytime held_wake must not suppress this window.
+            state.pop("held_wake", None)
             # day → night: remember the day level, then dim — unless a live chat
             # owns the speaker at 100%. Record the phase so we don't retry every
             # tick; chat exit restores the pre-chat (night) level itself.
@@ -429,13 +446,13 @@ class NightVolumeScheduler:
             return "dimmed"
 
         if not night and applied == "night":
-            _clear_window_flags(state)
             # Sleep lock (docs/SLEEP_LOCK.md): never RAISE the mixer (PCM and
             # PCM,1) while the robot is asleep — defer the morning restore
-            # (phase stays "night") until it is awake again.
+            # (phase stays "night") until it is awake again. Clear window
+            # flags only once we actually leave the night phase.
             if _robot_sleeping():
-                _write_state_file(state)
                 return "deferred-sleeping"
+            _clear_window_flags(state)
             # night → day: restore the stored day level. Never 0 — a dim
             # captured while muted would otherwise un-dim to silence.
             restore = day_restore_percent(state.get("pre_night_volume"))

@@ -6,13 +6,11 @@ deliberate wake not re-slept, window end unlocks without waking.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 
 import pytest
 
 from reachy_subconscious_expression_app.audio import night_volume as nv
-from reachy_subconscious_expression_app.behaviours import sleep_lock
 
 
 class FakeVolume:
@@ -128,6 +126,48 @@ def test_should_sleep_locked_now_false_when_held_or_day():
     assert nv.should_sleep_locked_now(now=at("12:00")) is False
     nv.note_held_wake()
     assert nv.should_sleep_locked_now(now=at("23:00")) is False
+
+
+def test_note_held_wake_if_night_skips_daytime():
+    nv.set_config(enabled=True, start="20:00", end="08:00", volume_pct=15)
+    assert nv.note_held_wake_if_night(now=at("12:00")) is False
+    assert nv.held_wake() is False
+
+
+def test_note_held_wake_if_night_notes_during_night():
+    nv.set_config(enabled=True, start="20:00", end="08:00", volume_pct=15)
+    assert nv.note_held_wake_if_night(now=at("23:00")) is True
+    assert nv.held_wake() is True
+
+
+def test_window_start_clears_stale_held_wake_and_sleeps(monkeypatch):
+    """A leftover daytime held_wake must not suppress tonight's lock."""
+    nv.set_config(enabled=True, start="20:00", end="08:00", volume_pct=15)
+    nv.note_held_wake()
+    assert nv.held_wake() is True
+    reqs = []
+    monkeypatch.setattr(nv, "request_scheduled_sleep",
+                        lambda: reqs.append("sleep") or True)
+    sched = nv.NightVolumeScheduler(controller=FakeVolume())
+    verdict = sched.tick(at("20:00"))
+    assert nv.held_wake() is False
+    assert reqs == ["sleep"]
+    assert verdict in ("sleep-requested", "dimmed")
+
+
+def test_window_end_defers_flag_clear_while_sleeping(monkeypatch):
+    nv.set_config(enabled=True, start="20:00", end="08:00", volume_pct=15)
+    nv.note_held_wake()
+    nv._write_state_file({**nv._read_state_file(),
+                          "applied_phase": "night", "pre_night_volume": 80,
+                          "sleep_requested": True})
+    monkeypatch.setattr(nv, "_robot_sleeping", lambda: True)
+    sched = nv.NightVolumeScheduler(controller=FakeVolume(current=15))
+    assert sched.tick(at("08:00")) == "deferred-sleeping"
+    assert nv.held_wake() is True
+    monkeypatch.setattr(nv, "_robot_sleeping", lambda: False)
+    assert sched.tick(at("08:01")) == "restored"
+    assert nv.held_wake() is False
 
 
 def test_request_scheduled_sleep_writes_quiet_verb(tmp_path, monkeypatch):

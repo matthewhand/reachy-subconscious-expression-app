@@ -6,7 +6,6 @@ restore_full + the morning tick honour them. No amixer, no robot, no real clock.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 
 import pytest
@@ -201,8 +200,11 @@ def test_morning_tick_uses_user_day_pref_when_pre_night_was_zero():
 def test_chat_reassert_does_not_force_100_percent():
     """Wake/chat re-assert must go through the night cap, not a raw 100."""
     from pathlib import Path
-    src = Path(
-        "reachy_subconscious_expression_app/guardian/orchestrator.py"
+    src = (
+        Path(__file__).resolve().parents[3]
+        / "reachy_subconscious_expression_app"
+        / "guardian"
+        / "orchestrator.py"
     ).read_text(encoding="utf-8")
     chunk = src.split("def _chat_volume_reassert")[1].split(
         "def _chat_volume_restore")[0]

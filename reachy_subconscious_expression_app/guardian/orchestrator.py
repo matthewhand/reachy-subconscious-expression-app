@@ -1122,7 +1122,7 @@ class Guardian:
         with self._lifecycle_lock:
             try:
                 from ..audio import night_volume
-                night_volume.note_held_wake()
+                night_volume.note_held_wake_if_night()
             except Exception:
                 log.debug("note_held_wake on sleep_unlock failed",
                           exc_info=True)
@@ -2117,7 +2117,7 @@ class Guardian:
             if deliberate:
                 try:
                     from ..audio import night_volume
-                    night_volume.note_held_wake()
+                    night_volume.note_held_wake_if_night()
                 except Exception:
                     log.debug("note_held_wake on deliberate wake failed",
                               exc_info=True)
@@ -5602,8 +5602,7 @@ class Guardian:
             if not locked:
                 from ..audio import night_volume
                 if night_volume.should_sleep_locked_now():
-                    sleep_lock.lock(reason="boot:sleep-quiet")
-                    locked = sleep_lock.is_locked()
+                    locked = sleep_lock.lock(reason="boot:sleep-quiet")
             if not locked:
                 return False
         except Exception:
