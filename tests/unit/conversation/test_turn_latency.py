@@ -171,7 +171,8 @@ async def test_auto_empty_remote_falls_back_to_onboard(lp, fake_onboard):
 
 @pytest.mark.asyncio
 async def test_auto_remote_timeout_falls_back_to_onboard(lp, fake_onboard, monkeypatch):
-    monkeypatch.setenv("LOCAL_STT_REMOTE_TIMEOUT_S", "0.8")
+    monkeypatch.setenv("LOCAL_STT_PRIMARY_TIMEOUT_S", "0.4")
+    monkeypatch.setenv("LOCAL_STT_FALLBACK_TIMEOUT_S", "0.5")
     h = lp.LocalPipelineHandler(
         deps=None, llm_url="http://llm.test/v1",
         tts_url="http://tts.test/v1/audio/speech",
@@ -184,13 +185,16 @@ async def test_auto_remote_timeout_falls_back_to_onboard(lp, fake_onboard, monke
         is_closed = False
 
         async def post(self, url, **kwargs):
-            seen.append(kwargs.get("timeout"))
+            seen.append((str(url), kwargs.get("timeout")))
             raise httpx.TimeoutException("remote STT hung")
 
     h._http_client = FakeClient()
     text = await h._transcribe_audio(_wav())
     assert text == "hello reachy"
-    assert seen and all(t is not None and float(t) <= 0.8 + 1e-6 for t in seen)
+    primary = [t for u, t in seen if "stt.test" in u]
+    fallback = [t for u, t in seen if "stt-fb.test" in u]
+    assert primary and all(float(t) == pytest.approx(0.4) for t in primary)
+    assert fallback and all(float(t) == pytest.approx(0.5) for t in fallback)
 
 
 @pytest.mark.asyncio

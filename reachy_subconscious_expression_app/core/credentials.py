@@ -147,6 +147,10 @@ KNOWN_CREDENTIALS: tuple[CredentialSpec, ...] = (
     CredentialSpec("GEMINI_API_KEY", "Gemini API key",
                    "Auth for the conv app's Gemini Live backend.",
                    example="AIza..."),
+    CredentialSpec("LOCAL_STT_KEY", "LAN STT bearer (LOCAL_STT_KEY)",
+                   "Bearer for the LAN speech-to-text boxes only. "
+                   "Never send OPENAI_API_KEY to those hosts.",
+                   example="stt-local-key"),
     # Home Assistant
     CredentialSpec("HA_URL", "Home Assistant base URL",
                    "Base URL of your HA instance.", sensitive=False,

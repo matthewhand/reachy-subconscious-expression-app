@@ -85,14 +85,20 @@ class ServiceTracker:
             "Model: breeze / pocket-tts",
         )
 
-        # 3. Local STT (Whisper)
-        stt_url = os.environ.get("LOCAL_STT_URL", "http://10.0.0.32:9002/v1")
+        # 3. Local STT (model-derived label; no LAN hosts in the default)
+        from ..conversation import remote_stt
+        stt_url = (
+            os.environ.get("LOCAL_STT_URL")
+            or os.environ.get("LOCAL_STT_PRIMARY")
+            or "http://stt.example:9002/v1"
+        )
+        stt_label = remote_stt.primary_label()
         self._register(
             "local_stt",
-            "Speech-to-Text (Whisper)",
+            f"Speech-to-Text ({stt_label})",
             "stt",
             stt_url,
-            "Whisper STT endpoint",
+            f"{stt_label} STT endpoint",
         )
 
         # 4. LLM Backend / LiteLLM Proxy
@@ -301,16 +307,25 @@ class ServiceTracker:
             conv_backend = (os.environ.get("BACKEND_PROVIDER") or "huggingface").strip().lower()
 
         is_local_stack = conv_backend in ("local", "local_pipeline")
+        if is_local_stack:
+            from ..conversation import remote_stt
+            stt_label = remote_stt.primary_label()
+            stack_label = f"Local Pipeline ({stt_label} + LiteLLM + Breeze)"
+            stack_desc = (
+                f"{stt_label} STT, LiteLLM, Breeze TTS "
+                f"(fallback {remote_stt.fallback_label()})"
+            )
+        else:
+            stack_label = "Hugging Face Realtime"
+            stack_desc = (
+                "Hosted Hugging Face Realtime WebSocket stream (requires cloud credits)"
+            )
         active_stack = {
             "backend": "local" if is_local_stack else conv_backend,
             "is_local": is_local_stack,
-            "label": "Local Pipeline (Whisper + LiteLLM + Breeze)" if is_local_stack else "Hugging Face Realtime",
+            "label": stack_label,
             "badge": "🏠 100% Local (LAN)" if is_local_stack else "☁️ Cloud (Hugging Face)",
-            "description": (
-                "Whisper STT (10.0.0.32:9002), LiteLLM Qwen3.8-27B (10.0.0.30:8000), Breeze TTS (10.0.0.36:18080)"
-                if is_local_stack
-                else "Hosted Hugging Face Realtime WebSocket stream (requires cloud credits)"
-            ),
+            "description": stack_desc,
         }
 
         return {

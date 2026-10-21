@@ -2,8 +2,9 @@
 
 Implements ConversationHandler connecting:
   1. Audio Input & VAD (webrtcvad / RMS fallback)
-  2. STT: remote Whisper first (default ``LOCAL_STT_MODE=auto``, short
-     timeout) with on-board faster-whisper as fallback — see onboard_stt
+  2. STT: remote primary first (``LOCAL_STT_MODEL``, default ``whisper-1``;
+     MOSS diarize on the robot) with a separate Whisper fallback timeout,
+     then on-board faster-whisper — see onboard_stt / remote_stt
   3. LLM via local OpenAI-compatible chat completion service (streaming,
      capped ``max_tokens``, thinking off unless opted in)
   4. TTS via Breeze TTS on audio.cpp-hub (streaming 24kHz PCM; first
@@ -51,7 +52,7 @@ try:
 except ImportError:
     webrtcvad = None
 
-from . import onboard_stt
+from . import onboard_stt, remote_stt
 from .barge_policy import CANDIDATE, SKIP, BargeConfig, BargePolicy, UtteranceStats, read_ambient
 
 try:
@@ -134,8 +135,8 @@ class TurnLatency:
         self.stt_s = self._now() - self.t0
         self.stt_backend = backend
         logger.info(
-            "Local pipeline latency: stage=stt elapsed=%.2fs backend=%s",
-            self.stt_s, backend,
+            "Local pipeline latency: stage=stt elapsed=%.2fs backend=%s label=%s",
+            self.stt_s, backend, remote_stt.backend_label(backend),
         )
 
     def mark_llm_ttft(self) -> None:
@@ -271,7 +272,7 @@ class LocalPipelineHandler(ConversationHandler):
             stt_url
             or os.environ.get("LOCAL_STT_URL")
             or os.environ.get("LOCAL_STT_PRIMARY")
-            or "http://10.0.0.32:9002/v1/audio/transcriptions"
+            or "http://stt.example:9002/v1/audio/transcriptions"
         ).rstrip("/")
         if raw_stt_url.endswith("/audio/transcriptions"):
             self._stt_url = raw_stt_url
@@ -282,7 +283,7 @@ class LocalPipelineHandler(ConversationHandler):
             stt_fallback_url
             or os.environ.get("LOCAL_STT_FALLBACK_URL")
             or os.environ.get("LOCAL_STT_FALLBACK")
-            or "http://10.0.0.30:8000/v1/audio/transcriptions"
+            or "http://stt-fallback.example:8000/v1/audio/transcriptions"
         ).rstrip("/")
         if raw_stt_fb.endswith("/audio/transcriptions"):
             self._stt_fallback_url = raw_stt_fb
@@ -869,14 +870,15 @@ class LocalPipelineHandler(ConversationHandler):
                                 is_current: Optional[Callable[[], bool]] = None) -> str:
         """Transcribe one utterance per ``LOCAL_STT_MODE``.
 
-        ``auto`` (default): remote Whisper first (shared short timeout on
-        primary + fallback) so a live LAN box is preferred over the 5–8 s
-        on-board path; on-board runs only if remote is empty, times out, or
-        fails. ``onboard``: never touch the network. ``remote``: HTTP only.
+        ``auto`` (default): remote primary first (own timeout), then the
+        Whisper fallback URL (own timeout); on-board runs only if remote is
+        empty, times out, or fails. ``onboard``: never touch the network.
+        ``remote``: HTTP only.
         """
         mode = onboard_stt.stt_mode()
         backend = "none"
         result = ""
+        t0 = time.monotonic()
         if mode == "onboard":
             text = await self._transcribe_onboard(
                 wav_bytes, gen=gen, is_current=is_current)
@@ -884,16 +886,23 @@ class LocalPipelineHandler(ConversationHandler):
             result = text or ""
         else:
             result = await self._transcribe_remote(wav_bytes)
-            backend = getattr(self, "_last_stt_backend", None) or "remote"
+            backend = getattr(self, "_last_stt_backend", None) or "primary"
             if not result.strip() and mode == "auto":
                 text = await self._transcribe_onboard(
                     wav_bytes, gen=gen, is_current=is_current)
                 if text is not None:
                     backend = "onboard"
                     result = text
+        result = remote_stt.polish_transcript(result or "")
+        elapsed = time.monotonic() - t0
+        label = remote_stt.backend_label(backend)
+        logger.info(
+            "Local pipeline STT: backend=%s label=%s elapsed=%.2fs chars=%d",
+            backend, label, elapsed, len(result),
+        )
         if self._turn_lat is not None:
             self._turn_lat.mark_stt(backend)
-        return result or ""
+        return result
 
     async def _transcribe_onboard(self, wav_bytes: bytes, gen: Optional[int] = None,
                                   is_current: Optional[Callable[[], bool]] = None) -> Optional[str]:
@@ -913,40 +922,34 @@ class LocalPipelineHandler(ConversationHandler):
             logger.warning("On-board STT failed: %s", e, exc_info=True)
             return None
 
-    def _stt_remote_remaining(self, deadline: float) -> float:
-        return max(0.05, deadline - time.monotonic())
-
     async def _transcribe_remote(self, wav_bytes: bytes) -> str:
-        """Transcribe WAV audio with primary Whisper endpoint and fallback.
+        """Transcribe WAV via primary then fallback LAN STT.
 
-        Primary and fallback share ``LOCAL_STT_REMOTE_TIMEOUT_S`` so a hung
-        remote path fails fast into on-board (auto) instead of a 15 s hang.
+        Primary and fallback have separate timeouts so a 2 s MOSS miss can
+        still succeed on a slower Whisper box. On-board ``tiny.en`` stays
+        the last resort in ``auto`` mode (caller).
         """
-        self._last_stt_backend = "remote"
+        self._last_stt_backend = "primary"
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=10.0)
             )
 
-        budget = onboard_stt.remote_timeout_s()
-        deadline = time.monotonic() + budget
+        headers = remote_stt.lan_stt_headers()
+        files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
 
         # 1. Primary STT
+        primary_budget = remote_stt.primary_timeout_s()
         try:
-            files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
-            data = {"model": "whisper-1"}
-            stt_headers = {}
-            stt_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LOCAL_STT_KEY")
-            if stt_key:
-                stt_headers["Authorization"] = f"Bearer {stt_key}"
             resp = await self._http_client.post(
-                self._stt_url, headers=stt_headers, files=files, data=data,
-                timeout=self._stt_remote_remaining(deadline),
+                self._stt_url, headers=headers, files=files,
+                data={"model": remote_stt.remote_model()},
+                timeout=primary_budget,
             )
             if resp.status_code == 200:
-                text = resp.json().get("text", "")
+                text = remote_stt.polish_transcript(resp.json().get("text", "") or "")
                 if text:
-                    self._last_stt_backend = "remote"
+                    self._last_stt_backend = "primary"
                     return text
             else:
                 logger.warning(
@@ -960,27 +963,23 @@ class LocalPipelineHandler(ConversationHandler):
                 type(e).__name__,
             )
 
-        if time.monotonic() >= deadline:
-            logger.warning("Remote STT budget (%.2fs) exhausted after primary", budget)
-            return ""
-
-        # 2. Fallback STT
+        # 2. Fallback STT — own budget, not whatever primary left over.
+        fallback_budget = remote_stt.fallback_timeout_s()
         try:
-            files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
-            for model_name in ("whisper", "whisper-1"):
-                if time.monotonic() >= deadline:
-                    break
+            for model_name in remote_stt.fallback_models():
                 try:
                     resp = await self._http_client.post(
                         self._stt_fallback_url,
+                        headers=headers,
                         files=files,
                         data={"model": model_name},
-                        timeout=self._stt_remote_remaining(deadline),
+                        timeout=fallback_budget,
                     )
                     if resp.status_code == 200:
-                        text = resp.json().get("text", "")
+                        text = remote_stt.polish_transcript(
+                            resp.json().get("text", "") or "")
                         if text:
-                            self._last_stt_backend = "remote-fallback"
+                            self._last_stt_backend = "fallback"
                             return text
                 except Exception:
                     continue
