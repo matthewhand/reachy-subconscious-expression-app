@@ -6,7 +6,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from reachy_subconscious_expression_app.behaviours import camera_stream
-from reachy_subconscious_expression_app.core import daemon_idle
 from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
 from reachy_subconscious_expression_app.subconscious.state_machine import State
 from tests.unit.behaviours.wave_synth import wave_sequence
@@ -96,12 +95,8 @@ def test_wave_still_triggers_in_statue(tmp_path):
     assert hook.events == ["start"]
 
 
-def test_energize_restores_control_rate_before_torque(monkeypatch):
+def test_energize_still_requests_torque(monkeypatch):
     order: list[str] = []
-    monkeypatch.setattr(
-        daemon_idle, "restore_control_rate",
-        lambda: order.append("restore") or {"applied": True},
-    )
     g = Guardian.__new__(Guardian)
     g._motor_estop = SimpleNamespace(is_set=lambda: False)
     g._stop = SimpleNamespace(is_set=lambda: False)
@@ -110,7 +105,7 @@ def test_energize_restores_control_rate_before_torque(monkeypatch):
         request_energize=lambda: order.append("energize"),
     )
     assert g._ensure_motors_energized("wake") is True
-    assert order[:2] == ["restore", "energize"]
+    assert order == ["energize"]
 
 
 def test_watchdog_slows_when_motors_rest():
