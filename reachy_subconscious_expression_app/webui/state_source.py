@@ -222,13 +222,21 @@ def _selected_backend() -> str:
 
 def backends() -> list[Backend]:
     sel = _selected_backend()
+    try:
+        from ..conversation import remote_stt
+        local_label = f"Local Pipeline ({remote_stt.primary_label()} + LiteLLM + Breeze)"
+        local_notes = remote_stt.stack_notes()
+    except Exception:
+        local_label = "Local Pipeline (STT + LiteLLM + Breeze)"
+        local_notes = (
+            "100% local LAN stack: configurable STT, LiteLLM, and Breeze TTS. "
+            "Zero Hugging Face cloud dependency."
+        )
     return [
         Backend(
-            name="local", label="Local Pipeline (Whisper + LiteLLM + Breeze)",
+            name="local", label=local_label,
             needs_key=False, on_device=True, selected=(sel == "local"),
-            notes="100% local LAN stack: Whisper STT (10.0.0.32:9002), "
-                  "LiteLLM (10.0.0.30:8000), and Breeze TTS on audio.cpp-hub "
-                  "(10.0.0.36:18080). Zero Hugging Face cloud dependency."
+            notes=local_notes,
         ),
         Backend(
             name="huggingface", label="Hugging Face (deployed)",
