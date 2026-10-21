@@ -642,11 +642,30 @@ function camToggle(){
 function paintHTML(el,html){if(el._h===html)return false;el._h=html;el.innerHTML=html;return true;}
 function paintToast(){document.querySelectorAll('[data-live="toast"]').forEach(function(el){var t=D.toast&&Date.now()-D.toast.ts<6000?D.toast.m:'';el.textContent=t;el.classList.toggle('show',!!t);});}
 function toast(m){D.toast={m:m,ts:Date.now()};paintToast();clearTimeout(toast._t);toast._t=setTimeout(paintToast,6200);}
+function placeCamPop(){
+ var pop=document.querySelector('.cd-pop');
+ if(!pop)return;
+ pop.classList.remove('down');
+ pop.style.maxHeight='';
+ var pane=pop.closest('.pane, .phone-pane');
+ if(!pane)return;
+ var host=pane.querySelector('.pb')||pane;
+ var pr=host.getBoundingClientRect();
+ var dash=pop.parentElement.getBoundingClientRect();
+ var above=dash.top-pr.top-6,below=pr.bottom-dash.bottom-6;
+ if(above>=120||above>=below){
+  if(above>40)pop.style.maxHeight=Math.floor(above)+'px';
+ }else{
+  pop.classList.add('down');
+  if(below>40)pop.style.maxHeight=Math.floor(below)+'px';
+ }
+}
 function paintCam(){
  document.querySelectorAll('.camwrap').forEach(function(e){e.classList.toggle('live',!!D.camOn);e.classList.toggle('off',!D.camOn);});
  document.querySelectorAll('[data-live="camhud"]').forEach(function(e){paintHTML(e,camHud());});
  document.querySelectorAll('[data-live="camdash"]').forEach(function(e){paintHTML(e,camDash());});
  document.querySelectorAll('[data-live="camfoot"]').forEach(function(e){paintHTML(e,camFoot());});
+ placeCamPop();
 }
 function paintAll(){
  document.querySelectorAll('[data-live="status"]').forEach(function(e){paintHTML(e,statusHTML());});
