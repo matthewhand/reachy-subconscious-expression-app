@@ -59,6 +59,11 @@ def test_inspector_keeps_motors_floor_beside_live_camera():
     assert ":has(> .pane[data-p=state])" in css
     js = WS_JS.read_text(encoding="utf-8")
     assert "min-height:250px" in css.replace(" ", "")
+    start = js.index("function placeCamPop")
+    end = js.index("function paintCam", start)
+    chunk = js[start:end]
+    assert "querySelectorAll" in chunk
+    assert ".cd-pop" in chunk
 
 
 def test_rest_and_camera_dash_still_untouched(client, monkeypatch):

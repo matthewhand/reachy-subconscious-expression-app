@@ -349,7 +349,7 @@ kbd{font:600 10px var(--mono);padding:2px 6px;border-radius:5px;border:1px solid
 .camwrap{position:absolute;inset:0;overflow:auto;display:flex;flex-direction:column;min-height:0;min-width:0}
 .camwrap.off{position:relative;inset:auto;width:100%;height:auto;max-height:none;overflow:visible}
 .camwrap.cam{border-radius:0}
-.grp.col > div:has(> .pane[data-p=cam] .camwrap.live){flex:0 0 250px!important;min-height:250px}
+.grp.col > div:has(> .pane[data-p=cam] .camwrap.live){min-height:250px}
 .pane:has(.camwrap.live),.phone-pane:has(.camwrap.live){min-height:250px}
 .grp.col > div:has(> .pane[data-p=cam] .camwrap.off),
 .ws > div:has(> .pane[data-p=cam] .camwrap.off){flex:0 1 auto!important}
@@ -359,8 +359,10 @@ kbd{font:600 10px var(--mono);padding:2px 6px;border-radius:5px;border:1px solid
 .pane:has(.camwrap.off) .pb,
 .phone-pane:has(.camwrap.off) .pb{flex:0 0 auto;width:100%;height:auto;min-height:0;container:body/inline-size}
 .grp.col > div:has(> .pane[data-p=state]){min-height:143px}
+/* Score floor for every class when live Camera sits beside Inspector. */
+.grp.col:has(.camwrap.live):has([data-p=state]) > div:has(> .pane[data-p=score]){min-height:216px}
 /* Laptop: Score ≥216 keeps lanes; desktop keeps tree flex (issue #115). */
-:root[data-cls=laptop] .grp.col:has(.camwrap.live):has([data-p=state]) > div:has(> .pane[data-p=score]){flex:0 0 216px!important;min-height:216px}
+:root[data-cls=laptop] .grp.col:has(.camwrap.live):has([data-p=state]) > div:has(> .pane[data-p=score]){min-height:216px}
 :root[data-cls=laptop] .grp.col:has(.camwrap.live):has([data-p=state]) > .split.h{height:3px}
 .camwrap .box{left:auto;right:16%;top:18%;height:56%;aspect-ratio:3/4;width:auto}
 .camwrap .box b{top:0;left:0;border-radius:4px 0 5px 0;font-size:10px;padding:2px 6px}
