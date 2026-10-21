@@ -155,8 +155,9 @@ def set_publish_fps(fps: float) -> bool:
 
 def live_view_active() -> bool:
     """True while a WebUI MJPEG viewer is connected or a short lease is live."""
-    if _live_viewers > 0:
-        return True
+    with _lock:
+        if _live_viewers > 0:
+            return True
     return time.monotonic() < _live_view_until
 
 

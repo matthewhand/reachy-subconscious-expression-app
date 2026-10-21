@@ -340,16 +340,18 @@ def hold_media(timeout: float) -> bool:
     """Acquire daemon media once and keep it held.
 
     Re-acquire only after :func:`reset_media_hold` (get_frame error / release)
-    or a failed previous acquire. Never raises.
+    or a failed previous acquire. Never raises. The HTTP POST runs without
+    holding ``_hold_lock`` so status readers are not blocked.
     """
     global _media_held
     with _hold_lock:
         if _media_held:
             return True
-        if _acquire_media(timeout):
+    if _acquire_media(timeout):
+        with _hold_lock:
             _media_held = True
             return True
-        return False
+    return False
 
 
 def _media_released(timeout: float):

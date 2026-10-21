@@ -78,6 +78,7 @@ def test_live_viewer_uses_module_lock():
 
     src = inspect.getsource(camera_stream.live_viewer)
     assert "_lock" in src
+    assert "_lock" in inspect.getsource(camera_stream.live_view_active)
     camera_stream._reset_live_view_for_tests()
     errors = []
 
