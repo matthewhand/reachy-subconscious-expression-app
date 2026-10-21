@@ -49,14 +49,14 @@ Env knobs:
   ``"silent,quiet,normal,loud"`` (default ``"0.005,0.025,0.08,0.16"``).
 - ``REACHY_AMBIENT_NOISE_HISTORY_FILE`` — M50.5 in-memory history
   snapshot path (default ``/tmp/reachy-ambient-noise-history.json``).
-  The publisher keeps a bounded in-memory deque of the last
-  ``HISTORY_MAXLEN`` (3600) entries and rewrites the WHOLE deque to
-  this file every tick (atomic tmp+rename of a JSON blob — NOT an
-  append-JSONL). The default lives on tmpfs (RAM-backed) so steady
-  rewrites do not wear the SD card. History starts fresh on
-  publisher-process restart — accepted tradeoff per user correction
-  2026-05-17 ("the serverside should just be in memory i dont need
-  it wearing out the disk for this").
+  The publisher keeps a time-windowed in-memory deque
+  (``HISTORY_WINDOW_S``, 1 h) with ``HISTORY_MAXLEN`` as a safety cap,
+  and rewrites the remaining deque to this file every tick (atomic
+  tmp+rename of a JSON blob — NOT an append-JSONL). The default lives
+  on tmpfs (RAM-backed) so steady rewrites do not wear the SD card.
+  History starts fresh on publisher-process restart — accepted
+  tradeoff per user correction 2026-05-17 ("the serverside should
+  just be in memory i dont need it wearing out the disk for this").
 
 Best-effort everywhere: any failure (no numpy, disk full, the conv-alive
 stat racing, …) logs at WARN/DEBUG and the listener carries on. Wake-word
@@ -108,16 +108,15 @@ SLOT_WIDTH_S = 0.5
 SLOTS_5_MIN = int(5 * 60 / SLOT_WIDTH_S)    # 600
 SLOTS_30_MIN = int(30 * 60 / SLOT_WIDTH_S)  # 3600
 
-# M50.5 — in-memory history deque cap. Default cadence is 5 s, so 3600
-# entries is ~5 hours of time-series. The publisher appends one entry
-# per tick to a bounded deque (maxlen=HISTORY_MAXLEN), then rewrites
-# the WHOLE deque to the snapshot file on every tick. The deque bound
-# is the cap — there is no prune step, no append-JSONL, no SD-card
-# wear. Per user correction 2026-05-17 ("the serverside should just be
-# in memory i dont need it wearing out the disk for this") the default
-# history-file path lives on tmpfs (/tmp/reachy-ambient-noise-history.json)
-# so even the snapshot rewrite never touches the SD card.
+# M50.5 — in-memory history. Default cadence is 5 s. Issue #46 item 2:
+# age entries out by HISTORY_WINDOW_S (1 h, the /ambient_noise/history
+# default) so the snapshot rewrite stays time-bounded instead of
+# growing to HISTORY_MAXLEN (3600 ≈ 5 h) and rewriting ~250 KB forever.
+# HISTORY_MAXLEN remains a safety cap if the cadence is faster than 5 s.
+# Default path is tmpfs (/tmp/reachy-ambient-noise-history.json) so the
+# rewrite never touches the SD card (user correction 2026-05-17).
 HISTORY_MAXLEN = 3600
+HISTORY_WINDOW_S = 3600.0
 
 # Default M50.5 in-memory history snapshot path. /tmp is tmpfs (RAM-
 # backed) on the Pi, so rewriting ~70 KB of JSON every 5 s here is
@@ -380,8 +379,8 @@ def _atomic_write_history(path: Path, payload: list[dict[str, Any]]) -> None:
     Same tmp+rename pattern as :func:`_atomic_write` (readers never see
     a torn blob). The whole deque goes out as a JSON array — at 3600
     entries of ~80 bytes each this is ~300 KB max, rewritten every 5 s,
-    landing on tmpfs (RAM, not the SD card) by default. Negligible RAM
-    churn; zero disk wear.
+    landing on tmpfs (RAM, not the SD card) by default. Aged to
+    HISTORY_WINDOW_S so the rewrite size stays stable (#46 item 2).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(
@@ -468,9 +467,8 @@ class AmbientNoisePublisher:
         # JSONL per user correction 2026-05-17 "the serverside should
         # just be in memory i dont need it wearing out the disk for
         # this"). Each entry: {ts, rms, classification, suppressed}.
-        # Bounded deque = self-pruning, O(1) appends, O(n) snapshot copy
-        # under the lock — n <= HISTORY_MAXLEN so the upper bound on
-        # snapshot work is fixed.
+        # Time-pruned deque + maxlen safety cap. O(1) appends, O(n)
+        # snapshot copy under the lock — n is the window, not 5 h.
         self._history: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAXLEN)
         # Reader lock for the deque. Writes happen on the timer thread
         # in publish_once(); reads happen on whatever thread calls
@@ -542,14 +540,13 @@ class AmbientNoisePublisher:
 
         1. The snapshot — atomic tmp+rename of the live-point JSON blob
            (existing M50.1 contract, consumers read it as a whole-file).
-        2. The M50.5 history — append one entry to the bounded in-memory
-           deque, then atomic tmp+rename rewrite the WHOLE deque as a
-           JSON array to ``self.history_path`` (default
-           ``/tmp/reachy-ambient-noise-history.json`` on tmpfs/RAM —
-           zero SD card wear per user correction 2026-05-17). Failure
-           here is non-fatal (logs DEBUG and the snapshot is still
-           considered a success) because the time-series is
-           observability; the live snapshot is the contract.
+        2. The M50.5 history — append one entry, drop rows older than
+           ``HISTORY_WINDOW_S``, then atomic tmp+rename rewrite the
+           remaining deque as a JSON array to ``self.history_path``
+           (default tmpfs; zero SD wear). Failure here is non-fatal
+           (logs DEBUG and the snapshot is still considered a success)
+           because the time-series is observability; the live snapshot
+           is the contract.
 
         Both happen on the publisher's OWN timer thread, never on the
         audio callback — the audio thread's <0.1 ms-per-sample budget is
@@ -570,13 +567,15 @@ class AmbientNoisePublisher:
         # History maintenance is best-effort and isolated from the
         # snapshot's success signal — a broken history file must never
         # block the live-snapshot contract.
-        self._record_history(payload)
+        self._record_history(payload, now=now)
         return True
 
-    def _record_history(self, payload: dict[str, Any]) -> None:
+    def _record_history(
+        self, payload: dict[str, Any], *, now: Optional[float] = None,
+    ) -> None:
         """Append one ``{ts, rms, classification, suppressed}`` entry to
-        the in-memory deque and rewrite the tmpfs snapshot file with
-        the whole deque.
+        the in-memory deque, drop rows older than ``HISTORY_WINDOW_S``,
+        and rewrite the tmpfs snapshot file with the remaining deque.
 
         Why this is the right shape:
 
@@ -596,8 +595,17 @@ class AmbientNoisePublisher:
             "classification": payload.get("classification"),
             "suppressed": bool(payload.get("suppressed", False)),
         }
+        cutoff = (now if now is not None else time.time()) - HISTORY_WINDOW_S
         with self._history_lock:
             self._history.append(entry)
+            while self._history:
+                oldest_ts = self._history[0].get("ts")
+                if (
+                    isinstance(oldest_ts, (int, float))
+                    and oldest_ts >= cutoff
+                ):
+                    break
+                self._history.popleft()
             # Snapshot under the same lock so the file we write matches
             # the deque a concurrent history_snapshot() reader would see.
             snapshot = list(self._history)
@@ -619,7 +627,7 @@ class AmbientNoisePublisher:
         filtered to entries with ``ts >= now - since_s``.
 
         ``since_s=None`` returns the full deque. Cheap (O(n) copy under
-        the lock); the deque is bounded so n <= HISTORY_MAXLEN.
+        the lock); the deque is time-windowed so n stays small.
 
         Exposed for in-process readers (tests, future same-process
         consumers). The cross-process ``/ambient_noise/history``

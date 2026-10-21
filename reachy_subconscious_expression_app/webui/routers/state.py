@@ -41,10 +41,11 @@ from .. import activations as _activations
 # ---------- M50.5 — ambient-noise history (time series) ------------------
 #
 # The M50.1 publisher only writes a point-in-time snapshot; M50.5 adds a
-# bounded in-memory deque (HISTORY_MAXLEN entries ≈ 5 h at 5 s cadence)
-# that the publisher rewrites WHOLE to a tmpfs JSON file every tick. This
-# endpoint reads that snapshot + filters by ``since_s`` so the Signals
-# tab can render a real time-series chart.
+# time-windowed deque (HISTORY_WINDOW_S = 1 h) that the publisher
+# rewrites WHOLE to a tmpfs JSON file every tick. This endpoint reads
+# that snapshot + filters by ``since_s`` so the Signals tab can render
+# a real time-series chart. Request cap is still 5 h; retained rows
+# are the 1 h window (#46 item 2).
 #
 # History was originally a SD-card-resident append-JSONL; rewritten
 # 2026-05-17 per user correction "the serverside should just be in
@@ -55,7 +56,7 @@ from .. import activations as _activations
 # thresholds, samples[]}`) is unchanged.
 
 _AMBIENT_HISTORY_DEFAULT_SINCE_S = 3600   # 1 h
-_AMBIENT_HISTORY_MAX_SINCE_S = 18000      # 5 h — matches the publisher cap
+_AMBIENT_HISTORY_MAX_SINCE_S = 18000      # 5 h request cap; publisher keeps 1 h
 
 
 class _AmbientHistorySample(BaseModel):
