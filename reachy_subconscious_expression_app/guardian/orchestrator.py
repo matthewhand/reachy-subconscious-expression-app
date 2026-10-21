@@ -3609,7 +3609,7 @@ class Guardian:
             # Avoids the "head facing down" problem when expressions end.
             try:
                 pose = self._guard_head_pose_for_hint("level")
-                _pan_to(0.0, pose, duration_s=1.0)
+                _pan_to(0.0, pose, 1.0)
             except Exception:
                 log.debug("reset head to neutral failed (non-fatal)", exc_info=True)
 
