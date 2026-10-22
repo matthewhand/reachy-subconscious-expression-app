@@ -186,6 +186,8 @@ def _client(streams):
 
         def stream(self, method, url, **kwargs):
             if "chat/completions" in str(url):
+                if not streams:
+                    raise AssertionError("unexpected extra LLM stream request")
                 return streams.pop(0)
             return _FakeTTS()
 
@@ -333,6 +335,10 @@ async def test_stream_diag_is_one_structured_line(lp, monkeypatch, caplog):
     assert "hello" not in line.lower()
     assert "secret" not in line.lower()
     assert "trouble thinking" not in line.lower()
+    starts = [r.message for r in caplog.records
+              if "starting (chars=" in r.message]
+    assert starts, caplog.messages
+    assert "hello" not in starts[0].lower()
 
 
 @pytest.mark.asyncio
