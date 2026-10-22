@@ -34,7 +34,7 @@ log = logging.getLogger("guard.antennas")
 
 def _gated_set_antennas(set_t, pose):
     """Apply antenna pose only when the persistent /antenna gate is on."""
-    if not antenna_mod.enabled():
+    if not antenna_mod.allow_writes():
         return
     set_t(antennas=pose)
 

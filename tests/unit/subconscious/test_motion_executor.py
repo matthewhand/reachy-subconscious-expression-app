@@ -370,7 +370,8 @@ def test_stand_up_straight_marker_applies_neutral_posture(monkeypatch, fake_reac
 
     monkeypatch.setattr(antenna_mod, "HARD_DISABLE", False)
     monkeypatch.setattr(antenna_mod, "ANTENNA_LISTENING_FILE", tmp_path / "antenna-listening")
-    antenna_mod.set_enabled(True)
+    monkeypatch.setattr(antenna_mod, "ANTENNA_WRITES_FILE", tmp_path / "antenna-writes")
+    antenna_mod.set_allow_writes(True)
     monkeypatch.setattr(gs, "GUARD_SETTINGS_FILE", tmp_path / "guard-settings.json")
     monkeypatch.delenv("REACHY_GUARD_STAND_UP_STRAIGHT", raising=False)
 

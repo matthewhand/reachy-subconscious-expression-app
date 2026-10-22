@@ -3661,7 +3661,7 @@ class Guardian:
                 _kw = {"head": pose, "body_yaw": 0.0, "duration": 1.0}
                 try:
                     from ..behaviours import antenna as antenna_mod
-                    if antenna_mod.enabled():
+                    if antenna_mod.allow_writes():
                         _kw["antennas"] = [-antenna_angle, antenna_angle]
                 except Exception:
                     pass

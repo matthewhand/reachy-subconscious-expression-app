@@ -776,12 +776,10 @@ REGISTRY: list[Setting] = [
     Setting(
         key="antenna",
         label="Antennas follow noise",
-        help=("Master antenna-motion gate. Currently HARD-DISABLED in code "
-              "while we debug XL330 vibration — the dashboard toggle cannot "
-              "re-enable motors until that flag is flipped. Off = no antenna "
-              "writes (noise-follow, wake home, recorded primitives, guard "
-              "ticks). Class thresholds are API-only "
-              "(GET/POST /ambient_noise/thresholds)."),
+        help=("Idle noise-follow animation only. Off by default. Emotion, "
+              "wake, guard and move writes use a separate default-on flag "
+              "and are not gated by this toggle. Class thresholds are "
+              "API-only (GET/POST /ambient_noise/thresholds)."),
         fields=[Field("enabled", "bool", "Antennas follow noise")],
         get=_antenna_get, put=_antenna_put, tier="family", auto_save=True,
         section="audio",

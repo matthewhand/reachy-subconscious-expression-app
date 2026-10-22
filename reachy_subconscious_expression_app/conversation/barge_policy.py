@@ -21,9 +21,9 @@ unreadable a fixed fallback ambient is used.
 Env knobs (defaults in brackets) — see docs/BARGE_IN.md:
 
   REACHY_BARGE_ENABLED            [1]    0 = legacy: every utterance interrupts
-  REACHY_BARGE_MIN_MS             [700]  min utterance length to interrupt
+  REACHY_BARGE_MIN_MS             [1000] min utterance length to interrupt
   REACHY_BARGE_MIN_WORDS          [2]    min transcript words to interrupt
-  REACHY_BARGE_MARGIN_DB          [6]    interrupt: speech above ambient by
+  REACHY_BARGE_MARGIN_DB          [8]    interrupt: speech above ambient by
   REACHY_BARGE_TTS_EXTRA_DB       [6]    extra margin while Reachy is speaking
   REACHY_BARGE_DEBOUNCE_S         [2.0]  at most one interruption per window
   REACHY_BARGE_MERGE_S            [1.5]  merge an utterance into the previous
@@ -82,9 +82,9 @@ def db_gain(db: float) -> float:
 @dataclass
 class BargeConfig:
     enabled: bool = True
-    min_ms: float = 700.0
+    min_ms: float = 1000.0
     min_words: int = 2
-    margin_db: float = 6.0
+    margin_db: float = 8.0
     tts_extra_db: float = 6.0
     debounce_s: float = 2.0
     merge_s: float = 1.5
@@ -99,9 +99,9 @@ class BargeConfig:
     def from_env(cls) -> "BargeConfig":
         return cls(
             enabled=_env_bool("REACHY_BARGE_ENABLED", True),
-            min_ms=max(0.0, _env_float("REACHY_BARGE_MIN_MS", 700.0)),
+            min_ms=max(0.0, _env_float("REACHY_BARGE_MIN_MS", 1000.0)),
             min_words=max(0, int(_env_float("REACHY_BARGE_MIN_WORDS", 2))),
-            margin_db=_env_float("REACHY_BARGE_MARGIN_DB", 6.0),
+            margin_db=_env_float("REACHY_BARGE_MARGIN_DB", 8.0),
             tts_extra_db=max(0.0, _env_float("REACHY_BARGE_TTS_EXTRA_DB", 6.0)),
             debounce_s=max(0.0, _env_float("REACHY_BARGE_DEBOUNCE_S", 2.0)),
             merge_s=max(0.0, _env_float("REACHY_BARGE_MERGE_S", 1.5)),
@@ -234,6 +234,9 @@ class BargePolicy:
         return last_barge_ts > 0 and (now - last_barge_ts) < self.cfg.debounce_s
 
     def accept_transcript(self, transcript: str, *, now: float, last_barge_ts: float) -> tuple[bool, str]:
+        from .transcript_hygiene import is_noise_or_filler_transcript
+        if is_noise_or_filler_transcript(transcript):
+            return False, "noise-or-filler"
         words = len((transcript or "").split())
         if words < max(1, self.cfg.min_words):
             return False, f"few-words({words})"
