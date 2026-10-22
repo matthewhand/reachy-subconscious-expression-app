@@ -6,7 +6,10 @@ Implements ConversationHandler connecting:
      MOSS diarize on the robot) with a split connect/read timeout, then
      Whisper fallback. Live ``auto`` chat does not call onboard tiny.en.
   3. LLM via local OpenAI-compatible chat completion service (streaming,
-     capped ``max_tokens``, thinking off unless opted in)
+     capped ``max_tokens``, thinking off unless opted in). Wall-clock
+     first-content / overall / follow-up deadlines close a stalled SSE
+     stream; keep-alive comments and reasoning-only frames do not reset
+     the clock (#153).
   4. TTS via Breeze TTS on audio.cpp-hub (streaming 24kHz PCM; first
      sentence starts as soon as the chunker emits it)
 """
@@ -77,7 +80,69 @@ _HYPHEN_TRANSLATE = str.maketrans({
 })
 FALLBACK_SLEEP_LINE = "Okay, going to sleep."
 FALLBACK_TOOL_LINE = "Sorry, I couldn't complete that."
+FALLBACK_THINKING_LINE = "Sorry, I'm having trouble thinking right now."
 _SLEEP_TOOL_NAMES = frozenset({"set_mode", "go_to_sleep"})
+
+# Wall-clock SSE budgets. Keep-alive comments and reasoning-only frames
+# must not reset these (issue #153). httpx's read timeout is a backstop.
+_DEFAULT_FIRST_CONTENT_S = 12.0
+_DEFAULT_STREAM_DEADLINE_S = 30.0
+_DEFAULT_FOLLOWUP_DEADLINE_S = 6.0
+
+
+class LlmStreamDeadline(Exception):
+    """Wall-clock chat SSE deadline; keep-alives do not reset it."""
+
+    def __init__(self, which: str):
+        super().__init__(which)
+        self.which = str(which)
+
+
+def _env_seconds(name: str, default: float, *, lo: float, hi: float) -> float:
+    raw = os.environ.get(name)
+    try:
+        n = float(raw) if raw not in (None, "") else default
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(float(n), hi))
+
+
+def llm_first_content_s() -> float:
+    """Seconds to the first text or tool-call delta (default 12)."""
+    return _env_seconds(
+        "LOCAL_LLM_FIRST_CONTENT_S", _DEFAULT_FIRST_CONTENT_S, lo=0.05, hi=60.0,
+    )
+
+
+def llm_stream_deadline_s() -> float:
+    """Overall wall-clock budget for one chat SSE stream (default 30)."""
+    return _env_seconds(
+        "LOCAL_LLM_STREAM_DEADLINE_S", _DEFAULT_STREAM_DEADLINE_S, lo=0.05, hi=120.0,
+    )
+
+
+def llm_followup_deadline_s() -> float:
+    """Short budget for the post-tool ``tool_choice=none`` stream (default 6)."""
+    return _env_seconds(
+        "LOCAL_LLM_FOLLOWUP_DEADLINE_S", _DEFAULT_FOLLOWUP_DEADLINE_S, lo=0.05, hi=60.0,
+    )
+
+
+def _fmt_sse_t(value: float | None) -> str:
+    if value is None:
+        return "-"
+    return f"{value:.3f}"
+
+
+async def aclose_sse(response) -> None:
+    """Close the HTTP stream so a cancelled reader does not hang."""
+    closer = getattr(response, "aclose", None)
+    if closer is None:
+        return
+    try:
+        await closer()
+    except Exception:
+        logger.debug("SSE aclose failed", exc_info=True)
 
 
 def normalize_tts_text(text: str) -> str:
@@ -1354,40 +1419,150 @@ class LocalPipelineHandler(ConversationHandler):
         end_llm_wait,
         *,
         apply_tools: bool,
+        first_content_s: float | None = None,
+        stream_deadline_s: float | None = None,
+        followup: bool = False,
     ) -> list[dict]:
-        """Read one SSE chat stream. Feed content to TTS; assemble tool_calls."""
+        """Read one SSE chat stream. Feed content to TTS; assemble tool_calls.
+
+        Wall-clock deadlines (issue #153) use ``time.monotonic()``. Keep-alive
+        comments (``:``), empty frames, and reasoning-only deltas do not
+        reset them. On deadline or cancel the HTTP stream is aclosed.
+        One structured log line is emitted; it never includes message text.
+        """
+        if first_content_s is None:
+            first_limit = llm_followup_deadline_s() if followup else llm_first_content_s()
+        else:
+            first_limit = float(first_content_s)
+        if stream_deadline_s is None:
+            overall_limit = llm_followup_deadline_s() if followup else llm_stream_deadline_s()
+        else:
+            overall_limit = float(stream_deadline_s)
+
         tool_acc: dict = {}
-        async for line in response.aiter_lines():
-            if not line or line.startswith(":"):
-                continue
-            if not line.startswith("data: "):
-                continue
-            data_str = line[6:].strip()
-            if data_str == "[DONE]":
-                break
-            try:
-                chunk_obj = json.loads(data_str)
-            except Exception:
-                continue
-            choice = (chunk_obj.get("choices") or [{}])[0] or {}
-            delta = choice.get("delta") or {}
-            if apply_tools:
-                tcs = delta.get("tool_calls")
-                if tcs:
-                    merge_tool_call_delta(tool_acc, tcs)
-            text = delta.get("content") or ""
-            if not text:
-                continue
+        started = time.monotonic()
+        t_first_frame: float | None = None
+        t_first_content: float | None = None
+        chunks = 0
+        nbytes = 0
+        keepalives = 0
+        saw_reasoning = False
+        got_content = False
+        finish_reason = "none"
+        fired: str | None = None
+        cancelled = False
+
+        def _deadline_which(now: float) -> str | None:
+            if not got_content and now >= started + first_limit:
+                return "followup" if followup else "first_content"
+            if now >= started + overall_limit:
+                return "followup" if followup else "stream"
+            return None
+
+        def _remain(now: float) -> float:
+            overall = started + overall_limit
+            if not got_content:
+                return min(started + first_limit, overall) - now
+            return overall - now
+
+        async def _note_content() -> None:
+            nonlocal got_content, t_first_content
+            if t_first_content is None:
+                t_first_content = time.monotonic() - started
+            got_content = True
             end_llm_wait()
             if self._turn_lat is not None:
                 self._turn_lat.mark_llm_ttft()
-            assistant_tokens.append(text)
-            for sentence in chunker.feed(text):
-                await sentence_queue.put(sentence)
-        end_llm_wait()
-        remaining = chunker.flush()
-        if remaining:
-            await sentence_queue.put(remaining)
+
+        try:
+            lines = response.aiter_lines()
+            while True:
+                now = time.monotonic()
+                which = _deadline_which(now)
+                if which:
+                    fired = which
+                    await aclose_sse(response)
+                    break
+                try:
+                    line = await asyncio.wait_for(
+                        anext(lines), timeout=max(_remain(now), 0.001),
+                    )
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    fired = _deadline_which(time.monotonic()) or (
+                        "followup" if followup else (
+                            "first_content" if not got_content else "stream"
+                        )
+                    )
+                    await aclose_sse(response)
+                    break
+
+                if isinstance(line, bytes):
+                    nbytes += len(line)
+                    line = line.decode("utf-8", "replace")
+                else:
+                    nbytes += len(str(line).encode("utf-8", "replace"))
+                if t_first_frame is None:
+                    t_first_frame = time.monotonic() - started
+
+                if not line:
+                    continue
+                if line.startswith(":"):
+                    keepalives += 1
+                    continue
+                if not line.startswith("data: "):
+                    continue
+                data_str = line[6:].strip()
+                if data_str == "[DONE]":
+                    break
+                chunks += 1
+                try:
+                    chunk_obj = json.loads(data_str)
+                except Exception:
+                    continue
+                choice = (chunk_obj.get("choices") or [{}])[0] or {}
+                if choice.get("finish_reason"):
+                    finish_reason = str(choice.get("finish_reason"))
+                delta = choice.get("delta") or {}
+                if delta.get("reasoning_content") or delta.get("reasoning"):
+                    saw_reasoning = True
+                if apply_tools:
+                    tcs = delta.get("tool_calls")
+                    if tcs:
+                        merge_tool_call_delta(tool_acc, tcs)
+                        await _note_content()
+                text = delta.get("content") or ""
+                if not text:
+                    continue
+                await _note_content()
+                assistant_tokens.append(text)
+                for sentence in chunker.feed(text):
+                    await sentence_queue.put(sentence)
+        except asyncio.CancelledError:
+            cancelled = True
+            await aclose_sse(response)
+            raise
+        finally:
+            end_llm_wait()
+            if not cancelled:
+                remaining = chunker.flush()
+                if remaining:
+                    await sentence_queue.put(remaining)
+            logger.info(
+                "LLM stream chunks=%d bytes=%d keepalives=%d reasoning=%s "
+                "t_first_frame=%s t_first_content=%s finish_reason=%s deadline=%s",
+                chunks,
+                nbytes,
+                keepalives,
+                "yes" if saw_reasoning else "no",
+                _fmt_sse_t(t_first_frame),
+                _fmt_sse_t(t_first_content),
+                finish_reason,
+                fired or "none",
+            )
+        if fired:
+            raise LlmStreamDeadline(fired)
         return finished_tool_calls(tool_acc) if apply_tools else []
 
     async def _run_llm_and_tts(self, user_text: str) -> None:
@@ -1430,6 +1605,7 @@ class LocalPipelineHandler(ConversationHandler):
         try:
             stream_succeeded = False
             pending_tools: list[dict] = []
+            first_deadline: LlmStreamDeadline | None = None
             chunker = SentenceChunker()
             for model_candidate in models_to_try:
                 payload["model"] = model_candidate
@@ -1453,6 +1629,10 @@ class LocalPipelineHandler(ConversationHandler):
                             )
                             stream_succeeded = True
                             break
+                    except LlmStreamDeadline as e:
+                        # Do not retry: keep-alives would just burn another budget.
+                        first_deadline = e
+                        break
                     except (httpx.HTTPError, RuntimeError) as e:
                         if assistant_tokens or (attempt == max_attempts and model_candidate == models_to_try[-1]):
                             raise
@@ -1464,7 +1644,7 @@ class LocalPipelineHandler(ConversationHandler):
                             e,
                         )
                         await asyncio.sleep(1.0)
-                if stream_succeeded:
+                if stream_succeeded or first_deadline is not None:
                     break
 
             if stream_succeeded and pending_tools:
@@ -1492,7 +1672,10 @@ class LocalPipelineHandler(ConversationHandler):
                                 response, SentenceChunker(), sentence_queue,
                                 assistant_tokens, _end_llm_wait,
                                 apply_tools=False,
+                                followup=True,
                             )
+                        break
+                    except LlmStreamDeadline:
                         break
                     except (httpx.HTTPError, RuntimeError) as e:
                         logger.warning(
@@ -1508,6 +1691,9 @@ class LocalPipelineHandler(ConversationHandler):
                     )
                     assistant_tokens.append(line)
                     await sentence_queue.put(line)
+            elif first_deadline is not None and not assistant_tokens:
+                assistant_tokens.append(FALLBACK_THINKING_LINE)
+                await sentence_queue.put(FALLBACK_THINKING_LINE)
 
         except asyncio.CancelledError:
             _end_llm_wait()
