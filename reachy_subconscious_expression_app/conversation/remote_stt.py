@@ -1,8 +1,12 @@
-"""Remote STT knobs for the local conversation pipeline (issue #119).
+"""Remote STT knobs for the local conversation pipeline (issues #119 / #156).
 
-Primary HTTP model is selectable (MOSS diarize on the robot, Whisper by
-default). Fallback keeps the existing ``whisper`` / ``whisper-1`` loop.
-LAN auth is ``LOCAL_STT_KEY`` only — never ``OPENAI_API_KEY``.
+Primary HTTP model is selectable (``moss-diarize`` aliases to the hub
+id ``moss_transcribe_diarize``). Default stays ``whisper-1`` until the
+robot's env is switched. Fallback keeps the ``whisper`` / ``whisper-1``
+loop. LAN auth is ``LOCAL_STT_KEY`` only — never ``OPENAI_API_KEY``.
+
+Polish keeps ``[Sxx]`` speaker tags for the LLM and drops timestamps.
+Filter, barge-in, TTS, and log previews strip tags separately.
 
 No hosts or secrets live here; the robot sets URLs and keys in env.
 """
@@ -49,12 +53,42 @@ _TRIM_REL = 0.12
 
 _TS_TAG = re.compile(r"\[\d+(?:\.\d+)?\]")
 _SPEAKER_TAG = re.compile(r"\[S\d+\]")
+_BARE_SPEAKER = re.compile(r"\bS\d+\b")
+_TAG_NEEDS_TRAIL_SPACE = re.compile(r"(\[S\d+\])(?=\S)")
+_TAG_NEEDS_LEAD_SPACE = re.compile(r"(?<=\S)(\[S\d+\])")
 _WS = re.compile(r"\s+")
+
+# Hub id for diarizing STT. Operator-facing aliases map here.
+HUB_DIARIZE_MODEL = "moss_transcribe_diarize"
+MODEL_ALIASES = {
+    "moss-diarize": HUB_DIARIZE_MODEL,
+    "moss_diarize": HUB_DIARIZE_MODEL,
+    "moss-transcribe-diarize": HUB_DIARIZE_MODEL,
+    "moss_transcribe_diarize": HUB_DIARIZE_MODEL,
+}
+
+# Roadmap only: stable cross-clip identity would need ECAPA or WeSpeaker
+# embeddings. Those are not on the hub today; [Sxx] labels reset each clip.
+
+SPEAKER_TAG_GUIDANCE = (
+    "## SPEAKER TAGS\n"
+    "Transcripts may include anonymous per-clip labels like [S01] and [S02]. "
+    "These labels reset every clip — they are not stable identities. "
+    "Use conversational context (names said, who replied to whom) to learn "
+    "who is who and address people by name when known. Keep the persona. "
+    "Never speak the labels aloud."
+)
+
+TOOL_SPEAKER_NOTE = (
+    " Transcripts may include anonymous [S01]/[S02] labels that reset each "
+    "clip; they are not people IDs. Use conversational context to track "
+    "speakers. Never speak the labels."
+)
 
 
 def remote_model() -> str:
-    v = (os.environ.get(MODEL_ENV) or DEFAULT_MODEL).strip()
-    return v or DEFAULT_MODEL
+    v = (os.environ.get(MODEL_ENV) or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    return MODEL_ALIASES.get(v, MODEL_ALIASES.get(v.lower(), v))
 
 
 def fallback_models() -> tuple[str, ...]:
@@ -134,6 +168,37 @@ def strip_moss_tags(text: str) -> str:
     return _WS.sub(" ", out).strip()
 
 
+def strip_speaker_tags(text: str) -> str:
+    """Drop ``[Sxx]`` only; keep timestamps and words."""
+    if not text:
+        return ""
+    return _WS.sub(" ", _SPEAKER_TAG.sub(" ", text)).strip()
+
+
+def speaker_count(text: str) -> int:
+    """Distinct ``[Sxx]`` labels in this clip (0 when untagged)."""
+    return len(set(_SPEAKER_TAG.findall(text or "")))
+
+
+def normalize_diarized_transcript(text: str) -> str:
+    """Keep ``[Sxx]``; drop timestamps; put a space around jammed tags."""
+    if not text:
+        return ""
+    out = _TS_TAG.sub(" ", text)
+    out = _TAG_NEEDS_TRAIL_SPACE.sub(r"\1 ", out)
+    out = _TAG_NEEDS_LEAD_SPACE.sub(r" \1", out)
+    return _WS.sub(" ", out).strip()
+
+
+def sanitize_tts_speaker_labels(text: str) -> str:
+    """Drop ``[S01]`` and bare ``S01``/``S02`` so TTS never speaks labels."""
+    if not text:
+        return ""
+    out = _SPEAKER_TAG.sub(" ", text)
+    out = _BARE_SPEAKER.sub(" ", out)
+    return _WS.sub(" ", out).strip()
+
+
 def name_aliases() -> tuple[str, ...]:
     raw = (os.environ.get(NAME_ALIASES_ENV) or "").strip()
     if not raw:
@@ -161,7 +226,8 @@ def fix_name_mishearings(text: str, aliases: tuple[str, ...] | None = None) -> s
 
 
 def polish_transcript(text: str) -> str:
-    return fix_name_mishearings(strip_moss_tags(text))
+    """Fix name mishearings; keep speaker tags, drop timestamps."""
+    return fix_name_mishearings(normalize_diarized_transcript(text))
 
 
 def display_stt_label(label: str) -> str:

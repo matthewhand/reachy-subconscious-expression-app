@@ -16,7 +16,7 @@ def test_remote_model_defaults_to_whisper_1(monkeypatch):
 
 def test_remote_model_from_env(monkeypatch):
     monkeypatch.setenv(remote_stt.MODEL_ENV, "moss-diarize")
-    assert remote_stt.remote_model() == "moss-diarize"
+    assert remote_stt.remote_model() == "moss_transcribe_diarize"
 
 
 def test_fallback_models_keep_whisper_loop(monkeypatch):
@@ -86,10 +86,10 @@ def test_name_aliases_are_configurable(monkeypatch):
     assert remote_stt.fix_name_mishearings("Hey Riki") == "Hey Riki"
 
 
-def test_polish_strips_tags_then_fixes_name():
+def test_polish_keeps_speaker_tags_then_fixes_name():
     assert remote_stt.polish_transcript(
         "[0.07][S01] Hey Riki.[1.44]"
-    ) == "Hey Reachy."
+    ) == "[S01] Hey Reachy."
 
 
 def test_mishearing_regex_is_cached(monkeypatch):

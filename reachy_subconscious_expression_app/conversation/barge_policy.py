@@ -234,10 +234,11 @@ class BargePolicy:
         return last_barge_ts > 0 and (now - last_barge_ts) < self.cfg.debounce_s
 
     def accept_transcript(self, transcript: str, *, now: float, last_barge_ts: float) -> tuple[bool, str]:
+        from .remote_stt import strip_moss_tags
         from .transcript_hygiene import is_noise_or_filler_transcript
         if is_noise_or_filler_transcript(transcript):
             return False, "noise-or-filler"
-        words = len((transcript or "").split())
+        words = len(strip_moss_tags(transcript or "").split())
         if words < max(1, self.cfg.min_words):
             return False, f"few-words({words})"
         if self.debounced(now, last_barge_ts):
