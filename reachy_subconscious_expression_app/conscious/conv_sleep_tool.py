@@ -43,16 +43,17 @@ log = logging.getLogger("conscious.conv_sleep")
 SLEEP_TOOL_NAME = "go_to_sleep"
 
 _DESCRIPTION = (
-    "End the current conversation and put the robot to sleep. Call this when "
-    "the user says goodbye, asks you to sleep, stop, power down, or otherwise "
-    "clearly wants to end the conversation. The robot plays a short goodbye, "
-    "powers down its motors, and waits for its wake word to be summoned again. "
-    "Say a brief goodbye to the user before or as you call this. By default "
-    "this is a plain sleep: the wake word (or a loud sound, which only brings "
-    "the robot to a resting statue) brings it back. Set lock=true ONLY when the "
-    "user explicitly asks to lock sleep or says not to wake until they say so; "
-    "a locked robot ignores wake words until the user says 'unlock sleep' (after "
-    "a wake word) or 'wake up for real'."
+    "End the current conversation and put the robot to sleep. You MUST call "
+    "this whenever the user asks to sleep, rest, go quiet, stop, power down, "
+    "or otherwise end the conversation — a spoken farewell alone is not "
+    "enough. The robot plays a short goodbye, powers down its motors, and "
+    "waits for its wake word to be summoned again. Say a brief goodbye to the "
+    "user before or as you call this. By default this is a plain sleep: the "
+    "wake word (or a loud sound, which only brings the robot to a resting "
+    "statue) brings it back. Set lock=true ONLY when the user explicitly asks "
+    "to lock sleep or says not to wake until they say so; a locked robot "
+    "ignores wake words until the user says 'unlock sleep' (after a wake word) "
+    "or 'wake up for real'."
 )
 
 _PARAMETERS_SCHEMA: Dict[str, Any] = {

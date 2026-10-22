@@ -27,6 +27,8 @@ from collections import deque
 _lock = threading.Lock()
 _events: deque[tuple[float, str]] = deque(maxlen=256)
 _cancel_gen = 0
+_own_speech_until = 0.0
+_OWN_SPEECH_SLACK_S = 0.3
 
 
 def _env_float(name: str, default: float) -> float:
@@ -75,8 +77,49 @@ def storm_active(now: float | None = None) -> bool:
     return recent_events(now=now) >= storm_count()
 
 
+def note_own_speech(duration_s: float, now: float | None = None) -> None:
+    """Mark Reachy as speaking for ``duration_s`` (greeting / motion TTS)."""
+    global _own_speech_until
+    t = time.monotonic() if now is None else now
+    try:
+        dur = max(0.0, float(duration_s))
+    except (TypeError, ValueError):
+        dur = 0.0
+    with _lock:
+        base = max(_own_speech_until, t)
+        _own_speech_until = base + dur
+
+
+def note_own_speech_wav(path) -> None:
+    """Read WAV duration and mark own speech. Best-effort; never raises."""
+    try:
+        import wave
+        with wave.open(str(path), "rb") as wf:
+            rate = float(wf.getframerate() or 0)
+            if rate <= 0:
+                note_own_speech(1.5)
+                return
+            note_own_speech(wf.getnframes() / rate)
+    except Exception:
+        note_own_speech(1.5)
+
+
+def clear_own_speech() -> None:
+    """Drop a pending own-speech window (playback never started)."""
+    global _own_speech_until
+    with _lock:
+        _own_speech_until = 0.0
+
+
+def own_speech_playing(now: float | None = None) -> bool:
+    t = time.monotonic() if now is None else now
+    with _lock:
+        return t < _own_speech_until + _OWN_SPEECH_SLACK_S
+
+
 def reset_for_tests() -> None:
-    global _cancel_gen
+    global _cancel_gen, _own_speech_until
     with _lock:
         _events.clear()
         _cancel_gen = 0
+        _own_speech_until = 0.0
