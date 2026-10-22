@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from .remote_stt import strip_moss_tags
+
 # One or more ``[tag]`` groups and optional space — MOSS / Whisper non-speech.
 _BRACKET_TAGS = re.compile(r"^(?:\s*\[[^\[\]]+\]\s*)+$")
 _FILLER_TOKENS = frozenset({
@@ -21,8 +23,12 @@ _TOKEN_KEEP = re.compile(r"[^\w]+", re.UNICODE)
 
 
 def is_noise_or_filler_transcript(text: str) -> bool:
-    """True when ``text`` should not start a turn or barge-in."""
-    t = (text or "").strip()
+    """True when ``text`` should not start a turn or barge-in.
+
+    Speaker tags are stripped first so ``[S01] Okay.`` is still filler
+    and ``[S01] [sniff]`` is still noise (issue #156).
+    """
+    t = strip_moss_tags(text or "")
     if not t:
         return True
     if _BRACKET_TAGS.match(t):

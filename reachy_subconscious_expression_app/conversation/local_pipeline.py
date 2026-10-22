@@ -145,7 +145,7 @@ def llm_httpx_timeout() -> httpx.Timeout:
 
 
 def _preview_transcript(text: str, limit: int = 12) -> str:
-    t = (text or "").replace("\n", " ").strip()
+    t = remote_stt.strip_moss_tags(text or "").replace("\n", " ").strip()
     if len(t) <= limit:
         return t
     return t[:limit] + "…"
@@ -292,6 +292,14 @@ def installed_chat_tools() -> list[dict]:
                 continue
             seen.add(item["function"]["name"])
             tools.append(item)
+    note = remote_stt.TOOL_SPEAKER_NOTE
+    for item in tools:
+        fn = item.get("function") or {}
+        desc = fn.get("description") or ""
+        low = desc.lower()
+        if "anonymous" in low or "[s01]" in low:
+            continue
+        fn["description"] = (desc.rstrip() + note).strip()
     return tools
 
 
@@ -398,6 +406,7 @@ class TurnLatency:
         self.t0 = now()
         self.stt_s: Optional[float] = None
         self.stt_backend: Optional[str] = None
+        self.speakers: int = 0
         self.llm_headers_s: Optional[float] = None
         self.llm_ttft_s: Optional[float] = None
         self.llm_total_s: Optional[float] = None
@@ -413,12 +422,16 @@ class TurnLatency:
         self.tts_seed: str = "-"
         self.preview: str = ""
 
-    def mark_stt(self, backend: str) -> None:
+    def mark_stt(self, backend: str, speakers: int | None = None) -> None:
         self.stt_s = self._now() - self.t0
         self.stt_backend = backend
+        if speakers is not None:
+            self.speakers = int(speakers)
         logger.info(
-            "Local pipeline latency: stage=stt elapsed=%.2fs backend=%s label=%s",
+            "Local pipeline latency: stage=stt elapsed=%.2fs backend=%s "
+            "label=%s speakers=%s",
             self.stt_s, backend, remote_stt.backend_label(backend),
+            self.speakers,
         )
 
     def mark_llm_headers(self) -> None:
@@ -475,13 +488,14 @@ class TurnLatency:
         audio = ",".join(f"{v:.2f}" for v in self.audio_s) if self.audio_s else "-"
         logger.info(
             "Local pipeline turn turn_id=%s t_speech_end=%.3f stt_ms=%s "
-            "backend=%s llm_headers_ms=%s llm_ttft_ms=%s llm_total_ms=%s "
-            "model_id=%s retry=%d stall_ms=%s synth_ms=%s audio_s=%s "
-            "play_start=%s tts=%s voice=%s seed=%s preview=%s",
+            "backend=%s speakers=%s llm_headers_ms=%s llm_ttft_ms=%s "
+            "llm_total_ms=%s model_id=%s retry=%d stall_ms=%s synth_ms=%s "
+            "audio_s=%s play_start=%s tts=%s voice=%s seed=%s preview=%s",
             self.turn_id,
             self.t0,
             _ms(self.stt_s),
             self.stt_backend or "-",
+            self.speakers,
             _ms(self.llm_headers_s),
             _ms(self.llm_ttft_s),
             _ms(self.llm_total_s),
@@ -1260,7 +1274,8 @@ class LocalPipelineHandler(ConversationHandler):
             backend, label, elapsed, len(result),
         )
         if self._turn_lat is not None:
-            self._turn_lat.mark_stt(backend)
+            self._turn_lat.mark_stt(
+                backend, speakers=remote_stt.speaker_count(result))
         return result
 
     async def _transcribe_onboard(self, wav_bytes: bytes, gen: Optional[int] = None,
@@ -1397,17 +1412,22 @@ class LocalPipelineHandler(ConversationHandler):
 
     def _get_instructions(self) -> str:
         """Fetch system instructions from prompts library or fallback."""
+        text = ""
         try:
             from reachy_mini_conversation_app.prompts import get_session_instructions
             instructions = get_session_instructions()
             if instructions and isinstance(instructions, str):
-                return instructions
+                text = instructions
         except BaseException as e:
             logger.warning("Could not load session instructions (%s); using default", e)
-        return (
-            "You are Reachy, a friendly, expressive, and helpful robot assistant. "
-            "Keep your responses conversational, concise, and natural."
-        )
+        if not text:
+            text = (
+                "You are Reachy, a friendly, expressive, and helpful robot assistant. "
+                "Keep your responses conversational, concise, and natural."
+            )
+        if "## SPEAKER TAGS" not in text:
+            text = f"{text.rstrip()}\n\n{remote_stt.SPEAKER_TAG_GUIDANCE}\n"
+        return text
 
     def _llm_max_tokens(self) -> int:
         try:
@@ -1951,7 +1971,8 @@ class LocalPipelineHandler(ConversationHandler):
         before any audio was queued falls back to the hub for this sentence and
         parks F5 for a minute, so a powered-off GPU PC costs one timeout.
         """
-        sentence = normalize_tts_text(sentence)
+        sentence = remote_stt.sanitize_tts_speaker_labels(
+            normalize_tts_text(sentence))
         if not sentence or not is_speakable_tts_text(sentence):
             return
         targets = speech_targets(
