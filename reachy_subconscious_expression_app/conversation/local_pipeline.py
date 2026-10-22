@@ -1489,7 +1489,7 @@ class LocalPipelineHandler(ConversationHandler):
                                     f"{err_body.decode('utf-8', 'replace')[:200]}"
                                 )
                             await self._consume_chat_sse(
-                                response, chunker, sentence_queue,
+                                response, SentenceChunker(), sentence_queue,
                                 assistant_tokens, _end_llm_wait,
                                 apply_tools=False,
                             )

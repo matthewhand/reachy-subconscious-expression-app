@@ -97,10 +97,18 @@ def note_own_speech_wav(path) -> None:
         with wave.open(str(path), "rb") as wf:
             rate = float(wf.getframerate() or 0)
             if rate <= 0:
+                note_own_speech(1.5)
                 return
             note_own_speech(wf.getnframes() / rate)
     except Exception:
         note_own_speech(1.5)
+
+
+def clear_own_speech() -> None:
+    """Drop a pending own-speech window (playback never started)."""
+    global _own_speech_until
+    with _lock:
+        _own_speech_until = 0.0
 
 
 def own_speech_playing(now: float | None = None) -> bool:

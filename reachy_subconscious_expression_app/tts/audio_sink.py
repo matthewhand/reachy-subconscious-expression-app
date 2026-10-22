@@ -70,6 +70,14 @@ def _mark_own_speech(wav_path: str | Path, duration_s: float | None = None) -> N
         log.debug("own-speech mark failed (non-fatal)", exc_info=True)
 
 
+def _clear_own_speech() -> None:
+    try:
+        from ..core import barge_signal
+        barge_signal.clear_own_speech()
+    except Exception:
+        log.debug("own-speech clear failed (non-fatal)", exc_info=True)
+
+
 def _maybe_normalized_wav(wav_path: str | Path) -> str | Path:
     """Return a peak-normalized WAV path if the toggle is on, else ``wav_path``.
 
@@ -110,6 +118,8 @@ class AplayAudioSink:
 
     def play_blocking(self, wav_path: str | Path) -> bool:
         wav_path = _maybe_normalized_wav(wav_path)
+        # Mark at start so barge-in is suppressed *during* play. Clear if
+        # aplay never actually starts (issue #151).
         _mark_own_speech(wav_path)
         try:
             rc = subprocess.run(
@@ -118,17 +128,18 @@ class AplayAudioSink:
             )
         except Exception:
             log.exception("aplay (blocking) failed")
+            _clear_own_speech()
             return False
         if rc.returncode != 0:
             log.warning("aplay rc=%d stderr=%r", rc.returncode, rc.stderr[:200])
+            _clear_own_speech()
             return False
         return True
 
     def play_async(self, wav_path: str | Path) -> PlaybackHandle | None:
         wav_path = _maybe_normalized_wav(wav_path)
-        _mark_own_speech(wav_path)
         try:
-            return subprocess.Popen(
+            proc = subprocess.Popen(
                 ["aplay", "-q", "-D", self._dev(), str(wav_path)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -136,6 +147,8 @@ class AplayAudioSink:
         except Exception:
             log.exception("aplay (async) Popen failed")
             return None
+        _mark_own_speech(wav_path)
+        return proc
 
 
 # --------------------------------------------------------------------------

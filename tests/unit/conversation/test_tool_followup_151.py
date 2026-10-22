@@ -363,3 +363,34 @@ def test_note_own_speech_from_wav(tmp_path):
     barge_signal.note_own_speech_wav(clip)
     assert barge_signal.own_speech_playing()
     barge_signal.reset_for_tests()
+
+
+def test_note_own_speech_wav_zero_rate_uses_fallback(monkeypatch):
+    import wave
+
+    class _Wf:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def getframerate(self):
+            return 0
+
+        def getnframes(self):
+            return 100
+
+    monkeypatch.setattr(wave, "open", lambda *a, **k: _Wf())
+    barge_signal.reset_for_tests()
+    barge_signal.note_own_speech_wav("clip.wav")
+    assert barge_signal.own_speech_playing()
+    barge_signal.clear_own_speech()
+    assert barge_signal.own_speech_playing() is False
+    barge_signal.reset_for_tests()
+
+
+def test_follow_up_uses_a_fresh_chunker(lp):
+    src = inspect.getsource(lp.LocalPipelineHandler._run_llm_and_tts)
+    assert "SentenceChunker()" in src
+    assert src.count("SentenceChunker()") >= 2
