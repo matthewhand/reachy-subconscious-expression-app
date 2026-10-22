@@ -853,7 +853,7 @@ def _execute_desire_body(
                 # Issue #77: during chat the torso is the tracker's; don't
                 # snap body_yaw=0 (SDK None = keep current).
                 _kw["body_yaw"] = None if _chat_is_live() else 0.0
-                if antenna_mod.enabled():
+                if antenna_mod.allow_writes():
                     _kw["antennas"] = [-a, a]
                 reachy.goto_target(**_kw)
                 if wake_motors_fn:

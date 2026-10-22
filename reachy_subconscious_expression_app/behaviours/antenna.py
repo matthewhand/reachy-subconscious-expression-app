@@ -17,14 +17,17 @@ motor-owner thread (the subconscious service loop, M1.7) is the only place
 allowed to actually command motors, so it is the one that calls
 ``reachy.set_target(antennas=listener.pose_for_current_noise())``.
 
-Gating (all must hold for the pose to be applied, decided by the caller):
-  * the listening toggle is on (default-on, persistent — :func:`enabled`),
+Gating for the idle animation (all must hold, decided by the caller):
+  * the listening toggle is on (default-off, persistent — :func:`enabled`),
   * the active power profile allows it (``profile.antenna_listening``),
   * motors are awake, and
   * nothing is playing (we are in the idle branch of the motor loop).
 
-The toggle is persistent so an operator's "turn the listening animation off"
-choice survives a reboot.
+Emotion / wake / guard / move writes use a separate default-on flag
+(:func:`allow_writes`). The listening file only gates this idle animation.
+
+The listening toggle is persistent so an operator's "turn the listening
+animation off" choice survives a reboot.
 """
 
 from __future__ import annotations
@@ -56,17 +59,21 @@ ANTENNA_MOTOR_IDS = ("left_antenna", "right_antenna")
 # (``release_antennas``) instead of holding a pose, and pose updates are
 # deadbanded (``POSE_DEADBAND_RAD``) with an adaptive poll (5 s moving /
 # 20 s holding) so a held pose is never continuously poked. The persistent
-# /antenna toggle still gates every write (default OFF; opt in from the
-# dashboard or ``set_enabled(True)``).
+# /antenna listening toggle only gates the noise-follow idle animation
+# (default OFF; opt in from the dashboard or ``set_enabled(True)``).
+# Emotion / wake / guard / move writes use :func:`allow_writes` (default ON).
 HARD_DISABLE = False
 
 
-# ---- toggle (persistent, default-on) ------------------------------------
+# ---- idle-animation toggle (persistent, default-off) --------------------
 
 # Persistent: an operator's choice to silence the listening animation should
-# survive a reboot. File contents: "on" | "off" (missing == on / default).
+# survive a reboot. File contents: "on" | "off" (missing == off / default).
 ANTENNA_LISTENING_FILE: Path = persistent_path(
     "REACHY_ANTENNA_LISTENING_FILE", "antenna-listening"
+)
+ANTENNA_WRITES_FILE: Path = persistent_path(
+    "REACHY_ANTENNA_WRITES_FILE", "antenna-writes"
 )
 
 
@@ -105,17 +112,50 @@ def set_enabled(value: bool) -> None:
     log.info("antenna listening set to %s", v)
 
 
-# ---- single write gate (all antenna motor commands) ---------------------
+# ---- write gate (emotions, wake, guard, moves) --------------------------
 #
-# ``enabled()`` used to mean only the M69 noise-follow idle. Operators need
-# that same persistent file to silence EVERY antenna write: wake
-# ``goto_target(antennas=INIT_ANTENNAS)``, recorded-primitive play_move
-# frames, guard mic/CV ticks, stand_up_straight splay. When the file is
-# ``off`` (default), those paths must not command XL330s.
+# Separate from the listening-animation file. Missing == on so an emotion
+# can move the antennas while the idle animation stays off. ``HARD_DISABLE``
+# still kills every write.
 
 def allow_writes() -> bool:
-    """Whether any antenna joint may be commanded. Same file as /antenna."""
-    return enabled()
+    """Whether emotion / wake / guard / move paths may command antennas.
+
+    Default-ON: a missing writes file means on. The listening file is
+    ignored here. ``HARD_DISABLE`` wins.
+    """
+    if HARD_DISABLE:
+        return False
+    try:
+        raw = ANTENNA_WRITES_FILE.read_text().strip().lower()
+    except FileNotFoundError:
+        return True
+    except Exception:
+        log.debug("antenna allow_writes() read failed", exc_info=True)
+        return True
+    if raw in ("off", "0", "false", "no"):
+        return False
+    return True
+
+
+def set_allow_writes(value: bool) -> None:
+    """Persist the writes flag. Atomic write (tmp + os.replace)."""
+    v = "on" if value else "off"
+    ANTENNA_WRITES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ANTENNA_WRITES_FILE.with_suffix(
+        ANTENNA_WRITES_FILE.suffix + f".tmp.{os.getpid()}"
+    )
+    with open(tmp, "w", encoding="utf-8") as _f:
+        _f.write(v)
+        _f.flush()
+        os.fsync(_f.fileno())
+    os.replace(tmp, ANTENNA_WRITES_FILE)
+    log.info("antenna writes set to %s", v)
+
+
+def should_release_at_rest(*, playing: bool) -> bool:
+    """Drop antenna torque only when idle animation is off and nothing plays."""
+    return (not playing) and (not enabled())
 
 
 def release_antennas(reachy) -> bool:
@@ -172,9 +212,10 @@ def gate_reachy(reachy, *, hold_rest: bool = False):
 
     Installed once per handle. Recorded primitives call ``set_target`` per
     frame with ``antennas=``; wake/home use ``goto_target(antennas=...)``.
-    ``enable_motors`` / ``wake_up`` re-torque every XL330, so those are
-    hooked to drop antenna torque again. ``hold_rest`` is ignored — a
-    rest ``set_target`` is what made the antennas vibrate.
+    ``enable_motors`` / ``wake_up`` re-torque every XL330. Torque is
+    dropped again only when writes are off — not after every wake when
+    the idle animation is merely off (issue #155). ``hold_rest`` is
+    ignored — a rest ``set_target`` is what made the antennas vibrate.
     """
     del hold_rest  # never rest-hold; that hunts the XL330s
     if reachy is None:

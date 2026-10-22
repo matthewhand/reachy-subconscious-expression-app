@@ -58,6 +58,7 @@ except ImportError:
 
 from . import onboard_stt, remote_stt
 from .barge_policy import CANDIDATE, SKIP, BargeConfig, BargePolicy, UtteranceStats, read_ambient
+from .transcript_hygiene import is_noise_or_filler_transcript, is_speakable_tts_text
 
 try:
     from ..core import barge_signal
@@ -126,6 +127,36 @@ def llm_followup_deadline_s() -> float:
     return _env_seconds(
         "LOCAL_LLM_FOLLOWUP_DEADLINE_S", _DEFAULT_FOLLOWUP_DEADLINE_S, lo=0.05, hi=60.0,
     )
+
+
+def llm_connect_timeout_s() -> float:
+    """TCP connect budget for a chat POST (default 8)."""
+    return _env_seconds("LOCAL_LLM_CONNECT_S", 8.0, lo=0.3, hi=30.0)
+
+
+def llm_httpx_timeout() -> httpx.Timeout:
+    """Split connect/read timeout. Wall-clock SSE deadlines still apply."""
+    return httpx.Timeout(
+        connect=llm_connect_timeout_s(),
+        read=60.0,
+        write=10.0,
+        pool=5.0,
+    )
+
+
+def _preview_transcript(text: str, limit: int = 12) -> str:
+    t = (text or "").replace("\n", " ").strip()
+    if len(t) <= limit:
+        return t
+    return t[:limit] + "…"
+
+
+def _header_get(response, name: str) -> str:
+    hdrs = getattr(response, "headers", None) or {}
+    try:
+        return str(hdrs.get(name) or hdrs.get(name.title()) or "").strip()
+    except Exception:
+        return ""
 
 
 def _fmt_sse_t(value: float | None) -> str:
@@ -347,20 +378,40 @@ class SentenceChunker:
         return res
 
 
+def _ms(value: float | None) -> str:
+    if value is None:
+        return "-"
+    return str(int(round(value * 1000.0)))
+
+
 class TurnLatency:
     """Wall-clock stages from speech-end (turn start) to first TTS audio.
 
     Journal lines are greppable as ``Local pipeline latency: stage=…`` and
-    never include URLs, hosts, or secrets.
+    never include URLs, hosts, or secrets. Issue #155 adds one structured
+    ``Local pipeline turn`` summary line per turn.
     """
 
-    def __init__(self, now: Callable[[], float]) -> None:
+    def __init__(self, now: Callable[[], float], turn_id: int = 0) -> None:
         self._now = now
+        self.turn_id = int(turn_id)
         self.t0 = now()
         self.stt_s: Optional[float] = None
         self.stt_backend: Optional[str] = None
+        self.llm_headers_s: Optional[float] = None
         self.llm_ttft_s: Optional[float] = None
+        self.llm_total_s: Optional[float] = None
+        self.llm_model_id: str = "-"
+        self.retry: int = 0
+        self.stall_s: Optional[float] = None
         self.tts_first_s: Optional[float] = None
+        self.play_start: Optional[float] = None
+        self.synth_ms: list[int] = []
+        self.audio_s: list[float] = []
+        self.tts_engine: str = "-"
+        self.tts_voice: str = "-"
+        self.tts_seed: str = "-"
+        self.preview: str = ""
 
     def mark_stt(self, backend: str) -> None:
         self.stt_s = self._now() - self.t0
@@ -370,19 +421,35 @@ class TurnLatency:
             self.stt_s, backend, remote_stt.backend_label(backend),
         )
 
+    def mark_llm_headers(self) -> None:
+        if self.llm_headers_s is None:
+            self.llm_headers_s = self._now() - self.t0
+
     def mark_llm_ttft(self) -> None:
         if self.llm_ttft_s is not None:
             return
         self.llm_ttft_s = self._now() - self.t0
+        if self.llm_headers_s is not None:
+            self.stall_s = max(0.0, self.llm_ttft_s - self.llm_headers_s)
         logger.info(
             "Local pipeline latency: stage=llm_ttft elapsed=%.2fs",
             self.llm_ttft_s,
         )
 
+    def mark_llm_total(self) -> None:
+        self.llm_total_s = self._now() - self.t0
+        if self.stall_s is None:
+            if self.llm_ttft_s is None:
+                self.stall_s = self.llm_total_s
+            elif self.llm_headers_s is not None:
+                self.stall_s = max(0.0, self.llm_ttft_s - self.llm_headers_s)
+
     def mark_tts_first(self) -> None:
         if self.tts_first_s is not None:
             return
         self.tts_first_s = self._now() - self.t0
+        if self.play_start is None:
+            self.play_start = self._now()
         logger.info(
             "Local pipeline latency: stage=tts_first_chunk elapsed=%.2fs "
             "stt=%s llm_ttft=%s backend=%s",
@@ -390,6 +457,44 @@ class TurnLatency:
             f"{self.stt_s:.2f}s" if self.stt_s is not None else "n/a",
             f"{self.llm_ttft_s:.2f}s" if self.llm_ttft_s is not None else "n/a",
             self.stt_backend or "n/a",
+        )
+
+    def note_sentence(self, *, synth_ms: float, audio_s: float,
+                      engine: str = "", voice: str = "", seed=None) -> None:
+        self.synth_ms.append(int(round(synth_ms)))
+        self.audio_s.append(float(audio_s))
+        if engine:
+            self.tts_engine = str(engine)
+        if voice:
+            self.tts_voice = str(voice)
+        if seed is not None and seed != "":
+            self.tts_seed = str(seed)
+
+    def emit(self) -> None:
+        synth = ",".join(str(v) for v in self.synth_ms) if self.synth_ms else "-"
+        audio = ",".join(f"{v:.2f}" for v in self.audio_s) if self.audio_s else "-"
+        logger.info(
+            "Local pipeline turn turn_id=%s t_speech_end=%.3f stt_ms=%s "
+            "backend=%s llm_headers_ms=%s llm_ttft_ms=%s llm_total_ms=%s "
+            "model_id=%s retry=%d stall_ms=%s synth_ms=%s audio_s=%s "
+            "play_start=%s tts=%s voice=%s seed=%s preview=%s",
+            self.turn_id,
+            self.t0,
+            _ms(self.stt_s),
+            self.stt_backend or "-",
+            _ms(self.llm_headers_s),
+            _ms(self.llm_ttft_s),
+            _ms(self.llm_total_s),
+            self.llm_model_id or "-",
+            self.retry,
+            _ms(self.stall_s),
+            synth,
+            audio,
+            f"{self.play_start:.3f}" if self.play_start is not None else "-",
+            self.tts_engine,
+            self.tts_voice,
+            self.tts_seed,
+            self.preview or "-",
         )
 
 
@@ -607,6 +712,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._clear_queue = self._drain_output_queue
         self._current_turn_task: Optional[asyncio.Task[None]] = None
         self._turn_lat: Optional[TurnLatency] = None
+        self._turn_seq = 0
         self._last_stt_backend: Optional[str] = None
         self._stt_flight_task: Optional[asyncio.Task] = None
         self._stt_flight_seq = 0
@@ -659,9 +765,7 @@ class LocalPipelineHandler(ConversationHandler):
             # Live auto/remote chat does not use tiny.en (issue #147).
             onboard_stt.warm_in_background()
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
-            self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=10.0)
-            )
+            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
 
     async def shutdown(self) -> None:
         """Shut down the local pipeline handler."""
@@ -932,7 +1036,8 @@ class LocalPipelineHandler(ConversationHandler):
                 pass
 
     def _begin_turn_latency(self) -> TurnLatency:
-        self._turn_lat = TurnLatency(self._now)
+        self._turn_seq = int(getattr(self, "_turn_seq", 0) or 0) + 1
+        self._turn_lat = TurnLatency(self._now, turn_id=self._turn_seq)
         return self._turn_lat
 
     def _start_audio_turn(self, audio_bytes: bytes, stats: Optional[UtteranceStats]) -> None:
@@ -1060,6 +1165,12 @@ class LocalPipelineHandler(ConversationHandler):
                     len(audio_bytes) / 32000.0,
                 )
                 return
+            if is_noise_or_filler_transcript(transcript):
+                logger.info(
+                    "Local pipeline: STT noise/filler (chars=%d); skipping turn",
+                    len(transcript.strip()),
+                )
+                return
 
             self._turn_transcribed = True
             await self._respond_to_transcript(transcript, _wrapped=True)
@@ -1076,7 +1187,13 @@ class LocalPipelineHandler(ConversationHandler):
         """Log + record the user's words, then LLM -> streaming TTS."""
         try:
             transcript = transcript.strip()
-            logger.info("Local pipeline user transcript: %r", transcript)
+            if is_noise_or_filler_transcript(transcript):
+                logger.info(
+                    "Local pipeline: dropped noise/filler transcript (chars=%d)",
+                    len(transcript),
+                )
+                return
+            logger.info("Local pipeline user transcript chars=%d", len(transcript))
 
             mark_conversation_activity()
             await self.output_queue.put(AdditionalOutputs({"role": "user", "content": transcript}))
@@ -1505,6 +1622,11 @@ class LocalPipelineHandler(ConversationHandler):
                     nbytes += len(str(line).encode("utf-8", "replace"))
                 if t_first_frame is None:
                     t_first_frame = time.monotonic() - started
+                    if self._turn_lat is not None:
+                        self._turn_lat.mark_llm_headers()
+                        mid = _header_get(response, "x-litellm-model-id")
+                        if mid:
+                            self._turn_lat.llm_model_id = mid
 
                 if not line:
                     continue
@@ -1549,6 +1671,8 @@ class LocalPipelineHandler(ConversationHandler):
                 remaining = chunker.flush()
                 if remaining:
                     await sentence_queue.put(remaining)
+            if self._turn_lat is not None:
+                self._turn_lat.mark_llm_total()
             logger.info(
                 "LLM stream chunks=%d bytes=%d keepalives=%d reasoning=%s "
                 "t_first_frame=%s t_first_content=%s finish_reason=%s deadline=%s",
@@ -1571,10 +1695,11 @@ class LocalPipelineHandler(ConversationHandler):
             "Local pipeline: _run_llm_and_tts starting (chars=%d, model=%s)",
             len(user_text or ""), self._llm_model,
         )
+        if self._turn_lat is None:
+            self._begin_turn_latency()
+        self._turn_lat.preview = _preview_transcript(user_text)
         if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
-            self._http_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=10.0)
-            )
+            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
 
         payload = self._llm_request_payload(user_text)
 
@@ -1616,7 +1741,8 @@ class LocalPipelineHandler(ConversationHandler):
                 for attempt in range(1, max_attempts + 1):
                     try:
                         async with self._http_client.stream(
-                            "POST", self._llm_url, headers=llm_headers, json=payload, timeout=60.0
+                            "POST", self._llm_url, headers=llm_headers, json=payload,
+                            timeout=llm_httpx_timeout(),
                         ) as response:
                             if response.status_code != 200:
                                 err_body = await response.aread()
@@ -1636,7 +1762,20 @@ class LocalPipelineHandler(ConversationHandler):
                         # Do not retry: keep-alives would just burn another budget.
                         first_deadline = e
                         break
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                        if self._turn_lat is not None:
+                            self._turn_lat.retry += 1
+                        logger.warning(
+                            "Local pipeline LLM (%s) connect attempt %d/%d failed: %s",
+                            model_candidate, attempt, max_attempts, type(e).__name__,
+                        )
+                        if attempt == max_attempts:
+                            first_deadline = LlmStreamDeadline("connect")
+                            break
+                        continue
                     except (httpx.HTTPError, RuntimeError) as e:
+                        if self._turn_lat is not None:
+                            self._turn_lat.retry += 1
                         if assistant_tokens or (attempt == max_attempts and model_candidate == models_to_try[-1]):
                             raise
                         logger.warning(
@@ -1657,13 +1796,13 @@ class LocalPipelineHandler(ConversationHandler):
                     tool_choice="none",
                 )
                 follow["model"] = payload.get("model") or self._llm_model
-                # Groq gpt-oss HarmonyError if tools are dropped while the
-                # messages still carry the assistant tool call + results.
+                # HarmonyError if tools are dropped while the messages
+                # still carry the assistant tool call + results.
                 for follow_attempt in (1, 2):
                     try:
                         async with self._http_client.stream(
                             "POST", self._llm_url, headers=llm_headers,
-                            json=follow, timeout=60.0,
+                            json=follow, timeout=llm_httpx_timeout(),
                         ) as response:
                             if response.status_code != 200:
                                 err_body = await response.aread()
@@ -1725,6 +1864,10 @@ class LocalPipelineHandler(ConversationHandler):
             _mode_tool.flush_deferred_mode_writes()
         finally:
             _mode_tool.defer_mode_writes(False)
+            if self._turn_lat is not None:
+                if self._turn_lat.llm_total_s is None:
+                    self._turn_lat.mark_llm_total()
+                self._turn_lat.emit()
 
         if not self._is_current_gen(gen):
             return
@@ -1809,7 +1952,7 @@ class LocalPipelineHandler(ConversationHandler):
         parks F5 for a minute, so a powered-off GPU PC costs one timeout.
         """
         sentence = normalize_tts_text(sentence)
-        if not sentence:
+        if not sentence or not is_speakable_tts_text(sentence):
             return
         targets = speech_targets(
             pipeline_map.current_pipeline(), self._default_speech_target(), self._f5_health,
@@ -1817,7 +1960,18 @@ class LocalPipelineHandler(ConversationHandler):
         last_exc: Optional[BaseException] = None
         for i, target in enumerate(targets):
             try:
+                t_synth = self._now()
                 await self._stream_tts_to(sentence, gen, target)
+                if self._turn_lat is not None:
+                    play_sr = target.sample_rate or self.SAMPLE_RATE
+                    samples = float(getattr(self, "_tts_play_samples", 0) or 0)
+                    self._turn_lat.note_sentence(
+                        synth_ms=(self._now() - t_synth) * 1000.0,
+                        audio_s=samples / float(play_sr or self.SAMPLE_RATE),
+                        engine=target.provider,
+                        voice=target.voice or "",
+                        seed=target.seed,
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception as e:

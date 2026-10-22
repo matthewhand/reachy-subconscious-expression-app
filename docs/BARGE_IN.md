@@ -42,9 +42,9 @@ The pipeline also reports barge activity to `core/barge_signal.py`:
 | Variable | Default | Meaning |
 |---|---|---|
 | `REACHY_BARGE_ENABLED` | `1` | `0` = legacy: every utterance interrupts immediately |
-| `REACHY_BARGE_MIN_MS` | `700` | minimum utterance length (ms) that may interrupt |
+| `REACHY_BARGE_MIN_MS` | `1000` | minimum utterance length (ms) that may interrupt |
 | `REACHY_BARGE_MIN_WORDS` | `2` | minimum transcript words to interrupt |
-| `REACHY_BARGE_MARGIN_DB` | `6` | interrupt only if speech is this many dB above ambient |
+| `REACHY_BARGE_MARGIN_DB` | `8` | interrupt only if speech is this many dB above ambient |
 | `REACHY_BARGE_TTS_EXTRA_DB` | `6` | extra dB required while Reachy's audio is playing (also used for 30 s capped clips) |
 | `REACHY_BARGE_DEBOUNCE_S` | `2.0` | at most one accepted interruption per window |
 | `REACHY_BARGE_MERGE_S` | `1.5` | merge into the previous utterance if it starts within this gap, that one has no transcript yet, and it was shorter than `REACHY_BARGE_MERGE_MAX_FIRST_S` |

@@ -182,12 +182,12 @@ def _look_ahead_upright(reachy, *, keep_body_yaw: bool = False) -> None:
     from reachy_mini import INIT_HEAD_POSE
     kw = {"head": INIT_HEAD_POSE,
           "body_yaw": None if keep_body_yaw else 0.0, "duration": 2.0}
-    if antenna_mod.enabled():
+    if antenna_mod.allow_writes():
         kw["antennas"] = list(_INIT_ANTENNAS)
     try:
         reachy.goto_target(**kw)
     except TypeError:
-        if antenna_mod.enabled():
+        if antenna_mod.allow_writes():
             reachy.goto_target(
                 INIT_HEAD_POSE, antennas=list(_INIT_ANTENNAS), duration=2.0)
         else:
@@ -230,7 +230,7 @@ def _safe_wake_up(reachy, *, keep_body_yaw: bool = False) -> None:
             )
     finally:
         try:
-            if not antenna_mod.enabled():
+            if not antenna_mod.allow_writes():
                 antenna_mod.release_antennas(reachy)
         except Exception:
             log.debug("antenna torque off after wake failed (non-fatal)",
@@ -1231,6 +1231,7 @@ class SubconsciousService:
                             # antenna: forget the current choice so the next
                             # idle stretch re-randomises which ear leans in.
                             antenna_listener.reset()
+                            self._antenna_rested = False
                         else:
                             # M69 — antenna-listening idle animation. Only while
                             # motors are awake, the toggle is on (default), and
@@ -1295,6 +1296,16 @@ class SubconsciousService:
                                         near = True
                                 antenna_interval = antenna_mod.poll_interval_s(
                                     near_target=near)
+                                self._antenna_rested = False
+                            elif (
+                                not motors_at_rest
+                                and antenna_mod.should_release_at_rest(playing=False)
+                                and not getattr(self, "_antenna_rested", False)
+                            ):
+                                # Issue #155 — torque off only at rest, not
+                                # after every enable_motors / wake_up.
+                                antenna_mod.release_antennas(reachy)
+                                self._antenna_rested = True
                             # M87 — time-based micro-expression. Only while
                             # motors are awake (off when asleep); the emitter
                             # itself enforces the conversation gate, the M86.1

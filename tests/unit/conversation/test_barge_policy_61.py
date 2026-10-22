@@ -28,8 +28,8 @@ def test_level_is_normalised_speech_rms():
 def test_thresholds_follow_ambient_margins(pol):
     stt, barge, strict = pol.thresholds(0.02)
     assert stt == pytest.approx(0.02)
-    assert barge == pytest.approx(0.02 * bp.db_gain(6))
-    assert strict == pytest.approx(0.02 * bp.db_gain(12))
+    assert barge == pytest.approx(0.02 * bp.db_gain(8))
+    assert strict == pytest.approx(0.02 * bp.db_gain(14))
 
 
 def test_idle_quiet_utterance_skips_stt(pol):
@@ -68,7 +68,7 @@ def test_tts_playing_needs_the_stricter_threshold(pol):
                       last_barge_ts=0).action == bp.CANDIDATE
     d = pol.decide(st(0.06, 1.5, tts=True), busy=True, ambient=None, now=10, last_barge_ts=0)
     assert (d.action, d.reason) == (bp.SKIP, "quiet-while-speaking")
-    assert pol.decide(st(0.1, 1.5, tts=True), busy=True, ambient=None, now=10,
+    assert pol.decide(st(0.12, 1.5, tts=True), busy=True, ambient=None, now=10,
                       last_barge_ts=0).action == bp.CANDIDATE
 
 
@@ -111,7 +111,7 @@ def test_env_knobs(monkeypatch):
     monkeypatch.setenv("REACHY_BARGE_ENABLED", "0")
     monkeypatch.setenv("REACHY_BARGE_MARGIN_DB", "bogus")
     c = bp.BargeConfig.from_env()
-    assert (c.min_ms, c.min_words, c.debounce_s, c.enabled, c.margin_db) == (900, 3, 5, False, 6.0)
+    assert (c.min_ms, c.min_words, c.debounce_s, c.enabled, c.margin_db) == (900, 3, 5, False, 8.0)
 
 
 def test_merged_stats_combine():
