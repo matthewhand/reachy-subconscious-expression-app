@@ -70,6 +70,50 @@ def motion_only_copy(desire):
     return desire
 
 
+def _anim_gate_open() -> bool:
+    """True when a subconscious animation may run (engaged + tracker lock)."""
+    try:
+        from ..guardian.orchestrator import live_guardian
+        g = live_guardian()
+        if g is None:
+            return False
+        return bool(g.anim_gate().allow)
+    except Exception:
+        return False
+
+
+def _begin_anim_handoff(desire) -> object | None:
+    """Pause tracking for this ambient desire; None if not handed off."""
+    if getattr(desire, "source", None) != "ambient":
+        return None
+    try:
+        from ..guardian.orchestrator import live_guardian
+        g = live_guardian()
+        if g is None:
+            return None
+        snap = g.anim_gate()
+        dur = float(getattr(desire, "duration_hint_s", 2.0) or 2.0)
+        if g._anim_handoff.start(dur, snap):
+            return g
+    except Exception:
+        log.debug("anim-handoff start failed", exc_info=True)
+    return None
+
+
+def _end_anim_handoff(owner, *, abort: str | None = None) -> None:
+    if owner is None:
+        return
+    try:
+        if abort:
+            owner._anim_handoff.abort(abort)
+            return
+        owner._anim_handoff.finish()
+        now = time.monotonic()
+        owner._tracker.pause(now, actual=owner._chat_track_actual_pose())
+    except Exception:
+        log.debug("anim-handoff finish failed", exc_info=True)
+
+
 # Idle motor-sleep window. Tuned conservative: long enough that conversational
 # back-and-forth doesn't disengage between turns, short enough that the robot
 # doesn't sit energized while no work is happening.
@@ -930,6 +974,7 @@ class SubconsciousService:
                             engaged_fn=lambda: (
                                 conversation_activity_age_s() < CONV_NAP_GRACE_S
                             ),
+                            anim_gate_fn=_anim_gate_open,
                             word_threshold=EXPRESS_WORD_THRESHOLD,
                         )
                         expression_llm.start()
@@ -978,6 +1023,7 @@ class SubconsciousService:
                     now=time.monotonic,
                     engaged_fn=lambda: (
                         conversation_activity_age_s() < CONV_NAP_GRACE_S
+                        and _anim_gate_open()
                     ),
                     # M86.1 suppress OR M86.2 motor-pause — either stands the
                     # micro-expression down so it never enqueues a desire that
@@ -1207,6 +1253,17 @@ class SubconsciousService:
                                         desire_motor_paused = True
                                         motor_writing = False
                                         self._motor_busy_event.clear()
+                                handoff_owner = None
+                                if (motor_writing
+                                        and getattr(d, "source", None) == "ambient"):
+                                    if not _anim_gate_open():
+                                        log.info(
+                                            "anim-handoff: drop stale ambient "
+                                            "desire (gate closed)")
+                                        if motor_writing:
+                                            self._motor_busy_event.clear()
+                                        continue
+                                    handoff_owner = _begin_anim_handoff(d)
                                 try:
                                     execute_desire(
                                         d, reachy, self.registry,
@@ -1218,6 +1275,10 @@ class SubconsciousService:
                                 except Exception:
                                     log.exception("execute_desire raised; continuing")
                                 finally:
+                                    abort = None
+                                    if self._estop_latched or self._kill_motors.is_set():
+                                        abort = "estop"
+                                    _end_anim_handoff(handoff_owner, abort=abort)
                                     if motor_writing:
                                         self._motor_busy_event.clear()
                             last_activity_ts = time.monotonic()

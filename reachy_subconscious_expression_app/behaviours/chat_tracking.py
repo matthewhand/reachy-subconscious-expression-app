@@ -328,6 +328,8 @@ class ChatTracker:
         self._sent_body: Optional[float] = None
         self._sent_pose: Optional[tuple[float, float, float]] = None
         self._body_engaged = False
+        self.lock_since = None
+        self.lock_error_deg = float("inf")
 
     def _min_change(self) -> float:
         """Send-deadband (deg): the env knob when set, else the class default."""
@@ -365,6 +367,50 @@ class ChatTracker:
         """Off neutral (a release / return-to-neutral is owed)."""
         return (abs(self.body) > 0.1 or abs(self.gaze) > 0.1
                 or abs(self.pitch) > 0.1)
+
+    def target_error_deg(self, target: Target) -> float:
+        yaw = abs(-target.nx * self.hfov / 2.0)
+        pitch = abs(target.ny * self.vfov / 2.0)
+        return (yaw * yaw + pitch * pitch) ** 0.5
+
+    def lock_held_s(self, now: float) -> float:
+        if self.lock_since is None:
+            return 0.0
+        return max(0.0, float(now) - self.lock_since)
+
+    def is_locked(self, now: float, hold_s: Optional[float] = None,
+                  err_deg: Optional[float] = None) -> bool:
+        try:
+            from ..expression.anim_handoff import lock_err_deg, lock_hold_s
+            hold = lock_hold_s() if hold_s is None else hold_s
+            err = lock_err_deg() if err_deg is None else err_deg
+        except Exception:
+            hold = 1.5 if hold_s is None else hold_s
+            err = 8.0 if err_deg is None else err_deg
+        return (self.lock_since is not None
+                and self.lock_held_s(now) >= hold
+                and self.lock_error_deg <= err)
+
+    def observe(self, target: Optional[Target], now: float):
+        """Update lock / last-seen from vision without commanding motors."""
+        if target is None:
+            self.lock_since = None
+            self.lock_error_deg = float("inf")
+            return None
+        err = self.target_error_deg(target)
+        self.lock_error_deg = err
+        self.last_seen = now
+        try:
+            from ..expression.anim_handoff import lock_err_deg
+            lim = lock_err_deg()
+        except Exception:
+            lim = 8.0
+        if err <= lim:
+            if self.lock_since is None:
+                self.lock_since = now
+        else:
+            self.lock_since = None
+        return None
 
     def pause(self, now: float,
               actual: Optional[Sequence[float]] = None) -> None:
@@ -432,6 +478,7 @@ class ChatTracker:
             self._rate.mark(now)
             return self._cmd("resync")
         if target is None:
+            self.observe(None, now)
             if self.last_seen is None or now - self.last_seen < self.LOST_TIMEOUT_S:
                 return None
             if not self.engaged:
@@ -448,6 +495,7 @@ class ChatTracker:
             return self._cmd("lost->neutral", duration=1.0)
 
         self.last_seen = now
+        self.observe(target, now)
         old = (self.body, self.gaze, self.pitch)
         yaw_err = -target.nx * self.hfov / 2.0          # right of centre -> turn right (-)
         pitch_err = target.ny * self.vfov / 2.0         # below centre -> look down (+)

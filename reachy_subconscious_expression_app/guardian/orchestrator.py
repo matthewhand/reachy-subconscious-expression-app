@@ -497,9 +497,11 @@ class Guardian:
         # body (large offsets) + head (fine) at the person. Pure controller in
         # behaviours/chat_tracking; paused while a gesture owns the motors.
         from ..behaviours.chat_tracking import ChatTracker
+        from ..expression.anim_handoff import AnimHandoff
         self._tracker = ChatTracker()
         self._track_hold_until = 0.0
         self._wave_last_sample = (None, 0, 0)   # (keypoints, w, h) of last wave frame
+        self._anim_handoff = AnimHandoff()
 
         # Statue (issue #48 amendment): the waiting posture. Motors up and
         # still, no chat, camera wave detector running AND the wake-word
@@ -2277,6 +2279,10 @@ class Guardian:
         reuses Sleep's full rest without locking).
         """
         with self._lifecycle_lock:
+            try:
+                self._anim_handoff.abort("sleep")
+            except Exception:
+                log.debug("anim-handoff abort on sleep failed", exc_info=True)
             if self.state.current == State.SLEEPING:
                 log.info("sleep: already SLEEPING")
                 # Sleep lock (docs/SLEEP_LOCK.md): an explicit sleep while
@@ -5253,6 +5259,32 @@ class Guardian:
             pass
         return self.CHAT_TRACK_INTERVAL_S
 
+    def anim_gate(self):
+        """Engaged + lock-on snapshot for subconscious animations."""
+        from ..expression.anim_handoff import evaluate_gate, user_turn_age_s
+        now = time.monotonic()
+        chat = bool(self._chat_active())
+        speaking = self.state.current == State.SPEAKING
+        if not speaking:
+            try:
+                snap = live_contracts.read_guardian_state() or {}
+                speaking = str(snap.get("state") or "").upper() == "SPEAKING"
+            except Exception:
+                speaking = False
+        return evaluate_gate(
+            chat_active=chat,
+            user_turn_age_s=user_turn_age_s(),
+            speaking=speaking,
+            statue=bool(self._statue),
+            sleeping=self.state.current == State.SLEEPING,
+            idle=(self.state.current == State.IDLE and not chat
+                  and not self._statue),
+            wave_sampling=bool(self._statue) or (
+                not chat and self._wave_eligible()),
+            lock_held_s=self._tracker.lock_held_s(now),
+            lock_error_deg=self._tracker.lock_error_deg,
+        )
+
     def _chat_track_eligible(self) -> bool:
         from ..behaviours import chat_tracking
         return (self._reachy is not None
@@ -5315,6 +5347,10 @@ class Guardian:
     def _chat_track_tick(self, now: float | None = None) -> str:
         from ..behaviours.chat_tracking import target_from_keypoints
         now = time.monotonic() if now is None else now
+        if self._anim_handoff.motors_paused(now):
+            kps, w, h = self._chat_track_grab()
+            self._tracker.observe(target_from_keypoints(kps, w, h), now)
+            return "paused"
         if self._subconscious_motor_busy.is_set():
             self._tracker.pause(now, actual=self._chat_track_actual_pose())
             return "busy"
@@ -6065,6 +6101,10 @@ class Guardian:
             except Exception:
                 log.debug("statue: IDLE normalise failed", exc_info=True)
         self._statue = True
+        try:
+            self._anim_handoff.abort("statue")
+        except Exception:
+            log.debug("anim-handoff abort on statue failed", exc_info=True)
         self._prepare_statue_budget()
         self._idle.reset()
         self._arm_wake_word()
@@ -7565,6 +7605,10 @@ class Guardian:
         ok = False
         # 1) Freeze all motor-writing paths (patrol antennas, pans, finally).
         self._motor_estop.set()
+        try:
+            self._anim_handoff.abort("estop")
+        except Exception:
+            log.debug("anim-handoff abort on e-stop failed", exc_info=True)
         # …and persist it so a guardian restart / reboot keeps it latched.
         estop_latch.latch(reason=f"kill_motors:{reason}")
         # E-stop excludes Statue (no wave/wake-word chat while frozen).
