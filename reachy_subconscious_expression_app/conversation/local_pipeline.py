@@ -1037,6 +1037,7 @@ class LocalPipelineHandler(ConversationHandler):
         next loop tick to catch anything already in flight."""
         self._turn_gen += 1
         self._tts_play_until = 0.0
+        self._set_reply_playback(False)
         if barge_signal is not None:
             barge_signal.note_turn_cancelled()
         task = self._current_turn_task
@@ -2094,6 +2095,7 @@ class LocalPipelineHandler(ConversationHandler):
                 if self._turn_lat.llm_total_s is None:
                     self._turn_lat.mark_llm_total()
                 self._turn_lat.emit()
+            self._set_reply_playback(False)
 
         if not self._is_current_gen(gen):
             return False

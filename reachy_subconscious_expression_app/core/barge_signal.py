@@ -29,6 +29,8 @@ _events: deque[tuple[float, str]] = deque(maxlen=256)
 _cancel_gen = 0
 _own_speech_until = 0.0
 _reply_playback = False
+_reply_playback_since = 0.0
+_REPLY_PLAYBACK_MAX_S = 60.0
 _OWN_SPEECH_SLACK_S = 0.3
 
 
@@ -120,20 +122,29 @@ def own_speech_playing(now: float | None = None) -> bool:
 
 def set_reply_playback(active: bool) -> None:
     """Latch / release chat-reply TTS playback (set around queued audio)."""
-    global _reply_playback
+    global _reply_playback, _reply_playback_since
     with _lock:
         _reply_playback = bool(active)
+        if active:
+            _reply_playback_since = time.monotonic()
 
 
-def reply_playback_active() -> bool:
+def reply_playback_active(now: float | None = None) -> bool:
+    """True while latched; self-expires after _REPLY_PLAYBACK_MAX_S so a
+    missed release can never block sleep forever."""
+    global _reply_playback
+    t = time.monotonic() if now is None else now
     with _lock:
+        if _reply_playback and t - _reply_playback_since > _REPLY_PLAYBACK_MAX_S:
+            _reply_playback = False
         return _reply_playback
 
 
 def reset_for_tests() -> None:
-    global _cancel_gen, _own_speech_until, _reply_playback
+    global _cancel_gen, _own_speech_until, _reply_playback, _reply_playback_since
     with _lock:
         _events.clear()
         _cancel_gen = 0
         _own_speech_until = 0.0
         _reply_playback = False
+        _reply_playback_since = 0.0
