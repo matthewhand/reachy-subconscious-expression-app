@@ -64,6 +64,52 @@ from . import noise_wake as _noise_wake
 from . import voice_release as _voice_release
 from ..wakewords.registry import DEFAULT_WAKE
 
+# How the robot last left SLEEPING. Exposed on /state as guardian.wake_origin.
+WAKE_ORIGIN_NOISE = "noise"
+WAKE_ORIGIN_WAKE_WORD = "wake_word"
+WAKE_ORIGIN_WAVE = "wave"
+WAKE_ORIGIN_WEB_UI = "web_ui"
+WAKE_ORIGIN_SCHEDULE = "schedule"
+WAKE_ORIGIN_BOOT = "boot"
+DEFAULT_NOISE_WAKE_RETURN_S = 45.0
+DEFAULT_NOISE_PERSON_AGGRESSIVE_S = 60.0
+
+_ENGAGE_KINDS = frozenset({
+    "chat", "chat_turn", "transcript", "wake_word", "wakeword", "web_ui",
+})
+
+
+def classify_wake_origin(reason: str, *, deliberate: bool = False) -> str:
+    """Map a leave-SLEEPING reason to a stable origin label."""
+    r = (reason or "").strip().lower()
+    if r.startswith("noise") or ":noise" in r:
+        return WAKE_ORIGIN_NOISE
+    if "wakeword" in r or r.startswith("voice-release"):
+        return WAKE_ORIGIN_WAKE_WORD
+    if r == "wave" or r.startswith("wave:") or r.endswith(":wave"):
+        return WAKE_ORIGIN_WAVE
+    if "schedule" in r:
+        return WAKE_ORIGIN_SCHEDULE
+    if r == "boot" or r.startswith("boot:"):
+        return WAKE_ORIGIN_BOOT
+    if deliberate or r.startswith("request:") or r.startswith("webui") or r in (
+        "manual", "ha", "homeassistant", "web",
+    ):
+        return WAKE_ORIGIN_WEB_UI
+    return WAKE_ORIGIN_WAKE_WORD
+
+
+def note_user_engagement(kind: str = "chat") -> None:
+    """Best-effort: a real chat turn / wake word resets the return-to-sleep clock."""
+    g = live_guardian()
+    if g is None:
+        return
+    try:
+        g.note_engagement(kind)
+    except Exception:
+        log.debug("note_user_engagement failed", exc_info=True)
+
+
 # S3 — re-exports from sub-modules (all public + private names tests reference)
 from .conscious_hook import ConsciousHook, SystemdConsciousHook  # noqa: F401
 from .guard_config import (  # noqa: F401
@@ -341,6 +387,15 @@ def _unregister_live(g) -> None:
 class Guardian:
     """Lifecycle orchestrator. Lives as long as the app runs."""
 
+    _wake_origin: str | None = None
+    _wake_return_upgraded: bool = False
+    _last_person_seen_mono: float | None = None
+    _vision_watch_start: float | None = None
+    _vision_tick_mono: float | None = None
+    _vision_ok: bool = False
+    _vision_error_logged: bool = False
+    VISION_STALE_S = 20.0
+
     def __init__(
         self,
         state: StateMachine | None = None,
@@ -447,16 +502,28 @@ class Guardian:
         self._wave_last_sample = (None, 0, 0)   # (keypoints, w, h) of last wave frame
 
         # Statue (issue #48 amendment): the waiting posture. Motors up and
-        # still, no chat, no idle animations / idle->sleep, camera wave
-        # detector running AND the wake-word armed. A wave or a wake-word
-        # leaves Statue (greet + chat); when the chat ends the guardian goes
-        # back to Statue. ``_statue`` = in Statue right now; ``_wait_in_statue``
-        # = Statue is the home posture to return to (boot mode 'statue' or the
-        # WebUI Statue pad). Cleared by Sleep / Guard / e-stop (``_statue``)
-        # and by an explicit body-only wake (both).
+        # still, no chat, camera wave detector running AND the wake-word
+        # armed. A wave or a wake-word leaves Statue (greet + chat); when
+        # the chat ends the guardian goes back to Statue. The return-to-sleep
+        # timer still applies (noise origin is short; wake-word / Wake is
+        # the idle window). ``_statue`` = in Statue right now;
+        # ``_wait_in_statue`` = Statue is the home posture to return to
+        # (boot mode 'statue' or the WebUI Statue pad). Cleared by Sleep /
+        # Guard / e-stop (``_statue``) and by an explicit body-only wake (both).
         self._statue = False
         self._wait_in_statue = False
         self._statue_left_ts = 0.0
+        # Last leave-SLEEPING cause. Noise stays noise across a following
+        # wave; a real chat turn or wake word upgrades the timer only.
+        self._wake_origin: str | None = None
+        self._wake_return_upgraded = False
+        # Face/person last seen (wave-sampling + chat tracking). None until a
+        # successful vision tick; a camera/estimator error leaves these alone
+        # and does not count as "nobody there".
+        self._last_person_seen_mono: float | None = None
+        self._vision_watch_start: float | None = None
+        self._vision_ok: bool = False
+        self._vision_error_logged: bool = False
         # Chat volume (issue #48 / #53): every chat entry forces the speaker to
         # 100%; the pre-chat level is restored when the chat ends. Generation
         # token invalidates orphan re-assert threads from a prior chat.
@@ -1193,6 +1260,200 @@ class Guardian:
             log.debug("idle_sleep_s user setting read failed", exc_info=True)
         return float(self.t_idle_sleep_s)
 
+    @property
+    def wake_origin(self) -> str | None:
+        return self._wake_origin
+
+    def _record_wake_origin(self, reason: str, *,
+                            deliberate: bool = False) -> None:
+        """Stamp how we left SLEEPING and start the return-to-sleep clock."""
+        self._wake_origin = classify_wake_origin(reason, deliberate=deliberate)
+        self._wake_return_upgraded = False
+        self._last_person_seen_mono = None
+        self._vision_watch_start = None
+        self._vision_tick_mono = None
+        try:
+            self.touch_activity()
+        except Exception:
+            log.debug("touch_activity on wake origin failed", exc_info=True)
+
+    def _noise_wake_return_s(self) -> float:
+        try:
+            from ..core import user_settings
+            v = user_settings.get("noise_wake_return_s")
+            if v is not None:
+                return float(v)
+        except Exception:
+            log.debug("noise_wake_return_s user setting read failed",
+                      exc_info=True)
+        return float(DEFAULT_NOISE_WAKE_RETURN_S)
+
+    def _return_to_sleep_s(self) -> float:
+        """Seconds of no real engagement before a silent return-to-sleep."""
+        if (self._wake_origin == WAKE_ORIGIN_NOISE
+                and not self._wake_return_upgraded):
+            return self._noise_wake_return_s()
+        return self._idle_sleep_s()
+
+    def _no_person_aggressive_s(self) -> float:
+        try:
+            from ..core import user_settings
+            v = user_settings.get("no_person_aggressive_s")
+            if v is not None:
+                return float(v)
+        except Exception:
+            log.debug("no_person_aggressive_s user setting read failed",
+                      exc_info=True)
+        return float(DEFAULT_NOISE_PERSON_AGGRESSIVE_S)
+
+    @property
+    def last_person_seen(self) -> float | None:
+        """Monotonic timestamp of the last face/person, or None."""
+        return self._last_person_seen_mono
+
+    def note_person(self, seen: bool, *, vision_ok: bool = True,
+                    now: float | None = None) -> None:
+        """Record a vision tick: person present/absent, or camera/estimator fail."""
+        now = time.monotonic() if now is None else float(now)
+        self._vision_tick_mono = now
+        if not vision_ok:
+            self._vision_ok = False
+            if not self._vision_error_logged:
+                self._vision_error_logged = True
+                log.info("no-person: vision unavailable — keeping origin-based timer")
+            return
+        self._vision_ok = True
+        self._vision_error_logged = False
+        if self._vision_watch_start is None:
+            self._vision_watch_start = now
+        if seen:
+            self._last_person_seen_mono = now
+
+    def _vision_fresh(self, now: float | None = None) -> bool:
+        """True only if a camera/pose tick landed within VISION_STALE_S."""
+        if not getattr(self, "_vision_ok", False):
+            return False
+        tick = getattr(self, "_vision_tick_mono", None)
+        if tick is None:
+            return False
+        now = time.monotonic() if now is None else float(now)
+        return (now - tick) <= float(self.VISION_STALE_S)
+
+    def person_absent_s(self, now: float | None = None) -> float | None:
+        """Seconds since the last person, or since watch start if never seen.
+
+        None when vision is unavailable/errored, stale, or has never produced a tick.
+        """
+        now = time.monotonic() if now is None else float(now)
+        if not self._vision_fresh(now):
+            return None
+        if self._last_person_seen_mono is not None:
+            return max(0.0, now - self._last_person_seen_mono)
+        if self._vision_watch_start is not None:
+            return max(0.0, now - self._vision_watch_start)
+        return None
+
+    def _reply_in_flight(self) -> bool:
+        """TTS/playback or a CPU-budgeted turn — not merely LISTENING."""
+        try:
+            from ..core import barge_signal
+            if barge_signal.own_speech_playing():
+                return True
+        except Exception:
+            pass
+        try:
+            from ..core import cpu_budget
+            if cpu_budget.busy():
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _turn_blocks_sleep(self) -> bool:
+        """Block sleep only while a reply or turn is actually in flight.
+
+        An abandoned wake-word chat (thread alive, nobody talking) must still
+        time out on the idle clock. A fresh conversation heartbeat is the
+        post-chat grace so we do not sleep the instant a turn ends.
+        """
+        if self._reply_in_flight():
+            return True
+        try:
+            from ..conscious.conv_activity import conversation_activity_age_s
+            if conversation_activity_age_s() < 15.0:
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _timeout_sleep_reason(self, age: float | None = None,
+                              absent: float | None = False) -> str | None:
+        """Which return-to-sleep rule fires, or None to keep waiting.
+
+        ``absent is False`` (the default) means read :meth:`person_absent_s`.
+        Pass ``None`` to simulate a vision error / never-seen tick.
+        Activity-age read failures propagate so the inactivity loop can retry
+        without treating them as infinite idle.
+        """
+        if self._turn_blocks_sleep():
+            return None
+        if age is None:
+            age = float(self.last_user_event_age())
+        if absent is False:
+            try:
+                absent = self.person_absent_s()
+            except Exception:
+                absent = None
+            vision_ok = absent is not None
+        else:
+            vision_ok = absent is not None
+        hold = self._no_person_aggressive_s()
+        if vision_ok and absent is not None and float(absent) >= hold:
+            idle = min(float(age), float(absent) - hold)
+            if idle >= self._noise_wake_return_s():
+                return "no_person"
+            return None
+        limit = self._return_to_sleep_s()
+        if float(age) > limit:
+            return "return-to-sleep"
+        return None
+
+    def note_engagement(self, kind: str = "chat") -> None:
+        """A non-noise transcript, chat turn, or wake word: reset the clock
+        and, after a noise wake, upgrade to the longer idle window."""
+        try:
+            self.touch_activity()
+        except Exception:
+            log.debug("note_engagement touch failed", exc_info=True)
+        if (kind or "").strip().lower() in _ENGAGE_KINDS:
+            if self._wake_origin == WAKE_ORIGIN_NOISE:
+                self._wake_return_upgraded = True
+
+    def _commit_timeout_sleep(self, reason: str = "return-to-sleep") -> object:
+        """Unlocked silent sleep from the inactivity timer. Logs origin + idle."""
+        try:
+            idle_s = float(self.last_user_event_age())
+        except Exception:
+            idle_s = float("nan")
+        try:
+            absent = self.person_absent_s()
+        except Exception:
+            absent = None
+        if reason == "no_person":
+            log.info("return-to-sleep: origin=%s reason=no_person absent=%s",
+                     self._wake_origin or "unknown",
+                     "n/a" if absent is None else f"{absent:.1f}")
+        else:
+            log.info("return-to-sleep: origin=%s idle=%.1fs reason=%s",
+                     self._wake_origin or "unknown", idle_s, reason)
+        try:
+            return self.sleep(reason=reason, lock=None)
+        except TypeError:
+            try:
+                return self.sleep(reason=reason)
+            except TypeError:
+                return self.sleep(reason)
+
     # ---- voice release of a locked sleep (issue #62) ------------------------
 
     def _begin_voice_release(self, model_name: str) -> None:
@@ -1324,6 +1585,7 @@ class Guardian:
             self._boot_rest_pending = True
             self._spawn_subconscious()
             self._wait_in_statue = True
+            self._record_wake_origin(f"noise:{reason}")
             self._enter_statue(f"noise:{reason}")
             return True
 
@@ -1603,6 +1865,8 @@ class Guardian:
                 guard_yaw_extent=self._guard_yaw_extent,
                 sleep_locked=self._published_sleep_locked(),
                 motor_estop=self._motor_estop.is_set(),
+                wake_origin=self._wake_origin,
+                person_absent_s=self.person_absent_s(),
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
@@ -2141,6 +2405,8 @@ class Guardian:
             if deliberate and self._clear_sleep_lock(f"wake:{reason}"):
                 self._publish_state()
             if self.state.current != State.SLEEPING:
+                if deliberate:
+                    self.note_engagement("web_ui")
                 log.info("wake: not SLEEPING (current=%s) — ack flick for mode switch", self.state.current.value)
                 # Issue #54: a wake NEVER lifts the operator e-stop (only the
                 # enable_motors verb does). Out of a Statue rest, ask the
@@ -2162,6 +2428,7 @@ class Guardian:
                 return True
             log.info("wake: leaving SLEEPING (reason=%s, start_conv=%s)",
                      reason, start_conversation)
+            self._record_wake_origin(reason, deliberate=deliberate)
             # M89 — a genuine wake is being accepted: clear the sleep→wake
             # sensitivity curve NOW so it can't suppress the session we're about
             # to start, and so the next sleep restarts the curve fresh rather
@@ -2821,6 +3088,8 @@ class Guardian:
                 guard_tracked_label=self._guard_tracked_label,
                 guard_body_yaw=self._guard_body_yaw,
                 guard_yaw_extent=self._guard_yaw_extent,
+                wake_origin=self._wake_origin,
+                person_absent_s=self.person_absent_s(),
             )
         except Exception:
             log.debug("publish guard state failed (non-fatal)", exc_info=True)
@@ -4647,9 +4916,9 @@ class Guardian:
             self._enqueue_greet_desire(reason=f"wakeword-idle:{model_name}")
             self._start_conversation(reason=f"wakeword-idle:{model_name}")
             try:
-                self.touch_activity()
+                self.note_engagement("wake_word")
             except Exception:
-                log.exception("touch_activity failed in IDLE wake branch")
+                log.exception("note_engagement failed in IDLE wake branch")
         # else: in LISTENING/THINKING/SPEAKING/MUTED — user is mid-interaction.
         # Don't interrupt; just log. Future M11 work can decide policy.
 
@@ -4687,9 +4956,9 @@ class Guardian:
             except Exception:
                 log.debug("idle-wake animation failed (non-fatal)", exc_info=True)
         try:
-            self.touch_activity()
+            self.note_engagement("wake_word")
         except Exception:
-            log.exception("touch_activity failed in idle wake")
+            log.exception("note_engagement failed in idle wake")
 
     def _inactivity_loop(self) -> None:
         """**Inactivity timer**, not a liveness watchdog. Sleeps the system
@@ -4705,7 +4974,8 @@ class Guardian:
         """
         log.info("inactivity-timer started (T_idle_sleep=%.0fs)", self._idle_sleep_s())
         while not self._stop.is_set():
-            self._stop.wait(min(self._idle_sleep_s() / 5, 30.0))
+            threshold = self._return_to_sleep_s()
+            self._stop.wait(min(max(threshold / 5.0, 1.0), 15.0))
             if self._stop.is_set():
                 return
             # M24/bug5 — guard the loop body. touch_activity()/last_user_event_age()
@@ -4730,25 +5000,24 @@ class Guardian:
                 if self._guard_mode_active:
                     self.touch_activity()
                     continue
-                # M76: never auto-sleep mid-conversation. While the conv app is
-                # running it owns end-of-chat detection; the guardian's 5-min idle
-                # timer is just a proxy for "no interaction" and must defer. Keep
-                # the activity clock fresh so a FULL idle window elapses after the
-                # chat actually ends before we sleep (grace period).
-                if self._chat_active():
-                    self.touch_activity()
+                # A live reply / in-flight turn keeps us awake. An idle open
+                # chat does not: the clock resets only on a real chat turn
+                # (note_engagement), not on every tick and not on raw mic.
+                if self._turn_blocks_sleep():
                     continue
-                # Statue (issue #48) waits indefinitely for a wave or a
-                # wake-word: no idle animations, no idle -> sleep escalation.
-                if self._statue:
-                    self.touch_activity()
-                    continue
-                age = self.last_user_event_age()
-                if age <= self._idle_sleep_s():
+                reason = self._timeout_sleep_reason()
+                if reason is None:
                     # Active again within the window — leave idle mode if we were
                     # in it so a fresh idle window must elapse before it animates
                     # or sleeps again.
                     self._idle.reset()
+                    continue
+                # Statue used to wait indefinitely (issue #48). After a noise
+                # wake that left the robot stuck awake; it now uses the same
+                # origin-based return-to-sleep timer, silently, no idle dance.
+                # no_person is always silent (Statue, idle, or abandoned chat).
+                if self._statue or reason == "no_person":
+                    self._commit_timeout_sleep(reason)
                     continue
                 # Idle past the threshold. Hand off to the idle-mode step:
                 # default ON, it animates a while then escalates to sleep; with
@@ -4788,7 +5057,7 @@ class Guardian:
         ``idle_mode.ACTION_*`` value, or ``"autosleep"`` / ``"stay"`` on the
         idle-mode-off fallback path)."""
         return self._idle.step(now, IdleActions(
-            sleep=lambda reason: self.sleep(reason=reason),
+            sleep=self._commit_timeout_sleep,
             touch=self.touch_activity,
             arm_wake_word=self._arm_wake_word,
             animate=self._play_idle_animation,
@@ -5000,16 +5269,26 @@ class Guardian:
         """One frame -> (keypoints|None, width, height)."""
         media = getattr(self._reachy, "media", None)
         if media is None:
+            self.note_person(False, vision_ok=False)
             return None, 0, 0
         try:
             frame = media.get_frame()
         except Exception:
             log.debug("chat-track: get_frame failed", exc_info=True)
+            self.note_person(False, vision_ok=False)
             return None, 0, 0
         if frame is None or not hasattr(frame, "shape"):
+            self.note_person(False, vision_ok=False)
             return None, 0, 0
         h, w = frame.shape[:2]
-        return self._wave_estimator().primary_keypoints(frame), w, h
+        try:
+            kps = self._wave_estimator().primary_keypoints(frame)
+        except Exception:
+            log.debug("chat-track: pose failed", exc_info=True)
+            self.note_person(False, vision_ok=False)
+            return None, 0, 0
+        self.note_person(kps is not None, vision_ok=True)
+        return kps, w, h
 
     def _chat_track_actual_pose(self):
         """Live (body_yaw_deg, None, None) after a gesture, or None if unknown.
@@ -5253,13 +5532,16 @@ class Guardian:
         reachy = self._reachy
         media = getattr(reachy, "media", None) if reachy is not None else None
         if media is None:
+            self.note_person(False, vision_ok=False)
             return None
         try:
             frame = media.get_frame()
         except Exception:
             log.debug("wave-to-chat: get_frame failed", exc_info=True)
+            self.note_person(False, vision_ok=False)
             return None
         if frame is None:
+            self.note_person(False, vision_ok=False)
             return None
         now = time.monotonic() if now is None else now
         tiny = self._tiny_grey(frame)
@@ -5286,7 +5568,13 @@ class Guardian:
             if shape is not None and len(shape) >= 2:
                 self._wave_last_sample = (None, shape[1], shape[0])
             return None
-        kps = self._wave_estimator().primary_keypoints(frame)
+        try:
+            kps = self._wave_estimator().primary_keypoints(frame)
+        except Exception:
+            log.debug("wave-to-chat: pose failed", exc_info=True)
+            self.note_person(False, vision_ok=False)
+            return None
+        self.note_person(kps is not None, vision_ok=True, now=now)
         self._wave_last_pose_ts = now
         self._bump_wave_stat("pose_runs")
         if gate is not None and motion:
@@ -5536,10 +5824,8 @@ class Guardian:
             log.debug("wave-to-chat volume restore failed (non-fatal)", exc_info=True)
         started_at = time.time()
         self._start_conversation(reason="wave")
-        try:
-            self.touch_activity()
-        except Exception:
-            log.debug("wave-to-chat touch_activity failed (non-fatal)", exc_info=True)
+        # A wave after a noise wake keeps origin noise and does not reset
+        # the short return-to-sleep clock. A later real chat turn does.
         if not self._chat_active():
             return
         if self.WAVE_HELLO_TIMEOUT_S <= 0:
@@ -5733,6 +6019,8 @@ class Guardian:
         self._wait_in_statue = True
         self._statue = True
         self._set_pose_coexist(True)
+        self._wake_origin = WAKE_ORIGIN_BOOT
+        self._wake_return_upgraded = False
         log.info("statue: boot — waiting for a wave or wake word")
         return True
 
