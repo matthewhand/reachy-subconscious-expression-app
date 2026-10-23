@@ -1313,6 +1313,14 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 logger.debug("note_user_engagement after transcript failed",
                              exc_info=True)
+            try:
+                from reachy_subconscious_expression_app.expression.anim_handoff import (
+                    mark_user_turn,
+                )
+                mark_user_turn()
+            except Exception:
+                logger.debug("mark_user_turn after transcript failed",
+                             exc_info=True)
             await self.output_queue.put(AdditionalOutputs({"role": "user", "content": transcript}))
             self.conversation_history.append({"role": "user", "content": transcript})
 

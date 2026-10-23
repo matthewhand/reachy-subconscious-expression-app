@@ -354,6 +354,7 @@ class ExpressionLLM:
         *,
         engaged_fn: Callable[[], bool] | None = None,
         word_threshold: int = 0,
+        anim_gate_fn: Callable[[], bool] | None = None,
     ) -> None:
         self.state = state
         self.queue = queue
@@ -367,6 +368,8 @@ class ExpressionLLM:
         # (we wire the M62 conversation-activity heartbeat). None preserves the
         # historical SPEAKING/THINKING gate (standalone + existing tests).
         self.engaged_fn = engaged_fn
+        # Engaged + tracker-lock gate (anim handoff). None = no extra close.
+        self.anim_gate_fn = anim_gate_fn
         # M78 — content-driven cadence: instead of a wall-clock throttle, fire one
         # ambient expression per ``word_threshold`` words of NEW transcript, so
         # HF cost tracks how much was actually said (nothing while quiet). 0
@@ -466,6 +469,13 @@ class ExpressionLLM:
                 return False
         elif self.state.current not in (State.SPEAKING, State.THINKING):
             return False
+        if self.anim_gate_fn is not None:
+            try:
+                if not self.anim_gate_fn():
+                    return False
+            except Exception:
+                log.debug("anim_gate_fn raised; gating closed", exc_info=True)
+                return False
         if now - self._last_call_ts < self.t_throttle_s:
             return False
         if now - self._last_enqueue_ts < self.t_quiet_s:
