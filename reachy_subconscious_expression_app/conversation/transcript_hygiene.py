@@ -36,7 +36,12 @@ def is_noise_or_filler_transcript(text: str) -> bool:
     if not any(ch.isalnum() for ch in t):
         return True
     tokens = [p for p in _TOKEN_KEEP.sub(" ", t).strip().lower().split() if p]
-    return len(tokens) == 1 and tokens[0] in _FILLER_TOKENS
+    if not tokens:
+        return True
+    # Sound tags and lone / all-filler tokens (including CJK filler
+    # syllables). Real short replies ("yes", "no", "stop", "thank you")
+    # must still start a turn (issue #162).
+    return all(tok in _FILLER_TOKENS for tok in tokens)
 
 
 def is_speakable_tts_text(text: str) -> bool:

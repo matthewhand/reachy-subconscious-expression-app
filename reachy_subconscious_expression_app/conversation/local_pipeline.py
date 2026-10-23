@@ -58,6 +58,7 @@ except ImportError:
 
 from . import onboard_stt, remote_stt
 from .barge_policy import CANDIDATE, SKIP, BargeConfig, BargePolicy, UtteranceStats, read_ambient
+from .llm_circuit import MOMENT_LINE, get_circuit, http_backoff_s
 from .transcript_hygiene import is_noise_or_filler_transcript, is_speakable_tts_text
 
 try:
@@ -97,6 +98,24 @@ class LlmStreamDeadline(Exception):
     def __init__(self, which: str):
         super().__init__(which)
         self.which = str(which)
+
+
+class _LlmHttpRetry(Exception):
+    """Retryable HTTP status (429) with optional Retry-After."""
+
+    def __init__(
+        self,
+        status: int,
+        reason: str,
+        *,
+        retry_after: float | None = None,
+        remaining_tokens: str = "",
+    ):
+        super().__init__(reason)
+        self.status = int(status)
+        self.reason = str(reason)
+        self.retry_after = retry_after
+        self.remaining_tokens = remaining_tokens
 
 
 def _env_seconds(name: str, default: float, *, lo: float, hi: float) -> float:
@@ -153,10 +172,41 @@ def _preview_transcript(text: str, limit: int = 12) -> str:
 
 def _header_get(response, name: str) -> str:
     hdrs = getattr(response, "headers", None) or {}
+    want = name.lower()
     try:
+        if hasattr(hdrs, "items"):
+            for key, val in hdrs.items():
+                if str(key).lower() == want and val not in (None, ""):
+                    return str(val).strip()
         return str(hdrs.get(name) or hdrs.get(name.title()) or "").strip()
     except Exception:
         return ""
+
+
+def _parse_retry_after(value: str) -> float | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _llm_retry_from_response(response) -> _LlmHttpRetry:
+    status = int(getattr(response, "status_code", 429) or 429)
+    remaining = _header_get(response, "x-ratelimit-remaining-tokens")
+    raw_after = _header_get(response, "retry-after")
+    reason = "rate limited" if status == 429 else f"http {status}"
+    logger.warning(
+        "Local pipeline LLM HTTP %s remaining_tokens=%s retry_after=%s",
+        status, remaining or "-", raw_after or "-",
+    )
+    return _LlmHttpRetry(
+        status, reason,
+        retry_after=_parse_retry_after(raw_after),
+        remaining_tokens=remaining,
+    )
 
 
 def _fmt_sse_t(value: float | None) -> str:
@@ -411,6 +461,8 @@ class TurnLatency:
         self.llm_ttft_s: Optional[float] = None
         self.llm_total_s: Optional[float] = None
         self.llm_model_id: str = "-"
+        self.prompt_tokens: Optional[int] = None
+        self.completion_tokens: Optional[int] = None
         self.retry: int = 0
         self.stall_s: Optional[float] = None
         self.tts_first_s: Optional[float] = None
@@ -489,7 +541,8 @@ class TurnLatency:
         logger.info(
             "Local pipeline turn turn_id=%s t_speech_end=%.3f stt_ms=%s "
             "backend=%s speakers=%s llm_headers_ms=%s llm_ttft_ms=%s "
-            "llm_total_ms=%s model_id=%s retry=%d stall_ms=%s synth_ms=%s "
+            "llm_total_ms=%s model_id=%s prompt_tokens=%s completion_tokens=%s "
+            "retry=%d stall_ms=%s synth_ms=%s "
             "audio_s=%s play_start=%s tts=%s voice=%s seed=%s preview=%s",
             self.turn_id,
             self.t0,
@@ -500,6 +553,8 @@ class TurnLatency:
             _ms(self.llm_ttft_s),
             _ms(self.llm_total_s),
             self.llm_model_id or "-",
+            "-" if self.prompt_tokens is None else str(self.prompt_tokens),
+            "-" if self.completion_tokens is None else str(self.completion_tokens),
             self.retry,
             _ms(self.stall_s),
             synth,
@@ -647,6 +702,9 @@ class LocalPipelineHandler(ConversationHandler):
             self._llm_url = f"{raw_llm_url}/chat/completions"
 
         self._llm_model = llm_model or os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
+        # Unset = old primary-only retry. Example: gemini-3.5-flash-lite on
+        # the same LiteLLM URL (median first token ~0.95s). Do not use the
+        # auxiliary alias, and do not use gemini-3.1-flash-lite (20–33s stall).
         self._llm_fallback_model = (
             os.environ.get("LOCAL_LLM_FALLBACK_MODEL")
             or os.environ.get("LOCAL_LLM_FALLBACK")
@@ -737,6 +795,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._turn_gen = 0
         self._http_client: Optional[httpx.AsyncClient] = None
         self.conversation_history: list[dict] = []
+        self._http_retry_backoff_s = 0.25
 
         # Duck-typed connection for conv_inject.py
         self._connection = _LocalConnection(self)
@@ -778,8 +837,7 @@ class LocalPipelineHandler(ConversationHandler):
         if stt_mode == "onboard":
             # Live auto/remote chat does not use tiny.en (issue #147).
             onboard_stt.warm_in_background()
-        if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
-            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
+        self._ensure_http_client()
 
     async def shutdown(self) -> None:
         """Shut down the local pipeline handler."""
@@ -952,6 +1010,24 @@ class LocalPipelineHandler(ConversationHandler):
                 else:
                     self._preroll_buffer.append(chunk_bytes)
 
+    def _ensure_http_client(self) -> None:
+        c = self._http_client
+        if c is None or getattr(c, "is_closed", False) is True:
+            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
+
+    async def _reset_http_client(self, why: str) -> None:
+        """New client after a connect failure (proxy bounce, issue #161)."""
+        old = self._http_client
+        self._http_client = None
+        closer = getattr(old, "aclose", None) if old is not None else None
+        if closer is not None and getattr(old, "is_closed", False) is not True:
+            try:
+                await closer()
+            except Exception:
+                logger.debug("HTTP client aclose after %s failed", why, exc_info=True)
+        self._ensure_http_client()
+        logger.info("Local pipeline HTTP client reset (%s)", why)
+
     def _interrupt_active_turn(self, why: str) -> None:
         """Barge-in: invalidate + cancel the active turn and drop its audio.
 
@@ -1054,6 +1130,14 @@ class LocalPipelineHandler(ConversationHandler):
         self._turn_lat = TurnLatency(self._now, turn_id=self._turn_seq)
         return self._turn_lat
 
+    def _drop_failed_user_turn(self) -> None:
+        """Leave chat history unchanged when the LLM call failed."""
+        if not self.conversation_history:
+            return
+        last = self.conversation_history[-1]
+        if isinstance(last, dict) and last.get("role") == "user":
+            self.conversation_history.pop()
+
     def _start_audio_turn(self, audio_bytes: bytes, stats: Optional[UtteranceStats]) -> None:
         self._turn_audio = audio_bytes
         self._turn_stats = stats
@@ -1139,11 +1223,16 @@ class LocalPipelineHandler(ConversationHandler):
             now = self._now()
             if not (self._turn_active() or self._tts_playing(now)):
                 # Reachy finished meanwhile: an ordinary turn, no interrupt.
-                if transcript:
+                if transcript and not is_noise_or_filler_transcript(transcript):
                     self._turn_audio, self._turn_stats = audio_bytes, stats
                     self._turn_transcribed = True
                     self._current_turn_task = asyncio.create_task(
                         self._respond_to_transcript(transcript))
+                elif transcript:
+                    logger.info(
+                        "Local pipeline: STT noise/filler (chars=%d); skipping turn",
+                        len(transcript.strip()),
+                    )
                 return
             ok, why = self._barge.accept_transcript(
                 transcript, now=now, last_barge_ts=self._last_barge_ts)
@@ -1156,6 +1245,12 @@ class LocalPipelineHandler(ConversationHandler):
             self._note_barge("interrupt")
             self._last_barge_ts = now
             self._interrupt_active_turn("user interrupted previous turn")
+            if is_noise_or_filler_transcript(transcript):
+                logger.info(
+                    "Local pipeline: STT noise/filler (chars=%d); skipping turn",
+                    len(transcript.strip()),
+                )
+                return
             self._turn_audio, self._turn_stats = audio_bytes, stats
             self._turn_transcribed = True
             self._current_turn_task = asyncio.create_task(self._respond_to_transcript(transcript))
@@ -1467,6 +1562,7 @@ class LocalPipelineHandler(ConversationHandler):
             "messages": messages,
             "stream": True,
             "max_tokens": self._llm_max_tokens(),
+            "stream_options": {"include_usage": True},
         }
         tools = installed_chat_tools()
         if tools:
@@ -1647,6 +1743,16 @@ class LocalPipelineHandler(ConversationHandler):
                         mid = _header_get(response, "x-litellm-model-id")
                         if mid:
                             self._turn_lat.llm_model_id = mid
+                    remaining = _header_get(
+                        response, "x-ratelimit-remaining-tokens")
+                    retry_after = _header_get(response, "retry-after")
+                    if remaining or retry_after:
+                        logger.info(
+                            "Local pipeline LLM ratelimit remaining_tokens=%s "
+                            "retry_after=%s",
+                            remaining or "-",
+                            retry_after or "-",
+                        )
 
                 if not line:
                     continue
@@ -1663,6 +1769,14 @@ class LocalPipelineHandler(ConversationHandler):
                     chunk_obj = json.loads(data_str)
                 except Exception:
                     continue
+                usage = chunk_obj.get("usage") or {}
+                if usage and self._turn_lat is not None:
+                    pt = usage.get("prompt_tokens")
+                    ct = usage.get("completion_tokens")
+                    if pt is not None:
+                        self._turn_lat.prompt_tokens = int(pt)
+                    if ct is not None:
+                        self._turn_lat.completion_tokens = int(ct)
                 choice = (chunk_obj.get("choices") or [{}])[0] or {}
                 if choice.get("finish_reason"):
                     finish_reason = str(choice.get("finish_reason"))
@@ -1693,9 +1807,12 @@ class LocalPipelineHandler(ConversationHandler):
                     await sentence_queue.put(remaining)
             if self._turn_lat is not None:
                 self._turn_lat.mark_llm_total()
+            pt = getattr(self._turn_lat, "prompt_tokens", None) if self._turn_lat else None
+            ct = getattr(self._turn_lat, "completion_tokens", None) if self._turn_lat else None
             logger.info(
                 "LLM stream chunks=%d bytes=%d keepalives=%d reasoning=%s "
-                "t_first_frame=%s t_first_content=%s finish_reason=%s deadline=%s",
+                "t_first_frame=%s t_first_content=%s finish_reason=%s "
+                "deadline=%s prompt_tokens=%s completion_tokens=%s",
                 chunks,
                 nbytes,
                 keepalives,
@@ -1704,22 +1821,33 @@ class LocalPipelineHandler(ConversationHandler):
                 _fmt_sse_t(t_first_content),
                 finish_reason,
                 fired or "none",
+                "-" if pt is None else str(pt),
+                "-" if ct is None else str(ct),
             )
         if fired:
             raise LlmStreamDeadline(fired)
         return finished_tool_calls(tool_acc) if apply_tools else []
 
-    async def _run_llm_and_tts(self, user_text: str) -> None:
-        """Stream chat completions from LLM, chunk into sentences, and stream TTS."""
+    async def _run_llm_and_tts(self, user_text: str) -> bool:
+        """Stream chat completions from LLM, chunk into sentences, and stream TTS.
+
+        Returns True when a model answered. Failed turns are not added to
+        chat history (issue #161).
+        """
         logger.info(
             "Local pipeline: _run_llm_and_tts starting (chars=%d, model=%s)",
             len(user_text or ""), self._llm_model,
         )
+        circ = get_circuit()
+        if circ.is_open():
+            if circ.consume_moment_line():
+                await self._stream_tts_sentence(MOMENT_LINE)
+            self._drop_failed_user_turn()
+            return False
         if self._turn_lat is None:
             self._begin_turn_latency()
         self._turn_lat.preview = _preview_transcript(user_text)
-        if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
-            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
+        self._ensure_http_client()
 
         payload = self._llm_request_payload(user_text)
 
@@ -1754,9 +1882,11 @@ class LocalPipelineHandler(ConversationHandler):
             stream_succeeded = False
             pending_tools: list[dict] = []
             first_deadline: LlmStreamDeadline | None = None
+            last_http_retry: _LlmHttpRetry | None = None
             chunker = SentenceChunker()
-            for model_candidate in models_to_try:
+            for i, model_candidate in enumerate(models_to_try):
                 payload["model"] = model_candidate
+                has_next_model = i + 1 < len(models_to_try)
                 max_attempts = 2
                 for attempt in range(1, max_attempts + 1):
                     try:
@@ -1764,12 +1894,18 @@ class LocalPipelineHandler(ConversationHandler):
                             "POST", self._llm_url, headers=llm_headers, json=payload,
                             timeout=llm_httpx_timeout(),
                         ) as response:
+                            if response.status_code == 429 or (
+                                500 <= int(response.status_code) <= 599
+                            ):
+                                raise _llm_retry_from_response(response)
                             if response.status_code != 200:
                                 err_body = await response.aread()
                                 raise RuntimeError(
                                     f"LLM request ({model_candidate}) failed ({response.status_code}): "
                                     f"{err_body.decode("utf-8", "replace")[:200]}"
                                 )
+                            if self._turn_lat is not None:
+                                self._turn_lat.llm_model_id = model_candidate
                             chunker = SentenceChunker()
                             pending_tools = await self._consume_chat_sse(
                                 response, chunker, sentence_queue,
@@ -1786,13 +1922,42 @@ class LocalPipelineHandler(ConversationHandler):
                         if self._turn_lat is not None:
                             self._turn_lat.retry += 1
                         logger.warning(
-                            "Local pipeline LLM (%s) connect attempt %d/%d failed: %s",
-                            model_candidate, attempt, max_attempts, type(e).__name__,
+                            "Local pipeline LLM (%s) connect attempt %d/%d failed: "
+                            "%s %r",
+                            model_candidate, attempt, max_attempts,
+                            type(e).__name__, e,
                         )
+                        await self._reset_http_client(
+                            f"connect:{type(e).__name__}")
+                        if has_next_model:
+                            break
                         if attempt == max_attempts:
                             first_deadline = LlmStreamDeadline("connect")
                             break
                         continue
+                    except _LlmHttpRetry as e:
+                        if self._turn_lat is not None:
+                            self._turn_lat.retry += 1
+                        last_http_retry = e
+                        logger.warning(
+                            "Local pipeline LLM (%s) HTTP %s attempt %d/%d: %s",
+                            model_candidate, e.status, attempt, max_attempts,
+                            e.reason,
+                        )
+                        short_after = (
+                            e.retry_after is not None and e.retry_after <= 2.0
+                        )
+                        retry_primary = attempt < max_attempts and (
+                            short_after or not has_next_model
+                        )
+                        if retry_primary:
+                            await asyncio.sleep(http_backoff_s(
+                                attempt, e.retry_after))
+                            continue
+                        if has_next_model:
+                            break
+                        first_deadline = LlmStreamDeadline("http")
+                        break
                     except (httpx.HTTPError, RuntimeError) as e:
                         if self._turn_lat is not None:
                             self._turn_lat.retry += 1
@@ -1805,7 +1970,8 @@ class LocalPipelineHandler(ConversationHandler):
                             max_attempts,
                             e,
                         )
-                        await asyncio.sleep(1.0)
+                        if attempt < max_attempts:
+                            await asyncio.sleep(http_backoff_s(attempt))
                 if stream_succeeded or first_deadline is not None:
                     break
 
@@ -1824,6 +1990,10 @@ class LocalPipelineHandler(ConversationHandler):
                             "POST", self._llm_url, headers=llm_headers,
                             json=follow, timeout=llm_httpx_timeout(),
                         ) as response:
+                            if response.status_code == 429 or (
+                                500 <= int(response.status_code) <= 599
+                            ):
+                                raise _llm_retry_from_response(response)
                             if response.status_code != 200:
                                 err_body = await response.aread()
                                 raise RuntimeError(
@@ -1839,6 +2009,24 @@ class LocalPipelineHandler(ConversationHandler):
                         break
                     except LlmStreamDeadline:
                         break
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                        logger.warning(
+                            "Local pipeline LLM follow-up connect attempt "
+                            "%d/2 failed: %s %r",
+                            follow_attempt, type(e).__name__, e,
+                        )
+                        await self._reset_http_client(
+                            f"follow-up-connect:{type(e).__name__}")
+                    except _LlmHttpRetry as e:
+                        last_http_retry = e
+                        logger.warning(
+                            "Local pipeline LLM follow-up HTTP %s "
+                            "attempt %d/2: %s",
+                            e.status, follow_attempt, e.reason,
+                        )
+                        if follow_attempt < 2:
+                            await asyncio.sleep(http_backoff_s(
+                                follow_attempt, e.retry_after))
                     except (httpx.HTTPError, RuntimeError) as e:
                         logger.warning(
                             "Local pipeline LLM follow-up attempt %d/2 failed: %s",
@@ -1890,11 +2078,20 @@ class LocalPipelineHandler(ConversationHandler):
                 self._turn_lat.emit()
 
         if not self._is_current_gen(gen):
-            return
-        assistant_full_text = "".join(assistant_tokens).strip()
-        if assistant_full_text:
-            self.conversation_history.append({"role": "assistant", "content": assistant_full_text})
-            await self.output_queue.put(AdditionalOutputs({"role": "assistant", "content": assistant_full_text}))
+            return False
+        if stream_succeeded:
+            get_circuit().note_success()
+            assistant_full_text = "".join(assistant_tokens).strip()
+            if assistant_full_text:
+                self.conversation_history.append(
+                    {"role": "assistant", "content": assistant_full_text})
+                await self.output_queue.put(AdditionalOutputs(
+                    {"role": "assistant", "content": assistant_full_text}))
+            return True
+        if last_http_retry is not None:
+            get_circuit().note_http_failure(last_http_retry.retry_after)
+        self._drop_failed_user_turn()
+        return False
 
     async def _tts_worker(self, sentence_queue: asyncio.Queue[Optional[str]],
                           gen: Optional[int] = None) -> None:

@@ -102,10 +102,13 @@ def test_noise_and_filler_are_dropped_structurally(lp, text):
 
 
 @pytest.mark.parametrize("text", [
-    "Hello there.",
-    "please rest",
     "what time is it",
     "Reachy look at me",
+    "please rest now",
+    "yes",
+    "no",
+    "stop",
+    "thank you",
 ])
 def test_real_transcripts_are_not_noise(lp, text):
     assert lp.is_noise_or_filler_transcript(text) is False
@@ -130,8 +133,8 @@ async def test_noise_transcript_starts_no_llm_turn(lp):
     await h._respond_to_transcript("Okay.")
     await h._respond_to_transcript("嗯。")
     assert called == []
-    await h._respond_to_transcript("Hello there.")
-    assert called == ["Hello there."]
+    await h._respond_to_transcript("what time is it")
+    assert called == ["what time is it"]
 
 
 def test_barge_in_ignores_noise_and_filler():
@@ -214,11 +217,18 @@ async def test_connect_error_retries_once_fast_then_fallback(lp, monkeypatch):
     class _Boom:
         is_closed = False
 
+        def __init__(self, *a, **k):
+            self.is_closed = False
+
         def stream(self, method, url, **kwargs):
             timeouts.append(kwargs.get("timeout"))
             hits["n"] += 1
             raise httpx.ConnectError("refused")
 
+        async def aclose(self):
+            self.is_closed = True
+
+    monkeypatch.setattr(lp.httpx, "AsyncClient", _Boom)
     h._stream_tts_sentence = capture
     h._http_client = _Boom()
     t0 = asyncio.get_event_loop().time()

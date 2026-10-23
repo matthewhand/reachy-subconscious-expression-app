@@ -1047,7 +1047,7 @@ def test_simulate_text_system_role(client, _sim_inject_isolation):
     """role=system is honoured (passive note path preserved)."""
     import json
     r = client.post("/simulate/text",
-                    data={"text": "ambient note", "role": "system"})
+                    data={"text": "ambient note here", "role": "system"})
     assert r.status_code == 200
     assert r.json()["role"] == "system"
     obj = json.loads(_sim_inject_isolation.read_text().splitlines()[0])

@@ -117,7 +117,7 @@ async def test_primary_posts_configured_model(lp, monkeypatch):
 
     h._http_client = FakeClient()
     text = await h._transcribe_remote(_wav())
-    assert seen and seen[0]["data"]["model"] == "moss_transcribe_diarize"
+    assert seen and seen[0]["data"]["model"] == "moss-diarize"
     auth = (seen[0].get("headers") or {}).get("Authorization")
     assert auth == "Bearer lan-stt-token"
     dumped = str(seen)

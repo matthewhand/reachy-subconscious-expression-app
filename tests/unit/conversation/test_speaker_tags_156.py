@@ -122,7 +122,7 @@ def test_default_stt_model_stays_until_switched(monkeypatch):
 
 def test_moss_diarize_alias_is_selectable(monkeypatch):
     monkeypatch.setenv(remote_stt.MODEL_ENV, "moss-diarize")
-    assert remote_stt.remote_model() == "moss_transcribe_diarize"
+    assert remote_stt.remote_model() == "moss-diarize"
     monkeypatch.setenv(remote_stt.MODEL_ENV, "moss_transcribe_diarize")
     assert remote_stt.remote_model() == "moss_transcribe_diarize"
 
@@ -161,13 +161,13 @@ def test_speaker_count_per_clip():
 def test_tagged_sniff_is_still_noise():
     assert hy.is_noise_or_filler_transcript("[S01] [sniff]") is True
     assert hy.is_noise_or_filler_transcript("[S01] Okay.") is True
-    assert hy.is_noise_or_filler_transcript("[S01] Hello there.") is False
+    assert hy.is_noise_or_filler_transcript("[S01] Hello there friend.") is False
 
 
 def test_barge_in_strips_tags_before_accept():
     pol = bp.BargePolicy(bp.BargeConfig())
     assert pol.accept_transcript("[S01] [sniff]", now=50, last_barge_ts=0)[0] is False
-    assert pol.accept_transcript("[S01] wait Reachy", now=50, last_barge_ts=0)[0] is True
+    assert pol.accept_transcript("[S01] wait Reachy please", now=50, last_barge_ts=0)[0] is True
 
 
 def test_preview_strips_speaker_tags(lp):

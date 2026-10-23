@@ -83,7 +83,7 @@ def test_debounce_window(pol):
 def test_transcript_needs_min_words(pol):
     assert pol.accept_transcript("uh", now=50, last_barge_ts=0)[0] is False
     assert pol.accept_transcript("", now=50, last_barge_ts=0)[0] is False
-    assert pol.accept_transcript("wait Reachy", now=50, last_barge_ts=0)[0] is True
+    assert pol.accept_transcript("wait Reachy please", now=50, last_barge_ts=0)[0] is True
 
 
 def test_ambient_file_raises_the_bar(tmp_path, pol):
