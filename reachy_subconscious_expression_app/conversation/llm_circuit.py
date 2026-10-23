@@ -1,8 +1,10 @@
-"""Shared chat / expression LLM circuit breaker (issue #161).
+"""Chat and expression LLM circuit breakers (issues #161 / #162).
 
-After three consecutive HTTP 429 or 5xx outcomes across turns, skip
-further chat and expression LLM calls for Retry-After seconds, or 60 s
-when the proxy did not send one. Connection errors do not trip it.
+After three consecutive HTTP 429 or 5xx outcomes on one path, skip
+further calls on *that* path for Retry-After seconds, or 60 s when the
+proxy did not send one. Expression failures do not open the chat
+breaker, and chat failures do not open the expression breaker.
+Connection errors do not trip either.
 """
 
 from __future__ import annotations
@@ -86,15 +88,20 @@ class LlmCircuit:
         return True
 
 
-_circuit = LlmCircuit()
+_chat_circuit = LlmCircuit()
+_expression_circuit = LlmCircuit()
 
 
 def get_circuit() -> LlmCircuit:
-    return _circuit
+    return _chat_circuit
+
+
+def get_expression_circuit() -> LlmCircuit:
+    return _expression_circuit
 
 
 def note_http_error_from_exc(exc: BaseException) -> None:
-    """Record a 429/5xx from an httpx-shaped exception, if present."""
+    """Record a 429/5xx from an expression-LLM exception, if present."""
     status = getattr(exc, "status_code", None)
     resp = getattr(exc, "response", None)
     if status is None and resp is not None:
@@ -117,4 +124,4 @@ def note_http_error_from_exc(exc: BaseException) -> None:
         retry_after = float(raw) if raw.strip() else None
     except ValueError:
         retry_after = None
-    get_circuit().note_http_failure(retry_after)
+    get_expression_circuit().note_http_failure(retry_after)

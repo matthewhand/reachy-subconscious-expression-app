@@ -105,6 +105,10 @@ def test_noise_and_filler_are_dropped_structurally(lp, text):
     "what time is it",
     "Reachy look at me",
     "please rest now",
+    "yes",
+    "no",
+    "stop",
+    "thank you",
 ])
 def test_real_transcripts_are_not_noise(lp, text):
     assert lp.is_noise_or_filler_transcript(text) is False

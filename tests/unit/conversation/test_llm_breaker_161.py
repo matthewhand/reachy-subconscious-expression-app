@@ -37,8 +37,10 @@ def lp(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_circuit():
     llm_circuit.get_circuit().reset()
+    llm_circuit.get_expression_circuit().reset()
     yield
     llm_circuit.get_circuit().reset()
+    llm_circuit.get_expression_circuit().reset()
 
 
 def test_http_backoff_honours_retry_after_and_exp():
@@ -61,12 +63,18 @@ def test_noise_shapes_never_reach_llm():
         "嗯",
         "啊 哦",
         "ah um",
-        "the the",
-        "hello there",
     ):
         assert is_noise_or_filler_transcript(text) is True, text
-    assert is_noise_or_filler_transcript("what time is it") is False
-    assert is_noise_or_filler_transcript("Reachy look at me") is False
+    for text in (
+        "yes",
+        "no",
+        "stop",
+        "thank you",
+        "hello there",
+        "what time is it",
+        "Reachy look at me",
+    ):
+        assert is_noise_or_filler_transcript(text) is False, text
 
 
 @pytest.mark.asyncio
@@ -240,7 +248,7 @@ async def test_live_mic_filters_before_respond(lp):
     h._transcribe_audio = fake_stt
     audio = b"\x00\x00" * 1600
     stats = UtteranceStats(duration_s=1.2, speech_frames=10, sq_sum=1e6)
-    for text in ("[sniff]", "嗯", "ah um", "hello there"):
+    for text in ("[sniff]", "嗯", "ah um"):
         fake_stt.text = text
         h._turn_gen = 0
         await h._process_turn(audio)
@@ -250,13 +258,55 @@ async def test_live_mic_filters_before_respond(lp):
         if task is not None:
             await task
     assert seen == []
-    fake_stt.text = "what time is it"
+    fake_stt.text = "yes"
     h._turn_gen = 0
     await h._process_turn(audio)
-    assert seen == ["what time is it"]
+    assert seen == ["yes"]
+    fake_stt.text = "thank you"
+    h._turn_gen = 0
+    await h._process_turn(audio)
+    assert seen == ["yes", "thank you"]
 
 
-def test_expression_skips_when_breaker_open(tmp_path, monkeypatch):
+def test_expression_skips_when_its_breaker_open(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
+    from reachy_subconscious_expression_app.subconscious.expression_llm import ExpressionLLM
+    from reachy_subconscious_expression_app.subconscious.state_machine import State, StateMachine
+
+    called = {"n": 0}
+
+    def boom(history, prompt):
+        called["n"] += 1
+        return None
+
+    circ = llm_circuit.get_expression_circuit()
+    circ.consecutive_http = 3
+    circ.note_http_failure(60)
+    sm = StateMachine(initial=State.IDLE)
+    sm.transition(State.LISTENING)
+    sm.transition(State.THINKING)
+    sm.transition(State.SPEAKING)
+    ex = ExpressionLLM(
+        state=sm, queue=DesiresQueue(path=tmp_path / "desires.jsonl"),
+        llm=boom, t_quiet_s=0, t_throttle_s=0,
+    )
+    assert ex.step() is None
+    assert called["n"] == 0
+
+
+def test_expression_failure_does_not_open_chat_breaker():
+    class _Exc(Exception):
+        status_code = 429
+        response = type("R", (), {"headers": {"retry-after": "60"}})()
+
+    llm_circuit.note_http_error_from_exc(_Exc())
+    llm_circuit.note_http_error_from_exc(_Exc())
+    llm_circuit.note_http_error_from_exc(_Exc())
+    assert llm_circuit.get_expression_circuit().is_open()
+    assert not llm_circuit.get_circuit().is_open()
+
+
+def test_chat_breaker_does_not_skip_expression(tmp_path):
     from reachy_subconscious_expression_app.core.queue import DesiresQueue
     from reachy_subconscious_expression_app.subconscious.expression_llm import ExpressionLLM
     from reachy_subconscious_expression_app.subconscious.state_machine import State, StateMachine
@@ -270,6 +320,7 @@ def test_expression_skips_when_breaker_open(tmp_path, monkeypatch):
     circ = llm_circuit.get_circuit()
     circ.consecutive_http = 3
     circ.note_http_failure(60)
+    assert circ.is_open()
     sm = StateMachine(initial=State.IDLE)
     sm.transition(State.LISTENING)
     sm.transition(State.THINKING)
@@ -278,5 +329,61 @@ def test_expression_skips_when_breaker_open(tmp_path, monkeypatch):
         state=sm, queue=DesiresQueue(path=tmp_path / "desires.jsonl"),
         llm=boom, t_quiet_s=0, t_throttle_s=0,
     )
-    assert ex.step() is None
-    assert called["n"] == 0
+    ex.step()
+    assert called["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_followup_http_retry_does_not_sleep_after_final_attempt(lp, monkeypatch):
+    h, spoken = _capture_handler(lp, monkeypatch, None)
+    slept: list[float] = []
+    first = [
+        {"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "id": "call_x", "type": "function",
+            "function": {"name": "missing_tool", "arguments": "{}"},
+        }]}}]},
+        {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+    ]
+
+    class _ToolThen429:
+        is_closed = False
+        _n = 0
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" not in str(url):
+                return _FakeTTS()
+            self._n += 1
+            if self._n == 1:
+                return _ToolSSE(first)
+            return _StatusSSE(429, b"rate limited", {"retry-after": "1"})
+
+    class _ToolSSE:
+        status_code = 200
+
+        def __init__(self, objs):
+            self._objs = objs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def aiter_lines(self):
+            import json
+            for obj in self._objs:
+                yield "data: " + json.dumps(obj)
+            yield "data: [DONE]"
+
+    h._http_client = _ToolThen429()
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay, *a, **k):
+        slept.append(float(delay))
+        await real_sleep(0)
+
+    monkeypatch.setattr(lp.asyncio, "sleep", spy_sleep)
+    monkeypatch.setattr(lp, "http_backoff_s", lambda *a, **k: 1.0)
+    await h._run_llm_and_tts("what time is it")
+    assert slept == [1.0]
+    assert spoken

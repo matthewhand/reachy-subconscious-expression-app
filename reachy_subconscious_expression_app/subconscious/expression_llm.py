@@ -489,8 +489,8 @@ class ExpressionLLM:
     def step(self) -> Optional[MotionDesire]:
         """One iteration. Returns the desire it enqueued (or None)."""
         try:
-            from ..conversation.llm_circuit import get_circuit
-            if get_circuit().is_open():
+            from ..conversation.llm_circuit import get_expression_circuit
+            if get_expression_circuit().is_open():
                 return None
         except Exception:
             pass

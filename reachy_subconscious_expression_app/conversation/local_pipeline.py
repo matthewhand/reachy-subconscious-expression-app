@@ -1970,7 +1970,8 @@ class LocalPipelineHandler(ConversationHandler):
                             max_attempts,
                             e,
                         )
-                        await asyncio.sleep(http_backoff_s(attempt))
+                        if attempt < max_attempts:
+                            await asyncio.sleep(http_backoff_s(attempt))
                 if stream_succeeded or first_deadline is not None:
                     break
 
@@ -2023,8 +2024,9 @@ class LocalPipelineHandler(ConversationHandler):
                             "attempt %d/2: %s",
                             e.status, follow_attempt, e.reason,
                         )
-                        await asyncio.sleep(http_backoff_s(
-                            follow_attempt, e.retry_after))
+                        if follow_attempt < 2:
+                            await asyncio.sleep(http_backoff_s(
+                                follow_attempt, e.retry_after))
                     except (httpx.HTTPError, RuntimeError) as e:
                         logger.warning(
                             "Local pipeline LLM follow-up attempt %d/2 failed: %s",

@@ -532,3 +532,8 @@ def test_simulate_text_skips_noise(monkeypatch):
     r2 = client.post("/simulate/text", data={"text": "what time is it"})
     assert r2.status_code == 200
     assert calls == [("what time is it", "user")]
+    for keep in ("yes", "no", "stop", "thank you"):
+        r_keep = client.post("/simulate/text", data={"text": keep})
+        assert r_keep.status_code == 200, keep
+        assert r_keep.json().get("skipped") is None, keep
+        assert calls[-1] == (keep, "user")

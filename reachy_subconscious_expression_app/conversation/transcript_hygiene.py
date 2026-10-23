@@ -38,10 +38,9 @@ def is_noise_or_filler_transcript(text: str) -> bool:
     tokens = [p for p in _TOKEN_KEEP.sub(" ", t).strip().lower().split() if p]
     if not tokens:
         return True
-    # Room-noise STT is almost always a sound tag, a filler, or one/two
-    # words (issue #161). Those must not start an LLM turn.
-    if len(tokens) <= 2:
-        return True
+    # Sound tags and lone / all-filler tokens (including CJK filler
+    # syllables). Real short replies ("yes", "no", "stop", "thank you")
+    # must still start a turn (issue #162).
     return all(tok in _FILLER_TOKENS for tok in tokens)
 
 
