@@ -7422,7 +7422,15 @@ class Guardian:
     # ---- M55.2 wake-greeting cache --------------------------------------
 
     def _schedule_wake_ack_retry(self) -> None:
-        """Retry network wake-ack synth in the background (issue #159)."""
+        """Retry network wake-ack synth in the background (issue #159).
+
+        Single-flight: at most one retry thread, and at most 3 attempts.
+        """
+        n = int(getattr(self, "_wake_ack_network_retries", 0) or 0)
+        if n >= 3 or getattr(self, "_wake_ack_retry_pending", False):
+            return
+        self._wake_ack_retry_pending = True
+        self._wake_ack_network_retries = n + 1
         threading.Thread(
             target=self._retry_wake_ack_network,
             name="guardian-wake-ack-retry",
@@ -7430,11 +7438,13 @@ class Guardian:
         ).start()
 
     def _retry_wake_ack_network(self) -> None:
-        time.sleep(2.0)
         try:
+            time.sleep(2.0)
             self._prebuild_wake_cache_worker()
         except Exception:
             log.debug("wake-ack network retry failed", exc_info=True)
+        finally:
+            self._wake_ack_retry_pending = False
 
     def _prebuild_wake_cache_worker(self) -> None:
         """Background thread: synth every WAKE_GREETING under the configured
@@ -7505,15 +7515,14 @@ class Guardian:
                     "piper fallback engine=%s voice=%s",
                     len(missing), piper_id, pvoice,
                 )
+                # Cache under the network voice so the executor lookup hits.
                 _wake_cache.prebuild_wake_cache(
-                    missing, pvoice,
-                    synth_fn=lambda text, vid, _e=peng: _synth_with(_e, text, vid),
+                    missing, voice,
+                    synth_fn=lambda text, vid, _e=peng, _pv=pvoice: (
+                        _synth_with(_e, text, _pv)),
                 )
                 used_engine = "piper"
-                n = int(getattr(self, "_wake_ack_network_retries", 0) or 0)
-                if n < 3:
-                    self._wake_ack_network_retries = n + 1
-                    self._schedule_wake_ack_retry()
+                self._schedule_wake_ack_retry()
             elif engine_id == "network":
                 self._wake_ack_network_retries = 0
 

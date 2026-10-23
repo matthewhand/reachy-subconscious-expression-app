@@ -7,7 +7,6 @@ change; fallback lines go through the hub engine, not a hardcoded Piper voice.
 
 from __future__ import annotations
 
-import asyncio
 import importlib
 import inspect
 import json
@@ -176,6 +175,9 @@ def test_prebuild_falls_back_to_piper_only_on_network_failure(
     blob = " ".join(r.message for r in caplog.records).lower()
     assert "piper" in blob
     assert scheduled, "network failure should retry in the background"
+    from reachy_subconscious_expression_app.guardian.wake_models import WAKE_GREETINGS
+    net_voice = eng.resolve_announce_voice(engine_id="network", explicit=None)
+    assert wc.get_cached_wav(WAKE_GREETINGS[0], net_voice) is not None
 
 
 def test_maybe_resynth_on_model_or_seed_change(tmp_path, monkeypatch):
