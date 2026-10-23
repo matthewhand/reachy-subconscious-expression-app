@@ -2429,12 +2429,14 @@ class Guardian:
                 # Already awake: no state hop (IDLE stays IDLE). Optionally
                 # start chat when asked and Active policy allows (Active tab
                 # after leaving Guard; wake-word re-summon).
+                self._anim_handoff_clear()
                 if start_conversation:
                     self._start_conversation(reason=f"wake-awake:{reason}")
                 return True
             log.info("wake: leaving SLEEPING (reason=%s, start_conv=%s)",
                      reason, start_conversation)
             self._record_wake_origin(reason, deliberate=deliberate)
+            self._anim_handoff_clear()
             # M89 — a genuine wake is being accepted: clear the sleep→wake
             # sensitivity curve NOW so it can't suppress the session we're about
             # to start, and so the next sleep restarts the curve fresh rather
@@ -5259,18 +5261,18 @@ class Guardian:
             pass
         return self.CHAT_TRACK_INTERVAL_S
 
+    def _anim_handoff_clear(self) -> None:
+        try:
+            self._anim_handoff.clear()
+        except Exception:
+            log.debug("anim-handoff clear failed", exc_info=True)
+
     def anim_gate(self):
         """Engaged + lock-on snapshot for subconscious animations."""
         from ..expression.anim_handoff import evaluate_gate, user_turn_age_s
         now = time.monotonic()
         chat = bool(self._chat_active())
         speaking = self.state.current == State.SPEAKING
-        if not speaking:
-            try:
-                snap = live_contracts.read_guardian_state() or {}
-                speaking = str(snap.get("state") or "").upper() == "SPEAKING"
-            except Exception:
-                speaking = False
         return evaluate_gate(
             chat_active=chat,
             user_turn_age_s=user_turn_age_s(),
@@ -6123,6 +6125,7 @@ class Guardian:
         self._statue_left_ts = time.monotonic()
         self._statue_camera_ts = 0.0
         self._set_pose_coexist(False)
+        self._anim_handoff_clear()
         self._wave_on_view_change(settle=True)
         self._prepare_vision_budget()
         log.info("statue: leaving (reason=%s)", reason)
@@ -6137,6 +6140,7 @@ class Guardian:
         self._statue_left_ts = time.monotonic()
         self._statue_camera_ts = 0.0
         self._set_pose_coexist(False)
+        self._anim_handoff_clear()
         self._wave_on_view_change(settle=True)
         log.info("statue: suspended (%s)", reason)
 
@@ -6537,6 +6541,7 @@ class Guardian:
             return
         # A chat (wave / wake-word / WebUI / active mode) always leaves Statue.
         self._leave_statue(reason or "conversation")
+        self._anim_handoff_clear()
         # Every chat entry: speaker to 100% so greeting + replies are audible.
         self._chat_volume_up(reason)
         # Talk loop owns the mic: force /listening off so wake-word cannot

@@ -97,6 +97,14 @@ def test_abort_on_sleep_leaves_tracking_paused():
     assert h.aborted_reason == "sleep"
     # Sleep/Statue/e-stop own the motors: do not resume tracking.
     assert h.motors_paused() is True
+    h.clear()
+    assert h.motors_paused() is False
+
+
+def test_abort_with_no_animation_does_not_latch_pause():
+    h = AnimHandoff()
+    h.abort("statue")
+    assert h.motors_paused() is False
 
 
 def test_cooldown_honoured():
@@ -209,11 +217,52 @@ def test_listening_off_does_not_freeze_animation_antenna_writes(tmp_path, monkey
 
 
 def test_user_turn_stamp_resets_engagement_clock(tmp_path, monkeypatch):
-    from reachy_subconscious_expression_app.expression import anim_handoff as ah
-    monkeypatch.setattr(ah, "USER_TURN_FILE", tmp_path / "turn.ts")
+    monkeypatch.setenv("REACHY_USER_TURN_FILE", str(tmp_path / "turn.ts"))
     assert user_turn_age_s() == float("inf")
     mark_user_turn()
     assert user_turn_age_s() < 1.0
+    from reachy_subconscious_expression_app.expression.anim_handoff import user_turn_file
+    assert tmp_path in user_turn_file().parents or user_turn_file().parent == tmp_path
+
+
+def test_tracking_resumes_after_sleep_wake_and_statue_cycle(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.core.queue import DesiresQueue
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    from reachy_subconscious_expression_app.subconscious.state_machine import (
+        State, StateMachine,
+    )
+    from tests.unit.guardian.test_wave_wiring import _Hook, _Reachy
+
+    g = Guardian(state=StateMachine(initial=State.IDLE),
+                 queue=DesiresQueue(path=tmp_path / "d.jsonl"),
+                 conscious=_Hook(), reachy=_Reachy())
+    for name in (
+        "_spawn_subconscious", "_stop_subconscious", "_ensure_torque_off",
+        "_arm_wake_word", "_disarm_wake_word", "_stop_conversation",
+        "_start_conversation", "_prepare_wakeword_budget",
+        "_prepare_vision_budget", "_amp_remember",
+        "_start_volume_fade_to_silence", "_engage_sleep_sensitivity",
+        "_clear_sleep_sensitivity", "_cancel_look_at", "_publish_state",
+        "_restore_volume_on_wake", "_ensure_motors_energized",
+        "_enqueue_wake_ack_flick", "_prepare_statue_budget",
+        "_notify_wave_loop", "_set_pose_coexist", "_wave_on_view_change",
+    ):
+        setattr(g, name, lambda *a, **k: None)
+    assert g._anim_handoff.motors_paused() is False
+    assert g.sleep(reason="test", lock=False) is True
+    assert g._anim_handoff.motors_paused() is False
+    assert g.wake(reason="test", start_conversation=False, deliberate=True)
+    assert g._anim_handoff.motors_paused() is False
+    g._enter_statue("test")
+    assert g._anim_handoff.motors_paused() is False
+    g._leave_statue("chat")
+    assert g._anim_handoff.motors_paused() is False
+    sent = []
+    monkeypatch.setattr(g, "_chat_track_command", lambda cmd: sent.append(cmd))
+    monkeypatch.setattr(
+        g, "_chat_track_grab",
+        lambda: ([(320.0, 200.0, 0.9)] + [(0.0, 0.0, 0.0)] * 16, 640, 480))
+    assert g._chat_track_tick(now=1.0) != "paused"
 
 
 def test_sleep_aborts_live_handoff_on_guardian(tmp_path, monkeypatch):

@@ -14,7 +14,6 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable
 
 log = logging.getLogger("anim_handoff")
@@ -29,8 +28,10 @@ DEFAULT_LOCK_HOLD_S = 1.5
 DEFAULT_LOCK_ERR_DEG = 8.0
 DEFAULT_COOLDOWN_S = 8.0
 
-USER_TURN_FILE = Path(os.environ.get(
-    "REACHY_USER_TURN_FILE", "/tmp/reachy-user-turn.ts"))
+def user_turn_file() -> Path:
+    """Persistent stamp of the last real user turn (env override, else state dir)."""
+    from ..core.state_paths import persistent_path
+    return persistent_path("REACHY_USER_TURN_FILE", "user-turn.ts")
 
 
 def _env_float(name: str, default: float, lo: float, hi: float) -> float:
@@ -65,8 +66,9 @@ def cooldown_s() -> float:
 def mark_user_turn() -> None:
     """Stamp a real (non-noise) user chat turn. Best-effort, never raises."""
     try:
-        USER_TURN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        USER_TURN_FILE.write_text(f"{time.time():.3f}\n")
+        path = user_turn_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{time.time():.3f}\n")
     except Exception:
         log.debug("mark_user_turn failed", exc_info=True)
 
@@ -74,7 +76,7 @@ def mark_user_turn() -> None:
 def user_turn_age_s() -> float:
     """Seconds since the last real user turn; +inf if never stamped."""
     try:
-        return max(0.0, time.time() - USER_TURN_FILE.stat().st_mtime)
+        return max(0.0, time.time() - user_turn_file().stat().st_mtime)
     except FileNotFoundError:
         return float("inf")
     except Exception:
@@ -211,10 +213,21 @@ class AnimHandoff:
 
     def abort(self, reason: str, now: float | None = None) -> None:
         now = self._clock() if now is None else now
+        was_playing = self._playing or (
+            self._until is not None and now < self._until)
         self._playing = False
         self._until = None
-        self._restore_off = True
         self.aborted_reason = str(reason)
+        if not was_playing:
+            return
+        self._restore_off = True
         self._cooldown_until = now + self._cooldown_s
         log.info("anim-handoff: abort reason=%s now=%.3f (tracking stays off)",
                  reason, now)
+
+    def clear(self) -> None:
+        """Wake / chat start / Statue exit: tracking may run again."""
+        self._playing = False
+        self._until = None
+        self._restore_off = False
+        self.aborted_reason = None
