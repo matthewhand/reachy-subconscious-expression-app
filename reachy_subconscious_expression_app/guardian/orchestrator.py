@@ -1359,6 +1359,8 @@ class Guardian:
         """TTS/playback or a CPU-budgeted turn — not merely LISTENING."""
         try:
             from ..core import barge_signal
+            if barge_signal.reply_playback_active():
+                return True
             if barge_signal.own_speech_playing():
                 return True
         except Exception:
@@ -7761,12 +7763,18 @@ class Guardian:
     def _schedule_wake_ack_retry(self) -> None:
         """Retry network wake-ack synth in the background (issue #159).
 
-        Single-flight: at most one retry thread, and at most 3 attempts.
+        Single-flight: one retry thread at a time, cap 3. An in-flight
+        retry queues the next instead of dropping it, so they run one
+        after another.
         """
         n = int(getattr(self, "_wake_ack_network_retries", 0) or 0)
-        if n >= 3 or getattr(self, "_wake_ack_retry_pending", False):
+        if n >= 3:
+            return
+        if getattr(self, "_wake_ack_retry_pending", False):
+            self._wake_ack_retry_queued = True
             return
         self._wake_ack_retry_pending = True
+        self._wake_ack_retry_queued = False
         self._wake_ack_network_retries = n + 1
         threading.Thread(
             target=self._retry_wake_ack_network,
@@ -7782,6 +7790,9 @@ class Guardian:
             log.debug("wake-ack network retry failed", exc_info=True)
         finally:
             self._wake_ack_retry_pending = False
+            if getattr(self, "_wake_ack_retry_queued", False):
+                self._wake_ack_retry_queued = False
+                self._schedule_wake_ack_retry()
 
     def _prebuild_wake_cache_worker(self) -> None:
         """Background thread: synth every WAKE_GREETING under the configured

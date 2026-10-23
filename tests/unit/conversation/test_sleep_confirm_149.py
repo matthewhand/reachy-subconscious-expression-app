@@ -299,3 +299,19 @@ def test_no_phrase_matching_in_playback_wait(lp):
 def test_primary_stt_timeout_default_is_nine_seconds():
     from reachy_subconscious_expression_app.conversation import remote_stt
     assert remote_stt.DEFAULT_PRIMARY_TIMEOUT_S == pytest.approx(9.0)
+
+
+@pytest.mark.asyncio
+async def test_reply_playback_flag_set_on_queue_and_cleared_after_wait(lp):
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    barge_signal.reset_for_tests()
+    h = _handler(lp)
+    h._now = lambda: 100.0
+    h._tts_play_until = 0.0
+    h._note_tts_queued(16000, 16000)
+    assert barge_signal.reply_playback_active() is True
+    h._now = lambda: 200.0
+    await h._wait_for_queued_playback()
+    assert barge_signal.reply_playback_active() is False
+    barge_signal.reset_for_tests()

@@ -28,6 +28,7 @@ _lock = threading.Lock()
 _events: deque[tuple[float, str]] = deque(maxlen=256)
 _cancel_gen = 0
 _own_speech_until = 0.0
+_reply_playback = False
 _OWN_SPEECH_SLACK_S = 0.3
 
 
@@ -117,9 +118,22 @@ def own_speech_playing(now: float | None = None) -> bool:
         return t < _own_speech_until + _OWN_SPEECH_SLACK_S
 
 
+def set_reply_playback(active: bool) -> None:
+    """Latch / release chat-reply TTS playback (set around queued audio)."""
+    global _reply_playback
+    with _lock:
+        _reply_playback = bool(active)
+
+
+def reply_playback_active() -> bool:
+    with _lock:
+        return _reply_playback
+
+
 def reset_for_tests() -> None:
-    global _cancel_gen, _own_speech_until
+    global _cancel_gen, _own_speech_until, _reply_playback
     with _lock:
         _events.clear()
         _cancel_gen = 0
         _own_speech_until = 0.0
+        _reply_playback = False
