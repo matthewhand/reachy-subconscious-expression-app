@@ -36,6 +36,12 @@ Prefer env overrides in tests (`monkeypatch.setenv` **before** first resolve, or
 2. Announcement TTS — `tts/gate` + engines (default OFF)  
 3. Animation SFX — `expression/animation_audio` + `play_move(sound=)`  
 
+## Chat LLM fallback
+`LOCAL_LLM_FALLBACK_MODEL` (default unset = primary-only retry). Example:
+`gemini-3.5-flash-lite` on the same LiteLLM URL (median first token ~0.95 s).
+Do not use the `auxiliary` alias, and do not use `gemini-3.1-flash-lite`
+(20–33 s stall).
+
 ## Tests
 ```bash
 # from repo root

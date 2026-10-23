@@ -700,6 +700,9 @@ class LocalPipelineHandler(ConversationHandler):
             self._llm_url = f"{raw_llm_url}/chat/completions"
 
         self._llm_model = llm_model or os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
+        # Unset = old primary-only retry. Example: gemini-3.5-flash-lite on
+        # the same LiteLLM URL (median first token ~0.95s). Do not use the
+        # auxiliary alias, and do not use gemini-3.1-flash-lite (20–33s stall).
         self._llm_fallback_model = (
             os.environ.get("LOCAL_LLM_FALLBACK_MODEL")
             or os.environ.get("LOCAL_LLM_FALLBACK")
@@ -789,7 +792,6 @@ class LocalPipelineHandler(ConversationHandler):
         # so a still-running TTS task could push chunks past the drain).
         self._turn_gen = 0
         self._http_client: Optional[httpx.AsyncClient] = None
-        self._http_close_tasks: set[asyncio.Task] = set()
         self.conversation_history: list[dict] = []
         self._http_retry_backoff_s = 0.25
 
@@ -1006,46 +1008,23 @@ class LocalPipelineHandler(ConversationHandler):
                 else:
                     self._preroll_buffer.append(chunk_bytes)
 
-    def _http_client_dead(self) -> bool:
-        c = self._http_client
-        return c is None or getattr(c, "is_closed", False) is True
-
     def _ensure_http_client(self) -> None:
-        if self._http_client_dead():
+        c = self._http_client
+        if c is None or getattr(c, "is_closed", False) is True:
             self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
 
-    def _discard_http_client(self, why: str) -> None:
-        """Drop the shared client so the next turn cannot reuse a dead pool.
-
-        Cancel / aclose of an in-flight stream can leave httpx with
-        ``is_closed=False`` but a poisoned connection (issue #161). The
-        next request then raises ConnectError with an empty message.
-        """
+    async def _reset_http_client(self, why: str) -> None:
+        """New client after a connect failure (proxy bounce, issue #161)."""
         old = self._http_client
         self._http_client = None
-        if old is None:
-            return
-        closer = getattr(old, "aclose", None)
-        if closer is None or getattr(old, "is_closed", False) is True:
-            return
-        try:
-            loop = asyncio.get_running_loop()
-            task = loop.create_task(self._aclose_http_client(old, why))
-            self._http_close_tasks.add(task)
-            task.add_done_callback(self._http_close_tasks.discard)
-        except RuntimeError:
-            pass
-        logger.info("Local pipeline HTTP client discarded (%s)", why)
-
-    async def _aclose_http_client(self, client, why: str) -> None:
-        try:
-            await client.aclose()
-        except Exception:
-            logger.debug("HTTP client aclose after %s failed", why, exc_info=True)
-
-    async def _reset_http_client(self, why: str) -> None:
-        self._discard_http_client(why)
+        closer = getattr(old, "aclose", None) if old is not None else None
+        if closer is not None and getattr(old, "is_closed", False) is not True:
+            try:
+                await closer()
+            except Exception:
+                logger.debug("HTTP client aclose after %s failed", why, exc_info=True)
         self._ensure_http_client()
+        logger.info("Local pipeline HTTP client reset (%s)", why)
 
     def _interrupt_active_turn(self, why: str) -> None:
         """Barge-in: invalidate + cancel the active turn and drop its audio.
@@ -1058,7 +1037,6 @@ class LocalPipelineHandler(ConversationHandler):
         self._tts_play_until = 0.0
         if barge_signal is not None:
             barge_signal.note_turn_cancelled()
-        self._discard_http_client("turn cancelled")
         task = self._current_turn_task
         if task and not task.done():
             logger.info("Local pipeline: %s; cancelling active turn.", why)
@@ -2031,7 +2009,6 @@ class LocalPipelineHandler(ConversationHandler):
 
         except asyncio.CancelledError:
             _end_llm_wait()
-            self._discard_http_client("llm cancelled")
             # Issue #56 (C7): barge-in — cancel the TTS worker instead of
             # awaiting it, so no more audio for this turn is synthesised and
             # queued after the drain. Drop the stashed Sleep verb: the
