@@ -568,6 +568,8 @@ class NetworkTTSEngine:
         key = resolve_network_env(NETWORK_KEY_ENV)
         model = resolve_network_env(NETWORK_MODEL_ENV) or ""
         if not model:
+            model = os.environ.get("LOCAL_TTS_MODEL") or ""
+        if not model:
             try:
                 from ..core.provider_mode import persisted_tts_model_hint
                 model = persisted_tts_model_hint() or ""
