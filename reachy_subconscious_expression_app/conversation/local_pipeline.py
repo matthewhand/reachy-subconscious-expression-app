@@ -745,6 +745,7 @@ class LocalPipelineHandler(ConversationHandler):
         # so a still-running TTS task could push chunks past the drain).
         self._turn_gen = 0
         self._http_client: Optional[httpx.AsyncClient] = None
+        self._http_close_tasks: set[asyncio.Task] = set()
         self.conversation_history: list[dict] = []
         self._http_retry_backoff_s = 0.25
 
@@ -985,7 +986,9 @@ class LocalPipelineHandler(ConversationHandler):
             return
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(self._aclose_http_client(old, why))
+            task = loop.create_task(self._aclose_http_client(old, why))
+            self._http_close_tasks.add(task)
+            task.add_done_callback(self._http_close_tasks.discard)
         except RuntimeError:
             pass
         logger.info("Local pipeline HTTP client discarded (%s)", why)
