@@ -13,6 +13,7 @@ tool                        what it changes
 ``unlock_sleep``            clears the sleep lock (``sleep_unlock`` verb)
 ``set_idle_rest_time``      seconds idle in Statue before the motors rest
 ``set_idle_sleep_time``     seconds idle before auto-Sleep
+``set_noise_wake_return_time`` seconds after a noise wake before silent sleep
 ``set_noise_wake``          noise-wakes-Statue on/off and its sensitivity
 ``set_wake_listening``      wake words on/off (off persists across reboots only
                             when set here; Reachy must say so aloud)
@@ -44,7 +45,8 @@ from ..core import user_settings
 log = logging.getLogger("conscious.conv_settings")
 
 TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
-              "set_noise_wake", "set_wake_listening", "set_wake_words",
+              "set_noise_wake_return_time", "set_noise_wake",
+              "set_wake_listening", "set_wake_words",
               "set_volume_preference", "report_settings", "sleep_quiet",
               "quiet_hours", "set_mode", "get_mode")
 
@@ -147,6 +149,21 @@ class SetIdleSleepTimeTool(_Tool):
         v = user_settings.set_value("idle_sleep_s", _to_seconds(kw))
         return {"ok": True, "idle_sleep_s": v,
                 "say": f"Okay, I'll go to sleep after {_fmt_seconds(v)} idle."}
+
+
+class SetNoiseWakeReturnTimeTool(_Tool):
+    name = "set_noise_wake_return_time"
+    description = ("Set how long Reachy stays awake after a random-noise "
+                   "wake before going back to sleep if nobody talks. "
+                   "15 seconds to 10 minutes. Wake-word and explicit Wake "
+                   "still use the longer idle sleep time." + _CONFIRM)
+    parameters_schema = SetIdleRestTimeTool.parameters_schema
+
+    def run(self, **kw: Any) -> Dict[str, Any]:
+        v = user_settings.set_value("noise_wake_return_s", _to_seconds(kw))
+        return {"ok": True, "noise_wake_return_s": v,
+                "say": f"Okay, after a noise wake I'll go back to sleep "
+                       f"in {_fmt_seconds(v)} if nobody talks."}
 
 
 class SetNoiseWakeTool(_Tool):
@@ -339,6 +356,7 @@ class ReportSettingsTool(_Tool):
         except Exception:  # noqa: BLE001
             _d = 300.0
         idle = float(user_settings.get("idle_sleep_s", _d))
+        noise_return = float(user_settings.get("noise_wake_return_s", 45.0))
         vol = user_settings.get("volume_pct")
         noise_on = noise_wake.user_enabled()
         sens = user_settings.get("noise_wake_sensitivity", "normal")
@@ -357,7 +375,8 @@ class ReportSettingsTool(_Tool):
                       f"{qh.get('start')} to {qh.get('end')} at "
                       f"{qh.get('volume_pct')} percent. ")
         say = (f"Rest after {_fmt_seconds(rest)} idle, sleep after "
-               f"{_fmt_seconds(idle)}. Noise wake is "
+               f"{_fmt_seconds(idle)}. After a noise wake I sleep in "
+               f"{_fmt_seconds(noise_return)} if nobody talks. Noise wake is "
                f"{'on, ' + sens + ' sensitivity' if noise_on else 'off'}. "
                f"Wake words are {'on' if listening_on else 'off'} "
                f"({armed.replace('_', ' ')}). "
@@ -367,6 +386,7 @@ class ReportSettingsTool(_Tool):
                + qh_say
                + mode_info.get("say", ""))
         return {"ok": True, "statue_rest_s": rest, "idle_sleep_s": idle,
+                "noise_wake_return_s": noise_return,
                 "noise_wake_enabled": noise_on, "noise_wake_sensitivity": sens,
                 "wake_listening": listening_on, "sleep_locked": locked,
                 "volume_pct": vol, "mode": mode_info.get("mode"),
@@ -376,7 +396,8 @@ class ReportSettingsTool(_Tool):
 def build_tools() -> List[_Tool]:
     from .conv_mode_tool import build_mode_tools
     return [UnlockSleepTool(), SetIdleRestTimeTool(), SetIdleSleepTimeTool(),
-            SetNoiseWakeTool(), SetWakeListeningTool(), SetWakeWordsTool(),
+            SetNoiseWakeReturnTimeTool(), SetNoiseWakeTool(),
+            SetWakeListeningTool(), SetWakeWordsTool(),
             SetVolumePreferenceTool(), ReportSettingsTool(), SleepQuietTool(),
             QuietHoursTool(), *build_mode_tools()]
 

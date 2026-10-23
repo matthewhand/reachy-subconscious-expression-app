@@ -140,10 +140,11 @@ def test_boot_awake_keeps_auto_chat(env, monkeypatch):
 
 
 def test_statue_skips_idle_step(env, monkeypatch):
-    """Statue waits indefinitely: the inactivity timer never animates/sleeps."""
+    """Statue is on the return-to-sleep timer (no indefinite wait)."""
     g, _hook = _in_statue(env)
-    calls = []
-    monkeypatch.setattr(g, "_idle_step", lambda now: calls.append(now))
+    slept = []
+    monkeypatch.setattr(
+        g, "sleep", lambda reason="manual", lock=None: slept.append(reason))
     monkeypatch.setattr(g, "last_user_event_age", lambda: 1e9)
     g.t_idle_sleep_s = 0.05
     ticks = {"n": 0}
@@ -155,7 +156,7 @@ def test_statue_skips_idle_step(env, monkeypatch):
     monkeypatch.setattr(g._stop, "wait", _wait)
     monkeypatch.setattr(g._stop, "is_set", lambda: ticks["n"] > 3)
     g._inactivity_loop()
-    assert calls == []
+    assert slept, "Statue must not skip the return-to-sleep timer"
 
 
 # ---- wave / wake-word from Statue -----------------------------------------

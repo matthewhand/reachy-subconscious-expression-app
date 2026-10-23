@@ -1305,6 +1305,14 @@ class LocalPipelineHandler(ConversationHandler):
             logger.info("Local pipeline user transcript chars=%d", len(transcript))
 
             mark_conversation_activity()
+            try:
+                from reachy_subconscious_expression_app.guardian.orchestrator import (
+                    note_user_engagement,
+                )
+                note_user_engagement("chat")
+            except Exception:
+                logger.debug("note_user_engagement after transcript failed",
+                             exc_info=True)
             await self.output_queue.put(AdditionalOutputs({"role": "user", "content": transcript}))
             self.conversation_history.append({"role": "user", "content": transcript})
 

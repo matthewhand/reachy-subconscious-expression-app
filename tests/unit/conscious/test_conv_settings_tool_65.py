@@ -74,6 +74,17 @@ def test_idle_sleep_setting_reaches_the_guardian(env=None):
     assert g._idle_sleep_s() == 600.0
 
 
+def test_noise_wake_return_setting_reaches_the_guardian():
+    from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
+    g = Guardian.__new__(Guardian)
+    g.t_idle_sleep_s = 300.0
+    g._wake_origin = "noise"
+    g._wake_return_upgraded = False
+    r = _call(cst.SetNoiseWakeReturnTimeTool(), seconds=30)
+    assert r["ok"] and r["noise_wake_return_s"] == 30.0
+    assert g._return_to_sleep_s() == 30.0
+
+
 # ---- noise wake ----------------------------------------------------------------
 
 def test_set_noise_wake():

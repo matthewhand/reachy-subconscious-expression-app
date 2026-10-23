@@ -370,6 +370,7 @@ def write_guardian_state(
     guard_yaw_extent: float | None = None,
     sleep_locked: bool = False,
     motor_estop: bool = False,
+    wake_origin: str | None = None,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -391,6 +392,8 @@ def write_guardian_state(
     holds — the robot ignores wake-words / waves until a deliberate wake.
     ``motor_estop`` (issue #54) is True while the operator e-stop latch holds —
     motors stay off until the explicit ``enable_motors`` verb.
+    ``wake_origin`` is how the robot last left SLEEPING (noise, wake_word,
+    wave, web_ui, schedule, boot) so ``GET /state`` can show it.
     """
     now = time.time()
     payload = {
@@ -409,6 +412,7 @@ def write_guardian_state(
             float(guard_yaw_extent) if guard_yaw_extent is not None else None),
         "sleep_locked": bool(sleep_locked),
         "motor_estop": bool(motor_estop),
+        "wake_origin": str(wake_origin) if wake_origin else None,
         "updated_at": now,
     }
     with _GUARDIAN_STATE_LOCK:
@@ -517,6 +521,7 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("guard_yaw_extent", None)
         data.setdefault("sleep_locked", False)
         data.setdefault("motor_estop", False)
+        data.setdefault("wake_origin", None)
         return data
     except Exception:
         return None

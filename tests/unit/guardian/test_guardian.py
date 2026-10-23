@@ -1367,9 +1367,11 @@ def test_inactivity_loop_defers_sleep_while_chat_active(queue, monkeypatch):
     monkeypatch.setattr(g, "last_user_event_age", lambda: 9999.0)
 
     slept: list[str] = []
-    touched: list[bool] = []
-    monkeypatch.setattr(g, "sleep", lambda reason="": slept.append(reason))
-    monkeypatch.setattr(g, "touch_activity", lambda: touched.append(True))
+    ticks: list[bool] = []
+    monkeypatch.setattr(g, "sleep", lambda reason="", lock=None: slept.append(reason))
+    real_limit = g._return_to_sleep_s
+    monkeypatch.setattr(g, "_return_to_sleep_s",
+                        lambda: ticks.append(True) or real_limit())
 
     chat = {"active": True}
     monkeypatch.setattr(g, "_chat_active", lambda: chat["active"])
@@ -1377,14 +1379,12 @@ def test_inactivity_loop_defers_sleep_while_chat_active(queue, monkeypatch):
     t = threading.Thread(target=g._inactivity_loop, daemon=True)
     t.start()
     try:
-        # Load-tolerance (overnight-gate flake class): the old fixed-sleep window
-        # raced a starved daemon thread. Wait for PROOF the loop iterated while
-        # chat was active (touch_activity is called every tick on the chat-active
-        # path), THEN assert it did NOT sleep mid-chat. The negative keeps its
-        # teeth: if the conv-active defer regresses, `slept` becomes non-empty
-        # before `touched`.
-        assert _wait_until(lambda: bool(touched)), \
-            "activity clock not kept fresh during chat"
+        # Proof the loop iterated while chat was active (the return-to-sleep
+        # threshold is read every tick). Do not reset the activity clock on
+        # those ticks — only a real chat turn does. Still must not sleep
+        # mid-chat.
+        assert _wait_until(lambda: bool(ticks)), \
+            "inactivity loop did not tick during chat"
         assert slept == [], "guardian slept mid-chat"
 
         # Chat ends — within an idle window it should now sleep. Poll until it

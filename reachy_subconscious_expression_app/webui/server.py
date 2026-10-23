@@ -728,6 +728,9 @@ class _StateGuardian(BaseModel):
     guard_mode_engaged: bool = False
     sleep_locked: bool = False
     motor_estop: bool = False
+    # How the robot last left SLEEPING (noise / wake_word / wave / web_ui /
+    # schedule / boot). None when never woken this run or the file is old.
+    wake_origin: str | None = None
 
 
 class _StateConvBackend(BaseModel):
@@ -1035,6 +1038,8 @@ def _state_guardian() -> dict:
         "sleep_locked": bool(snap.get("sleep_locked") is True),
         # Issue #54: operator e-stop latch (cleared only by enable_motors).
         "motor_estop": bool(snap.get("motor_estop") is True),
+        "wake_origin": (str(snap["wake_origin"])
+                        if snap.get("wake_origin") else None),
     }
 
 
