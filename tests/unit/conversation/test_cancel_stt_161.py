@@ -146,9 +146,10 @@ class _GoodSSE:
 
 
 class _StatusSSE:
-    def __init__(self, status_code, body=b""):
+    def __init__(self, status_code, body=b"", headers=None):
         self.status_code = status_code
         self._body = body
+        self.headers = dict(headers or {})
 
     async def __aenter__(self):
         return self
@@ -162,6 +163,18 @@ class _StatusSSE:
     async def aiter_lines(self):
         if False:
             yield ""
+
+
+class _UsageSSE(_GoodSSE):
+    headers = {
+        "x-ratelimit-remaining-tokens": "7900",
+        "x-litellm-model-id": "gemini-3.1-flash-lite",
+    }
+
+    async def aiter_lines(self):
+        yield _sse({"choices": [{"delta": {"content": "Hi there."}}]})
+        yield _sse({"usage": {"prompt_tokens": 120, "completion_tokens": 8}})
+        yield "data: [DONE]"
 
 
 # ---- 1. cancel then next turn -------------------------------------------
@@ -270,6 +283,225 @@ async def test_429_retries_with_short_backoff(lp, monkeypatch):
     assert hits["n"] == 2
     assert slept and slept[0] <= 0.5
     assert elapsed < 1.5
+    assert any("Hi there" in s for s in spoken)
+
+
+# ---- 1b. 429 fallback model + retry-after --------------------------------
+
+
+def _capture_handler(lp, monkeypatch, fallback=None):
+    monkeypatch.setenv("LOCAL_LLM_FIRST_CONTENT_S", "2")
+    monkeypatch.setenv("LOCAL_LLM_STREAM_DEADLINE_S", "4")
+    if fallback is None:
+        monkeypatch.delenv("LOCAL_LLM_FALLBACK_MODEL", raising=False)
+        monkeypatch.delenv("LOCAL_LLM_FALLBACK", raising=False)
+    else:
+        monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", fallback)
+        monkeypatch.delenv("LOCAL_LLM_FALLBACK", raising=False)
+    h = _handler(lp)
+    spoken: list[str] = []
+
+    async def capture(sentence, gen=None, target=None):
+        spoken.append(sentence)
+
+    h._stream_tts_sentence = capture
+    return h, spoken
+
+
+@pytest.mark.asyncio
+async def test_429_then_fallback_succeeds(lp, monkeypatch, caplog):
+    h, spoken = _capture_handler(lp, monkeypatch, "gemini-3.1-flash-lite")
+    assert h._llm_fallback_model == "gemini-3.1-flash-lite"
+    models: list[str] = []
+    slept: list[float] = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" not in str(url):
+                return _FakeTTS()
+            model = (kwargs.get("json") or {}).get("model")
+            models.append(model)
+            if model != "gemini-3.1-flash-lite":
+                return _StatusSSE(429, b"rate limited")
+            return _GoodSSE()
+
+    h._http_client = _Rec()
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay, *a, **k):
+        slept.append(float(delay))
+        await real_sleep(0)
+
+    monkeypatch.setattr(lp.asyncio, "sleep", spy_sleep)
+    with caplog.at_level(logging.INFO, logger=lp.logger.name):
+        await h._run_llm_and_tts("hello")
+    assert "gemini-3.1-flash-lite" in models
+    assert "auxiliary" not in models
+    assert not slept or max(slept) < 0.5
+    assert any("Hi there" in s for s in spoken)
+    turn = " ".join(r.message for r in caplog.records if "Local pipeline turn " in r.message)
+    assert "model_id=" in turn
+    assert "gemini-3.1-flash-lite" in turn
+
+
+@pytest.mark.asyncio
+async def test_fallback_unset_keeps_old_429_backoff(lp, monkeypatch):
+    h, spoken = _capture_handler(lp, monkeypatch, None)
+    assert not h._llm_fallback_model
+    hits = {"n": 0}
+    models: list[str] = []
+    slept: list[float] = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" not in str(url):
+                return _FakeTTS()
+            models.append((kwargs.get("json") or {}).get("model"))
+            hits["n"] += 1
+            if hits["n"] == 1:
+                return _StatusSSE(429, b"rate limited")
+            return _GoodSSE()
+
+    h._http_client = _Rec()
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay, *a, **k):
+        slept.append(float(delay))
+        await real_sleep(0)
+
+    monkeypatch.setattr(lp.asyncio, "sleep", spy_sleep)
+    await h._run_llm_and_tts("hello")
+    assert hits["n"] == 2
+    assert len(set(models)) == 1
+    assert slept and slept[0] <= 0.5
+    assert any("Hi there" in s for s in spoken)
+
+
+@pytest.mark.asyncio
+async def test_fallback_also_failing_speaks_apology(lp, monkeypatch):
+    h, spoken = _capture_handler(lp, monkeypatch, "gemini-3.1-flash-lite")
+    models: list[str] = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" not in str(url):
+                return _FakeTTS()
+            models.append((kwargs.get("json") or {}).get("model"))
+            return _StatusSSE(429, b"rate limited")
+
+    h._http_client = _Rec()
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay, *a, **k):
+        await real_sleep(0)
+
+    monkeypatch.setattr(lp.asyncio, "sleep", spy_sleep)
+    await h._run_llm_and_tts("hello")
+    assert "gemini-3.1-flash-lite" in models
+    assert any("trouble thinking" in s.lower() for s in spoken)
+
+
+@pytest.mark.asyncio
+async def test_short_retry_after_retries_primary(lp, monkeypatch):
+    h, spoken = _capture_handler(lp, monkeypatch, "gemini-3.1-flash-lite")
+    models: list[str] = []
+    slept: list[float] = []
+
+    class _Rec:
+        is_closed = False
+        n = 0
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" not in str(url):
+                return _FakeTTS()
+            model = (kwargs.get("json") or {}).get("model")
+            models.append(model)
+            self.n += 1
+            if self.n == 1:
+                return _StatusSSE(429, b"rate limited", {"retry-after": "1"})
+            return _GoodSSE()
+
+    h._http_client = _Rec()
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay, *a, **k):
+        slept.append(float(delay))
+        await real_sleep(0)
+
+    monkeypatch.setattr(lp.asyncio, "sleep", spy_sleep)
+    await h._run_llm_and_tts("hello")
+    assert models.count(h._llm_model) >= 2
+    assert "gemini-3.1-flash-lite" not in models
+    assert slept and slept[0] <= 2.0
+    assert any("Hi there" in s for s in spoken)
+
+
+@pytest.mark.asyncio
+async def test_long_retry_after_goes_to_fallback(lp, monkeypatch):
+    h, spoken = _capture_handler(lp, monkeypatch, "gemini-3.1-flash-lite")
+    models: list[str] = []
+    slept: list[float] = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" not in str(url):
+                return _FakeTTS()
+            model = (kwargs.get("json") or {}).get("model")
+            models.append(model)
+            if model != "gemini-3.1-flash-lite":
+                return _StatusSSE(429, b"rate limited", {
+                    "retry-after": "5",
+                    "x-ratelimit-remaining-tokens": "0",
+                })
+            return _GoodSSE()
+
+    h._http_client = _Rec()
+    real_sleep = asyncio.sleep
+
+    async def spy_sleep(delay, *a, **k):
+        slept.append(float(delay))
+        await real_sleep(0)
+
+    monkeypatch.setattr(lp.asyncio, "sleep", spy_sleep)
+    t0 = asyncio.get_event_loop().time()
+    await h._run_llm_and_tts("hello")
+    elapsed = asyncio.get_event_loop().time() - t0
+    assert models[0] != "gemini-3.1-flash-lite"
+    assert "gemini-3.1-flash-lite" in models
+    assert not any(d >= 2.0 for d in slept)
+    assert elapsed < 1.5
+    assert any("Hi there" in s for s in spoken)
+
+
+@pytest.mark.asyncio
+async def test_turn_logs_tokens_and_ratelimit(lp, monkeypatch, caplog):
+    h, spoken = _capture_handler(lp, monkeypatch, None)
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" not in str(url):
+                return _FakeTTS()
+            payload = kwargs.get("json") or {}
+            assert payload.get("stream_options") == {"include_usage": True}
+            return _UsageSSE()
+
+    h._http_client = _Rec()
+    with caplog.at_level(logging.INFO, logger=lp.logger.name):
+        await h._run_llm_and_tts("hello")
+    blob = " ".join(r.message for r in caplog.records)
+    assert "prompt_tokens=120" in blob
+    assert "completion_tokens=8" in blob
+    assert "remaining_tokens=7900" in blob
     assert any("Hi there" in s for s in spoken)
 
 

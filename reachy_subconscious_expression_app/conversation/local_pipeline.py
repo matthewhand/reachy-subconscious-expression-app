@@ -100,12 +100,21 @@ class LlmStreamDeadline(Exception):
 
 
 class _LlmHttpRetry(Exception):
-    """Retryable HTTP status (429) with a short backoff."""
+    """Retryable HTTP status (429) with optional Retry-After."""
 
-    def __init__(self, status: int, reason: str):
+    def __init__(
+        self,
+        status: int,
+        reason: str,
+        *,
+        retry_after: float | None = None,
+        remaining_tokens: str = "",
+    ):
         super().__init__(reason)
         self.status = int(status)
         self.reason = str(reason)
+        self.retry_after = retry_after
+        self.remaining_tokens = remaining_tokens
 
 
 def _env_seconds(name: str, default: float, *, lo: float, hi: float) -> float:
@@ -162,10 +171,40 @@ def _preview_transcript(text: str, limit: int = 12) -> str:
 
 def _header_get(response, name: str) -> str:
     hdrs = getattr(response, "headers", None) or {}
+    want = name.lower()
     try:
+        if hasattr(hdrs, "items"):
+            for key, val in hdrs.items():
+                if str(key).lower() == want and val not in (None, ""):
+                    return str(val).strip()
         return str(hdrs.get(name) or hdrs.get(name.title()) or "").strip()
     except Exception:
         return ""
+
+
+def _parse_retry_after(value: str) -> float | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _llm_retry_from_response(response) -> _LlmHttpRetry:
+    remaining = _header_get(response, "x-ratelimit-remaining-tokens")
+    raw_after = _header_get(response, "retry-after")
+    logger.warning(
+        "Local pipeline LLM HTTP 429 remaining_tokens=%s retry_after=%s",
+        remaining or "-",
+        raw_after or "-",
+    )
+    return _LlmHttpRetry(
+        429, "rate limited",
+        retry_after=_parse_retry_after(raw_after),
+        remaining_tokens=remaining,
+    )
 
 
 def _fmt_sse_t(value: float | None) -> str:
@@ -420,6 +459,8 @@ class TurnLatency:
         self.llm_ttft_s: Optional[float] = None
         self.llm_total_s: Optional[float] = None
         self.llm_model_id: str = "-"
+        self.prompt_tokens: Optional[int] = None
+        self.completion_tokens: Optional[int] = None
         self.retry: int = 0
         self.stall_s: Optional[float] = None
         self.tts_first_s: Optional[float] = None
@@ -498,7 +539,8 @@ class TurnLatency:
         logger.info(
             "Local pipeline turn turn_id=%s t_speech_end=%.3f stt_ms=%s "
             "backend=%s speakers=%s llm_headers_ms=%s llm_ttft_ms=%s "
-            "llm_total_ms=%s model_id=%s retry=%d stall_ms=%s synth_ms=%s "
+            "llm_total_ms=%s model_id=%s prompt_tokens=%s completion_tokens=%s "
+            "retry=%d stall_ms=%s synth_ms=%s "
             "audio_s=%s play_start=%s tts=%s voice=%s seed=%s preview=%s",
             self.turn_id,
             self.t0,
@@ -509,6 +551,8 @@ class TurnLatency:
             _ms(self.llm_ttft_s),
             _ms(self.llm_total_s),
             self.llm_model_id or "-",
+            "-" if self.prompt_tokens is None else str(self.prompt_tokens),
+            "-" if self.completion_tokens is None else str(self.completion_tokens),
             self.retry,
             _ms(self.stall_s),
             synth,
@@ -1519,6 +1563,7 @@ class LocalPipelineHandler(ConversationHandler):
             "messages": messages,
             "stream": True,
             "max_tokens": self._llm_max_tokens(),
+            "stream_options": {"include_usage": True},
         }
         tools = installed_chat_tools()
         if tools:
@@ -1699,6 +1744,16 @@ class LocalPipelineHandler(ConversationHandler):
                         mid = _header_get(response, "x-litellm-model-id")
                         if mid:
                             self._turn_lat.llm_model_id = mid
+                    remaining = _header_get(
+                        response, "x-ratelimit-remaining-tokens")
+                    retry_after = _header_get(response, "retry-after")
+                    if remaining or retry_after:
+                        logger.info(
+                            "Local pipeline LLM ratelimit remaining_tokens=%s "
+                            "retry_after=%s",
+                            remaining or "-",
+                            retry_after or "-",
+                        )
 
                 if not line:
                     continue
@@ -1715,6 +1770,14 @@ class LocalPipelineHandler(ConversationHandler):
                     chunk_obj = json.loads(data_str)
                 except Exception:
                     continue
+                usage = chunk_obj.get("usage") or {}
+                if usage and self._turn_lat is not None:
+                    pt = usage.get("prompt_tokens")
+                    ct = usage.get("completion_tokens")
+                    if pt is not None:
+                        self._turn_lat.prompt_tokens = int(pt)
+                    if ct is not None:
+                        self._turn_lat.completion_tokens = int(ct)
                 choice = (chunk_obj.get("choices") or [{}])[0] or {}
                 if choice.get("finish_reason"):
                     finish_reason = str(choice.get("finish_reason"))
@@ -1745,9 +1808,12 @@ class LocalPipelineHandler(ConversationHandler):
                     await sentence_queue.put(remaining)
             if self._turn_lat is not None:
                 self._turn_lat.mark_llm_total()
+            pt = getattr(self._turn_lat, "prompt_tokens", None) if self._turn_lat else None
+            ct = getattr(self._turn_lat, "completion_tokens", None) if self._turn_lat else None
             logger.info(
                 "LLM stream chunks=%d bytes=%d keepalives=%d reasoning=%s "
-                "t_first_frame=%s t_first_content=%s finish_reason=%s deadline=%s",
+                "t_first_frame=%s t_first_content=%s finish_reason=%s "
+                "deadline=%s prompt_tokens=%s completion_tokens=%s",
                 chunks,
                 nbytes,
                 keepalives,
@@ -1756,6 +1822,8 @@ class LocalPipelineHandler(ConversationHandler):
                 _fmt_sse_t(t_first_content),
                 finish_reason,
                 fired or "none",
+                "-" if pt is None else str(pt),
+                "-" if ct is None else str(ct),
             )
         if fired:
             raise LlmStreamDeadline(fired)
@@ -1806,8 +1874,9 @@ class LocalPipelineHandler(ConversationHandler):
             pending_tools: list[dict] = []
             first_deadline: LlmStreamDeadline | None = None
             chunker = SentenceChunker()
-            for model_candidate in models_to_try:
+            for i, model_candidate in enumerate(models_to_try):
                 payload["model"] = model_candidate
+                has_next_model = i + 1 < len(models_to_try)
                 max_attempts = 2
                 for attempt in range(1, max_attempts + 1):
                     try:
@@ -1816,13 +1885,15 @@ class LocalPipelineHandler(ConversationHandler):
                             timeout=llm_httpx_timeout(),
                         ) as response:
                             if response.status_code == 429:
-                                raise _LlmHttpRetry(429, "rate limited")
+                                raise _llm_retry_from_response(response)
                             if response.status_code != 200:
                                 err_body = await response.aread()
                                 raise RuntimeError(
                                     f"LLM request ({model_candidate}) failed ({response.status_code}): "
                                     f"{err_body.decode("utf-8", "replace")[:200]}"
                                 )
+                            if self._turn_lat is not None:
+                                self._turn_lat.llm_model_id = model_candidate
                             chunker = SentenceChunker()
                             pending_tools = await self._consume_chat_sse(
                                 response, chunker, sentence_queue,
@@ -1846,6 +1917,8 @@ class LocalPipelineHandler(ConversationHandler):
                         )
                         await self._reset_http_client(
                             f"connect:{type(e).__name__}")
+                        if has_next_model:
+                            break
                         if attempt == max_attempts:
                             first_deadline = LlmStreamDeadline("connect")
                             break
@@ -1858,11 +1931,23 @@ class LocalPipelineHandler(ConversationHandler):
                             model_candidate, e.status, attempt, max_attempts,
                             e.reason,
                         )
-                        if attempt == max_attempts:
-                            first_deadline = LlmStreamDeadline("http")
+                        short_after = (
+                            e.retry_after is not None and e.retry_after <= 2.0
+                        )
+                        retry_primary = attempt < max_attempts and (
+                            short_after or not has_next_model
+                        )
+                        if retry_primary:
+                            delay = (
+                                e.retry_after if short_after
+                                else self._http_retry_backoff_s
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+                        if has_next_model:
                             break
-                        await asyncio.sleep(self._http_retry_backoff_s)
-                        continue
+                        first_deadline = LlmStreamDeadline("http")
+                        break
                     except (httpx.HTTPError, RuntimeError) as e:
                         if self._turn_lat is not None:
                             self._turn_lat.retry += 1
@@ -1895,7 +1980,7 @@ class LocalPipelineHandler(ConversationHandler):
                             json=follow, timeout=llm_httpx_timeout(),
                         ) as response:
                             if response.status_code == 429:
-                                raise _LlmHttpRetry(429, "rate limited")
+                                raise _llm_retry_from_response(response)
                             if response.status_code != 200:
                                 err_body = await response.aread()
                                 raise RuntimeError(
