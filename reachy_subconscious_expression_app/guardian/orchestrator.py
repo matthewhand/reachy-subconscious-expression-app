@@ -96,7 +96,7 @@ def classify_wake_origin(reason: str, *, deliberate: bool = False) -> str:
         "manual", "ha", "homeassistant", "web",
     ):
         return WAKE_ORIGIN_WEB_UI
-    return WAKE_ORIGIN_WEB_UI if deliberate else WAKE_ORIGIN_WAKE_WORD
+    return WAKE_ORIGIN_WAKE_WORD
 
 
 def note_user_engagement(kind: str = "chat") -> None:
@@ -386,6 +386,15 @@ def _unregister_live(g) -> None:
 
 class Guardian:
     """Lifecycle orchestrator. Lives as long as the app runs."""
+
+    _wake_origin: str | None = None
+    _wake_return_upgraded: bool = False
+    _last_person_seen_mono: float | None = None
+    _vision_watch_start: float | None = None
+    _vision_tick_mono: float | None = None
+    _vision_ok: bool = False
+    _vision_error_logged: bool = False
+    VISION_STALE_S = 20.0
 
     def __init__(
         self,
@@ -1262,6 +1271,7 @@ class Guardian:
         self._wake_return_upgraded = False
         self._last_person_seen_mono = None
         self._vision_watch_start = None
+        self._vision_tick_mono = None
         try:
             self.touch_activity()
         except Exception:
@@ -1305,6 +1315,7 @@ class Guardian:
                     now: float | None = None) -> None:
         """Record a vision tick: person present/absent, or camera/estimator fail."""
         now = time.monotonic() if now is None else float(now)
+        self._vision_tick_mono = now
         if not vision_ok:
             self._vision_ok = False
             if not self._vision_error_logged:
@@ -1318,27 +1329,58 @@ class Guardian:
         if seen:
             self._last_person_seen_mono = now
 
+    def _vision_fresh(self, now: float | None = None) -> bool:
+        """True only if a camera/pose tick landed within VISION_STALE_S."""
+        if not getattr(self, "_vision_ok", False):
+            return False
+        tick = getattr(self, "_vision_tick_mono", None)
+        if tick is None:
+            return False
+        now = time.monotonic() if now is None else float(now)
+        return (now - tick) <= float(self.VISION_STALE_S)
+
     def person_absent_s(self, now: float | None = None) -> float | None:
         """Seconds since the last person, or since watch start if never seen.
 
-        None when vision is unavailable/errored or has never produced a tick.
+        None when vision is unavailable/errored, stale, or has never produced a tick.
         """
-        if not getattr(self, "_vision_ok", False):
-            return None
         now = time.monotonic() if now is None else float(now)
+        if not self._vision_fresh(now):
+            return None
         if self._last_person_seen_mono is not None:
             return max(0.0, now - self._last_person_seen_mono)
         if self._vision_watch_start is not None:
             return max(0.0, now - self._vision_watch_start)
         return None
 
-    def _turn_blocks_sleep(self) -> bool:
-        """True while a reply is speaking or a chat turn is in flight."""
-        if self.state.current in (State.LISTENING, State.THINKING, State.SPEAKING):
-            return True
+    def _reply_in_flight(self) -> bool:
+        """TTS/playback or a CPU-budgeted turn — not merely LISTENING."""
+        try:
+            from ..core import barge_signal
+            if barge_signal.own_speech_playing():
+                return True
+        except Exception:
+            pass
         try:
             from ..core import cpu_budget
             if cpu_budget.busy():
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _turn_blocks_sleep(self) -> bool:
+        """Block sleep only while a reply or turn is actually in flight.
+
+        An abandoned wake-word chat (thread alive, nobody talking) must still
+        time out on the idle clock. A fresh conversation heartbeat is the
+        post-chat grace so we do not sleep the instant a turn ends.
+        """
+        if self._reply_in_flight():
+            return True
+        try:
+            from ..conscious.conv_activity import conversation_activity_age_s
+            if conversation_activity_age_s() < 15.0:
                 return True
         except Exception:
             pass
@@ -1350,22 +1392,21 @@ class Guardian:
 
         ``absent is False`` (the default) means read :meth:`person_absent_s`.
         Pass ``None`` to simulate a vision error / never-seen tick.
+        Activity-age read failures propagate so the inactivity loop can retry
+        without treating them as infinite idle.
         """
         if self._turn_blocks_sleep():
             return None
         if age is None:
-            try:
-                age = float(self.last_user_event_age())
-            except Exception:
-                age = float("inf")
-        vision_ok = bool(getattr(self, "_vision_ok", False))
+            age = float(self.last_user_event_age())
         if absent is False:
             try:
                 absent = self.person_absent_s()
             except Exception:
                 absent = None
-        elif absent is not None:
-            vision_ok = True
+            vision_ok = absent is not None
+        else:
+            vision_ok = absent is not None
         hold = self._no_person_aggressive_s()
         if vision_ok and absent is not None and float(absent) >= hold:
             idle = min(float(age), float(absent) - hold)
@@ -1406,9 +1447,12 @@ class Guardian:
             log.info("return-to-sleep: origin=%s idle=%.1fs reason=%s",
                      self._wake_origin or "unknown", idle_s, reason)
         try:
-            return self.sleep(reason=reason, lock=False)
+            return self.sleep(reason=reason, lock=None)
         except TypeError:
-            return self.sleep(reason=reason)
+            try:
+                return self.sleep(reason=reason)
+            except TypeError:
+                return self.sleep(reason)
 
     # ---- voice release of a locked sleep (issue #62) ------------------------
 

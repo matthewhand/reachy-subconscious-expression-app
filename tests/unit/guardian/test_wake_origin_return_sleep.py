@@ -135,7 +135,7 @@ def test_noise_wake_no_engagement_sleeps_at_45s(env, monkeypatch):
     monkeypatch.setattr(g, "last_user_event_age", lambda: 46.0)
     _drive_inactivity(g, monkeypatch)
     assert slept, "Statue after a noise wake must sleep at 45 s"
-    assert slept[0][1] is False
+    assert slept[0][1] is None  # sleep-lock policy decides
 
 
 def test_noise_wake_then_chat_turn_uses_300s(env, monkeypatch):
@@ -265,7 +265,7 @@ def test_wake_word_no_person_for_60s_plus_45s_idle_sleeps(env, monkeypatch, capl
     g._vision_ok = True
     with caplog.at_level(logging.INFO):
         _drive_inactivity(g, monkeypatch)
-    assert slept and slept[0][1] is False
+    assert slept and slept[0][1] is None
     text = " ".join(r.getMessage() for r in caplog.records)
     assert "origin=wake_word" in text
     assert "reason=no_person" in text
@@ -334,13 +334,28 @@ def test_person_reappearing_restores_origin_timer(env, monkeypatch):
     assert slept, "origin 300 s timer applies again once someone is in view"
 
 
-def test_no_person_does_not_sleep_while_speaking(env):
+def test_no_person_does_not_sleep_while_speaking(env, monkeypatch):
     g = _guardian(env)
     g._record_wake_origin("wakeword:okay_nabu")
-    g.state.transition(State.LISTENING)
-    g.state.transition(State.THINKING)
-    g.state.transition(State.SPEAKING)
+    monkeypatch.setattr(g, "_reply_in_flight", lambda: True)
     assert g._timeout_sleep_reason(age=105.0, absent=105.0) is None
+
+
+def test_abandoned_wake_word_chat_times_out_on_idle_clock(env, monkeypatch):
+    g = _guardian(env, State.SLEEPING)
+    g.wake(reason="wakeword:okay_nabu", start_conversation=False)
+    g.conscious._active = True
+    monkeypatch.setattr(g, "_reply_in_flight", lambda: False)
+    assert g._timeout_sleep_reason(age=301.0, absent=0.0) == "return-to-sleep"
+
+
+def test_stale_vision_falls_back_to_origin_timer(env):
+    g = _guardian(env, State.SLEEPING)
+    g.wake(reason="wakeword:okay_nabu", start_conversation=False)
+    g.note_person(False, now=0.0)
+    assert g.person_absent_s(now=10.0) == pytest.approx(10.0)
+    assert g.person_absent_s(now=21.0) is None
+    assert g._timeout_sleep_reason(age=105.0, absent=False) != "no_person"
 
 
 def test_no_person_aggressive_s_is_voice_settable_and_clamped():
