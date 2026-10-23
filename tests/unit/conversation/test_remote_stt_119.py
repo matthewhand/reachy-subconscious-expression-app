@@ -16,7 +16,7 @@ def test_remote_model_defaults_to_whisper_1(monkeypatch):
 
 def test_remote_model_from_env(monkeypatch):
     monkeypatch.setenv(remote_stt.MODEL_ENV, "moss-diarize")
-    assert remote_stt.remote_model() == "moss_transcribe_diarize"
+    assert remote_stt.remote_model() == "moss-diarize"
 
 
 def test_fallback_models_keep_whisper_loop(monkeypatch):

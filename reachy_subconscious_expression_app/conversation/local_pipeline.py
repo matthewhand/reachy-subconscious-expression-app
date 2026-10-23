@@ -99,6 +99,15 @@ class LlmStreamDeadline(Exception):
         self.which = str(which)
 
 
+class _LlmHttpRetry(Exception):
+    """Retryable HTTP status (429) with a short backoff."""
+
+    def __init__(self, status: int, reason: str):
+        super().__init__(reason)
+        self.status = int(status)
+        self.reason = str(reason)
+
+
 def _env_seconds(name: str, default: float, *, lo: float, hi: float) -> float:
     raw = os.environ.get(name)
     try:
@@ -737,6 +746,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._turn_gen = 0
         self._http_client: Optional[httpx.AsyncClient] = None
         self.conversation_history: list[dict] = []
+        self._http_retry_backoff_s = 0.25
 
         # Duck-typed connection for conv_inject.py
         self._connection = _LocalConnection(self)
@@ -778,8 +788,7 @@ class LocalPipelineHandler(ConversationHandler):
         if stt_mode == "onboard":
             # Live auto/remote chat does not use tiny.en (issue #147).
             onboard_stt.warm_in_background()
-        if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
-            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
+        self._ensure_http_client()
 
     async def shutdown(self) -> None:
         """Shut down the local pipeline handler."""
@@ -952,6 +961,45 @@ class LocalPipelineHandler(ConversationHandler):
                 else:
                     self._preroll_buffer.append(chunk_bytes)
 
+    def _http_client_dead(self) -> bool:
+        c = self._http_client
+        return c is None or getattr(c, "is_closed", False) is True
+
+    def _ensure_http_client(self) -> None:
+        if self._http_client_dead():
+            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
+
+    def _discard_http_client(self, why: str) -> None:
+        """Drop the shared client so the next turn cannot reuse a dead pool.
+
+        Cancel / aclose of an in-flight stream can leave httpx with
+        ``is_closed=False`` but a poisoned connection (issue #161). The
+        next request then raises ConnectError with an empty message.
+        """
+        old = self._http_client
+        self._http_client = None
+        if old is None:
+            return
+        closer = getattr(old, "aclose", None)
+        if closer is None or getattr(old, "is_closed", False) is True:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._aclose_http_client(old, why))
+        except RuntimeError:
+            pass
+        logger.info("Local pipeline HTTP client discarded (%s)", why)
+
+    async def _aclose_http_client(self, client, why: str) -> None:
+        try:
+            await client.aclose()
+        except Exception:
+            logger.debug("HTTP client aclose after %s failed", why, exc_info=True)
+
+    async def _reset_http_client(self, why: str) -> None:
+        self._discard_http_client(why)
+        self._ensure_http_client()
+
     def _interrupt_active_turn(self, why: str) -> None:
         """Barge-in: invalidate + cancel the active turn and drop its audio.
 
@@ -963,6 +1011,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._tts_play_until = 0.0
         if barge_signal is not None:
             barge_signal.note_turn_cancelled()
+        self._discard_http_client("turn cancelled")
         task = self._current_turn_task
         if task and not task.done():
             logger.info("Local pipeline: %s; cancelling active turn.", why)
@@ -1718,8 +1767,7 @@ class LocalPipelineHandler(ConversationHandler):
         if self._turn_lat is None:
             self._begin_turn_latency()
         self._turn_lat.preview = _preview_transcript(user_text)
-        if self._http_client is None or getattr(self._http_client, "is_closed", False) is True:
-            self._http_client = httpx.AsyncClient(timeout=llm_httpx_timeout())
+        self._ensure_http_client()
 
         payload = self._llm_request_payload(user_text)
 
@@ -1764,6 +1812,8 @@ class LocalPipelineHandler(ConversationHandler):
                             "POST", self._llm_url, headers=llm_headers, json=payload,
                             timeout=llm_httpx_timeout(),
                         ) as response:
+                            if response.status_code == 429:
+                                raise _LlmHttpRetry(429, "rate limited")
                             if response.status_code != 200:
                                 err_body = await response.aread()
                                 raise RuntimeError(
@@ -1786,12 +1836,29 @@ class LocalPipelineHandler(ConversationHandler):
                         if self._turn_lat is not None:
                             self._turn_lat.retry += 1
                         logger.warning(
-                            "Local pipeline LLM (%s) connect attempt %d/%d failed: %s",
-                            model_candidate, attempt, max_attempts, type(e).__name__,
+                            "Local pipeline LLM (%s) connect attempt %d/%d failed: "
+                            "%s %r",
+                            model_candidate, attempt, max_attempts,
+                            type(e).__name__, e,
                         )
+                        await self._reset_http_client(
+                            f"connect:{type(e).__name__}")
                         if attempt == max_attempts:
                             first_deadline = LlmStreamDeadline("connect")
                             break
+                        continue
+                    except _LlmHttpRetry as e:
+                        if self._turn_lat is not None:
+                            self._turn_lat.retry += 1
+                        logger.warning(
+                            "Local pipeline LLM (%s) HTTP %s attempt %d/%d: %s",
+                            model_candidate, e.status, attempt, max_attempts,
+                            e.reason,
+                        )
+                        if attempt == max_attempts:
+                            first_deadline = LlmStreamDeadline("http")
+                            break
+                        await asyncio.sleep(self._http_retry_backoff_s)
                         continue
                     except (httpx.HTTPError, RuntimeError) as e:
                         if self._turn_lat is not None:
@@ -1824,6 +1891,8 @@ class LocalPipelineHandler(ConversationHandler):
                             "POST", self._llm_url, headers=llm_headers,
                             json=follow, timeout=llm_httpx_timeout(),
                         ) as response:
+                            if response.status_code == 429:
+                                raise _LlmHttpRetry(429, "rate limited")
                             if response.status_code != 200:
                                 err_body = await response.aread()
                                 raise RuntimeError(
@@ -1839,6 +1908,21 @@ class LocalPipelineHandler(ConversationHandler):
                         break
                     except LlmStreamDeadline:
                         break
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                        logger.warning(
+                            "Local pipeline LLM follow-up connect attempt "
+                            "%d/2 failed: %s %r",
+                            follow_attempt, type(e).__name__, e,
+                        )
+                        await self._reset_http_client(
+                            f"follow-up-connect:{type(e).__name__}")
+                    except _LlmHttpRetry as e:
+                        logger.warning(
+                            "Local pipeline LLM follow-up HTTP %s "
+                            "attempt %d/2: %s",
+                            e.status, follow_attempt, e.reason,
+                        )
+                        await asyncio.sleep(self._http_retry_backoff_s)
                     except (httpx.HTTPError, RuntimeError) as e:
                         logger.warning(
                             "Local pipeline LLM follow-up attempt %d/2 failed: %s",
@@ -1859,6 +1943,7 @@ class LocalPipelineHandler(ConversationHandler):
 
         except asyncio.CancelledError:
             _end_llm_wait()
+            self._discard_http_client("llm cancelled")
             # Issue #56 (C7): barge-in — cancel the TTS worker instead of
             # awaiting it, so no more audio for this turn is synthesised and
             # queued after the drain. Drop the stashed Sleep verb: the

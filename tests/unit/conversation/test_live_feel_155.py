@@ -214,11 +214,18 @@ async def test_connect_error_retries_once_fast_then_fallback(lp, monkeypatch):
     class _Boom:
         is_closed = False
 
+        def __init__(self, *a, **k):
+            self.is_closed = False
+
         def stream(self, method, url, **kwargs):
             timeouts.append(kwargs.get("timeout"))
             hits["n"] += 1
             raise httpx.ConnectError("refused")
 
+        async def aclose(self):
+            self.is_closed = True
+
+    monkeypatch.setattr(lp.httpx, "AsyncClient", _Boom)
     h._stream_tts_sentence = capture
     h._http_client = _Boom()
     t0 = asyncio.get_event_loop().time()

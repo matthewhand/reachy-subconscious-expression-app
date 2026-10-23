@@ -757,6 +757,14 @@ def register(app) -> None:
         if not body:
             return JSONResponse({"ok": False, "error": "text must not be empty"},
                                 status_code=400)
+        from reachy_subconscious_expression_app.conversation.transcript_hygiene import (
+            is_noise_or_filler_transcript,
+        )
+        if is_noise_or_filler_transcript(body):
+            log.info("simulate_text skipped noise/filler (chars=%d)", len(body))
+            return JSONResponse({
+                "ok": True, "skipped": "noise-or-filler", "chars": len(body),
+            })
         role_norm = (role or "user").strip().lower()
         if role_norm not in ("user", "system"):
             role_norm = "user"

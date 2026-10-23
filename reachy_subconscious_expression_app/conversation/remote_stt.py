@@ -1,9 +1,10 @@
 """Remote STT knobs for the local conversation pipeline (issues #119 / #156).
 
-Primary HTTP model is selectable (``moss-diarize`` aliases to the hub
-id ``moss_transcribe_diarize``). Default stays ``whisper-1`` until the
-robot's env is switched. Fallback keeps the ``whisper`` / ``whisper-1``
-loop. LAN auth is ``LOCAL_STT_KEY`` only — never ``OPENAI_API_KEY``.
+Primary HTTP model is selectable via ``LOCAL_STT_MODEL`` and sent as
+written (``moss-diarize`` stays ``moss-diarize``). Default stays
+``whisper-1`` until the robot's env is switched. Fallback keeps the
+``whisper`` / ``whisper-1`` loop. LAN auth is ``LOCAL_STT_KEY`` only —
+never ``OPENAI_API_KEY``.
 
 Polish keeps ``[Sxx]`` speaker tags for the LLM and drops timestamps.
 Filter, barge-in, TTS, and log previews strip tags separately.
@@ -58,17 +59,10 @@ _TAG_NEEDS_TRAIL_SPACE = re.compile(r"(\[S\d+\])(?=\S)")
 _TAG_NEEDS_LEAD_SPACE = re.compile(r"(?<=\S)(\[S\d+\])")
 _WS = re.compile(r"\s+")
 
-# Hub id for diarizing STT. Operator-facing aliases map here.
-HUB_DIARIZE_MODEL = "moss_transcribe_diarize"
-MODEL_ALIASES = {
-    "moss-diarize": HUB_DIARIZE_MODEL,
-    "moss_diarize": HUB_DIARIZE_MODEL,
-    "moss-transcribe-diarize": HUB_DIARIZE_MODEL,
-    "moss_transcribe_diarize": HUB_DIARIZE_MODEL,
-}
-
 # Roadmap only: stable cross-clip identity would need ECAPA or WeSpeaker
 # embeddings. Those are not on the hub today; [Sxx] labels reset each clip.
+# The configured LOCAL_STT_MODEL is sent unchanged — the hub lists
+# moss-diarize, not moss_transcribe_diarize (issue #161).
 
 SPEAKER_TAG_GUIDANCE = (
     "## SPEAKER TAGS\n"
@@ -88,7 +82,7 @@ TOOL_SPEAKER_NOTE = (
 
 def remote_model() -> str:
     v = (os.environ.get(MODEL_ENV) or DEFAULT_MODEL).strip() or DEFAULT_MODEL
-    return MODEL_ALIASES.get(v, MODEL_ALIASES.get(v.lower(), v))
+    return v
 
 
 def fallback_models() -> tuple[str, ...]:

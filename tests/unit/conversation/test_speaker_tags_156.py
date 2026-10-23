@@ -122,7 +122,7 @@ def test_default_stt_model_stays_until_switched(monkeypatch):
 
 def test_moss_diarize_alias_is_selectable(monkeypatch):
     monkeypatch.setenv(remote_stt.MODEL_ENV, "moss-diarize")
-    assert remote_stt.remote_model() == "moss_transcribe_diarize"
+    assert remote_stt.remote_model() == "moss-diarize"
     monkeypatch.setenv(remote_stt.MODEL_ENV, "moss_transcribe_diarize")
     assert remote_stt.remote_model() == "moss_transcribe_diarize"
 
