@@ -17,6 +17,8 @@ key                         type      range / values    consumer
 ``idle_sleep_s``            float     60 .. 86400       idle seconds before auto-Sleep
 ``noise_wake_return_s``     float     15 .. 600         idle seconds after a noise wake
                                                         before silent return-to-sleep
+``no_person_aggressive_s``  float     15 .. 1800        seconds with nobody in view
+                                                        before the aggressive sleep timer
 ``noise_wake_enabled``      bool      true / false      sustained noise: Sleep -> Statue
 ``noise_wake_sensitivity``  str       low|normal|high   noise-wake ratio over ambient
 ``volume_pct``              int       5 .. 100          speaker level restored on wake
@@ -84,6 +86,9 @@ ALLOWED: dict[str, Spec] = {
     "noise_wake_return_s": Spec("float", 15, 600,
                                 doc="idle seconds after a noise wake before "
                                     "silent return-to-sleep"),
+    "no_person_aggressive_s": Spec("float", 15, 1800,
+                                   doc="seconds with nobody in view before "
+                                       "the aggressive return-to-sleep timer"),
     "noise_wake_enabled": Spec("bool",
                                doc="sustained noise moves Sleep to Statue"),
     "noise_wake_sensitivity": Spec("enum", choices=("low", "normal", "high"),

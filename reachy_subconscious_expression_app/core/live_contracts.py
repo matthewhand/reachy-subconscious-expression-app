@@ -371,6 +371,7 @@ def write_guardian_state(
     sleep_locked: bool = False,
     motor_estop: bool = False,
     wake_origin: str | None = None,
+    person_absent_s: float | None = None,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -394,6 +395,8 @@ def write_guardian_state(
     motors stay off until the explicit ``enable_motors`` verb.
     ``wake_origin`` is how the robot last left SLEEPING (noise, wake_word,
     wave, web_ui, schedule, boot) so ``GET /state`` can show it.
+    ``person_absent_s`` is seconds since the last face/person (None when
+    vision is unavailable or has not produced a tick).
     """
     now = time.time()
     payload = {
@@ -413,6 +416,8 @@ def write_guardian_state(
         "sleep_locked": bool(sleep_locked),
         "motor_estop": bool(motor_estop),
         "wake_origin": str(wake_origin) if wake_origin else None,
+        "person_absent_s": (
+            float(person_absent_s) if person_absent_s is not None else None),
         "updated_at": now,
     }
     with _GUARDIAN_STATE_LOCK:
@@ -522,6 +527,7 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("sleep_locked", False)
         data.setdefault("motor_estop", False)
         data.setdefault("wake_origin", None)
+        data.setdefault("person_absent_s", None)
         return data
     except Exception:
         return None

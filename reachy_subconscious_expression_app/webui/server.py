@@ -731,6 +731,8 @@ class _StateGuardian(BaseModel):
     # How the robot last left SLEEPING (noise / wake_word / wave / web_ui /
     # schedule / boot). None when never woken this run or the file is old.
     wake_origin: str | None = None
+    # Seconds since the last face/person. None when vision is down or never ran.
+    person_absent_s: float | None = None
 
 
 class _StateConvBackend(BaseModel):
@@ -1040,6 +1042,9 @@ def _state_guardian() -> dict:
         "motor_estop": bool(snap.get("motor_estop") is True),
         "wake_origin": (str(snap["wake_origin"])
                         if snap.get("wake_origin") else None),
+        "person_absent_s": (
+            float(snap["person_absent_s"])
+            if snap.get("person_absent_s") is not None else None),
     }
 
 

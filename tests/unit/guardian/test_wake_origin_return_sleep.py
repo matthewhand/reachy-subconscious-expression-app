@@ -246,3 +246,121 @@ def test_mic_level_does_not_reset_or_upgrade(env, monkeypatch):
     g._on_noise_sample(0.9)
     assert g.wake_origin == "noise"
     assert g._return_to_sleep_s() == 45.0
+
+
+# ---- no-person aggressive timer (2026-10-24) --------------------------------
+
+
+def test_wake_word_no_person_for_60s_plus_45s_idle_sleeps(env, monkeypatch, caplog):
+    g = _guardian(env, State.SLEEPING)
+    assert g.wake(reason="wakeword:okay_nabu", start_conversation=False)
+    assert g.wake_origin == "wake_word"
+    assert g._timeout_sleep_reason(age=59.0, absent=59.0) is None
+    assert g._timeout_sleep_reason(age=60.0, absent=60.0) is None
+    assert g._timeout_sleep_reason(age=104.0, absent=104.0) is None
+    assert g._timeout_sleep_reason(age=105.0, absent=105.0) == "no_person"
+    slept = _capture_sleep(g, monkeypatch)
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 105.0)
+    monkeypatch.setattr(g, "person_absent_s", lambda: 105.0)
+    g._vision_ok = True
+    with caplog.at_level(logging.INFO):
+        _drive_inactivity(g, monkeypatch)
+    assert slept and slept[0][1] is False
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "origin=wake_word" in text
+    assert "reason=no_person" in text
+    assert "absent=" in text
+
+
+def test_person_in_view_keeps_300s_timer(env, monkeypatch):
+    g = _guardian(env, State.SLEEPING)
+    g.wake(reason="wakeword:okay_nabu", start_conversation=False)
+    g.note_person(True, now=10.0)
+    assert g.person_absent_s(now=10.2) == pytest.approx(0.2, abs=0.05)
+    assert g._timeout_sleep_reason(age=105.0, absent=0.2) is None
+    assert g._timeout_sleep_reason(age=301.0, absent=0.2) == "return-to-sleep"
+    slept = _capture_sleep(g, monkeypatch)
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 105.0)
+    monkeypatch.setattr(g, "person_absent_s", lambda: 0.2)
+    g._vision_ok = True
+    _drive_inactivity(g, monkeypatch)
+    assert slept == []
+
+
+def test_off_camera_chat_turns_keep_it_awake(env, monkeypatch):
+    g = _guardian(env, State.SLEEPING)
+    g.wake(reason="wakeword:okay_nabu", start_conversation=False)
+    g.note_engagement("chat")
+    assert g._timeout_sleep_reason(age=1.0, absent=80.0) is None
+    slept = _capture_sleep(g, monkeypatch)
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 1.0)
+    monkeypatch.setattr(g, "person_absent_s", lambda: 80.0)
+    g._vision_ok = True
+    _drive_inactivity(g, monkeypatch)
+    assert slept == []
+
+
+def test_vision_error_does_not_trigger_aggressive_sleep(env, monkeypatch, caplog):
+    g = _guardian(env, State.SLEEPING)
+    g.wake(reason="wakeword:okay_nabu", start_conversation=False)
+    with caplog.at_level(logging.INFO):
+        g.note_person(False, vision_ok=False)
+    assert g.person_absent_s() is None
+    assert g._timeout_sleep_reason(age=105.0, absent=None) is None
+    assert "origin-based" in " ".join(r.getMessage() for r in caplog.records)
+    slept = _capture_sleep(g, monkeypatch)
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 105.0)
+    monkeypatch.setattr(g, "person_absent_s", lambda: None)
+    g._vision_ok = False
+    _drive_inactivity(g, monkeypatch)
+    assert slept == []
+
+
+def test_person_reappearing_restores_origin_timer(env, monkeypatch):
+    g = _guardian(env, State.SLEEPING)
+    g.wake(reason="wakeword:okay_nabu", start_conversation=False)
+    assert g._timeout_sleep_reason(age=105.0, absent=105.0) == "no_person"
+    g.note_person(True, now=200.0)
+    assert g._timeout_sleep_reason(age=105.0, absent=0.0) is None
+    assert g._return_to_sleep_s() == 300.0
+    slept = _capture_sleep(g, monkeypatch)
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 105.0)
+    monkeypatch.setattr(g, "person_absent_s", lambda: 0.0)
+    g._vision_ok = True
+    _drive_inactivity(g, monkeypatch)
+    assert slept == []
+    monkeypatch.setattr(g, "last_user_event_age", lambda: 301.0)
+    _drive_inactivity(g, monkeypatch)
+    assert slept, "origin 300 s timer applies again once someone is in view"
+
+
+def test_no_person_does_not_sleep_while_speaking(env):
+    g = _guardian(env)
+    g._record_wake_origin("wakeword:okay_nabu")
+    g.state.transition(State.LISTENING)
+    g.state.transition(State.THINKING)
+    g.state.transition(State.SPEAKING)
+    assert g._timeout_sleep_reason(age=105.0, absent=105.0) is None
+
+
+def test_no_person_aggressive_s_is_voice_settable_and_clamped():
+    assert user_settings.set_value("no_person_aggressive_s", 5) == 15.0
+    assert user_settings.set_value("no_person_aggressive_s", 9999) == 1800.0
+    assert user_settings.set_value("no_person_aggressive_s", 90) == 90.0
+    g = Guardian.__new__(Guardian)
+    g.t_idle_sleep_s = 300.0
+    g._wake_origin = "wake_word"
+    g._wake_return_upgraded = True
+    g._vision_ok = True
+    assert g._no_person_aggressive_s() == 90.0
+
+
+def test_state_exposes_person_absent_s(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "g.json"))
+    live_contracts.write_guardian_state(
+        "IDLE", wake_word_armed=True, wake_origin="wake_word",
+        person_absent_s=12.5)
+    snap = live_contracts.read_guardian_state()
+    assert snap["person_absent_s"] == pytest.approx(12.5)
+    g = server._state_guardian()
+    assert g["person_absent_s"] == pytest.approx(12.5)

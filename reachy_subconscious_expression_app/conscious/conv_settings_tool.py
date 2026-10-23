@@ -14,6 +14,8 @@ tool                        what it changes
 ``set_idle_rest_time``      seconds idle in Statue before the motors rest
 ``set_idle_sleep_time``     seconds idle before auto-Sleep
 ``set_noise_wake_return_time`` seconds after a noise wake before silent sleep
+``set_no_person_aggressive_time`` seconds with nobody in view before the
+                            aggressive (noise-wake) return-to-sleep timer
 ``set_noise_wake``          noise-wakes-Statue on/off and its sensitivity
 ``set_wake_listening``      wake words on/off (off persists across reboots only
                             when set here; Reachy must say so aloud)
@@ -45,7 +47,8 @@ from ..core import user_settings
 log = logging.getLogger("conscious.conv_settings")
 
 TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
-              "set_noise_wake_return_time", "set_noise_wake",
+              "set_noise_wake_return_time", "set_no_person_aggressive_time",
+              "set_noise_wake",
               "set_wake_listening", "set_wake_words",
               "set_volume_preference", "report_settings", "sleep_quiet",
               "quiet_hours", "set_mode", "get_mode")
@@ -164,6 +167,21 @@ class SetNoiseWakeReturnTimeTool(_Tool):
         return {"ok": True, "noise_wake_return_s": v,
                 "say": f"Okay, after a noise wake I'll go back to sleep "
                        f"in {_fmt_seconds(v)} if nobody talks."}
+
+
+class SetNoPersonAggressiveTimeTool(_Tool):
+    name = "set_no_person_aggressive_time"
+    description = ("Set how long Reachy waits with nobody in the camera "
+                   "before using the short return-to-sleep timer, even "
+                   "after a wake word. 15 seconds to 30 minutes."
+                   + _CONFIRM)
+    parameters_schema = SetIdleRestTimeTool.parameters_schema
+
+    def run(self, **kw: Any) -> Dict[str, Any]:
+        v = user_settings.set_value("no_person_aggressive_s", _to_seconds(kw))
+        return {"ok": True, "no_person_aggressive_s": v,
+                "say": f"Okay, if I don't see anyone for {_fmt_seconds(v)} "
+                       f"I'll use the short sleep timer."}
 
 
 class SetNoiseWakeTool(_Tool):
@@ -357,6 +375,7 @@ class ReportSettingsTool(_Tool):
             _d = 300.0
         idle = float(user_settings.get("idle_sleep_s", _d))
         noise_return = float(user_settings.get("noise_wake_return_s", 45.0))
+        no_person = float(user_settings.get("no_person_aggressive_s", 60.0))
         vol = user_settings.get("volume_pct")
         noise_on = noise_wake.user_enabled()
         sens = user_settings.get("noise_wake_sensitivity", "normal")
@@ -376,7 +395,9 @@ class ReportSettingsTool(_Tool):
                       f"{qh.get('volume_pct')} percent. ")
         say = (f"Rest after {_fmt_seconds(rest)} idle, sleep after "
                f"{_fmt_seconds(idle)}. After a noise wake I sleep in "
-               f"{_fmt_seconds(noise_return)} if nobody talks. Noise wake is "
+               f"{_fmt_seconds(noise_return)} if nobody talks. If I see "
+               f"nobody for {_fmt_seconds(no_person)} I use that short "
+               f"timer. Noise wake is "
                f"{'on, ' + sens + ' sensitivity' if noise_on else 'off'}. "
                f"Wake words are {'on' if listening_on else 'off'} "
                f"({armed.replace('_', ' ')}). "
@@ -387,6 +408,7 @@ class ReportSettingsTool(_Tool):
                + mode_info.get("say", ""))
         return {"ok": True, "statue_rest_s": rest, "idle_sleep_s": idle,
                 "noise_wake_return_s": noise_return,
+                "no_person_aggressive_s": no_person,
                 "noise_wake_enabled": noise_on, "noise_wake_sensitivity": sens,
                 "wake_listening": listening_on, "sleep_locked": locked,
                 "volume_pct": vol, "mode": mode_info.get("mode"),
@@ -396,7 +418,8 @@ class ReportSettingsTool(_Tool):
 def build_tools() -> List[_Tool]:
     from .conv_mode_tool import build_mode_tools
     return [UnlockSleepTool(), SetIdleRestTimeTool(), SetIdleSleepTimeTool(),
-            SetNoiseWakeReturnTimeTool(), SetNoiseWakeTool(),
+            SetNoiseWakeReturnTimeTool(), SetNoPersonAggressiveTimeTool(),
+            SetNoiseWakeTool(),
             SetWakeListeningTool(), SetWakeWordsTool(),
             SetVolumePreferenceTool(), ReportSettingsTool(), SleepQuietTool(),
             QuietHoursTool(), *build_mode_tools()]
