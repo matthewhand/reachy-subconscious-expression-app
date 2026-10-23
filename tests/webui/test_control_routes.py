@@ -191,21 +191,21 @@ def inject_spy(monkeypatch):
 
 
 def test_simulate_text_injects_user_role_by_default(client, inject_spy):
-    r = client.post("/simulate/text", data={"text": "hello robot"})
+    r = client.post("/simulate/text", data={"text": "hello there robot"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "role": "user", "chars": 11}
-    assert inject_spy == [("hello robot", "user")]
+    assert r.json() == {"ok": True, "role": "user", "chars": 17}
+    assert inject_spy == [("hello there robot", "user")]
 
 
 def test_simulate_text_system_role(client, inject_spy):
-    r = client.post("/simulate/text", data={"text": "ctx note", "role": "SYSTEM"})
+    r = client.post("/simulate/text", data={"text": "context note here", "role": "SYSTEM"})
     assert r.status_code == 200
     assert r.json()["role"] == "system"
-    assert inject_spy == [("ctx note", "system")]
+    assert inject_spy == [("context note here", "system")]
 
 
 def test_simulate_text_unknown_role_falls_back_to_user(client, inject_spy):
-    r = client.post("/simulate/text", data={"text": "hi", "role": "narrator"})
+    r = client.post("/simulate/text", data={"text": "hello there robot", "role": "narrator"})
     assert r.json()["role"] == "user"
 
 
@@ -379,7 +379,7 @@ def test_simulate_text_500s_on_inject_failure(client, monkeypatch):
         raise OSError("inbox unwritable")
 
     monkeypatch.setattr(completion_handler, "_inject_into_live_conv", boom)
-    r = client.post("/simulate/text", data={"text": "hi"})
+    r = client.post("/simulate/text", data={"text": "hello there robot"})
     assert r.status_code == 500
 
 def test_camera_detections_empty_without_frame(client, monkeypatch, tmp_path):

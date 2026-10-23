@@ -272,7 +272,7 @@ async def test_429_retries_with_short_backoff(lp, monkeypatch):
     await h._run_llm_and_tts("hello")
     elapsed = asyncio.get_event_loop().time() - t0
     assert hits["n"] == 2
-    assert slept and slept[0] <= 0.5
+    assert slept and 1.0 <= slept[0] <= 1.5
     assert elapsed < 1.5
     assert any("Hi there" in s for s in spoken)
 
@@ -368,7 +368,7 @@ async def test_fallback_unset_keeps_old_429_backoff(lp, monkeypatch):
     await h._run_llm_and_tts("hello")
     assert hits["n"] == 2
     assert len(set(models)) == 1
-    assert slept and slept[0] <= 0.5
+    assert slept and 1.0 <= slept[0] <= 1.5
     assert any("Hi there" in s for s in spoken)
 
 
@@ -529,6 +529,6 @@ def test_simulate_text_skips_noise(monkeypatch):
     assert body.get("ok") is True
     assert body.get("skipped") == "noise-or-filler"
     assert calls == []
-    r2 = client.post("/simulate/text", data={"text": "Hello there."})
+    r2 = client.post("/simulate/text", data={"text": "what time is it"})
     assert r2.status_code == 200
-    assert calls == [("Hello there.", "user")]
+    assert calls == [("what time is it", "user")]

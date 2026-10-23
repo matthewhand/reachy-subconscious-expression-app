@@ -110,6 +110,8 @@ def hf_llm(
         client = InferenceClient(model=model, token=token, timeout=timeout_s)
         rsp = client.chat_completion(messages=messages, max_tokens=128, temperature=0.7)
     except Exception as e:
+        from ..conversation.llm_circuit import note_http_error_from_exc
+        note_http_error_from_exc(e)
         log.warning("HF inference failed: %s", e)
         return None
 
@@ -145,6 +147,8 @@ def _call_instructor_hf(
             max_retries=1,   # instructor: total attempts (1 = no re-ask)
         )
     except Exception as e:
+        from ..conversation.llm_circuit import note_http_error_from_exc
+        note_http_error_from_exc(e)
         log.warning("instructor/HF call failed: %s", e)
         return None
 
@@ -484,6 +488,12 @@ class ExpressionLLM:
 
     def step(self) -> Optional[MotionDesire]:
         """One iteration. Returns the desire it enqueued (or None)."""
+        try:
+            from ..conversation.llm_circuit import get_circuit
+            if get_circuit().is_open():
+                return None
+        except Exception:
+            pass
         if not self.is_gated_open():
             return None
         self._last_call_ts = time.monotonic()
