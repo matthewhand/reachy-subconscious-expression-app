@@ -50,6 +50,22 @@ def _disable_security_middleware_by_default(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_conv_activity(monkeypatch, tmp_path):
+    """Redirect the conversation-activity heartbeat into the test tmp dir.
+
+    ``conv_activity.CONV_ACTIVITY_FILE`` is bound at import to
+    ``/tmp/reachy-conv-activity.ts``. A leftover stamp (age < 15 s) makes
+    ``_turn_blocks_sleep`` true and flakes
+    ``test_person_in_view_keeps_300s_timer`` depending on test order.
+    """
+    from reachy_subconscious_expression_app.conscious import conv_activity as ca
+
+    path = tmp_path / "conv-activity.ts"
+    monkeypatch.setenv("REACHY_CONV_ACTIVITY_FILE", str(path))
+    monkeypatch.setattr(ca, "CONV_ACTIVITY_FILE", path)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_announce_marker(monkeypatch, tmp_path):
     """Redirect the activity announce marker into the test's tmp dir.
 

@@ -42,6 +42,7 @@ class _StubListener:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    from reachy_subconscious_expression_app.core import barge_signal
     monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "state.json"))
     monkeypatch.setenv("REACHY_GUARDIAN_REQUEST_FILE", str(tmp_path / "request.txt"))
     monkeypatch.setenv("REACHY_CONV_PIDFILE", str(tmp_path / "conv.pid"))
@@ -49,7 +50,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(orch, "ACTIVITY_FILE", tmp_path / "activity.ts")
     monkeypatch.setattr(idle_mode, "enabled", lambda: False)
     monkeypatch.setattr(autosleep, "enabled", lambda: True)
+    barge_signal.reset_for_tests()
     yield tmp_path
+    barge_signal.reset_for_tests()
 
 
 def _guardian(env, state=State.IDLE):
@@ -339,6 +342,32 @@ def test_no_person_does_not_sleep_while_speaking(env, monkeypatch):
     g._record_wake_origin("wakeword:okay_nabu")
     monkeypatch.setattr(g, "_reply_in_flight", lambda: True)
     assert g._timeout_sleep_reason(age=105.0, absent=105.0) is None
+
+
+def test_reply_playback_blocks_sleep_when_conv_activity_is_stale(env, monkeypatch):
+    """Long reply still playing after generation must block no-person / idle."""
+    from reachy_subconscious_expression_app.conscious import conv_activity as ca
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    g = _guardian(env)
+    g._record_wake_origin("wakeword:okay_nabu")
+    monkeypatch.setattr(ca, "conversation_activity_age_s", lambda: 30.0)
+    barge_signal.set_reply_playback(True)
+    assert g._reply_in_flight() is True
+    assert g._timeout_sleep_reason(age=105.0, absent=105.0) is None
+    assert g._timeout_sleep_reason(age=301.0, absent=0.0) is None
+    barge_signal.set_reply_playback(False)
+    assert g._reply_in_flight() is False
+    assert g._timeout_sleep_reason(age=105.0, absent=105.0) == "no_person"
+
+
+def test_conv_activity_file_is_isolated_to_tmp(tmp_path):
+    from reachy_subconscious_expression_app.conscious import conv_activity as ca
+
+    assert ca.CONV_ACTIVITY_FILE.parent == tmp_path
+    assert ca.conversation_activity_age_s() == float("inf")
+    ca.mark_conversation_activity()
+    assert ca.conversation_activity_age_s() < 2.0
 
 
 def test_abandoned_wake_word_chat_times_out_on_idle_clock(env, monkeypatch):

@@ -299,3 +299,148 @@ def test_no_phrase_matching_in_playback_wait(lp):
 def test_primary_stt_timeout_default_is_nine_seconds():
     from reachy_subconscious_expression_app.conversation import remote_stt
     assert remote_stt.DEFAULT_PRIMARY_TIMEOUT_S == pytest.approx(9.0)
+
+
+@pytest.mark.asyncio
+async def test_reply_playback_flag_set_on_queue_and_cleared_after_wait(lp):
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    barge_signal.reset_for_tests()
+    h = _handler(lp)
+    h._now = lambda: 100.0
+    h._tts_play_until = 0.0
+    h._note_tts_queued(16000, 16000)
+    assert barge_signal.reply_playback_active() is True
+    h._now = lambda: 200.0
+    await h._wait_for_queued_playback()
+    assert barge_signal.reply_playback_active() is False
+    barge_signal.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_barge_in_while_tts_still_synthesising_releases_reply_latch(lp):
+    """LLM done, turn awaiting tts_task, user barges in: latch must clear."""
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    barge_signal.reset_for_tests()
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "hi"}]
+    started = asyncio.Event()
+
+    async def capture(sentence, gen=None):
+        h._note_tts_queued(int(3 * 16000), 16000)
+        started.set()
+        await asyncio.Event().wait()  # synth still running
+
+    h._stream_tts_sentence = capture
+    _wire_llm(h, [[
+        _sse({"choices": [{"delta": {"content": "Hello there. How are you?"}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+        "data: [DONE]",
+    ]])
+    h._current_turn_task = task = asyncio.create_task(h._run_llm_and_tts("hi"))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.sleep(0.05)
+    h._interrupt_active_turn("test")
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert barge_signal.reply_playback_active() is False
+    barge_signal.reset_for_tests()
+
+
+def test_reply_latch_self_expires():
+    import time
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    barge_signal.reset_for_tests()
+    barge_signal.set_reply_playback(True)
+    assert barge_signal.reply_playback_active() is True
+    assert barge_signal.reply_playback_active(time.monotonic() + 61) is False
+    barge_signal.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_barge_in_during_playback_wait_releases_reply_latch(lp):
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    barge_signal.reset_for_tests()
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "hi"}]
+    entered = asyncio.Event()
+
+    async def capture(sentence, gen=None):
+        h._note_tts_queued(int(30 * 16000), 16000)
+
+    real_wait = h._wait_for_queued_playback
+
+    async def hang_wait():
+        entered.set()
+        await real_wait()
+
+    h._stream_tts_sentence = capture
+    h._wait_for_queued_playback = hang_wait
+    _wire_llm(h, [[
+        _sse({"choices": [{"delta": {"content": "Hello there."}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+        "data: [DONE]",
+    ]])
+    h._current_turn_task = task = asyncio.create_task(h._run_llm_and_tts("hi"))
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    await asyncio.sleep(0.05)
+    h._interrupt_active_turn("test")
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert barge_signal.reply_playback_active() is False
+    barge_signal.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_tts_error_releases_reply_latch(lp):
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    barge_signal.reset_for_tests()
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "hi"}]
+
+    async def boom(sentence, gen=None):
+        h._note_tts_queued(int(2 * 16000), 16000)
+        raise RuntimeError("tts down")
+
+    h._stream_tts_sentence = boom
+    _wire_llm(h, [[
+        _sse({"choices": [{"delta": {"content": "Hello there."}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+        "data: [DONE]",
+    ]])
+    await h._run_llm_and_tts("hi")
+    assert barge_signal.reply_playback_active() is False
+    barge_signal.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_llm_exception_after_queued_audio_releases_reply_latch(lp):
+    from reachy_subconscious_expression_app.core import barge_signal
+
+    barge_signal.reset_for_tests()
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "hi"}]
+
+    async def consume(response, chunker, sentence_queue, assistant_tokens, *a, **k):
+        assistant_tokens.append("Hello there.")
+        await sentence_queue.put("Hello there.")
+        raise RuntimeError("llm down")
+
+    async def capture(sentence, gen=None):
+        h._note_tts_queued(int(2 * 16000), 16000)
+
+    h._consume_chat_sse = consume
+    h._stream_tts_sentence = capture
+    _wire_llm(h, [[
+        _sse({"choices": [{"delta": {"content": "Hello there."}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+        "data: [DONE]",
+    ]])
+    with pytest.raises(RuntimeError, match="llm down"):
+        await h._run_llm_and_tts("hi")
+    assert barge_signal.reply_playback_active() is False
+    barge_signal.reset_for_tests()

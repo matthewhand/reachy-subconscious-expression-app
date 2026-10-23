@@ -424,3 +424,39 @@ def test_quiet_hours_untouched_by_ack_prebuild():
     assert "quiet" not in src.lower()
     assert "night_volume" not in src.lower()
     assert "volume" not in src.lower()
+
+
+def test_wake_ack_retries_run_one_after_another_up_to_three(tmp_path, monkeypatch):
+    """An in-flight retry must queue the next, not drop it (cap still 3)."""
+    import reachy_subconscious_expression_app.guardian.orchestrator as gmod
+
+    started: list[int] = []
+    runners: list = []
+
+    class _FakeThread:
+        def __init__(self, target=None, name=None, daemon=None):
+            self.target = target
+
+        def start(self):
+            started.append(1)
+            runners.append(self.target)
+
+    monkeypatch.setattr(gmod.threading, "Thread", _FakeThread)
+    monkeypatch.setattr(gmod.time, "sleep", lambda *a, **k: None)
+    queue = DesiresQueue(path=tmp_path / "desires.jsonl")
+    g = _guardian(queue)
+    g._wake_ack_network_retries = 0
+    g._wake_ack_retry_pending = False
+    g._prebuild_wake_cache_worker = lambda: g._schedule_wake_ack_retry()
+
+    g._schedule_wake_ack_retry()
+    assert len(started) == 1
+    assert g._wake_ack_network_retries == 1
+    runners[0]()
+    assert len(started) == 2
+    assert g._wake_ack_network_retries == 2
+    runners[1]()
+    assert len(started) == 3
+    assert g._wake_ack_network_retries == 3
+    runners[2]()
+    assert len(started) == 3

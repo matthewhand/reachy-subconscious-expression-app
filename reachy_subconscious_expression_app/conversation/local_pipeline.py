@@ -1037,6 +1037,7 @@ class LocalPipelineHandler(ConversationHandler):
         next loop tick to catch anything already in flight."""
         self._turn_gen += 1
         self._tts_play_until = 0.0
+        self._set_reply_playback(False)
         if barge_signal is not None:
             barge_signal.note_turn_cancelled()
         task = self._current_turn_task
@@ -1858,6 +1859,7 @@ class LocalPipelineHandler(ConversationHandler):
         if circ.is_open():
             if circ.consume_moment_line():
                 await self._stream_tts_sentence(MOMENT_LINE)
+                await self._wait_for_queued_playback()
             self._drop_failed_user_turn()
             return False
         if self._turn_lat is None:
@@ -2068,6 +2070,7 @@ class LocalPipelineHandler(ConversationHandler):
             # queued after the drain. Drop the stashed Sleep verb: the
             # confirmation was not spoken (issue #147 / #149).
             tts_task.cancel()
+            self._set_reply_playback(False)
             raise
         except BaseException:
             _end_llm_wait()
@@ -2092,6 +2095,7 @@ class LocalPipelineHandler(ConversationHandler):
                 if self._turn_lat.llm_total_s is None:
                     self._turn_lat.mark_llm_total()
                 self._turn_lat.emit()
+            self._set_reply_playback(False)
 
         if not self._is_current_gen(gen):
             return False
@@ -2173,8 +2177,11 @@ class LocalPipelineHandler(ConversationHandler):
             _PLAYBACK_WAIT_CAP_S,
             max(0.0, deadline + _PLAYBACK_SLACK_S - self._now()),
         )
-        if remain > 0:
-            await asyncio.sleep(remain)
+        try:
+            if remain > 0:
+                await asyncio.sleep(remain)
+        finally:
+            self._set_reply_playback(False)
 
     async def _stream_tts_sentence(self, sentence: str, gen: Optional[int] = None) -> None:
         """Synthesise one sentence on the live wake-word's TTS target.
@@ -2365,6 +2372,14 @@ class LocalPipelineHandler(ConversationHandler):
                 sentence,
             )
 
+    def _set_reply_playback(self, active: bool) -> None:
+        if barge_signal is None:
+            return
+        try:
+            barge_signal.set_reply_playback(active)
+        except Exception:
+            pass
+
     def _note_tts_queued(self, n_samples: int, sample_rate: int) -> None:
         """Issue #61: track when the queued reply audio will finish playing."""
         try:
@@ -2373,6 +2388,7 @@ class LocalPipelineHandler(ConversationHandler):
             now = self._now()
             base = max(getattr(self, "_tts_play_until", 0.0), now)
             self._tts_play_until = base + n_samples / float(sample_rate or self.SAMPLE_RATE)
+            self._set_reply_playback(True)
         except Exception:
             pass
 
