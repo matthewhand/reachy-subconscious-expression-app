@@ -78,6 +78,7 @@ def test_wake_cache_prebuild_uses_engine_cascade(tmp_path, monkeypatch):
         seen.append(override)
         return ("network", _Eng())
 
+    monkeypatch.setattr(eng, "network_configured", lambda: True)
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.tts.engines.get_engine",
         fake_get_engine,
@@ -88,6 +89,7 @@ def test_wake_cache_prebuild_uses_engine_cascade(tmp_path, monkeypatch):
     )
     queue = DesiresQueue(path=tmp_path / "desires.jsonl")
     g = _guardian(queue)
+    g._schedule_wake_ack_retry = lambda: None
     g._prebuild_wake_cache_worker()
     assert seen
     assert seen[0] in (None, "network")

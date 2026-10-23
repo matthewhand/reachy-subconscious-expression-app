@@ -21,6 +21,8 @@ DEFAULT_TTS_MODEL = "breeze"
 DEFAULT_TTS_VOICE = "alloy"
 DEFAULT_TTS_SEED = 7
 
+MODEL_ENV = "REACHY_TTS_NETWORK_MODEL"
+LOCAL_MODEL_ENV = "LOCAL_TTS_MODEL"
 VOICE_ENV = "REACHY_TTS_NETWORK_VOICE"
 SEED_ENV = "REACHY_TTS_NETWORK_SEED"
 REF_WAV_ENV = "REACHY_TTS_NETWORK_REFERENCE_WAV"
@@ -62,6 +64,16 @@ def speech_url(base: str | None) -> str:
     if u.endswith("/v1"):
         return u + "/audio/speech"
     return u + "/v1/audio/speech"
+
+
+def configured_tts_model() -> str:
+    """Hub model: ``REACHY_TTS_NETWORK_MODEL`` then ``LOCAL_TTS_MODEL``."""
+    v = (
+        os.environ.get(MODEL_ENV)
+        or os.environ.get(LOCAL_MODEL_ENV)
+        or ""
+    ).strip()
+    return normalize_tts_model(v)
 
 
 def network_voice() -> str:

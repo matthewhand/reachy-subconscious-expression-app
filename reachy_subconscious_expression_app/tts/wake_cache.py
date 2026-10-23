@@ -41,6 +41,31 @@ log = logging.getLogger("tts.wake_cache")
 CACHE_DIR = path_for("wake_cache_dir")
 
 
+def ack_config_fingerprint() -> str:
+    """Configured wake-ack identity: network model/voice/seed, else piper.
+
+    Used to rebuild the cache when the operator changes TTS model or seed
+    (issue #159). No hosts or paths — just the knobs.
+    """
+    from . import engines as _eng
+    from .network_config import configured_tts_model, network_seed, network_voice
+
+    if _eng.network_configured():
+        return (
+            f"network|{configured_tts_model()}|{network_voice()}|{network_seed()}"
+        )
+    try:
+        from ..identity.personas import current_persona
+        voice = current_persona().voice
+    except Exception:
+        voice = ""
+    return f"piper|{voice or 'default'}"
+
+
+def ack_config_changed(last: str | None) -> bool:
+    return last != ack_config_fingerprint()
+
+
 # ``key = (text, voice)``. Voice is part of the key because the same text in
 # a different piper voice is a different waveform — no point falling back to
 # a stale cached entry from the previous persona.

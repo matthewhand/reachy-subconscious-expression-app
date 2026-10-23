@@ -7421,36 +7421,106 @@ class Guardian:
 
     # ---- M55.2 wake-greeting cache --------------------------------------
 
-    def _prebuild_wake_cache_worker(self) -> None:
-        """Background thread: synth every WAKE_GREETING under the current
-        persona's voice and store the WAV in the in-memory + on-disk cache.
+    def _schedule_wake_ack_retry(self) -> None:
+        """Retry network wake-ack synth in the background (issue #159)."""
+        threading.Thread(
+            target=self._retry_wake_ack_network,
+            name="guardian-wake-ack-retry",
+            daemon=True,
+        ).start()
 
-        Tolerant of every failure mode: missing piper engine, voice load
-        failure, disk-write failure. The motion executor falls through to
-        normal synth on cache miss, so the only consequence of a failed
-        prebuild is "first wake is slow" — exactly the pre-M55.2 status quo.
+    def _retry_wake_ack_network(self) -> None:
+        time.sleep(2.0)
+        try:
+            self._prebuild_wake_cache_worker()
+        except Exception:
+            log.debug("wake-ack network retry failed", exc_info=True)
+
+    def _prebuild_wake_cache_worker(self) -> None:
+        """Background thread: synth every WAKE_GREETING under the configured
+        network TTS model/seed (issue #159). Piper only when network synth
+        fails. Guard alerts stay on the system/on-device voice.
+
+        Tolerant of every failure mode: missing engine, voice load failure,
+        disk-write failure. The motion executor falls through to live synth
+        on cache miss.
         """
         try:
-            from ..tts.engines import get_engine, resolve_announce_voice
+            from ..tts.engines import (
+                get_engine,
+                network_configured,
+                resolve_announce_voice,
+            )
+            from ..tts.network_config import configured_tts_model, network_seed
 
-            engine_id, eng = get_engine()
+            want_network = False
             try:
-                persona = current_persona()
-                voice = persona.voice
+                want_network = bool(network_configured())
             except Exception:
-                log.exception("wake-cache: could not resolve current persona; aborting prebuild")
-                return
+                want_network = False
+
+            engine_id, eng = (
+                get_engine("network") if want_network else get_engine("piper")
+            )
+            if want_network and engine_id != "network":
+                engine_id, eng = get_engine("piper")
+                want_network = False
+
             if engine_id == "network":
                 voice = resolve_announce_voice(engine_id="network", explicit=None)
+            else:
+                try:
+                    voice = current_persona().voice
+                except Exception:
+                    log.exception(
+                        "wake-cache: could not resolve current persona; aborting prebuild")
+                    return
+                voice = resolve_announce_voice(
+                    engine_id=engine_id, explicit=voice)
 
-            self._last_prebuilt_voice = voice  # persona-change detection
+            used_engine = engine_id
+            model = configured_tts_model() if engine_id == "network" else "-"
+            seed = network_seed() if engine_id == "network" else "-"
+
+            def _synth_with(engine, text: str, vid: str):
+                return engine.synthesize_to_wav(text, voice=vid)
 
             def _synth(text: str, vid: str):
-                return eng.synthesize_to_wav(text, voice=vid)
+                return _synth_with(eng, text, vid)
 
-            log.info("wake-cache prebuild starting (engine=%s voice=%s, %d phrases)",
-                     engine_id, voice, len(WAKE_GREETINGS))
-            _wake_cache.prebuild_wake_cache(WAKE_GREETINGS, voice, synth_fn=_synth)
+            log.info(
+                "wake-cache prebuild starting (engine=%s voice=%s model=%s "
+                "seed=%s, %d phrases)",
+                engine_id, voice, model, seed, len(WAKE_GREETINGS),
+            )
+            built = _wake_cache.prebuild_wake_cache(
+                WAKE_GREETINGS, voice, synth_fn=_synth) or {}
+            if engine_id == "network" and len(built) < len(WAKE_GREETINGS):
+                piper_id, peng = get_engine("piper")
+                pvoice = resolve_announce_voice(
+                    engine_id=piper_id, explicit=None)
+                missing = [p for p in WAKE_GREETINGS if (p, voice) not in built]
+                log.warning(
+                    "wake-cache: network synth missed %d phrase(s); "
+                    "piper fallback engine=%s voice=%s",
+                    len(missing), piper_id, pvoice,
+                )
+                _wake_cache.prebuild_wake_cache(
+                    missing, pvoice,
+                    synth_fn=lambda text, vid, _e=peng: _synth_with(_e, text, vid),
+                )
+                used_engine = "piper"
+                n = int(getattr(self, "_wake_ack_network_retries", 0) or 0)
+                if n < 3:
+                    self._wake_ack_network_retries = n + 1
+                    self._schedule_wake_ack_retry()
+            elif engine_id == "network":
+                self._wake_ack_network_retries = 0
+
+            self._last_prebuilt_voice = voice
+            self._last_prebuilt_fp = _wake_cache.ack_config_fingerprint()
+            self._last_prebuilt_engine = used_engine
+            log.info("wake-cache prebuild engine used=%s", used_engine)
             # Guard alerts stay on the system/on-device voice (not the
             # wake greeting). Rebuild with piper rather than the greet engine.
             try:
@@ -7514,36 +7584,39 @@ class Guardian:
             log.exception("_on_persona_changed: re-synth dispatch failed")
 
     def maybe_resynth_wake_cache(self) -> bool:
-        """Re-synth the wake cache if the persona's voice has changed.
+        """Re-synth the wake cache if TTS model, seed, or voice changed.
 
-        Lazy re-synth strategy: callers (the wake-event handler) invoke this
-        before serving a greeting; if the persona on disk now points to a
-        different voice than the one we prebuilt under, we clear + restart
-        the prebuild in a background thread. Returns True if a re-synth was
-        kicked off, False if the cache is already current.
-
-        Cheap to call from the hot path — only the persona-voice lookup
-        runs synchronously; the actual re-synth is async.
+        Lazy re-synth: callers invoke this before serving a greeting. If the
+        configured network model/seed (or piper persona voice) no longer
+        matches the last prebuild, we clear + rebuild in a background
+        thread. Returns True if a re-synth was kicked off.
         """
         try:
-            persona = current_persona()
-            voice = persona.voice
+            fp = _wake_cache.ack_config_fingerprint()
+            voice = fp
+            try:
+                voice = current_persona().voice
+            except Exception:
+                pass
         except Exception:
-            log.debug("maybe_resynth_wake_cache: persona lookup failed", exc_info=True)
+            log.debug("maybe_resynth_wake_cache: fingerprint failed", exc_info=True)
             return False
-        last = getattr(self, "_last_prebuilt_voice", None)
-        if last == voice:
+        last = getattr(self, "_last_prebuilt_fp", None)
+        if last is None:
+            last = getattr(self, "_last_prebuilt_voice", None)
+            if last is not None and last == voice:
+                return False
+        if last == fp:
             return False
         log.info(
-            "wake-cache: persona voice changed (%s -> %s); clearing + re-synth",
-            last, voice,
+            "wake-cache: ack config changed (%s -> %s); clearing + re-synth",
+            last, fp,
         )
         try:
             _wake_cache.clear_cache()
         except Exception:
             log.exception("wake-cache clear failed; continuing with rebuild anyway")
-        # Stamp the new voice immediately so a flurry of wakes during the
-        # in-flight rebuild doesn't spawn N parallel rebuilds.
+        self._last_prebuilt_fp = fp
         self._last_prebuilt_voice = voice
         threading.Thread(
             target=self._prebuild_wake_cache_worker,
