@@ -58,3 +58,25 @@ def test_has_speaker_labels():
     assert md.has_speaker_labels(PROBE_TEXT) is True
     assert md.has_speaker_labels("hello") is False
     assert md.has_speaker_labels("[0.07] no speaker") is False
+
+
+LIVE_TEA_CLIP = (
+    "[0.17][S01] Good morning.[1.11][1.78][S01] I would like a cup of "
+    "tea please.[5.56][7.18][S02] Sure thing.[7.94][8.68][S02] The "
+    "kettle is next to the toaster.[11.98][13.71][S01] Wonderful, "
+    "thank you so much.[16.04]"
+)
+
+
+def test_live_tea_clip_parses_five_segments():
+    segs = md.parse_moss_diarize_text(LIVE_TEA_CLIP)
+    assert len(segs) == 5
+    assert [s.speaker_id for s in segs] == [1, 1, 2, 2, 1]
+    assert segs[0].text == "Good morning."
+    assert segs[1].text == "I would like a cup of tea please."
+    assert segs[2].text == "Sure thing."
+    assert segs[3].text == "The kettle is next to the toaster."
+    assert segs[4].text == "Wonderful, thank you so much."
+    assert segs[0].start_s == 0.17
+    assert segs[0].end_s == 1.11
+    assert segs[4].end_s == 16.04

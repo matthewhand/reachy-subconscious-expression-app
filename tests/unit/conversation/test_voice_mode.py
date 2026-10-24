@@ -22,11 +22,15 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv(vm.TRANSPORT_ENV, raising=False)
     monkeypatch.delenv(vm.DIARIZER_ENV, raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_ALLOW_CLOUD", raising=False)
+    monkeypatch.delenv("REACHY_WAKEWORD_VOICE_MODES", raising=False)
     monkeypatch.delenv("REACHY_DIARIZE_DISCOVERY_URL", raising=False)
     us._cache["key"] = None
     us._cache["data"] = {}
+    vm.clear_session_override()
     ps.reset_unavailable_notice()
     yield
+    vm.clear_session_override()
     us._cache["key"] = None
     us._cache["data"] = {}
 
@@ -114,6 +118,30 @@ def test_pipecat_fast_allowed_under_cloud_without_lan_only(monkeypatch):
     assert session.speak is None
 
 
+def test_pipecat_fast_allowed_under_lan_with_allow_cloud(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    monkeypatch.setenv("REACHY_PIPECAT_ALLOW_CLOUD", "1")
+    ps.set_scope("lan")
+    vm.set_mode(vm.MODE_PIPECAT)
+    assert vm.pipecat_enabled() is True
+    session = vm.resolve_session()
+    assert session.path == "pipecat"
+    assert session.speak is None
+
+
+def test_pipecat_allow_cloud_does_not_open_device_scope(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    monkeypatch.setenv("REACHY_PIPECAT_ALLOW_CLOUD", "1")
+    ps.set_scope("device")
+    vm.set_mode(vm.MODE_PIPECAT)
+    assert vm.pipecat_enabled() is False
+    session = vm.resolve_session()
+    assert session.path == "local"
+    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+
+
 def test_pipecat_lan_scope_refuses_cloud_url(monkeypatch):
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
     monkeypatch.setenv(vm.URL_ENV, PIPECAT_CLOUD)
@@ -143,7 +171,7 @@ def test_websocket_transport_is_not_the_pipecat_default(monkeypatch):
 
 
 def test_unrecognised_mode_falls_back_to_local_not_blocked(monkeypatch):
-    monkeypatch.setattr(vm, "current", lambda: "whisper")
+    monkeypatch.setattr(vm, "current", lambda **k: "whisper")
     session = vm.resolve_session()
     assert session.path == "local"
     assert session.fail_closed is False

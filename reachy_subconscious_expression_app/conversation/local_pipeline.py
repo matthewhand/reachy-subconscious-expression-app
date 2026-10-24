@@ -858,6 +858,8 @@ class LocalPipelineHandler(ConversationHandler):
         self.conversation_history: list[dict] = []
         self._http_retry_backoff_s = 0.25
         self._voice_session = None
+        self._voice_fallback_spoken = False
+        self._pipecat_pump_task: Optional[asyncio.Task[None]] = None
 
         # Duck-typed connection for conv_inject.py
         self._connection = _LocalConnection(self)
@@ -925,6 +927,14 @@ class LocalPipelineHandler(ConversationHandler):
             await pipecat_client.stop_for_conversation()
         except Exception:
             logger.debug("pipecat client stop failed", exc_info=True)
+        pump = getattr(self, "_pipecat_pump_task", None)
+        if pump is not None and not pump.done():
+            pump.cancel()
+            try:
+                await pump
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._pipecat_pump_task = None
         if self._current_turn_task and not self._current_turn_task.done():
             self._current_turn_task.cancel()
             try:
@@ -1208,6 +1218,11 @@ class LocalPipelineHandler(ConversationHandler):
             task.cancel()
         self._drain_output_queue()
         try:
+            from . import pipecat_client
+            pipecat_client.get_client().drop_remote_pcm()
+        except Exception:
+            pass
+        try:
             asyncio.get_running_loop().call_soon(self._drain_audio_only)
         except RuntimeError:
             pass
@@ -1437,7 +1452,98 @@ class LocalPipelineHandler(ConversationHandler):
             self._voice_session = None
             logger.debug("voice_mode resolve failed", exc_info=True)
 
+    def _playback_allowed(self) -> bool:
+        """Refuse reply audio while e-stopped or sleep-locked.
+
+        Barge-in is handled separately (``_turn_gen`` and queue drain).
+        """
+        try:
+            from ..behaviours import estop_latch
+            if estop_latch.is_latched():
+                return False
+        except Exception:
+            pass
+        try:
+            from ..behaviours import sleep_lock
+            if sleep_lock.is_locked():
+                return False
+        except Exception:
+            pass
+        return True
+
+    async def _speak_voice_fallback_once(self) -> None:
+        session = getattr(self, "_voice_session", None)
+        line = getattr(session, "speak", None) if session is not None else None
+        if not line or getattr(self, "_voice_fallback_spoken", False):
+            return
+        self._voice_fallback_spoken = True
+        await self._stream_tts_sentence(line)
+
+    async def _queue_pipecat_playback(
+        self, pcm: bytes, sample_rate: int, gen: Optional[int] = None,
+    ) -> None:
+        """Play inbound Pipecat PCM on the existing reply queue (48 kHz → out)."""
+        if not pcm or not self._playback_allowed():
+            return
+        if not self._is_current_gen(gen):
+            return
+        samples = np.frombuffer(pcm, dtype=np.int16)
+        src = int(sample_rate or 48000)
+        dst = int(self.SAMPLE_RATE)
+        if src != dst and samples.size:
+            try:
+                from .live_diarize import resample_pcm16_mono
+                out = resample_pcm16_mono(samples.tobytes(), src, dst)
+                samples = np.frombuffer(out, dtype=np.int16)
+                src = dst
+            except Exception:
+                target_len = max(1, int(round(samples.size * dst / float(src))))
+                idx = np.linspace(0, samples.size - 1, target_len)
+                samples = np.interp(idx, np.arange(samples.size), samples.astype(np.float32)).astype(np.int16)
+                src = dst
+        if samples.size == 0:
+            return
+        chunk = samples.reshape(1, -1)
+        mark_conversation_activity()
+        await self.output_queue.put((src, chunk))
+        self._note_tts_queued(int(samples.size), src)
+
+    async def _pump_pipecat_playback(self) -> None:
+        try:
+            from . import pipecat_client
+            client = pipecat_client.get_client()
+        except Exception:
+            return
+        while self._running:
+            session = getattr(self, "_voice_session", None)
+            if session is None or getattr(session, "path", None) != "pipecat":
+                break
+            if not client.ready:
+                break
+            item = await client.take_remote_pcm(timeout=0.1)
+            if item is None:
+                continue
+            sr, pcm = item
+            await self._queue_pipecat_playback(pcm, sr, gen=self._turn_gen)
+
+    def _start_pipecat_pump(self) -> None:
+        task = getattr(self, "_pipecat_pump_task", None)
+        if task is not None and not task.done():
+            return
+        try:
+            self._pipecat_pump_task = asyncio.get_running_loop().create_task(
+                self._pump_pipecat_playback(), name="pipecat-playback",
+            )
+        except RuntimeError:
+            self._pipecat_pump_task = None
+
     async def _prime_voice_mode(self) -> None:
+        try:
+            from . import voice_mode as _vm
+            _vm.clear_session_override()
+        except Exception:
+            pass
+        self._voice_fallback_spoken = False
         self._prime_voice_session()
         session = self._voice_session
         if session is None:
@@ -1456,6 +1562,9 @@ class LocalPipelineHandler(ConversationHandler):
                         fail_closed=False,
                         log="pipecat start failed",
                     )
+                    await self._speak_voice_fallback_once()
+                else:
+                    self._start_pipecat_pump()
             except Exception:
                 from . import voice_mode
                 logger.exception("pipecat start failed; using local")
@@ -1466,6 +1575,10 @@ class LocalPipelineHandler(ConversationHandler):
                     fail_closed=False,
                     log="pipecat start failed",
                 )
+                await self._speak_voice_fallback_once()
+            return
+        if session.speak:
+            await self._speak_voice_fallback_once()
 
     async def _process_turn(self, audio_bytes: bytes) -> None:
         """Process one speech turn: STT -> LLM -> Streaming TTS."""
@@ -1479,6 +1592,10 @@ class LocalPipelineHandler(ConversationHandler):
                 if line:
                     await self._stream_tts_sentence(line)
                 return
+            if session is not None and getattr(session, "path", None) == "pipecat":
+                return
+            if session is not None and session.speak:
+                await self._speak_voice_fallback_once()
             if session is not None and session.path == "diarize":
                 from . import diarizer
                 from . import voice_mode
