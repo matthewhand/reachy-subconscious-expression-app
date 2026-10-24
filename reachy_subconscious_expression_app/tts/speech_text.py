@@ -54,12 +54,14 @@ _INCOMPLETE_SUFFIX = re.compile(
     r"|www\.\S*$"
     r"|<[^>]*$"
     r"|:[a-zA-Z0-9_+-]{0,32}$"
-    r"|(?<=\d)[*×]$"
-    r"|(?<!`)`(?!`)[^`]*$"
-    r"|[ \t]*[*_~#|>]+$"
     r")$",
     re.IGNORECASE,
 )
+
+# Hold caps so a stray `{` or `*` in prose cannot stall TTS until flush.
+_HOLD_JSON = 48
+_HOLD_SPAN = 80
+_MARKER_ONLY = re.compile(r"[\s*_`~#|>\[\]()]+")
 
 _lock = threading.Lock()
 _last_emoji: tuple[str, ...] = ()
@@ -117,6 +119,40 @@ def _count_nonoverlap(s: str, tok: str) -> int:
             return n
         n += 1
         i = j + step
+
+
+def _mask_tokens(s: str, tokens: tuple[str, ...]) -> str:
+    out = s
+    for tok in tokens:
+        out = out.replace(tok, " " * len(tok))
+    return out
+
+
+def _count_lone(s: str, single: str, multi: tuple[str, ...]) -> int:
+    return _mask_tokens(s, multi).count(single)
+
+
+def _rfind_lone(s: str, single: str, multi: tuple[str, ...]) -> int:
+    return _mask_tokens(s, multi).rfind(single)
+
+
+def _hold_from(buf: str, idx: int, cap: int) -> tuple[str, str] | None:
+    if idx < 0:
+        return None
+    while idx > 0 and buf[idx - 1] in " \t":
+        idx -= 1
+    hold = buf[idx:]
+    if "\n" in hold or len(hold) > cap:
+        return None
+    return buf[:idx], hold
+
+
+def _looks_like_json_prefix(s: str) -> bool:
+    rest = (s or "").lstrip()
+    if not rest or rest[0] not in "{[":
+        return False
+    nxt = rest[1:].lstrip()[:1]
+    return nxt in "\"[{0123456789-tfn"
 
 
 def _unicode_cleanup(text: str) -> str:
@@ -210,7 +246,7 @@ def _looks_like_action_phrase(inner: str) -> bool:
 _STAGE_DIR = re.compile(r"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)")
 
 
-def _drop_stage_directions_once(text: str) -> str:
+def _drop_stage_directions_once(text: str, *, line_start: bool) -> str:
     """One LTR pass: edge checks use the already-cleaned prefix."""
     out: list[str] = []
     last = 0
@@ -218,6 +254,10 @@ def _drop_stage_directions_once(text: str) -> str:
         out.append(text[last:m.start()])
         inner = m.group(1).strip()
         before = "".join(out).rstrip()
+        # A mid-line chunk that is only `` *really*`` is not standalone —
+        # the leading space is sentence context, not a new line.
+        if not line_start and not before:
+            before = " "
         after = text[m.end():].lstrip()
         standalone = not before and not after
         before_edge = not before or before[-1] in ".!?:;\n"
@@ -236,7 +276,7 @@ def _drop_stage_directions_once(text: str) -> str:
     return "".join(out)
 
 
-def _drop_stage_directions(text: str) -> str:
+def _drop_stage_directions(text: str, *, line_start: bool = True) -> str:
     """Drop roleplay ``*adjusts sunglasses*`` spans; keep in-sentence emphasis.
 
     Repeat so dropping a trailing ``*waves*`` exposes the previous action
@@ -248,11 +288,24 @@ def _drop_stage_directions(text: str) -> str:
         if cur == prev:
             break
         prev = cur
-        cur = _drop_stage_directions_once(cur)
+        cur = _drop_stage_directions_once(cur, line_start=line_start)
     return cur
 
 
-def _strip_markdown(text: str) -> str:
+def _apply_block_markup(text: str) -> str:
+    """Line-start-only rules: lists, headings, quotes, rules."""
+    t = text
+    t = re.sub(r"(?m)^\s{0,3}(?:[-*_]){3,}\s*$", " ", t)
+    t = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", t)
+    t = re.sub(r"(?m)^\s{0,3}>\s?", "", t)
+    t = re.sub(r"(?m)^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$", " ", t)
+    t = re.sub(r"(?m)^\s{0,3}[-*+]\s+", "", t)
+    t = re.sub(r"(?m)^\s{0,3}\d+[.)]\s+", "", t)
+    t = re.sub(r"(?m)^\s*#+\s*", "", t)
+    return t
+
+
+def _strip_markdown(text: str, *, line_start: bool = True) -> str:
     t = text
     t = re.sub(r"```[\w+-]*\r?\n[\s\S]*?```", " ", t)
     t = re.sub(r"~~~[\w+-]*\r?\n[\s\S]*?~~~", " ", t)
@@ -262,12 +315,12 @@ def _strip_markdown(text: str) -> str:
     t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)
     t = re.sub(r"<https?://[^>]+>", " link ", t, flags=re.IGNORECASE)
     t = re.sub(r"https?://[^\s<>\]]+|www\.[^\s<>\]]+", " link ", t, flags=re.IGNORECASE)
-    t = re.sub(r"(?m)^\s{0,3}(?:[-*_]){3,}\s*$", " ", t)
-    t = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", t)
-    t = re.sub(r"(?m)^\s{0,3}>\s?", "", t)
-    t = re.sub(r"(?m)^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$", " ", t)
-    t = re.sub(r"(?m)^\s{0,3}[-*+]\s+", "", t)
-    t = re.sub(r"(?m)^\s{0,3}\d+[.)]\s+", "", t)
+    if line_start:
+        t = _apply_block_markup(t)
+    else:
+        nl = t.find("\n")
+        if nl >= 0:
+            t = t[:nl + 1] + _apply_block_markup(t[nl + 1:])
     t = re.sub(r"\s*\|\s*", ", ", t)
     t = re.sub(r"\*\*\*(.+?)\*\*\*", r"\1", t)
     t = re.sub(r"___(.+?)___", r"\1", t)
@@ -275,7 +328,7 @@ def _strip_markdown(text: str) -> str:
     t = re.sub(r"__(.+?)__", r"\1", t)
     t = re.sub(r"~~(.+?)~~", r"\1", t)
     t = re.sub(r"`([^`]+)`", r"\1", t)
-    t = _drop_stage_directions(t)
+    t = _drop_stage_directions(t, line_start=line_start)
     t = re.sub(r"(?<![\w*])\*(?!\s)([^*]+?)(?<!\s)\*(?![\w*])", r"\1", t)
     t = re.sub(r"(?<![\w_])_(?!\s)([^_]+?)(?<!\s)_(?![\w_])", r"\1", t)
     t = re.sub(r"(?<!\w)\*{1,3}(?=\w)", "", t)
@@ -285,7 +338,6 @@ def _strip_markdown(text: str) -> str:
     t = re.sub(r":[a-zA-Z0-9_+-]+:", " ", t)
     t = re.sub(r"(\d)\s*[*×]\s*(\d)", r"\1 times \2", t)
     t = re.sub(r"(?<!\w)[*_~`#|]+(?!\w)", " ", t)
-    t = re.sub(r"(?m)^\s*#+\s*", "", t)
     return t
 
 
@@ -299,12 +351,14 @@ def _collapse_ws(text: str, *, trim: bool = True) -> str:
     return t
 
 
-def _sanitize_body(text: str, *, trim: bool = True) -> SpeechSanitizeResult:
+def _sanitize_body(
+    text: str, *, trim: bool = True, line_start: bool = True,
+) -> SpeechSanitizeResult:
     raw = text or ""
     emoji = _extract_emoji(raw)
     t = _EMOJI_ONE.sub(" ", raw)
     t = _unicode_cleanup(t)
-    t = _strip_markdown(t)
+    t = _strip_markdown(t, line_start=line_start)
     t = _drop_standalone_json(t)
     t = _collapse_ws(t, trim=trim)
     return SpeechSanitizeResult(text=t, emoji=emoji)
@@ -333,19 +387,51 @@ def _split_incomplete(buf: str) -> tuple[str, str]:
         idx = buf.rfind("```")
         return buf[:idx], buf[idx:]
     if buf.count("{") > buf.count("}"):
-        # Hold from the first unclosed brace so nested JSON is not emitted.
         idx = buf.find("{")
         if idx == 0 or buf[idx - 1].isspace() or buf[idx - 1] in ".!?:":
-            return buf[:idx], buf[idx:]
+            hold = _hold_from(buf, idx, _HOLD_JSON)
+            if hold and _looks_like_json_prefix(hold[1]):
+                return hold
     if buf.count("[") > buf.count("]"):
         idx = buf.find("[")
         if idx == 0 or buf[idx - 1].isspace() or buf[idx - 1] in ".!?:":
-            return buf[:idx], buf[idx:]
+            hold = _hold_from(buf, idx, _HOLD_JSON)
+            if hold and _looks_like_json_prefix(hold[1]):
+                return hold
     # *** before ** so a closer like **text*** is not split on the last **.
     for tok in ("***", "___", "**", "__"):
         if _count_nonoverlap(buf, tok) % 2 == 1:
             idx = buf.rfind(tok)
-            return buf[:idx], buf[idx:]
+            held = _hold_from(buf, idx, _HOLD_SPAN)
+            if held:
+                return held
+    if _count_lone(buf, "`", ("```",)) % 2 == 1:
+        held = _hold_from(buf, _rfind_lone(buf, "`", ("```",)), _HOLD_SPAN)
+        if held:
+            return held
+    # Unclosed "3 *" must stay with the digit so "3 * 4" becomes "times".
+    m = re.search(r"\d(?:\s*[*×]\s*)$", buf)
+    if m:
+        return buf[:m.start()], buf[m.start():]
+    if _count_lone(buf, "*", ("***", "**")) % 2 == 1:
+        idx = _rfind_lone(buf, "*", ("***", "**"))
+        # A star after a digit is multiply, not a stage-direction opener.
+        left = buf[:idx].rstrip() if idx >= 0 else ""
+        if not (left and left[-1].isdigit()):
+            held = _hold_from(buf, idx, _HOLD_SPAN)
+            if held:
+                return held
+    # A trailing "#" may be "#1" once the next token arrives.
+    m = re.search(r"[ \t]*#$", buf)
+    if m:
+        return buf[:m.start()], buf[m.start():]
+    # Hold a short trailing integer so the next token can complete "3 * 4".
+    # Do not hold the second operand of an already-seen "3 * 4".
+    m = re.search(r"(?<![\d.])\d{1,4}$", buf)
+    if m:
+        left = buf[:m.start()].rstrip()
+        if not (left and left[-1] in "*×#"):
+            return buf[:m.start()], buf[m.start():]
     m = _INCOMPLETE_SUFFIX.search(buf)
     if m:
         return buf[:m.start()], buf[m.start():]
@@ -358,6 +444,7 @@ class SpeechTextSanitizer:
     def __init__(self) -> None:
         self._carry = ""
         self._emoji: list[str] = []
+        self._at_line_start = True
 
     @property
     def emoji(self) -> tuple[str, ...]:
@@ -370,25 +457,38 @@ class SpeechTextSanitizer:
             return SpeechSanitizeResult(text="", emoji=())
         # Streaming tokens often start with a space (" there"). Do not trim
         # edges here; prepare_speech_text trims a finished utterance.
-        result = _sanitize_body(safe, trim=False)
+        result = _sanitize_body(
+            safe, trim=False, line_start=self._at_line_start,
+        )
+        self._at_line_start = safe.endswith("\n")
         self._emoji.extend(result.emoji)
         if self._emoji:
             _publish(tuple(self._emoji))
-        return SpeechSanitizeResult(text=result.text, emoji=result.emoji)
+        text = result.text
+        # Dropped stage-direction / markup that collapsed to spaces would
+        # double up with the next token's leading space ("Sure!  Let's").
+        if text.strip() == "" and any(ch in safe for ch in "*`"):
+            text = ""
+        return SpeechSanitizeResult(text=text, emoji=result.emoji)
 
     def flush(self) -> SpeechSanitizeResult:
         leftover = self._carry
         self._carry = ""
         if leftover == "":
             return SpeechSanitizeResult(text="", emoji=())
-        result = _sanitize_body(leftover, trim=False)
+        result = _sanitize_body(
+            leftover, trim=False, line_start=self._at_line_start,
+        )
         self._emoji.extend(result.emoji)
         if self._emoji:
             _publish(tuple(self._emoji))
-        # Marker-only leftover (`**`, ```) becomes spaces; do not append
-        # padding after the last real word. Keep a leftover that still
-        # has words (and any leading space before them).
         text = result.text
         if not any(ch.isalnum() for ch in leftover):
-            text = ""
+            # Marker-only leftover (`***`, ```) — keep trailing punctuation
+            # so ``***both***.`` still ends with a period.
+            text = _MARKER_ONLY.sub("", leftover)
+        elif _count_lone(leftover, "*", ("***", "**")) % 2 == 1:
+            inner = leftover.replace("*", " ").strip()
+            if _looks_like_action_phrase(inner):
+                text = _MARKER_ONLY.sub("", leftover)
         return SpeechSanitizeResult(text=text, emoji=result.emoji)

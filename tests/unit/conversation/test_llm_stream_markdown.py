@@ -211,6 +211,34 @@ async def test_consume_preserves_token_edge_spaces_byte_identical(lp):
 
 
 @pytest.mark.asyncio
+async def test_consume_inline_italic_does_not_glue_words(lp):
+    chunks = ["I", " *really*", " like", " it."]
+    h = _handler(lp)
+    tokens, _ = await _consume(lp, h, [_sse(c) for c in chunks])
+    joined = "".join(tokens)
+    assert joined == st.sanitize_speech_text("".join(chunks)).text
+    assert joined == "I really like it."
+
+
+@pytest.mark.asyncio
+async def test_consume_split_stage_direction_dropped(lp):
+    chunks = ["Sure", "!", " *", "adjusts", " sunglasses", "*", " Let", "'s", " go."]
+    h = _handler(lp)
+    tokens, _ = await _consume(lp, h, [_sse(c) for c in chunks])
+    joined = "".join(tokens)
+    assert joined == "Sure! Let's go."
+    assert "adjusts" not in joined.lower()
+
+
+@pytest.mark.asyncio
+async def test_consume_split_backticks(lp):
+    chunks = ["Use", " `", "ls", "`", " now."]
+    h = _handler(lp)
+    tokens, _ = await _consume(lp, h, [_sse(c) for c in chunks])
+    assert "".join(tokens) == "Use ls now."
+
+
+@pytest.mark.asyncio
 async def test_consume_star_bold_splits_match_whole(lp):
     chunks = ["*", "*bold", "**"]
     h = _handler(lp)

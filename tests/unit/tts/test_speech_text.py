@@ -397,3 +397,74 @@ def test_malformed_brace_run_in_prose_is_kept():
     assert "Cost is" in out and "dollars" in out
     assert "approx 3" in out
     assert "{" in out or "approx" in out
+
+
+def _assert_stream_matches_whole(chunks: list[str], expected: str) -> str:
+    streamed = _streamed(*chunks)
+    whole = st.sanitize_speech_text("".join(chunks)).text
+    assert streamed == whole
+    assert streamed == expected
+    return streamed
+
+
+def test_stream_inline_italic_does_not_glue_next_word():
+    _assert_stream_matches_whole(
+        ["I", " *really*", " like", " it."],
+        "I really like it.",
+    )
+
+
+def test_stream_times_asterisk_not_eaten_as_bullet():
+    _assert_stream_matches_whole(
+        ["3", " *", " 4", " is", " 12"],
+        "3 times 4 is 12",
+    )
+
+
+def test_stream_gt_not_eaten_as_blockquote():
+    _assert_stream_matches_whole(
+        ["Is", " 4", " >", " 3", "?"],
+        "Is 4 > 3?",
+    )
+
+
+def test_stream_hash_not_eaten_as_header():
+    _assert_stream_matches_whole(
+        ["Ranked", " #", "1", " today"],
+        "Ranked #1 today",
+    )
+
+
+def test_stream_split_stage_direction_is_dropped():
+    streamed = _assert_stream_matches_whole(
+        ["Sure", "!", " *", "adjusts", " sunglasses", "*", " Let", "'s", " go."],
+        "Sure! Let's go.",
+    )
+    assert "adjusts" not in streamed.lower()
+    assert "sunglasses" not in streamed.lower()
+    assert "*" not in streamed
+
+
+def test_stream_split_backticks_keep_words():
+    streamed = _assert_stream_matches_whole(
+        ["Use", " `", "ls", "`", " now."],
+        "Use ls now.",
+    )
+    assert "`" not in streamed
+
+
+def test_stream_triple_star_keeps_trailing_period():
+    assert _streamed("***both***.") == "both."
+    assert _streamed("***both***", ".") == "both."
+    assert _spoken("***both***.") == "both."
+
+
+def test_stream_unmatched_brace_in_prose_does_not_hold_forever():
+    san = st.SpeechTextSanitizer()
+    a = san.feed("Cost is {approx")
+    assert "Cost" in a.text
+    b = san.feed(" 3} dollars")
+    spoken = (a.text + b.text + san.flush().text)
+    spoken = st.prepare_speech_text(spoken)
+    assert "Cost is" in spoken and "dollars" in spoken
+    assert "approx" in spoken
