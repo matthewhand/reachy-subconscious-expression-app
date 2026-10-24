@@ -65,6 +65,52 @@ def noop_llm(history: list[dict], prompt: str) -> Optional[MotionDesire]:
     return None
 
 
+def openai_compat_expression(
+    history: list[dict],
+    prompt: str,
+    target,
+) -> Optional[MotionDesire]:
+    """Chat-completions call against a LAN or on-device OpenAI-compatible URL."""
+    try:
+        import httpx
+    except Exception as e:
+        log.warning("httpx not importable: %s", e)
+        return None
+    messages: list[dict] = [{"role": "system", "content": prompt}]
+    for h in history[-10:]:
+        role = h.get("role", "user")
+        content = h.get("content", "")
+        if role and content:
+            messages.append({"role": role, "content": str(content)[:500]})
+    headers = {"Content-Type": "application/json"}
+    try:
+        from ..core.processing_scope import proxy_key
+        key = proxy_key()
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+    except Exception:
+        pass
+    body = {
+        "model": target.model,
+        "messages": messages,
+        "max_tokens": 128,
+        "temperature": 0.7,
+    }
+    try:
+        from ..core.processing_scope import no_think_fields
+        body.update(no_think_fields(getattr(target, "destination", None)))
+    except Exception:
+        pass
+    try:
+        resp = httpx.post(target.url, headers=headers, json=body, timeout=8.0)
+        resp.raise_for_status()
+        payload = resp.json()["choices"][0]["message"]["content"] or ""
+    except Exception as e:
+        log.warning("scoped expression LLM failed: %s", e)
+        return None
+    return parse_llm_json_to_desire(payload)
+
+
 def hf_llm(
     history: list[dict],
     prompt: str,
@@ -80,10 +126,13 @@ def hf_llm(
     Returns None on any failure (network, parse, validation) — caller swallows.
     """
     try:
-        from ..core.processing_scope import allows
-        if not allows("expression_llm", "cloud"):
-            log.info("expression LLM skipped (processing_scope)")
-            return None
+        from ..core.processing_scope import current, expression_target
+        if current() != "cloud":
+            target = expression_target()
+            if target is None:
+                log.info("expression LLM skipped (processing_scope)")
+                return None
+            return openai_compat_expression(history, prompt, target)
     except Exception:
         pass
     try:
@@ -144,9 +193,12 @@ def _call_instructor_hf(
     Catches all exceptions, logs a warning, and returns None cleanly.
     """
     try:
-        from ..core.processing_scope import allows
-        if not allows("expression_llm", "cloud"):
-            return None
+        from ..core.processing_scope import current, expression_target
+        if current() != "cloud":
+            target = expression_target()
+            if target is None:
+                return None
+            return openai_compat_expression(history, prompt, target)
     except Exception:
         pass
     from ..llm import llm_models
@@ -182,6 +234,15 @@ def instructor_llm(
 
     Returns None on any failure (network, validation) — caller swallows.
     """
+    try:
+        from ..core.processing_scope import current, expression_target
+        if current() != "cloud":
+            target = expression_target()
+            if target is None:
+                return None
+            return openai_compat_expression(history, prompt, target)
+    except Exception:
+        pass
     # Constrain the model to the actual primitive registry: pass the valid
     # names in the system prompt so the model doesn't invent (celebrate1,
     # warm1, gentle1 etc. that don't exist).

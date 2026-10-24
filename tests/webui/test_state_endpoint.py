@@ -55,6 +55,7 @@ EXPECTED_TOP_LEVEL_KEYS = {
     "transcript",
     "audio",
     "processing_scope",
+    "processing_plan",
 }
 
 

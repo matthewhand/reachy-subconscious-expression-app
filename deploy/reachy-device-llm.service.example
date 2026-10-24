@@ -1,0 +1,21 @@
+# Sample systemd *user* unit for an on-device llama.cpp chat server.
+# Copy to ~/.config/systemd/user/reachy-device-llm.service and fill the
+# placeholders. Bind to loopback only. Do not vendor the binary or GGUF.
+
+[Unit]
+Description=Reachy on-device llama.cpp server
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/bin/llama-server \
+  --jinja \
+  --host localhost \
+  --port 8080 \
+  -m %h/models/Qwen3-0.6B-Q4_K_M.gguf \
+  -c 4096
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

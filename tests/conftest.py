@@ -81,6 +81,17 @@ def _isolate_announce_marker(monkeypatch, tmp_path):
     )
 
 
+@pytest.fixture(autouse=True)
+def _legacy_cloud_scope_for_unrelated_tests(monkeypatch):
+    """Keep the existing suite on today's cloud mix unless a test isolates it.
+
+    Production default is ``lan``. Tests that pin the deploy default delete
+    ``REACHY_PROCESSING_SCOPE`` and use a temp user-settings file.
+    A saved ``processing_scope`` in user-settings still wins.
+    """
+    monkeypatch.setenv("REACHY_PROCESSING_SCOPE", "cloud")
+
+
 _REAL_STATE_DIR = (
     Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
     / "reachy"

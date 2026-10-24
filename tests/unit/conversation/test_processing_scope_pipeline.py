@@ -57,6 +57,7 @@ def _stub_modules(monkeypatch):
 
 @pytest.fixture
 def lp(monkeypatch, tmp_path):
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
     us._cache["key"] = None
     us._cache["data"] = {}
@@ -166,18 +167,20 @@ async def test_device_scope_llm_does_not_open_sockets(lp, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_lan_scope_drops_cloud_fallback_model(lp, monkeypatch):
+async def test_lan_scope_posts_proxy_alias_not_cloud_fallback(lp, monkeypatch):
     ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3.8-27b")
     monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
     h = _handler(lp)
-    models = []
+    seen = []
 
     class _Rec:
         is_closed = False
 
         def stream(self, method, url, **kwargs):
-            models.append((kwargs.get("json") or {}).get("model"))
+            seen.append((url, (kwargs.get("json") or {}).get("model")))
             return _FakeLLM()
 
     h._http_client = _Rec()
@@ -187,8 +190,211 @@ async def test_lan_scope_drops_cloud_fallback_model(lp, monkeypatch):
 
     h._stream_tts_to = spy
     await h._run_llm_and_tts("hello there friend")
+    models = [m for _, m in seen]
+    urls = [u for u, _ in seen]
     assert "gemini-3.5-flash-lite" not in models
-    assert "qwen3.8-27b" in models
+    assert "lan" in models
+    assert any("litellm.local" in (u or "") for u in urls)
+
+
+def _install_device_tool_specs(core, extras_names=None):
+    extras = []
+    names = extras_names or (
+        "go_to_sleep", "stop", "set_volume_preference", "set_mode",
+        "set_idle_rest_time", "report_settings", "sleep_quiet",
+        "set_wake_words", "enter_guard",
+    )
+    for name in names:
+        extras.append({
+            "name": name,
+            "description": f"long help for {name} " * 20,
+            "parameters": {"type": "object", "properties": {}},
+        })
+    saved_specs = list(getattr(core, "ALL_TOOL_SPECS", []) or [])
+    saved_tools = dict(getattr(core, "ALL_TOOLS", {}) or {})
+    core.ALL_TOOL_SPECS = saved_specs + extras
+    return saved_specs, saved_tools
+
+
+@pytest.mark.asyncio
+async def test_device_request_has_fewer_tools_and_smaller_prompt(lp, monkeypatch):
+    from reachy_mini_conversation_app.tools import core_tools as core
+
+    saved_specs, saved_tools = _install_device_tool_specs(core)
+    try:
+        monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+        monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+        monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+        monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3.8-27b")
+        ps.set_scope("cloud")
+        h = _handler(lp)
+        cloud_payload = h._llm_request_payload("hello there friend")
+        ps.set_scope("device")
+        device_payload = h._llm_request_payload("hello there friend")
+        cloud_tools = cloud_payload.get("tools") or []
+        device_tools = device_payload.get("tools") or []
+        cloud_sys = next(m["content"] for m in cloud_payload["messages"] if m["role"] == "system")
+        device_sys = next(m["content"] for m in device_payload["messages"] if m["role"] == "system")
+        assert len(device_tools) < len(cloud_tools)
+        assert len(device_sys) < len(cloud_sys)
+        names = {t["function"]["name"] for t in device_tools}
+        assert len(names) <= 3
+        assert names <= {"go_to_sleep", "stop", "set_volume", "set_volume_preference"}
+        assert "set_mode" not in names
+        assert device_payload["max_tokens"] == 60
+        assert ps.approx_tokens(device_sys) < 150
+    finally:
+        core.ALL_TOOL_SPECS = saved_specs
+        core.ALL_TOOLS = saved_tools
+
+
+@pytest.mark.asyncio
+async def test_device_payload_tools_before_messages_and_prefix_stable(lp, monkeypatch):
+    from reachy_mini_conversation_app.tools import core_tools as core
+
+    saved_specs, saved_tools = _install_device_tool_specs(core)
+    try:
+        monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+        monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+        ps.set_scope("device")
+        h = _handler(lp)
+        h.conversation_history = [{"role": "user", "content": "hello there friend"}]
+        first = h._llm_request_payload("hello there friend")
+        keys = list(first)
+        assert "tools" in keys and "messages" in keys
+        assert keys.index("tools") < keys.index("messages")
+        h.conversation_history = [
+            {"role": "user", "content": "hello there friend"},
+            {"role": "assistant", "content": "Hi."},
+            {"role": "user", "content": "go to sleep"},
+        ]
+        second = h._llm_request_payload("go to sleep")
+        assert list(second).index("tools") < list(second).index("messages")
+        assert first["messages"][0] == second["messages"][0]
+        assert first["tools"] == second["tools"]
+        assert first["messages"][0]["role"] == "system"
+        assert json.dumps(first["tools"]) == json.dumps(second["tools"])
+        fields = ps.no_think_fields("device")
+        assert first.get("reasoning_effort") == "none"
+        assert (first.get("chat_template_kwargs") or {}).get("enable_thinking") is False
+        assert fields.get("reasoning_effort") == first.get("reasoning_effort")
+    finally:
+        core.ALL_TOOL_SPECS = saved_specs
+        core.ALL_TOOLS = saved_tools
+
+
+@pytest.mark.asyncio
+async def test_device_sleep_words_still_go_to_llm(lp, monkeypatch):
+    """Roadmap gap: no transcript keyword matcher for sleep/stop."""
+    from reachy_mini_conversation_app.tools import core_tools as core
+
+    saved_specs, saved_tools = _install_device_tool_specs(core)
+    try:
+        monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+        monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+        ps.set_scope("device")
+        h = _handler(lp)
+        posted = []
+        applied = []
+
+        class _Rec:
+            is_closed = False
+
+            def stream(self, method, url, **kwargs):
+                posted.append((kwargs.get("json") or {}))
+                return _FakeLLM()
+
+        h._http_client = _Rec()
+
+        async def spy_tts(sentence, gen=None, target=None):
+            return None
+
+        async def spy_tools(calls):
+            applied.extend(calls)
+
+        h._stream_tts_to = spy_tts
+        h._stream_tts_sentence = spy_tts
+        h._apply_tool_calls = spy_tools
+        h.conversation_history = [{"role": "user", "content": "go to sleep"}]
+        await h._run_llm_and_tts("go to sleep")
+        assert posted, "sleep words must still reach the device LLM"
+        assert applied == []
+        assert ps.DEVICE_SLEEP_STOP_FAST_PATH is False
+    finally:
+        core.ALL_TOOL_SPECS = saved_specs
+        core.ALL_TOOLS = saved_tools
+
+
+@pytest.mark.asyncio
+async def test_lan_stt_prefers_proxy_then_onboard(lp, monkeypatch):
+    ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-lan")
+    h = _handler(lp)
+    posts = []
+
+    class _Boom:
+        is_closed = False
+
+        async def post(self, url, **kwargs):
+            posts.append((url, (kwargs.get("data") or {}).get("model")))
+            raise lp.httpx.ConnectError("proxy down")
+
+    h._http_client = _Boom()
+    onboard = []
+
+    async def local(*a, **k):
+        onboard.append("onboard")
+        return "[S01] hello"
+
+    monkeypatch.setattr(h, "_transcribe_onboard", local)
+    text = await h._transcribe_audio(h._pcm_to_wav(b"\x00\x40" * 1600))
+    assert posts and "litellm.local" in posts[0][0]
+    assert posts[0][1] == "moss-lan"
+    assert onboard == ["onboard"]
+    assert "[S01]" in text or "hello" in text
+
+
+@pytest.mark.asyncio
+async def test_lan_stt_proxy_key_only_on_proxy_post(lp, monkeypatch):
+    """PR #168 review: the proxy key is not sent to a non-proxy STT URL."""
+    ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-lan")
+    monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-test-key")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://stt-box.local:9000/v1/audio/transcriptions")
+    h = _handler(lp)
+    posts = []
+
+    class _Boom:
+        is_closed = False
+
+        async def post(self, url, **kwargs):
+            posts.append((url, (kwargs.get("headers") or {}).get("Authorization")))
+            raise lp.httpx.ConnectError("down")
+
+    h._http_client = _Boom()
+
+    async def local(*a, **k):
+        return "hello"
+
+    monkeypatch.setattr(h, "_transcribe_onboard", local)
+    await h._transcribe_audio(h._pcm_to_wav(b"\x00\x40" * 1600))
+    proxy = [a for u, a in posts if "litellm.local" in u]
+    other = [a for u, a in posts if "stt-box.local" in u]
+    assert proxy == ["Bearer proxy-test-key"]
+    assert other and all(a != "Bearer proxy-test-key" for a in other)
+
+
+@pytest.mark.asyncio
+async def test_device_first_content_timeout_is_longer(lp, monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+    ps.set_scope("device")
+    assert lp.llm_first_content_s() >= 25.0
+    ps.set_scope("lan")
+    monkeypatch.delenv("REACHY_DEVICE_LLM_MODEL", raising=False)
+    assert lp.llm_first_content_s() == 12.0
 
 
 @pytest.mark.asyncio

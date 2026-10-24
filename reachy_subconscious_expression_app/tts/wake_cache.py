@@ -50,6 +50,14 @@ def ack_config_fingerprint() -> str:
     from . import engines as _eng
     from .network_config import configured_tts_model, network_seed, network_voice
 
+    try:
+        from ..core.processing_scope import tts_targets
+        scoped = tts_targets()
+    except Exception:
+        scoped = []
+    if scoped:
+        t = scoped[0]
+        return f"network|{t.model}|{t.voice}|{network_seed()}"
     if _eng.network_configured():
         return (
             f"network|{configured_tts_model()}|{network_voice()}|{network_seed()}"
