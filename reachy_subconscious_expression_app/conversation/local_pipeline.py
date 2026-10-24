@@ -2016,7 +2016,7 @@ class LocalPipelineHandler(ConversationHandler):
         except Exception:
             return json.dumps({"ok": False, "error": "unserializable tool result"})
 
-    async def _apply_tool_calls(self, calls: list[dict]) -> None:
+    async def _apply_tool_calls(self, calls: list[dict]) -> list[str]:
         """Dispatch assembled calls via the registry and append tool messages."""
         assistant_tc = [{
             "id": c["id"],
@@ -2028,13 +2028,16 @@ class LocalPipelineHandler(ConversationHandler):
             "content": None,
             "tool_calls": assistant_tc,
         })
+        results: list[str] = []
         for c in calls:
             content = await self._dispatch_registry_tool(c["name"], c["arguments"])
+            results.append(content)
             self.conversation_history.append({
                 "role": "tool",
                 "tool_call_id": c["id"],
                 "content": content,
             })
+        return results
 
     async def _consume_chat_sse(
         self,
@@ -2495,7 +2498,14 @@ class LocalPipelineHandler(ConversationHandler):
                     break
 
             if stream_succeeded and pending_tools:
-                await self._apply_tool_calls(pending_tools)
+                tool_results = await self._apply_tool_calls(pending_tools)
+                from .tool_confirm import confirmation_for
+                confirm = confirmation_for(pending_tools, tool_results)
+                if confirm:
+                    assistant_tokens.append(confirm)
+                    await sentence_queue.put(confirm)
+                    pending_tools = []
+            if stream_succeeded and pending_tools:
                 from ..core.processing_scope import device_chat_slot as _slot
                 # Same endpoint and destination as the turn that made the
                 # tool call (a LAN proxy or device target, not LOCAL_LLM_URL).

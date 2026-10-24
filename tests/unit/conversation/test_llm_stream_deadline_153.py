@@ -273,20 +273,41 @@ async def test_slow_but_valid_stream_speaks_content(lp, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_empty_follow_up_deadline_speaks_sleep_line(
+async def test_empty_follow_up_deadline_speaks_fallback_line(
         lp, tmp_path, monkeypatch):
     _tiny_deadlines(monkeypatch)
     _clear_sleep(tmp_path, monkeypatch)
-    core, saved = _install_set_mode()
+
+    class _Report:
+        name = "report_settings"
+
+        def spec(self):
+            return {
+                "type": "function", "name": self.name,
+                "description": "Read settings",
+                "parameters": {"type": "object", "properties": {}},
+            }
+
+        def __call__(self, deps=None, **kw):
+            return {"ok": True, "volume_pct": 40, "say": "Volume 40."}
+
+    import reachy_mini_conversation_app.tools.core_tools as core
+    saved = (dict(getattr(core, "ALL_TOOLS", {})),
+             list(getattr(core, "ALL_TOOL_SPECS", [])))
+    core.ALL_TOOLS = {**getattr(core, "ALL_TOOLS", {}), _Report.name: _Report()}
+    core.ALL_TOOL_SPECS = (
+        [s for s in getattr(core, "ALL_TOOL_SPECS", []) if s.get("name") != _Report.name]
+        + [_Report().spec()]
+    )
     try:
         h = _handler(lp)
-        h.conversation_history = [{"role": "user", "content": "please rest"}]
+        h.conversation_history = [{"role": "user", "content": "settings"}]
         spoken: list[str] = []
         first = _FakeSSE([
             _sse({"choices": [{"delta": {"tool_calls": [{
-                "index": 0, "id": "call_sleep", "type": "function",
-                "function": {"name": "set_mode",
-                             "arguments": '{"mode":"sleep"}'},
+                "index": 0, "id": "call_rep", "type": "function",
+                "function": {"name": "report_settings",
+                             "arguments": "{}"},
             }]}}]}),
             _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
             "data: [DONE]",
@@ -299,12 +320,9 @@ async def test_empty_follow_up_deadline_speaks_sleep_line(
 
         h._stream_tts_sentence = capture
         h._http_client = _client([first, follow, _FakeSSE(hang=True)])
-        await h._run_llm_and_tts("please rest")
-        assert any("sleep" in s.lower() for s in spoken), spoken
+        await h._run_llm_and_tts("settings")
+        assert spoken, spoken
         assert follow.closed is True
-        got = live_contracts.drain_guardian_requests(
-            live_contracts.guardian_request_file())
-        assert got and got[0][0] == live_contracts.VERB_SLEEP
     finally:
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
         cmt.defer_mode_writes(False)

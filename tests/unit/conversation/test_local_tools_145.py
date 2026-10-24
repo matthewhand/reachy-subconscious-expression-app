@@ -255,18 +255,17 @@ async def test_streamed_set_mode_sleep_writes_sleep_request(
         h._http_client = _recording_client(payloads, _set_mode_sleep_streams())
         await h._run_llm_and_tts("go to sleep")
 
-        assert len(payloads) >= 2
+        assert payloads
         first = payloads[0]
         assert first["tool_choice"] == "auto"
         assert any(
             t.get("function", {}).get("name") == "set_mode"
             for t in first.get("tools") or []
         )
-        follow = payloads[1]
-        roles = [m.get("role") for m in follow.get("messages") or []]
-        assert "tool" in roles
+        chats = [p for p in payloads if "messages" in p]
+        assert len(chats) == 1
         tool_msg = next(
-            m for m in follow["messages"] if m.get("role") == "tool")
+            m for m in h.conversation_history if m.get("role") == "tool")
         assert tool_msg.get("tool_call_id") == "call_sleep"
         body = json.loads(tool_msg["content"])
         assert body.get("ok") is True
@@ -290,26 +289,58 @@ async def test_follow_up_keeps_tool_results_when_history_is_tiny(
     if estop_latch.is_latched():
         estop_latch.clear(reason="test")
 
-    core, saved, _tool = _install_set_mode()
+    class _Report:
+        name = "report_settings"
+
+        def spec(self):
+            return {
+                "type": "function", "name": self.name,
+                "description": "Read settings",
+                "parameters": {"type": "object", "properties": {}},
+            }
+
+        def __call__(self, deps=None, **kw):
+            return {"ok": True, "volume_pct": 40, "say": "Volume 40."}
+
+    core = _core()
+    saved = (dict(core.ALL_TOOLS), list(core.ALL_TOOL_SPECS))
+    core.ALL_TOOLS = {**core.ALL_TOOLS, _Report.name: _Report()}
+    core.ALL_TOOL_SPECS = (
+        [s for s in core.ALL_TOOL_SPECS if s.get("name") != _Report.name]
+        + [_Report().spec()]
+    )
     try:
         h = _handler(lp)
         h.conversation_history = (
             [{"role": "user", "content": f"old{i}"} for i in range(8)]
-            + [{"role": "user", "content": "go to sleep"}]
+            + [{"role": "user", "content": "what are your settings"}]
         )
         payloads: list[dict] = []
-        h._http_client = _recording_client(payloads, _set_mode_sleep_streams())
-        await h._run_llm_and_tts("go to sleep")
+        first = [
+            _sse({"choices": [{"delta": {"tool_calls": [{
+                "index": 0, "id": "call_rep", "type": "function",
+                "function": {"name": "report_settings", "arguments": "{}"},
+            }]}}]}),
+            _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+            "data: [DONE]",
+        ]
+        follow = [
+            _sse({"choices": [{"delta": {"content": "Volume is 40."}}]}),
+            _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+            "data: [DONE]",
+        ]
+        h._http_client = _recording_client(payloads, [first, follow])
+        await h._run_llm_and_tts("what are your settings")
         assert len(payloads) >= 2
-        follow = payloads[1]
-        roles = [m.get("role") for m in follow.get("messages") or []]
+        follow_body = payloads[1]
+        roles = [m.get("role") for m in follow_body.get("messages") or []]
         assert "tool" in roles
         assert any(
             m.get("role") == "assistant" and m.get("tool_calls")
-            for m in follow.get("messages") or []
+            for m in follow_body.get("messages") or []
         )
-        tool_msg = next(m for m in follow["messages"] if m.get("role") == "tool")
-        assert tool_msg.get("tool_call_id") == "call_sleep"
+        tool_msg = next(m for m in follow_body["messages"] if m.get("role") == "tool")
+        assert tool_msg.get("tool_call_id") == "call_rep"
     finally:
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
 

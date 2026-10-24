@@ -130,6 +130,50 @@ def _install_set_mode():
     return core, saved
 
 
+class _ReportSettings:
+    name = "report_settings"
+
+    def spec(self):
+        return {
+            "type": "function", "name": self.name,
+            "description": "Read settings and summarise them aloud.",
+            "parameters": {"type": "object", "properties": {}},
+        }
+
+    def __call__(self, deps=None, **kw):
+        return {"ok": True, "volume_pct": 40, "say": "Volume 40 percent."}
+
+
+def _install_report():
+    import reachy_mini_conversation_app.tools.core_tools as core
+    saved = (dict(getattr(core, "ALL_TOOLS", {})),
+             list(getattr(core, "ALL_TOOL_SPECS", [])))
+    tool = _ReportSettings()
+    core.ALL_TOOLS = {**getattr(core, "ALL_TOOLS", {}), tool.name: tool}
+    core.ALL_TOOL_SPECS = (
+        [s for s in getattr(core, "ALL_TOOL_SPECS", []) if s.get("name") != tool.name]
+        + [tool.spec()]
+    )
+    return core, saved
+
+
+def _report_tool_streams(*, follow_lines=None):
+    first = [
+        _sse({"choices": [{"delta": {"tool_calls": [{
+            "index": 0, "id": "call_rep", "type": "function",
+            "function": {"name": "report_settings", "arguments": "{}"},
+        }]}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        "data: [DONE]",
+    ]
+    follow = follow_lines if follow_lines is not None else [
+        _sse({"choices": [{"delta": {"content": "Volume is 40 percent."}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+        "data: [DONE]",
+    ]
+    return [first, follow]
+
+
 def _sleep_tool_streams(*, follow_lines=None):
     first = [
         _sse({"choices": [{"delta": {"tool_calls": [{
@@ -161,12 +205,12 @@ def _clear_sleep(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_follow_up_keeps_tools_tool_choice_none(lp, tmp_path, monkeypatch):
     _clear_sleep(tmp_path, monkeypatch)
-    core, saved = _install_set_mode()
+    core, saved = _install_report()
     try:
         h = _handler(lp)
-        h.conversation_history = [{"role": "user", "content": "please rest"}]
+        h.conversation_history = [{"role": "user", "content": "what are your settings"}]
         payloads: list[dict] = []
-        streams = _sleep_tool_streams()
+        streams = _report_tool_streams()
 
         class _Rec:
             is_closed = False
@@ -179,13 +223,13 @@ async def test_follow_up_keeps_tools_tool_choice_none(lp, tmp_path, monkeypatch)
                 return _FakeTTS()
 
         h._http_client = _Rec()
-        await h._run_llm_and_tts("please rest")
+        await h._run_llm_and_tts("what are your settings")
         assert len(payloads) >= 2
         follow = payloads[1]
         assert follow.get("tools"), follow
         assert follow.get("tool_choice") == "none"
         names = [t.get("function", {}).get("name") for t in follow["tools"]]
-        assert "set_mode" in names
+        assert "report_settings" in names
     finally:
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
         cmt.defer_mode_writes(False)
