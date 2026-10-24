@@ -79,6 +79,20 @@ def contains_dedup_payload(text: str) -> bool:
     return False
 
 
+def should_hold_speech(text: str) -> bool:
+    """Hold TTS for a first sentence that looks like JSON or off-task.
+
+    Ordinary prose is released as soon as the chunker emits it, so first
+    audio still starts at the first sentence (not after the full reply).
+    """
+    s = (text or "").strip()
+    if not s:
+        return False
+    if s[0] in "{[":
+        return True
+    return is_off_task_reply(s)
+
+
 def is_off_task_reply(text: str) -> bool:
     """True when *text* must not be spoken as a turn reply."""
     s = (text or "").strip()

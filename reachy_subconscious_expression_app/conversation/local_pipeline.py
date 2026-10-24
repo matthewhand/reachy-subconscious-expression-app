@@ -2302,17 +2302,24 @@ class LocalPipelineHandler(ConversationHandler):
         llm_headers,
         model,
         end_llm_wait,
-    ) -> None:
-        """Off-task guard, then sleep-intent fallback. Speech is not started."""
+    ) -> bool:
+        """Off-task guard, then sleep-intent fallback.
+
+        Returns True when the judged text still needs to be enqueued
+        (held JSON / retry / sleep line). Ordinary replies already
+        streamed live and return False.
+        """
         from .off_task_reply import (
             NEUTRAL_LINE,
             OFF_TASK_RETRY_NOTE,
             is_off_task_reply,
         )
 
+        replaced = False
         reply = "".join(assistant_tokens).strip()
         if is_off_task_reply(reply):
             assistant_tokens.clear()
+            replaced = True
             try:
                 retry = self._llm_request_payload(
                     user_text, model=model, destination=dest,
@@ -2351,6 +2358,8 @@ class LocalPipelineHandler(ConversationHandler):
             if (not now) or now == _neutral or is_off_task_reply(now):
                 assistant_tokens.clear()
                 assistant_tokens.append(FALLBACK_SLEEP_LINE)
+                replaced = True
+        return replaced
 
     async def _maybe_sleep_intent(
         self,
@@ -2429,6 +2438,35 @@ class LocalPipelineHandler(ConversationHandler):
         finish_reason = "none"
         fired: str | None = None
         cancelled = False
+        held_sentences: list[str] = []
+        released_speech = False
+
+        async def _offer_sentence(sentence: str) -> None:
+            """Stream live once the first sentence is speakable.
+
+            JSON / off-task first sentences stay off the TTS queue so the
+            reply guard can retry without a full-reply TTS delay on
+            ordinary turns.
+            """
+            nonlocal released_speech
+            if not enqueue or not sentence:
+                return
+            if released_speech:
+                await sentence_queue.put(sentence)
+                return
+            held_sentences.append(sentence)
+            probe = "".join(held_sentences).strip()
+            try:
+                from .off_task_reply import should_hold_speech
+                hold = should_hold_speech(probe)
+            except Exception:
+                hold = False
+            if hold:
+                return
+            for item in held_sentences:
+                await sentence_queue.put(item)
+            held_sentences.clear()
+            released_speech = True
 
         def _deadline_which(now: float) -> str | None:
             if not got_content and now >= started + first_limit:
@@ -2539,8 +2577,7 @@ class LocalPipelineHandler(ConversationHandler):
                 await _note_content()
                 assistant_tokens.append(text)
                 for sentence in chunker.feed(text):
-                    if enqueue:
-                        await sentence_queue.put(sentence)
+                    await _offer_sentence(sentence)
         except asyncio.CancelledError:
             cancelled = True
             await aclose_sse(response)
@@ -2549,8 +2586,8 @@ class LocalPipelineHandler(ConversationHandler):
             end_llm_wait()
             if not cancelled:
                 remaining = chunker.flush()
-                if remaining and enqueue:
-                    await sentence_queue.put(remaining)
+                if remaining:
+                    await _offer_sentence(remaining)
             if self._turn_lat is not None:
                 self._turn_lat.mark_llm_total()
             pt = getattr(self._turn_lat, "prompt_tokens", None) if self._turn_lat else None
@@ -2791,7 +2828,6 @@ class LocalPipelineHandler(ConversationHandler):
                                   assistant_tokens, _end_llm_wait,
                                   apply_tools=True,
                                   first_content_s=llm_first_content_s(dest),
-                                  enqueue=False,
                               )
                               stream_succeeded = True
                               follow_dest = dest
@@ -2863,7 +2899,7 @@ class LocalPipelineHandler(ConversationHandler):
                     break
 
             if stream_succeeded and not pending_tools:
-                await self._after_text_reply(
+                replaced = await self._after_text_reply(
                     user_text,
                     assistant_tokens,
                     dest=dest,
@@ -2873,9 +2909,10 @@ class LocalPipelineHandler(ConversationHandler):
                     or model_candidate,
                     end_llm_wait=_end_llm_wait,
                 )
-                judged = "".join(assistant_tokens).strip()
-                if judged:
-                    await sentence_queue.put(judged)
+                if replaced:
+                    judged = "".join(assistant_tokens).strip()
+                    if judged:
+                        await sentence_queue.put(judged)
             if stream_succeeded and pending_tools:
                 tool_results = await self._apply_tool_calls(pending_tools)
                 from .tool_confirm import confirmation_for

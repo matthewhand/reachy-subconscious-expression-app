@@ -15,6 +15,7 @@ import pytest
 from reachy_subconscious_expression_app.conversation.off_task_reply import (
     NEUTRAL_LINE,
     is_off_task_reply,
+    should_hold_speech,
 )
 
 LP = "reachy_subconscious_expression_app.conversation.local_pipeline"
@@ -154,6 +155,15 @@ def test_ordinary_spoken_reply_is_not_off_task():
     assert is_off_task_reply("") is False
 
 
+def test_should_hold_speech_only_for_json_or_off_task():
+    assert should_hold_speech(DEDUP_BLOB) is True
+    assert should_hold_speech("{") is True
+    assert should_hold_speech("[") is True
+    assert should_hold_speech(EMBODIMENT_DENIAL) is True
+    assert should_hold_speech("Hello there.") is False
+    assert should_hold_speech("Okay, I'll rest now.") is False
+
+
 @pytest.mark.asyncio
 async def test_off_task_json_is_not_spoken_retry_speaks(lp, monkeypatch, tmp_path):
     from reachy_subconscious_expression_app.core import processing_scope as ps
@@ -238,3 +248,50 @@ async def test_off_task_retry_exhausted_speaks_neutral(lp, monkeypatch, tmp_path
     assert "is_duplicate" not in joined
     assert "physical robot body" not in joined
     assert any(NEUTRAL_LINE in s for s in spoken), spoken
+
+
+@pytest.mark.asyncio
+async def test_primary_stream_enqueues_ordinary_reply_live(lp, monkeypatch, tmp_path):
+    """Ordinary first sentences must hit TTS during SSE, not after the turn."""
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.reset_unavailable_notice()
+    ps.set_scope("cloud")
+
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "hello there friend"}]
+    flags: list[bool] = []
+    spoken: list[str] = []
+    orig = h._consume_chat_sse
+
+    async def spy(*a, **k):
+        flags.append(bool(k.get("enqueue", True)))
+        return await orig(*a, **k)
+
+    async def capture(sentence, gen=None):
+        spoken.append(sentence)
+
+    h._consume_chat_sse = spy
+    h._stream_tts_sentence = capture
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" in str(url):
+                return _FakeLLM(_content_stream("Hello there. How are you?"))
+            return _FakeTTS()
+
+        async def post(self, *a, **k):
+            raise AssertionError("cloud must not classify sleep")
+
+    h._http_client = _Rec()
+    await h._run_llm_and_tts("hello there friend")
+    assert flags and flags[0] is True
+    joined = " ".join(spoken)
+    assert "Hello there" in joined
+    assert joined.count("Hello there") == 1
