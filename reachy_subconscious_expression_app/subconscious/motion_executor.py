@@ -360,6 +360,50 @@ def _chat_is_live() -> bool:
         return False
 
 
+def _execute_think_head(
+    desire: MotionDesire,
+    reachy: ReachyLike,
+    *,
+    wake_motors_fn: Optional[Callable[[], None]] = None,
+    motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
+) -> MotionPlan | None:
+    """#180 — one interpolated head goto; antennas and body yaw uncommanded."""
+    from ..expression import think_cue
+    if reachy is None:
+        think_cue.consume_head_target()
+        return None
+    if not think_cue.motion_allowed():
+        think_cue.consume_head_target()
+        return None
+    target = think_cue.consume_head_target()
+    if target is None:
+        return None
+    if motors_at_rest and wake_motors_fn is not None:
+        try:
+            wake_motors_fn()
+        except Exception:
+            log.debug("think-head wake failed (non-fatal)", exc_info=True)
+        _safe_write(
+            motor_state.write_motor_wake,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
+    pose = think_cue.build_head_matrix(
+        yaw=target.yaw_deg, pitch=target.pitch_deg, roll=target.roll_deg)
+    try:
+        reachy.goto_target(head=pose, duration=float(target.duration_s),
+                           body_yaw=None)
+    except Exception:
+        log.debug("think-head goto failed (non-fatal)", exc_info=True)
+        return None
+    log.info("think-head %s variant=%s roll=%.1f pitch=%.1f yaw=%.1f dur=%.2f",
+             target.phase, target.variant, target.roll_deg, target.pitch_deg,
+             target.yaw_deg, target.duration_s)
+    return None
+
+
 def _execute_micro_head(
     desire: MotionDesire,
     reachy: ReachyLike,
@@ -864,6 +908,16 @@ def _execute_desire_body(
                 log.debug("stand_up_straight failed (non-fatal)", exc_info=True)
                 return None
         return None
+
+    from ..expression.think_cue import THINK_HEAD_PRIMITIVE
+    if THINK_HEAD_PRIMITIVE in desire.primitives:
+        return _execute_think_head(
+            desire, reachy,
+            wake_motors_fn=wake_motors_fn,
+            motors_at_rest=motors_at_rest,
+            queue_depth=queue_depth,
+            motor_state_path=motor_state_path,
+        )
 
     from ..motion.micro import MICRO_HEAD_PRIMITIVE
     if MICRO_HEAD_PRIMITIVE in desire.primitives:

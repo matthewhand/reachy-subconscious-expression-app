@@ -153,9 +153,145 @@ def set_allow_writes(value: bool) -> None:
     log.info("antenna writes set to %s", v)
 
 
-def should_release_at_rest(*, playing: bool) -> bool:
-    """Drop antenna torque only when idle animation is off and nothing plays."""
+def should_release_at_rest(*, playing: bool,
+                           conversation_active: bool = False) -> bool:
+    """Drop antenna torque only when idle animation is off and nothing plays.
+
+    A live chat holds a fixed neutral pose with torque on (see
+    :class:`ChatAntennaHold`). Releasing mid-chat after every micro_head
+    let the XL330s go limp, sag ~14°, and get knocked by tracking.
+    """
+    if conversation_active:
+        return False
     return (not playing) and (not enabled())
+
+
+HOLD = "hold"
+RELEASE = "release"
+NONE = "none"
+
+
+def hold_neutral(reachy) -> bool:
+    """One torque-on write of the fixed rest pose. Not a hold loop.
+
+    The XL330s keep that pose themselves. Callers must not re-issue this
+    every tick — a second write is allowed only after a clip that moved
+    the antennas (one restore). Never raises.
+    """
+    if reachy is None or not allow_writes():
+        return False
+    setter = getattr(reachy, "_antenna_ungated_set_target", None)
+    if not callable(setter):
+        setter = getattr(reachy, "set_target", None)
+    if not callable(setter):
+        return False
+    try:
+        setter(antennas=[REST_ANGLE, REST_ANGLE])
+        log.info("antenna chat-hold neutral")
+        return True
+    except Exception:
+        log.debug("antenna chat-hold failed", exc_info=True)
+        return False
+
+
+class ChatAntennaHold:
+    """Once-off torque-on write of a fixed pose; the servo holds it.
+
+    Live evidence (2026-10): the think-cue ponder never started. Jitter
+    was ``release_antennas`` ~0.15 s after each anim-handoff restore for
+    a head-only micro_head (~25–26 s). ``_antenna_rested`` was cleared
+    after every desire (service loop), then the idle tick torque-off'd
+    the XL330s.
+
+    This is **not** ongoing adjustments. One ``set_target(antennas=[0,0])``
+    at chat start. No periodic re-writes. If an emotion clip commands
+    antennas, exactly one restore to the hold pose after the clip ends.
+    Release only when the chat ends or motors rest / sleep.
+    """
+
+    def __init__(self) -> None:
+        self.held = False
+        self.released = False
+
+    def note_motion_done(
+        self,
+        *,
+        conversation_active: bool,
+        antennas_moved: bool = False,
+    ) -> None:
+        """After a desire. Head-only moves do not re-arm a write.
+
+        If a clip commanded antennas, drop ``held`` so the next tick
+        issues exactly one restore to the fixed hold pose.
+        """
+        if not conversation_active:
+            # A post-chat desire (or idle gesture) may re-torque antennas.
+            # Allow one later at-rest release, matching the old
+            # ``_antenna_rested = False`` after a desire outside chat.
+            # Idle ticks do not reset this — that was the live jitter.
+            self.released = False
+            return
+        if antennas_moved and self.held:
+            self.held = False
+
+    def decide(
+        self,
+        *,
+        conversation_active: bool,
+        motors_at_rest: bool,
+        playing: bool = False,
+    ) -> str:
+        if conversation_active and not motors_at_rest:
+            return HOLD if not self.held else NONE
+        if self.held:
+            return RELEASE
+        if not self.released and should_release_at_rest(
+                playing=playing, conversation_active=False):
+            return RELEASE
+        return NONE
+
+    def apply(self, reachy, action: str) -> bool:
+        if action == HOLD:
+            ok = hold_neutral(reachy)
+            # Mark held even on failure so the 10 Hz idle tick does not
+            # rapid-fire set_target. One attempt per hold cycle.
+            self.held = True
+            self.released = False
+            return ok
+        if action == RELEASE:
+            ok = release_antennas(reachy)
+            self.held = False
+            self.released = True
+            return ok
+        return False
+
+
+def tick_chat_antenna(
+    hold: ChatAntennaHold,
+    reachy,
+    *,
+    conversation_active: bool,
+    motors_at_rest: bool,
+    motor_paused: bool = False,
+    playing: bool = False,
+) -> str:
+    """Motor-owner hook: at most one hold or one release per call.
+
+    HOLD is issued only when ``hold.held`` is False (chat start, or one
+    restore after a clip that moved antennas). Repeating this every tick
+    while already held is a no-op — no periodic ``set_target``.
+    """
+    action = hold.decide(
+        conversation_active=conversation_active,
+        motors_at_rest=motors_at_rest,
+        playing=playing,
+    )
+    if action == HOLD and (motors_at_rest or motor_paused):
+        return NONE
+    if action in (HOLD, RELEASE):
+        hold.apply(reachy, action)
+        return action
+    return NONE
 
 
 def release_antennas(reachy) -> bool:
