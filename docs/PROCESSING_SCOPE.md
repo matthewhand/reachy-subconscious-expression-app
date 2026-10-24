@@ -40,7 +40,7 @@ heuristic — documented, not speculative.
 | Wake word | `WakeWordListener` TFLite / OpenWakeWord | on-device `wakewords/listener.py:79` | already on-device | — |
 | VAD | webrtcvad / RMS, 16 kHz 20 ms | on-device `conversation/local_pipeline.py` (`_detect_speech`) | already on-device | — |
 | STT | `LOCAL_STT_MODE=auto`: LAN moss / whisper HTTP first | LAN `local_pipeline.py` `_transcribe_remote`; mode `onboard_stt.py:59` | faster-whisper `tiny.en` (`onboard_stt.py`) | device scope forces onboard |
-| Diarization | moss `[Sxx]` tags on the LAN STT clip | LAN `remote_stt.py` | none on-device | live NeMo WS is PR #166 (LAN, env-gated). No on-device diarize |
+| Diarization | moss `[Sxx]` tags on the LAN STT clip | LAN `remote_stt.py` | none on-device | live NeMo WS (`live_diarize.diarize_enabled()`: env flag AND scope; off in device). No on-device diarize |
 | Chat LLM | `LOCAL_LLM_URL` LiteLLM (`local_pipeline.py` `_run_llm_and_tts`) | LAN or cloud via the gateway | none in tree | **gap**: no on-device chat LLM |
 | LLM fallback | `LOCAL_LLM_FALLBACK_MODEL` (e.g. gemini) on the same URL | often cloud | none | LAN mode drops cloud model ids |
 | Expression LLM | Hugging Face Inference | cloud `subconscious/expression_llm.py:68` (`hf_llm`) | none | **gap** for device/lan |
@@ -51,6 +51,13 @@ heuristic — documented, not speculative.
 
 Verified paths only. Do not invent an on-device LLM or a cloud STT in this
 change.
+
+Announcements (boot / wake greetings, desire announces) use the same
+`NetworkTTSEngine.is_available()` gate, so device scope never calls network
+TTS and LAN scope needs a LAN TTS URL. Piper reads only its cached voice
+(`local_files_only`) outside cloud scope. Not covered by this setting:
+guard-mode vision LLM, Slack, Home Assistant and notification LLM calls
+(they are not speech or chat).
 
 ## Live vs restart
 

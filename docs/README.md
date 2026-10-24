@@ -5,6 +5,7 @@
 - [**Provider Mode**](PROVIDER_MODE.md): Default onboard local models (Piper, Whisper, HuggingFace) vs. SaaS upgrade (LiteLLM, Breeze TTS).
 - [**Processing scope**](PROCESSING_SCOPE.md): Device / LAN / cloud — one setting for where speech and chat may run.
 - [**Voice Unification**](VOICE_UNIFICATION.md): Dual voice stack alignment between realtime conversation voice and announcement TTS.
+- [**Live NeMo diarize**](LIVE_DIARIZE.md): Optional env-gated speaker labels (`REACHY_DIARIZE_DISCOVERY_URL`); moss STT still owns the turn.
 - [**State Machine**](STATE_MACHINE.md): Guardian lifecycle state transitions and safety mitigations.
 - [**WebUI Makeover**](WEBUI_MAKEOVER.md): Glance-first WebUI design, kiosk overlays, and 3D kinematics.
 - [**Deployment Guide**](DEPLOY.md): Standalone systemd vs. daemon-managed M63 app.

@@ -49,6 +49,15 @@ Do not use the `auxiliary` alias, and do not use `gemini-3.1-flash-lite`
 call. Hugging Face / Gemini / OpenAI realtime backend class still
 switches at the next conversation.
 
+## Live NeMo diarize (optional)
+Unset `REACHY_DIARIZE_DISCOVERY_URL` = off (no behaviour change). Gate:
+`conversation.live_diarize.diarize_enabled()` (env flag AND
+`processing_scope`: off in `device`; `lan` needs a LAN URL). Example: `http://<diarize-host>:7861/connect`. Moss
+STT still owns turn text/timing; NeMo only supplies a `Speaker N:` prefix
+from the latest final. Do not install `pipecat-ai` on the Pi 5 (see
+`docs/LIVE_DIARIZE.md`). Never commit a LAN host. The web UI must not
+open this socket.
+
 ## Tests
 ```bash
 # from repo root
