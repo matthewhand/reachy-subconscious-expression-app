@@ -736,8 +736,8 @@ REGISTRY: list[Setting] = [
             },
             option_help={
                 "device": "This robot only — no outbound speech or chat calls.",
-                "lan": "Robot plus home-LAN services (moss, sanotts, LiteLLM LAN models).",
-                "cloud": "Current default, including remote models.",
+                "lan": "Robot plus a home-LAN LiteLLM proxy (chat, STT, TTS aliases).",
+                "cloud": "Also allow remote models through the usual LiteLLM mix.",
             },
         )],
         get=_processing_scope_get, put=_processing_scope_put,

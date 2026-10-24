@@ -138,7 +138,7 @@ ALLOWED: dict[str, Spec] = {
     "processing_scope": Spec("enum", choices=("device", "lan", "cloud"),
                              doc="where Reachy may run speech and chat "
                                  "(device = this robot only, lan = robot plus "
-                                 "home-LAN services, cloud = current default)"),
+                                 "home-LAN LiteLLM proxy, cloud = remote mix)"),
     "think_cue_device": Spec("enum", choices=("off", "motion", "motion+sound"),
                              doc="thinking cue while processing on-device"),
     "think_cue_lan": Spec("enum", choices=("off", "motion", "motion+sound"),

@@ -461,7 +461,7 @@ function chipState(id){if(VIS.indexOf(id)>=0)return 'open';return S.min.indexOf(
 
 /* ---- chrome ---- */
 function statusHTML(){var mi=modeInfo();
- var sc=(D.state&&D.state.processing_scope)||(D.state&&D.state.header&&D.state.header.processing_scope)||'cloud';
+ var sc=(D.state&&D.state.processing_scope)||(D.state&&D.state.header&&D.state.header.processing_scope)||'lan';
  return '<span class="dot '+mi.dot+'"></span><span>'+esc(mi.l)+'</span>'
   +'<span class="muted" data-testid="ws-processing-scope"> · '+esc(String(sc))+'</span>'
   +(motorsShort()?'<span class="muted">· motors '+motorsShort()+'</span>':'')+(!D.auth?'<span class="muted">· sign-in needed</span>':'');

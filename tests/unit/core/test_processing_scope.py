@@ -1,4 +1,4 @@
-"""processing_scope resolver — default cloud, live switch, per-stage, no leak."""
+"""processing_scope resolver — default lan, live switch, per-stage, no leak."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from reachy_subconscious_expression_app.core import user_settings as us
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "user-settings.json"))
     us._cache["key"] = None
     us._cache["data"] = {}
@@ -24,9 +25,16 @@ def _isolate(tmp_path, monkeypatch):
     ps.reset_unavailable_notice()
 
 
-def test_default_is_cloud():
-    assert ps.current() == "cloud"
+def test_default_is_lan():
+    assert ps.DEFAULT_SCOPE == "lan"
+    assert ps.current() == "lan"
     assert us.get(ps.SETTING_KEY) is None
+
+
+def test_saved_choice_wins_over_default():
+    assert ps.current() == "lan"
+    assert ps.set_scope("cloud") == "cloud"
+    assert ps.current() == "cloud"
 
 
 def test_normalize_current_and_unknown():
@@ -38,7 +46,7 @@ def test_normalize_current_and_unknown():
 
 
 def test_live_switch_without_restart():
-    assert ps.current() == "cloud"
+    assert ps.current() == "lan"
     assert ps.set_scope("device") == "device"
     assert ps.current() == "device"
     assert ps.set_scope("lan") == "lan"
@@ -50,7 +58,7 @@ def test_live_switch_without_restart():
 def test_invalid_scope_refused():
     with pytest.raises(us.SettingError):
         us.set_value(ps.SETTING_KEY, "orbit")
-    assert ps.current() == "cloud"
+    assert ps.current() == "lan"
 
 
 @pytest.mark.parametrize("stage,dest,device,lan,cloud", [
@@ -65,6 +73,7 @@ def test_invalid_scope_refused():
     ("chat_llm", "lan", False, True, True),
     ("chat_llm", "cloud", False, False, True),
     ("llm_fallback", "cloud", False, False, True),
+    ("expression_llm", "lan", False, True, True),
     ("expression_llm", "cloud", False, False, True),
     ("tts", "device", True, True, True),
     ("tts", "lan", False, True, True),
@@ -97,32 +106,20 @@ def test_plan_each_stage_device():
     assert ps.plan("vision").destination == "device"
 
 
-def test_plan_each_stage_lan():
+def test_plan_each_stage_lan_without_proxy_is_degraded():
     ps.set_scope("lan")
-    assert ps.plan("stt").destination == "lan"
-    assert ps.plan("chat_llm").destination == "lan"
+    assert ps.plan("chat_llm").destination == "unavailable"
     assert ps.plan("expression_llm").destination == "unavailable"
     assert ps.plan("diarize").destination == "lan"
-    assert ps.plan("tts").destination == "lan"
     assert ps.plan("mcp").destination == "lan"
 
 
-def test_plan_each_stage_cloud_is_current():
+def test_plan_each_stage_cloud():
+    ps.set_scope("cloud")
     assert ps.current() == "cloud"
     assert ps.plan("chat_llm").destination == "cloud"
     assert ps.plan("expression_llm").destination == "cloud"
     assert ps.plan("stt").allow_http is True
-
-
-def test_cloud_model_markers_blocked_on_lan():
-    ps.set_scope("lan")
-    assert ps.model_destination("qwen3.8-27b") == "lan"
-    assert ps.model_destination("gemini-3.5-flash-lite") == "cloud"
-    assert ps.model_destination("gpt-4o-mini") == "cloud"
-    assert ps.allows_model("chat_llm", "qwen3.8-27b") is True
-    assert ps.allows_model("llm_fallback", "gemini-3.5-flash-lite") is False
-    assert ps.chat_models("qwen3.8-27b", "gemini-3.5-flash-lite") == ["qwen3.8-27b"]
-    assert ps.chat_models("gemini-2.5-flash", None) == []
 
 
 def test_cloud_scope_allows_cloud_fallback():
@@ -133,8 +130,7 @@ def test_cloud_scope_allows_cloud_fallback():
 
 
 def test_classify_url_private_vs_saas():
-    assert ps.classify_url("http://127.0.0.1:8000/v1") == "lan"
-    assert ps.classify_url("http://localhost:9000") == "lan"
+    assert ps.classify_url("http://localhost:9000") == "device"
     assert ps.classify_url("http://reachy.local:8080") == "lan"
     assert ps.classify_url("https://api.openai.com/v1") == "cloud"
     assert ps.classify_url("https://huggingface.co") == "cloud"
@@ -157,8 +153,9 @@ def test_unavailable_line_once():
     assert ps.consume_unavailable_line() is None
     ps.reset_unavailable_notice()
     ps.set_scope("lan")
-    # lan chat is available when a LAN model exists; line is for unavailable
-    # chat_llm plan is lan, not unavailable
+    # No LAN proxy configured → chat is unavailable (spoken once).
+    line = ps.consume_unavailable_line("chat_llm")
+    assert line == ps.LAN_CHAT_LINE
     assert ps.consume_unavailable_line("chat_llm") is None
 
 
@@ -200,17 +197,16 @@ def test_lan_mode_never_calls_cloud_models():
     assert ps.allows("chat_llm", "cloud") is False
     assert ps.allows("llm_fallback", "cloud") is False
     assert ps.allows("expression_llm", "cloud") is False
-    assert ps.allows_model("llm_fallback", "gemini-3.5-flash-lite") is False
     assert ps.allows_url("tts", "https://api.openai.com/v1") is False
-    assert ps.allows_url("stt", "http://127.0.0.1:9000/v1") is True
+    assert ps.allows_url("stt", "http://stt.local:9000/v1") is True
 
 
 def test_prefer_local_pipeline_off_cloud():
-    assert ps.prefer_local_pipeline() is False
+    assert ps.prefer_local_pipeline() is True
     ps.set_scope("device")
     assert ps.prefer_local_pipeline() is True
-    ps.set_scope("lan")
-    assert ps.prefer_local_pipeline() is True
+    ps.set_scope("cloud")
+    assert ps.prefer_local_pipeline() is False
 
 
 def test_no_lan_hosts_or_homes_in_module():
@@ -218,3 +214,4 @@ def test_no_lan_hosts_or_homes_in_module():
     assert "10.0." not in src
     assert "192.168." not in src
     assert "/home/" not in src
+    assert "127.0.0.1" not in src

@@ -872,6 +872,7 @@ class StateResponse(BaseModel):
     # Dual-audio status (announcement TTS gate + animation pick filter).
     audio: dict | None
     processing_scope: str | None
+    processing_plan: dict | None
     think_cue: dict | None
 
 
@@ -1238,6 +1239,11 @@ def _state_audio() -> dict:
 def _state_processing_scope() -> str:
     from reachy_subconscious_expression_app.core.processing_scope import current
     return current()
+
+
+def _state_processing_plan() -> dict:
+    from reachy_subconscious_expression_app.core.processing_scope import plans
+    return plans()
 
 
 def _state_think_cue() -> dict:

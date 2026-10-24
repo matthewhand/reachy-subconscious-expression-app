@@ -5,9 +5,23 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from reachy_subconscious_expression_app.conscious import conv_settings_tool as cst
 from reachy_subconscious_expression_app.core import processing_scope as ps
 from reachy_subconscious_expression_app.core import user_settings
+
+
+@pytest.fixture(autouse=True)
+def _isolate(tmp_path, monkeypatch):
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    user_settings._cache["key"] = None
+    user_settings._cache["data"] = {}
+    ps.reset_unavailable_notice()
+    yield
+    user_settings._cache["key"] = None
+    user_settings._cache["data"] = {}
 
 
 def _call(tool, **kw):
@@ -15,7 +29,7 @@ def _call(tool, **kw):
 
 
 def test_set_processing_scope_persists_and_is_live():
-    assert ps.current() == "cloud"
+    assert ps.current() == "lan"
     r = _call(cst.SetProcessingScopeTool(), scope="device")
     assert r["ok"] and r["processing_scope"] == "device"
     assert "robot only" in r["say"]
@@ -29,7 +43,7 @@ def test_set_processing_scope_persists_and_is_live():
 def test_set_processing_scope_refuses_unknown():
     r = _call(cst.SetProcessingScopeTool(), scope="orbit")
     assert not r["ok"]
-    assert ps.current() == "cloud"
+    assert ps.current() == "lan"
 
 
 def test_report_settings_includes_scope():

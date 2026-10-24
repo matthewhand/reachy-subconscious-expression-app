@@ -1,77 +1,117 @@
 # Processing scope (device / LAN / cloud)
 
 One setting, `processing_scope`, chooses where Reachy may run speech and
-chat. Default is **`cloud`** — today's behaviour, so deploy does not change.
+chat. Default is **`lan`**. An explicitly saved user choice still wins.
 
 | Value | Meaning |
 |---|---|
-| `device` | This robot only. No outbound calls for audio, text or LLM. Stages without an on-device option degrade (chat says once that it cannot chat offline). |
-| `lan` | On-device plus home-LAN services (moss, sanotts, NeMo diarize, LiteLLM **only** for models that are not known cloud aliases). Hugging Face expression LLM is skipped (it is cloud). |
-| `cloud` | Current mix. Default. |
+| `device` | This robot only. Chat uses the on-device OpenAI-compatible server when `REACHY_DEVICE_LLM_MODEL` is set (see [ON_DEVICE_LLM.md](ON_DEVICE_LLM.md)). STT is onboard tiny.en. TTS is piper / espeak. No outbound LAN or cloud calls. |
+| `lan` | On-device plus a home-LAN **LiteLLM proxy** for chat, STT and TTS. Never cloud. If the proxy is down, fall back to existing LAN services, then onboard STT / piper / the device LLM. |
+| `cloud` | Today's mix (`LOCAL_LLM_*`, Hugging Face expression, remote models). |
 
-Persisted in `user-settings.json` (`REACHY_USER_SETTINGS_FILE`). Live: the
-resolver re-reads the file, so Settings and the voice tool apply on the next
-turn without a process restart. Switching the conversation *backend class*
-(Hugging Face Realtime vs local pipeline) still takes effect at the next
-hang-up / new chat.
+Persisted in `user-settings.json` (`REACHY_USER_SETTINGS_FILE`). Process
+override: `REACHY_PROCESSING_SCOPE`. Live: the resolver re-reads the
+file, so Settings and the voice tool apply on the next turn without a
+process restart. Switching the conversation *backend class* (Hugging
+Face Realtime vs local pipeline) still takes effect at the next hang-up
+/ new chat.
 
-No hosts or keys live in this setting. The web UI must not open LAN sockets
-itself.
+No hosts or keys live in this setting. The web UI must not open LAN
+sockets itself. Endpoints come only from env on the robot.
 
 ## How to set it
 
-- Settings → Audio & voice → Processing scope (On-device / LAN / Cloud radios)
+- Settings → Audio & voice → Processing scope (On-device / LAN / Cloud radios). LAN is preselected when nothing is saved.
 - Voice: `set_processing_scope` (`device` / `lan` / `cloud`) — no phrase list
 - `/config/processing_scope` PUT `{ "scope": "lan" }`
-- `/state` and the header chip show the active value
+- `/state` shows `processing_scope` and `processing_plan` (per-stage class: device / lan / cloud / unavailable). Plan reasons never include hosts.
 
-## LiteLLM / LAN chat
+## LiteLLM proxy (LAN)
 
-LAN mode keeps `LOCAL_LLM_MODEL` only when the id does not look like a cloud
-alias (`gemini`, `gpt-`, `claude`, …). If the primary is a cloud alias and
-there is no on-device chat LLM (gap), chat is unavailable and Reachy says so
-once. We cannot prove a LiteLLM route stays on the LAN beyond the model-id
-heuristic — documented, not speculative.
+LAN chat, STT and TTS go through **one** OpenAI-compatible proxy. The
+LAN model ids are **aliases defined in the LiteLLM config** on the
+proxy (a local-only alias such as `lan`). This app does not talk to LM
+Studio directly.
 
-## Audit (2026-10-24)
+Set a base URL with any one of:
 
-| Stage | Today | Where | On-device alternative | Gap? |
-|---|---|---|---|---|
-| Wake word | `WakeWordListener` TFLite / OpenWakeWord | on-device `wakewords/listener.py:79` | already on-device | — |
-| VAD | webrtcvad / RMS, 16 kHz 20 ms | on-device `conversation/local_pipeline.py` (`_detect_speech`) | already on-device | — |
-| STT | `LOCAL_STT_MODE=auto`: LAN moss / whisper HTTP first | LAN `local_pipeline.py` `_transcribe_remote`; mode `onboard_stt.py:59` | faster-whisper `tiny.en` (`onboard_stt.py`) | device scope forces onboard |
-| Diarization | moss `[Sxx]` tags on the LAN STT clip | LAN `remote_stt.py` | none on-device | live NeMo WS (`live_diarize.diarize_enabled()`: env flag AND scope; off in device). No on-device diarize |
-| Chat LLM | `LOCAL_LLM_URL` LiteLLM (`local_pipeline.py` `_run_llm_and_tts`) | LAN or cloud via the gateway | none in tree | **gap**: no on-device chat LLM |
-| LLM fallback | `LOCAL_LLM_FALLBACK_MODEL` (e.g. gemini) on the same URL | often cloud | none | LAN mode drops cloud model ids |
-| Expression LLM | Hugging Face Inference | cloud `subconscious/expression_llm.py:68` (`hf_llm`) | none | **gap** for device/lan |
-| TTS (chat) | audio.cpp-hub / F5 HTTP (`tts/speech_target.py:130`) | LAN (typical) | piper / espeak / supertonic `tts/engines.py` | device skips HTTP targets |
-| Wake acks | network TTS if configured, else piper | LAN then on-device `guardian/orchestrator.py` greet + `tts/wake_cache.py:44` | piper | device/lan-without-LAN-TTS → piper |
-| Vision / pose | Haar then YOLO `guard/vision.py:294`, pose `guard/pose.py:3` | on-device | already on-device | — |
-| MCP / HA | enabled bridges spawned into chat | LAN or cloud `conscious/conv_mcp_tools.py:415` | none | **gap**: device skips all MCP. LAN does not inspect each bridge URL (roadmap) |
+- `REACHY_LAN_BASE_URL`
+- `REACHY_LAN_PROXY_URL`
+- `REACHY_LAN_LLM_URL`
 
-Verified paths only. Do not invent an on-device LLM or a cloud STT in this
-change.
+Example shape: `http://<proxy-host>.local:8000/v1`
 
-Announcements (boot / wake greetings, desire announces) use the same
-`NetworkTTSEngine.is_available()` gate, so device scope never calls network
-TTS and LAN scope needs a LAN TTS URL. Piper reads only its cached voice
-(`local_files_only`) outside cloud scope. Not covered by this setting:
-guard-mode vision LLM, Slack, Home Assistant and notification LLM calls
-(they are not speech or chat).
+| Env | Role |
+|---|---|
+| `REACHY_LAN_LLM_MODEL` | Chat alias (e.g. `lan`) |
+| `REACHY_LAN_LLM_MODELS` | Optional allow-list of LAN aliases |
+| `REACHY_LAN_LLM_FALLBACK_MODEL` | Optional second LAN alias |
+| `REACHY_LAN_STT_MODEL` | STT alias (`POST …/v1/audio/transcriptions`) |
+| `REACHY_LAN_TTS_MODEL` | TTS alias (`POST …/v1/audio/speech`) |
+| `REACHY_LAN_TTS_VOICE` | TTS voice alias |
+| `REACHY_LAN_PROXY_KEY_ENV` | **Name** of the env var that holds the proxy key (never log the key) |
+| `REACHY_LAN_LLM_NO_THINK` | Optional. When set, send top-level `reasoning_effort: "none"` plus `allowed_openai_params` so LiteLLM forwards it. Off by default — the proxy alias can handle thinking. |
+
+Speaker tags (`[Sxx]`, `<speaker_N>`) are unchanged. NeMo diarize stays
+a separate LAN service.
+
+The "no cloud in LAN" guarantee is: the alias is local-only on the
+proxy, plus the allow-list / configured LAN model. Destination is
+classified from the URL (loopback = device, private / `.local` = lan,
+else cloud), never from the model name.
+
+If the proxy env is unset, LAN keeps today's moss / sanotts URLs when
+those URLs classify as lan. Failures fall back to onboard tiny.en, piper,
+and the device LLM — never to cloud.
+
+## On-device chat
+
+See [ON_DEVICE_LLM.md](ON_DEVICE_LLM.md). Device mode uses only
+`REACHY_DEVICE_LLM_URL` (default `http://localhost:<port>/v1`) and
+`REACHY_DEVICE_LLM_MODEL`. Defaults from the A72 benchmark: at most
+three tools (`go_to_sleep`, `stop`, `set_volume`; override with
+`REACHY_DEVICE_LLM_TOOLS`), a short byte-stable system prompt (tools
+placed before the growing history), `REACHY_DEVICE_LLM_MAX_TOKENS=60`,
+and thinking off (`reasoning_effort: "none"` plus
+`chat_template_kwargs.enable_thinking=false`). Opt thinking back in
+with `REACHY_DEVICE_LLM_ENABLE_THINKING`. Sleep/stop is tool-call only
+until a non-LLM path is wired — no transcript keyword matching.
+
+## Expression LLM
+
+Uses the LAN proxy chat alias in lan mode, the device endpoint in
+device mode (or skips if unset), and Hugging Face in cloud mode.
+
+## Audit (2026-10-24, updated)
+
+| Stage | LAN | Device | Cloud |
+|---|---|---|---|
+| Wake word | on-device | on-device | on-device |
+| VAD | on-device | on-device | on-device |
+| STT | LiteLLM proxy, else moss, else onboard | onboard tiny.en | today's remote mix |
+| Diarization | LAN moss / NeMo | none | LAN + optional |
+| Chat LLM | proxy alias, then device LLM | on-device llama-server | `LOCAL_LLM_*` + cloud fallback |
+| Expression LLM | proxy alias | device endpoint or skip | Hugging Face |
+| TTS / wake acks | proxy speech, else sanotts, else piper | piper / espeak | today's mix |
+| Vision / pose | on-device | on-device | on-device |
+| MCP / HA | LAN bridges | skipped | current mix |
 
 ## Live vs restart
 
 | Surface | Live? |
 |---|---|
-| STT / chat LLM / TTS HTTP / expression HF / MCP install / wake-ack engine | yes, next call |
+| STT / chat LLM / TTS HTTP / expression / MCP install / wake-ack engine | yes, next call |
 | Hugging Face / Gemini / OpenAI *realtime backend class* | next conversation |
-| Process-wide HTTP clients already open | next request; they are not reused when the scope forbids the call |
+| Process-wide HTTP clients already open | next request |
 
 ## Tests
 
 ```
 python3 -m pytest tests/unit/core/test_processing_scope.py \
+  tests/unit/core/test_lan_proxy_routing.py \
+  tests/unit/core/test_no_private_ip_literals.py \
   tests/unit/conversation/test_processing_scope_pipeline.py \
   tests/unit/conscious/test_processing_scope_tool.py \
+  tests/unit/subconscious/test_expression_llm_scope.py \
   tests/webui/test_processing_scope_settings.py -q
 ```

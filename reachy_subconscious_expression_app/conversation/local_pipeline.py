@@ -128,10 +128,14 @@ def _env_seconds(name: str, default: float, *, lo: float, hi: float) -> float:
 
 
 def llm_first_content_s() -> float:
-    """Seconds to the first text or tool-call delta (default 12)."""
-    return _env_seconds(
-        "LOCAL_LLM_FIRST_CONTENT_S", _DEFAULT_FIRST_CONTENT_S, lo=0.05, hi=60.0,
-    )
+    """Seconds to the first text or tool-call delta (device default 25)."""
+    try:
+        from ..core.processing_scope import first_content_s
+        return first_content_s()
+    except Exception:
+        return _env_seconds(
+            "LOCAL_LLM_FIRST_CONTENT_S", _DEFAULT_FIRST_CONTENT_S, lo=0.05, hi=60.0,
+        )
 
 
 def llm_stream_deadline_s() -> float:
@@ -316,7 +320,7 @@ def _openai_function_tool(spec_or_tool) -> dict | None:
     }
 
 
-def installed_chat_tools() -> list[dict]:
+def installed_chat_tools(*, speaker_notes: bool = True) -> list[dict]:
     """Installed conv-registry tools in OpenAI chat-completions function format."""
     tools: list[dict] = []
     seen: set[str] = set()
@@ -344,14 +348,15 @@ def installed_chat_tools() -> list[dict]:
                 continue
             seen.add(item["function"]["name"])
             tools.append(item)
-    note = remote_stt.TOOL_SPEAKER_NOTE
-    for item in tools:
-        fn = item.get("function") or {}
-        desc = fn.get("description") or ""
-        low = desc.lower()
-        if "anonymous" in low or "[s01]" in low:
-            continue
-        fn["description"] = (desc.rstrip() + note).strip()
+    if speaker_notes:
+        note = remote_stt.TOOL_SPEAKER_NOTE
+        for item in tools:
+            fn = item.get("function") or {}
+            desc = fn.get("description") or ""
+            low = desc.lower()
+            if "anonymous" in low or "[s01]" in low:
+                continue
+            fn["description"] = (desc.rstrip() + note).strip()
     return tools
 
 
@@ -739,8 +744,10 @@ class LocalPipelineHandler(ConversationHandler):
         else:
             self._stt_fallback_url = f"{raw_stt_fb}/audio/transcriptions"
 
-        raw_llm_url = (llm_url or os.environ.get("LOCAL_LLM_URL", "http://10.0.0.30:8000/v1")).rstrip("/")
-        if raw_llm_url.endswith("/chat/completions"):
+        raw_llm_url = (llm_url or os.environ.get("LOCAL_LLM_URL") or "").rstrip("/")
+        if not raw_llm_url:
+            self._llm_url = ""
+        elif raw_llm_url.endswith("/chat/completions"):
             self._llm_url = raw_llm_url
         else:
             self._llm_url = f"{raw_llm_url}/chat/completions"
@@ -761,7 +768,7 @@ class LocalPipelineHandler(ConversationHandler):
             tts_url
             or os.environ.get("LOCAL_TTS_URL")
             or os.environ.get("REACHY_TTS_NETWORK_URL")
-            or "http://10.0.0.36:18080/v1/audio/speech"
+            or ""
         )
 
         self._tts_model = normalize_tts_model(
@@ -1584,75 +1591,117 @@ class LocalPipelineHandler(ConversationHandler):
 
         headers = remote_stt.lan_stt_headers()
         files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
-
-        # 1. Primary STT
+        stt_posts: list[tuple[str, str, dict]] = [
+            (self._stt_url, remote_stt.remote_model(), headers)]
         try:
-            resp = await self._http_client.post(
-                self._stt_url, headers=headers, files=files,
-                data={"model": remote_stt.remote_model()},
-                timeout=remote_stt.primary_httpx_timeout(),
-            )
-            if resp.status_code == 200:
-                text = resp.json().get("text", "") or ""
-                if text:
-                    self._last_stt_backend = "primary"
-                    return text
-            else:
-                logger.warning(
-                    "Primary STT returned HTTP %d: %s",
-                    resp.status_code,
-                    resp.text[:120],
+            from ..core.processing_scope import current as scope_now
+            from ..core.processing_scope import is_proxy_url, proxy_key, stt_targets
+            scoped = stt_targets()
+            if scoped:
+                stt_posts = []
+                key = proxy_key()
+                for t in scoped:
+                    h = headers
+                    # Proxy key only for the proxy host; other STT keeps
+                    # its existing headers.
+                    if key and is_proxy_url(t.url):
+                        h = dict(headers)
+                        h["Authorization"] = f"Bearer {key}"
+                    stt_posts.append((t.url, t.model, h))
+            elif scope_now() == "lan":
+                from ..core.processing_scope import allows_url
+                if not allows_url("stt", self._stt_url):
+                    stt_posts = []
+        except Exception:
+            pass
+
+        # 1. Primary STT (proxy first in lan when configured)
+        for stt_url, stt_model, stt_headers in stt_posts:
+            try:
+                resp = await self._http_client.post(
+                    stt_url, headers=stt_headers, files=files,
+                    data={"model": stt_model},
+                    timeout=remote_stt.primary_httpx_timeout(),
                 )
-        except asyncio.CancelledError:
-            raise
-        except (httpx.ConnectError, httpx.ReadTimeout) as e:
-            logger.warning(
-                "Primary STT failed (%s); attempting fallback",
-                type(e).__name__,
-            )
-        except Exception as e:
-            logger.warning(
-                "Primary STT failed (%s); attempting fallback",
-                type(e).__name__,
-            )
+                if resp.status_code == 200:
+                    text = resp.json().get("text", "") or ""
+                    if text:
+                        self._last_stt_backend = "primary"
+                        return text
+                else:
+                    logger.warning(
+                        "Primary STT returned HTTP %d: %s",
+                        resp.status_code,
+                        resp.text[:120],
+                    )
+            except asyncio.CancelledError:
+                raise
+            except (httpx.ConnectError, httpx.ReadTimeout) as e:
+                logger.warning(
+                    "Primary STT failed (%s); attempting fallback",
+                    type(e).__name__,
+                )
+            except Exception as e:
+                logger.warning(
+                    "Primary STT failed (%s); attempting fallback",
+                    type(e).__name__,
+                )
 
         # 2. Fallback STT — one shared deadline across models. A timeout or
         # connect error skips the rest so a dead box cannot burn 5s+5s.
-        fallback_budget = remote_stt.fallback_timeout_s()
-        deadline = time.monotonic() + fallback_budget
+        # LAN/device must not follow a cloud fallback URL.
+        use_fallback = True
         try:
-            for model_name in remote_stt.fallback_models():
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                try:
-                    resp = await self._http_client.post(
-                        self._stt_fallback_url,
-                        headers=headers,
-                        files=files,
-                        data={"model": model_name},
-                        timeout=remote_stt.fallback_httpx_timeout(remaining),
-                    )
-                    if resp.status_code == 200:
-                        text = resp.json().get("text", "") or ""
-                        if text:
-                            self._last_stt_backend = "fallback"
-                            return text
-                except asyncio.CancelledError:
-                    raise
-                except (httpx.TimeoutException, httpx.ConnectError):
-                    logger.warning(
-                        "Fallback STT %s failed (%s); skipping remaining models",
-                        model_name,
-                        "timeout/connect",
-                    )
-                    break
-                except Exception:
-                    continue
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            logger.error("Fallback STT failed (%s)", type(e).__name__)
+            from ..core.processing_scope import allows_url
+            use_fallback = allows_url("stt", self._stt_fallback_url)
+        except Exception:
+            use_fallback = True
+        if use_fallback:
+            fallback_budget = remote_stt.fallback_timeout_s()
+            deadline = time.monotonic() + fallback_budget
+            try:
+                for model_name in remote_stt.fallback_models():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        resp = await self._http_client.post(
+                            self._stt_fallback_url,
+                            headers=headers,
+                            files=files,
+                            data={"model": model_name},
+                            timeout=remote_stt.fallback_httpx_timeout(remaining),
+                        )
+                        if resp.status_code == 200:
+                            text = resp.json().get("text", "") or ""
+                            if text:
+                                self._last_stt_backend = "fallback"
+                                return text
+                    except asyncio.CancelledError:
+                        raise
+                    except (httpx.TimeoutException, httpx.ConnectError):
+                        logger.warning(
+                            "Fallback STT %s failed (%s); skipping remaining models",
+                            model_name,
+                            "timeout/connect",
+                        )
+                        break
+                    except Exception:
+                        continue
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error("Fallback STT failed (%s)", type(e).__name__)
+
+        try:
+            from ..core.processing_scope import current as scope_now
+            if scope_now() == "lan":
+                text = await self._transcribe_onboard(wav_bytes)
+                if text:
+                    self._last_stt_backend = "onboard"
+                    return text
+        except Exception:
+            logger.warning("LAN onboard STT fallback failed", exc_info=True)
 
         return ""
 
@@ -1700,31 +1749,74 @@ class LocalPipelineHandler(ConversationHandler):
         *,
         min_history: int = 0,
         tool_choice: Optional[str] = None,
+        destination: Optional[str] = None,
     ) -> dict:
         """Streaming chat payload: capped tokens, bounded history, no thinking."""
         del user_text  # history already holds the latest user turn
-        messages = [{"role": "system", "content": self._get_instructions()}]
+        dest = destination
+        if dest is None:
+            try:
+                from ..core.processing_scope import chat_targets
+                targets = chat_targets()
+                dest = targets[0].destination if targets else None
+            except Exception:
+                dest = None
+        if dest == "device":
+            try:
+                from ..core.processing_scope import (
+                    device_max_tokens,
+                    device_system_prompt,
+                    filter_chat_tools,
+                )
+                instructions = device_system_prompt()
+                max_tokens = device_max_tokens()
+                tools = filter_chat_tools(
+                    installed_chat_tools(speaker_notes=False),
+                    destination="device",
+                )
+            except Exception:
+                instructions = self._get_instructions()
+                max_tokens = self._llm_max_tokens()
+                tools = installed_chat_tools()
+        else:
+            instructions = self._get_instructions()
+            max_tokens = self._llm_max_tokens()
+            tools = installed_chat_tools()
+        messages = [{"role": "system", "content": instructions}]
         hist = max(self._llm_history(), max(0, int(min_history)))
+        if dest == "device":
+            hist = min(hist, 4)
         if hist:
             messages.extend(self.conversation_history[-hist:])
         model_id = model or self._llm_model
-        payload: dict[str, Any] = {
-            "model": model_id,
-            "messages": messages,
-            "stream": True,
-            "max_tokens": self._llm_max_tokens(),
-            "stream_options": {"include_usage": True},
-        }
-        tools = installed_chat_tools()
-        if tools:
+        # Tools before messages so llama.cpp's prompt-cache prefix
+        # (tools + system) stays byte-stable while history grows.
+        payload: dict[str, Any] = {"model": model_id}
+        if dest == "device" and tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice or "auto"
+        payload["messages"] = messages
+        payload["stream"] = True
+        payload["max_tokens"] = max_tokens
+        payload["stream_options"] = {"include_usage": True}
+        if dest != "device" and tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice or "auto"
         # Qwen3 thinking can burn 10+s before the first audible token.
-        if not self._llm_enable_thinking() and "qwen" in (model_id or "").lower():
+        # Device sends top-level llama-server fields via no_think_fields.
+        if dest != "device" and (
+            not self._llm_enable_thinking()
+            and "qwen" in (model_id or "").lower()
+        ):
             payload["extra_body"] = {
                 "enable_thinking": False,
                 "chat_template_kwargs": {"enable_thinking": False},
             }
+        try:
+            from ..core.processing_scope import no_think_fields
+            payload.update(no_think_fields(dest))
+        except Exception:
+            pass
         return payload
 
     async def _wrap_coroutine_safe(self, coro) -> None:
@@ -2010,13 +2102,38 @@ class LocalPipelineHandler(ConversationHandler):
 
         llm_headers = {"Content-Type": "application/json"}
         llm_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LOCAL_LLM_KEY")
+        try:
+            from ..core.processing_scope import proxy_key
+            llm_key = proxy_key() or llm_key
+        except Exception:
+            pass
         if llm_key:
             llm_headers["Authorization"] = f"Bearer {llm_key}"
 
         try:
-            from ..core.processing_scope import chat_models, consume_unavailable_line
-            models_to_try = chat_models(self._llm_model, self._llm_fallback_model)
+            from ..core.processing_scope import (
+                allows,
+                chat_completions_url,
+                chat_models,
+                chat_targets,
+                classify_url,
+                consume_unavailable_line,
+                current as scope_now,
+            )
+            targets = list(chat_targets())
+            if not targets:
+                dest = classify_url(self._llm_url) if self._llm_url else "cloud"
+                if allows("chat_llm", dest) or scope_now() == "cloud":
+                    for name in chat_models(self._llm_model, self._llm_fallback_model):
+                        url = self._llm_url or chat_completions_url(self._llm_url)
+                        if url:
+                            from ..core.processing_scope import ServiceTarget
+                            targets.append(ServiceTarget(
+                                "chat_llm", dest, url, name,
+                            ))
+            models_to_try = [t.model for t in targets]
         except Exception:
+            targets = []
             models_to_try = [self._llm_model]
             if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
                 models_to_try.append(self._llm_fallback_model)
@@ -2051,14 +2168,23 @@ class LocalPipelineHandler(ConversationHandler):
             first_deadline: LlmStreamDeadline | None = None
             last_http_retry: _LlmHttpRetry | None = None
             chunker = SentenceChunker()
-            for i, model_candidate in enumerate(models_to_try):
-                payload["model"] = model_candidate
-                has_next_model = i + 1 < len(models_to_try)
+            pair_list = list(targets) if targets else [
+                type("T", (), {"model": m, "url": self._llm_url, "destination": "cloud"})()
+                for m in models_to_try
+            ]
+            for i, target in enumerate(pair_list):
+                model_candidate = getattr(target, "model", None) or self._llm_model
+                dest = getattr(target, "destination", None)
+                post_url = getattr(target, "url", None) or self._llm_url
+                payload = self._llm_request_payload(
+                    user_text, model=model_candidate, destination=dest,
+                )
+                has_next_model = i + 1 < len(pair_list)
                 max_attempts = 2
                 for attempt in range(1, max_attempts + 1):
                     try:
                         async with self._http_client.stream(
-                            "POST", self._llm_url, headers=llm_headers, json=payload,
+                            "POST", post_url, headers=llm_headers, json=payload,
                             timeout=llm_httpx_timeout(),
                         ) as response:
                             if response.status_code == 429 or (
@@ -2144,9 +2270,11 @@ class LocalPipelineHandler(ConversationHandler):
 
             if stream_succeeded and pending_tools:
                 await self._apply_tool_calls(pending_tools)
+                # Same endpoint and destination as the turn that made the
+                # tool call (a LAN proxy or device target, not LOCAL_LLM_URL).
                 follow = self._llm_request_payload(
                     user_text, min_history=1 + len(pending_tools),
-                    tool_choice="none",
+                    tool_choice="none", destination=dest,
                 )
                 follow["model"] = payload.get("model") or self._llm_model
                 # HarmonyError if tools are dropped while the messages
@@ -2154,7 +2282,7 @@ class LocalPipelineHandler(ConversationHandler):
                 for follow_attempt in (1, 2):
                     try:
                         async with self._http_client.stream(
-                            "POST", self._llm_url, headers=llm_headers,
+                            "POST", post_url, headers=llm_headers,
                             json=follow, timeout=llm_httpx_timeout(),
                         ) as response:
                             if response.status_code == 429 or (
@@ -2348,7 +2476,30 @@ class LocalPipelineHandler(ConversationHandler):
             pipeline_map.current_pipeline(), self._default_speech_target(), self._f5_health,
         )
         try:
-            from ..core.processing_scope import filter_http_targets
+            from ..core.processing_scope import current as scope_now
+            from ..core.processing_scope import filter_http_targets, key_for_url, tts_targets
+            if scope_now() == "device":
+                targets = []
+            proxy_tts = tts_targets() if targets else []
+            if proxy_tts:
+                from ..tts.speech_target import SpeechTarget
+                from ..wakewords import pipeline_map as _pmap
+                pref: list = []
+                for t in proxy_tts:
+                    pref.append(SpeechTarget(
+                        provider=_pmap.TTS_AUDIOCPP,
+                        url=t.url,
+                        key=key_for_url(
+                            t.url,
+                            os.environ.get("REACHY_TTS_NETWORK_KEY")
+                            or os.environ.get("LOCAL_TTS_KEY")
+                            or "",
+                        ) or None,
+                        model=t.model,
+                        voice=t.voice or None,
+                    ))
+                seen = {getattr(x, "url", None) for x in pref}
+                targets = pref + [x for x in targets if getattr(x, "url", None) not in seen]
             targets = filter_http_targets("tts", targets)
         except Exception:
             pass

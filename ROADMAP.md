@@ -10,6 +10,14 @@
 
 ## Next
 
+5a. **Device sleep/stop without a tool call** — Qwen3-0.6B on the A72
+    often fails to call tools (25-tool prompt: no calls; 5-tool: only
+    sometimes). There is no working non-LLM fast path: the wake-word
+    `stop` detector does not end a local-pipeline turn (listener hook
+    still unwired, M8), and the pipeline always sends the transcript
+    to the LLM. Do **not** add keyword matching on the chat text.
+    Next step is to wire the existing stop-word hook and a dedicated
+    sleep voice path that is not transcript keyword matching.
 6. **2D HUD product decision** — remove dead Settings → Display toggle **or** re-attach schematic to Signals.
 7. M65 HA Assist — real pipeline for `ha_assist` wake mode (if still product-desired).
 8. Optional: secondary active-mode persona (D5 full product) only if operators still want it.
