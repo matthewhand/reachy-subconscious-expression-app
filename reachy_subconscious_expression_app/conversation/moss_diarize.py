@@ -167,11 +167,17 @@ async def transcribe_wav(wav_bytes: bytes) -> dict[str, Any]:
     text = body.get("text")
     if text is None:
         raise RuntimeError("moss-diarize returned no text")
-    segs = parse_moss_diarize_text(str(text))
+    raw_text = str(text)
+    if not has_speaker_labels(raw_text):
+        raise RuntimeError("moss-diarize returned no speaker labels")
+    segs = parse_moss_diarize_text(raw_text)
+    labeled = labeled_for_llm(segs)
+    if not labeled:
+        raise RuntimeError("moss-diarize returned no speaker labels")
     return {
-        "raw": str(text),
+        "raw": raw_text,
         "segments": segs,
-        "text_for_llm": labeled_for_llm(segs) or str(text).strip(),
+        "text_for_llm": labeled,
         "backend": "moss",
         "model": model,
     }

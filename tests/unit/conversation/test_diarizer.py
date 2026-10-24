@@ -128,6 +128,38 @@ async def test_moss_posts_model_and_parses_text(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_moss_unlabeled_text_is_unavailable_not_plain_stt(monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://proxy.lan:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_STT_MODEL", "whisper-1")
+    ps.set_scope("lan")
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"text": "just words with no speaker labels",
+                    "segments": None, "words": None}
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **k):
+            return _Resp()
+
+    monkeypatch.setattr(md.httpx, "AsyncClient", _Client)
+    with pytest.raises(dz.DiarizerUnavailable) as exc:
+        await dz.get_diarizer().diarize_wav(_wav())
+    assert exc.value.say == vm.DIARIZE_UNAVAILABLE_LINE
+
+
+@pytest.mark.asyncio
 async def test_moss_http_failure_is_unavailable_not_plain_stt(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://proxy.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-diarize")

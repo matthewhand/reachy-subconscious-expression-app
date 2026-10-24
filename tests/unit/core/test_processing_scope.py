@@ -16,6 +16,7 @@ from reachy_subconscious_expression_app.core import user_settings as us
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_ALLOW_CLOUD", raising=False)
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "user-settings.json"))
     us._cache["key"] = None
     us._cache["data"] = {}
@@ -277,6 +278,34 @@ def test_pipecat_lan_only_flag_restores_url_classification(monkeypatch):
     assert plan.allow_http is True
     ps.set_scope("device")
     assert ps.allows_url("pipecat", lan_url) is False
+
+
+def test_pipecat_allow_cloud_permits_lan_labelled_as_cloud(monkeypatch):
+    monkeypatch.setenv("REACHY_PIPECAT_ALLOW_CLOUD", "1")
+    monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
+    lan_url = "http://pipecat-host.lan:8186"
+    ps.set_scope("lan")
+    assert ps.allows_url("pipecat", lan_url) is True
+    plan = ps.plan("pipecat")
+    assert plan.destination == "cloud"
+    assert plan.allow_http is True
+    assert "cloud" in plan.reason.lower()
+    assert ps.allows("chat_llm", "cloud") is False
+    assert ps.allows_url("stt", "https://api.openai.com/v1") is False
+    assert ps.allows_url("tts", "https://api.openai.com/v1") is False
+    plans = ps.plans()
+    assert plans["pipecat"]["destination"] == "cloud"
+    ps.set_scope("device")
+    assert ps.allows_url("pipecat", lan_url) is False
+
+
+def test_pipecat_allow_cloud_does_not_mislable_when_lan_only_also_set(monkeypatch):
+    monkeypatch.setenv("REACHY_PIPECAT_ALLOW_CLOUD", "1")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
+    plan = ps.plan("pipecat")
+    assert plan.destination == "cloud"
+    assert plan.allow_http is True
 
 
 def test_prefer_local_pipeline_off_cloud():

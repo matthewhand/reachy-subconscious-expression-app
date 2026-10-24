@@ -68,6 +68,7 @@ LAN_LLM_FALLBACK_ENV = "REACHY_LAN_LLM_FALLBACK_MODEL"
 LAN_NO_THINK_ENV = "REACHY_LAN_LLM_NO_THINK"
 LAN_KEY_ENV_NAME = "REACHY_LAN_PROXY_KEY_ENV"
 PIPECAT_LAN_ONLY_ENV = "REACHY_PIPECAT_LAN_ONLY"
+PIPECAT_ALLOW_CLOUD_ENV = "REACHY_PIPECAT_ALLOW_CLOUD"
 
 DEVICE_LLM_URL_ENV = "REACHY_DEVICE_LLM_URL"
 DEVICE_LLM_MODEL_ENV = "REACHY_DEVICE_LLM_MODEL"
@@ -245,10 +246,29 @@ def pipecat_lan_only() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def pipecat_allow_cloud() -> bool:
+    """Explicit opt-in: run ``pipecat_fast`` in ``lan`` as labelled cloud egress.
+
+    Default off. The live runner's LLM is currently a cloud model. This
+    flag does **not** relabel that hop as LAN (use ``REACHY_PIPECAT_LAN_ONLY``
+    only after verifying LAN-only models). Other ``lan`` stages stay
+    fail-closed.
+    """
+    raw = (os.environ.get(PIPECAT_ALLOW_CLOUD_ENV) or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def allows_url(stage: str, url: str | None) -> bool:
     dest = classify_url(url)
-    if (stage or "").strip().lower() == "pipecat" and not pipecat_lan_only():
-        dest = "cloud"
+    key = (stage or "").strip().lower()
+    if key == "pipecat":
+        if pipecat_allow_cloud():
+            dest = "cloud"
+            if current() == "lan":
+                return True
+            return allows(stage, dest)
+        if not pipecat_lan_only():
+            dest = "cloud"
     return allows(stage, dest)
 
 
@@ -714,6 +734,11 @@ def plan(stage: str) -> StagePlan:
     if key == "pipecat":
         if scope == "device":
             return StagePlan(key, scope, "unavailable", False, "no on-device pipecat")
+        if pipecat_allow_cloud():
+            return StagePlan(
+                key, scope, "cloud", True,
+                "Pipecat cloud egress (REACHY_PIPECAT_ALLOW_CLOUD)",
+            )
         if pipecat_lan_only():
             return StagePlan(key, scope, "lan", True, "LAN-only Pipecat (operator verified)")
         if scope == "cloud":
