@@ -1114,7 +1114,11 @@ class LocalPipelineHandler(ConversationHandler):
             await asyncio.sleep(_think_cue.filler_delay_s())
             if not self._is_current_gen(gen):
                 return
-            _think_cue.maybe_play_filler(lat=self._turn_lat)
+            # Playback blocks for the clip length (aplay / media sleep). Run it
+            # off the event loop so mic frames, barge-in and the LLM stream
+            # keep flowing while the filler plays.
+            await asyncio.to_thread(
+                _think_cue.maybe_play_filler, lat=self._turn_lat)
         except asyncio.CancelledError:
             return
         except Exception:

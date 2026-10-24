@@ -210,3 +210,37 @@ async def test_first_audio_stops_cue(lp):
     assert tc.is_active()
     h._note_tts_queued(480, 24000)
     assert tc.is_active() is False
+
+
+@pytest.mark.asyncio
+async def test_filler_playback_does_not_block_event_loop(lp, monkeypatch):
+    """PR #169 review: play_blocking must run off the asyncio loop."""
+    import time as _time
+
+    h = _handler(lp)
+    monkeypatch.setenv("REACHY_THINK_FILLER_MS", "0")
+    tc.start(h._begin_turn_latency())
+    monkeypatch.setattr(tc, "_cached_filler_wav", lambda phrase: "/tmp/x.wav")
+
+    def _slow_play(path):
+        _time.sleep(0.4)
+        return True
+
+    monkeypatch.setattr(tc, "_play_cached_wav", _slow_play)
+    ticks: list[float] = []
+
+    async def _ticker():
+        for _ in range(8):
+            ticks.append(_time.monotonic())
+            await asyncio.sleep(0.05)
+
+    await asyncio.gather(h._think_filler_watch(h._turn_gen), _ticker())
+    gaps = [b - a for a, b in zip(ticks, ticks[1:])]
+    assert max(gaps) < 0.25, gaps
+
+
+def test_reset_for_tests_restores_clock():
+    tc._clock = lambda: 123.0
+    tc.reset_for_tests()
+    import time as _time
+    assert tc._clock is _time.monotonic

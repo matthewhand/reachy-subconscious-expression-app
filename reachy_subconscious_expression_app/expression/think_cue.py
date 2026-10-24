@@ -367,7 +367,8 @@ def reset_turn_only() -> None:
 
 def reset_for_tests() -> None:
     global _active, _motion, _want_sound, _filler_played, _reply_started
-    global _need_neutral, _started_at, _last_filler, _lat
+    global _need_neutral, _started_at, _last_filler, _lat, _clock
+    _clock = time.monotonic
     with _lock:
         _active = False
         _motion = False
