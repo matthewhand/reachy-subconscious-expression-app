@@ -197,13 +197,14 @@ async def test_lan_scope_posts_proxy_alias_not_cloud_fallback(lp, monkeypatch):
     assert any("litellm.local" in (u or "") for u in urls)
 
 
-@pytest.mark.asyncio
-async def test_device_request_has_fewer_tools_and_smaller_prompt(lp, monkeypatch):
-    from reachy_mini_conversation_app.tools import core_tools as core
-
+def _install_device_tool_specs(core, extras_names=None):
     extras = []
-    for name in ("set_idle_rest_time", "set_volume_preference", "report_settings",
-                 "sleep_quiet", "set_wake_words", "enter_guard"):
+    names = extras_names or (
+        "go_to_sleep", "stop", "set_volume_preference", "set_mode",
+        "set_idle_rest_time", "report_settings", "sleep_quiet",
+        "set_wake_words", "enter_guard",
+    )
+    for name in names:
         extras.append({
             "name": name,
             "description": f"long help for {name} " * 20,
@@ -212,6 +213,14 @@ async def test_device_request_has_fewer_tools_and_smaller_prompt(lp, monkeypatch
     saved_specs = list(getattr(core, "ALL_TOOL_SPECS", []) or [])
     saved_tools = dict(getattr(core, "ALL_TOOLS", {}) or {})
     core.ALL_TOOL_SPECS = saved_specs + extras
+    return saved_specs, saved_tools
+
+
+@pytest.mark.asyncio
+async def test_device_request_has_fewer_tools_and_smaller_prompt(lp, monkeypatch):
+    from reachy_mini_conversation_app.tools import core_tools as core
+
+    saved_specs, saved_tools = _install_device_tool_specs(core)
     try:
         monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
         monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
@@ -229,10 +238,88 @@ async def test_device_request_has_fewer_tools_and_smaller_prompt(lp, monkeypatch
         assert len(device_tools) < len(cloud_tools)
         assert len(device_sys) < len(cloud_sys)
         names = {t["function"]["name"] for t in device_tools}
-        assert names <= {"set_mode", "go_to_sleep", "get_mode", "unlock_sleep", "stop"} | set(
-            (ps.device_tool_allow_list())
-        )
-        assert device_payload["max_tokens"] <= cloud_payload["max_tokens"]
+        assert len(names) <= 3
+        assert names <= {"go_to_sleep", "stop", "set_volume", "set_volume_preference"}
+        assert "set_mode" not in names
+        assert device_payload["max_tokens"] == 60
+        assert ps.approx_tokens(device_sys) < 150
+    finally:
+        core.ALL_TOOL_SPECS = saved_specs
+        core.ALL_TOOLS = saved_tools
+
+
+@pytest.mark.asyncio
+async def test_device_payload_tools_before_messages_and_prefix_stable(lp, monkeypatch):
+    from reachy_mini_conversation_app.tools import core_tools as core
+
+    saved_specs, saved_tools = _install_device_tool_specs(core)
+    try:
+        monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+        monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+        ps.set_scope("device")
+        h = _handler(lp)
+        h.conversation_history = [{"role": "user", "content": "hello there friend"}]
+        first = h._llm_request_payload("hello there friend")
+        keys = list(first)
+        assert "tools" in keys and "messages" in keys
+        assert keys.index("tools") < keys.index("messages")
+        h.conversation_history = [
+            {"role": "user", "content": "hello there friend"},
+            {"role": "assistant", "content": "Hi."},
+            {"role": "user", "content": "go to sleep"},
+        ]
+        second = h._llm_request_payload("go to sleep")
+        assert list(second).index("tools") < list(second).index("messages")
+        assert first["messages"][0] == second["messages"][0]
+        assert first["tools"] == second["tools"]
+        assert first["messages"][0]["role"] == "system"
+        assert json.dumps(first["tools"]) == json.dumps(second["tools"])
+        fields = ps.no_think_fields("device")
+        assert first.get("reasoning_effort") == "none"
+        assert (first.get("chat_template_kwargs") or {}).get("enable_thinking") is False
+        assert fields.get("reasoning_effort") == first.get("reasoning_effort")
+    finally:
+        core.ALL_TOOL_SPECS = saved_specs
+        core.ALL_TOOLS = saved_tools
+
+
+@pytest.mark.asyncio
+async def test_device_sleep_words_still_go_to_llm(lp, monkeypatch):
+    """Roadmap gap: no transcript keyword matcher for sleep/stop."""
+    from reachy_mini_conversation_app.tools import core_tools as core
+
+    saved_specs, saved_tools = _install_device_tool_specs(core)
+    try:
+        monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+        monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+        ps.set_scope("device")
+        h = _handler(lp)
+        posted = []
+        applied = []
+
+        class _Rec:
+            is_closed = False
+
+            def stream(self, method, url, **kwargs):
+                posted.append((kwargs.get("json") or {}))
+                return _FakeLLM()
+
+        h._http_client = _Rec()
+
+        async def spy_tts(sentence, gen=None, target=None):
+            return None
+
+        async def spy_tools(calls):
+            applied.extend(calls)
+
+        h._stream_tts_to = spy_tts
+        h._stream_tts_sentence = spy_tts
+        h._apply_tool_calls = spy_tools
+        h.conversation_history = [{"role": "user", "content": "go to sleep"}]
+        await h._run_llm_and_tts("go to sleep")
+        assert posted, "sleep words must still reach the device LLM"
+        assert applied == []
+        assert ps.DEVICE_SLEEP_STOP_FAST_PATH is False
     finally:
         core.ALL_TOOL_SPECS = saved_specs
         core.ALL_TOOLS = saved_tools

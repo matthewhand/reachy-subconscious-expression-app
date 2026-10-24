@@ -36,7 +36,10 @@ def _isolate(tmp_path, monkeypatch):
         "REACHY_LAN_LLM_FALLBACK_MODEL", "REACHY_LAN_LLM_NO_THINK",
         "REACHY_LAN_PROXY_KEY_ENV", "REACHY_DEVICE_LLM_URL",
         "REACHY_DEVICE_LLM_MODEL", "REACHY_DEVICE_LLM_PORT",
-        "REACHY_DEVICE_LLM_NO_THINK", "LOCAL_LLM_URL", "LOCAL_LLM_MODEL",
+        "REACHY_DEVICE_LLM_NO_THINK", "REACHY_DEVICE_LLM_ENABLE_THINKING",
+        "REACHY_DEVICE_LLM_TOOLS", "REACHY_DEVICE_LLM_MAX_TOKENS",
+        "LOCAL_LLM_ENABLE_THINKING",
+        "LOCAL_LLM_URL", "LOCAL_LLM_MODEL",
         "LOCAL_LLM_FALLBACK_MODEL", "LOCAL_STT_URL", "LOCAL_TTS_URL",
         "REACHY_TTS_NETWORK_URL",
     ):
@@ -254,10 +257,52 @@ def test_lan_no_think_off_by_default():
     assert ps.no_think_fields("lan") == {}
 
 
-def test_device_no_think_sends_reasoning_effort(monkeypatch):
-    monkeypatch.setenv("REACHY_DEVICE_LLM_NO_THINK", "1")
+def test_device_default_tools_are_tiny():
+    names = ps.device_tool_names()
+    assert len(names) <= 3
+    assert set(names) <= {"go_to_sleep", "stop", "set_volume"}
+    assert "go_to_sleep" in names
+    allow = ps.device_tool_allow_list()
+    assert "go_to_sleep" in allow
+    assert "set_volume" in allow or "set_volume_preference" in allow
+
+
+def test_device_tools_env_replaces_default(monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_TOOLS", "go_to_sleep")
+    assert ps.device_tool_names() == ("go_to_sleep",)
+    assert ps.device_tool_allow_list() == frozenset({"go_to_sleep"})
+
+
+def test_device_system_prompt_is_under_150_tokens_and_byte_stable():
+    prompt = ps.device_system_prompt()
+    assert ps.approx_tokens(prompt) < 150
+    assert ps.device_system_prompt() == prompt
+    assert "[S01]" not in prompt
+    assert "today" not in prompt.lower()
+
+
+def test_device_max_tokens_default_is_60(monkeypatch):
+    monkeypatch.delenv("REACHY_DEVICE_LLM_MAX_TOKENS", raising=False)
+    assert ps.device_max_tokens() == 60
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MAX_TOKENS", "48")
+    assert ps.device_max_tokens() == 48
+
+
+def test_device_no_think_on_by_default():
     fields = ps.no_think_fields("device")
     assert fields.get("reasoning_effort") == "none"
+    kwargs = fields.get("chat_template_kwargs") or {}
+    assert kwargs.get("enable_thinking") is False
+
+
+def test_device_thinking_can_be_opted_in(monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_ENABLE_THINKING", "1")
+    assert ps.no_think_fields("device") == {}
+
+
+def test_device_sleep_stop_fast_path_is_roadmap_gap():
+    # No transcript keyword matcher; wake-word stop hook is still unwired.
+    assert ps.DEVICE_SLEEP_STOP_FAST_PATH is False
 
 
 def test_device_first_content_default_is_longer_than_lan():

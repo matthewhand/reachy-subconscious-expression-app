@@ -69,17 +69,26 @@ DEVICE_LLM_URL_ENV = "REACHY_DEVICE_LLM_URL"
 DEVICE_LLM_MODEL_ENV = "REACHY_DEVICE_LLM_MODEL"
 DEVICE_LLM_PORT_ENV = "REACHY_DEVICE_LLM_PORT"
 DEVICE_NO_THINK_ENV = "REACHY_DEVICE_LLM_NO_THINK"
+DEVICE_ENABLE_THINKING_ENV = "REACHY_DEVICE_LLM_ENABLE_THINKING"
 DEVICE_FIRST_CONTENT_ENV = "REACHY_DEVICE_LLM_FIRST_CONTENT_S"
 DEVICE_TOOLS_ENV = "REACHY_DEVICE_LLM_TOOLS"
 DEVICE_MAX_TOKENS_ENV = "REACHY_DEVICE_LLM_MAX_TOKENS"
 
-DEVICE_ESSENTIAL_TOOLS = frozenset({
-    "set_mode", "go_to_sleep", "get_mode", "unlock_sleep", "stop",
-})
+# Tiny default set for a 0.6B Q4 on a 4-core A72. 25 tools ~145 s to the
+# first token; 5 tools ~40 s cold. Override with REACHY_DEVICE_LLM_TOOLS.
+DEVICE_DEFAULT_TOOLS = ("go_to_sleep", "stop", "set_volume")
+DEVICE_ESSENTIAL_TOOLS = frozenset(DEVICE_DEFAULT_TOOLS)
+DEVICE_TOOL_ALIASES = {
+    "set_volume": "set_volume_preference",
+}
 DEVICE_CHAT_INSTRUCTIONS = (
-    "You are Reachy, a small robot. Reply in one short spoken sentence. "
-    "Call set_mode to sleep, rest, or stand as a statue."
+    "You are Reachy. One short spoken sentence. "
+    "Call a tool only to sleep, stop, or set volume."
 )
+# Wake-word ``stop`` exists but its conversation hook is still unwired
+# (listener M8). The local pipeline has no transcript interceptor. Do
+# not add keyword matching; wire a real non-LLM path instead.
+DEVICE_SLEEP_STOP_FAST_PATH = False
 
 _CLOUD_HOST_MARKERS = (
     "openai.com", "googleapis.com", "generativelanguage",
@@ -621,8 +630,16 @@ def prefer_local_pipeline() -> bool:
     return current() in ("device", "lan")
 
 
+def device_thinking_enabled() -> bool:
+    """Device thinking is off unless explicitly opted in."""
+    if _truthy(DEVICE_ENABLE_THINKING_ENV) or _truthy("LOCAL_LLM_ENABLE_THINKING"):
+        return True
+    raw = _env(DEVICE_NO_THINK_ENV).lower()
+    return raw in ("0", "false", "off", "no")
+
+
 def no_think_fields(destination: str | None) -> dict[str, Any]:
-    """Optional thinking-off fields. LAN is off by default (proxy alias)."""
+    """Thinking-off fields. Device on by default; LAN opt-in (proxy alias)."""
     dest = (destination or "").strip().lower()
     if dest == "lan":
         if not _truthy(LAN_NO_THINK_ENV):
@@ -632,9 +649,13 @@ def no_think_fields(destination: str | None) -> dict[str, Any]:
             "allowed_openai_params": ["reasoning_effort"],
         }
     if dest == "device":
-        if not _truthy(DEVICE_NO_THINK_ENV):
+        if device_thinking_enabled():
             return {}
-        return {"reasoning_effort": "none"}
+        # llama-server accepts both; send both so Qwen3 skips the think block.
+        return {
+            "reasoning_effort": "none",
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
     return {}
 
 
@@ -649,12 +670,48 @@ def first_content_s(destination: str | None = None) -> float:
     return _env_seconds("LOCAL_LLM_FIRST_CONTENT_S", 12.0, lo=0.05, hi=60.0)
 
 
-def device_tool_allow_list() -> frozenset[str]:
+def device_tool_names() -> tuple[str, ...]:
+    """Configured device tool names, defaulting to the tiny A72 set."""
     extra = _env(DEVICE_TOOLS_ENV)
-    names = set(DEVICE_ESSENTIAL_TOOLS)
     if extra:
-        names.update(p.strip() for p in extra.split(",") if p.strip())
+        return tuple(p.strip() for p in extra.split(",") if p.strip())
+    return DEVICE_DEFAULT_TOOLS
+
+
+def device_tool_allow_list() -> frozenset[str]:
+    names = set(device_tool_names())
+    for alias, target in DEVICE_TOOL_ALIASES.items():
+        if alias in names:
+            names.add(target)
+        if target in names:
+            names.add(alias)
     return frozenset(names)
+
+
+def _tool_name(tool: Any) -> str | None:
+    if not isinstance(tool, dict):
+        return None
+    fn = tool.get("function")
+    if isinstance(fn, dict) and fn.get("name"):
+        return str(fn.get("name"))
+    name = tool.get("name")
+    return str(name) if name else None
+
+
+def _slim_device_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    """Shorten the advertised schema; speaker notes and essays bust the cache."""
+    item = dict(tool)
+    fn = dict(item.get("function") or {})
+    desc = (fn.get("description") or "").strip()
+    for sep in ".!?":
+        if sep in desc:
+            desc = desc.split(sep, 1)[0].strip()
+            break
+    if len(desc) > 80:
+        desc = desc[:80].rstrip()
+    fn["description"] = desc
+    item["function"] = fn
+    return item
 
 
 def filter_chat_tools(tools: list[Any], destination: str | None = None) -> list[Any]:
@@ -662,25 +719,39 @@ def filter_chat_tools(tools: list[Any], destination: str | None = None) -> list[
     if dest != "device":
         return list(tools)
     allow = device_tool_allow_list()
+    order = {name: i for i, name in enumerate(device_tool_names())}
+    for alias, target in DEVICE_TOOL_ALIASES.items():
+        if alias in order and target not in order:
+            order[target] = order[alias]
+        if target in order and alias not in order:
+            order[alias] = order[target]
     kept: list[Any] = []
+    seen: set[str] = set()
     for t in tools:
-        fn = t.get("function") if isinstance(t, dict) else None
-        name = (fn or {}).get("name") if isinstance(fn, dict) else None
-        if name is None and isinstance(t, dict):
-            name = t.get("name")
-        if name in allow:
-            kept.append(t)
+        name = _tool_name(t)
+        if name is None or name not in allow or name in seen:
+            continue
+        seen.add(name)
+        kept.append(_slim_device_tool(t) if isinstance(t, dict) else t)
+    kept.sort(key=lambda t: order.get(_tool_name(t) or "", 99))
     return kept
 
 
 def device_system_prompt() -> str:
+    """Byte-stable across turns so llama.cpp's prompt cache can hit."""
     return DEVICE_CHAT_INSTRUCTIONS
 
 
+def approx_tokens(text: str) -> int:
+    """Tokenizer-free estimate: max(words, chars/4)."""
+    text = text or ""
+    return max(len(text.split()), (len(text) + 3) // 4)
+
+
 def device_max_tokens() -> int:
-    raw = _env(DEVICE_MAX_TOKENS_ENV) or "64"
+    raw = _env(DEVICE_MAX_TOKENS_ENV) or "60"
     try:
         n = int(raw)
     except ValueError:
-        n = 64
-    return max(16, min(n, 128))
+        n = 60
+    return max(8, min(n, 128))

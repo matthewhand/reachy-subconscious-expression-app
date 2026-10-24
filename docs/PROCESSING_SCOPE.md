@@ -68,11 +68,14 @@ and the device LLM — never to cloud.
 
 See [ON_DEVICE_LLM.md](ON_DEVICE_LLM.md). Device mode uses only
 `REACHY_DEVICE_LLM_URL` (default `http://localhost:<port>/v1`) and
-`REACHY_DEVICE_LLM_MODEL`. Reduced tools (sleep / statue / stop, plus
-`REACHY_DEVICE_LLM_TOOLS`), a short system prompt, and a max-tokens cap.
-`REACHY_DEVICE_LLM_NO_THINK` sends top-level `reasoning_effort: "none"`
-and still applies the Qwen `chat_template_kwargs` path when the model
-id contains `qwen`.
+`REACHY_DEVICE_LLM_MODEL`. Defaults from the A72 benchmark: at most
+three tools (`go_to_sleep`, `stop`, `set_volume`; override with
+`REACHY_DEVICE_LLM_TOOLS`), a short byte-stable system prompt (tools
+placed before the growing history), `REACHY_DEVICE_LLM_MAX_TOKENS=60`,
+and thinking off (`reasoning_effort: "none"` plus
+`chat_template_kwargs.enable_thinking=false`). Opt thinking back in
+with `REACHY_DEVICE_LLM_ENABLE_THINKING`. Sleep/stop is tool-call only
+until a non-LLM path is wired — no transcript keyword matching.
 
 ## Expression LLM
 

@@ -11,7 +11,7 @@ PRIVATE_IP = re.compile(
     r"|192\.168\.\d{1,3}\.\d{1,3}"
     r"|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})\b"
 )
-HOME_POLLEN = re.compile(r"/home/pollen")
+HOME_POLLEN = re.compile("/" + "home" + "/" + "pollen")
 REPO = Path(__file__).resolve().parents[3]
 
 

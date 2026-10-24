@@ -320,7 +320,7 @@ def _openai_function_tool(spec_or_tool) -> dict | None:
     }
 
 
-def installed_chat_tools() -> list[dict]:
+def installed_chat_tools(*, speaker_notes: bool = True) -> list[dict]:
     """Installed conv-registry tools in OpenAI chat-completions function format."""
     tools: list[dict] = []
     seen: set[str] = set()
@@ -348,14 +348,15 @@ def installed_chat_tools() -> list[dict]:
                 continue
             seen.add(item["function"]["name"])
             tools.append(item)
-    note = remote_stt.TOOL_SPEAKER_NOTE
-    for item in tools:
-        fn = item.get("function") or {}
-        desc = fn.get("description") or ""
-        low = desc.lower()
-        if "anonymous" in low or "[s01]" in low:
-            continue
-        fn["description"] = (desc.rstrip() + note).strip()
+    if speaker_notes:
+        note = remote_stt.TOOL_SPEAKER_NOTE
+        for item in tools:
+            fn = item.get("function") or {}
+            desc = fn.get("description") or ""
+            low = desc.lower()
+            if "anonymous" in low or "[s01]" in low:
+                continue
+            fn["description"] = (desc.rstrip() + note).strip()
     return tools
 
 
@@ -1680,7 +1681,10 @@ class LocalPipelineHandler(ConversationHandler):
                 )
                 instructions = device_system_prompt()
                 max_tokens = device_max_tokens()
-                tools = filter_chat_tools(installed_chat_tools(), destination="device")
+                tools = filter_chat_tools(
+                    installed_chat_tools(speaker_notes=False),
+                    destination="device",
+                )
             except Exception:
                 instructions = self._get_instructions()
                 max_tokens = self._llm_max_tokens()
@@ -1696,18 +1700,25 @@ class LocalPipelineHandler(ConversationHandler):
         if hist:
             messages.extend(self.conversation_history[-hist:])
         model_id = model or self._llm_model
-        payload: dict[str, Any] = {
-            "model": model_id,
-            "messages": messages,
-            "stream": True,
-            "max_tokens": max_tokens,
-            "stream_options": {"include_usage": True},
-        }
-        if tools:
+        # Tools before messages so llama.cpp's prompt-cache prefix
+        # (tools + system) stays byte-stable while history grows.
+        payload: dict[str, Any] = {"model": model_id}
+        if dest == "device" and tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = tool_choice or "auto"
+        payload["messages"] = messages
+        payload["stream"] = True
+        payload["max_tokens"] = max_tokens
+        payload["stream_options"] = {"include_usage": True}
+        if dest != "device" and tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice or "auto"
         # Qwen3 thinking can burn 10+s before the first audible token.
-        if not self._llm_enable_thinking() and "qwen" in (model_id or "").lower():
+        # Device sends top-level llama-server fields via no_think_fields.
+        if dest != "device" and (
+            not self._llm_enable_thinking()
+            and "qwen" in (model_id or "").lower()
+        ):
             payload["extra_body"] = {
                 "enable_thinking": False,
                 "chat_template_kwargs": {"enable_thinking": False},
