@@ -1459,7 +1459,7 @@ class LocalPipelineHandler(ConversationHandler):
         if not line or getattr(self, "_voice_fallback_spoken", False):
             return
         self._voice_fallback_spoken = True
-        await self._stream_tts_sentence(line)
+        await self._stream_tts_sentence(prepare_speech_text(line))
 
     async def _queue_pipecat_playback(
         self, pcm: bytes, sample_rate: int, gen: Optional[int] = None,

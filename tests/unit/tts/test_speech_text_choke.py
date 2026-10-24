@@ -111,6 +111,15 @@ def test_pipecat_client_has_no_local_synth():
     assert "engines.speak" not in src
 
 
+def test_pipecat_fallback_line_is_sanitized_before_local_tts():
+    """pipecat_fast audio is remote; any local spoken fallback still hits the choke."""
+    assert "_speak_voice_fallback_once" in _LP
+    fn = _LP.split("async def _speak_voice_fallback_once")[1].split(
+        "async def _queue_pipecat_playback")[0]
+    assert "prepare_speech_text" in fn
+    assert "_stream_tts_sentence" in fn
+
+
 def test_payload_strips_markdown_from_input(monkeypatch):
     monkeypatch.delenv("REACHY_TTS_NETWORK_VOICE", raising=False)
     t = SpeechTarget(provider="audiocpp", url="u", model="breeze")
