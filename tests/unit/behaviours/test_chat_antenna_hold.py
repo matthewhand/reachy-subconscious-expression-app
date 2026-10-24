@@ -166,6 +166,37 @@ def test_sixty_second_chat_one_antenna_write_plus_at_most_one_per_clip():
     assert desire_commands_antennas(clip) is True
 
 
+def test_failed_hold_does_not_retry_every_tick():
+    hold = ant.ChatAntennaHold()
+
+    class _NoSetter:
+        pass
+
+    r = _NoSetter()
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=True, motors_at_rest=False) == ant.HOLD
+    assert hold.held is True
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=True, motors_at_rest=False) == ant.NONE
+
+
+def test_second_chat_cycle_can_release_again():
+    hold = ant.ChatAntennaHold()
+    r = _Reachy()
+    assert _tick(hold, r) == ant.HOLD
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=False, motors_at_rest=False) == ant.RELEASE
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=False, motors_at_rest=False) == ant.NONE
+    assert _tick(hold, r) == ant.HOLD
+    assert ant.tick_chat_antenna(
+        hold, r, conversation_active=False, motors_at_rest=False) == ant.RELEASE
+    assert r.disabled == [
+        ["left_antenna", "right_antenna"],
+        ["left_antenna", "right_antenna"],
+    ]
+
+
 def test_chat_track_and_think_head_paths_omit_antennas():
     from reachy_subconscious_expression_app.guardian.orchestrator import Guardian
     from reachy_subconscious_expression_app.subconscious import motion_executor as me

@@ -225,6 +225,10 @@ class ChatAntennaHold:
         issues exactly one restore to the fixed hold pose.
         """
         if not conversation_active:
+            # A post-chat desire (or idle gesture) may re-torque antennas.
+            # Allow one later at-rest release, matching the old
+            # ``_antenna_rested = False`` after a desire outside chat.
+            # Idle ticks do not reset this — that was the live jitter.
             self.released = False
             return
         if antennas_moved and self.held:
@@ -248,11 +252,12 @@ class ChatAntennaHold:
 
     def apply(self, reachy, action: str) -> bool:
         if action == HOLD:
-            if hold_neutral(reachy):
-                self.held = True
-                self.released = False
-                return True
-            return False
+            ok = hold_neutral(reachy)
+            # Mark held even on failure so the 10 Hz idle tick does not
+            # rapid-fire set_target. One attempt per hold cycle.
+            self.held = True
+            self.released = False
+            return ok
         if action == RELEASE:
             ok = release_antennas(reachy)
             self.held = False

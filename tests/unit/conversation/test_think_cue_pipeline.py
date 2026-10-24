@@ -270,6 +270,24 @@ async def test_first_reply_cuts_in_flight_filler(lp):
     assert killed == [True]
 
 
+@pytest.mark.asyncio
+async def test_second_arm_does_not_restart_filler_timer(lp):
+    h = _handler(lp)
+    h._begin_turn_latency()
+    us.set_value("think_cue_lan", "motion+sound")
+    h._arm_think_cue()
+    first = h._think_filler_task
+    assert first is not None
+    h._arm_think_cue()
+    assert h._think_filler_task is first
+    assert not first.cancelled()
+    first.cancel()
+    try:
+        await first
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
 def test_reset_for_tests_restores_clock():
     tc._clock = lambda: 123.0
     tc.reset_for_tests()

@@ -1123,9 +1123,18 @@ class LocalPipelineHandler(ConversationHandler):
         logger.info("Local pipeline HTTP client reset (%s)", why)
 
     def _arm_think_cue(self) -> None:
-        """Start the thinking cue on the shared turn lifecycle."""
+        """Start the thinking cue on the shared turn lifecycle.
+
+        Idempotent: a second call while the cue is already active (the
+        pre-existing transcript hook after VAD end-of-speech) must not
+        cancel and restart the filler timer.
+        """
         try:
+            from ..expression import think_cue as _think_cue
+            already = _think_cue.is_active()
             if not turn_lifecycle.note_end_of_speech(self._turn_lat):
+                return
+            if already:
                 return
             task = getattr(self, "_think_filler_task", None)
             if task is not None and not task.done():

@@ -75,6 +75,33 @@ def test_think_head_leave_uses_neutral_and_still_omits_antennas(monkeypatch):
     assert "antennas" not in reachy.goto_target.call_args.kwargs
 
 
+def test_think_head_writes_motor_wake_when_resting(monkeypatch):
+    from reachy_subconscious_expression_app.subconscious import motor_state
+
+    woke = []
+    writes = []
+    monkeypatch.setattr(tc, "build_head_matrix", lambda **k: object())
+    monkeypatch.setattr(motor_state, "write_motor_wake",
+                        lambda **k: writes.append(k) or True)
+    target = tc.head_target_for("tiny_nod", "enter")
+    tc._set_pending_head_target(target)
+    execute_desire(
+        MotionDesire(
+            source="reaction",
+            intent="curious",
+            primitives=[tc.THINK_HEAD_PRIMITIVE],
+            duration_hint_s=target.duration_s,
+        ),
+        MagicMock(),
+        _registry(),
+        wake_motors_fn=lambda: woke.append(True),
+        motors_at_rest=True,
+        queue_depth=2,
+    )
+    assert woke == [True]
+    assert writes and writes[0]["queue_depth"] == 2
+
+
 def test_think_head_does_not_raise_update_frequency():
     assert tc.WRITER_NAME == "desires_queue"
     enter = tc.head_target_for("tilt_right", "enter")

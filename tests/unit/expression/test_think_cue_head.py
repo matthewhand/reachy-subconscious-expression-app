@@ -162,6 +162,22 @@ def test_ease_back_within_100ms_of_first_audio():
     assert queued[-1].primitives == [tc.THINK_HEAD_PRIMITIVE]
 
 
+def test_drift_target_survives_missing_hold():
+    _awake_motors()
+    tc._hold = None
+    target = tc.head_target_for("tilt_left", "drift")
+    assert target.phase == "drift"
+    assert abs(target.roll_deg) <= tc.HEAD_ROLL_MAX_DEG
+
+
+def test_enqueue_failed_does_not_consume_command_slot(monkeypatch):
+    _awake_motors()
+    tc.set_enqueue(lambda desire: (_ for _ in ()).throw(RuntimeError("no")))
+    assert tc.start(_lat(), now=0.0) is True
+    assert tc._commands == 0
+    assert tc.pending_head_target() is None
+
+
 def test_at_most_three_motor_commands_across_20s_cue():
     _awake_motors()
     queued = []

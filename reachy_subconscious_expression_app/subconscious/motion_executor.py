@@ -366,6 +366,8 @@ def _execute_think_head(
     *,
     wake_motors_fn: Optional[Callable[[], None]] = None,
     motors_at_rest: bool = False,
+    queue_depth: int = 0,
+    motor_state_path: Optional[Path] = None,
 ) -> MotionPlan | None:
     """#180 — one interpolated head goto; antennas and body yaw uncommanded."""
     from ..expression import think_cue
@@ -383,6 +385,11 @@ def _execute_think_head(
             wake_motors_fn()
         except Exception:
             log.debug("think-head wake failed (non-fatal)", exc_info=True)
+        _safe_write(
+            motor_state.write_motor_wake,
+            queue_depth=queue_depth,
+            path=motor_state_path,
+        )
     pose = think_cue.build_head_matrix(
         yaw=target.yaw_deg, pitch=target.pitch_deg, roll=target.roll_deg)
     try:
@@ -908,6 +915,8 @@ def _execute_desire_body(
             desire, reachy,
             wake_motors_fn=wake_motors_fn,
             motors_at_rest=motors_at_rest,
+            queue_depth=queue_depth,
+            motor_state_path=motor_state_path,
         )
 
     from ..motion.micro import MICRO_HEAD_PRIMITIVE

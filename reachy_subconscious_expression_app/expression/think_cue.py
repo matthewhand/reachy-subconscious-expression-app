@@ -266,12 +266,14 @@ def set_enqueue(fn: Callable | None) -> None:
 
 
 def pick_variant() -> str:
+    """Recency-weighted pick. Updates ``_last_variant`` under ``_lock``."""
     global _last_variant
-    names = [str(v["name"]) for v in HEAD_VARIANTS]
-    choices = [n for n in names if n != _last_variant] or names
-    chosen = choices[0]
-    _last_variant = chosen
-    return chosen
+    with _lock:
+        names = [str(v["name"]) for v in HEAD_VARIANTS]
+        choices = [n for n in names if n != _last_variant] or names
+        chosen = choices[0]
+        _last_variant = chosen
+        return chosen
 
 
 def head_target_for(variant: str, phase: str) -> HeadTarget:
@@ -280,7 +282,8 @@ def head_target_for(variant: str, phase: str) -> HeadTarget:
     if phase == "leave":
         return HeadTarget(variant, "leave", 0.0, 0.0, 0.0, leave_duration_s())
     if phase == "drift":
-        hold = _hold
+        with _lock:
+            hold = _hold
         base_r = hold.roll_deg if hold else 0.0
         base_p = hold.pitch_deg if hold else 0.0
         base_y = hold.yaw_deg if hold else 0.0
@@ -361,8 +364,10 @@ def _hard_stop_now() -> bool:
 
 def _enqueue_head(target: HeadTarget) -> bool:
     global _commands, _wrote_enter
-    if _commands >= MAX_COMMANDS:
-        return False
+    with _lock:
+        if _commands >= MAX_COMMANDS:
+            return False
+        _commands += 1
     try:
         from ..core.schema import MotionDesire, MotionDesireContext
         desire = MotionDesire(
@@ -382,11 +387,12 @@ def _enqueue_head(target: HeadTarget) -> bool:
             fn = DesiresQueue(path=path_for("desires")).enqueue
         fn(desire)
     except Exception:
+        with _lock:
+            _commands = max(0, _commands - 1)
         log.debug("think-cue enqueue %s failed", target.phase, exc_info=True)
         return False
     with _lock:
         _pending.append(target)
-        _commands += 1
         if target.phase == "enter":
             _wrote_enter = True
     return True
@@ -488,7 +494,6 @@ def start(lat=None, now: float | None = None) -> bool:
         variant = pick_variant()
         target = head_target_for(variant, "enter")
         with _lock:
-            _last_variant = variant
             _hold = target
         _enqueue_head(target)
     log.info("think-cue start mode=%s scope=%s motion=%s sound=%s variant=%s",
