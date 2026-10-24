@@ -398,22 +398,13 @@ async def test_barge_in_discards_deferred_sleep(lp, tmp_path, monkeypatch):
     try:
         h = _handler(lp)
         h.conversation_history = [{"role": "user", "content": "please rest"}]
-        follow_started = asyncio.Event()
+        tts_started = asyncio.Event()
 
-        class _HangFollow:
-            status_code = 200
+        async def hang_tts(sentence, gen=None):
+            tts_started.set()
+            await asyncio.sleep(30)
 
-            async def __aenter__(self):
-                follow_started.set()
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def aiter_lines(self):
-                await asyncio.sleep(30)
-                yield _sse({"choices": [{"delta": {"content": "nope"}}]})
-
+        h._stream_tts_sentence = hang_tts
         streams = [
             [
                 _sse({"choices": [{"delta": {"tool_calls": [{
@@ -431,14 +422,12 @@ async def test_barge_in_discards_deferred_sleep(lp, tmp_path, monkeypatch):
 
             def stream(self, method, url, **kwargs):
                 if "chat/completions" in str(url):
-                    if streams:
-                        return _FakeLLM(streams.pop(0))
-                    return _HangFollow()
+                    return _FakeLLM(streams.pop(0))
                 return _FakeTTS()
 
         h._http_client = _Client()
         task = asyncio.create_task(h._run_llm_and_tts("please rest"))
-        await asyncio.wait_for(follow_started.wait(), timeout=1)
+        await asyncio.wait_for(tts_started.wait(), timeout=1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

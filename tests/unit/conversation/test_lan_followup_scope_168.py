@@ -21,8 +21,8 @@ from test_tool_followup_151 import (  # noqa: E402  (same dir on sys.path)
     _FakeLLM,
     _FakeTTS,
     _clear_sleep,
-    _install_set_mode,
-    _sleep_tool_streams,
+    _install_report,
+    _report_tool_streams,
     _stub_modules,
 )
 
@@ -51,9 +51,9 @@ def lp(monkeypatch, tmp_path):
 
 async def _run(lp, tmp_path, monkeypatch):
     _clear_sleep(tmp_path, monkeypatch)
-    core, saved = _install_set_mode()
+    core, saved = _install_report()
     calls: list[tuple[str, dict]] = []
-    streams = _sleep_tool_streams()
+    streams = _report_tool_streams()
     try:
         h = lp.LocalPipelineHandler(
             deps=None, llm_url="",
@@ -61,7 +61,7 @@ async def _run(lp, tmp_path, monkeypatch):
             stt_url="http://stt.test/v1/audio/transcriptions",
             stt_fallback_url="http://stt-fb.test/v1/audio/transcriptions",
         )
-        h.conversation_history = [{"role": "user", "content": "please rest"}]
+        h.conversation_history = [{"role": "user", "content": "what are your settings"}]
 
         class _Rec:
             is_closed = False
@@ -73,7 +73,7 @@ async def _run(lp, tmp_path, monkeypatch):
                 return _FakeTTS()
 
         h._http_client = _Rec()
-        await h._run_llm_and_tts("please rest")
+        await h._run_llm_and_tts("what are your settings")
     finally:
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
         cmt.defer_mode_writes(False)
@@ -101,7 +101,7 @@ async def test_device_followup_stays_on_device_endpoint(
         lp, tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_DEVICE_LLM_URL", DEVICE)
     monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
-    monkeypatch.setenv("REACHY_DEVICE_LLM_TOOLS", "set_mode")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_TOOLS", "report_settings")
     # A private-looking LOCAL_LLM_URL must not receive the device follow-up.
     monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "cloud-backed-model")
