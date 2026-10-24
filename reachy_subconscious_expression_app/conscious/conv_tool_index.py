@@ -45,16 +45,17 @@ _RUN_DESCRIPTION = (
     "Run a catalog tool by name. Catalog tools below are NOT available "
     "as native functions. Example: run_tool with "
     'name="set_idle_sleep_time" and args={"minutes": 5}. '
-    "Use this for any name listed in the tool index. Pass the catalog "
-    "name and an args object. On invalid args the result includes the "
-    "full schema so you can retry once."
+    "Use this for any name listed in the tool index. Pass a plain "
+    "catalog name and an args object — never XML tags. On invalid args "
+    "the result includes the full schema so you can retry once."
 )
 
 # Advertised only. Catalog descriptions stay untouched for dispatch/lookup.
 HOT_TOOL_NARROW: dict[str, str] = {
     "set_volume_preference": (
-        "ONLY for speaker loudness/volume (5-100 percent). Never use "
-        "this for idle timers, sleep delay, rest time, or other settings."
+        "ONLY for speaker loudness/volume including louder, quieter, "
+        "or turn it down (percent 5-100). Never use this for idle "
+        "timers, sleep delay, rest time, SFX, or other settings."
     ),
     "go_to_sleep": (
         "End this conversation and put Reachy to sleep immediately. "
@@ -95,6 +96,14 @@ _NAMED_CATEGORY: dict[str, str] = {
     "home_assistant_get_states": "home",
     "home_assistant_call_service": "home",
     "desk_ping": "home",
+}
+
+# Compact-index purpose only. Catalog descriptions stay untouched.
+INDEX_PURPOSE: dict[str, str] = {
+    "audio_control": (
+        "SFX on/off or query; temporary volume_delta. "
+        "Louder/quieter uses native set_volume_preference"
+    ),
 }
 
 _CATEGORY_PREFIXES: tuple[tuple[str, str], ...] = (
@@ -269,7 +278,7 @@ def index_line(spec: Any) -> str:
         f"{key}: {_arg_type(props[key])}"
         for key in sorted(props)
     )
-    purpose = _short_purpose(spec_description(spec))
+    purpose = INDEX_PURPOSE.get(name) or _short_purpose(spec_description(spec))
     return f"{name}({args}) - {purpose}"
 
 
@@ -563,6 +572,33 @@ def _parse_args(args: Any) -> dict[str, Any]:
     return args if isinstance(args, dict) else {}
 
 
+def recover_run_tool_call(
+    name: str | None, args: Any = None,
+) -> tuple[str, dict[str, Any]]:
+    """Split a leaked tool-call markup name into (name, args).
+
+    Some local models paste XML-ish parameter tags into ``name`` and leave
+    ``args`` empty, e.g.
+    ``audio_control</parameter><parameter=args>{"volume_delta": -5}``.
+    """
+    raw = (name or "").strip()
+    parsed = _parse_args(args)
+    leaked = (
+        "</parameter>" in raw
+        or "<parameter=" in raw
+    )
+    if not leaked:
+        return raw, parsed
+    cut = raw.find("<")
+    clean = raw[:cut].strip() if cut >= 0 else raw
+    if not parsed:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if 0 <= start < end:
+            parsed = _parse_args(raw[start:end + 1])
+    return clean, parsed
+
+
 def lookup_tool_result(name: str | None, destination: str | None = None) -> dict[str, Any]:
     name = (name or "").strip()
     specs, mapping = _catalog()
@@ -596,8 +632,7 @@ async def dispatch_run_tool(
     args: Any = None,
     destination: str | None = None,
 ) -> dict[str, Any]:
-    name = (name or "").strip()
-    args = _parse_args(args)
+    name, args = recover_run_tool_call(name, args)
     specs, mapping = _catalog()
     known = _known_names(specs, mapping)
     spec = find_spec(name, specs, mapping) if name else None

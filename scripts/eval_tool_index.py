@@ -38,6 +38,13 @@ CASES: list[dict[str, Any]] = [
         "expect_tool": "set_volume_preference",
     },
     {
+        "utterance": "turn the volume down a bit",
+        "expect_any": [
+            {"expect_tool": "set_volume_preference"},
+            {"expect_tool": "run_tool", "expect_name": "audio_control"},
+        ],
+    },
+    {
         "utterance": "Be quiet for a moment",
         "expect_tool": "silence",
     },
@@ -143,7 +150,25 @@ def _parse_args(raw: Any) -> dict[str, Any]:
     return {}
 
 
+def expected_label(case: dict[str, Any]) -> str:
+    """Human-readable expected-tool text for a fail line. Safe for expect_any."""
+    options = case.get("expect_any") or [case]
+    parts: list[str] = []
+    for opt in options:
+        if not isinstance(opt, dict):
+            continue
+        tool = opt.get("expect_tool") or "-"
+        name = opt.get("expect_name")
+        parts.append(f"{tool} name={name}" if name else str(tool))
+    return " or ".join(parts) if parts else "-"
+
+
 def case_matches(case: dict[str, Any], tool: str, args: dict[str, Any]) -> bool:
+    options = case.get("expect_any") or [case]
+    return any(_one_match(opt, tool, args) for opt in options)
+
+
+def _one_match(case: dict[str, Any], tool: str, args: dict[str, Any]) -> bool:
     if tool != case.get("expect_tool"):
         return False
     expect_name = case.get("expect_name")
@@ -166,6 +191,12 @@ def _canned_specs() -> list[dict[str, Any]]:
         props: dict[str, Any] = {"reason": {"type": "string"}}
         if name == "set_volume_preference":
             props = {"percent": {"type": "integer"}}
+        elif name == "audio_control":
+            props = {
+                "volume": {"type": "integer"},
+                "volume_delta": {"type": "integer"},
+                "sfx_enabled": {"type": "boolean"},
+            }
         elif name == "set_idle_sleep_time":
             props = {"minutes": {"type": "number"}, "seconds": {"type": "number"}}
         elif name == "set_mode":
@@ -283,9 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{tag} {case['utterance']!r} -> {tool} {json.dumps(call_args)}")
         if not ok:
             failed += 1
-            expect = case["expect_tool"]
-            extra = case.get("expect_name")
-            print(f"  expected {expect}" + (f" name={extra}" if extra else ""))
+            print(f"  expected {expected_label(case)}")
     if failed:
         print(f"{failed}/{len(CASES)} missed")
         return 1

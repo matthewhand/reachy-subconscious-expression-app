@@ -219,6 +219,64 @@ def test_hot_volume_ad_is_narrowly_scoped():
     assert "speaker" in low
     assert "in one short sentence" not in low
     assert "never use this for idle" in low or "not for idle" in low
+    assert "louder" in low or "quieter" in low
+
+
+def test_recover_run_tool_call_splits_leaked_markup():
+    leaked = 'audio_control</parameter><parameter=args>{"volume_delta": -5}'
+    name, args = cti.recover_run_tool_call(leaked, {})
+    assert name == "audio_control"
+    assert args == {"volume_delta": -5}
+    name2, args2 = cti.recover_run_tool_call(leaked, {"volume_delta": -1})
+    assert name2 == "audio_control"
+    assert args2 == {"volume_delta": -1}
+    clean, empty = cti.recover_run_tool_call("audio_control", {})
+    assert clean == "audio_control"
+    assert empty == {}
+    odd, odd_args = cti.recover_run_tool_call("tool<v2>", {})
+    assert odd == "tool<v2>"
+    assert odd_args == {}
+
+
+@pytest.mark.asyncio
+async def test_run_tool_recovers_leaked_parameter_markup(fake_core):
+    leaked = 'audio_control</parameter><parameter=args>{"volume_delta": -5}'
+    probe = _Probe(
+        "audio_control",
+        result={"ok": True, "volume_pct": 45},
+        schema={
+            "type": "object",
+            "properties": {"volume_delta": {"type": "integer"}},
+            "required": [],
+        },
+    )
+    fake_core.ALL_TOOLS = {probe.name: probe}
+    fake_core.ALL_TOOL_SPECS = [probe.spec()]
+    out = await cti.dispatch_run_tool(
+        deps="deps-token", name=leaked, args={}, destination="lan",
+    )
+    assert out.get("ok") is True
+    assert probe.calls == [("deps-token", {"volume_delta": -5})]
+
+
+def test_audio_control_index_defers_louder_quieter_to_native_volume():
+    spec = _spec(
+        "audio_control",
+        description=(
+            "Control speaker volume and movement/animation sound effects (SFX). "
+            "Call this to set volume to an exact percentage."
+        ),
+        properties={
+            "volume": {"type": "integer"},
+            "volume_delta": {"type": "integer"},
+            "sfx_enabled": {"type": "boolean"},
+        },
+    )
+    line = cti.index_line(spec)
+    low = line.lower()
+    assert line.startswith("audio_control(")
+    assert "sfx" in low
+    assert "set_volume_preference" in line or "louder" in low
 
 
 def _load_eval_harness():
@@ -291,6 +349,19 @@ def test_eval_harness_script_is_env_only(monkeypatch):
     assert mod.case_matches(
         idle, "run_tool", {"name": "set_idle_sleep_time", "args": {"minutes": 5}},
     )
+    quieter = "turn the volume down a bit"
+    assert any(c["utterance"] == quieter for c in mod.CASES)
+    vol = next(c for c in mod.CASES if c["utterance"] == quieter)
+    assert mod.case_matches(vol, "set_volume_preference", {"percent": 40})
+    assert mod.case_matches(
+        vol, "run_tool", {"name": "audio_control", "args": {"volume_delta": -5}},
+    )
+    assert not mod.case_matches(vol, "silence", {})
+    assert "expect_tool" not in vol
+    label = mod.expected_label(vol)
+    assert "set_volume_preference" in label
+    assert "audio_control" in label
+    assert mod.expected_label(idle) == "run_tool name=set_idle_sleep_time"
 
 
 def test_index_line_uses_name_args_and_short_purpose():
