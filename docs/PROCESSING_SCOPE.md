@@ -53,7 +53,8 @@ Example shape: `http://<lan-proxy-host>:8000/v1`
 | `REACHY_LAN_LLM_NO_THINK` | Optional. When set, send top-level `reasoning_effort: "none"` plus `allowed_openai_params` so LiteLLM forwards it. Off by default — the proxy alias can handle thinking. |
 
 Speaker tags (`[Sxx]`, `<speaker_N>`) are unchanged. NeMo diarize stays
-a separate LAN service.
+a separate LAN service. The optional Pipecat runner is the `pipecat`
+stage (SmallWebRTC, LAN only; see [pipecat-integration.md](pipecat-integration.md)).
 
 The "no cloud in LAN" guarantee is: the alias is local-only on the
 proxy, plus the allow-list / configured LAN model. Destination is
