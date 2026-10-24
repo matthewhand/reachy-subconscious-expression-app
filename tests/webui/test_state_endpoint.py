@@ -56,6 +56,7 @@ EXPECTED_TOP_LEVEL_KEYS = {
     "audio",
     "processing_scope",
     "processing_plan",
+    "think_cue",
 }
 
 

@@ -37,6 +37,9 @@ def test_registry_has_radio_control():
     assert s.fields[0].option_help["lan"]
     assert s.fields[0].option_help["cloud"]
     assert s.get()["scope"] == "lan"
+    assert s.get()["think_cue_device"] == "motion+sound"
+    assert s.get()["think_cue_lan"] == "motion+sound"
+    assert s.get()["think_cue_cloud"] == "off"
 
 
 def test_config_roundtrip_and_state(tmp_path, monkeypatch):
@@ -63,6 +66,9 @@ def test_config_roundtrip_and_state(tmp_path, monkeypatch):
     assert "processing_scope" in keys
     card = next(s for s in rows if s["key"] == "processing_scope")
     assert card["value"]["scope"] == "lan"
+    assert card["value"]["think_cue_device"] == "motion+sound"
+    assert card["value"]["think_cue_lan"] == "motion+sound"
+    assert card["value"]["think_cue_cloud"] == "off"
     field = card["fields"][0]
     assert field["type"] == "radio"
     assert field["options"] == ["device", "lan", "cloud"]
@@ -71,6 +77,12 @@ def test_config_roundtrip_and_state(tmp_path, monkeypatch):
     assert put.status_code == 200
     assert ps.current() == "device"
     assert client.get("/state").json()["processing_scope"] == "device"
+    cue = client.put("/config/processing_scope",
+                     json={"think_cue_cloud": "motion"})
+    assert cue.status_code == 200
+    state = client.get("/state").json()
+    assert state["think_cue"]["cloud"] == "motion"
+    assert state["think_cue"]["scope"] == "device"
     us._cache["key"] = None
 
 
@@ -84,3 +96,6 @@ def test_settings_page_has_radio_fieldset_markup():
     assert 'type="radio"' in r.text
     assert "topbar-processing-scope" in r.text
     assert "setting-segment" not in r.text
+    assert ":data-testid=\"'think-cue-' + o\"" in r.text
+    assert "setting-radio__cue" in r.text
+    assert "x-model=\"s.value['think_cue_' + o]\"" in r.text

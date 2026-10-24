@@ -46,6 +46,9 @@ key                         type      range / values    consumer
 ``track_head_recenter_deg`` float     1 .. 25           head re-centre rate (° / tick)
 ``wake_words``              csv       model ids         armed wake-word list (issue #111)
 ``processing_scope``        enum      device|lan|cloud  where speech/chat may run
+``think_cue_device``        enum      off|motion|motion+sound  thinking cue on-device
+``think_cue_lan``           enum      off|motion|motion+sound  thinking cue on LAN
+``think_cue_cloud``         enum      off|motion|motion+sound  thinking cue on cloud
 ==========================  ========  ================  ====================================
 
 Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
@@ -136,6 +139,12 @@ ALLOWED: dict[str, Spec] = {
                              doc="where Reachy may run speech and chat "
                                  "(device = this robot only, lan = robot plus "
                                  "home-LAN LiteLLM proxy, cloud = remote mix)"),
+    "think_cue_device": Spec("enum", choices=("off", "motion", "motion+sound"),
+                             doc="thinking cue while processing on-device"),
+    "think_cue_lan": Spec("enum", choices=("off", "motion", "motion+sound"),
+                             doc="thinking cue while processing on the LAN"),
+    "think_cue_cloud": Spec("enum", choices=("off", "motion", "motion+sound"),
+                             doc="thinking cue while processing in the cloud"),
 }
 
 _lock = threading.Lock()

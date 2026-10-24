@@ -37,6 +37,14 @@ def test_saved_choice_wins_over_default():
     assert ps.current() == "cloud"
 
 
+def test_normalize_current_and_unknown():
+    ps.set_scope("lan")
+    assert ps.normalize("device") == "device"
+    assert ps.normalize("CURRENT") == "lan"
+    assert ps.normalize(None) is None
+    assert ps.normalize("mars") is None
+
+
 def test_live_switch_without_restart():
     assert ps.current() == "lan"
     assert ps.set_scope("device") == "device"

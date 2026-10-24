@@ -873,6 +873,7 @@ class StateResponse(BaseModel):
     audio: dict | None
     processing_scope: str | None
     processing_plan: dict | None
+    think_cue: dict | None
 
 
 # M59.2 — how many recent transcript rows /state inlines. The full feed
@@ -1243,6 +1244,14 @@ def _state_processing_scope() -> str:
 def _state_processing_plan() -> dict:
     from reachy_subconscious_expression_app.core.processing_scope import plans
     return plans()
+
+
+def _state_think_cue() -> dict:
+    """Per-scope thinking-cue modes plus the live scope and in-flight flag."""
+    from reachy_subconscious_expression_app.expression import think_cue
+    view = think_cue.settings_view()
+    view["active"] = think_cue.is_active()
+    return view
 
 
 def _state_camera_stream() -> dict:

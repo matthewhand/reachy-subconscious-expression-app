@@ -681,31 +681,51 @@ def _idle_mode_put(v: dict) -> tuple[bool, str]:
 
 def _processing_scope_get() -> dict:
     from ..core.processing_scope import current
-    return {"scope": current()}
+    from ..expression import think_cue
+    view = think_cue.settings_view()
+    return {
+        "scope": current(),
+        "think_cue_device": view["device"],
+        "think_cue_lan": view["lan"],
+        "think_cue_cloud": view["cloud"],
+    }
 
 
 def _processing_scope_put(v: dict) -> tuple[bool, str]:
     from ..core.processing_scope import SCOPES, set_scope
-    raw = (v.get("scope") if isinstance(v, dict) else None)
-    if raw not in SCOPES:
+    from ..expression import think_cue
+    if not isinstance(v, dict) or not v:
+        return False, "expected {scope} and/or think_cue_device/lan/cloud"
+    raw = v.get("scope")
+    if raw is not None and raw not in SCOPES:
         return False, "scope must be device, lan, or cloud"
     try:
-        set_scope(raw)
-        return True, ""
+        if raw in SCOPES:
+            set_scope(raw)
+        for scope in SCOPES:
+            key = f"think_cue_{scope}"
+            if key in v and v[key] is not None:
+                think_cue.set_mode(str(v[key]), scope)
     except Exception as exc:
         return False, str(exc)
+    return True, ""
 
 
 def _processing_scope_clear() -> bool:
     from ..core import user_settings
-    return user_settings.clear("processing_scope")
+    changed = user_settings.clear("processing_scope")
+    for key in ("think_cue_device", "think_cue_lan", "think_cue_cloud"):
+        changed = user_settings.clear(key) or changed
+    return changed
 
 
 REGISTRY: list[Setting] = [
     Setting(
         key="processing_scope",
         label="Processing scope",
-        help="Where speech and chat may run.",
+        help=("Where speech and chat may run. Each scope has its own thinking "
+              "cue (antenna wiggle and optional filler). Cloud stays off by "
+              "default — those models start talking right away."),
         fields=[Field(
             "scope", "radio", "Processing scope",
             options=["device", "lan", "cloud"],

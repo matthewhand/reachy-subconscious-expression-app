@@ -220,6 +220,25 @@
                         <span class="setting-radio__help"
                               x-show="f.option_help && f.option_help[o]"
                               x-text="f.option_help && f.option_help[o]"></span>
+                        <fieldset class="setting-radio__cue"
+                                  x-show="s.key === 'processing_scope'"
+                                  role="radiogroup"
+                                  :aria-label="'Thinking cue, ' + o"
+                                  :data-testid="'think-cue-' + o"
+                                  @click.stop>
+                          <legend>Thinking cue</legend>
+                          <template x-for="cue in ['off', 'motion', 'motion+sound']" :key="cue">
+                            <label class="setting-radio__cue-opt">
+                              <input type="radio"
+                                     :name="'think_cue_' + o"
+                                     :value="cue"
+                                     x-model="s.value['think_cue_' + o]"
+                                     @change="s.auto_save && save(s)"
+                                     :data-testid="'think-cue-' + o + '-' + cue">
+                              <span x-text="cue"></span>
+                            </label>
+                          </template>
+                        </fieldset>
                       </span>
                     </label>
                   </template>

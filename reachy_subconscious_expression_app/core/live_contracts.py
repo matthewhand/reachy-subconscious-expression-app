@@ -372,6 +372,7 @@ def write_guardian_state(
     motor_estop: bool = False,
     wake_origin: str | None = None,
     person_absent_s: float | None = None,
+    statue: bool = False,
     path: Path | None = None,
 ) -> bool:
     """Publish the guardian's current lifecycle state.
@@ -418,6 +419,7 @@ def write_guardian_state(
         "wake_origin": str(wake_origin) if wake_origin else None,
         "person_absent_s": (
             float(person_absent_s) if person_absent_s is not None else None),
+        "statue": bool(statue),
         "updated_at": now,
     }
     with _GUARDIAN_STATE_LOCK:
@@ -528,6 +530,7 @@ def read_guardian_state(path: Path | None = None) -> dict[str, Any] | None:
         data.setdefault("motor_estop", False)
         data.setdefault("wake_origin", None)
         data.setdefault("person_absent_s", None)
+        data.setdefault("statue", False)
         return data
     except Exception:
         return None

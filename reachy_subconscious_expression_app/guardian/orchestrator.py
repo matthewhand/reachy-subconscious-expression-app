@@ -1871,6 +1871,7 @@ class Guardian:
                 motor_estop=self._motor_estop.is_set(),
                 wake_origin=self._wake_origin,
                 person_absent_s=self.person_absent_s(),
+                statue=bool(getattr(self, "_statue", False)),
             )
         except Exception:
             log.debug("publish guardian state failed (non-fatal)", exc_info=True)
@@ -3103,6 +3104,7 @@ class Guardian:
                 guard_yaw_extent=self._guard_yaw_extent,
                 wake_origin=self._wake_origin,
                 person_absent_s=self.person_absent_s(),
+                statue=bool(getattr(self, "_statue", False)),
             )
         except Exception:
             log.debug("publish guard state failed (non-fatal)", exc_info=True)
@@ -7855,18 +7857,25 @@ class Guardian:
             def _synth(text: str, vid: str):
                 return _synth_with(eng, text, vid)
 
+            cache_phrases = tuple(WAKE_GREETINGS)
+            try:
+                from ..expression.think_cue import FILLER_PHRASES
+                cache_phrases = cache_phrases + tuple(FILLER_PHRASES)
+            except Exception:
+                log.debug("wake-cache: think-cue fillers unavailable",
+                          exc_info=True)
             log.info(
                 "wake-cache prebuild starting (engine=%s voice=%s model=%s "
                 "seed=%s, %d phrases)",
-                engine_id, voice, model, seed, len(WAKE_GREETINGS),
+                engine_id, voice, model, seed, len(cache_phrases),
             )
             built = _wake_cache.prebuild_wake_cache(
-                WAKE_GREETINGS, voice, synth_fn=_synth) or {}
-            if engine_id == "network" and len(built) < len(WAKE_GREETINGS):
+                cache_phrases, voice, synth_fn=_synth) or {}
+            if engine_id == "network" and len(built) < len(cache_phrases):
                 piper_id, peng = get_engine("piper")
                 pvoice = resolve_announce_voice(
                     engine_id=piper_id, explicit=None)
-                missing = [p for p in WAKE_GREETINGS if (p, voice) not in built]
+                missing = [p for p in cache_phrases if (p, voice) not in built]
                 log.warning(
                     "wake-cache: network synth missed %d phrase(s); "
                     "piper fallback engine=%s voice=%s",
