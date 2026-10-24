@@ -1796,6 +1796,35 @@ class LocalPipelineHandler(ConversationHandler):
             instructions = self._get_instructions()
             max_tokens = self._llm_max_tokens()
             tools = installed_chat_tools()
+            try:
+                from ..conscious.conv_tool_index import apply_tool_index, log_prompt_budget
+                tools, instructions, meta = apply_tool_index(
+                    tools, instructions, destination=dest,
+                )
+                log_prompt_budget(
+                    logger,
+                    destination=dest,
+                    enabled=bool(meta.get("enabled")),
+                    tools=tools,
+                    instructions=instructions,
+                    index_text=str(meta.get("index_text") or ""),
+                )
+            except Exception:
+                logger.debug("tool index apply failed; using full native tools",
+                             exc_info=True)
+        self._last_chat_dest = dest
+        if dest == "device":
+            try:
+                from ..conscious.conv_tool_index import log_prompt_budget
+                log_prompt_budget(
+                    logger,
+                    destination=dest,
+                    enabled=False,
+                    tools=tools,
+                    instructions=instructions,
+                )
+            except Exception:
+                pass
         messages = [{"role": "system", "content": instructions}]
         hist = max(self._llm_history(), max(0, int(min_history)))
         if dest == "device":
@@ -1850,6 +1879,16 @@ class LocalPipelineHandler(ConversationHandler):
         """Run LLM and TTS pipeline with error handling for background tasks."""
         await self._wrap_coroutine_safe(self._run_llm_and_tts(text))
 
+    def _tool_destination(self) -> Optional[str]:
+        dest = getattr(self, "_last_chat_dest", None)
+        if dest:
+            return dest
+        try:
+            from ..core.processing_scope import current as scope_now
+            return scope_now()
+        except Exception:
+            return None
+
     async def _dispatch_registry_tool(self, name: str, arguments: str) -> str:
         """Run one registry tool and return a JSON string for ``role: tool``."""
         try:
@@ -1858,6 +1897,33 @@ class LocalPipelineHandler(ConversationHandler):
                 args = {}
         except Exception:
             args = {}
+        dest = self._tool_destination()
+        if name in ("run_tool", "lookup_tool"):
+            try:
+                from ..conscious.conv_tool_index import (
+                    LOOKUP_TOOL_NAME,
+                    RUN_TOOL_NAME,
+                    dispatch_run_tool,
+                    lookup_tool_result,
+                )
+            except ImportError:
+                return json.dumps({"ok": False, "error": "tool index unavailable"})
+            try:
+                if name == RUN_TOOL_NAME:
+                    result = await dispatch_run_tool(
+                        self.deps,
+                        args.get("name"),
+                        args.get("args") if "args" in args else {},
+                        destination=dest,
+                    )
+                    return json.dumps(result)
+                if name == LOOKUP_TOOL_NAME:
+                    return json.dumps(
+                        lookup_tool_result(args.get("name"), destination=dest)
+                    )
+            except Exception as exc:
+                logger.exception("hybrid tool dispatch failed")
+                return json.dumps({"ok": False, "error": type(exc).__name__})
         tool = None
         try:
             from reachy_mini_conversation_app.tools import core_tools as core
