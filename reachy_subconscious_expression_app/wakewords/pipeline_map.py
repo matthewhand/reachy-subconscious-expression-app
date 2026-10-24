@@ -62,6 +62,9 @@ TTS_PROVIDERS: tuple[str, ...] = (TTS_AUDIOCPP, TTS_F5)
 
 _STR_FIELDS = ("tts_model", "tts_voice", "realtime_model")
 
+WAKEWORD_VOICE_MODES_ENV = "REACHY_WAKEWORD_VOICE_MODES"
+VOICE_MODES = ("local", "pipecat_fast", "diarize")
+
 
 @dataclass(frozen=True)
 class WakePipeline:
@@ -150,6 +153,53 @@ def _load() -> dict[str, WakePipeline]:
     with _cache_lock:
         _cache = (key[0], key[1], key[2], out)
     return out
+
+
+def parse_wakeword_voice_modes(raw: str | None) -> dict[str, str]:
+    """``okay_nabu:pipecat_fast,alexa:local`` → ``{wake id: mode}``.
+
+    Empty / unset is no override (current robot-wide ``voice_mode``).
+    Unknown modes are dropped. No keyword matching.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    out: dict[str, str] = {}
+    for part in text.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        if ":" not in item:
+            log.warning("wakeword-voice-modes: %r has no mode — ignoring", item)
+            continue
+        wake, mode = item.split(":", 1)
+        wake = normalize_wake_model(wake.strip())
+        mode = mode.strip().lower()
+        if mode not in VOICE_MODES:
+            log.warning(
+                "wakeword-voice-modes: %r has unknown voice_mode %r "
+                "(valid: %s) — ignoring",
+                wake, mode, list(VOICE_MODES),
+            )
+            continue
+        if wake:
+            out[wake] = mode
+    return out
+
+
+def wakeword_voice_modes() -> dict[str, str]:
+    return parse_wakeword_voice_modes(os.environ.get(WAKEWORD_VOICE_MODES_ENV))
+
+
+def voice_mode_for(model: str | None) -> str | None:
+    """Per-wake ``voice_mode``, or ``None`` to inherit the global setting."""
+    if not model:
+        return None
+    try:
+        return wakeword_voice_modes().get(normalize_wake_model(model))
+    except Exception:
+        log.debug("voice_mode_for(%r) failed", model, exc_info=True)
+        return None
 
 
 def pipeline_for(model: str | None) -> WakePipeline:

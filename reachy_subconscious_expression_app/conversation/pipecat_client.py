@@ -45,6 +45,100 @@ def _new_peer_connection(ice=None):
     return RTCPeerConnection()
 
 
+def pcm16_16k_to_48k_frames(
+    chunk: bytes,
+    pending: Any = None,
+) -> tuple[Any, Any]:
+    """Upsample 16 kHz mono s16le and split into 20 ms / 960-sample frames.
+
+    Chunks longer than 20 ms are kept in full (3× repeat) instead of
+    being truncated at 960 samples.
+    """
+    import numpy as np
+
+    leftover = (
+        pending if pending is not None and getattr(pending, "size", 0)
+        else np.zeros(0, dtype=np.int16)
+    )
+    if chunk:
+        samples = np.frombuffer(chunk, dtype=np.int16)
+        if samples.size:
+            leftover = np.concatenate([leftover, np.repeat(samples, 3)])
+    frames: list[Any] = []
+    while leftover.size >= 960:
+        frames.append(leftover[:960].copy())
+        leftover = leftover[960:]
+    return frames, leftover
+
+
+def _frame_channel_count(frame: Any, arr_size: int) -> int:
+    layout = getattr(frame, "layout", None)
+    n = getattr(layout, "nb_channels", None) if layout is not None else None
+    if not isinstance(n, int) or n < 1:
+        ch = getattr(layout, "channels", None) if layout is not None else None
+        if isinstance(ch, int) and ch >= 1:
+            n = ch
+        else:
+            try:
+                n = len(ch) if ch is not None else 0
+            except TypeError:
+                n = 0
+    per = getattr(frame, "samples", None)
+    if (not isinstance(n, int) or n < 1) and isinstance(per, int) and per > 0:
+        if arr_size % per == 0:
+            n = arr_size // per
+    return n if isinstance(n, int) and n >= 1 else 1
+
+
+def remote_frame_to_mono_s16(frame: Any) -> Any:
+    """Downmix a decoded audio frame to mono int16.
+
+    aiortc's Opus decoder returns packed stereo (layout=stereo, 960
+    samples/channel, ``to_ndarray()`` shape ``(1, 1920)`` interleaved).
+    Treating that as mono 48 kHz plays a 20 ms frame as 40 ms (half speed,
+    an octave low). Packed multi-channel is reshaped ``(-1, C)`` and
+    averaged; planar ``(C, N)`` is averaged across channels; mono passes
+    through.
+    """
+    import numpy as np
+
+    arr = np.asarray(frame.to_ndarray())
+    if arr.size == 0:
+        return np.zeros(0, dtype=np.int16)
+    src_float = bool(np.issubdtype(arr.dtype, np.floating))
+    channels = _frame_channel_count(frame, int(arr.size))
+    planar = bool(getattr(getattr(frame, "format", None), "is_planar", False))
+    if arr.ndim == 1:
+        work = arr
+        if channels >= 2 and work.size % channels == 0:
+            work = work.reshape(-1, channels).mean(axis=1)
+    elif planar or (channels >= 2 and arr.shape[0] == channels):
+        work = arr.mean(axis=0)
+    elif channels >= 2 and arr.size % channels == 0:
+        work = arr.reshape(-1, channels).mean(axis=1)
+    else:
+        work = arr.reshape(-1)
+    work = np.asarray(work)
+    if src_float:
+        work = np.clip(work * 32767.0, -32768, 32767)
+    else:
+        work = np.clip(np.rint(work), -32768, 32767)
+    return work.astype(np.int16)
+
+
+def ice_candidate_dict(candidate: Any) -> dict[str, Any] | None:
+    if candidate is None:
+        return None
+    cand = getattr(candidate, "candidate", None)
+    if not cand:
+        return None
+    return {
+        "candidate": cand,
+        "sdp_mid": getattr(candidate, "sdpMid", None),
+        "sdp_mline_index": getattr(candidate, "sdpMLineIndex", None),
+    }
+
+
 def _new_mic_track(queue: asyncio.Queue[bytes]):
     from aiortc import MediaStreamTrack
     from av import AudioFrame
@@ -56,20 +150,31 @@ def _new_mic_track(queue: asyncio.Queue[bytes]):
         def __init__(self) -> None:
             super().__init__()
             self._ts = 0
+            self._pending = np.zeros(0, dtype=np.int16)
 
         async def recv(self):
-            try:
-                chunk = await asyncio.wait_for(queue.get(), timeout=0.02)
-            except asyncio.TimeoutError:
-                chunk = b"\x00\x00" * 320
-            # 16 kHz mono s16le → 48 kHz for Opus.
-            samples = np.frombuffer(chunk, dtype=np.int16)
-            if samples.size == 0:
-                samples = np.zeros(320, dtype=np.int16)
-            if samples.size < 960:
-                up = np.repeat(samples, max(1, 960 // max(len(samples), 1)))[:960]
-            else:
-                up = samples[:960]
+            while self._pending.size < 960:
+                try:
+                    chunk = await asyncio.wait_for(queue.get(), timeout=0.02)
+                except asyncio.TimeoutError:
+                    chunk = b""
+                if chunk:
+                    samples = np.frombuffer(chunk, dtype=np.int16)
+                    if samples.size:
+                        self._pending = np.concatenate([
+                            self._pending, np.repeat(samples, 3),
+                        ])
+                else:
+                    need = 960 - int(self._pending.size)
+                    if need > 0:
+                        self._pending = np.concatenate([
+                            self._pending, np.zeros(need, dtype=np.int16),
+                        ])
+                    break
+            up = self._pending[:960].copy()
+            self._pending = self._pending[960:]
+            if up.size == 0:
+                up = np.zeros(960, dtype=np.int16)
             frame = AudioFrame.from_ndarray(up.reshape(1, -1), format="s16", layout="mono")
             frame.sample_rate = 48000
             frame.pts = self._ts
@@ -99,6 +204,7 @@ class PipecatClient:
         self._task: asyncio.Task[None] | None = None
         self._pc: Any = None
         self._audio: asyncio.Queue[bytes] | None = None
+        self._remote: asyncio.Queue[tuple[int, bytes]] | None = None
         self._stop = asyncio.Event()
         self.session_id: str | None = None
         self.pc_id: str | None = None
@@ -165,9 +271,48 @@ class PipecatClient:
         if self._task is not None and not self._task.done():
             return
         self._audio = asyncio.Queue(maxsize=50)
+        self._remote = asyncio.Queue(maxsize=50)
         self._task = asyncio.get_running_loop().create_task(
             self._run(), name="pipecat-webrtc",
         )
+
+    def push_remote_pcm(self, pcm: bytes, sample_rate: int = 48000) -> None:
+        if not pcm:
+            return
+        q = self._remote
+        if q is None:
+            self._remote = asyncio.Queue(maxsize=50)
+            q = self._remote
+        try:
+            q.put_nowait((int(sample_rate), bytes(pcm)))
+        except asyncio.QueueFull:
+            try:
+                q.get_nowait()
+                q.put_nowait((int(sample_rate), bytes(pcm)))
+            except Exception:
+                return
+        except Exception:
+            return
+
+    async def take_remote_pcm(self, timeout: float = 0.1) -> tuple[int, bytes] | None:
+        q = self._remote
+        if q is None:
+            return None
+        try:
+            return await asyncio.wait_for(q.get(), timeout=timeout)
+        except (asyncio.TimeoutError, Exception):
+            return None
+
+    def drop_remote_pcm(self) -> None:
+        """Discard inbound remote PCM not yet handed to the reply queue."""
+        q = self._remote
+        if q is None:
+            return
+        while True:
+            try:
+                q.get_nowait()
+            except Exception:
+                return
 
     async def close(self) -> None:
         self._closed = True
@@ -202,6 +347,25 @@ class PipecatClient:
         except Exception:
             pass
         self._set_state("closed")
+
+    async def _consume_remote(self, track: Any) -> None:
+        while not self._closed:
+            try:
+                frame = await asyncio.wait_for(track.recv(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug("pipecat client: remote track ended", exc_info=True)
+                self.request_close()
+                break
+            try:
+                pcm = remote_frame_to_mono_s16(frame)
+                sr = int(getattr(frame, "sample_rate", 48000) or 48000)
+                self.push_remote_pcm(pcm.tobytes(), sr)
+            except Exception:
+                logger.debug("pipecat client: remote frame skipped", exc_info=True)
 
     async def _run(self) -> None:
         try:
@@ -246,15 +410,37 @@ class PipecatClient:
 
             pc = _new_peer_connection()
             self._pc = pc
-            add_tr = getattr(pc, "addTransceiver", None)
-            if add_tr is not None:
-                add_tr("audio", direction="sendrecv")
+            ice_candidates: list[dict[str, Any]] = []
+            on = getattr(pc, "on", None)
+            if on is not None:
+                @pc.on("icecandidate")
+                def _on_ice(candidate):
+                    payload = ice_candidate_dict(candidate)
+                    if payload:
+                        ice_candidates.append(payload)
+
+                @pc.on("track")
+                def _on_track(track):
+                    if getattr(track, "kind", None) != "audio":
+                        return
+                    try:
+                        asyncio.get_running_loop().create_task(
+                            self._consume_remote(track),
+                            name="pipecat-remote-audio",
+                        )
+                    except Exception:
+                        logger.debug("pipecat client: remote track skip", exc_info=True)
+
             if self._audio is not None:
                 try:
                     track = _new_mic_track(self._audio)
-                    adder = getattr(pc, "addTrack", None)
-                    if adder is not None:
-                        adder(track)
+                    add_tr = getattr(pc, "addTransceiver", None)
+                    if add_tr is not None:
+                        add_tr(track, direction="sendrecv")
+                    else:
+                        adder = getattr(pc, "addTrack", None)
+                        if adder is not None:
+                            adder(track)
                 except Exception:
                     logger.debug("pipecat client: mic track skipped", exc_info=True)
 
@@ -303,7 +489,7 @@ class PipecatClient:
             if self.pc_id:
                 await http.patch(
                     urljoin(base + "/", "api/offer"),
-                    json={"pc_id": self.pc_id, "candidates": []},
+                    json={"pc_id": self.pc_id, "candidates": ice_candidates},
                 )
         self._ready = True
         self._set_state("connected")

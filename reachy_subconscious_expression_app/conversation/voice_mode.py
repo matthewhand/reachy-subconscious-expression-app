@@ -66,7 +66,32 @@ def _truthy(name: str) -> bool:
     return _env(name).lower() in ("1", "true", "yes", "on")
 
 
-def current() -> str:
+_session_override: str | None = None
+
+
+def clear_session_override() -> None:
+    global _session_override
+    _session_override = None
+
+
+def current(*, wake_id: str | None = None) -> str:
+    if _session_override in MODES:
+        return _session_override
+    wid = wake_id
+    if wid is None:
+        try:
+            from ..identity.personas import current_persona
+            wid = current_persona().id
+        except Exception:
+            wid = None
+    if wid:
+        try:
+            from ..wakewords.pipeline_map import voice_mode_for
+            mapped = voice_mode_for(wid)
+            if mapped in MODES:
+                return mapped
+        except Exception:
+            pass
     raw = user_settings.get(SETTING_KEY)
     if raw in MODES:
         return str(raw)
@@ -74,7 +99,9 @@ def current() -> str:
 
 
 def set_mode(value: Any) -> str:
+    global _session_override
     v = user_settings.set_value(SETTING_KEY, value)
+    _session_override = str(v)
     log.info("voice_mode=%s", v)
     return str(v)
 
@@ -121,9 +148,10 @@ def resolve_session(
     *,
     diarizer_available: bool | None = None,
     diarizer_name: str | None = None,
+    wake_id: str | None = None,
 ) -> VoiceSession:
     """Which path this conversation should take. Never keyword-matches."""
-    mode = current()
+    mode = current(wake_id=wake_id)
     if mode == MODE_LOCAL:
         return VoiceSession(
             mode=mode, path="local", speak=None, fail_closed=False,
@@ -141,8 +169,10 @@ def resolve_session(
             if scope_now() in ("lan", "device") and not pipecat_lan_only():
                 log.warning(
                     "voice_mode=pipecat_fast treated as cloud egress under "
-                    "%s — falling back to local (set REACHY_PIPECAT_LAN_ONLY "
-                    "only after verifying LAN-only models)",
+                    "%s — falling back to local (set "
+                    "REACHY_PIPECAT_ALLOW_CLOUD=1 to opt in to the cloud "
+                    "LLM for testing; REACHY_PIPECAT_LAN_ONLY only after "
+                    "verifying LAN-only models)",
                     scope_now(),
                 )
             else:
