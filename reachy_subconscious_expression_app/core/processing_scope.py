@@ -88,6 +88,7 @@ def set_scope(value: Any) -> str:
     """Validate and persist. Returns the stored scope."""
     from . import user_settings
     v = user_settings.set_value(SETTING_KEY, value)
+    reset_unavailable_notice()
     log.info("processing_scope=%s", v)
     return str(v)
 
