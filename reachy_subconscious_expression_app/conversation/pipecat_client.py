@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import time
 from typing import Any
 from urllib.parse import urljoin
 
@@ -189,6 +191,23 @@ def session_options(*, voice_mode: str, persona: str = "") -> dict[str, str]:
     if persona:
         body["persona"] = persona
     return body
+
+
+READY_TIMEOUT_ENV = "REACHY_PIPECAT_READY_TIMEOUT_S"
+DEFAULT_READY_TIMEOUT_S = 5.0
+
+
+def ready_timeout_s() -> float:
+    raw = (os.environ.get(READY_TIMEOUT_ENV) or "").strip()
+    if not raw:
+        return DEFAULT_READY_TIMEOUT_S
+    try:
+        val = float(raw)
+    except ValueError:
+        return DEFAULT_READY_TIMEOUT_S
+    if val < 0:
+        return DEFAULT_READY_TIMEOUT_S
+    return val
 
 
 def enabled() -> bool:
@@ -525,6 +544,27 @@ def feed(chunk: bytes) -> None:
         get_client().feed(chunk)
     except Exception:
         logger.debug("pipecat client: feed failed", exc_info=True)
+
+
+async def wait_until_ready(timeout: float | None = None) -> bool:
+    """Poll the live client until ``ready`` or the timeout elapses.
+
+    ``ensure_running`` only starts the handshake task. A conversation
+    must wait here so a client that connects a moment later is used
+    instead of a sticky fallback.
+    """
+    limit = ready_timeout_s() if timeout is None else float(timeout)
+    client = get_client()
+    if getattr(client, "ready", False):
+        return True
+    if limit <= 0:
+        return bool(getattr(client, "ready", False))
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        if getattr(client, "ready", False):
+            return True
+        await asyncio.sleep(0.05)
+    return bool(getattr(client, "ready", False))
 
 
 async def start_for_conversation() -> None:

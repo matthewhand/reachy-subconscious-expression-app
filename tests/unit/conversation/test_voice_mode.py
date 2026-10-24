@@ -23,14 +23,17 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv(vm.DIARIZER_ENV, raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_ALLOW_CLOUD", raising=False)
+    monkeypatch.delenv(vm.FALLBACK_ENV, raising=False)
     monkeypatch.delenv("REACHY_WAKEWORD_VOICE_MODES", raising=False)
     monkeypatch.delenv("REACHY_DIARIZE_DISCOVERY_URL", raising=False)
     us._cache["key"] = None
     us._cache["data"] = {}
     vm.clear_session_override()
+    vm.clear_voice_path()
     ps.reset_unavailable_notice()
     yield
     vm.clear_session_override()
+    vm.clear_voice_path()
     us._cache["key"] = None
     us._cache["data"] = {}
 
@@ -62,7 +65,31 @@ def test_pipecat_off_without_enable_even_if_url_set(monkeypatch):
     assert session.mode == vm.MODE_LOCAL
 
 
-def test_pipecat_fast_falls_back_when_not_configured(monkeypatch):
+def test_pipecat_fallback_default_is_none():
+    assert vm.pipecat_fallback() == vm.FALLBACK_NONE
+
+
+def test_pipecat_fallback_unset_and_unknown_are_none(monkeypatch):
+    assert vm.pipecat_fallback() == vm.FALLBACK_NONE
+    monkeypatch.setenv(vm.FALLBACK_ENV, "silent")
+    assert vm.pipecat_fallback() == vm.FALLBACK_NONE
+    monkeypatch.setenv(vm.FALLBACK_ENV, "LOCAL")
+    assert vm.pipecat_fallback() == vm.FALLBACK_LOCAL
+
+
+def test_pipecat_fast_fails_closed_when_not_configured(monkeypatch, caplog):
+    vm.set_mode(vm.MODE_PIPECAT)
+    with caplog.at_level("ERROR"):
+        session = vm.resolve_session()
+    assert session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    assert session.fail_closed is True
+    assert session.speak is None
+    assert "unavailable" in caplog.text.lower()
+    assert vm.voice_path() == vm.PATH_PIPECAT_UNAVAILABLE
+
+
+def test_pipecat_fast_fallback_local_when_explicitly_set(monkeypatch):
+    monkeypatch.setenv(vm.FALLBACK_ENV, "local")
     vm.set_mode(vm.MODE_PIPECAT)
     session = vm.resolve_session()
     assert session.path == "local"
@@ -77,9 +104,9 @@ def test_pipecat_fast_blocked_under_lan_without_lan_only(monkeypatch):
     vm.set_mode(vm.MODE_PIPECAT)
     assert vm.pipecat_enabled() is False
     session = vm.resolve_session()
-    assert session.path == "local"
-    assert session.fail_closed is False
-    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+    assert session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    assert session.fail_closed is True
+    assert session.speak is None
 
 
 def test_pipecat_fast_blocked_under_device_without_lan_only(monkeypatch):
@@ -89,8 +116,8 @@ def test_pipecat_fast_blocked_under_device_without_lan_only(monkeypatch):
     vm.set_mode(vm.MODE_PIPECAT)
     assert vm.pipecat_enabled() is False
     session = vm.resolve_session()
-    assert session.path == "local"
-    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+    assert session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    assert session.speak is None
 
 
 def test_pipecat_fast_uses_smallwebrtc_when_lan_only(monkeypatch):
@@ -138,6 +165,18 @@ def test_pipecat_allow_cloud_does_not_open_device_scope(monkeypatch):
     vm.set_mode(vm.MODE_PIPECAT)
     assert vm.pipecat_enabled() is False
     session = vm.resolve_session()
+    assert session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    assert session.speak is None
+
+
+def test_pipecat_fast_blocked_under_device_uses_local_when_fallback_set(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    monkeypatch.setenv("REACHY_PIPECAT_ALLOW_CLOUD", "1")
+    monkeypatch.setenv(vm.FALLBACK_ENV, "local")
+    ps.set_scope("device")
+    vm.set_mode(vm.MODE_PIPECAT)
+    session = vm.resolve_session()
     assert session.path == "local"
     assert session.speak == vm.PIPECAT_FALLBACK_LINE
 
@@ -149,8 +188,8 @@ def test_pipecat_lan_scope_refuses_cloud_url(monkeypatch):
     assert vm.pipecat_enabled() is False
     vm.set_mode(vm.MODE_PIPECAT)
     session = vm.resolve_session()
-    assert session.path == "local"
-    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+    assert session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    assert session.speak is None
 
 
 def test_pipecat_device_scope_refuses_lan_url(monkeypatch):

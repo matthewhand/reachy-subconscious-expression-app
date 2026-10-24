@@ -11,6 +11,7 @@ import pytest
 
 from reachy_subconscious_expression_app.conversation import pipecat_client as pc
 from reachy_subconscious_expression_app.conversation import voice_mode as vm
+from reachy_subconscious_expression_app.core import processing_scope as ps
 from reachy_subconscious_expression_app.core import user_settings as us
 
 LP = "reachy_subconscious_expression_app.conversation.local_pipeline"
@@ -61,12 +62,16 @@ def lp(monkeypatch, tmp_path):
     us._cache["key"] = None
     us._cache["data"] = {}
     vm.clear_session_override()
+    vm.clear_voice_path()
+    monkeypatch.delenv(vm.FALLBACK_ENV, raising=False)
+    monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "0.05")
     _stub_modules(monkeypatch)
     monkeypatch.delitem(sys.modules, LP, raising=False)
     mod = importlib.import_module(LP)
     yield mod
     sys.modules.pop(LP, None)
     vm.clear_session_override()
+    vm.clear_voice_path()
     us._cache["key"] = None
     us._cache["data"] = {}
     pc.reset_for_tests()
@@ -121,6 +126,38 @@ async def test_pipecat_remote_pcm_is_queued_for_playback(lp):
 
 
 @pytest.mark.asyncio
+async def test_pipecat_unavailable_does_not_run_local_or_speak(lp):
+    h = _handler(lp)
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT,
+        path=vm.PATH_PIPECAT_UNAVAILABLE,
+        speak=None,
+        fail_closed=True,
+        log="pipecat unavailable",
+    )
+    spoken: list[str] = []
+    called: list[str] = []
+
+    async def speak(line, *a, **k):
+        spoken.append(line)
+
+    async def transcribe(*a, **k):
+        called.append("stt")
+        return "should not run"
+
+    async def llm(*a, **k):
+        called.append("llm")
+        return False
+
+    h._stream_tts_sentence = speak
+    h._transcribe_audio = transcribe
+    h._run_llm_and_tts = llm
+    await h._process_turn(b"\x00\x00" * 320)
+    assert spoken == []
+    assert called == []
+
+
+@pytest.mark.asyncio
 async def test_pipecat_fallback_spoken_once_then_local_path(lp):
     h = _handler(lp)
     h._voice_session = vm.VoiceSession(
@@ -151,26 +188,73 @@ async def test_pipecat_fallback_spoken_once_then_local_path(lp):
     assert transcribes == 2
 
 
-@pytest.mark.asyncio
-async def test_prime_speaks_fallback_when_pipecat_not_ready(lp, monkeypatch):
-    spoken: list[str] = []
+def _enable_pipecat(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
 
-    async def fake_start():
-        return None
 
+def _not_ready_client():
     class _Client:
         ready = False
 
         def request_close(self):
             return None
 
+    return _Client()
+
+
+@pytest.mark.asyncio
+async def test_prime_fails_closed_when_pipecat_not_ready(lp, monkeypatch, caplog):
+    spoken: list[str] = []
+
+    async def fake_start():
+        return None
+
+    _enable_pipecat(monkeypatch)
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
         fake_start,
     )
     monkeypatch.setattr(
         "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
-        lambda: _Client(),
+        _not_ready_client,
+    )
+    vm.set_mode(vm.MODE_PIPECAT)
+    vm.clear_session_override()
+    h = _handler(lp)
+
+    async def speak(line, *a, **k):
+        spoken.append(line)
+
+    h._stream_tts_sentence = speak
+    with caplog.at_level("ERROR"):
+        await h._prime_voice_mode()
+    assert spoken == []
+    assert h._voice_session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    assert h._voice_session.fail_closed is True
+    assert h._voice_session.speak is None
+    assert vm.voice_path() == vm.PATH_PIPECAT_UNAVAILABLE
+    assert "unavailable" in caplog.text.lower() or "ready" in caplog.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_prime_speaks_fallback_when_fallback_local(lp, monkeypatch):
+    spoken: list[str] = []
+
+    async def fake_start():
+        return None
+
+    monkeypatch.setenv(vm.FALLBACK_ENV, "local")
+    _enable_pipecat(monkeypatch)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
+        fake_start,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        _not_ready_client,
     )
     vm.set_mode(vm.MODE_PIPECAT)
     vm.clear_session_override()
@@ -184,6 +268,177 @@ async def test_prime_speaks_fallback_when_pipecat_not_ready(lp, monkeypatch):
     assert spoken == [vm.PIPECAT_FALLBACK_LINE]
     assert h._voice_session.path == "local"
     assert h._voice_session.speak == vm.PIPECAT_FALLBACK_LINE
+
+
+@pytest.mark.asyncio
+async def test_prime_waits_for_ready_then_uses_pipecat(lp, monkeypatch):
+    import asyncio
+
+    state = {"ready": False}
+
+    async def fake_start():
+        async def later():
+            await asyncio.sleep(0.05)
+            state["ready"] = True
+
+        asyncio.get_running_loop().create_task(later())
+
+    class _Client:
+        @property
+        def ready(self):
+            return state["ready"]
+
+        def request_close(self):
+            return None
+
+    monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "1")
+    _enable_pipecat(monkeypatch)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
+        fake_start,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: _Client(),
+    )
+    vm.set_mode(vm.MODE_PIPECAT)
+    vm.clear_session_override()
+    h = _handler(lp)
+    spoken: list[str] = []
+
+    async def speak(line, *a, **k):
+        spoken.append(line)
+
+    h._stream_tts_sentence = speak
+    await h._prime_voice_mode()
+    assert spoken == []
+    assert h._voice_session.path == "pipecat"
+    assert vm.voice_path() == "pipecat"
+
+
+@pytest.mark.asyncio
+async def test_later_ready_client_is_used_on_next_prime(lp, monkeypatch):
+    state = {"ready": False}
+
+    async def fake_start():
+        return None
+
+    class _Client:
+        @property
+        def ready(self):
+            return state["ready"]
+
+        def request_close(self):
+            return None
+
+    _enable_pipecat(monkeypatch)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
+        fake_start,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: _Client(),
+    )
+    vm.set_mode(vm.MODE_PIPECAT)
+    vm.clear_session_override()
+    h = _handler(lp)
+    await h._prime_voice_mode()
+    assert h._voice_session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    state["ready"] = True
+    await h._prime_voice_mode()
+    assert h._voice_session.path == "pipecat"
+    assert vm.voice_path() == "pipecat"
+
+
+@pytest.mark.asyncio
+async def test_prime_does_not_speak_fallback_while_asleep(lp, monkeypatch):
+    spoken: list[str] = []
+
+    async def fake_start():
+        return None
+
+    monkeypatch.setenv(vm.FALLBACK_ENV, "local")
+    _enable_pipecat(monkeypatch)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
+        fake_start,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        _not_ready_client,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.core.live_contracts.read_guardian_state",
+        lambda *a, **k: {"state": "SLEEPING"},
+        raising=False,
+    )
+    vm.set_mode(vm.MODE_PIPECAT)
+    vm.clear_session_override()
+    h = _handler(lp)
+
+    async def speak(line, *a, **k):
+        spoken.append(line)
+
+    h._stream_tts_sentence = speak
+    await h._prime_voice_mode()
+    assert spoken == []
+    assert h._voice_session.path == "local"
+
+
+@pytest.mark.asyncio
+async def test_prime_does_not_speak_fallback_during_quiet_hours(lp, monkeypatch):
+    spoken: list[str] = []
+
+    async def fake_start():
+        return None
+
+    monkeypatch.setenv(vm.FALLBACK_ENV, "local")
+    _enable_pipecat(monkeypatch)
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.start_for_conversation",
+        fake_start,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        _not_ready_client,
+    )
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.audio.night_volume.status",
+        lambda *a, **k: {"phase": "night"},
+        raising=False,
+    )
+    vm.set_mode(vm.MODE_PIPECAT)
+    vm.clear_session_override()
+    h = _handler(lp)
+
+    async def speak(line, *a, **k):
+        spoken.append(line)
+
+    h._stream_tts_sentence = speak
+    await h._prime_voice_mode()
+    assert spoken == []
+
+
+@pytest.mark.asyncio
+async def test_stream_tts_is_silent_while_asleep(lp, monkeypatch):
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.core.live_contracts.read_guardian_state",
+        lambda *a, **k: {"state": "SLEEPING"},
+        raising=False,
+    )
+    h = _handler(lp)
+    queued = []
+
+    async def boom(*a, **k):
+        queued.append(True)
+        raise AssertionError("TTS must not run while SLEEPING")
+
+    h._stream_tts_to = boom
+    h._stream_tts_onboard = boom
+    await h._stream_tts_sentence("hello there")
+    assert queued == []
+    assert h.output_queue.empty()
 
 
 @pytest.mark.asyncio

@@ -328,6 +328,7 @@ def register(app) -> None:
             processing_scope=S._safe(S._state_processing_scope),
             processing_plan=S._safe(S._state_processing_plan, default={}) or {},
             think_cue=S._safe(S._state_think_cue),
+            voice_path=S._safe(S._state_voice_path) or "local",
         )
 
     # ---------- M59.2 — transcript + categorisation feed ---------------------

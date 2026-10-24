@@ -277,6 +277,37 @@ def test_conversation_corrupt_contract_falls_back(monkeypatch):
     assert row["active_backend"] == "huggingface"
 
 
+def test_conversation_row_includes_voice_path_local_by_default():
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    row = _row(routing_mod.build_routing_board(), "conversation")
+    assert row["voice_path"] == "local"
+
+
+def test_conversation_row_surfaces_pipecat_unavailable(monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    vm.set_mode(vm.MODE_PIPECAT)
+    row = _row(routing_mod.build_routing_board(), "conversation")
+    assert row["voice_path"] == vm.PATH_PIPECAT_UNAVAILABLE
+    assert row.get("severity") == "warn"
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
 # ---------- wakeword/STT probe ----------------------------------------------
 
 

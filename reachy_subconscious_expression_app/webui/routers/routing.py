@@ -158,6 +158,15 @@ def _probe_conversation() -> dict:
     from reachy_subconscious_expression_app.core import live_contracts
 
     data = live_contracts.read_conv_backend()
+    voice_path = "local"
+    try:
+        from reachy_subconscious_expression_app.conversation import voice_mode
+        voice_path = voice_mode.voice_path()
+    except Exception:
+        voice_path = "local"
+    extra = {}
+    if voice_path == "pipecat_unavailable":
+        extra["severity"] = "warn"
     if data and data.get("backend"):
         backend = str(data["backend"])
         kind = "local" if backend == "ollama" else "network"
@@ -166,7 +175,7 @@ def _probe_conversation() -> dict:
         return {"engine": "conversation", "active_backend": backend,
                 "kind": kind,
                 "detail": "; ".join(bits) or "published by conversation app",
-                "source": "file"}
+                "source": "file", "voice_path": voice_path, **extra}
 
     sel = (os.environ.get("BACKEND_PROVIDER") or "").strip().lower()
     backend = sel or "huggingface"
@@ -174,7 +183,8 @@ def _probe_conversation() -> dict:
             "kind": "local" if backend == "ollama" else "network",
             "detail": "configured; conversation app not running "
                       "(no backend contract published)",
-            "source": "env" if sel else "default"}
+            "source": "env" if sel else "default",
+            "voice_path": voice_path, **extra}
 
 
 def _probe_wakeword_stt() -> dict:
