@@ -127,11 +127,11 @@ def _env_seconds(name: str, default: float, *, lo: float, hi: float) -> float:
     return max(lo, min(float(n), hi))
 
 
-def llm_first_content_s() -> float:
+def llm_first_content_s(destination: str | None = None) -> float:
     """Seconds to the first text or tool-call delta (device default 25)."""
     try:
         from ..core.processing_scope import first_content_s
-        return first_content_s()
+        return first_content_s(destination)
     except Exception:
         return _env_seconds(
             "LOCAL_LLM_FIRST_CONTENT_S", _DEFAULT_FIRST_CONTENT_S, lo=0.05, hi=60.0,
@@ -1131,6 +1131,20 @@ class LocalPipelineHandler(ConversationHandler):
         except Exception:
             logger.debug("think-cue filler watch failed", exc_info=True)
 
+    async def _yield_think_filler(self) -> None:
+        """Wait briefly for a short leftover filler, else cut it (max ~300 ms)."""
+        try:
+            from ..expression import think_cue as _think_cue
+            rem = _think_cue.filler_remaining_s()
+            if rem <= 0:
+                return
+            if rem <= _think_cue.REPLY_FILLER_YIELD_S:
+                await asyncio.sleep(rem)
+            else:
+                _think_cue.cut_filler()
+        except Exception:
+            logger.debug("think-cue yield for reply failed", exc_info=True)
+
     def _stop_think_cue(self, reason: str) -> None:
         try:
             from ..expression import think_cue as _think_cue
@@ -2100,16 +2114,6 @@ class LocalPipelineHandler(ConversationHandler):
         tts_task = asyncio.create_task(self._tts_worker(sentence_queue, gen=gen))
         assistant_tokens: list[str] = []
 
-        llm_headers = {"Content-Type": "application/json"}
-        llm_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LOCAL_LLM_KEY")
-        try:
-            from ..core.processing_scope import proxy_key
-            llm_key = proxy_key() or llm_key
-        except Exception:
-            pass
-        if llm_key:
-            llm_headers["Authorization"] = f"Bearer {llm_key}"
-
         try:
             from ..core.processing_scope import (
                 allows,
@@ -2179,9 +2183,23 @@ class LocalPipelineHandler(ConversationHandler):
                 payload = self._llm_request_payload(
                     user_text, model=model_candidate, destination=dest,
                 )
+                llm_headers = {"Content-Type": "application/json"}
+                fallback_key = (
+                    os.environ.get("OPENAI_API_KEY")
+                    or os.environ.get("LOCAL_LLM_KEY")
+                )
+                try:
+                    from ..core.processing_scope import key_for_url
+                    llm_key = key_for_url(post_url, fallback_key)
+                except Exception:
+                    llm_key = fallback_key
+                if llm_key:
+                    llm_headers["Authorization"] = f"Bearer {llm_key}"
                 has_next_model = i + 1 < len(pair_list)
                 max_attempts = 2
-                for attempt in range(1, max_attempts + 1):
+                from ..core.processing_scope import device_chat_slot
+                with device_chat_slot(dest):
+                  for attempt in range(1, max_attempts + 1):
                     try:
                         async with self._http_client.stream(
                             "POST", post_url, headers=llm_headers, json=payload,
@@ -2204,6 +2222,7 @@ class LocalPipelineHandler(ConversationHandler):
                                 response, chunker, sentence_queue,
                                 assistant_tokens, _end_llm_wait,
                                 apply_tools=True,
+                                first_content_s=llm_first_content_s(dest),
                             )
                             stream_succeeded = True
                             break
@@ -2270,6 +2289,7 @@ class LocalPipelineHandler(ConversationHandler):
 
             if stream_succeeded and pending_tools:
                 await self._apply_tool_calls(pending_tools)
+                from ..core.processing_scope import device_chat_slot as _slot
                 # Same endpoint and destination as the turn that made the
                 # tool call (a LAN proxy or device target, not LOCAL_LLM_URL).
                 follow = self._llm_request_payload(
@@ -2279,7 +2299,8 @@ class LocalPipelineHandler(ConversationHandler):
                 follow["model"] = payload.get("model") or self._llm_model
                 # HarmonyError if tools are dropped while the messages
                 # still carry the assistant tool call + results.
-                for follow_attempt in (1, 2):
+                with _slot(dest):
+                  for follow_attempt in (1, 2):
                     try:
                         async with self._http_client.stream(
                             "POST", post_url, headers=llm_headers,
@@ -2472,6 +2493,7 @@ class LocalPipelineHandler(ConversationHandler):
             normalize_tts_text(sentence))
         if not sentence or not is_speakable_tts_text(sentence):
             return
+        await self._yield_think_filler()
         targets = speech_targets(
             pipeline_map.current_pipeline(), self._default_speech_target(), self._f5_health,
         )

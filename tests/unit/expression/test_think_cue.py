@@ -302,6 +302,51 @@ def test_filler_skips_when_cache_misses(monkeypatch):
     assert tc.maybe_play_filler(now=1.5) is False
 
 
+def test_long_filler_is_cut_for_reply():
+    class _H:
+        def __init__(self):
+            self.killed = False
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    handle = _H()
+    tc._filler_handle = handle
+    tc._filler_started_at = 0.0
+    tc._filler_duration_s = 2.0
+    tc._clock = lambda: 0.1
+    slept = []
+    assert tc.yield_for_reply(sleep_fn=slept.append) == "cut"
+    assert handle.killed is True
+    assert slept == []
+
+
+def test_short_filler_is_waited_for_reply():
+    class _H:
+        def kill(self):
+            raise AssertionError("must not cut a short leftover")
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    tc._filler_handle = _H()
+    tc._filler_started_at = 0.0
+    tc._filler_duration_s = 0.25
+    tc._clock = lambda: 0.0
+    slept = []
+    assert tc.yield_for_reply(sleep_fn=slept.append) == "wait"
+    assert slept and slept[0] == pytest.approx(0.25)
+
+
 def test_filler_delay_env(monkeypatch):
     monkeypatch.setenv("REACHY_THINK_FILLER_MS", "800")
     assert tc.filler_delay_s() == pytest.approx(0.8)

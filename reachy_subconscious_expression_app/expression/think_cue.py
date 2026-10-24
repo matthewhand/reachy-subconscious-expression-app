@@ -29,6 +29,7 @@ DEFAULTS: dict[str, str] = {
 FILLER_PHRASES: tuple[str, ...] = ("hmm", "one sec", "let me think")
 FILLER_MS_ENV = "REACHY_THINK_FILLER_MS"
 DEFAULT_FILLER_MS = 1200
+REPLY_FILLER_YIELD_S = 0.3
 AMPLITUDE_RAD = 0.10
 PERIOD_S = 2.8
 
@@ -43,6 +44,9 @@ _started_at = 0.0
 _last_filler: str | None = None
 _lat = None
 _clock: Callable[[], float] = time.monotonic
+_filler_handle = None
+_filler_started_at = 0.0
+_filler_duration_s = 0.0
 
 
 def filler_delay_s() -> float:
@@ -265,10 +269,71 @@ def _cached_filler_wav(phrase: str) -> Optional[Path]:
         return None
 
 
+def _wav_duration_s(path: Path) -> float:
+    try:
+        import wave
+        with wave.open(str(path), "rb") as wf:
+            rate = float(wf.getframerate() or 1)
+            return max(0.0, wf.getnframes() / rate)
+    except Exception:
+        return 0.0
+
+
+def filler_remaining_s(now: float | None = None) -> float:
+    with _lock:
+        if _filler_handle is None:
+            return 0.0
+        t = _clock() if now is None else now
+        return max(0.0, _filler_duration_s - (t - _filler_started_at))
+
+
+def cut_filler() -> None:
+    global _filler_handle, _filler_duration_s
+    with _lock:
+        handle = _filler_handle
+        _filler_handle = None
+        _filler_duration_s = 0.0
+    if handle is not None:
+        try:
+            handle.kill()
+        except Exception:
+            log.debug("think-cue cut filler failed", exc_info=True)
+
+
+def yield_for_reply(
+    max_wait_s: float = REPLY_FILLER_YIELD_S,
+    now: float | None = None,
+    sleep_fn: Callable[[float], object] | None = None,
+) -> str:
+    """Wait for a short leftover filler, else cut it. ``idle`` / ``wait`` / ``cut``."""
+    rem = filler_remaining_s(now)
+    if rem <= 0:
+        return "idle"
+    if rem <= max_wait_s:
+        (sleep_fn or time.sleep)(rem)
+        return "wait"
+    cut_filler()
+    return "cut"
+
+
 def _play_cached_wav(path: Path) -> bool:
+    global _filler_handle, _filler_started_at, _filler_duration_s
     try:
         from ..tts.audio_sink import get_sink
-        return bool(get_sink().play_blocking(path))
+        handle = get_sink().play_async(path)
+        if handle is None:
+            return False
+        with _lock:
+            _filler_handle = handle
+            _filler_started_at = _clock()
+            _filler_duration_s = _wav_duration_s(path)
+        try:
+            handle.wait()
+        finally:
+            with _lock:
+                if _filler_handle is handle:
+                    _filler_handle = None
+        return True
     except Exception:
         log.debug("think-cue filler play failed", exc_info=True)
         return False
@@ -368,6 +433,7 @@ def reset_turn_only() -> None:
 def reset_for_tests() -> None:
     global _active, _motion, _want_sound, _filler_played, _reply_started
     global _need_neutral, _started_at, _last_filler, _lat, _clock
+    global _filler_handle, _filler_started_at, _filler_duration_s
     _clock = time.monotonic
     with _lock:
         _active = False
@@ -379,3 +445,6 @@ def reset_for_tests() -> None:
         _started_at = 0.0
         _last_filler = None
         _lat = None
+        _filler_handle = None
+        _filler_started_at = 0.0
+        _filler_duration_s = 0.0

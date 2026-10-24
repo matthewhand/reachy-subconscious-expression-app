@@ -239,7 +239,8 @@ async def test_device_request_has_fewer_tools_and_smaller_prompt(lp, monkeypatch
         assert len(device_sys) < len(cloud_sys)
         names = {t["function"]["name"] for t in device_tools}
         assert len(names) <= 3
-        assert names <= {"go_to_sleep", "stop", "set_volume", "set_volume_preference"}
+        assert names <= {"go_to_sleep", "set_volume_preference"}
+        assert "stop" not in names
         assert "set_mode" not in names
         assert device_payload["max_tokens"] == 60
         assert ps.approx_tokens(device_sys) < 150
@@ -395,6 +396,82 @@ async def test_device_first_content_timeout_is_longer(lp, monkeypatch):
     ps.set_scope("lan")
     monkeypatch.delenv("REACHY_DEVICE_LLM_MODEL", raising=False)
     assert lp.llm_first_content_s() == 12.0
+
+
+@pytest.mark.asyncio
+async def test_lan_device_fallback_uses_device_first_content(lp, monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8091/v1")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("lan")
+    h = _handler(lp)
+    budgets = []
+    real = h._consume_chat_sse
+
+    async def wrap(*a, **k):
+        budgets.append(k.get("first_content_s"))
+        return await real(*a, **k)
+
+    h._consume_chat_sse = wrap
+    seen = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            seen.append(url)
+            if "litellm.local" in str(url):
+                raise lp.httpx.ConnectError("proxy down")
+            return _FakeLLM()
+
+    h._http_client = _Rec()
+
+    async def _keep_fake(_why: str) -> None:
+        return None
+
+    h._reset_http_client = _keep_fake
+
+    async def spy(sentence, gen=None, target=None):
+        return None
+
+    h._stream_tts_to = spy
+    h._stream_tts_sentence = spy
+    await h._run_llm_and_tts("hello there friend")
+    assert any("8091" in str(u) for u in seen)
+    assert budgets
+    assert any(b is not None and b >= 25.0 for b in budgets)
+
+
+@pytest.mark.asyncio
+async def test_cloud_chat_does_not_send_proxy_key(lp, monkeypatch):
+    ps.set_scope("cloud")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-secret-token")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.setenv("LOCAL_LLM_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "gpt-4o-mini")
+    h = _handler(lp)
+    auths = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            auths.append((url, (kwargs.get("headers") or {}).get("Authorization")))
+            return _FakeLLM()
+
+    h._http_client = _Rec()
+
+    async def spy(sentence, gen=None, target=None):
+        return None
+
+    h._stream_tts_to = spy
+    h._stream_tts_sentence = spy
+    await h._run_llm_and_tts("hello there friend")
+    assert auths
+    assert all(a == "Bearer sk-openai-test" for _, a in auths)
+    assert all("proxy-secret" not in str(a) for _, a in auths)
 
 
 @pytest.mark.asyncio

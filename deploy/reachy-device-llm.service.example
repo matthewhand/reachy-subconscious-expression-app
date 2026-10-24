@@ -11,7 +11,7 @@ Type=simple
 ExecStart=%h/bin/llama-server \
   --jinja \
   --host localhost \
-  --port 8080 \
+  --port 8091 \
   -m %h/models/Qwen3-0.6B-Q4_K_M.gguf \
   -c 4096
 Restart=on-failure

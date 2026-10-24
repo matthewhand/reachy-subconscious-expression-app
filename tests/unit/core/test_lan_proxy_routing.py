@@ -48,6 +48,7 @@ def _isolate(tmp_path, monkeypatch):
     us._cache["key"] = None
     us._cache["data"] = {}
     ps.reset_unavailable_notice()
+    ps.reset_device_chat_flight()
 
 
 def test_classify_url_loopback_is_device():
@@ -196,6 +197,28 @@ def test_expression_target_device_skips_when_unconfigured():
     assert ps.expression_target() is None
 
 
+def test_expression_target_lan_falls_back_to_device(monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", DEVICE)
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("lan")
+    t = ps.expression_target()
+    assert t is not None and t.destination == "device"
+
+
+def test_expression_skips_while_device_chat_in_flight(monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", DEVICE)
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("device")
+    ps.reset_device_chat_flight()
+    assert ps.expression_call_allowed() is True
+    with ps.device_chat_slot("device"):
+        assert ps.device_chat_in_flight() is True
+        assert ps.expression_call_allowed() is False
+    assert ps.expression_call_allowed() is True
+    with ps.device_chat_slot("lan"):
+        assert ps.expression_call_allowed() is True
+
+
 def test_plan_reports_resolved_class_without_hosts(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_BASE_URL", PROXY)
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
@@ -260,11 +283,20 @@ def test_lan_no_think_off_by_default():
 def test_device_default_tools_are_tiny():
     names = ps.device_tool_names()
     assert len(names) <= 3
-    assert set(names) <= {"go_to_sleep", "stop", "set_volume"}
-    assert "go_to_sleep" in names
+    assert set(names) == {"go_to_sleep", "set_volume_preference"}
+    assert "stop" not in names
     allow = ps.device_tool_allow_list()
     assert "go_to_sleep" in allow
-    assert "set_volume" in allow or "set_volume_preference" in allow
+    assert "set_volume_preference" in allow
+
+
+def test_device_llm_default_port_is_8091(monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    monkeypatch.delenv("REACHY_DEVICE_LLM_URL", raising=False)
+    monkeypatch.delenv("REACHY_DEVICE_LLM_PORT", raising=False)
+    url = ps.device_llm_url() or ""
+    assert url.endswith(":8091/v1")
+    assert "8080" not in url
 
 
 def test_device_tools_env_replaces_default(monkeypatch):
@@ -306,6 +338,12 @@ def test_device_sleep_stop_fast_path_is_roadmap_gap():
 
 
 def test_device_first_content_default_is_longer_than_lan():
+    assert ps.first_content_s("device") >= 25.0
+    assert ps.first_content_s("lan") == 12.0
+
+
+def test_first_content_is_per_destination_not_scope():
+    """LAN fallback to the device LLM must keep the 25 s device budget."""
     assert ps.first_content_s("device") >= 25.0
     assert ps.first_content_s("lan") == 12.0
 

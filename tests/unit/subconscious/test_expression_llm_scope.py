@@ -24,6 +24,7 @@ def _isolate(tmp_path, monkeypatch):
     yield
     us._cache["key"] = None
     us._cache["data"] = {}
+    ps.reset_device_chat_flight()
 
 
 def test_hf_llm_uses_lan_proxy_instead_of_skipping(monkeypatch):
@@ -95,6 +96,22 @@ def test_instructor_llm_lan_does_not_require_cloud(monkeypatch):
     assert called == ["lan"]
     assert d is not None
     assert d.intent == "amused"
+
+
+def test_hf_llm_skips_while_device_chat_in_flight(monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("device")
+    called = []
+
+    def boom(*a, **k):
+        called.append("openai")
+        return None
+
+    monkeypatch.setattr(xl, "openai_compat_expression", boom)
+    with ps.device_chat_slot("device"):
+        assert xl.hf_llm([], "p") is None
+    assert called == []
 
 
 def test_scoped_expression_sends_no_think_for_device(monkeypatch):

@@ -239,6 +239,35 @@ async def test_filler_playback_does_not_block_event_loop(lp, monkeypatch):
     assert max(gaps) < 0.25, gaps
 
 
+@pytest.mark.asyncio
+async def test_first_reply_cuts_in_flight_filler(lp):
+    h = _handler(lp)
+    killed = []
+
+    class _H:
+        def kill(self):
+            killed.append(True)
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    tc.start(h._begin_turn_latency())
+    tc._filler_handle = _H()
+    tc._filler_started_at = tc._clock()
+    tc._filler_duration_s = 2.0
+
+    async def noop(*a, **k):
+        return None
+
+    h._stream_tts_to = noop
+    h._stream_tts_onboard = noop
+    await h._stream_tts_sentence("hello there friend")
+    assert killed == [True]
+
+
 def test_reset_for_tests_restores_clock():
     tc._clock = lambda: 123.0
     tc.reset_for_tests()

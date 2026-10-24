@@ -26,8 +26,9 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 from urllib.parse import urlparse
 
 log = logging.getLogger("processing_scope")
@@ -68,6 +69,7 @@ LAN_KEY_ENV_NAME = "REACHY_LAN_PROXY_KEY_ENV"
 DEVICE_LLM_URL_ENV = "REACHY_DEVICE_LLM_URL"
 DEVICE_LLM_MODEL_ENV = "REACHY_DEVICE_LLM_MODEL"
 DEVICE_LLM_PORT_ENV = "REACHY_DEVICE_LLM_PORT"
+DEVICE_LLM_DEFAULT_PORT = 8091
 DEVICE_NO_THINK_ENV = "REACHY_DEVICE_LLM_NO_THINK"
 DEVICE_ENABLE_THINKING_ENV = "REACHY_DEVICE_LLM_ENABLE_THINKING"
 DEVICE_FIRST_CONTENT_ENV = "REACHY_DEVICE_LLM_FIRST_CONTENT_S"
@@ -76,14 +78,14 @@ DEVICE_MAX_TOKENS_ENV = "REACHY_DEVICE_LLM_MAX_TOKENS"
 
 # Tiny default set for a 0.6B Q4 on a 4-core A72. 25 tools ~145 s to the
 # first token; 5 tools ~40 s cold. Override with REACHY_DEVICE_LLM_TOOLS.
-DEVICE_DEFAULT_TOOLS = ("go_to_sleep", "stop", "set_volume")
+DEVICE_DEFAULT_TOOLS = ("go_to_sleep", "set_volume_preference")
 DEVICE_ESSENTIAL_TOOLS = frozenset(DEVICE_DEFAULT_TOOLS)
 DEVICE_TOOL_ALIASES = {
     "set_volume": "set_volume_preference",
 }
 DEVICE_CHAT_INSTRUCTIONS = (
     "You are Reachy. One short spoken sentence. "
-    "Call a tool only to sleep, stop, or set volume."
+    "Call a tool only to sleep or set volume."
 )
 # Wake-word ``stop`` exists but its conversation hook is still unwired
 # (listener M8). The local pipeline has no transcript interceptor. Do
@@ -100,6 +102,7 @@ DEVICE_CHAT_LINE = "I can't chat offline on this robot yet."
 LAN_CHAT_LINE = "I can't use a cloud chat model while I'm set to LAN only."
 
 _said_unavailable = False
+_device_chat_depth = 0
 
 
 @dataclass(frozen=True)
@@ -367,11 +370,11 @@ def device_llm_url() -> str | None:
     explicit = _env(DEVICE_LLM_URL_ENV)
     if explicit:
         return explicit
-    raw_port = _env(DEVICE_LLM_PORT_ENV) or "8080"
+    raw_port = _env(DEVICE_LLM_PORT_ENV) or str(DEVICE_LLM_DEFAULT_PORT)
     try:
         port = int(raw_port)
     except ValueError:
-        port = 8080
+        port = DEVICE_LLM_DEFAULT_PORT
     port = max(1, min(port, 65535))
     return f"http://localhost:{port}/v1"
 
@@ -508,13 +511,51 @@ def expression_target() -> ServiceTarget | None:
             return ServiceTarget(
                 "expression_llm", "lan", chat_completions_url(base), model,
             )
-        return None
     url, model = device_llm_url(), device_llm_model()
     if url and model:
         return ServiceTarget(
             "expression_llm", "device", chat_completions_url(url), model,
         )
     return None
+
+
+def mark_device_chat(active: bool) -> None:
+    """Refcount a device llama-server chat turn (single slot)."""
+    global _device_chat_depth
+    if active:
+        _device_chat_depth += 1
+    else:
+        _device_chat_depth = max(0, _device_chat_depth - 1)
+
+
+def device_chat_in_flight() -> bool:
+    return _device_chat_depth > 0
+
+
+def reset_device_chat_flight() -> None:
+    global _device_chat_depth
+    _device_chat_depth = 0
+
+
+@contextmanager
+def device_chat_slot(destination: str | None) -> Iterator[None]:
+    """Hold the on-device chat slot while ``destination`` is ``device``."""
+    use = (destination or "").strip().lower() == "device"
+    if use:
+        mark_device_chat(True)
+    try:
+        yield
+    finally:
+        if use:
+            mark_device_chat(False)
+
+
+def expression_call_allowed() -> bool:
+    """False when a device chat turn owns the single llama-server slot."""
+    if not device_chat_in_flight():
+        return True
+    t = expression_target()
+    return not (t is not None and t.destination == "device")
 
 
 def chat_models(primary: str | None, fallback: str | None) -> list[str]:
