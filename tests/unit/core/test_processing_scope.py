@@ -146,6 +146,35 @@ def test_stt_mode_override_device_only():
     assert ps.stt_mode_override() is None
 
 
+def test_model_allowed_for_scope_refuses_cloud_alias_on_lan(monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("lan")
+    assert ps.model_allowed_for_scope("bonsai-local") is True
+    assert ps.model_allowed_for_scope("qwen3-0.6b") is True
+    assert ps.model_allowed_for_scope("groq-gpt-oss-120b") is False
+    assert ps.model_allowed_for_scope("gemini-3.5-flash-lite") is False
+    ps.set_scope("device")
+    assert ps.model_allowed_for_scope("qwen3-0.6b") is True
+    assert ps.model_allowed_for_scope("bonsai-local") is False
+    ps.set_scope("cloud")
+    assert ps.model_allowed_for_scope("groq-gpt-oss-120b") is True
+
+
+def test_vision_request_allowed_honours_scope(monkeypatch):
+    ps.set_scope("lan")
+    assert ps.vision_request_allowed("https://api.openai.com/v1", "gpt-4o-mini") is False
+    assert ps.vision_request_allowed("http://vision.local:8000/v1", "llava") is True
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
+    assert ps.vision_request_allowed("http://vision.local:8000/v1", "gpt-4o-mini") is False
+    ps.set_scope("device")
+    assert ps.vision_request_allowed("http://localhost:8091/v1", "llava") is True
+    assert ps.vision_request_allowed("http://vision.local:8000/v1", "llava") is False
+    ps.set_scope("cloud")
+    assert ps.vision_request_allowed("https://api.openai.com/v1", "gpt-4o-mini") is True
+
+
 def test_unavailable_line_once():
     ps.set_scope("device")
     first = ps.consume_unavailable_line()

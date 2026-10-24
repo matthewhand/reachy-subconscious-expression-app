@@ -444,6 +444,139 @@ async def test_lan_device_fallback_uses_device_first_content(lp, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_chat_targets_exception_under_lan_sends_no_cloud_request(lp, monkeypatch, caplog):
+    ps.set_scope("lan")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "groq-gpt-oss-120b")
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
+
+    def boom():
+        raise RuntimeError("chat_targets exploded")
+
+    monkeypatch.setattr(ps, "chat_targets", boom)
+    h = _handler(lp)
+    seen = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            seen.append((url, (kwargs.get("json") or {}).get("model")))
+            raise AssertionError("lan fail-closed must not POST")
+
+    h._http_client = _Rec()
+    spoken = []
+
+    async def spy(sentence, gen=None, target=None):
+        spoken.append(sentence)
+
+    h._stream_tts_sentence = spy
+    h._stream_tts_to = spy
+    with caplog.at_level("ERROR"):
+        ok = await h._run_llm_and_tts("hello there friend")
+    assert ok is False
+    assert seen == []
+    assert spoken
+    blob = " ".join(spoken).lower()
+    assert "lan" in blob or "can't" in blob or "cannot" in blob or "unavailable" in blob
+    assert "groq-gpt-oss-120b" not in caplog.text or "fail" in caplog.text.lower() or "error" in caplog.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_lan_normal_path_only_bonsai_then_device_qwen(lp, monkeypatch, caplog):
+    ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8091/v1")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "groq-gpt-oss-120b")
+    monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+    h = _handler(lp)
+    seen = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            model = (kwargs.get("json") or {}).get("model")
+            seen.append((str(url), model))
+            if "litellm.local" in str(url):
+                raise lp.httpx.ConnectError("proxy down")
+            return _FakeLLM()
+
+    h._http_client = _Rec()
+
+    async def _keep_fake(_why: str) -> None:
+        return None
+
+    h._reset_http_client = _keep_fake
+
+    async def spy(sentence, gen=None, target=None):
+        return None
+
+    h._stream_tts_to = spy
+    h._stream_tts_sentence = spy
+    with caplog.at_level("INFO"):
+        await h._run_llm_and_tts("hello there friend")
+    models = [m for _, m in seen]
+    assert models == ["bonsai-local", "qwen3-0.6b"]
+    assert "groq-gpt-oss-120b" not in models
+    assert "gemini-3.5-flash-lite" not in models
+    text = caplog.text
+    assert "scope=lan" in text
+    assert "targets=[" in text
+    assert "lan:bonsai-local" in text
+    assert "device:qwen3-0.6b" in text
+    assert "model=bonsai-local" in text
+    assert "model=qwen3-0.6b" in text
+    assert "model=groq-gpt-oss-120b" not in text
+
+
+@pytest.mark.asyncio
+async def test_guard_refuses_lan_destination_with_groq_model(lp, monkeypatch, caplog):
+    ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+
+    def planted():
+        return [ps.ServiceTarget(
+            "chat_llm", "lan",
+            "http://litellm.local:8000/v1/chat/completions",
+            "groq-gpt-oss-120b",
+        )]
+
+    monkeypatch.setattr(ps, "chat_targets", planted)
+    h = _handler(lp)
+    seen = []
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            seen.append((url, (kwargs.get("json") or {}).get("model")))
+            return _FakeLLM()
+
+    h._http_client = _Rec()
+    spoken = []
+
+    async def spy(sentence, gen=None, target=None):
+        spoken.append(sentence)
+
+    h._stream_tts_sentence = spy
+    h._stream_tts_to = spy
+    with caplog.at_level("INFO"):
+        ok = await h._run_llm_and_tts("hello there friend")
+    assert seen == []
+    assert ok is False
+    assert "groq-gpt-oss-120b" in caplog.text
+    assert "scope=lan" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_cloud_chat_does_not_send_proxy_key(lp, monkeypatch):
     ps.set_scope("cloud")
     monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")

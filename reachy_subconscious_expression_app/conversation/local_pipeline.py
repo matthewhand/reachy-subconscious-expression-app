@@ -1879,6 +1879,41 @@ class LocalPipelineHandler(ConversationHandler):
         """Run LLM and TTS pipeline with error handling for background tasks."""
         await self._wrap_coroutine_safe(self._run_llm_and_tts(text))
 
+    async def _finish_tts_worker(
+        self,
+        sentence_queue: asyncio.Queue,
+        tts_task: asyncio.Task,
+    ) -> None:
+        """Unblock the TTS worker started for this turn."""
+        if tts_task.done():
+            return
+        try:
+            sentence_queue.put_nowait(None)
+        except Exception:
+            tts_task.cancel()
+        try:
+            await tts_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    async def _speak_chat_unavailable(self) -> None:
+        """Play the existing chat-unavailable line (or drop the turn)."""
+        line = None
+        try:
+            from ..core.processing_scope import consume_unavailable_line
+            line = consume_unavailable_line("chat_llm")
+        except Exception:
+            line = None
+        if not line:
+            try:
+                from ..core.processing_scope import chat_unavailable_line
+                line = chat_unavailable_line()
+            except Exception:
+                line = "I can't chat right now."
+        if line:
+            await self._stream_tts_sentence(line)
+            await self._wait_for_queued_playback()
+
     def _tool_destination(self) -> Optional[str]:
         dest = getattr(self, "_last_chat_dest", None)
         if dest:
@@ -2157,10 +2192,6 @@ class LocalPipelineHandler(ConversationHandler):
         Returns True when a model answered. Failed turns are not added to
         chat history (issue #161).
         """
-        logger.info(
-            "Local pipeline: _run_llm_and_tts starting (chars=%d, model=%s)",
-            len(user_text or ""), self._llm_model,
-        )
         circ = get_circuit()
         if circ.is_open():
             if circ.consume_moment_line():
@@ -2180,6 +2211,9 @@ class LocalPipelineHandler(ConversationHandler):
         tts_task = asyncio.create_task(self._tts_worker(sentence_queue, gen=gen))
         assistant_tokens: list[str] = []
 
+        scope_label = "unknown"
+        targets: list = []
+        models_to_try: list[str] = []
         try:
             from ..core.processing_scope import (
                 allows,
@@ -2187,13 +2221,14 @@ class LocalPipelineHandler(ConversationHandler):
                 chat_models,
                 chat_targets,
                 classify_url,
-                consume_unavailable_line,
                 current as scope_now,
+                format_chat_targets,
             )
+            scope_label = scope_now()
             targets = list(chat_targets())
-            if not targets:
+            if not targets and scope_label == "cloud":
                 dest = classify_url(self._llm_url) if self._llm_url else "cloud"
-                if allows("chat_llm", dest) or scope_now() == "cloud":
+                if allows("chat_llm", dest):
                     for name in chat_models(self._llm_model, self._llm_fallback_model):
                         url = self._llm_url or chat_completions_url(self._llm_url)
                         if url:
@@ -2202,20 +2237,48 @@ class LocalPipelineHandler(ConversationHandler):
                                 "chat_llm", dest, url, name,
                             ))
             models_to_try = [t.model for t in targets]
+            logger.info(
+                "Local pipeline: _run_llm_and_tts starting (chars=%d, "
+                "targets=%s scope=%s)",
+                len(user_text or ""),
+                format_chat_targets(targets),
+                scope_label,
+            )
         except Exception:
             targets = []
-            models_to_try = [self._llm_model]
-            if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
-                models_to_try.append(self._llm_fallback_model)
-        if not models_to_try:
-            line = None
+            models_to_try = []
             try:
-                line = consume_unavailable_line("chat_llm")
+                from ..core.processing_scope import current as scope_now
+                scope_label = scope_now()
             except Exception:
-                line = None
-            if line:
-                await self._stream_tts_sentence(line)
-                await self._wait_for_queued_playback()
+                scope_label = "unknown"
+            if scope_label == "cloud":
+                models_to_try = [self._llm_model]
+                if (
+                    self._llm_fallback_model
+                    and self._llm_fallback_model != self._llm_model
+                ):
+                    models_to_try.append(self._llm_fallback_model)
+                logger.exception(
+                    "Local pipeline: chat_targets failed; cloud fallback "
+                    "models=%s scope=%s",
+                    models_to_try, scope_label,
+                )
+            else:
+                logger.exception(
+                    "Local pipeline: chat_targets failed; fail-closed "
+                    "(send nothing) targets=[] scope=%s",
+                    scope_label,
+                )
+            logger.info(
+                "Local pipeline: _run_llm_and_tts starting (chars=%d, "
+                "targets=[] scope=%s)",
+                len(user_text or ""),
+                scope_label,
+            )
+        if not models_to_try:
+            await self._finish_tts_worker(sentence_queue, tts_task)
+            await self._speak_chat_unavailable()
             self._drop_failed_user_turn()
             return False
 
@@ -2242,10 +2305,50 @@ class LocalPipelineHandler(ConversationHandler):
                 type("T", (), {"model": m, "url": self._llm_url, "destination": "cloud"})()
                 for m in models_to_try
             ]
+            try:
+                from ..core.processing_scope import (
+                    current as scope_now,
+                    model_allowed_for_scope,
+                )
+                scope_now_val = scope_now()
+            except Exception:
+                scope_now_val = scope_label
+                model_allowed_for_scope = None  # type: ignore[assignment]
+            kept = []
+            for target in pair_list:
+                model_candidate = getattr(target, "model", None) or self._llm_model
+                dest = getattr(target, "destination", None)
+                if scope_now_val != "cloud":
+                    allowed = False
+                    try:
+                        if model_allowed_for_scope is not None:
+                            allowed = bool(model_allowed_for_scope(model_candidate))
+                    except Exception:
+                        allowed = False
+                    if not allowed:
+                        logger.error(
+                            "Local pipeline: refuse model=%s dest=%s scope=%s "
+                            "(not in LAN/device allow-list)",
+                            model_candidate, dest, scope_now_val,
+                        )
+                        continue
+                kept.append(target)
+            pair_list = kept
+            if not pair_list:
+                _end_llm_wait()
+                await sentence_queue.put(None)
+                await tts_task
+                await self._speak_chat_unavailable()
+                self._drop_failed_user_turn()
+                return False
             for i, target in enumerate(pair_list):
                 model_candidate = getattr(target, "model", None) or self._llm_model
                 dest = getattr(target, "destination", None)
                 post_url = getattr(target, "url", None) or self._llm_url
+                logger.info(
+                    "Local pipeline: LLM attempt model=%s dest=%s scope=%s",
+                    model_candidate, dest, scope_now_val,
+                )
                 payload = self._llm_request_payload(
                     user_text, model=model_candidate, destination=dest,
                 )

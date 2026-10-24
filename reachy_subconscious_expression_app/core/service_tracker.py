@@ -218,6 +218,52 @@ class ServiceTracker:
         # HTTP services
         import httpx
         url = s.endpoint.strip()
+        try:
+            from . import processing_scope as _ps
+            dest = _ps.classify_url(url)
+            if dest == "cloud" and _ps.current() != "cloud":
+                self.record_attempt(
+                    s_id, False, error="blocked by processing scope",
+                )
+                return s
+            stage = {
+                "vision_llm": "vision",
+                "litellm_proxy": "chat_llm",
+                "network_tts": "tts",
+                "audiohub_amd": "tts",
+                "local_stt": "stt",
+                "home_assistant": "mcp",
+                "hermes_core": "mcp",
+                "hermes_secondary": "mcp",
+            }.get(s_id)
+            if stage and not _ps.allows_url(stage, url):
+                self.record_attempt(
+                    s_id, False, error="blocked by processing scope",
+                )
+                return s
+            if s_id == "vision_llm":
+                details = s.details or ""
+                model = ""
+                if "Model:" in details:
+                    model = details.split("Model:", 1)[1].split("(", 1)[0].strip()
+                if model and not _ps.vision_request_allowed(url, model):
+                    self.record_attempt(
+                        s_id, False, error="blocked by processing scope",
+                    )
+                    return s
+        except Exception:
+            try:
+                from .processing_scope import current as _scope_now
+                if _scope_now() != "cloud":
+                    self.record_attempt(
+                        s_id, False, error="blocked by processing scope",
+                    )
+                    return s
+            except Exception:
+                self.record_attempt(
+                    s_id, False, error="blocked by processing scope",
+                )
+                return s
         headers = {}
         if s_id == "local_stt":
             from ..conversation import remote_stt
