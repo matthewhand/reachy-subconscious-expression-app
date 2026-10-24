@@ -63,7 +63,11 @@ def attach_volatile_to_last_user(
     messages: list[dict[str, Any]],
     volatile: str,
 ) -> list[dict[str, Any]]:
-    """Copy ``messages`` and append live context to the last user turn."""
+    """Copy ``messages`` and append live context to the last user turn.
+
+    If there is no user message, leave ``messages`` unchanged — do not
+    invent a user turn that would look like the utterance.
+    """
     out = [dict(m) for m in messages]
     text = (volatile or "").strip()
     if not text:
@@ -74,7 +78,7 @@ def attach_volatile_to_last_user(
             body = str(msg.get("content") or "").rstrip()
             msg["content"] = f"{body}\n\n{suffix}\n" if body else f"{suffix}\n"
             return out
-    out.append({"role": "user", "content": f"{suffix}\n"})
+    # No user turn — do not invent one; keep volatile off the prefix.
     return out
 
 

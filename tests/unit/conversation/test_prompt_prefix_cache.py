@@ -171,6 +171,13 @@ def test_attach_volatile_copies_last_user_and_leaves_history_alone():
     assert messages[1]["content"] == "hello"
 
 
+def test_attach_volatile_does_not_invent_a_user_turn():
+    messages = [{"role": "system", "content": "sys"}]
+    out = pp.attach_volatile_to_last_user(messages, "now: 07:43")
+    assert [m["role"] for m in out] == ["system"]
+    assert out[0]["content"] == "sys"
+
+
 @pytest.mark.parametrize("dest", ("lan", "device"))
 def test_prefix_identical_across_two_consecutive_turns(lp, monkeypatch, dest):
     if dest == "device":
@@ -193,6 +200,7 @@ def test_prefix_identical_across_two_consecutive_turns(lp, monkeypatch, dest):
         assert _prefix(first) == _prefix(second)
         assert json.dumps(_prefix(first), sort_keys=True) == json.dumps(
             _prefix(second), sort_keys=True)
+        assert "tools" in second, "payload has no tools — catalog install failed"
         keys = list(second)
         assert keys.index("tools") < keys.index("messages")
         assert first["messages"][0]["role"] == "system"
