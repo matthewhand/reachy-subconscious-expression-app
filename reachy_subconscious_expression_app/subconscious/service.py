@@ -1313,12 +1313,35 @@ class SubconsciousService:
                             # every desire. A micro_head + anim-handoff restore
                             # was clearing this flag and torque-off'ing the
                             # XL330s ~0.15 s later (~25–26 s cadence).
+                            chat_on = (
+                                conversation_activity_age_s()
+                                < CONV_NAP_GRACE_S
+                            )
+                            antennas_moved = False
+                            try:
+                                from ..motion.scale import desire_commands_antennas
+                                antennas_moved = desire_commands_antennas(d)
+                            except Exception:
+                                antennas_moved = False
                             antenna_chat.note_motion_done(
-                                conversation_active=(
-                                    conversation_activity_age_s()
-                                    < CONV_NAP_GRACE_S
-                                ))
-                            if conversation_activity_age_s() >= CONV_NAP_GRACE_S:
+                                conversation_active=chat_on,
+                                antennas_moved=antennas_moved,
+                            )
+                            if chat_on and antennas_moved:
+                                # Clip moved antennas: one restore to the
+                                # fixed hold pose. Not a periodic poke.
+                                action = antenna_mod.tick_chat_antenna(
+                                    antenna_chat, reachy,
+                                    conversation_active=True,
+                                    motors_at_rest=(
+                                        motors_at_rest
+                                        or self._estop_latched
+                                    ),
+                                    motor_paused=motor_paused,
+                                )
+                                if action == antenna_mod.HOLD:
+                                    self._antenna_rested = False
+                            if not chat_on:
                                 self._antenna_rested = False
                         else:
                             # M69 — antenna-listening idle animation. Only while
@@ -1386,9 +1409,9 @@ class SubconsciousService:
                                     near_target=near)
                                 self._antenna_rested = False
                             else:
-                                # Chat: hold a fixed neutral pose (one write).
-                                # Release once when the chat ends or on sleep —
-                                # never after each micro_head restore.
+                                # Chat: one set_target of the fixed pose.
+                                # The servo holds it. No per-tick re-writes.
+                                # Release once when the chat ends or on sleep.
                                 action = antenna_mod.tick_chat_antenna(
                                     antenna_chat, reachy,
                                     conversation_active=(

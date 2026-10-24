@@ -5455,6 +5455,8 @@ class Guardian:
             log.info("chat-track: %s -> body=%.1f%s head_yaw=%.1f pitch=%.1f",
                      cmd.reason, cmd.body_yaw, "" if body is not None else "(hold)",
                      cmd.head_yaw, cmd.head_pitch)
+            # Head + optional body_yaw only. Never antennas — chat hold
+            # is a once-off pose write; tracking must not poke XL330s.
             self._reachy.goto_target(head=head, body_yaw=body,
                                      duration=cmd.duration)
         except Exception:

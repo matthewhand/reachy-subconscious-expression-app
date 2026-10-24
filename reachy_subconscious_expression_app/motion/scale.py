@@ -91,9 +91,10 @@ def scale_vec(
         return None
     k = float(intensity)
     if abs(k) < 1e-12:
-        if rest is None:
-            return None
-        return np.asarray(rest, dtype=float)
+        # Omit the group — re-sending rest every play_move frame is a
+        # periodic write. The servo already holds; chat uses one
+        # ChatAntennaHold pose write instead.
+        return None
     f = np.asarray(frame, dtype=float)
     s = np.asarray(start if start is not None else frame, dtype=float)
     r = np.asarray(rest if rest is not None else np.zeros_like(f), dtype=float)
@@ -119,6 +120,29 @@ def antenna_scale_for(desire: Any) -> float:
         return float(getattr(desire, "intensity", 1.0) or 0.0)
     except (TypeError, ValueError):
         return 0.0
+
+
+# Operator / explicit primitives that goto_target antennas outside play_move.
+_ANTENNA_GOTO_PRIMITIVES = frozenset({"stand_up_straight", "nudge_pose"})
+_HEAD_ONLY_PRIMITIVES = frozenset({MICRO_HEAD_PRIMITIVE, "think_head"})
+
+
+def desire_commands_antennas(desire: Any) -> bool:
+    """True when executing ``desire`` will write antenna targets.
+
+    Head-only paths (micro_head, think_head, ambient clips at scale 0) do
+    not. After a True result during chat, ChatAntennaHold may issue one
+    restore write.
+    """
+    prims = list(getattr(desire, "primitives", None) or [])
+    if prims and all(p in _HEAD_ONLY_PRIMITIVES for p in prims):
+        return False
+    if any(p in _ANTENNA_GOTO_PRIMITIVES for p in prims):
+        return True
+    try:
+        return float(antenna_scale_for(desire) or 0.0) > 0.0
+    except (TypeError, ValueError):
+        return False
 
 
 def rest_from_reachy(reachy: Any) -> tuple[Any, Any, float]:
