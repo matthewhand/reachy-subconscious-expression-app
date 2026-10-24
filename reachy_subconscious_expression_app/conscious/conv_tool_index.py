@@ -33,16 +33,76 @@ LOOKUP_TOOL_NAME = "lookup_tool"
 
 _INDEX_HEADER = (
     "## TOOL INDEX\n"
-    "Hot tools are native. For any other name, call run_tool with that "
-    "name and an args object. Call lookup_tool with a name for the "
-    "full schema.\n"
+    "To use any tool below call run_tool with name and args; these are "
+    "NOT available directly. Example: run_tool with "
+    'name="set_idle_sleep_time" and args={"minutes": 5}. '
+    "Call lookup_tool with a name for the full schema. "
+    "Native hot tools are only for mute-this-turn, speaker volume, or "
+    "sleeping the robot now — not for idle timers or other settings.\n"
 )
 
 _RUN_DESCRIPTION = (
-    "Run a catalog tool by name. Use this for any name listed in the "
-    "tool index that is not already a native hot tool. Pass the catalog "
+    "Run a catalog tool by name. Catalog tools below are NOT available "
+    "as native functions. Example: run_tool with "
+    'name="set_idle_sleep_time" and args={"minutes": 5}. '
+    "Use this for any name listed in the tool index. Pass the catalog "
     "name and an args object. On invalid args the result includes the "
     "full schema so you can retry once."
+)
+
+# Advertised only. Catalog descriptions stay untouched for dispatch/lookup.
+HOT_TOOL_NARROW: dict[str, str] = {
+    "set_volume_preference": (
+        "ONLY for speaker loudness/volume (5-100 percent). Never use "
+        "this for idle timers, sleep delay, rest time, or other settings."
+    ),
+    "go_to_sleep": (
+        "End this conversation and put Reachy to sleep immediately. "
+        "Not for idle-sleep timers, volume, or other settings."
+    ),
+    "silence": (
+        "ONLY to mute this turn. Not a volume-preference or settings tool."
+    ),
+}
+
+CATEGORY_ORDER: tuple[str, ...] = (
+    "settings", "mode", "audio", "vision", "agent", "home", "other",
+)
+
+_NAMED_CATEGORY: dict[str, str] = {
+    "unlock_sleep": "settings",
+    "set_idle_rest_time": "settings",
+    "set_idle_sleep_time": "settings",
+    "set_noise_wake_return_time": "settings",
+    "set_no_person_aggressive_time": "settings",
+    "set_noise_wake": "settings",
+    "set_wake_listening": "settings",
+    "set_wake_words": "settings",
+    "set_processing_scope": "settings",
+    "set_think_cue": "settings",
+    "sleep_quiet": "settings",
+    "quiet_hours": "settings",
+    "report_settings": "settings",
+    "set_mode": "mode",
+    "get_mode": "mode",
+    "audio_control": "audio",
+    "silence": "audio",
+    "set_volume_preference": "audio",
+    "camera": "vision",
+    "describe_current_expression": "vision",
+    "delegate_to_agent": "agent",
+    "submit_agent_task": "agent",
+    "home_assistant_get_states": "home",
+    "home_assistant_call_service": "home",
+    "desk_ping": "home",
+}
+
+_CATEGORY_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("set_idle_", "settings"),
+    ("set_wake_", "settings"),
+    ("set_noise_", "settings"),
+    ("set_no_person_", "settings"),
+    ("home_assistant_", "home"),
 )
 
 _LOOKUP_DESCRIPTION = (
@@ -213,8 +273,28 @@ def index_line(spec: Any) -> str:
     return f"{name}({args}) - {purpose}"
 
 
+def tool_category(name: str) -> str:
+    """Stable category for index grouping. Name tables only, no utterance match."""
+    known = _NAMED_CATEGORY.get(name)
+    if known:
+        return known
+    for prefix, cat in _CATEGORY_PREFIXES:
+        if name.startswith(prefix):
+            return cat
+    return "other"
+
+
+def _narrow_hot_spec(spec: Any, name: str) -> Any:
+    ad = HOT_TOOL_NARROW.get(name)
+    if not ad:
+        return spec
+    schema = full_schema(spec, name)
+    schema["description"] = ad
+    return schema
+
+
 def compact_tool_index(specs: Iterable[Any], exclude: Iterable[str] = ()) -> str:
-    """One line per tool, sorted by name. Byte-stable across call order."""
+    """One line per tool, grouped by category. Byte-stable across call order."""
     skip = set(exclude or ())
     by_name: dict[str, Any] = {}
     for spec in specs or ():
@@ -222,8 +302,17 @@ def compact_tool_index(specs: Iterable[Any], exclude: Iterable[str] = ()) -> str
         if not name or name in skip or name in by_name:
             continue
         by_name[name] = spec
-    lines = [index_line(by_name[name]) for name in sorted(by_name)]
-    return "\n".join(lines)
+    buckets: dict[str, list[str]] = {cat: [] for cat in CATEGORY_ORDER}
+    for name in by_name:
+        buckets[tool_category(name)].append(name)
+    blocks: list[str] = []
+    for cat in CATEGORY_ORDER:
+        names = sorted(buckets[cat])
+        if not names:
+            continue
+        blocks.append(f"### {cat}")
+        blocks.extend(index_line(by_name[name]) for name in names)
+    return "\n".join(blocks)
 
 
 def inject_index(instructions: str, index_text: str) -> str:
@@ -249,11 +338,10 @@ def advertised_native_specs(
         name = spec_name(spec)
         if name:
             by_name[name] = spec
-    out: list[Any] = []
+    out: list[Any] = [dict(RUN_TOOL_SPEC)]
     for name in hot_tool_names():
         if name in by_name:
-            out.append(by_name[name])
-    out.append(dict(RUN_TOOL_SPEC))
+            out.append(_narrow_hot_spec(by_name[name], name))
     out.append(dict(LOOKUP_TOOL_SPEC))
     return out
 
