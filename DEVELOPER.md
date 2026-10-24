@@ -42,6 +42,13 @@ Prefer env overrides in tests (`monkeypatch.setenv` **before** first resolve, or
 Do not use the `auxiliary` alias, and do not use `gemini-3.1-flash-lite`
 (20–33 s stall).
 
+## Processing scope
+`processing_scope` in user-settings (`device` / `lan` / `cloud`, default
+`cloud`). Central resolver: `core/processing_scope.py`. See
+`docs/PROCESSING_SCOPE.md`. Live on the next STT/LLM/TTS/expression/MCP
+call. Hugging Face / Gemini / OpenAI realtime backend class still
+switches at the next conversation.
+
 ## Tests
 ```bash
 # from repo root

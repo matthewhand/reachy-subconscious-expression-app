@@ -54,6 +54,7 @@ EXPECTED_TOP_LEVEL_KEYS = {
     "conv_backend",
     "transcript",
     "audio",
+    "processing_scope",
 }
 
 

@@ -1842,6 +1842,53 @@ select.setting-control {
   /* native select padding is uneven; keep height floor */
   min-height: 44px;
 }
+.setting-radios {
+  flex: 1 1 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.setting-radios legend {
+  padding: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.setting-radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  cursor: pointer;
+  max-width: 100%;
+}
+.setting-radio input[type="radio"] {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  accent-color: var(--accent, #3d6ea8);
+}
+.setting-radio__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.setting-radio__label {
+  font-size: 14px;
+  color: var(--fg);
+}
+.setting-radio__help {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.
@@ -2106,6 +2153,19 @@ header.hud-bar .topbar-actions {
 .hud-bar .brand__product {
   color: var(--ember, var(--accent));
   letter-spacing: 0.04em;
+}
+.hud-bar .brand__scope {
+  display: inline-block;
+  margin-left: 0.3em;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: lowercase;
+  vertical-align: 1px;
 }
 .hud-bar .brand__rest {
   font-size: 11px;

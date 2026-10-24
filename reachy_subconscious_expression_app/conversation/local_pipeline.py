@@ -1879,9 +1879,24 @@ class LocalPipelineHandler(ConversationHandler):
         if llm_key:
             llm_headers["Authorization"] = f"Bearer {llm_key}"
 
-        models_to_try = [self._llm_model]
-        if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
-            models_to_try.append(self._llm_fallback_model)
+        try:
+            from ..core.processing_scope import chat_models, consume_unavailable_line
+            models_to_try = chat_models(self._llm_model, self._llm_fallback_model)
+        except Exception:
+            models_to_try = [self._llm_model]
+            if self._llm_fallback_model and self._llm_fallback_model != self._llm_model:
+                models_to_try.append(self._llm_fallback_model)
+        if not models_to_try:
+            line = None
+            try:
+                line = consume_unavailable_line("chat_llm")
+            except Exception:
+                line = None
+            if line:
+                await self._stream_tts_sentence(line)
+                await self._wait_for_queued_playback()
+            self._drop_failed_user_turn()
+            return False
 
         from ..conscious import conv_mode_tool as _mode_tool
         from ..core.cpu_budget import heavy_inference
@@ -2198,6 +2213,15 @@ class LocalPipelineHandler(ConversationHandler):
         targets = speech_targets(
             pipeline_map.current_pipeline(), self._default_speech_target(), self._f5_health,
         )
+        try:
+            from ..core.processing_scope import filter_http_targets
+            targets = filter_http_targets("tts", targets)
+        except Exception:
+            pass
+        if not targets:
+            logger.info("Local pipeline TTS: no allowed HTTP target (scope); onboard")
+            await self._stream_tts_onboard(sentence, gen)
+            return
         last_exc: Optional[BaseException] = None
         for i, target in enumerate(targets):
             try:
@@ -2233,6 +2257,43 @@ class LocalPipelineHandler(ConversationHandler):
                 return
         if last_exc is not None:  # pragma: no cover - loop always returns/raises
             raise last_exc
+
+    async def _stream_tts_onboard(self, sentence: str, gen: Optional[int] = None) -> None:
+        """Espeak when HTTP TTS is out of scope. Never opens sockets.
+
+        Piper can pull voices from Hugging Face on first use, so device
+        scope stays on espeak (already on the Pi, no outbound).
+        """
+        sentence = (sentence or "").strip()
+        if not sentence:
+            return
+        try:
+            from ..tts.engines import EspeakEngine
+            wav = EspeakEngine().synthesize_to_wav(sentence)
+        except Exception:
+            logger.info("Local pipeline TTS: onboard espeak unavailable")
+            return
+        if wav is None:
+            logger.info("Local pipeline TTS: onboard espeak produced no wav")
+            return
+        try:
+            with wave.open(str(wav), "rb") as wf:
+                sr = int(wf.getframerate() or self.SAMPLE_RATE)
+                pcm = wf.readframes(wf.getnframes())
+        except Exception:
+            logger.info("Local pipeline TTS: onboard wav unreadable")
+            return
+        if len(pcm) < 2:
+            return
+        pcm_chunk = np.frombuffer(pcm, dtype=np.int16).reshape(1, -1)
+        if not self._is_current_gen(gen):
+            return
+        mark_conversation_activity()
+        await self.output_queue.put((sr, pcm_chunk))
+        n = int(pcm_chunk.size)
+        self._note_tts_queued(n, sr)
+        self._tts_play_bytes = n * 2
+        self._tts_play_samples = n
 
     async def _stream_tts_to(self, sentence: str, gen: Optional[int],
                              target: SpeechTarget) -> None:

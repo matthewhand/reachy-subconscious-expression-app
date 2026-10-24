@@ -461,7 +461,10 @@ function chipState(id){if(VIS.indexOf(id)>=0)return 'open';return S.min.indexOf(
 
 /* ---- chrome ---- */
 function statusHTML(){var mi=modeInfo();
- return '<span class="dot '+mi.dot+'"></span><span>'+esc(mi.l)+'</span>'+(motorsShort()?'<span class="muted">· motors '+motorsShort()+'</span>':'')+(!D.auth?'<span class="muted">· sign-in needed</span>':'');
+ var sc=(D.state&&D.state.processing_scope)||(D.state&&D.state.header&&D.state.header.processing_scope)||'cloud';
+ return '<span class="dot '+mi.dot+'"></span><span>'+esc(mi.l)+'</span>'
+  +'<span class="muted" data-testid="ws-processing-scope"> · '+esc(String(sc))+'</span>'
+  +(motorsShort()?'<span class="muted">· motors '+motorsShort()+'</span>':'')+(!D.auth?'<span class="muted">· sign-in needed</span>':'');
 }
 function estopHTML(){
  var h='';if(G().motor_estop)h+='<button class="btn reen" data-do="reenable" title="Clear the e-stop latch">Re-enable<span class="long"> motors</span></button>';

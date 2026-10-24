@@ -871,6 +871,7 @@ class StateResponse(BaseModel):
     transcript: list[_StateTranscriptEvent]
     # Dual-audio status (announcement TTS gate + animation pick filter).
     audio: dict | None
+    processing_scope: str | None
 
 
 # M59.2 — how many recent transcript rows /state inlines. The full feed
@@ -1231,6 +1232,11 @@ def _state_audio() -> dict:
     """Announcement TTS + animation pick-filter for Live chrome / Overview."""
     from .audio_status import build_audio_status
     return build_audio_status()
+
+
+def _state_processing_scope() -> str:
+    from reachy_subconscious_expression_app.core.processing_scope import current
+    return current()
 
 
 def _state_camera_stream() -> dict:

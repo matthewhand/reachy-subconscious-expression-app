@@ -2537,7 +2537,10 @@ class Guardian:
         # piper is the offline fallback via get_engine cascade.
         try:
             from ..tts.engines import network_configured
-            if network_configured():
+            from ..core.processing_scope import allows
+            if network_configured() and (
+                allows("wake_ack", "lan") or allows("wake_ack", "cloud")
+            ):
                 announce_engine = "network"
                 voice = None
         except Exception:

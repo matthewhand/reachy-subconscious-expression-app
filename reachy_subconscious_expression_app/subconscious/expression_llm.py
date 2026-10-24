@@ -80,6 +80,13 @@ def hf_llm(
     Returns None on any failure (network, parse, validation) — caller swallows.
     """
     try:
+        from ..core.processing_scope import allows
+        if not allows("expression_llm", "cloud"):
+            log.info("expression LLM skipped (processing_scope)")
+            return None
+    except Exception:
+        pass
+    try:
         from huggingface_hub import InferenceClient
     except Exception as e:
         log.warning("huggingface_hub not importable: %s", e)
@@ -136,6 +143,12 @@ def _call_instructor_hf(
     Uses `llm_models.analysis_client(model=model, timeout_s=timeout_s)`.
     Catches all exceptions, logs a warning, and returns None cleanly.
     """
+    try:
+        from ..core.processing_scope import allows
+        if not allows("expression_llm", "cloud"):
+            return None
+    except Exception:
+        pass
     from ..llm import llm_models
     try:
         client, chosen_model = llm_models.analysis_client(

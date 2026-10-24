@@ -57,7 +57,17 @@ RETRY_MAX_S = 600.0
 
 
 def stt_mode() -> str:
-    """``auto`` | ``onboard`` | ``remote`` (unknown values -> ``auto``)."""
+    """``auto`` | ``onboard`` | ``remote`` (unknown values -> ``auto``).
+
+    ``processing_scope=device`` forces ``onboard`` so chat never POSTs STT.
+    """
+    try:
+        from ..core.processing_scope import stt_mode_override
+        ovr = stt_mode_override()
+        if ovr in MODES:
+            return ovr
+    except Exception:
+        pass
     v = (os.environ.get(MODE_ENV) or DEFAULT_MODE).strip().lower()
     return v if v in MODES else DEFAULT_MODE
 

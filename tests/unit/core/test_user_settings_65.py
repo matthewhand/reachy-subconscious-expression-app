@@ -67,6 +67,9 @@ def test_allow_list_has_no_secret_or_network_keys():
     ("track_head_recenter_deg", 0.1, 1.0),
     ("track_head_recenter_deg", 90, 25.0),
     ("wake_words", "okay_nabu, alexa", "okay_nabu,alexa"),
+    ("processing_scope", "DEVICE", "device"),
+    ("processing_scope", "lan", "lan"),
+    ("processing_scope", "cloud", "cloud"),
 ])
 def test_values_are_clamped_and_persisted(key, val, expect):
     assert us.set_value(key, val) == expect
@@ -78,6 +81,7 @@ def test_values_are_clamped_and_persisted(key, val, expect):
     ("statue_rest_s", "soon"), ("statue_rest_s", float("nan")),
     ("noise_wake_enabled", "maybe"), ("noise_wake_sensitivity", "ultra"),
     ("wake_words", ""), ("wake_words", "!!!"),
+    ("processing_scope", "orbit"),
 ])
 def test_bad_values_raise_and_do_not_write(key, val):
     with pytest.raises(us.SettingError):
