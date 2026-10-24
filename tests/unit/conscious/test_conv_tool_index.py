@@ -221,12 +221,45 @@ def test_hot_volume_ad_is_narrowly_scoped():
     assert "never use this for idle" in low or "not for idle" in low
 
 
-def test_eval_harness_script_is_env_only(monkeypatch):
+def _load_eval_harness():
     from pathlib import Path
     import importlib.util
-    import re
 
     path = Path(__file__).resolve().parents[3] / "scripts" / "eval_tool_index.py"
+    spec = importlib.util.spec_from_file_location("eval_tool_index", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return path, mod
+
+
+def test_eval_harness_import_does_not_mutate_sys_path():
+    import sys
+
+    before = list(sys.path)
+    _path, _mod = _load_eval_harness()
+    assert sys.path == before
+
+
+def test_eval_harness_chosen_call_ignores_empty_function_dict():
+    _path, mod = _load_eval_harness()
+    name, args = mod.chosen_call({
+        "choices": [{
+            "message": {
+                "tool_calls": [{
+                    "name": "stale_top_level",
+                    "function": {},
+                }],
+            },
+        }],
+    })
+    assert name == ""
+    assert args == {}
+
+
+def test_eval_harness_script_is_env_only(monkeypatch):
+    import re
+
+    path, mod = _load_eval_harness()
     src = path.read_text(encoding="utf-8")
     assert "REACHY_LAN_BASE_URL" in src
     assert "REACHY_LAN_LLM_URL" in src or "LOCAL_LLM_URL" in src
@@ -242,9 +275,6 @@ def test_eval_harness_script_is_env_only(monkeypatch):
         "REACHY_LAN_LLM_URL", "LOCAL_LLM_URL",
     ):
         monkeypatch.delenv(name, raising=False)
-    spec = importlib.util.spec_from_file_location("eval_tool_index", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
     utterance = "Set your idle sleep time to 5 minutes"
     assert any(c["utterance"] == utterance for c in mod.CASES)
     idle = next(c for c in mod.CASES if c["utterance"] == utterance)

@@ -26,8 +26,6 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 
 CASES: list[dict[str, Any]] = [
     {
@@ -126,9 +124,11 @@ def chosen_call(response: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         name = str(fn.get("name") or "")
         return name, _parse_args(fn.get("arguments"))
     first = calls[0] or {}
-    fn = first.get("function") or first
-    name = str(fn.get("name") or first.get("name") or "")
-    return name, _parse_args(fn.get("arguments") or first.get("arguments"))
+    raw_fn = first.get("function")
+    fn = raw_fn if isinstance(raw_fn, dict) else first
+    name = str((fn.get("name") if isinstance(fn, dict) else None) or "")
+    args_raw = fn.get("arguments") if isinstance(fn, dict) else None
+    return name, _parse_args(args_raw)
 
 
 def _parse_args(raw: Any) -> dict[str, Any]:
@@ -231,7 +231,15 @@ def _post(url: str, payload: dict[str, Any], key: str) -> dict[str, Any]:
         raise RuntimeError(f"request failed: {exc.reason}") from exc
 
 
+def _with_repo_on_path() -> None:
+    """Put the repo on sys.path only for a live CLI run, never at import."""
+    root = str(ROOT)
+    if root not in sys.path:
+        sys.path.append(root)
+
+
 def main(argv: list[str] | None = None) -> int:
+    _with_repo_on_path()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--dry-run",
