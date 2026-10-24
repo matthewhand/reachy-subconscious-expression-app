@@ -191,7 +191,7 @@ the separate `MicroExpressionEmitter`, not the expression LLM.
 For the full interactive visual architecture diagram covering all threads,
 audio paths, vision pipelines, hardware actuators, and motor exclusivity rules,
 see [docs/ARCHITECTURE.html](docs/ARCHITECTURE.html) (or view live in the WebUI
-at [`/static/architecture.html`](http://10.0.0.39:8082/static/architecture.html)).
+at [`/static/architecture.html`](/static/architecture.html)).
 
 ## What's tested
 
@@ -199,8 +199,8 @@ at [`/static/architecture.html`](http://10.0.0.39:8082/static/architecture.html)
 Green is an **on-device** claim; a fresh off-robot venv is not hermetic
 (vendor conv tree, wakeword ONNX, cv2, meshes). The WebUI is real
 (open in Chrome and click around). The MCP / Home Assistant / Hermes
-paths have been live-verified end-to-end against a real HA at
-10.0.0.111. HF router / LiteLLM classify need the on-device tokens.
+paths have been live-verified end-to-end against a real Home Assistant.
+HF router / LiteLLM classify need the on-device tokens.
 
 For the **system architecture** (complete SVG topology of guardian, conscious,
 subconscious, and guard patrol threads, dual audio stacks, tools, and hardware

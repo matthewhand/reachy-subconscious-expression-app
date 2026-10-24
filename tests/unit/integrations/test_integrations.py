@@ -801,7 +801,7 @@ def enforce_auth(monkeypatch):
 @pytest.fixture
 def lan_client():
     """Non-loopback client IP so the loopback bypass doesn't short-circuit auth."""
-    return TestClient(server.app, client=("10.0.0.5", 12345))
+    return TestClient(server.app, client=("192.0.2.5", 12345))
 
 
 def test_secret_route_requires_admin_tier(enforce_auth, lan_client, tmp_path, monkeypatch):

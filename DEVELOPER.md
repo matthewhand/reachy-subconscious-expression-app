@@ -42,6 +42,13 @@ Prefer env overrides in tests (`monkeypatch.setenv` **before** first resolve, or
 Do not use the `auxiliary` alias, and do not use `gemini-3.1-flash-lite`
 (20–33 s stall).
 
+## Env overlay
+Committed placeholders: `.env.example`. The live robot `.env` is not in git.
+LAN-only services (HA, Hermes, F5, MQTT, remote STT/TTS, diarize) stay unset
+until configured — no private IPs in the tree. OpenAI-compatible cloud
+defaults to `https://api.openai.com/v1`; lan/device scopes fail closed if
+the LAN proxy URL is missing.
+
 ## Processing scope
 `processing_scope` in user-settings (`device` / `lan` / `cloud`, default
 `cloud`). Central resolver: `core/processing_scope.py`. See

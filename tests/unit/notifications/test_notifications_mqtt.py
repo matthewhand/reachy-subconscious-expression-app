@@ -1,6 +1,6 @@
 """M20.5 — MQTT-backed notification queue. Tested with a fake paho client
 so we don't need a live broker. Live HA-broker integration is a user-side
-config step (MQTT_HOST=homeassistant.local etc.)."""
+config step (MQTT_HOST=<mqtt-host> etc.)."""
 
 from __future__ import annotations
 
@@ -64,6 +64,11 @@ class _FakeMQTTClient:
     def deliver_message(self, topic, payload):
         if self.on_message:
             self.on_message(self, None, _FakeMessage(topic, payload))
+
+
+@pytest.fixture(autouse=True)
+def _mqtt_host(monkeypatch):
+    monkeypatch.setenv("MQTT_HOST", "test-broker.example")
 
 
 @pytest.fixture

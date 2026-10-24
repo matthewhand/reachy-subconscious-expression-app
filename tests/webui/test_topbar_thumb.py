@@ -249,7 +249,7 @@ def test_auth_refusal_parity_lan_client_enforce(monkeypatch, path):
     monkeypatch.setenv("REACHY_AUTH_MODE", "enforce")
     monkeypatch.setenv("REACHY_TOKEN", "fam-token-m94")
     GuardGallery().save(FAKE_JPEG, ts=1.0)
-    lan = TestClient(server.app, client=("10.0.0.5", 12345))
+    lan = TestClient(server.app, client=("192.0.2.5", 12345))
 
     r = lan.get(path, follow_redirects=False)
     assert r.status_code == 401                       # refused without token

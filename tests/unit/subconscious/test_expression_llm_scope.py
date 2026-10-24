@@ -28,7 +28,7 @@ def _isolate(tmp_path, monkeypatch):
 
 
 def test_hf_llm_uses_lan_proxy_instead_of_skipping(monkeypatch):
-    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
     ps.set_scope("lan")
     calls = []
@@ -45,7 +45,7 @@ def test_hf_llm_uses_lan_proxy_instead_of_skipping(monkeypatch):
     assert d.intent == "calm"
     assert calls and calls[0][0] == "lan"
     assert calls[0][1] == "lan"
-    assert "litellm.local" in calls[0][2]
+    assert "litellm.lan" in calls[0][2]
 
 
 def test_hf_llm_uses_device_endpoint(monkeypatch):
@@ -67,7 +67,7 @@ def test_hf_llm_exception_under_lan_does_not_call_cloud(monkeypatch):
     import sys
     import types
 
-    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
     ps.set_scope("lan")
     posted = []
@@ -135,7 +135,7 @@ def test_hf_llm_skips_device_when_unconfigured(monkeypatch):
 
 
 def test_instructor_llm_lan_does_not_require_cloud(monkeypatch):
-    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
     ps.set_scope("lan")
     called = []

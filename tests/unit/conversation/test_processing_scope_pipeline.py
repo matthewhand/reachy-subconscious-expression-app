@@ -170,7 +170,7 @@ async def test_device_scope_llm_does_not_open_sockets(lp, monkeypatch):
 @pytest.mark.asyncio
 async def test_lan_scope_posts_proxy_alias_not_cloud_fallback(lp, monkeypatch):
     ps.set_scope("lan")
-    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3.8-27b")
     monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
@@ -195,7 +195,7 @@ async def test_lan_scope_posts_proxy_alias_not_cloud_fallback(lp, monkeypatch):
     urls = [u for u, _ in seen]
     assert "gemini-3.5-flash-lite" not in models
     assert "lan" in models
-    assert any("litellm.local" in (u or "") for u in urls)
+    assert any("litellm.lan" in (u or "") for u in urls)
 
 
 def _install_device_tool_specs(core, extras_names=None):
@@ -225,7 +225,7 @@ async def test_device_request_has_fewer_tools_and_smaller_prompt(lp, monkeypatch
     try:
         monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
         monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
-        monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+        monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.lan:8000/v1")
         monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3.8-27b")
         ps.set_scope("cloud")
         h = _handler(lp)
@@ -330,7 +330,7 @@ async def test_device_sleep_words_still_go_to_llm(lp, monkeypatch):
 @pytest.mark.asyncio
 async def test_lan_stt_prefers_proxy_then_onboard(lp, monkeypatch):
     ps.set_scope("lan")
-    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-lan")
     h = _handler(lp)
     posts = []
@@ -351,7 +351,7 @@ async def test_lan_stt_prefers_proxy_then_onboard(lp, monkeypatch):
 
     monkeypatch.setattr(h, "_transcribe_onboard", local)
     text = await h._transcribe_audio(h._pcm_to_wav(b"\x00\x40" * 1600))
-    assert posts and "litellm.local" in posts[0][0]
+    assert posts and "litellm.lan" in posts[0][0]
     assert posts[0][1] == "moss-lan"
     assert onboard == ["onboard"]
     assert "[S01]" in text or "hello" in text
@@ -361,10 +361,10 @@ async def test_lan_stt_prefers_proxy_then_onboard(lp, monkeypatch):
 async def test_lan_stt_proxy_key_only_on_proxy_post(lp, monkeypatch):
     """PR #168 review: the proxy key is not sent to a non-proxy STT URL."""
     ps.set_scope("lan")
-    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-lan")
     monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-test-key")
-    monkeypatch.setenv("LOCAL_STT_URL", "http://stt-box.local:9000/v1/audio/transcriptions")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://stt-box.lan:9000/v1/audio/transcriptions")
     h = _handler(lp)
     posts = []
 
@@ -382,8 +382,8 @@ async def test_lan_stt_proxy_key_only_on_proxy_post(lp, monkeypatch):
 
     monkeypatch.setattr(h, "_transcribe_onboard", local)
     await h._transcribe_audio(h._pcm_to_wav(b"\x00\x40" * 1600))
-    proxy = [a for u, a in posts if "litellm.local" in u]
-    other = [a for u, a in posts if "stt-box.local" in u]
+    proxy = [a for u, a in posts if "litellm.lan" in u]
+    other = [a for u, a in posts if "stt-box.lan" in u]
     assert proxy == ["Bearer proxy-test-key"]
     assert other and all(a != "Bearer proxy-test-key" for a in other)
 
@@ -401,7 +401,7 @@ async def test_device_first_content_timeout_is_longer(lp, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_lan_device_fallback_uses_device_first_content(lp, monkeypatch):
-    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
     monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8091/v1")
     monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
@@ -422,7 +422,7 @@ async def test_lan_device_fallback_uses_device_first_content(lp, monkeypatch):
 
         def stream(self, method, url, **kwargs):
             seen.append(url)
-            if "litellm.local" in str(url):
+            if "litellm.lan" in str(url):
                 raise lp.httpx.ConnectError("proxy down")
             return _FakeLLM()
 
@@ -447,7 +447,7 @@ async def test_lan_device_fallback_uses_device_first_content(lp, monkeypatch):
 @pytest.mark.asyncio
 async def test_chat_targets_exception_under_lan_sends_no_cloud_request(lp, monkeypatch, caplog):
     ps.set_scope("lan")
-    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "groq-gpt-oss-120b")
     monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
@@ -488,7 +488,7 @@ async def test_chat_targets_exception_under_lan_sends_no_cloud_request(lp, monke
 @pytest.mark.asyncio
 async def test_lan_normal_path_only_bonsai_then_device_qwen(lp, monkeypatch, caplog):
     ps.set_scope("lan")
-    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
     monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
     monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8091/v1")
@@ -504,7 +504,7 @@ async def test_lan_normal_path_only_bonsai_then_device_qwen(lp, monkeypatch, cap
         def stream(self, method, url, **kwargs):
             model = (kwargs.get("json") or {}).get("model")
             seen.append((str(url), model))
-            if "litellm.local" in str(url):
+            if "litellm.lan" in str(url):
                 raise lp.httpx.ConnectError("proxy down")
             return _FakeLLM()
 
@@ -546,7 +546,7 @@ async def test_guard_refuses_lan_destination_with_groq_model(lp, monkeypatch, ca
     def planted():
         return [ps.ServiceTarget(
             "chat_llm", "lan",
-            "http://litellm.local:8000/v1/chat/completions",
+            "http://litellm.lan:8000/v1/chat/completions",
             "groq-gpt-oss-120b",
         )]
 
@@ -604,7 +604,7 @@ async def test_guard_refuse_clears_deferred_mode_writes(lp, monkeypatch):
     def planted():
         return [ps.ServiceTarget(
             "chat_llm", "lan",
-            "http://litellm.local:8000/v1/chat/completions",
+            "http://litellm.lan:8000/v1/chat/completions",
             "groq-gpt-oss-120b",
         )]
 
@@ -639,7 +639,7 @@ def test_is_last_model_try_empty_is_false(lp):
 @pytest.mark.asyncio
 async def test_cloud_chat_does_not_send_proxy_key(lp, monkeypatch):
     ps.set_scope("cloud")
-    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-secret-token")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
     monkeypatch.setenv("LOCAL_LLM_URL", "https://api.openai.com/v1")

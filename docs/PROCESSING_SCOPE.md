@@ -39,7 +39,7 @@ Set a base URL with any one of:
 - `REACHY_LAN_PROXY_URL`
 - `REACHY_LAN_LLM_URL`
 
-Example shape: `http://<proxy-host>.local:8000/v1`
+Example shape: `http://<lan-proxy-host>:8000/v1`
 
 | Env | Role |
 |---|---|

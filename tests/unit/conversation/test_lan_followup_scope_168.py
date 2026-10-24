@@ -27,7 +27,7 @@ from test_tool_followup_151 import (  # noqa: E402  (same dir on sys.path)
 )
 
 LP = "reachy_subconscious_expression_app.conversation.local_pipeline"
-PROXY = "http://litellm.local:8000/v1"
+PROXY = "http://litellm.lan:8000/v1"
 DEVICE = "http://localhost:8091/v1"
 
 
@@ -90,7 +90,7 @@ async def test_lan_followup_uses_proxy_url_when_local_llm_url_unset(
     assert len(calls) >= 2, calls
     first_url, _ = calls[0]
     follow_url, follow = calls[1]
-    assert first_url.startswith("http://litellm.local:8000/v1")
+    assert first_url.startswith("http://litellm.lan:8000/v1")
     assert follow_url == first_url
     assert follow.get("model") == "bonsai-local"
     assert follow.get("tool_choice") == "none"
@@ -103,7 +103,7 @@ async def test_device_followup_stays_on_device_endpoint(
     monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
     monkeypatch.setenv("REACHY_DEVICE_LLM_TOOLS", "report_settings")
     # A private-looking LOCAL_LLM_URL must not receive the device follow-up.
-    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "cloud-backed-model")
     ps.set_scope("device")
     calls = await _run(lp, tmp_path, monkeypatch)

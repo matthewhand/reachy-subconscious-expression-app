@@ -572,6 +572,12 @@ def reset_default_queue():
     _reset_default_queue_for_testing()
 
 
+def test_mqtt_host_unset_is_empty(monkeypatch):
+    from reachy_subconscious_expression_app.notifications import mqtt
+    monkeypatch.delenv("MQTT_HOST", raising=False)
+    assert mqtt.mqtt_host() == ""
+
+
 def test_default_queue_uses_jsonl_when_mqtt_host_unset(
     monkeypatch, reset_default_queue
 ):
@@ -597,7 +603,7 @@ def test_default_queue_picks_mqtt_when_host_set_and_connect_succeeds(
     from reachy_subconscious_expression_app.notifications import mqtt
     from reachy_subconscious_expression_app.notifications import default_queue
 
-    monkeypatch.setenv("MQTT_HOST", "test-broker.local")
+    monkeypatch.setenv("MQTT_HOST", "test-broker.example")
 
     # Patch connect() to a no-op success — avoids any real network.
     monkeypatch.setattr(

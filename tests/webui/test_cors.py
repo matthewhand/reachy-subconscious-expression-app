@@ -42,19 +42,19 @@ def test_no_cors_header_for_unconfigured_origin(make_client):
 
 
 def test_whitelisted_origin_gets_cors_header(make_client):
-    client = make_client("http://homeassistant.local:8123")
+    client = make_client("http://ha.example:8123")
     r = client.get(
         "/health",
-        headers={"Origin": "http://homeassistant.local:8123"},
+        headers={"Origin": "http://ha.example:8123"},
     )
     assert r.status_code == 200
     aco = r.headers.get("access-control-allow-origin")
-    assert aco == "http://homeassistant.local:8123"
+    assert aco == "http://ha.example:8123"
 
 
 def test_non_whitelisted_origin_blocked_even_with_other_whitelist(make_client):
     """One origin whitelisted, a different one should still get nothing."""
-    client = make_client("http://homeassistant.local:8123")
+    client = make_client("http://ha.example:8123")
     r = client.get("/health", headers={"Origin": "http://evil.example.com"})
     assert r.status_code == 200
     assert "access-control-allow-origin" not in {h.lower() for h in r.headers}
@@ -63,30 +63,30 @@ def test_non_whitelisted_origin_blocked_even_with_other_whitelist(make_client):
 def test_preflight_options_204_for_whitelisted(make_client):
     """OPTIONS preflight from a whitelisted origin returns 200/204 with
     the Allow-Methods + Allow-Origin headers set."""
-    client = make_client("http://homeassistant.local:8123")
+    client = make_client("http://ha.example:8123")
     r = client.options(
         "/notify",
         headers={
-            "Origin": "http://homeassistant.local:8123",
+            "Origin": "http://ha.example:8123",
             "Access-Control-Request-Method": "POST",
             "Access-Control-Request-Headers": "content-type",
         },
     )
     assert r.status_code in (200, 204)
-    assert r.headers.get("access-control-allow-origin") == "http://homeassistant.local:8123"
+    assert r.headers.get("access-control-allow-origin") == "http://ha.example:8123"
     methods = (r.headers.get("access-control-allow-methods") or "").upper()
     assert "POST" in methods
 
 
 def test_comma_separated_origins(make_client):
-    client = make_client("http://homeassistant.local:8123,http://homeassistant.local")
+    client = make_client("http://ha.example:8123,http://ha.example")
     r1 = client.get(
         "/health",
-        headers={"Origin": "http://homeassistant.local"},
+        headers={"Origin": "http://ha.example"},
     )
-    assert r1.headers.get("access-control-allow-origin") == "http://homeassistant.local"
+    assert r1.headers.get("access-control-allow-origin") == "http://ha.example"
     r2 = client.get(
         "/health",
-        headers={"Origin": "http://homeassistant.local:8123"},
+        headers={"Origin": "http://ha.example:8123"},
     )
-    assert r2.headers.get("access-control-allow-origin") == "http://homeassistant.local:8123"
+    assert r2.headers.get("access-control-allow-origin") == "http://ha.example:8123"

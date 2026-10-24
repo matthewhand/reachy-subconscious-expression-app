@@ -62,99 +62,144 @@ class ServiceTracker:
         return cls._instance
 
     def reload_definitions(self) -> None:
-        """Scan environment and register known services."""
+        """Register only services that have a configured endpoint.
+
+        LAN-only rows stay off the status page when their env is unset.
+        The on-robot daemon is always listed (loopback / systemd).
+        """
+        wanted: list[str] = []
+
+        def _url(*names: str) -> str:
+            for name in names:
+                v = (os.environ.get(name) or "").strip()
+                if v:
+                    return v
+            return ""
+
         # 1. Network TTS
         from ..tts.engines import resolve_network_env, NETWORK_URL_ENV, NETWORK_MODEL_ENV
-        tts_url = resolve_network_env(NETWORK_URL_ENV) or "http://10.0.0.36:18080/v1"
+        tts_url = (resolve_network_env(NETWORK_URL_ENV) or "").strip() or _url("LOCAL_TTS_URL")
         from ..tts.network_config import normalize_tts_model
         tts_model = normalize_tts_model(resolve_network_env(NETWORK_MODEL_ENV))
-        self._register(
-            "network_tts",
-            "Network TTS (Breeze)",
-            "tts",
-            tts_url,
-            f"Model: {tts_model}",
-        )
+        if tts_url:
+            self._register(
+                "network_tts",
+                "Network TTS (Breeze)",
+                "tts",
+                tts_url,
+                f"Model: {tts_model}",
+            )
+            wanted.append("network_tts")
+        else:
+            log.info("service_tracker: network_tts not configured; skip")
 
-        # 2. Local Secondary AudioHub (AMD)
-        self._register(
-            "audiohub_amd",
-            "AudioHub Node (AMD 10.0.0.30)",
-            "tts",
-            "http://10.0.0.30:18080/v1",
-            "Model: breeze / pocket-tts",
-        )
+        # 2. Optional second AudioHub node
+        audiohub_url = _url("REACHY_AUDIOHUB_URL")
+        if audiohub_url:
+            self._register(
+                "audiohub_amd",
+                "AudioHub Node",
+                "tts",
+                audiohub_url,
+                "Model: breeze / pocket-tts",
+            )
+            wanted.append("audiohub_amd")
 
-        # 3. Local STT (model-derived label; no LAN hosts in the default)
+        # 3. Local STT
         from ..conversation import remote_stt
-        stt_url = (
-            os.environ.get("LOCAL_STT_URL")
-            or os.environ.get("LOCAL_STT_PRIMARY")
-            or "http://stt.example:9002/v1"
-        )
-        stt_label = remote_stt.display_stt_label(remote_stt.primary_label())
-        self._register(
-            "local_stt",
-            f"Speech-to-Text ({stt_label})",
-            "stt",
-            stt_url,
-            f"{stt_label} endpoint",
-        )
+        from . import processing_scope as _ps
+        stt_url = _url("LOCAL_STT_URL", "LOCAL_STT_PRIMARY")
+        if not stt_url:
+            lan = _ps.lan_base_url()
+            if lan and (os.environ.get(_ps.LAN_STT_MODEL_ENV) or "").strip():
+                stt_url = _ps.transcriptions_url(lan)
+        if stt_url:
+            stt_label = remote_stt.display_stt_label(remote_stt.primary_label())
+            self._register(
+                "local_stt",
+                f"Speech-to-Text ({stt_label})",
+                "stt",
+                stt_url,
+                f"{stt_label} endpoint",
+            )
+            wanted.append("local_stt")
+        else:
+            log.info("service_tracker: local_stt not configured; skip")
 
         # 4. LLM Backend / LiteLLM Proxy
-        llm_url = os.environ.get("OPENAI_BASE_URL") or os.environ.get("LOCAL_LLM_URL") or "http://10.0.0.30:8000/v1"
-        llm_model = os.environ.get("LOCAL_LLM_MODEL", "qwen3.8-27b")
-        self._register(
-            "litellm_proxy",
-            "LLM Proxy (LiteLLM)",
-            "llm",
-            llm_url,
-            f"Model: {llm_model}",
-        )
+        llm_url = _url("OPENAI_BASE_URL", "LOCAL_LLM_URL") or (_ps.lan_base_url() or "")
+        llm_model = os.environ.get("LOCAL_LLM_MODEL") or os.environ.get("REACHY_LAN_LLM_MODEL") or ""
+        if llm_url:
+            self._register(
+                "litellm_proxy",
+                "LLM Proxy (LiteLLM)",
+                "llm",
+                llm_url,
+                f"Model: {llm_model or 'configured'}",
+            )
+            wanted.append("litellm_proxy")
+        else:
+            log.info("service_tracker: litellm_proxy not configured; skip")
 
         # 5. Vision LLM
-        v_url = os.environ.get("VISION_LLM_URL", "http://10.0.0.30:8000/v1")
-        v_model = os.environ.get("VISION_LLM_MODEL", "auxiliary")
-        v_enabled = os.environ.get("VISION_LLM_ENABLED", "off")
-        self._register(
-            "vision_llm",
-            "Vision LLM (Guard DeepPass)",
-            "vision",
-            v_url,
-            f"Model: {v_model} (Enabled: {v_enabled})",
-        )
+        v_url = _url("VISION_LLM_URL")
+        if v_url:
+            v_model = os.environ.get("VISION_LLM_MODEL", "auxiliary")
+            v_enabled = os.environ.get("VISION_LLM_ENABLED", "off")
+            self._register(
+                "vision_llm",
+                "Vision LLM (Guard DeepPass)",
+                "vision",
+                v_url,
+                f"Model: {v_model} (Enabled: {v_enabled})",
+            )
+            wanted.append("vision_llm")
+        else:
+            log.info("service_tracker: vision_llm not configured; skip")
 
         # 6. Home Assistant
-        ha_url = os.environ.get("HA_URL", "http://10.0.0.111:8123")
-        self._register(
-            "home_assistant",
-            "Home Assistant (IoT)",
-            "iot",
-            ha_url,
-            "REST API integration",
-        )
+        ha_url = _url("HA_URL")
+        if ha_url:
+            self._register(
+                "home_assistant",
+                "Home Assistant (IoT)",
+                "iot",
+                ha_url,
+                "REST API integration",
+            )
+            wanted.append("home_assistant")
+        else:
+            log.info("service_tracker: home_assistant not configured; skip")
 
         # 7. Primary Hermes Core MCP
-        hermes_url = os.environ.get("HERMES_CORE_URL", "http://10.0.0.30:8642")
-        self._register(
-            "hermes_core",
-            "Hermes Core MCP Toolbox",
-            "agent",
-            hermes_url,
-            "10 MCP Servers Toolbox",
-        )
+        hermes_url = _url("HERMES_CORE_URL", "HERMES_URL")
+        if hermes_url:
+            self._register(
+                "hermes_core",
+                "Hermes Core MCP Toolbox",
+                "agent",
+                hermes_url,
+                "10 MCP Servers Toolbox",
+            )
+            wanted.append("hermes_core")
+        else:
+            log.info("service_tracker: hermes_core not configured; skip")
 
         # 8. Secondary Hermes
-        hermes_sec_url = os.environ.get("HERMES_SECONDARY_URL", "http://10.0.0.36:8642")
-        self._register(
-            "hermes_secondary",
-            "Hermes Auxiliary Agent",
-            "agent",
-            hermes_sec_url,
-            "DevOps / Auxiliary instance",
-        )
+        hermes_sec_url = _url("HERMES_SECONDARY_URL")
+        if hermes_sec_url:
+            self._register(
+                "hermes_secondary",
+                "Hermes Auxiliary Agent",
+                "agent",
+                hermes_sec_url,
+                "DevOps / Auxiliary instance",
+            )
+            wanted.append("hermes_secondary")
+        else:
+            log.info("service_tracker: hermes_secondary not configured; skip")
 
-        # 9. Hardware: Reachy Mini Daemon
+        # 9. Hardware: Reachy Mini Daemon (always listed — on-robot)
         self._register(
             "reachy_daemon",
             "Reachy Mini Daemon",
@@ -162,6 +207,11 @@ class ServiceTracker:
             "systemd:reachy-mini-daemon.service",
             "Motor controller & hardware abstraction layer",
         )
+        wanted.append("reachy_daemon")
+
+        for sid in list(self._services):
+            if sid not in wanted:
+                del self._services[sid]
 
     def _register(self, s_id: str, name: str, cat: str, endpoint: str, details: str) -> None:
         if s_id not in self._services:
