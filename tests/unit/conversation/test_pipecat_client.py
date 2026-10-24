@@ -17,6 +17,7 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv(vm.URL_ENV, raising=False)
     monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_ALLOW_CLOUD", raising=False)
     us._cache["key"] = None
     us._cache["data"] = {}
     pc.reset_for_tests()
@@ -262,4 +263,128 @@ async def test_handshake_without_remote_sdp_is_not_ready(monkeypatch):
         await asyncio.sleep(0.01)
     assert client.ready is False
     assert client.state == "disconnected"
+    await client.close()
+
+
+def test_mic_chunks_larger_than_960_are_not_truncated():
+    """16 kHz frames longer than 20 ms must upsample fully, not clip to 960."""
+    import numpy as np
+
+    samples = np.arange(640, dtype=np.int16)  # 40 ms @ 16 kHz
+    frames, leftover = pc.pcm16_16k_to_48k_frames(samples.tobytes())
+    total = sum(int(f.size) for f in frames) + int(leftover.size)
+    assert total == 640 * 3
+    assert all(int(f.size) == 960 for f in frames)
+
+
+@pytest.mark.asyncio
+async def test_handshake_uses_one_audio_sender_and_sends_ice(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    ps.set_scope("lan")
+
+    patch_bodies: list[dict] = []
+
+    class _Resp:
+        def __init__(self, status, payload):
+            self.status_code = status
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, **k):
+            return _Resp(200, {"status": "ready", "transports": ["webrtc"]})
+
+        async def post(self, url, **k):
+            if str(url).endswith("/start"):
+                return _Resp(200, {"sessionId": "sess-1"})
+            return _Resp(200, {"sdp": "v=0", "type": "answer", "pc_id": "pc-1"})
+
+        async def patch(self, url, **k):
+            patch_bodies.append(k.get("json") or {})
+            return _Resp(200, {"status": "success"})
+
+    class _FakePC:
+        def __init__(self):
+            self.localDescription = type("D", (), {"sdp": "v=0", "type": "offer"})()
+            self._handlers = {}
+            self.track_calls = 0
+            self.transceiver_calls = []
+
+        def addTransceiver(self, *a, **k):
+            self.transceiver_calls.append((a, k))
+            return None
+
+        def addTrack(self, *a, **k):
+            self.track_calls += 1
+            return None
+
+        def on(self, name):
+            def deco(fn):
+                self._handlers[name] = fn
+                return fn
+            return deco
+
+        async def createOffer(self):
+            return self.localDescription
+
+        async def setLocalDescription(self, desc):
+            self.localDescription = desc
+            handler = self._handlers.get("icecandidate")
+            if handler is not None:
+                cand = type("C", (), {
+                    "candidate": "candidate:1 1 UDP 2130706431 127.0.0.1 9 typ host",
+                    "sdpMid": "0",
+                    "sdpMLineIndex": 0,
+                })()
+                maybe = handler(cand)
+                if hasattr(maybe, "__await__"):
+                    await maybe
+                maybe = handler(None)
+                if hasattr(maybe, "__await__"):
+                    await maybe
+
+        async def setRemoteDescription(self, desc):
+            self.remoteDescription = desc
+
+        async def close(self):
+            return None
+
+    fake = _FakePC()
+    monkeypatch.setattr(pc.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(pc, "_new_peer_connection", lambda ice=None: fake)
+    monkeypatch.setattr(pc, "_new_mic_track", lambda q: object())
+    monkeypatch.setattr(pc, "aiortc_available", lambda: True)
+
+    client = pc.PipecatClient()
+    await client.ensure_running()
+    import asyncio
+    for _ in range(50):
+        if client.ready:
+            break
+        await asyncio.sleep(0.01)
+    assert client.ready
+    # One audio m-line: either addTrack *or* addTransceiver(track), not both.
+    used_track = fake.track_calls > 0
+    used_tr = bool(fake.transceiver_calls)
+    assert used_track ^ used_tr or (
+        used_tr and fake.track_calls == 0
+    )
+    assert not (fake.track_calls and fake.transceiver_calls)
+    assert patch_bodies
+    cands = patch_bodies[0].get("candidates") or []
+    assert cands, "ICE PATCH must send gathered candidates, not []"
+    assert cands[0].get("candidate")
     await client.close()
