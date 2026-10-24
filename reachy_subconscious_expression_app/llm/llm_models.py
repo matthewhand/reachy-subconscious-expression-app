@@ -244,17 +244,19 @@ def analysis_client(model: str | None = None, timeout_s: float = 20.0,
     When mode is 'md_json', uses instructor.from_openai(..., mode=instructor.Mode.MD_JSON).
     When mode is 'tools', uses instructor.from_openai(..., mode=instructor.Mode.TOOLS).
     """
-    import instructor
-    from openai import OpenAI
-
     ep = analysis_endpoint()
     base_url = ep["base_url"]
     api_key = ep["api_key"]
     chosen_model = model or ep["model"]
     mode = ep["mode"]
 
+    if not base_url:
+        raise ValueError("No LLM base URL configured (fail closed)")
     if not api_key:
         raise ValueError("No API key available for analysis endpoint")
+
+    import instructor
+    from openai import OpenAI
 
     retry_kw = {} if max_retries is None else {"max_retries": max(0, int(max_retries))}
     if mode == "md_json":

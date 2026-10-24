@@ -436,3 +436,22 @@ def test_analysis_client_cloud_no_token_raises(monkeypatch, tmp_path):
 
     with pytest.raises(ValueError, match="No API key available"):
         llm_models.analysis_client()
+
+
+def test_analysis_client_fail_closed_empty_url_raises(monkeypatch, tmp_path):
+    """LAN scope + key but no URL must not construct OpenAI(base_url='')."""
+    _isolate_scope(monkeypatch, tmp_path, "lan")
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.delenv("LOCAL_LLM_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_BASE_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_PROXY_URL", raising=False)
+    monkeypatch.delenv("REACHY_LAN_LLM_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    def _boom(*_a, **_k):
+        raise AssertionError("OpenAI client must not be built when fail-closed")
+
+    monkeypatch.setattr("openai.OpenAI", _boom)
+    with pytest.raises(ValueError, match="No LLM base URL configured"):
+        llm_models.analysis_client()

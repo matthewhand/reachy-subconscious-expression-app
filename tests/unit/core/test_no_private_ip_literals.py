@@ -18,11 +18,15 @@ PRIVATE_IP = re.compile(
     r"|172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})\b"
 )
 
-# A hostname label followed by the mDNS / LAN TLD. Does not match
-# ``~/.local/`` XDG paths (slash before the TLD) or a bare ``.local``
-# suffix check in classifier code.
+# A DNS label plus the mDNS TLD. Built from parts so this file never
+# contains a hostname literal the scanner would flag on itself.
+# ``~/.local/`` XDG paths have a slash immediately before the TLD (no
+# label) and are not a match. Classifier snippets such as
+# ``endswith(".local")`` are also a bare TLD, not a hostname.
+_MDNS_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_MDNS_TLD = "local"
 LAN_HOSTNAME = re.compile(
-    r"(?<![/\w])[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.local\b"
+    rf"\b{_MDNS_LABEL}" + re.escape("." + _MDNS_TLD) + r"\b"
 )
 
 HOME_POLLEN = re.compile("/" + "home" + "/" + "pollen")
@@ -31,6 +35,11 @@ REPO = Path(__file__).resolve().parents[3]
 
 # Documentation that names RFC1918 ranges on purpose. None today.
 RFC_DOC_PATHS: frozenset[str] = frozenset()
+
+# Files allowed to mention an mDNS hostname (this scanner describes the rule).
+ALLOWED_LAN_HOSTNAME_PATHS: frozenset[str] = frozenset({
+    "tests/unit/core/test_no_private_ip_literals.py",
+})
 
 # Home-path leftovers already documented. This PR does not grow that set.
 # The home-path scan stays limited to app/tests/docs/deploy (the previous
@@ -86,7 +95,7 @@ def test_tracked_files_have_no_private_ip_or_lan_hostname_literals():
             continue
         if PRIVATE_IP.search(text) and rel not in RFC_DOC_PATHS:
             bad_ip.append(rel)
-        if LAN_HOSTNAME.search(text):
+        if LAN_HOSTNAME.search(text) and rel not in ALLOWED_LAN_HOSTNAME_PATHS:
             bad_host.append(rel)
         if (
             any(rel.startswith(p) for p in HOME_SCAN_PREFIXES)
@@ -98,7 +107,7 @@ def test_tracked_files_have_no_private_ip_or_lan_hostname_literals():
         "private IP literals (RFC1918) in tracked files: " + ", ".join(bad_ip[:12])
     )
     assert bad_host == [], (
-        "LAN .local hostnames in tracked files: " + ", ".join(bad_host[:12])
+        "LAN mDNS hostnames in tracked files: " + ", ".join(bad_host[:12])
     )
     assert bad_home == [], f"device home paths in {bad_home[:8]}"
 
@@ -130,3 +139,16 @@ def test_example_llama_server_unit_uses_default_port():
         encoding="utf-8")
     assert "--port 8091" in text
     assert "--port 8080" not in text
+
+
+def test_lan_hostname_regex_matches_mdns_hosts_not_xdg_paths():
+    tld = _MDNS_TLD
+    assert LAN_HOSTNAME.search("http://printer." + tld + ":80")
+    assert LAN_HOSTNAME.search("Home-Assistant." + tld)
+    assert not LAN_HOSTNAME.search("~/.local/state/reachy/")
+    assert not LAN_HOSTNAME.search('host.endswith(".' + tld + '")')
+    assert not LAN_HOSTNAME.search("localhost")
+    assert not LAN_HOSTNAME.search("proxy.lan")
+    assert not LAN_HOSTNAME.search("local_pipeline")
+    self_rel = "tests/unit/core/test_no_private_ip_literals.py"
+    assert self_rel in ALLOWED_LAN_HOSTNAME_PATHS
