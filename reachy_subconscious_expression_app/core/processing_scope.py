@@ -89,6 +89,7 @@ DEVICE_TOOL_ALIASES = {
 }
 DEVICE_CHAT_INSTRUCTIONS = (
     "You are Reachy. One short spoken sentence. "
+    "Reply in plain spoken sentences, no markdown, lists, emoji or code. "
     "Call a tool only to sleep or set volume."
 )
 # Wake-word ``stop`` exists but its conversation hook is still unwired

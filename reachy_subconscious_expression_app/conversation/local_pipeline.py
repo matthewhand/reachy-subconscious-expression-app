@@ -43,6 +43,11 @@ from reachy_mini_conversation_app.tools.core_tools import ToolDependencies
 
 from ..tts.network_config import normalize_tts_model, speech_url
 from ..tts.speech_target import F5Health, SpeechTarget, speech_targets
+from ..tts.speech_text import (
+    SpeechTextSanitizer,
+    looks_like_json_blob,
+    prepare_speech_text,
+)
 from ..wakewords import pipeline_map
 
 
@@ -74,18 +79,8 @@ except Exception:  # pragma: no cover - keeps the pipeline importable standalone
 
 logger = logging.getLogger(__name__)
 
-# Unicode spaces (NBSP, narrow NBSP, figure/thin/hair, ideographic, …)
-# plus zero-width / soft-hyphen junk that made TTS skip words (#149).
-_UNICODE_SPACE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]")
-_STRIP_INVISIBLE = re.compile(r"[\u200b-\u200d\u2060\ufeff\u00ad]")
-_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_MULTI_SPACE = re.compile(r"[ \t]+")
 _PLAYBACK_SLACK_S = 0.3
 _PLAYBACK_WAIT_CAP_S = 10.0
-_HYPHEN_TRANSLATE = str.maketrans({
-    "\u2010": "-", "\u2011": "-", "\u2012": "-",
-    "\u2013": "-", "\u2014": "-", "\u2212": "-", "\u2043": "-",
-})
 FALLBACK_SLEEP_LINE = "Okay, going to sleep."
 FALLBACK_TOOL_LINE = "Sorry, I couldn't complete that."
 FALLBACK_THINKING_LINE = "Sorry, I'm having trouble thinking right now."
@@ -239,14 +234,8 @@ async def aclose_sse(response) -> None:
 
 
 def normalize_tts_text(text: str) -> str:
-    """Plain ASCII spaces; drop zero-width / control leftovers before TTS."""
-    t = _UNICODE_SPACE.sub(" ", text or "")
-    t = _STRIP_INVISIBLE.sub("", t)
-    t = _CTRL.sub("", t)
-    t = t.replace("\u2026", "...")
-    t = t.translate(_HYPHEN_TRANSLATE)
-    t = _MULTI_SPACE.sub(" ", t)
-    return t.strip()
+    """Sanitise speech text (markdown + unicode leftovers) before TTS."""
+    return prepare_speech_text(text)
 
 
 def merge_tool_call_delta(acc: dict, deltas) -> None:
@@ -790,6 +779,7 @@ class LocalPipelineHandler(ConversationHandler):
         # Robot-wide target (audio.cpp-hub). A wake-word pipeline may route a
         # sentence elsewhere (F5) -- see wakewords.pipeline_map / speech_target.
         self._f5_health = F5Health()
+        self._speech_sanitizer = SpeechTextSanitizer()
 
         # VAD & silence detection parameters
         self._silence_duration_s = silence_duration_s
@@ -2154,6 +2144,7 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 line = "I can't chat right now."
         if line:
+            self._reset_speech_sanitizer()
             await self._stream_tts_sentence(line)
             await self._wait_for_queued_playback()
 
@@ -2277,6 +2268,7 @@ class LocalPipelineHandler(ConversationHandler):
             overall_limit = float(stream_deadline_s)
 
         tool_acc: dict = {}
+        stream_san = SpeechTextSanitizer()
         started = time.monotonic()
         t_first_frame: float | None = None
         t_first_content: float | None = None
@@ -2396,6 +2388,17 @@ class LocalPipelineHandler(ConversationHandler):
                 if not text:
                     continue
                 await _note_content()
+                # Root leak: memory / de-dup tool JSON (is_duplicate, uuid,
+                # summary, …) must never enter the reply stream. The
+                # sanitizer also drops leftover blobs as a backstop.
+                if looks_like_json_blob(text):
+                    continue
+                # Layer 1: strip markdown as tokens arrive, before history,
+                # the web UI transcript, or sentence chunking. TTS still
+                # sanitizes again at the speak choke (layer 2).
+                text = stream_san.feed(text).text
+                if not text or looks_like_json_blob(text):
+                    continue
                 assistant_tokens.append(text)
                 for sentence in chunker.feed(text):
                     await sentence_queue.put(sentence)
@@ -2406,6 +2409,11 @@ class LocalPipelineHandler(ConversationHandler):
         finally:
             end_llm_wait()
             if not cancelled:
+                leftover = stream_san.flush().text
+                if leftover and not looks_like_json_blob(leftover):
+                    assistant_tokens.append(leftover)
+                    for sentence in chunker.feed(leftover):
+                        await sentence_queue.put(sentence)
                 remaining = chunker.flush()
                 if remaining:
                     await sentence_queue.put(remaining)
@@ -2438,6 +2446,7 @@ class LocalPipelineHandler(ConversationHandler):
         Returns True when a model answered. Failed turns are not added to
         chat history (issue #161).
         """
+        self._reset_speech_sanitizer()
         circ = get_circuit()
         if circ.is_open():
             if circ.consume_moment_line():
@@ -2716,6 +2725,7 @@ class LocalPipelineHandler(ConversationHandler):
                 from .tool_confirm import confirmation_for
                 confirm = confirmation_for(pending_tools, tool_results)
                 if confirm:
+                    confirm = prepare_speech_text(confirm)
                     assistant_tokens.append(confirm)
                     await sentence_queue.put(confirm)
                     pending_tools = []
@@ -2789,11 +2799,13 @@ class LocalPipelineHandler(ConversationHandler):
                                for c in pending_tools)
                         else FALLBACK_TOOL_LINE
                     )
+                    line = prepare_speech_text(line)
                     assistant_tokens.append(line)
                     await sentence_queue.put(line)
             elif first_deadline is not None and not assistant_tokens:
-                assistant_tokens.append(FALLBACK_THINKING_LINE)
-                await sentence_queue.put(FALLBACK_THINKING_LINE)
+                line = prepare_speech_text(FALLBACK_THINKING_LINE)
+                assistant_tokens.append(line)
+                await sentence_queue.put(line)
 
         except asyncio.CancelledError:
             _end_llm_wait()
@@ -2848,10 +2860,23 @@ class LocalPipelineHandler(ConversationHandler):
     async def _tts_worker(self, sentence_queue: asyncio.Queue[Optional[str]],
                           gen: Optional[int] = None) -> None:
         """Synthesize sentences sequentially to maintain contiguous audio ordering."""
+        self._reset_speech_sanitizer()
         while True:
             sentence = await sentence_queue.get()
             if sentence is None:
+                leftover = self._flush_speech_chunk()
                 sentence_queue.task_done()
+                if leftover and self._is_current_gen(gen):
+                    try:
+                        if gen is None:
+                            await self._stream_tts_sentence(leftover)
+                        else:
+                            await self._stream_tts_sentence(leftover, gen=gen)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        logger.error("Error synthesizing leftover sentence %r: %s",
+                                     leftover, e)
                 break
             if not self._is_current_gen(gen):
                 # Superseded by a barge-in: stop synthesising this turn.
@@ -2915,6 +2940,23 @@ class LocalPipelineHandler(ConversationHandler):
         finally:
             self._set_reply_playback(False)
 
+    def _reset_speech_sanitizer(self) -> None:
+        self._speech_sanitizer = SpeechTextSanitizer()
+
+    def _prepare_speech_chunk(self, sentence: str) -> str:
+        """Sanitize one streamed sentence, holding split markdown markers."""
+        san = getattr(self, "_speech_sanitizer", None)
+        if san is None:
+            san = SpeechTextSanitizer()
+            self._speech_sanitizer = san
+        return san.feed(sentence or "").text
+
+    def _flush_speech_chunk(self) -> str:
+        san = getattr(self, "_speech_sanitizer", None)
+        if san is None:
+            return ""
+        return san.flush().text
+
     async def _stream_tts_sentence(self, sentence: str, gen: Optional[int] = None) -> None:
         """Synthesise one sentence on the live wake-word's TTS target.
 
@@ -2924,7 +2966,7 @@ class LocalPipelineHandler(ConversationHandler):
         parks F5 for a minute, so a powered-off GPU PC costs one timeout.
         """
         sentence = remote_stt.sanitize_tts_speaker_labels(
-            normalize_tts_text(sentence))
+            normalize_tts_text(self._prepare_speech_chunk(sentence)))
         if not sentence or not is_speakable_tts_text(sentence):
             return
         await self._yield_think_filler()
