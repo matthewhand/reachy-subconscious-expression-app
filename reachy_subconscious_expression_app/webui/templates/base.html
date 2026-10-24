@@ -365,6 +365,7 @@
     volumeBusy: false,
     wsConnected: false,
     _wsEverOk: false,
+    processingScope: 'cloud',
     /* M75 — always-on top-bar e-stop. Posts the same kill_motors verb the
        signals-tab button uses; the guardian executes it on the motor owner
        thread (no animation). No confirm dialog: this is an e-stop, it must
@@ -660,6 +661,26 @@
       if (!p) return '';
       const n = (p.name || p.id || '').toString().trim();
       return n;
+    },
+    processingScopeLabel() {
+      const st = this.wsState;
+      const raw = (st && st.header && st.header.processing_scope)
+        || (st && st.processing_scope)
+        || this.processingScope
+        || 'cloud';
+      const v = String(raw).toLowerCase();
+      if (v === 'device') return 'Device';
+      if (v === 'lan') return 'LAN';
+      return 'Cloud';
+    },
+    async loadProcessingScope() {
+      try {
+        const r = await this._fetch('/state');
+        const j = await r.json();
+        const v = (j && (j.processing_scope
+          || (j.header && j.header.processing_scope))) || 'cloud';
+        this.processingScope = String(v).toLowerCase();
+      } catch (e) { /* keep default */ }
     },
     lastAnnounceText() {
       const ann = this.wsState && this.wsState.signals && this.wsState.signals.last_announce;
@@ -986,6 +1007,10 @@
           this.wsState = JSON.parse(e.data);
           this.wsConnected = true;
           this._wsEverOk = true;
+          const scope = (this.wsState && this.wsState.header
+            && this.wsState.header.processing_scope)
+            || (this.wsState && this.wsState.processing_scope);
+          if (scope) this.processingScope = String(scope).toLowerCase();
           window.__lastWsState = this.wsState;
           window.dispatchEvent(new CustomEvent('ws-state-update', { detail: this.wsState }));
           const cs = this.wsState && this.wsState.header && this.wsState.header.camera_stream;
@@ -1010,6 +1035,7 @@
       this.loadChatEnabled();
       this.loadWakeListening();
       this.loadCameraStream();
+      this.loadProcessingScope();
       try {
         const p = (location.pathname || '').replace(/\/+$/, '') || '/';
         if (p === '/schedule') this.openSchedule();
@@ -1036,6 +1062,9 @@
     <div class="brand" title="Reachy">
       <h1>
         <span class="brand__product">Reachy</span>
+        <span class="brand__scope" data-testid="topbar-processing-scope"
+              :title="'Processing: ' + processingScopeLabel()"
+              x-text="processingScopeLabel()">Cloud</span>
         <span class="brand__rest" x-cloak
               x-show="personaName() || (wsState && wsState.signals && wsState.signals.current_state)">
           <span class="brand__persona" x-text="personaName() || '—'"></span>

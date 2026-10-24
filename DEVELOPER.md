@@ -42,10 +42,17 @@ Prefer env overrides in tests (`monkeypatch.setenv` **before** first resolve, or
 Do not use the `auxiliary` alias, and do not use `gemini-3.1-flash-lite`
 (20–33 s stall).
 
+## Processing scope
+`processing_scope` in user-settings (`device` / `lan` / `cloud`, default
+`cloud`). Central resolver: `core/processing_scope.py`. See
+`docs/PROCESSING_SCOPE.md`. Live on the next STT/LLM/TTS/expression/MCP
+call. Hugging Face / Gemini / OpenAI realtime backend class still
+switches at the next conversation.
+
 ## Live NeMo diarize (optional)
 Unset `REACHY_DIARIZE_DISCOVERY_URL` = off (no behaviour change). Gate:
-`conversation.live_diarize.diarize_enabled()` (env flag today; later AND
-`processing_scope`). Example: `http://<diarize-host>:7861/connect`. Moss
+`conversation.live_diarize.diarize_enabled()` (env flag AND
+`processing_scope`: off in `device`; `lan` needs a LAN URL). Example: `http://<diarize-host>:7861/connect`. Moss
 STT still owns turn text/timing; NeMo only supplies a `Speaker N:` prefix
 from the latest final. Do not install `pipecat-ai` on the Pi 5 (see
 `docs/LIVE_DIARIZE.md`). Never commit a LAN host. The web UI must not

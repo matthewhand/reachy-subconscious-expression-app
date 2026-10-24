@@ -60,6 +60,8 @@ CLIENT_ABOUT = {
 FINAL_STALE_S = 5.0
 # ~1 s of 20 ms frames; drop oldest rather than grow.
 AUDIO_QUEUE_MAX = 50
+# Recent finals kept in memory (bounded; labels only need the latest).
+FINALS_MAX = 64
 BACKOFF_INITIAL_S = 0.5
 BACKOFF_CAP_S = 30.0
 BACKOFF_FACTOR = 2.0
@@ -86,12 +88,18 @@ def discovery_url() -> str | None:
 def diarize_enabled() -> bool:
     """May the live NeMo sidecar run?
 
-    Today this is the env flag only (``REACHY_DIARIZE_DISCOVERY_URL`` set).
-    A later ``processing_scope`` resolver should AND this — device scope
-    must stay off even if the URL is set. Do not import processing_scope
-    here yet; every stage already asks this one function.
+    The env flag (``REACHY_DIARIZE_DISCOVERY_URL`` set) AND
+    ``processing_scope``: off in ``device`` scope even if the URL is set;
+    ``lan`` scope needs a LAN URL. Every stage asks this one function.
     """
-    return discovery_url() is not None
+    url = discovery_url()
+    if url is None:
+        return False
+    try:
+        from ..core.processing_scope import allows_url
+        return bool(allows_url("diarize", url))
+    except Exception:
+        return False
 
 
 def enabled() -> bool:
@@ -349,6 +357,8 @@ class LiveDiarizeClient:
             self._interim = None
             self._latest_final = utt
             self._finals.append(utt)
+            if len(self._finals) > FINALS_MAX:
+                del self._finals[: len(self._finals) - FINALS_MAX]
         else:
             self._interim = utt
         return utt

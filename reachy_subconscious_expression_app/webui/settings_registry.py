@@ -77,7 +77,7 @@ def coerce_fields(
             if spec.max is not None and num > spec.max:
                 return None, f"{spec.name} must be <= {spec.max}"
             cleaned[spec.name] = num
-        elif spec.type == "choice" and spec.options is not None:
+        elif spec.type in ("choice", "radio") and spec.options is not None:
             if raw not in spec.options:
                 return None, (
                     f"{spec.name} must be one of {list(spec.options)}"
@@ -92,7 +92,7 @@ class Field:
     """A single editable field within a setting (drives the generic UI)."""
 
     name: str
-    type: str                       # "bool" | "number" | "choice"
+    type: str                       # "bool" | "number" | "choice" | "radio"
     label: str
     min: Optional[float] = None
     max: Optional[float] = None
@@ -100,8 +100,11 @@ class Field:
     # When set, this field is greyed/disabled unless the named bool field is on
     # (e.g. ``idle_s`` is only meaningful while ``enabled`` is true).
     enabled_by: Optional[str] = None
-    # For "choice" fields: the allowed values, rendered as a select.
+    # For "choice" / "radio" fields: the allowed values.
     options: Optional[list[str]] = None
+    # Radio: visible labels (On-device / LAN / Cloud) and one-line help.
+    option_labels: Optional[dict[str, str]] = None
+    option_help: Optional[dict[str, str]] = None
 
 
 # ---- domain sections (M106) -----------------------------------------------
@@ -676,7 +679,51 @@ def _idle_mode_put(v: dict) -> tuple[bool, str]:
     return (ok, "" if ok else "sleep_after_s and animate_every_s must be > 0")
 
 
+def _processing_scope_get() -> dict:
+    from ..core.processing_scope import current
+    return {"scope": current()}
+
+
+def _processing_scope_put(v: dict) -> tuple[bool, str]:
+    from ..core.processing_scope import SCOPES, set_scope
+    raw = (v.get("scope") if isinstance(v, dict) else None)
+    if raw not in SCOPES:
+        return False, "scope must be device, lan, or cloud"
+    try:
+        set_scope(raw)
+        return True, ""
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _processing_scope_clear() -> bool:
+    from ..core import user_settings
+    return user_settings.clear("processing_scope")
+
+
 REGISTRY: list[Setting] = [
+    Setting(
+        key="processing_scope",
+        label="Processing scope",
+        help="Where speech and chat may run.",
+        fields=[Field(
+            "scope", "radio", "Processing scope",
+            options=["device", "lan", "cloud"],
+            option_labels={
+                "device": "On-device",
+                "lan": "LAN",
+                "cloud": "Cloud",
+            },
+            option_help={
+                "device": "This robot only — no outbound speech or chat calls.",
+                "lan": "Robot plus home-LAN services (moss, sanotts, LiteLLM LAN models).",
+                "cloud": "Current default, including remote models.",
+            },
+        )],
+        get=_processing_scope_get, put=_processing_scope_put,
+        clear=_processing_scope_clear,
+        tier="family", auto_save=True, section="audio",
+    ),
     Setting(
         key="guard_on_boot",
         label="Guard mode on boot",

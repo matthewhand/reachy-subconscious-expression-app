@@ -21,6 +21,7 @@ tool                        what it changes
                             when set here; Reachy must say so aloud)
 ``set_wake_words``          which wake-word models are armed (issue #111)
 ``set_volume_preference``   preferred speaker level (applied now + on wake)
+``set_processing_scope``    device / lan / cloud — where speech and chat run
 ``report_settings``         reads every setting back (read-only)
 ``sleep_quiet``             read or set the Sleep (quiet) window (issue #123)
 ``quiet_hours``             alias of ``sleep_quiet``
@@ -50,7 +51,8 @@ TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
               "set_noise_wake_return_time", "set_no_person_aggressive_time",
               "set_noise_wake",
               "set_wake_listening", "set_wake_words",
-              "set_volume_preference", "report_settings", "sleep_quiet",
+              "set_volume_preference", "set_processing_scope",
+              "report_settings", "sleep_quiet",
               "quiet_hours", "set_mode", "get_mode")
 
 _CONFIRM = " Confirm the change to the user aloud in one short sentence."
@@ -295,6 +297,35 @@ class SetVolumePreferenceTool(_Tool):
                 "say": f"Okay, my volume is {v} percent."}
 
 
+class SetProcessingScopeTool(_Tool):
+    name = "set_processing_scope"
+    description = (
+        "Set where Reachy does speech and chat: device (this robot only), "
+        "lan (this robot plus home-LAN services), or cloud (the current "
+        "default, including remote models). Use when the user asks to stay "
+        "fully local, use only the home LAN, or allow remote models. "
+        "Not a host or credential."
+        + _CONFIRM
+    )
+    parameters_schema = {"type": "object", "properties": {
+        "scope": {"type": "string", "enum": ["device", "lan", "cloud"],
+                  "description": "device, lan, or cloud."}},
+        "required": ["scope"]}
+
+    def run(self, **kw: Any) -> Dict[str, Any]:
+        raw = kw.get("scope")
+        if raw in (None, ""):
+            raise user_settings.SettingError(
+                "Choose device, lan, or cloud.")
+        from ..core.processing_scope import set_scope
+        v = set_scope(raw)
+        spoken = {"device": "this robot only",
+                  "lan": "this robot and home LAN services",
+                  "cloud": "the usual mix, including remote models"}[v]
+        return {"ok": True, "processing_scope": v,
+                "say": f"Okay, I'll run {spoken}."}
+
+
 class SleepQuietTool(_Tool):
     name = "sleep_quiet"
     description = (
@@ -360,8 +391,9 @@ class ReportSettingsTool(_Tool):
     name = "report_settings"
     description = ("Read back Reachy's current voice-configurable settings: "
                    "volume, idle rest time, idle sleep time, noise wake, wake "
-                   "word listening, armed wake words, sleep lock and current "
-                   "mode. Read-only. Summarise it briefly aloud.")
+                   "word listening, armed wake words, processing scope, "
+                   "sleep lock and current mode. Read-only. "
+                   "Summarise it briefly aloud.")
 
     def run(self, **kw: Any) -> Dict[str, Any]:
         from ..behaviours import listening, sleep_lock
@@ -384,6 +416,11 @@ class ReportSettingsTool(_Tool):
         mode_info = describe_mode()
         armed = user_settings.get("wake_words") or "okay_nabu"
         try:
+            from ..core.processing_scope import current as _scope_now
+            scope = _scope_now()
+        except Exception:
+            scope = "cloud"
+        try:
             from ..audio import night_volume as _nv
             qh = _nv.status()
         except Exception:
@@ -404,9 +441,11 @@ class ReportSettingsTool(_Tool):
                + ("Sleep is locked. " if locked else "")
                + (f"Preferred volume {vol} percent. " if vol is not None
                   else "Volume uses the default. ")
+               + f"Processing is {scope}. "
                + qh_say
                + mode_info.get("say", ""))
         return {"ok": True, "statue_rest_s": rest, "idle_sleep_s": idle,
+                "processing_scope": scope,
                 "noise_wake_return_s": noise_return,
                 "no_person_aggressive_s": no_person,
                 "noise_wake_enabled": noise_on, "noise_wake_sensitivity": sens,
@@ -421,7 +460,8 @@ def build_tools() -> List[_Tool]:
             SetNoiseWakeReturnTimeTool(), SetNoPersonAggressiveTimeTool(),
             SetNoiseWakeTool(),
             SetWakeListeningTool(), SetWakeWordsTool(),
-            SetVolumePreferenceTool(), ReportSettingsTool(), SleepQuietTool(),
+            SetVolumePreferenceTool(), SetProcessingScopeTool(),
+            ReportSettingsTool(), SleepQuietTool(),
             QuietHoursTool(), *build_mode_tools()]
 
 

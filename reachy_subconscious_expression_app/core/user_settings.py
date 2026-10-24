@@ -6,8 +6,8 @@ it holds only the allow-listed keys below — every value is validated and
 clamped on write AND on read, so a hand-edited or corrupt file can never push
 an out-of-range number into the guardian.
 
-Allow-list (the complete voice-reachable surface — no credentials, no network,
-no provider or URL settings exist here, by construction):
+Allow-list (the complete voice-reachable surface — no credentials, no URLs.
+``processing_scope`` is a policy enum, not a host or key):
 
 ==========================  ========  ================  ====================================
 key                         type      range / values    consumer
@@ -45,6 +45,7 @@ key                         type      range / values    consumer
 ``track_torso_speed_deg``   float     2 .. 30           max body-yaw step per tick (°)
 ``track_head_recenter_deg`` float     1 .. 25           head re-centre rate (° / tick)
 ``wake_words``              csv       model ids         armed wake-word list (issue #111)
+``processing_scope``        enum      device|lan|cloud  where speech/chat may run
 ==========================  ========  ================  ====================================
 
 Wake-word listening on/off is owned by ``behaviours.listening`` (``off:voice``)
@@ -131,6 +132,10 @@ ALLOWED: dict[str, Spec] = {
                                         "takes over the offset (degrees/tick)"),
     "wake_words": Spec("csv",
                        doc="comma-separated wake-word model ids (okay_nabu, …)"),
+    "processing_scope": Spec("enum", choices=("device", "lan", "cloud"),
+                             doc="where Reachy may run speech and chat "
+                                 "(device = this robot only, lan = robot plus "
+                                 "home-LAN services, cloud = current default)"),
 }
 
 _lock = threading.Lock()

@@ -355,9 +355,17 @@ class PiperEngine:
         short_lang = locale.split("_")[0] if "_" in locale else locale[:2].lower()
         onnx_path = f"{short_lang}/{locale}/{name}/{style}/{voice_id}.onnx"
         json_path = f"{short_lang}/{locale}/{name}/{style}/{voice_id}.onnx.json"
+        # Outside cloud scope use only the cached voice (no Hugging Face call).
+        local_only = False
         try:
-            onnx = hf_hub_download(repo_id="rhasspy/piper-voices", filename=onnx_path)
-            cfg = hf_hub_download(repo_id="rhasspy/piper-voices", filename=json_path)
+            from ..core.processing_scope import allows
+            local_only = not allows("tts", "cloud")
+        except Exception:
+            local_only = False
+        hf_kw = {"local_files_only": True} if local_only else {}
+        try:
+            onnx = hf_hub_download(repo_id="rhasspy/piper-voices", filename=onnx_path, **hf_kw)
+            cfg = hf_hub_download(repo_id="rhasspy/piper-voices", filename=json_path, **hf_kw)
             voice = PiperVoice.load(onnx, config_path=cfg)
             self._voice_cache[voice_id] = voice
             return voice
@@ -555,7 +563,17 @@ class NetworkTTSEngine:
         # Via the M93 resolver (not os.environ): a Voice-tab save of URL+KEY
         # must flip availability live so the failover chain re-evaluates
         # without a service restart.
-        return bool(resolve_network_env(NETWORK_URL_ENV))
+        url = resolve_network_env(NETWORK_URL_ENV)
+        if not url:
+            return False
+        # processing_scope: device never calls network TTS; lan only a LAN URL.
+        try:
+            from ..core.processing_scope import allows_url
+            if not allows_url("tts", str(url)):
+                return False
+        except Exception:
+            pass
+        return True
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:

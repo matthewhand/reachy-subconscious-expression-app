@@ -430,6 +430,14 @@ def install_mcp_tools(
     opened (best-effort — must never block the conv loop). Never raises.
     """
     try:
+        from ..core.processing_scope import allows
+        if not allows("mcp", "lan") and not allows("mcp", "cloud"):
+            log.info("MCP-in-conversation skipped (processing_scope=device)")
+            return None
+    except Exception:
+        log.debug("processing_scope MCP gate failed; proceeding",
+                  exc_info=True)
+    try:
         from . import conv_mcp_settings
         if not conv_mcp_settings.enabled():
             log.info("MCP-in-conversation disabled by toggle — install skipped")
