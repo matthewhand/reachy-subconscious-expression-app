@@ -68,6 +68,7 @@ def lp(monkeypatch, tmp_path):
     monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "motor-state.json"))
     monkeypatch.setenv("REACHY_NIGHT_VOLUME_ENABLED", "0")
     monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.setenv("REACHY_DESIRES_PATH", str(tmp_path / "desires.jsonl"))
     monkeypatch.setenv("LOCAL_STT_MODE", "auto")
     us._cache["key"] = None
     us._cache["data"] = {}
@@ -182,15 +183,16 @@ async def test_accepted_transcript_starts_cue(lp, caplog):
 
 
 @pytest.mark.asyncio
-async def test_noise_or_filler_transcript_does_not_start_cue(lp, monkeypatch):
+async def test_noise_or_filler_transcript_eases_cue_home(lp, monkeypatch):
+    """End-of-speech may start the cue; STT noise-reject must ease home (#180)."""
     h = _handler(lp, remote_text="hmm")
-    from reachy_subconscious_expression_app.expression import think_cue as cue_mod
-    called = []
-    monkeypatch.setattr(cue_mod, "start", lambda *a, **k: called.append(True) or False)
+    queued = []
+    tc.set_enqueue(queued.append)
+    tc.start(h._begin_turn_latency())
+    assert tc.is_active() is True
     await h._process_turn(_pcm_16k())
-    await h._respond_to_transcript("okay")
-    assert called == []
     assert tc.is_active() is False
+    assert tc.pending_head_target() is None or tc.pending_head_target().phase == "leave"
 
 
 @pytest.mark.asyncio
@@ -266,6 +268,24 @@ async def test_first_reply_cuts_in_flight_filler(lp):
     h._stream_tts_onboard = noop
     await h._stream_tts_sentence("hello there friend")
     assert killed == [True]
+
+
+@pytest.mark.asyncio
+async def test_second_arm_does_not_restart_filler_timer(lp):
+    h = _handler(lp)
+    h._begin_turn_latency()
+    us.set_value("think_cue_lan", "motion+sound")
+    h._arm_think_cue()
+    first = h._think_filler_task
+    assert first is not None
+    h._arm_think_cue()
+    assert h._think_filler_task is first
+    assert not first.cancelled()
+    first.cancel()
+    try:
+        await first
+    except (asyncio.CancelledError, Exception):
+        pass
 
 
 def test_reset_for_tests_restores_clock():

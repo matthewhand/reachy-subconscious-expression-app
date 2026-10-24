@@ -276,9 +276,8 @@ def test_ambient_source_moves_antennas_zero_deg(monkeypatch):
     )
     r = _play(monkeypatch, desire, FakeClip())
     ants = _group(r.records, "antennas")
-    for _t, tgt in ants:
-        arr = np.asarray(tgt, dtype=float)
-        assert float(np.max(np.abs(arr))) == pytest.approx(0.0, abs=1e-6)
+    # Scale 0 omits antennas entirely — do not re-send rest every frame.
+    assert ants == []
 
 
 def test_micro_expression_source_moves_antennas_zero_deg(monkeypatch):
@@ -305,10 +304,7 @@ def test_dance_wiggle_blocked_unless_explicit_gesture(monkeypatch):
         primitives=["side_to_side_sway"],
     )
     r_amb = _play(monkeypatch, ambient, clip)
-    for _t, tgt in _group(r_amb.records, "antennas"):
-        arr = np.asarray(tgt, dtype=float)
-        # Opposing wiggle would have |L| and |R| both large and opposite.
-        assert float(np.max(np.abs(arr))) == pytest.approx(0.0, abs=1e-6)
+    assert _group(r_amb.records, "antennas") == []
 
     explicit = MotionDesire(
         source="tool_call", intent="amused", intensity=1.0,

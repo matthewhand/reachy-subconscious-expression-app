@@ -5431,8 +5431,23 @@ class Guardian:
             return
         try:
             from reachy_mini.utils import create_head_pose  # type: ignore
-            head = create_head_pose(yaw=cmd.head_yaw, pitch=cmd.head_pitch,
-                                    degrees=True)
+            yaw = float(cmd.head_yaw)
+            pitch = float(cmd.head_pitch)
+            roll = 0.0
+            try:
+                from ..expression import think_cue
+                off = think_cue.current_head_offset()
+                if off is not None:
+                    yaw += float(off.yaw_deg)
+                    pitch += float(off.pitch_deg)
+                    roll = float(off.roll_deg)
+            except Exception:
+                pass
+            try:
+                head = create_head_pose(yaw=yaw, pitch=pitch, roll=roll,
+                                        degrees=True)
+            except TypeError:
+                head = create_head_pose(yaw=yaw, pitch=pitch, degrees=True)
             # Head-only correction: SDK body_yaw=None keeps the current yaw, so
             # the base servo is not re-targeted (motor-whine fix).
             body = (math.radians(cmd.body_yaw)
@@ -5440,6 +5455,8 @@ class Guardian:
             log.info("chat-track: %s -> body=%.1f%s head_yaw=%.1f pitch=%.1f",
                      cmd.reason, cmd.body_yaw, "" if body is not None else "(hold)",
                      cmd.head_yaw, cmd.head_pitch)
+            # Head + optional body_yaw only. Never antennas — chat hold
+            # is a once-off pose write; tracking must not poke XL330s.
             self._reachy.goto_target(head=head, body_yaw=body,
                                      duration=cmd.duration)
         except Exception:

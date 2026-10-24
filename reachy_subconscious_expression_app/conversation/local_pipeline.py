@@ -62,7 +62,7 @@ try:
 except ImportError:
     webrtcvad = None
 
-from . import onboard_stt, remote_stt
+from . import onboard_stt, remote_stt, turn_lifecycle
 from .barge_policy import CANDIDATE, SKIP, BargeConfig, BargePolicy, UtteranceStats, read_ambient
 from .llm_circuit import MOMENT_LINE, get_circuit, http_backoff_s
 from .transcript_hygiene import is_noise_or_filler_transcript, is_speakable_tts_text
@@ -1133,10 +1133,18 @@ class LocalPipelineHandler(ConversationHandler):
         logger.info("Local pipeline HTTP client reset (%s)", why)
 
     def _arm_think_cue(self) -> None:
-        """Start the thinking cue after an accepted transcript."""
+        """Start the thinking cue on the shared turn lifecycle.
+
+        Idempotent: a second call while the cue is already active (the
+        pre-existing transcript hook after VAD end-of-speech) must not
+        cancel and restart the filler timer.
+        """
         try:
             from ..expression import think_cue as _think_cue
-            if not _think_cue.start(self._turn_lat):
+            already = _think_cue.is_active()
+            if not turn_lifecycle.note_end_of_speech(self._turn_lat):
+                return
+            if already:
                 return
             task = getattr(self, "_think_filler_task", None)
             if task is not None and not task.done():
@@ -1181,11 +1189,10 @@ class LocalPipelineHandler(ConversationHandler):
 
     def _stop_think_cue(self, reason: str) -> None:
         try:
-            from ..expression import think_cue as _think_cue
             if reason == "first_audio":
-                _think_cue.note_first_audio(self._turn_lat)
+                turn_lifecycle.note_first_audio(self._turn_lat)
             else:
-                _think_cue.cancel(reason)
+                turn_lifecycle.note_turn_cancelled(reason)
         except Exception:
             logger.debug("think-cue stop failed", exc_info=True)
         task = getattr(self, "_think_filler_task", None)
@@ -1313,6 +1320,8 @@ class LocalPipelineHandler(ConversationHandler):
         self._turn_audio = audio_bytes
         self._turn_stats = stats
         self._turn_transcribed = False
+        self._begin_turn_latency()
+        self._arm_think_cue()
         self._current_turn_task = asyncio.create_task(self._process_turn(audio_bytes))
 
     def _trigger_turn_processing(self, audio_bytes: bytes, stats: Optional[UtteranceStats] = None) -> None:
@@ -1574,7 +1583,8 @@ class LocalPipelineHandler(ConversationHandler):
     async def _process_turn(self, audio_bytes: bytes) -> None:
         """Process one speech turn: STT -> LLM -> Streaming TTS."""
         gen = self._turn_gen
-        self._begin_turn_latency()
+        if getattr(self, "_turn_lat", None) is None:
+            self._begin_turn_latency()
         try:
             session = getattr(self, "_voice_session", None)
             if session is not None and session.fail_closed:
@@ -1598,6 +1608,7 @@ class LocalPipelineHandler(ConversationHandler):
                 transcript = (result.text_for_llm or "").strip()
                 if not transcript:
                     logger.info("Local pipeline: diarizer returned empty; skipping turn")
+                    self._stop_think_cue("noise")
                     return
                 self._turn_transcribed = True
                 await self._respond_to_transcript(transcript, _wrapped=True)
@@ -1611,12 +1622,14 @@ class LocalPipelineHandler(ConversationHandler):
                     "Local pipeline: STT returned empty transcript (%.2fs audio); skipping turn",
                     len(audio_bytes) / 32000.0,
                 )
+                self._stop_think_cue("noise")
                 return
             if is_noise_or_filler_transcript(transcript):
                 logger.info(
                     "Local pipeline: STT noise/filler (chars=%d); skipping turn",
                     len(transcript.strip()),
                 )
+                self._stop_think_cue("noise")
                 return
 
             self._turn_transcribed = True
@@ -1641,6 +1654,7 @@ class LocalPipelineHandler(ConversationHandler):
                     "Local pipeline: dropped noise/filler transcript (chars=%d)",
                     len(transcript),
                 )
+                self._stop_think_cue("noise")
                 return
             try:
                 from . import live_diarize
