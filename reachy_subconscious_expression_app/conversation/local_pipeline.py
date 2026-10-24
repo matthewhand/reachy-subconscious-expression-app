@@ -90,6 +90,33 @@ FALLBACK_SLEEP_LINE = "Okay, going to sleep."
 FALLBACK_TOOL_LINE = "Sorry, I couldn't complete that."
 FALLBACK_THINKING_LINE = "Sorry, I'm having trouble thinking right now."
 _SLEEP_TOOL_NAMES = frozenset({"set_mode", "go_to_sleep"})
+_SENSITIVE_ARG_KEYS = frozenset({
+    "api_key", "key", "token", "password", "secret",
+    "authorization", "cookie", "access_token",
+})
+
+
+def redact_tool_args(arguments: str) -> str:
+    """JSON args for logs; tokens / keys become ``<redacted>``."""
+    try:
+        args = json.loads(arguments or "{}")
+    except Exception:
+        return "{}"
+    if not isinstance(args, dict):
+        return "{}"
+    out: dict[str, Any] = {}
+    for key, val in args.items():
+        name = str(key).lower()
+        if name in _SENSITIVE_ARG_KEYS or any(
+            part in name for part in ("key", "token", "secret", "password")
+        ):
+            out[key] = "<redacted>"
+        else:
+            out[key] = val
+    try:
+        return json.dumps(out)
+    except Exception:
+        return "{}"
 
 # Wall-clock SSE budgets. Keep-alive comments and reasoning-only frames
 # must not reset these (issue #153). httpx's read timeout is a backstop.
@@ -1934,20 +1961,33 @@ class LocalPipelineHandler(ConversationHandler):
         return ""
 
     def _get_instructions(self) -> str:
-        """Fetch system instructions from prompts library or fallback."""
+        """Reachy persona + embodiment + tools; never the vendor generic script."""
         text = ""
         try:
+            from .reachy_prompt import ensure_reachy_contract, install as install_reachy
+            try:
+                install_reachy()
+            except Exception:
+                pass
             from reachy_mini_conversation_app.prompts import get_session_instructions
             instructions = get_session_instructions()
             if instructions and isinstance(instructions, str):
                 text = instructions
+            text = ensure_reachy_contract(text)
         except BaseException as e:
-            logger.warning("Could not load session instructions (%s); using default", e)
+            logger.warning(
+                "Could not load session instructions (%s); using Reachy default", e)
+            try:
+                from .reachy_prompt import session_instructions
+                text = session_instructions()
+            except Exception:
+                text = (
+                    "You are Reachy, a physical robot in this room. "
+                    "When asked to sleep, rest, or power down, call go_to_sleep."
+                )
         if not text:
-            text = (
-                "You are Reachy, a friendly, expressive, and helpful robot assistant. "
-                "Keep your responses conversational, concise, and natural."
-            )
+            from .reachy_prompt import session_instructions
+            text = session_instructions()
         if "## SPEAKER TAGS" not in text:
             text = f"{text.rstrip()}\n\n{remote_stt.SPEAKER_TAG_GUIDANCE}\n"
         return text
@@ -2238,6 +2278,11 @@ class LocalPipelineHandler(ConversationHandler):
         })
         results: list[str] = []
         for c in calls:
+            logger.info(
+                "chat tool dispatch name=%s args=%s",
+                c.get("name"),
+                redact_tool_args(c.get("arguments") or ""),
+            )
             content = await self._dispatch_registry_tool(c["name"], c["arguments"])
             results.append(content)
             self.conversation_history.append({
@@ -2246,6 +2291,101 @@ class LocalPipelineHandler(ConversationHandler):
                 "content": content,
             })
         return results
+
+    async def _after_text_reply(
+        self,
+        user_text: str,
+        assistant_tokens: list[str],
+        *,
+        dest,
+        post_url,
+        llm_headers,
+        model,
+        end_llm_wait,
+    ) -> None:
+        """Off-task guard, then sleep-intent fallback. Speech is not started."""
+        from .off_task_reply import (
+            NEUTRAL_LINE,
+            OFF_TASK_RETRY_NOTE,
+            is_off_task_reply,
+        )
+
+        reply = "".join(assistant_tokens).strip()
+        if is_off_task_reply(reply):
+            assistant_tokens.clear()
+            try:
+                retry = self._llm_request_payload(
+                    user_text, model=model, destination=dest,
+                    tool_choice="none",
+                )
+                msgs = list(retry.get("messages") or [])
+                msgs.append({"role": "system", "content": OFF_TASK_RETRY_NOTE})
+                retry["messages"] = msgs
+                from ..core.processing_scope import device_chat_slot
+                with device_chat_slot(dest):
+                    async with self._http_client.stream(
+                        "POST", post_url, headers=llm_headers, json=retry,
+                        timeout=llm_httpx_timeout(),
+                    ) as response:
+                        if response.status_code == 200:
+                            await self._consume_chat_sse(
+                                response, SentenceChunker(),
+                                asyncio.Queue(), assistant_tokens,
+                                end_llm_wait, apply_tools=False,
+                                enqueue=False,
+                            )
+            except Exception:
+                logger.warning("off-task reply retry failed; fail closed",
+                               exc_info=True)
+            reply = "".join(assistant_tokens).strip()
+            if is_off_task_reply(reply) or not reply:
+                assistant_tokens.clear()
+                assistant_tokens.append(NEUTRAL_LINE)
+        slept = await self._maybe_sleep_intent(
+            user_text, dest=dest, post_url=post_url,
+            llm_headers=llm_headers, model=model,
+        )
+        if slept:
+            from .off_task_reply import NEUTRAL_LINE as _neutral
+            now = "".join(assistant_tokens).strip()
+            if (not now) or now == _neutral or is_off_task_reply(now):
+                assistant_tokens.clear()
+                assistant_tokens.append(FALLBACK_SLEEP_LINE)
+
+    async def _maybe_sleep_intent(
+        self,
+        user_text: str,
+        *,
+        dest,
+        post_url,
+        llm_headers,
+        model,
+    ) -> bool:
+        """Classify sleep with a tiny LAN/device call; write the guardian verb."""
+        try:
+            from .sleep_intent import (
+                classify_request_payload,
+                may_classify,
+                trigger_guardian_sleep,
+                verdict_from_chat_response,
+            )
+            from ..core.processing_scope import current as scope_now
+            scope = scope_now()
+            if not may_classify(scope=scope, destination=dest):
+                return False
+            body = classify_request_payload(user_text, model or self._llm_model)
+            resp = await self._http_client.post(
+                post_url, headers=llm_headers, json=body, timeout=8.0,
+            )
+            if getattr(resp, "status_code", 0) != 200:
+                return False
+            yes = verdict_from_chat_response(resp.json())
+            if yes is True:
+                return bool(trigger_guardian_sleep(reason="classified sleep intent"))
+            return False
+        except Exception:
+            logger.info("sleep intent classify failed; fail closed")
+            return False
 
     async def _consume_chat_sse(
         self,
@@ -2259,6 +2399,7 @@ class LocalPipelineHandler(ConversationHandler):
         first_content_s: float | None = None,
         stream_deadline_s: float | None = None,
         followup: bool = False,
+        enqueue: bool = True,
     ) -> list[dict]:
         """Read one SSE chat stream. Feed content to TTS; assemble tool_calls.
 
@@ -2398,7 +2539,8 @@ class LocalPipelineHandler(ConversationHandler):
                 await _note_content()
                 assistant_tokens.append(text)
                 for sentence in chunker.feed(text):
-                    await sentence_queue.put(sentence)
+                    if enqueue:
+                        await sentence_queue.put(sentence)
         except asyncio.CancelledError:
             cancelled = True
             await aclose_sse(response)
@@ -2407,16 +2549,22 @@ class LocalPipelineHandler(ConversationHandler):
             end_llm_wait()
             if not cancelled:
                 remaining = chunker.flush()
-                if remaining:
+                if remaining and enqueue:
                     await sentence_queue.put(remaining)
             if self._turn_lat is not None:
                 self._turn_lat.mark_llm_total()
             pt = getattr(self._turn_lat, "prompt_tokens", None) if self._turn_lat else None
             ct = getattr(self._turn_lat, "completion_tokens", None) if self._turn_lat else None
+            n_tools = 0
+            if apply_tools:
+                try:
+                    n_tools = len(finished_tool_calls(tool_acc))
+                except Exception:
+                    n_tools = len(tool_acc)
             logger.info(
                 "LLM stream chunks=%d bytes=%d keepalives=%d reasoning=%s "
                 "t_first_frame=%s t_first_content=%s finish_reason=%s "
-                "deadline=%s prompt_tokens=%s completion_tokens=%s",
+                "tool_calls=%d deadline=%s prompt_tokens=%s completion_tokens=%s",
                 chunks,
                 nbytes,
                 keepalives,
@@ -2424,6 +2572,7 @@ class LocalPipelineHandler(ConversationHandler):
                 _fmt_sse_t(t_first_frame),
                 _fmt_sse_t(t_first_content),
                 finish_reason,
+                n_tools,
                 fired or "none",
                 "-" if pt is None else str(pt),
                 "-" if ct is None else str(ct),
@@ -2549,6 +2698,7 @@ class LocalPipelineHandler(ConversationHandler):
             pending_tools: list[dict] = []
             first_deadline: LlmStreamDeadline | None = None
             last_http_retry: _LlmHttpRetry | None = None
+            payload: dict = {}
             chunker = SentenceChunker()
             pair_list = list(targets) if targets else [
                 type("T", (), {"model": m, "url": self._llm_url, "destination": "cloud"})()
@@ -2641,6 +2791,7 @@ class LocalPipelineHandler(ConversationHandler):
                                   assistant_tokens, _end_llm_wait,
                                   apply_tools=True,
                                   first_content_s=llm_first_content_s(dest),
+                                  enqueue=False,
                               )
                               stream_succeeded = True
                               follow_dest = dest
@@ -2711,6 +2862,20 @@ class LocalPipelineHandler(ConversationHandler):
                 if stream_succeeded or first_deadline is not None:
                     break
 
+            if stream_succeeded and not pending_tools:
+                await self._after_text_reply(
+                    user_text,
+                    assistant_tokens,
+                    dest=dest,
+                    post_url=post_url,
+                    llm_headers=llm_headers,
+                    model=(payload.get("model") if payload else None)
+                    or model_candidate,
+                    end_llm_wait=_end_llm_wait,
+                )
+                judged = "".join(assistant_tokens).strip()
+                if judged:
+                    await sentence_queue.put(judged)
             if stream_succeeded and pending_tools:
                 tool_results = await self._apply_tool_calls(pending_tools)
                 from .tool_confirm import confirmation_for
