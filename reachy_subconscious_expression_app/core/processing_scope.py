@@ -375,7 +375,9 @@ def chat_targets() -> list[ServiceTarget]:
         local_model = _env("LOCAL_LLM_MODEL")
         if local_url and local_model:
             dest = classify_url(local_url)
-            if dest in ("lan", "device"):
+            # A private URL is not enough: a LAN LiteLLM proxy can forward
+            # a cloud-backed model. Require the alias allow-list for lan.
+            if dest == "device" or (dest == "lan" and is_lan_alias(local_model)):
                 out.append(ServiceTarget(
                     "chat_llm", dest, chat_completions_url(local_url), local_model,
                 ))

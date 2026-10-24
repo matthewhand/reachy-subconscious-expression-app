@@ -95,3 +95,30 @@ def test_instructor_llm_lan_does_not_require_cloud(monkeypatch):
     assert called == ["lan"]
     assert d is not None
     assert d.intent == "amused"
+
+
+def test_scoped_expression_sends_no_think_for_device(monkeypatch):
+    from reachy_subconscious_expression_app.core.processing_scope import ServiceTarget
+    from reachy_subconscious_expression_app.subconscious import expression_llm as el
+
+    seen: dict = {}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": "{}"}}]}
+
+    def _post(url, headers=None, json=None, timeout=None):
+        seen["body"] = json
+        return _Resp()
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", _post)
+    monkeypatch.delenv("REACHY_DEVICE_LLM_ENABLE_THINKING", raising=False)
+    t = ServiceTarget("expression_llm", "device",
+                      "http://localhost:8091/v1/chat/completions", "qwen3-0.6b")
+    el.openai_compat_expression([], "prompt", t)
+    assert seen["body"]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert seen["body"]["reasoning_effort"] == "none"

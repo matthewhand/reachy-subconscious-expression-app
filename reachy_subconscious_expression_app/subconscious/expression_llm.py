@@ -97,6 +97,11 @@ def openai_compat_expression(
         "temperature": 0.7,
     }
     try:
+        from ..core.processing_scope import no_think_fields
+        body.update(no_think_fields(getattr(target, "destination", None)))
+    except Exception:
+        pass
+    try:
         resp = httpx.post(target.url, headers=headers, json=body, timeout=8.0)
         resp.raise_for_status()
         payload = resp.json()["choices"][0]["message"]["content"] or ""

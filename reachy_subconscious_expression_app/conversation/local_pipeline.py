@@ -2181,9 +2181,11 @@ class LocalPipelineHandler(ConversationHandler):
 
             if stream_succeeded and pending_tools:
                 await self._apply_tool_calls(pending_tools)
+                # Same endpoint and destination as the turn that made the
+                # tool call (a LAN proxy or device target, not LOCAL_LLM_URL).
                 follow = self._llm_request_payload(
                     user_text, min_history=1 + len(pending_tools),
-                    tool_choice="none",
+                    tool_choice="none", destination=dest,
                 )
                 follow["model"] = payload.get("model") or self._llm_model
                 # HarmonyError if tools are dropped while the messages
@@ -2191,7 +2193,7 @@ class LocalPipelineHandler(ConversationHandler):
                 for follow_attempt in (1, 2):
                     try:
                         async with self._http_client.stream(
-                            "POST", self._llm_url, headers=llm_headers,
+                            "POST", post_url, headers=llm_headers,
                             json=follow, timeout=llm_httpx_timeout(),
                         ) as response:
                             if response.status_code == 429 or (

@@ -314,3 +314,31 @@ def test_saved_user_choice_wins_over_default_lan():
     assert ps.current() == "lan"
     ps.set_scope("cloud")
     assert ps.current() == "cloud"
+
+
+def test_lan_scope_drops_local_llm_model_not_on_alias_list(monkeypatch):
+    """A private LOCAL_LLM_URL can be a LiteLLM proxy forwarding to cloud."""
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", PROXY)
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local,whisper-local")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "groq-cloud-model")
+    ps.set_scope("lan")
+    models = [t.model for t in ps.chat_targets()]
+    assert models == ["bonsai-local"]
+
+
+def test_lan_scope_keeps_local_llm_model_on_alias_list(monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local,other-local")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "other-local")
+    ps.set_scope("lan")
+    targets = ps.chat_targets()
+    assert [(t.destination, t.model) for t in targets] == [("lan", "other-local")]
+
+
+def test_lan_scope_keeps_loopback_local_llm_as_device(monkeypatch):
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://localhost:8091/v1")
+    monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("lan")
+    assert [t.destination for t in ps.chat_targets()] == ["device"]
