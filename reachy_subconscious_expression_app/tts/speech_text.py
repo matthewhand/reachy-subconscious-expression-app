@@ -104,6 +104,21 @@ def _publish(emoji: tuple[str, ...]) -> None:
         _last_emoji = emoji
 
 
+def _count_nonoverlap(s: str, tok: str) -> int:
+    """Count non-overlapping ``tok`` so ``***`` is not three ``**`` hits."""
+    n = 0
+    i = 0
+    step = len(tok)
+    if step == 0:
+        return 0
+    while True:
+        j = s.find(tok, i)
+        if j < 0:
+            return n
+        n += 1
+        i = j + step
+
+
 def _unicode_cleanup(text: str) -> str:
     t = _UNICODE_SPACE.sub(" ", text or "")
     t = _STRIP_INVISIBLE.sub("", t)
@@ -141,7 +156,12 @@ def looks_like_json_blob(text: str) -> bool:
 
 
 def _drop_standalone_json(text: str) -> str:
-    """Remove complete JSON objects/arrays that stand alone or at edges."""
+    """Remove complete JSON objects/arrays that stand alone or at edges.
+
+    A ``{`` / ``[`` that does not decode is kept as one run so a later
+    valid object inside the leftover is still seen, and the run is not
+    nibbled character by character.
+    """
     if not text:
         return text
     decoder = json.JSONDecoder()
@@ -153,8 +173,11 @@ def _drop_standalone_json(text: str) -> str:
             try:
                 val, end = decoder.raw_decode(text, i)
             except Exception:
-                parts.append(text[i])
-                i += 1
+                j = i + 1
+                while j < n and text[j] not in "{[":
+                    j += 1
+                parts.append(text[i:j])
+                i = j
                 continue
             if isinstance(val, (dict, list)):
                 prev = text[:i].rstrip()
@@ -184,27 +207,49 @@ def _looks_like_action_phrase(inner: str) -> bool:
     )
 
 
-def _drop_stage_directions(text: str) -> str:
-    """Drop roleplay ``*adjusts sunglasses*`` spans; keep in-sentence emphasis."""
+_STAGE_DIR = re.compile(r"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)")
 
-    def repl(m: re.Match[str]) -> str:
+
+def _drop_stage_directions_once(text: str) -> str:
+    """One LTR pass: edge checks use the already-cleaned prefix."""
+    out: list[str] = []
+    last = 0
+    for m in _STAGE_DIR.finditer(text):
+        out.append(text[last:m.start()])
         inner = m.group(1).strip()
-        before = text[: m.start()].rstrip()
+        before = "".join(out).rstrip()
         after = text[m.end():].lstrip()
         standalone = not before and not after
         before_edge = not before or before[-1] in ".!?:;\n"
         after_edge = not after or after[0] in ".!?"
-        if standalone:
-            return " "
-        if (before_edge or after_edge) and _looks_like_action_phrase(inner):
-            return " "
-        return inner
+        words = [w for w in inner.split() if w]
+        action = _looks_like_action_phrase(inner)
+        # Multi-word action phrases are stage directions even mid-clause
+        # (`Sure *adjusts sunglasses* *waves*`). Single-word verbs drop
+        # only at sentence edges so *really* / *very* stay as emphasis.
+        if standalone or (action and (len(words) >= 2 or before_edge or after_edge)):
+            out.append(" ")
+        else:
+            out.append(inner)
+        last = m.end()
+    out.append(text[last:])
+    return "".join(out)
 
-    return re.sub(
-        r"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)",
-        repl,
-        text,
-    )
+
+def _drop_stage_directions(text: str) -> str:
+    """Drop roleplay ``*adjusts sunglasses*`` spans; keep in-sentence emphasis.
+
+    Repeat so dropping a trailing ``*waves*`` exposes the previous action
+    as a sentence-edge span.
+    """
+    prev = None
+    cur = text
+    for _ in range(8):
+        if cur == prev:
+            break
+        prev = cur
+        cur = _drop_stage_directions_once(cur)
+    return cur
 
 
 def _strip_markdown(text: str) -> str:
@@ -244,59 +289,63 @@ def _strip_markdown(text: str) -> str:
     return t
 
 
-def _collapse_ws(text: str) -> str:
+def _collapse_ws(text: str, *, trim: bool = True) -> str:
     t = re.sub(r"\n{2,}", " ", text)
     t = re.sub(r"\n", ", ", t)
     t = _MULTI_SPACE.sub(" ", t)
     t = re.sub(r"(?:,\s*){2,}", ", ", t)
-    return t.strip(" \t,")
+    if trim:
+        return t.strip(" \t,")
+    return t
 
 
-def _sanitize_body(text: str) -> SpeechSanitizeResult:
+def _sanitize_body(text: str, *, trim: bool = True) -> SpeechSanitizeResult:
     raw = text or ""
     emoji = _extract_emoji(raw)
     t = _EMOJI_ONE.sub(" ", raw)
     t = _unicode_cleanup(t)
     t = _strip_markdown(t)
     t = _drop_standalone_json(t)
-    t = _collapse_ws(t)
+    t = _collapse_ws(t, trim=trim)
     return SpeechSanitizeResult(text=t, emoji=emoji)
 
 
-def sanitize_speech_text(text: str) -> SpeechSanitizeResult:
+def sanitize_speech_text(
+    text: str, *, publish: bool = True,
+) -> SpeechSanitizeResult:
     """Sanitize a complete utterance. Updates the emoji side channel."""
-    result = _sanitize_body(text)
-    _publish(result.emoji)
+    result = _sanitize_body(text, trim=True)
+    if publish:
+        _publish(result.emoji)
     return result
 
 
-def prepare_speech_text(text: str) -> str:
+def prepare_speech_text(text: str, *, publish: bool = True) -> str:
     """Choke-point helper: spoken text only (side channel still updated)."""
-    return sanitize_speech_text(text).text
+    return sanitize_speech_text(text, publish=publish).text
 
 
 def _split_incomplete(buf: str) -> tuple[str, str]:
     """Hold a suffix that may be an unfinished markdown construct."""
     if not buf:
         return "", ""
-    if buf.count("```") % 2 == 1:
+    if _count_nonoverlap(buf, "```") % 2 == 1:
         idx = buf.rfind("```")
         return buf[:idx], buf[idx:]
     if buf.count("{") > buf.count("}"):
-        idx = buf.rfind("{")
+        # Hold from the first unclosed brace so nested JSON is not emitted.
+        idx = buf.find("{")
         if idx == 0 or buf[idx - 1].isspace() or buf[idx - 1] in ".!?:":
             return buf[:idx], buf[idx:]
     if buf.count("[") > buf.count("]"):
-        idx = buf.rfind("[")
+        idx = buf.find("[")
         if idx == 0 or buf[idx - 1].isspace() or buf[idx - 1] in ".!?:":
             return buf[:idx], buf[idx:]
-    # A closed fence plus trailing prose must not be held by the closer.
-    if buf.count("**") % 2 == 1:
-        idx = buf.rfind("**")
-        return buf[:idx], buf[idx:]
-    if buf.count("__") % 2 == 1:
-        idx = buf.rfind("__")
-        return buf[:idx], buf[idx:]
+    # *** before ** so a closer like **text*** is not split on the last **.
+    for tok in ("***", "___", "**", "__"):
+        if _count_nonoverlap(buf, tok) % 2 == 1:
+            idx = buf.rfind(tok)
+            return buf[:idx], buf[idx:]
     m = _INCOMPLETE_SUFFIX.search(buf)
     if m:
         return buf[:m.start()], buf[m.start():]
@@ -317,15 +366,29 @@ class SpeechTextSanitizer:
     def feed(self, chunk: str) -> SpeechSanitizeResult:
         buf = self._carry + (chunk or "")
         safe, self._carry = _split_incomplete(buf)
-        result = _sanitize_body(safe)
+        if safe == "":
+            return SpeechSanitizeResult(text="", emoji=())
+        # Streaming tokens often start with a space (" there"). Do not trim
+        # edges here; prepare_speech_text trims a finished utterance.
+        result = _sanitize_body(safe, trim=False)
         self._emoji.extend(result.emoji)
-        _publish(tuple(self._emoji))
+        if self._emoji:
+            _publish(tuple(self._emoji))
         return SpeechSanitizeResult(text=result.text, emoji=result.emoji)
 
     def flush(self) -> SpeechSanitizeResult:
         leftover = self._carry
         self._carry = ""
-        result = _sanitize_body(leftover)
+        if leftover == "":
+            return SpeechSanitizeResult(text="", emoji=())
+        result = _sanitize_body(leftover, trim=False)
         self._emoji.extend(result.emoji)
-        _publish(tuple(self._emoji))
-        return SpeechSanitizeResult(text=result.text, emoji=result.emoji)
+        if self._emoji:
+            _publish(tuple(self._emoji))
+        # Marker-only leftover (`**`, ```) becomes spaces; do not append
+        # padding after the last real word. Keep a leftover that still
+        # has words (and any leading space before them).
+        text = result.text
+        if not any(ch.isalnum() for ch in leftover):
+            text = ""
+        return SpeechSanitizeResult(text=text, emoji=result.emoji)

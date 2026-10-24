@@ -199,24 +199,23 @@ def test_side_channel_not_wired_to_expression_or_motion():
 
 # ---- chunk boundaries ---------------------------------------------------
 
-def test_bold_split_across_chunks_does_not_speak_markers():
+def _streamed(*chunks: str) -> str:
+    """Join SpeechTextSanitizer output the way the LLM stream joins tokens."""
     san = st.SpeechTextSanitizer()
-    a = san.feed("Hello **wor")
-    b = san.feed("ld** there.")
-    tail = san.flush()
-    spoken = " ".join(p.text for p in (a, b, tail) if p.text)
-    spoken = st.prepare_speech_text(spoken)
+    parts = [san.feed(c) for c in chunks]
+    parts.append(san.flush())
+    return "".join(p.text for p in parts)
+
+
+def test_bold_split_across_chunks_does_not_speak_markers():
+    spoken = st.prepare_speech_text(_streamed("Hello **wor", "ld** there."))
     assert "*" not in spoken
     assert "Hello" in spoken and "world" in spoken and "there" in spoken
 
 
 def test_link_split_across_chunks_keeps_label():
-    san = st.SpeechTextSanitizer()
-    a = san.feed("See [the")
-    b = san.feed(" docs](https://example.com/x) now.")
-    tail = san.flush()
     spoken = st.prepare_speech_text(
-        " ".join(p.text for p in (a, b, tail) if p.text)
+        _streamed("See [the", " docs](https://example.com/x) now.")
     )
     assert "[" not in spoken and "]" not in spoken
     assert "http" not in spoken.lower()
@@ -229,31 +228,23 @@ def test_lone_asterisk_held_across_chunks():
     a = san.feed("Hello *")
     assert "*" not in a.text
     b = san.feed("*world**")
-    spoken = st.prepare_speech_text((a.text + " " + b.text).strip())
+    spoken = st.prepare_speech_text(_streamed("Hello *", "*world**"))
     assert "*" not in spoken
     assert "Hello" in spoken and "world" in spoken
+    assert b.text == "" or "*" not in b.text
 
 
 def test_star_then_star_bold_across_stream_chunks():
     """LLM often emits '*' then '*bold**' — both layers must not say 'asterisk'."""
-    san = st.SpeechTextSanitizer()
-    a = san.feed("*")
-    b = san.feed("*bold**")
-    tail = san.flush()
-    spoken = st.prepare_speech_text(
-        " ".join(p.text for p in (a, b, tail) if p.text)
-    )
+    spoken = _streamed("*", "*bold**")
     assert "*" not in spoken
+    assert spoken == st.sanitize_speech_text("**bold**").text
     assert spoken == "bold"
 
 
 def test_code_fence_split_across_chunks_is_dropped():
-    san = st.SpeechTextSanitizer()
-    a = san.feed("Intro.\n```py\nprint(")
-    b = san.feed("'x')\n```\nOutro.")
-    tail = san.flush()
     spoken = st.prepare_speech_text(
-        " ".join(p.text for p in (a, b, tail) if p.text)
+        _streamed("Intro.\n```py\nprint(", "'x')\n```\nOutro.")
     )
     assert "print" not in spoken
     assert "```" not in spoken
@@ -323,5 +314,86 @@ def test_chunk_emoji_accumulate_in_order():
     assert b.emoji == ("🎉",)
     assert san.emoji == ("👍", "🎉")
     assert st.last_stripped_emoji() == ("👍", "🎉")
-    joined = (a.text + " " + b.text).strip()
+    joined = (a.text + b.text)
     assert "👍" not in joined and "🎉" not in joined
+    assert "Hi" in joined and "there" in joined
+
+
+def test_stream_preserves_token_edge_whitespace_byte_identical():
+    """Real SSE tokens are 'Hello', ' there', ' how' — do not strip the lead space."""
+    chunks = ["Hello", " there", ",", " how", " are", " you?", " I", " am", " fine."]
+    streamed = _streamed(*chunks)
+    whole = st.sanitize_speech_text("".join(chunks)).text
+    assert streamed == whole
+    assert streamed == "Hello there, how are you? I am fine."
+    assert "Hellothere" not in streamed
+
+
+def test_stream_single_character_tokens_byte_identical():
+    text = "Hello there."
+    streamed = _streamed(*list(text))
+    assert streamed == st.sanitize_speech_text(text).text
+    assert streamed == "Hello there."
+
+
+def test_stream_star_bold_splits_byte_identical():
+    chunks = ["*", "*bold", "**"]
+    streamed = _streamed(*chunks)
+    whole = st.sanitize_speech_text("".join(chunks)).text
+    assert streamed == whole
+    assert streamed == "bold"
+    assert "*" not in streamed
+
+
+def test_triple_star_complete_keeps_words():
+    assert _spoken("This is ***bold-italic*** news.") == "This is bold-italic news."
+
+
+def test_double_star_text_triple_star_keeps_words():
+    assert _spoken("See **text*** now.") == "See text now."
+    assert "*" not in _spoken("**text***")
+    assert _spoken("**text***") == "text"
+
+
+def test_triple_star_split_across_chunks_matches_whole():
+    chunks = ["This is ***bold", "-italic*** news."]
+    streamed = _streamed(*chunks)
+    whole = st.sanitize_speech_text("".join(chunks)).text
+    assert streamed == whole
+    assert streamed == "This is bold-italic news."
+    assert "*" not in streamed
+
+
+def test_two_adjacent_stage_directions_both_dropped():
+    """Second *...* must see the cleaned prefix, not the original first span."""
+    out = _spoken("Sure *adjusts sunglasses* *waves*")
+    assert "adjusts" not in out.lower()
+    assert "sunglasses" not in out.lower()
+    assert "wave" not in out.lower()
+    assert "*" not in out
+    assert out.startswith("Sure")
+
+
+def test_two_stage_directions_around_prose():
+    out = _spoken("*waves* Hello there. *nods*")
+    assert "wave" not in out.lower()
+    assert "nod" not in out.lower()
+    assert "Hello there" in out
+    assert "*" not in out
+
+
+def test_nested_json_split_across_chunks_is_dropped():
+    streamed = _streamed(
+        '{"is_duplicate": false, "nested": {"x":',
+        " 1}}",
+    )
+    assert streamed.strip() == ""
+    assert "duplicate" not in streamed
+    assert "nested" not in streamed
+
+
+def test_malformed_brace_run_in_prose_is_kept():
+    out = _spoken("Cost is {approx 3} dollars")
+    assert "Cost is" in out and "dollars" in out
+    assert "approx 3" in out
+    assert "{" in out or "approx" in out

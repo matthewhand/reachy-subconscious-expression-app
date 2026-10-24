@@ -235,7 +235,7 @@ async def aclose_sse(response) -> None:
 
 def normalize_tts_text(text: str) -> str:
     """Sanitise speech text (markdown + unicode leftovers) before TTS."""
-    return prepare_speech_text(text)
+    return prepare_speech_text(text, publish=False)
 
 
 def merge_tool_call_delta(acc: dict, deltas) -> None:
@@ -780,6 +780,7 @@ class LocalPipelineHandler(ConversationHandler):
         # sentence elsewhere (F5) -- see wakewords.pipeline_map / speech_target.
         self._f5_health = F5Health()
         self._speech_sanitizer = SpeechTextSanitizer()
+        self._llm_stream_sanitizer = SpeechTextSanitizer()
 
         # VAD & silence detection parameters
         self._silence_duration_s = silence_duration_s
@@ -2144,7 +2145,6 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 line = "I can't chat right now."
         if line:
-            self._reset_speech_sanitizer()
             await self._stream_tts_sentence(line)
             await self._wait_for_queued_playback()
 
@@ -2268,7 +2268,10 @@ class LocalPipelineHandler(ConversationHandler):
             overall_limit = float(stream_deadline_s)
 
         tool_acc: dict = {}
-        stream_san = SpeechTextSanitizer()
+        stream_san = getattr(self, "_llm_stream_sanitizer", None)
+        if stream_san is None:
+            stream_san = SpeechTextSanitizer()
+            self._llm_stream_sanitizer = stream_san
         started = time.monotonic()
         t_first_frame: float | None = None
         t_first_content: float | None = None
@@ -2408,12 +2411,16 @@ class LocalPipelineHandler(ConversationHandler):
             raise
         finally:
             end_llm_wait()
+            assembled = finished_tool_calls(tool_acc) if apply_tools else []
             if not cancelled:
-                leftover = stream_san.flush().text
-                if leftover and not looks_like_json_blob(leftover):
-                    assistant_tokens.append(leftover)
-                    for sentence in chunker.feed(leftover):
-                        await sentence_queue.put(sentence)
+                # A follow-up completion reuses this sanitizer. Hold carry
+                # (open fence / unclosed **) so the next SSE can close it.
+                if not assembled:
+                    leftover = stream_san.flush().text
+                    if leftover and not looks_like_json_blob(leftover):
+                        assistant_tokens.append(leftover)
+                        for sentence in chunker.feed(leftover):
+                            await sentence_queue.put(sentence)
                 remaining = chunker.flush()
                 if remaining:
                     await sentence_queue.put(remaining)
@@ -2438,7 +2445,7 @@ class LocalPipelineHandler(ConversationHandler):
             )
         if fired:
             raise LlmStreamDeadline(fired)
-        return finished_tool_calls(tool_acc) if apply_tools else []
+        return assembled if apply_tools else []
 
     async def _run_llm_and_tts(self, user_text: str) -> bool:
         """Stream chat completions from LLM, chunk into sentences, and stream TTS.
@@ -2446,7 +2453,7 @@ class LocalPipelineHandler(ConversationHandler):
         Returns True when a model answered. Failed turns are not added to
         chat history (issue #161).
         """
-        self._reset_speech_sanitizer()
+        self._llm_stream_sanitizer = SpeechTextSanitizer()
         circ = get_circuit()
         if circ.is_open():
             if circ.consume_moment_line():
@@ -2860,40 +2867,48 @@ class LocalPipelineHandler(ConversationHandler):
     async def _tts_worker(self, sentence_queue: asyncio.Queue[Optional[str]],
                           gen: Optional[int] = None) -> None:
         """Synthesize sentences sequentially to maintain contiguous audio ordering."""
-        self._reset_speech_sanitizer()
-        while True:
-            sentence = await sentence_queue.get()
-            if sentence is None:
-                leftover = self._flush_speech_chunk()
-                sentence_queue.task_done()
-                if leftover and self._is_current_gen(gen):
-                    try:
-                        if gen is None:
-                            await self._stream_tts_sentence(leftover)
-                        else:
-                            await self._stream_tts_sentence(leftover, gen=gen)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as e:
-                        logger.error("Error synthesizing leftover sentence %r: %s",
-                                     leftover, e)
-                break
-            if not self._is_current_gen(gen):
-                # Superseded by a barge-in: stop synthesising this turn.
-                sentence_queue.task_done()
-                break
-            try:
-                if gen is None:
-                    await self._stream_tts_sentence(sentence)
-                else:
-                    await self._stream_tts_sentence(sentence, gen=gen)
-            except asyncio.CancelledError:
-                sentence_queue.task_done()
-                raise
-            except Exception as e:
-                logger.error("Error synthesizing sentence %r: %s", sentence, e)
-            finally:
-                sentence_queue.task_done()
+        # Per-turn sanitizer: do not reset self._speech_sanitizer (that
+        # races the next _run_llm_and_tts). Signature of _stream_tts_sentence
+        # stays (sentence, gen=) so test doubles keep working.
+        san = SpeechTextSanitizer()
+        self._tts_turn_sanitizer = san
+        try:
+            while True:
+                sentence = await sentence_queue.get()
+                if sentence is None:
+                    leftover = san.flush().text
+                    sentence_queue.task_done()
+                    if leftover and self._is_current_gen(gen):
+                        try:
+                            if gen is None:
+                                await self._stream_tts_sentence(leftover)
+                            else:
+                                await self._stream_tts_sentence(leftover, gen=gen)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as e:
+                            logger.error("Error synthesizing leftover sentence %r: %s",
+                                         leftover, e)
+                    break
+                if not self._is_current_gen(gen):
+                    # Superseded by a barge-in: stop synthesising this turn.
+                    sentence_queue.task_done()
+                    break
+                try:
+                    if gen is None:
+                        await self._stream_tts_sentence(sentence)
+                    else:
+                        await self._stream_tts_sentence(sentence, gen=gen)
+                except asyncio.CancelledError:
+                    sentence_queue.task_done()
+                    raise
+                except Exception as e:
+                    logger.error("Error synthesizing sentence %r: %s", sentence, e)
+                finally:
+                    sentence_queue.task_done()
+        finally:
+            if getattr(self, "_tts_turn_sanitizer", None) is san:
+                self._tts_turn_sanitizer = None
 
         # Let head wobbler settle after audio finishes
         if self.deps and getattr(self.deps, "head_wobbler", None) is not None:
@@ -2945,14 +2960,13 @@ class LocalPipelineHandler(ConversationHandler):
 
     def _prepare_speech_chunk(self, sentence: str) -> str:
         """Sanitize one streamed sentence, holding split markdown markers."""
-        san = getattr(self, "_speech_sanitizer", None)
+        san = getattr(self, "_tts_turn_sanitizer", None)
         if san is None:
             san = SpeechTextSanitizer()
-            self._speech_sanitizer = san
         return san.feed(sentence or "").text
 
     def _flush_speech_chunk(self) -> str:
-        san = getattr(self, "_speech_sanitizer", None)
+        san = getattr(self, "_tts_turn_sanitizer", None)
         if san is None:
             return ""
         return san.flush().text

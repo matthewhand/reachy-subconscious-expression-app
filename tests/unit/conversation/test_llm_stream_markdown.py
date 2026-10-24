@@ -15,6 +15,8 @@ import types
 
 import pytest
 
+from reachy_subconscious_expression_app.tts import speech_text as st
+
 
 LP = "reachy_subconscious_expression_app.conversation.local_pipeline"
 
@@ -175,5 +177,83 @@ async def test_stream_layer_does_not_replace_tts_layer(lp):
     src = inspect.getsource(lp.LocalPipelineHandler._consume_chat_sse)
     assert "stream_san" in src
     tts = inspect.getsource(lp.LocalPipelineHandler._stream_tts_sentence)
-    assert "_prepare_speech_chunk" in tts
     assert "normalize_tts_text" in tts
+
+
+def _sse_tool(name: str = "remember") -> str:
+    return "data: " + json.dumps({
+        "choices": [{
+            "delta": {
+                "tool_calls": [{
+                    "index": 0,
+                    "id": "call_1",
+                    "function": {"name": name, "arguments": "{}"},
+                }],
+            },
+        }],
+    })
+
+
+@pytest.mark.asyncio
+async def test_consume_preserves_token_edge_spaces_byte_identical(lp):
+    """Blocking: per-token sanitize must not eat the leading space on ' there'."""
+    chunks = ["Hello", " there", " how", " are", " you?", " I", " am", " fine."]
+    h = _handler(lp)
+    tokens, sentences = await _consume(lp, h, [_sse(c) for c in chunks])
+    joined = "".join(tokens)
+    expected = st.sanitize_speech_text("".join(chunks)).text
+    assert joined == expected
+    assert joined == "Hello there how are you? I am fine."
+    assert "Hellothere" not in joined
+    blob = "".join(sentences)
+    assert "Hellothere" not in blob
+    assert "Hello" in blob and "fine" in blob
+
+
+@pytest.mark.asyncio
+async def test_consume_star_bold_splits_match_whole(lp):
+    chunks = ["*", "*bold", "**"]
+    h = _handler(lp)
+    tokens, _ = await _consume(lp, h, [_sse(c) for c in chunks])
+    joined = "".join(tokens)
+    assert joined == st.sanitize_speech_text("".join(chunks)).text
+    assert joined == "bold"
+
+
+@pytest.mark.asyncio
+async def test_followup_stream_keeps_sanitizer_carry(lp):
+    """Tool-call follow-up must reuse the turn sanitizer so a fence stay closed."""
+    h = _handler(lp)
+    chunker = lp.SentenceChunker()
+    queue: asyncio.Queue = asyncio.Queue()
+    tokens: list[str] = []
+    first = _FakeSSE([
+        _sse("Intro.\n```py\n"),
+        _sse_tool("remember"),
+        "data: [DONE]",
+    ])
+    tools = await h._consume_chat_sse(
+        first, chunker, queue, tokens, lambda: None, apply_tools=True,
+    )
+    assert tools and tools[0]["name"] == "remember"
+    second = _FakeSSE([
+        _sse("print('secret')\n```\nOutro."),
+        "data: [DONE]",
+    ])
+    await h._consume_chat_sse(
+        second, lp.SentenceChunker(), queue, tokens, lambda: None,
+        apply_tools=False,
+    )
+    joined = "".join(tokens)
+    assert "print" not in joined
+    assert "secret" not in joined
+    assert "Intro" in joined
+    assert "Outro" in joined
+
+
+def test_tts_worker_owns_sanitizer_and_does_not_reset_shared(lp):
+    src = inspect.getsource(lp.LocalPipelineHandler._tts_worker)
+    assert "_reset_speech_sanitizer" not in src
+    assert "SpeechTextSanitizer" in src
+    run = inspect.getsource(lp.LocalPipelineHandler._run_llm_and_tts)
+    assert "_llm_stream_sanitizer" in run or "SpeechTextSanitizer" in run

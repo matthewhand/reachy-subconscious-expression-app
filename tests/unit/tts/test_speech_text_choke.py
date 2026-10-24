@@ -48,6 +48,7 @@ def test_speak_calls_prepare():
 def test_speech_target_payload_calls_prepare():
     src = _src(SpeechTarget.payload)
     assert "prepare_speech_text" in src or "sanitize_speech_text" in src
+    assert "publish=False" in src or "publish = False" in src
 
 
 def test_stream_tts_sentence_calls_sanitizer():
@@ -66,11 +67,24 @@ def test_llm_stream_strips_markdown_before_history_and_chunker():
     consume = _LP.split("async def _consume_chat_sse")[1].split(
         "async def _run_llm_and_tts")[0]
     assert "stream_san" in consume
-    assert "SpeechTextSanitizer" in consume
+    assert "SpeechTextSanitizer" in consume or "_llm_stream_sanitizer" in consume
     assert "looks_like_json_blob" in consume
     assert consume.index("looks_like_json_blob") < consume.index("assistant_tokens.append")
     assert consume.index("stream_san.feed") < consume.index("assistant_tokens.append")
     assert consume.index("stream_san.feed") < consume.index("chunker.feed")
+
+
+def test_tts_worker_does_not_reset_shared_sanitizer():
+    worker = _LP.split("async def _tts_worker")[1].split(
+        "def _default_speech_target")[0]
+    assert "_reset_speech_sanitizer" not in worker
+    assert "SpeechTextSanitizer" in worker
+
+
+def test_consume_reuses_turn_stream_sanitizer():
+    consume = _LP.split("async def _consume_chat_sse")[1].split(
+        "async def _run_llm_and_tts")[0]
+    assert "_llm_stream_sanitizer" in consume
 
 
 def test_two_layers_llm_then_tts():
@@ -103,6 +117,17 @@ def test_payload_strips_markdown_from_input(monkeypatch):
     body = t.payload("Say **hello** now.")
     assert body["input"] == "Say hello now."
     assert "*" not in body["input"]
+
+
+def test_payload_does_not_clobber_emoji_side_channel():
+    st.reset_stripped_emoji()
+    result = st.sanitize_speech_text("Hi 👍 there")
+    assert result.emoji == ("👍",)
+    assert st.last_stripped_emoji() == ("👍",)
+    t = SpeechTarget(provider="f5", url="u", voice="Emilia")
+    body = t.payload(result.text)
+    assert body["input"] == "Hi there"
+    assert st.last_stripped_emoji() == ("👍",)
 
 
 def test_f5_payload_strips_markdown():
