@@ -84,9 +84,14 @@ def openai_compat_expression(
             messages.append({"role": role, "content": str(content)[:500]})
     headers = {"Content-Type": "application/json"}
     try:
-        from ..core.processing_scope import expression_call_allowed, key_for_url
-        if not expression_call_allowed():
-            return None
+        from ..core.processing_scope import expression_call_allowed
+    except Exception:
+        return None
+    # Gate outside the key lookup's except: a failure there must not skip it.
+    if not expression_call_allowed():
+        return None
+    try:
+        from ..core.processing_scope import key_for_url
         key = key_for_url(getattr(target, "url", None), "")
         if key:
             headers["Authorization"] = f"Bearer {key}"

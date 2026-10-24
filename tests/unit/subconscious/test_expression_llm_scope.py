@@ -139,3 +139,55 @@ def test_scoped_expression_sends_no_think_for_device(monkeypatch):
     el.openai_compat_expression([], "prompt", t)
     assert seen["body"]["chat_template_kwargs"] == {"enable_thinking": False}
     assert seen["body"]["reasoning_effort"] == "none"
+
+
+def test_openai_compat_gate_holds_when_key_lookup_fails(monkeypatch):
+    """A failing key lookup must not skip the device-slot gate (#170 review)."""
+    from reachy_subconscious_expression_app.core.processing_scope import ServiceTarget
+
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8091/v1")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("device")
+    posted = []
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: posted.append(1))
+
+    def _bad_key(*a, **k):
+        raise RuntimeError("key lookup broke")
+
+    monkeypatch.setattr(ps, "key_for_url", _bad_key)
+    t = ServiceTarget("expression_llm", "device",
+                      "http://localhost:8091/v1/chat/completions", "qwen3-0.6b")
+    with ps.device_chat_slot("device"):
+        assert xl.openai_compat_expression([], "p", t) is None
+    assert posted == []
+
+
+def test_expression_gate_fails_closed_when_target_raises(monkeypatch):
+    def _boom():
+        raise RuntimeError("settings unreadable")
+
+    monkeypatch.setattr(ps, "expression_target", _boom)
+    assert ps.expression_call_allowed() is True  # no chat in flight
+    with ps.device_chat_slot("device"):
+        assert ps.expression_call_allowed() is False
+
+
+def test_device_chat_depth_is_thread_safe():
+    import threading
+
+    ps.reset_device_chat_flight()
+
+    def _churn():
+        for _ in range(2000):
+            with ps.device_chat_slot("device"):
+                pass
+
+    threads = [threading.Thread(target=_churn) for _ in range(8)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert ps.device_chat_in_flight() is False
+    assert ps._device_chat_depth == 0

@@ -2199,91 +2199,91 @@ class LocalPipelineHandler(ConversationHandler):
                 max_attempts = 2
                 from ..core.processing_scope import device_chat_slot
                 with device_chat_slot(dest):
-                  for attempt in range(1, max_attempts + 1):
-                    try:
-                        async with self._http_client.stream(
-                            "POST", post_url, headers=llm_headers, json=payload,
-                            timeout=llm_httpx_timeout(),
-                        ) as response:
-                            if response.status_code == 429 or (
-                                500 <= int(response.status_code) <= 599
-                            ):
-                                raise _llm_retry_from_response(response)
-                            if response.status_code != 200:
-                                err_body = await response.aread()
-                                raise RuntimeError(
-                                    f"LLM request ({model_candidate}) failed ({response.status_code}): "
-                                    f"{err_body.decode("utf-8", "replace")[:200]}"
-                                )
-                            if self._turn_lat is not None:
-                                self._turn_lat.llm_model_id = model_candidate
-                            chunker = SentenceChunker()
-                            pending_tools = await self._consume_chat_sse(
-                                response, chunker, sentence_queue,
-                                assistant_tokens, _end_llm_wait,
-                                apply_tools=True,
-                                first_content_s=llm_first_content_s(dest),
-                            )
-                            stream_succeeded = True
-                            break
-                    except LlmStreamDeadline as e:
-                        # Do not retry: keep-alives would just burn another budget.
-                        first_deadline = e
-                        break
-                    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-                        if self._turn_lat is not None:
-                            self._turn_lat.retry += 1
-                        logger.warning(
-                            "Local pipeline LLM (%s) connect attempt %d/%d failed: "
-                            "%s %r",
-                            model_candidate, attempt, max_attempts,
-                            type(e).__name__, e,
-                        )
-                        await self._reset_http_client(
-                            f"connect:{type(e).__name__}")
-                        if has_next_model:
-                            break
-                        if attempt == max_attempts:
-                            first_deadline = LlmStreamDeadline("connect")
-                            break
-                        continue
-                    except _LlmHttpRetry as e:
-                        if self._turn_lat is not None:
-                            self._turn_lat.retry += 1
-                        last_http_retry = e
-                        logger.warning(
-                            "Local pipeline LLM (%s) HTTP %s attempt %d/%d: %s",
-                            model_candidate, e.status, attempt, max_attempts,
-                            e.reason,
-                        )
-                        short_after = (
-                            e.retry_after is not None and e.retry_after <= 2.0
-                        )
-                        retry_primary = attempt < max_attempts and (
-                            short_after or not has_next_model
-                        )
-                        if retry_primary:
-                            await asyncio.sleep(http_backoff_s(
-                                attempt, e.retry_after))
-                            continue
-                        if has_next_model:
-                            break
-                        first_deadline = LlmStreamDeadline("http")
-                        break
-                    except (httpx.HTTPError, RuntimeError) as e:
-                        if self._turn_lat is not None:
-                            self._turn_lat.retry += 1
-                        if assistant_tokens or (attempt == max_attempts and model_candidate == models_to_try[-1]):
-                            raise
-                        logger.warning(
-                            "Local pipeline LLM (%s) attempt %d/%d failed: %s; retrying...",
-                            model_candidate,
-                            attempt,
-                            max_attempts,
-                            e,
-                        )
-                        if attempt < max_attempts:
-                            await asyncio.sleep(http_backoff_s(attempt))
+                    for attempt in range(1, max_attempts + 1):
+                      try:
+                          async with self._http_client.stream(
+                              "POST", post_url, headers=llm_headers, json=payload,
+                              timeout=llm_httpx_timeout(),
+                          ) as response:
+                              if response.status_code == 429 or (
+                                  500 <= int(response.status_code) <= 599
+                              ):
+                                  raise _llm_retry_from_response(response)
+                              if response.status_code != 200:
+                                  err_body = await response.aread()
+                                  raise RuntimeError(
+                                      f"LLM request ({model_candidate}) failed ({response.status_code}): "
+                                      f"{err_body.decode("utf-8", "replace")[:200]}"
+                                  )
+                              if self._turn_lat is not None:
+                                  self._turn_lat.llm_model_id = model_candidate
+                              chunker = SentenceChunker()
+                              pending_tools = await self._consume_chat_sse(
+                                  response, chunker, sentence_queue,
+                                  assistant_tokens, _end_llm_wait,
+                                  apply_tools=True,
+                                  first_content_s=llm_first_content_s(dest),
+                              )
+                              stream_succeeded = True
+                              break
+                      except LlmStreamDeadline as e:
+                          # Do not retry: keep-alives would just burn another budget.
+                          first_deadline = e
+                          break
+                      except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                          if self._turn_lat is not None:
+                              self._turn_lat.retry += 1
+                          logger.warning(
+                              "Local pipeline LLM (%s) connect attempt %d/%d failed: "
+                              "%s %r",
+                              model_candidate, attempt, max_attempts,
+                              type(e).__name__, e,
+                          )
+                          await self._reset_http_client(
+                              f"connect:{type(e).__name__}")
+                          if has_next_model:
+                              break
+                          if attempt == max_attempts:
+                              first_deadline = LlmStreamDeadline("connect")
+                              break
+                          continue
+                      except _LlmHttpRetry as e:
+                          if self._turn_lat is not None:
+                              self._turn_lat.retry += 1
+                          last_http_retry = e
+                          logger.warning(
+                              "Local pipeline LLM (%s) HTTP %s attempt %d/%d: %s",
+                              model_candidate, e.status, attempt, max_attempts,
+                              e.reason,
+                          )
+                          short_after = (
+                              e.retry_after is not None and e.retry_after <= 2.0
+                          )
+                          retry_primary = attempt < max_attempts and (
+                              short_after or not has_next_model
+                          )
+                          if retry_primary:
+                              await asyncio.sleep(http_backoff_s(
+                                  attempt, e.retry_after))
+                              continue
+                          if has_next_model:
+                              break
+                          first_deadline = LlmStreamDeadline("http")
+                          break
+                      except (httpx.HTTPError, RuntimeError) as e:
+                          if self._turn_lat is not None:
+                              self._turn_lat.retry += 1
+                          if assistant_tokens or (attempt == max_attempts and model_candidate == models_to_try[-1]):
+                              raise
+                          logger.warning(
+                              "Local pipeline LLM (%s) attempt %d/%d failed: %s; retrying...",
+                              model_candidate,
+                              attempt,
+                              max_attempts,
+                              e,
+                          )
+                          if attempt < max_attempts:
+                              await asyncio.sleep(http_backoff_s(attempt))
                 if stream_succeeded or first_deadline is not None:
                     break
 
@@ -2300,54 +2300,54 @@ class LocalPipelineHandler(ConversationHandler):
                 # HarmonyError if tools are dropped while the messages
                 # still carry the assistant tool call + results.
                 with _slot(dest):
-                  for follow_attempt in (1, 2):
-                    try:
-                        async with self._http_client.stream(
-                            "POST", post_url, headers=llm_headers,
-                            json=follow, timeout=llm_httpx_timeout(),
-                        ) as response:
-                            if response.status_code == 429 or (
-                                500 <= int(response.status_code) <= 599
-                            ):
-                                raise _llm_retry_from_response(response)
-                            if response.status_code != 200:
-                                err_body = await response.aread()
-                                raise RuntimeError(
-                                    f"LLM follow-up failed ({response.status_code}): "
-                                    f"{err_body.decode('utf-8', 'replace')[:200]}"
-                                )
-                            await self._consume_chat_sse(
-                                response, SentenceChunker(), sentence_queue,
-                                assistant_tokens, _end_llm_wait,
-                                apply_tools=False,
-                                followup=True,
-                            )
-                        break
-                    except LlmStreamDeadline:
-                        break
-                    except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-                        logger.warning(
-                            "Local pipeline LLM follow-up connect attempt "
-                            "%d/2 failed: %s %r",
-                            follow_attempt, type(e).__name__, e,
-                        )
-                        await self._reset_http_client(
-                            f"follow-up-connect:{type(e).__name__}")
-                    except _LlmHttpRetry as e:
-                        last_http_retry = e
-                        logger.warning(
-                            "Local pipeline LLM follow-up HTTP %s "
-                            "attempt %d/2: %s",
-                            e.status, follow_attempt, e.reason,
-                        )
-                        if follow_attempt < 2:
-                            await asyncio.sleep(http_backoff_s(
-                                follow_attempt, e.retry_after))
-                    except (httpx.HTTPError, RuntimeError) as e:
-                        logger.warning(
-                            "Local pipeline LLM follow-up attempt %d/2 failed: %s",
-                            follow_attempt, e,
-                        )
+                    for follow_attempt in (1, 2):
+                      try:
+                          async with self._http_client.stream(
+                              "POST", post_url, headers=llm_headers,
+                              json=follow, timeout=llm_httpx_timeout(),
+                          ) as response:
+                              if response.status_code == 429 or (
+                                  500 <= int(response.status_code) <= 599
+                              ):
+                                  raise _llm_retry_from_response(response)
+                              if response.status_code != 200:
+                                  err_body = await response.aread()
+                                  raise RuntimeError(
+                                      f"LLM follow-up failed ({response.status_code}): "
+                                      f"{err_body.decode('utf-8', 'replace')[:200]}"
+                                  )
+                              await self._consume_chat_sse(
+                                  response, SentenceChunker(), sentence_queue,
+                                  assistant_tokens, _end_llm_wait,
+                                  apply_tools=False,
+                                  followup=True,
+                              )
+                          break
+                      except LlmStreamDeadline:
+                          break
+                      except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                          logger.warning(
+                              "Local pipeline LLM follow-up connect attempt "
+                              "%d/2 failed: %s %r",
+                              follow_attempt, type(e).__name__, e,
+                          )
+                          await self._reset_http_client(
+                              f"follow-up-connect:{type(e).__name__}")
+                      except _LlmHttpRetry as e:
+                          last_http_retry = e
+                          logger.warning(
+                              "Local pipeline LLM follow-up HTTP %s "
+                              "attempt %d/2: %s",
+                              e.status, follow_attempt, e.reason,
+                          )
+                          if follow_attempt < 2:
+                              await asyncio.sleep(http_backoff_s(
+                                  follow_attempt, e.retry_after))
+                      except (httpx.HTTPError, RuntimeError) as e:
+                          logger.warning(
+                              "Local pipeline LLM follow-up attempt %d/2 failed: %s",
+                              follow_attempt, e,
+                          )
                 if not assistant_tokens:
                     line = (
                         FALLBACK_SLEEP_LINE

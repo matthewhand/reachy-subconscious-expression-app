@@ -26,6 +26,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Iterable, Iterator
@@ -103,6 +104,7 @@ LAN_CHAT_LINE = "I can't use a cloud chat model while I'm set to LAN only."
 
 _said_unavailable = False
 _device_chat_depth = 0
+_device_chat_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -522,19 +524,24 @@ def expression_target() -> ServiceTarget | None:
 def mark_device_chat(active: bool) -> None:
     """Refcount a device llama-server chat turn (single slot)."""
     global _device_chat_depth
-    if active:
-        _device_chat_depth += 1
-    else:
-        _device_chat_depth = max(0, _device_chat_depth - 1)
+    # The chat turn runs on the asyncio loop; the expression LLM reads this
+    # from its own daemon thread, so the read-modify-write takes a lock.
+    with _device_chat_lock:
+        if active:
+            _device_chat_depth += 1
+        else:
+            _device_chat_depth = max(0, _device_chat_depth - 1)
 
 
 def device_chat_in_flight() -> bool:
-    return _device_chat_depth > 0
+    with _device_chat_lock:
+        return _device_chat_depth > 0
 
 
 def reset_device_chat_flight() -> None:
     global _device_chat_depth
-    _device_chat_depth = 0
+    with _device_chat_lock:
+        _device_chat_depth = 0
 
 
 @contextmanager
@@ -554,7 +561,12 @@ def expression_call_allowed() -> bool:
     """False when a device chat turn owns the single llama-server slot."""
     if not device_chat_in_flight():
         return True
-    t = expression_target()
+    try:
+        t = expression_target()
+    except Exception:
+        # Fail closed: a chat turn holds the slot and we can't tell where
+        # the expression call would go.
+        return False
     return not (t is not None and t.destination == "device")
 
 
