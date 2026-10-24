@@ -1831,26 +1831,28 @@ class LocalPipelineHandler(ConversationHandler):
                 )
             except Exception:
                 pass
+        tools, instructions, volatile = self._stabilize_prompt_prefix(
+            dest, tools, instructions,
+        )
         messages = [{"role": "system", "content": instructions}]
         hist = max(self._llm_history(), max(0, int(min_history)))
         if dest == "device":
             hist = min(hist, 4)
         if hist:
             messages.extend(self.conversation_history[-hist:])
+        from .prompt_prefix import attach_volatile_to_last_user
+        messages = attach_volatile_to_last_user(messages, volatile)
         model_id = model or self._llm_model
         # Tools before messages so llama.cpp's prompt-cache prefix
         # (tools + system) stays byte-stable while history grows.
         payload: dict[str, Any] = {"model": model_id}
-        if dest == "device" and tools:
+        if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice or "auto"
         payload["messages"] = messages
         payload["stream"] = True
         payload["max_tokens"] = max_tokens
         payload["stream_options"] = {"include_usage": True}
-        if dest != "device" and tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = tool_choice or "auto"
         # Qwen3 thinking can burn 10+s before the first audible token.
         # Device sends top-level llama-server fields via no_think_fields.
         if dest != "device" and (
@@ -1867,6 +1869,31 @@ class LocalPipelineHandler(ConversationHandler):
         except Exception:
             pass
         return payload
+
+    def _stabilize_prompt_prefix(
+        self,
+        dest: Optional[str],
+        tools: list,
+        instructions: str,
+    ) -> tuple[list, str, str]:
+        """Drop per-turn clock/notes from the system prompt; keep tools stable."""
+        from .prompt_prefix import split_stable_and_volatile
+        del dest  # destination only selects the builder above
+        stable, volatile = split_stable_and_volatile(instructions)
+        locked = list(tools or [])
+
+        def _name(item: Any) -> str:
+            fn = item.get("function") if isinstance(item, dict) else None
+            if isinstance(fn, dict) and fn.get("name"):
+                return str(fn["name"])
+            return str((item or {}).get("name") or "") if isinstance(item, dict) else ""
+
+        names = [_name(t) for t in locked]
+        # Hybrid ads keep run_tool / hot / lookup order. Full catalogs sort
+        # so a registry reshuffle cannot bust the llama.cpp prefix.
+        if "run_tool" not in names:
+            locked.sort(key=_name)
+        return locked, stable, volatile
 
     async def _wrap_coroutine_safe(self, coro) -> None:
         """Wrap an async coroutine with error logging and output queue error delivery."""
