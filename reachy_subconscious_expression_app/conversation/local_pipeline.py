@@ -1898,27 +1898,32 @@ class LocalPipelineHandler(ConversationHandler):
         except Exception:
             args = {}
         dest = self._tool_destination()
-        try:
-            from ..conscious.conv_tool_index import (
-                LOOKUP_TOOL_NAME,
-                RUN_TOOL_NAME,
-                dispatch_run_tool,
-                lookup_tool_result,
-            )
-            if name == RUN_TOOL_NAME:
-                result = await dispatch_run_tool(
-                    self.deps,
-                    args.get("name"),
-                    args.get("args") if "args" in args else {},
-                    destination=dest,
+        if name in ("run_tool", "lookup_tool"):
+            try:
+                from ..conscious.conv_tool_index import (
+                    LOOKUP_TOOL_NAME,
+                    RUN_TOOL_NAME,
+                    dispatch_run_tool,
+                    lookup_tool_result,
                 )
-                return json.dumps(result)
-            if name == LOOKUP_TOOL_NAME:
-                return json.dumps(
-                    lookup_tool_result(args.get("name"), destination=dest)
-                )
-        except Exception:
-            logger.exception("hybrid tool dispatch failed")
+            except ImportError:
+                return json.dumps({"ok": False, "error": "tool index unavailable"})
+            try:
+                if name == RUN_TOOL_NAME:
+                    result = await dispatch_run_tool(
+                        self.deps,
+                        args.get("name"),
+                        args.get("args") if "args" in args else {},
+                        destination=dest,
+                    )
+                    return json.dumps(result)
+                if name == LOOKUP_TOOL_NAME:
+                    return json.dumps(
+                        lookup_tool_result(args.get("name"), destination=dest)
+                    )
+            except Exception as exc:
+                logger.exception("hybrid tool dispatch failed")
+                return json.dumps({"ok": False, "error": type(exc).__name__})
         tool = None
         try:
             from reachy_mini_conversation_app.tools import core_tools as core

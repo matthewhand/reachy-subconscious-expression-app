@@ -356,8 +356,12 @@ def _catalog() -> tuple[list[Any], dict[str, Any]]:
     return specs, mapping
 
 
-def _known_names() -> set[str]:
-    specs, mapping = _catalog()
+def _known_names(
+    specs: Iterable[Any] | None = None,
+    mapping: dict[str, Any] | None = None,
+) -> set[str]:
+    if specs is None or mapping is None:
+        specs, mapping = _catalog()
     names = {spec_name(s) for s in specs if spec_name(s)}
     names.update(mapping)
     names.discard(RUN_TOOL_NAME)
@@ -365,8 +369,13 @@ def _known_names() -> set[str]:
     return {n for n in names if n}
 
 
-def find_spec(name: str) -> Any | None:
-    specs, mapping = _catalog()
+def find_spec(
+    name: str,
+    specs: Iterable[Any] | None = None,
+    mapping: dict[str, Any] | None = None,
+) -> Any | None:
+    if specs is None or mapping is None:
+        specs, mapping = _catalog()
     for spec in specs:
         if spec_name(spec) == name:
             return spec
@@ -388,7 +397,11 @@ def find_spec(name: str) -> Any | None:
     }
 
 
-def tool_allowed(name: str, destination: str | None = None) -> bool:
+def tool_allowed(
+    name: str,
+    destination: str | None = None,
+    known: set[str] | None = None,
+) -> bool:
     if not name or name in (RUN_TOOL_NAME, LOOKUP_TOOL_NAME):
         return False
     dest = (destination or "").strip().lower()
@@ -398,7 +411,9 @@ def tool_allowed(name: str, destination: str | None = None) -> bool:
             return name in device_tool_allow_list()
         except Exception:
             return False
-    return name in _known_names()
+    if known is None:
+        known = _known_names()
+    return name in known
 
 
 def _type_ok(expected: str | None, value: Any) -> bool:
@@ -416,6 +431,8 @@ def _type_ok(expected: str | None, value: Any) -> bool:
         return isinstance(value, dict)
     if expected == "array":
         return isinstance(value, list)
+    if expected == "null":
+        return value is None
     return True
 
 
@@ -431,7 +448,7 @@ def validate_args(schema: Any, args: Any) -> list[str]:
     required = params.get("required") or []
     errors: list[str] = []
     for key in required:
-        if key not in args or args[key] is None:
+        if key not in args:
             errors.append(f"missing required argument {key}")
     for key, value in args.items():
         prop = props.get(key)
@@ -460,15 +477,17 @@ def _parse_args(args: Any) -> dict[str, Any]:
 
 def lookup_tool_result(name: str | None, destination: str | None = None) -> dict[str, Any]:
     name = (name or "").strip()
-    spec = find_spec(name) if name else None
+    specs, mapping = _catalog()
+    known = _known_names(specs, mapping)
+    spec = find_spec(name, specs, mapping) if name else None
     if spec is None:
         return {
             "ok": False,
             "error": f"unknown tool {name}",
-            "known": sorted(_known_names()),
+            "known": sorted(known),
         }
     schema = full_schema(spec, name)
-    if not tool_allowed(name, destination=destination):
+    if not tool_allowed(name, destination=destination, known=known):
         return {
             "ok": False,
             "error": f"tool {name} is not available",
@@ -491,15 +510,17 @@ async def dispatch_run_tool(
 ) -> dict[str, Any]:
     name = (name or "").strip()
     args = _parse_args(args)
-    spec = find_spec(name) if name else None
-    if spec is None or name not in _known_names():
+    specs, mapping = _catalog()
+    known = _known_names(specs, mapping)
+    spec = find_spec(name, specs, mapping) if name else None
+    if spec is None or name not in known:
         return {
             "ok": False,
             "error": f"unknown tool {name}",
-            "known": sorted(_known_names()),
+            "known": sorted(known),
         }
     schema = full_schema(spec, name)
-    if not tool_allowed(name, destination=destination):
+    if not tool_allowed(name, destination=destination, known=known):
         return {
             "ok": False,
             "error": f"tool {name} is not available",
@@ -512,13 +533,12 @@ async def dispatch_run_tool(
             "error": "; ".join(errors),
             "schema": schema,
         }
-    _specs, mapping = _catalog()
     tool = mapping.get(name)
     if tool is None:
         return {
             "ok": False,
             "error": f"unknown tool {name}",
-            "known": sorted(_known_names()),
+            "known": sorted(known),
         }
     try:
         result = tool(deps, **args)

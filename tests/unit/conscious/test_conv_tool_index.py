@@ -358,3 +358,35 @@ def test_no_keyword_matching_in_module():
         assert phrase not in low
     for fn in ("re.search", "re.match", "re.findall", "re.compile"):
         assert fn not in src
+
+
+def test_validate_args_treats_explicit_null_as_present():
+    schema = {
+        "type": "object",
+        "properties": {"reason": {}},
+        "required": ["reason"],
+    }
+    assert cti.validate_args(schema, {"reason": None}) == []
+    missing = cti.validate_args(schema, {})
+    assert missing and "reason" in missing[0]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_run_tool_reads_catalog_once(fake_core, monkeypatch):
+    probe = _Probe("silence", result={"ok": True, "name": "silence"})
+    reads = []
+    catalog = ([probe.spec()], {probe.name: probe})
+
+    def once():
+        reads.append(1)
+        specs, mapping = catalog
+        return list(specs), dict(mapping)
+
+    monkeypatch.setattr(cti, "_catalog", once)
+    out = await cti.dispatch_run_tool(
+        deps=None, name="silence", args={"percent": 1, "reason": "hush"},
+        destination="lan",
+    )
+    assert out.get("ok") is True
+    assert probe.calls
+    assert len(reads) == 1

@@ -293,6 +293,42 @@ def test_payload_logs_prompt_budget(lp, caplog):
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
 
 
+@pytest.mark.asyncio
+async def test_run_tool_error_does_not_fall_through_ungated(lp, monkeypatch):
+    """A hybrid dispatch crash must not reach the ungated ALL_TOOLS path."""
+    ps.set_scope("lan")
+    core, saved, probes = _install_catalog()
+
+    class _Ungated:
+        def __init__(self):
+            self.calls = []
+
+        async def __call__(self, deps=None, **kwargs):
+            self.calls.append(dict(kwargs))
+            return {"ok": True, "bypassed": True}
+
+    ungated = _Ungated()
+    core.ALL_TOOLS = {**core.ALL_TOOLS, "run_tool": ungated}
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("dispatch exploded")
+
+    monkeypatch.setattr(cti, "dispatch_run_tool", boom)
+    try:
+        h = _handler(lp)
+        raw = await h._dispatch_registry_tool(
+            "run_tool",
+            json.dumps({"name": "enter_guard", "args": {}}),
+        )
+        body = json.loads(raw)
+        assert body.get("ok") is False
+        assert "bypassed" not in body
+        assert ungated.calls == []
+        assert probes["enter_guard"].calls == []
+    finally:
+        core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
+
+
 def test_lan_hybrid_prompt_is_smaller_than_full_catalog(lp, monkeypatch):
     ps.set_scope("lan")
     core, saved, _probes = _install_catalog()
