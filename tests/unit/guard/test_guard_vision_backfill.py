@@ -496,6 +496,40 @@ def test_summary_text_via_real_client_payload(monkeypatch, tmp_path):
     assert captured["url"].endswith("/chat/completions")
 
 
+def test_summary_text_blocked_under_lan_for_cloud_url(monkeypatch, tmp_path):
+    import reachy_subconscious_expression_app.core.credentials as creds
+    import reachy_subconscious_expression_app.guard.vision_llm as vl
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("lan")
+    p = tmp_path / ".env"
+    creds.write_env_file({
+        "VISION_LLM_URL": "https://api.openai.com/v1",
+        "VISION_LLM_MODEL": "gpt-4o-mini",
+        "VISION_LLM_ENABLED": "on",
+    }, path=p)
+    monkeypatch.setattr(creds, "DEFAULT_ENV_FILE", p)
+    vl._boot_env_cache = None
+    posted = []
+
+    def _post(*a, **k):
+        posted.append(1)
+        raise AssertionError("lan scope must not POST a cloud vision summary")
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", _post)
+    client = vl.VisionLLMClient()
+    assert vbf._summary_text(client, b"\xff\xd8\xfff", seq=[]) == ""
+    assert posted == []
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
 def test_summary_text_returns_empty_when_unconfigured(monkeypatch, tmp_path):
     import reachy_subconscious_expression_app.core.credentials as creds
     import reachy_subconscious_expression_app.guard.vision_llm as vl

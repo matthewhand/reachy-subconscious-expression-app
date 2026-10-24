@@ -63,6 +63,64 @@ def test_hf_llm_uses_device_endpoint(monkeypatch):
     assert calls == ["device"]
 
 
+def test_hf_llm_exception_under_lan_does_not_call_cloud(monkeypatch):
+    import sys
+    import types
+
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
+    ps.set_scope("lan")
+    posted = []
+
+    def _boom(*a, **k):
+        raise RuntimeError("expression_target exploded")
+
+    monkeypatch.setattr(ps, "expression_target", _boom)
+
+    class _HF:
+        def __init__(self, *a, **k):
+            posted.append("hf")
+            raise AssertionError("lan fail-closed must not call Hugging Face")
+
+        def chat_completion(self, *a, **k):
+            posted.append("hf-call")
+            raise AssertionError("lan fail-closed must not call Hugging Face")
+
+    hub = types.ModuleType("huggingface_hub")
+    hub.InferenceClient = _HF
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    assert xl.hf_llm([], "p") is None
+    assert posted == []
+
+
+def test_hf_llm_scope_reread_exception_is_fail_closed(monkeypatch):
+    import sys
+    import types
+
+    posted = []
+
+    def _boom(*a, **k):
+        raise RuntimeError("scope unreadable")
+
+    monkeypatch.setattr(xl, "_non_cloud_expression", _boom)
+    monkeypatch.setattr(ps, "current", _boom)
+
+    class _HF:
+        def __init__(self, *a, **k):
+            posted.append("hf")
+            raise AssertionError("must not call Hugging Face")
+
+        def chat_completion(self, *a, **k):
+            posted.append("hf-call")
+            raise AssertionError("must not call Hugging Face")
+
+    hub = types.ModuleType("huggingface_hub")
+    hub.InferenceClient = _HF
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    assert xl.hf_llm([], "p") is None
+    assert posted == []
+
+
 def test_hf_llm_skips_device_when_unconfigured(monkeypatch):
     ps.set_scope("device")
     called = []

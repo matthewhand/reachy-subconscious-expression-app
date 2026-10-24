@@ -65,6 +65,56 @@ def noop_llm(history: list[dict], prompt: str) -> Optional[MotionDesire]:
     return None
 
 
+def _non_cloud_expression(history: list[dict], prompt: str):
+    """LAN/device expression call, or None. Never falls through to cloud."""
+    from ..core.processing_scope import (
+        current,
+        expression_call_allowed,
+        expression_target,
+        model_allowed_for_scope,
+    )
+    if current() == "cloud":
+        return _CLOUD_EXPRESSION
+    if not expression_call_allowed():
+        log.info("expression LLM skipped (device chat in flight)")
+        return None
+    target = expression_target()
+    if target is None:
+        log.info("expression LLM skipped (processing_scope)")
+        return None
+    try:
+        if not model_allowed_for_scope(getattr(target, "model", None)):
+            log.error(
+                "expression LLM refuse model=%s dest=%s scope=%s",
+                getattr(target, "model", None),
+                getattr(target, "destination", None),
+                current(),
+            )
+            return None
+    except Exception:
+        log.exception("expression LLM scope-model check failed; fail-closed")
+        return None
+    return openai_compat_expression(history, prompt, target)
+
+
+_CLOUD_EXPRESSION = object()
+
+
+def _expression_scope_result(history: list[dict], prompt: str):
+    """LAN/device desire, ``_CLOUD_EXPRESSION``, or None. Never fail-open."""
+    try:
+        return _non_cloud_expression(history, prompt)
+    except Exception:
+        log.exception("expression LLM scope check failed; fail-closed")
+        try:
+            from ..core.processing_scope import current
+            if current() == "cloud":
+                return _CLOUD_EXPRESSION
+        except Exception:
+            pass
+        return None
+
+
 def openai_compat_expression(
     history: list[dict],
     prompt: str,
@@ -132,21 +182,9 @@ def hf_llm(
 
     Returns None on any failure (network, parse, validation) — caller swallows.
     """
-    try:
-        from ..core.processing_scope import (
-            current, expression_call_allowed, expression_target,
-        )
-        if current() != "cloud":
-            if not expression_call_allowed():
-                log.info("expression LLM skipped (device chat in flight)")
-                return None
-            target = expression_target()
-            if target is None:
-                log.info("expression LLM skipped (processing_scope)")
-                return None
-            return openai_compat_expression(history, prompt, target)
-    except Exception:
-        pass
+    scoped = _expression_scope_result(history, prompt)
+    if scoped is not _CLOUD_EXPRESSION:
+        return scoped
     try:
         from huggingface_hub import InferenceClient
     except Exception as e:
@@ -204,19 +242,9 @@ def _call_instructor_hf(
     Uses `llm_models.analysis_client(model=model, timeout_s=timeout_s)`.
     Catches all exceptions, logs a warning, and returns None cleanly.
     """
-    try:
-        from ..core.processing_scope import (
-            current, expression_call_allowed, expression_target,
-        )
-        if current() != "cloud":
-            if not expression_call_allowed():
-                return None
-            target = expression_target()
-            if target is None:
-                return None
-            return openai_compat_expression(history, prompt, target)
-    except Exception:
-        pass
+    scoped = _expression_scope_result(history or [], prompt)
+    if scoped is not _CLOUD_EXPRESSION:
+        return scoped
     from ..llm import llm_models
     try:
         client, chosen_model = llm_models.analysis_client(
@@ -250,19 +278,9 @@ def instructor_llm(
 
     Returns None on any failure (network, validation) — caller swallows.
     """
-    try:
-        from ..core.processing_scope import (
-            current, expression_call_allowed, expression_target,
-        )
-        if current() != "cloud":
-            if not expression_call_allowed():
-                return None
-            target = expression_target()
-            if target is None:
-                return None
-            return openai_compat_expression(history, prompt, target)
-    except Exception:
-        pass
+    scoped = _expression_scope_result(history, prompt)
+    if scoped is not _CLOUD_EXPRESSION:
+        return scoped
     # Constrain the model to the actual primitive registry: pass the valid
     # names in the system prompt so the model doesn't invent (celebrate1,
     # warm1, gentle1 etc. that don't exist).

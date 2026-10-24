@@ -413,6 +413,38 @@ def test_enable_toggle_off_disables_even_with_url_model(clean_family, env_file):
     assert vl.VisionLLMClient().is_configured() is False
 
 
+def test_enabled_cloud_url_blocked_under_lan_scope(
+    clean_family, env_file, monkeypatch, tmp_path,
+):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("lan")
+    _write_env(env_file, {
+        "VISION_LLM_URL": "https://api.openai.com/v1",
+        "VISION_LLM_MODEL": "gpt-4o-mini",
+        "VISION_LLM_ENABLED": "on",
+    })
+    posted = []
+
+    def _post(*a, **k):
+        posted.append((a, k))
+        raise AssertionError("lan scope must not POST a cloud vision model")
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", _post)
+    c = vl.VisionLLMClient()
+    assert c.is_configured() is False
+    assert c.verify(b"\xff\xd8\xffframe") is None
+    assert posted == []
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
 # ===========================================================================
 # C) consensus (guard.gallery)
 # ===========================================================================

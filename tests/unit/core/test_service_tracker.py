@@ -140,6 +140,38 @@ async def test_probe_local_stt_sends_lan_stt_headers(tracker, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_probe_vision_cloud_url_blocked_under_lan(tracker, monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    monkeypatch.setenv("VISION_LLM_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("VISION_LLM_MODEL", "gpt-4o-mini")
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("lan")
+    tracker.reload_definitions()
+    seen = []
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value = mock_client
+
+    async def _get(*a, **k):
+        seen.append(a)
+        raise AssertionError("lan scope must not probe a cloud vision URL")
+
+    mock_client.get.side_effect = _get
+    with patch("httpx.AsyncClient", return_value=mock_client):
+        res = await tracker.probe("vision_llm")
+    assert seen == []
+    assert res.status == "failed"
+    assert "scope" in (res.error or "").lower()
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
+@pytest.mark.asyncio
 async def test_probe_http_service_success(tracker):
     mock_resp = MagicMock()
     mock_resp.status_code = 200

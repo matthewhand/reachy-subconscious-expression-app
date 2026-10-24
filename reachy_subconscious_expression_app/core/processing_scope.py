@@ -101,6 +101,7 @@ _CLOUD_HOST_MARKERS = (
 
 DEVICE_CHAT_LINE = "I can't chat offline on this robot yet."
 LAN_CHAT_LINE = "I can't use a cloud chat model while I'm set to LAN only."
+CLOUD_CHAT_LINE = "I can't chat right now."
 
 _said_unavailable = False
 _device_chat_depth = 0
@@ -321,6 +322,68 @@ def model_destination(model: str | None, url: str | None = None) -> str:
 
 def allows_model(stage: str, model: str | None, url: str | None = None) -> bool:
     return allows(stage, model_destination(model, url))
+
+
+def model_allowed_for_scope(model: str | None) -> bool:
+    """Under lan/device, only the LAN allow-list and the on-device model.
+
+    URL classification is ignored: a cloud alias on a LAN LiteLLM URL is
+    still a cloud leak.
+    """
+    name = (model or "").strip()
+    if not name:
+        return False
+    scope = current()
+    if scope == "cloud":
+        return True
+    device = device_llm_model()
+    if device and name == device:
+        return scope in ("lan", "device")
+    if scope == "device":
+        return False
+    return is_lan_alias(name)
+
+
+def vision_request_allowed(url: str | None, model: str | None = None) -> bool:
+    """May the vision deep-pass POST this URL/model under the current scope?
+
+    Honours processing scope first (not only ``VISION_LLM_ENABLED``). A
+    LAN URL is not enough when ``REACHY_LAN_LLM_MODELS`` is set: the
+    model must be on that list or be the device model.
+    """
+    dest = classify_url(url)
+    if not allows("vision", dest):
+        return False
+    scope = current()
+    if scope == "cloud":
+        return True
+    if scope == "device":
+        return dest == "device"
+    allow = lan_allow_list()
+    name = (model or "").strip()
+    if allow and name and name not in allow and name != device_llm_model():
+        return False
+    return dest in ("lan", "device")
+
+
+def format_chat_targets(targets: Iterable[Any]) -> str:
+    """``[lan:bonsai-local, device:qwen3-0.6b]`` — no hosts."""
+    parts: list[str] = []
+    for t in targets or []:
+        dest = getattr(t, "destination", None) or "?"
+        model = getattr(t, "model", None) or "?"
+        parts.append(f"{dest}:{model}")
+    return "[" + ", ".join(parts) + "]"
+
+
+def chat_unavailable_line() -> str:
+    """Spoken line when chat cannot run. Does not call ``chat_targets``."""
+    scope = current()
+    if scope == "device":
+        return DEVICE_CHAT_LINE
+    if scope == "cloud":
+        return CLOUD_CHAT_LINE
+    return LAN_CHAT_LINE
 
 
 def proxy_key_env_name() -> str:
