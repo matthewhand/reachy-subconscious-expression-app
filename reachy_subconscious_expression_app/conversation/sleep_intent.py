@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any, Awaitable, Callable, Optional
 
 log = logging.getLogger(__name__)
 
 CompleteFn = Callable[[str], Awaitable[str]]
+
+CLASSIFIER_ENV = "REACHY_SLEEP_INTENT_CLASSIFIER"
 
 CLASSIFY_SYSTEM = (
     "Decide whether the user wants this physical robot to sleep now. "
@@ -19,7 +22,15 @@ CLASSIFY_SYSTEM = (
 )
 
 
+def classifier_enabled() -> bool:
+    """Opt-in extra classify hop. Default OFF — no background model call."""
+    raw = (os.environ.get(CLASSIFIER_ENV) or "0").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def may_classify(*, scope: str | None, destination: str | None) -> bool:
+    if not classifier_enabled():
+        return False
     s = (scope or "").strip().lower()
     d = (destination or "").strip().lower()
     return s in ("lan", "device") and d in ("lan", "device")

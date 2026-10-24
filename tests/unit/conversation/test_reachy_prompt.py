@@ -167,4 +167,6 @@ def test_get_session_instructions_reachy_in_every_scope(lp, monkeypatch, scope):
         from reachy_subconscious_expression_app.core.processing_scope import (
             approx_tokens,
         )
+        assert "plain spoken" in sys_msg.lower()
+        assert "markdown" in sys_msg.lower()
         assert approx_tokens(sys_msg) < 150

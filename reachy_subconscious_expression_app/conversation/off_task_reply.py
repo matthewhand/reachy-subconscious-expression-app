@@ -19,14 +19,20 @@ OFF_TASK_RETRY_NOTE = (
 
 _DEDUP_KEYS = frozenset({"is_duplicate", "uuid", "summary"})
 _STAGE_ONLY = re.compile(r"^\*[^*]+\*$")
-# Assistant reply (not user intent): denies having a body / being able to act.
+# Whole-word only — "wait" / "again" / "said" must not match.
+_WORD_AI = re.compile(r"\b(ai|assistant)\b", re.IGNORECASE)
+# Specific embodiment-denial phrases (assistant reply, not user intent).
 _DENY_BODY = re.compile(
-    r"(ai assistant|language model|just an ai).{0,80}"
-    r"(without|don't have|do not have).{0,40}(body|robot)",
+    r"("
+    r"just an ai( assistant)?"
+    r"|language model"
+    r"|(without|don't have|do not have).{0,40}"
+    r"(a )?(physical )?(robot )?body"
+    r")",
     re.IGNORECASE | re.DOTALL,
 )
 _DENY_ACT = re.compile(
-    r"(can't|cannot|unable).{0,40}(literally )?(power down|sleep|rest)",
+    r"(can't|cannot|unable).{0,24}literally (power down|sleep|rest)",
     re.IGNORECASE,
 )
 
@@ -104,9 +110,8 @@ def is_off_task_reply(text: str) -> bool:
         return True
     if _STAGE_ONLY.match(s):
         return True
-    if _DENY_BODY.search(s) or (
-        _DENY_ACT.search(s) and ("ai" in s.lower() or "assistant" in s.lower()
-                                 or "body" in s.lower())
-    ):
+    if _DENY_BODY.search(s) and _WORD_AI.search(s):
+        return True
+    if _DENY_ACT.search(s) and _WORD_AI.search(s):
         return True
     return False

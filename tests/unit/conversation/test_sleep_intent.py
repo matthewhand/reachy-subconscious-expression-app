@@ -156,7 +156,8 @@ def test_classifier_source_has_no_utterance_keyword_list():
 
 
 @pytest.mark.asyncio
-async def test_classify_uses_fake_model_not_user_text():
+async def test_classify_uses_fake_model_not_user_text(monkeypatch):
+    monkeypatch.setenv("REACHY_SLEEP_INTENT_CLASSIFIER", "1")
     seen: list[str] = []
 
     async def complete(prompt: str) -> str:
@@ -186,7 +187,8 @@ async def test_classify_uses_fake_model_not_user_text():
 
 
 @pytest.mark.asyncio
-async def test_classify_fail_closed_on_error_and_cloud():
+async def test_classify_fail_closed_on_error_and_cloud(monkeypatch):
+    monkeypatch.setenv("REACHY_SLEEP_INTENT_CLASSIFIER", "1")
     async def boom(prompt: str) -> str:
         raise RuntimeError("model down")
 
@@ -205,8 +207,23 @@ async def test_classify_fail_closed_on_error_and_cloud():
     assert sleep_intent.may_classify(scope="device", destination="device") is True
 
 
+def test_classifier_default_off_even_on_lan(monkeypatch):
+    monkeypatch.delenv("REACHY_SLEEP_INTENT_CLASSIFIER", raising=False)
+    assert sleep_intent.classifier_enabled() is False
+    assert sleep_intent.may_classify(scope="lan", destination="lan") is False
+
+
+def test_classifier_on_only_for_lan_device(monkeypatch):
+    monkeypatch.setenv("REACHY_SLEEP_INTENT_CLASSIFIER", "1")
+    assert sleep_intent.classifier_enabled() is True
+    assert sleep_intent.may_classify(scope="lan", destination="lan") is True
+    assert sleep_intent.may_classify(scope="device", destination="device") is True
+    assert sleep_intent.may_classify(scope="cloud", destination="lan") is False
+
+
 @pytest.mark.asyncio
 async def test_no_tool_lan_sleep_intent_writes_guardian_verb(lp, monkeypatch, tmp_path):
+    monkeypatch.setenv("REACHY_SLEEP_INTENT_CLASSIFIER", "1")
     monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://llm.test/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
     ps.set_scope("lan")
@@ -248,12 +265,48 @@ async def test_no_tool_lan_sleep_intent_writes_guardian_verb(lp, monkeypatch, tm
 
 
 @pytest.mark.asyncio
+async def test_sleep_classifier_default_off_makes_no_post(lp, monkeypatch, tmp_path):
+    monkeypatch.delenv("REACHY_SLEEP_INTENT_CLASSIFIER", raising=False)
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://llm.test/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
+    ps.set_scope("lan")
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "that's enough"}]
+    posts: list = []
+
+    async def capture(sentence, gen=None):
+        return None
+
+    h._stream_tts_sentence = capture
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" in str(url):
+                return _FakeLLM(_content_stream("Alright."))
+            return _FakeTTS()
+
+        async def post(self, *a, **k):
+            posts.append("classify")
+            raise AssertionError("classifier must default OFF")
+
+    h._http_client = _Rec()
+    await h._run_llm_and_tts("that's enough")
+    assert posts == []
+    got = live_contracts.drain_guardian_requests(
+        live_contracts.guardian_request_file())
+    assert got == []
+
+
+@pytest.mark.asyncio
 async def test_sleep_intent_skipped_when_tool_called(lp, monkeypatch, tmp_path):
     from reachy_subconscious_expression_app.conscious.conv_mode_tool import (
         SetModeTool,
     )
     from reachy_subconscious_expression_app.conscious import conv_mode_tool as cmt
 
+    monkeypatch.setenv("REACHY_SLEEP_INTENT_CLASSIFIER", "1")
     monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://llm.test/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
     ps.set_scope("lan")
@@ -310,6 +363,7 @@ async def test_sleep_intent_skipped_when_tool_called(lp, monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_sleep_intent_fail_closed_on_bad_model(lp, monkeypatch, tmp_path):
+    monkeypatch.setenv("REACHY_SLEEP_INTENT_CLASSIFIER", "1")
     monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://llm.test/v1")
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
     ps.set_scope("lan")

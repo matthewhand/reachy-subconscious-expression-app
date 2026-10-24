@@ -2317,7 +2317,8 @@ class LocalPipelineHandler(ConversationHandler):
 
         replaced = False
         reply = "".join(assistant_tokens).strip()
-        if is_off_task_reply(reply):
+        # Empty after a JSON-strip (#182) is the same as an off-task blob.
+        if is_off_task_reply(reply) or not reply:
             assistant_tokens.clear()
             replaced = True
             try:
@@ -2348,9 +2349,14 @@ class LocalPipelineHandler(ConversationHandler):
             if is_off_task_reply(reply) or not reply:
                 assistant_tokens.clear()
                 assistant_tokens.append(NEUTRAL_LINE)
+                logger.warning(
+                    "off-task reply guard: speaking explicit fallback %r",
+                    NEUTRAL_LINE,
+                )
         slept = await self._maybe_sleep_intent(
             user_text, dest=dest, post_url=post_url,
             llm_headers=llm_headers, model=model,
+            already_sleep=False,
         )
         if slept:
             from .off_task_reply import NEUTRAL_LINE as _neutral
@@ -2369,8 +2375,16 @@ class LocalPipelineHandler(ConversationHandler):
         post_url,
         llm_headers,
         model,
+        already_sleep: bool = False,
     ) -> bool:
-        """Classify sleep with a tiny LAN/device call; write the guardian verb."""
+        """Classify sleep with a tiny LAN/device call; write the guardian verb.
+
+        Opt-in (``REACHY_SLEEP_INTENT_CLASSIFIER``). Skipped when a sleep
+        tool already ran this turn. Uses the device chat slot when dest
+        is device so we do not race the on-robot llama-server.
+        """
+        if already_sleep:
+            return False
         try:
             from .sleep_intent import (
                 classify_request_payload,
@@ -2379,13 +2393,15 @@ class LocalPipelineHandler(ConversationHandler):
                 verdict_from_chat_response,
             )
             from ..core.processing_scope import current as scope_now
+            from ..core.processing_scope import device_chat_slot
             scope = scope_now()
             if not may_classify(scope=scope, destination=dest):
                 return False
             body = classify_request_payload(user_text, model or self._llm_model)
-            resp = await self._http_client.post(
-                post_url, headers=llm_headers, json=body, timeout=8.0,
-            )
+            with device_chat_slot(dest):
+                resp = await self._http_client.post(
+                    post_url, headers=llm_headers, json=body, timeout=8.0,
+                )
             if getattr(resp, "status_code", 0) != 200:
                 return False
             yes = verdict_from_chat_response(resp.json())
@@ -2588,6 +2604,19 @@ class LocalPipelineHandler(ConversationHandler):
                 remaining = chunker.flush()
                 if remaining:
                     await _offer_sentence(remaining)
+                if enqueue and held_sentences and not released_speech:
+                    probe = "".join(assistant_tokens).strip() or "".join(
+                        held_sentences).strip()
+                    try:
+                        from .off_task_reply import is_off_task_reply
+                        off = is_off_task_reply(probe)
+                    except Exception:
+                        off = False
+                    if not off:
+                        for item in held_sentences:
+                            await sentence_queue.put(item)
+                        held_sentences.clear()
+                        released_speech = True
             if self._turn_lat is not None:
                 self._turn_lat.mark_llm_total()
             pt = getattr(self._turn_lat, "prompt_tokens", None) if self._turn_lat else None

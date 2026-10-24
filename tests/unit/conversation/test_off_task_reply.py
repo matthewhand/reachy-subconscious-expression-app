@@ -155,6 +155,17 @@ def test_ordinary_spoken_reply_is_not_off_task():
     assert is_off_task_reply("") is False
 
 
+def test_guard_must_not_flag_normal_cant_sleep_replies():
+    """Substring 'ai' / bare 'body' must not swallow ordinary speech."""
+    for line in (
+        "I can't sleep yet, wait a moment.",
+        "I cannot rest again until the update finishes.",
+        "Sorry, I can't sleep with my body tilted like this.",
+        "[laughs] Sure thing.",
+    ):
+        assert is_off_task_reply(line) is False, line
+
+
 def test_should_hold_speech_only_for_json_or_off_task():
     assert should_hold_speech(DEDUP_BLOB) is True
     assert should_hold_speech("{") is True
@@ -248,6 +259,85 @@ async def test_off_task_retry_exhausted_speaks_neutral(lp, monkeypatch, tmp_path
     assert "is_duplicate" not in joined
     assert "physical robot body" not in joined
     assert any(NEUTRAL_LINE in s for s in spoken), spoken
+
+
+@pytest.mark.asyncio
+async def test_held_bracket_prose_is_spoken_at_end(lp, monkeypatch, tmp_path):
+    """'[laughs] Sure thing.' is held as JSON-looking, then released."""
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.reset_unavailable_notice()
+    ps.set_scope("cloud")
+
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "are you ready"}]
+    spoken: list[str] = []
+
+    async def capture(sentence, gen=None):
+        spoken.append(sentence)
+
+    h._stream_tts_sentence = capture
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" in str(url):
+                return _FakeLLM(_content_stream("[laughs] Sure thing."))
+            return _FakeTTS()
+
+    h._http_client = _Rec()
+    await h._run_llm_and_tts("are you ready")
+    joined = " ".join(spoken)
+    assert "Sure thing" in joined, spoken
+    assert joined.count("Sure thing") == 1
+
+
+@pytest.mark.asyncio
+async def test_empty_cleaned_reply_retries_then_neutral(lp, monkeypatch, tmp_path, caplog):
+    """#182 may strip a JSON blob to empty; treat empty as off-task."""
+    import logging
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.reset_unavailable_notice()
+    ps.set_scope("cloud")
+
+    h = _handler(lp)
+    h.conversation_history = [{"role": "user", "content": "please rest"}]
+    spoken: list[str] = []
+
+    async def capture(sentence, gen=None):
+        spoken.append(sentence)
+
+    h._stream_tts_sentence = capture
+    streams = [
+        _content_stream(""),
+        _content_stream(""),
+    ]
+
+    class _Rec:
+        is_closed = False
+
+        def stream(self, method, url, **kwargs):
+            if "chat/completions" in str(url):
+                return _FakeLLM(streams.pop(0) if streams else _content_stream(""))
+            return _FakeTTS()
+
+    h._http_client = _Rec()
+    with caplog.at_level(logging.WARNING):
+        await h._run_llm_and_tts("please rest")
+    assert any(NEUTRAL_LINE in s for s in spoken), spoken
+    assert "I'm here." in caplog.text
+    assert any(r.levelno >= logging.WARNING for r in caplog.records
+               if NEUTRAL_LINE in (r.getMessage() or ""))
 
 
 @pytest.mark.asyncio
