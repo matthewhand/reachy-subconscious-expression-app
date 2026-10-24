@@ -1,6 +1,6 @@
 """LAN LiteLLM proxy routing: chat / STT / TTS per scope (TDD).
 
-No private IP literals, no real LAN hostnames. Placeholders are ``.local``
+No private IP literals, no real LAN hostnames. Placeholders are ``.lan``
 or ``localhost``.
 """
 
@@ -13,7 +13,7 @@ import pytest
 from reachy_subconscious_expression_app.core import processing_scope as ps
 from reachy_subconscious_expression_app.core import user_settings as us
 
-PROXY = "http://litellm.local:8000/v1"
+PROXY = "http://litellm.lan:8000/v1"
 DEVICE = "http://localhost:8080/v1"
 
 
@@ -58,7 +58,7 @@ def test_classify_url_loopback_is_device():
 
 
 def test_classify_url_private_and_local_are_lan():
-    assert ps.classify_url("http://litellm.local:8000/v1") == "lan"
+    assert ps.classify_url("http://litellm.lan:8000/v1") == "lan"
     assert ps.classify_url("http://hub.lan:8080/v1") == "lan"
     private = _rfc1918(10, 0, 0, 1)
     assert ps.classify_url(f"http://{private}:8000/v1") == "lan"
@@ -115,7 +115,7 @@ def test_chat_targets_device_only_uses_device_endpoint(monkeypatch):
 
 
 def test_chat_targets_cloud_keeps_local_llm_plus_fallback(monkeypatch):
-    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3.8-27b")
     monkeypatch.setenv("LOCAL_LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
     ps.set_scope("cloud")
@@ -126,23 +126,23 @@ def test_chat_targets_cloud_keeps_local_llm_plus_fallback(monkeypatch):
 def test_stt_targets_lan_prefers_proxy_alias(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_BASE_URL", PROXY)
     monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-lan")
-    monkeypatch.setenv("LOCAL_STT_URL", "http://moss.local:9002/v1")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://moss.lan:9002/v1")
     ps.set_scope("lan")
     targets = ps.stt_targets()
     assert targets
     assert targets[0].destination == "lan"
     assert targets[0].model == "moss-lan"
     assert targets[0].url.endswith("/audio/transcriptions")
-    assert "litellm.local" in targets[0].url
+    assert "litellm.lan" in targets[0].url
 
 
 def test_stt_targets_lan_falls_back_to_existing_lan_service(monkeypatch):
-    monkeypatch.setenv("LOCAL_STT_URL", "http://moss.local:9002/v1")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://moss.lan:9002/v1")
     ps.set_scope("lan")
     targets = ps.stt_targets()
     assert targets
     assert targets[0].destination == "lan"
-    assert "moss.local" in targets[0].url
+    assert "moss.lan" in targets[0].url
 
 
 def test_stt_targets_device_are_empty(monkeypatch):
@@ -230,7 +230,7 @@ def test_plan_reports_resolved_class_without_hosts(monkeypatch):
     blob = " ".join(ps.plan(s).reason for s in ps.STAGES)
     assert "10." not in blob
     assert "192.168" not in blob
-    assert "litellm.local" not in blob
+    assert "litellm.lan" not in blob
     assert "localhost" not in blob
     assert ps.plan("expression_llm").destination == "lan"
     assert ps.plan("stt").destination == "lan"
@@ -359,7 +359,7 @@ def test_lan_scope_drops_local_llm_model_not_on_alias_list(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_LLM_URL", PROXY)
     monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "bonsai-local")
     monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local,whisper-local")
-    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "groq-cloud-model")
     ps.set_scope("lan")
     models = [t.model for t in ps.chat_targets()]
@@ -368,7 +368,7 @@ def test_lan_scope_drops_local_llm_model_not_on_alias_list(monkeypatch):
 
 def test_lan_scope_keeps_local_llm_model_on_alias_list(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local,other-local")
-    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://litellm.lan:8000/v1")
     monkeypatch.setenv("LOCAL_LLM_MODEL", "other-local")
     ps.set_scope("lan")
     targets = ps.chat_targets()
@@ -386,8 +386,8 @@ def test_proxy_key_only_for_proxy_host(monkeypatch):
     """PR #168 review: never send the LAN proxy key to another endpoint."""
     monkeypatch.setenv("REACHY_LAN_BASE_URL", PROXY)
     monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-test-key")
-    assert ps.is_proxy_url("http://litellm.local:8000/v1/audio/speech")
-    assert ps.key_for_url("http://litellm.local:8000/v1/audio/speech", "svc") == "proxy-test-key"
+    assert ps.is_proxy_url("http://litellm.lan:8000/v1/audio/speech")
+    assert ps.key_for_url("http://litellm.lan:8000/v1/audio/speech", "svc") == "proxy-test-key"
     assert ps.key_for_url("https://tts.example.com/v1/audio/speech", "svc") == "svc"
     assert ps.key_for_url("https://tts.example.com/v1/audio/speech", "") == ""
 

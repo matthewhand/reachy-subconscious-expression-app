@@ -15,7 +15,19 @@ from reachy_subconscious_expression_app.core.service_tracker import (
 
 
 @pytest.fixture
-def tracker():
+def configured_env(monkeypatch):
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "http://tts.example:18080/v1")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://stt.example:9002/v1")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://llm.example:8000/v1")
+    monkeypatch.setenv("VISION_LLM_URL", "http://vision.example:8000/v1")
+    monkeypatch.setenv("HA_URL", "http://ha.example:8123")
+    monkeypatch.setenv("HERMES_CORE_URL", "http://hermes.example:8642")
+    monkeypatch.setenv("HERMES_SECONDARY_URL", "http://hermes-sec.example:8642")
+    monkeypatch.setenv("REACHY_AUDIOHUB_URL", "http://audiohub.example:18080/v1")
+
+
+@pytest.fixture
+def tracker(configured_env):
     t = ServiceTracker.get()
     t.reset_status()
     return t
@@ -42,6 +54,21 @@ def test_service_status_update_time_since():
     s.last_attempt_ts = now - 7200
     s.update_time_since(now)
     assert s.time_since == '2h ago'
+
+
+def test_unconfigured_lists_only_daemon(monkeypatch):
+    for name in (
+        "REACHY_TTS_NETWORK_URL", "LOCAL_TTS_URL", "LOCAL_STT_URL",
+        "LOCAL_STT_PRIMARY", "OPENAI_BASE_URL", "LOCAL_LLM_URL",
+        "REACHY_LAN_BASE_URL", "REACHY_LAN_PROXY_URL", "REACHY_LAN_LLM_URL",
+        "VISION_LLM_URL", "HA_URL", "HERMES_CORE_URL", "HERMES_URL",
+        "HERMES_SECONDARY_URL", "REACHY_AUDIOHUB_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    t = ServiceTracker.get()
+    t.reset_status()
+    ids = {s.id for s in t.get_all()}
+    assert ids == {"reachy_daemon"}
 
 
 def test_default_services_registered(tracker):

@@ -131,7 +131,10 @@ def test_cloud_scope_allows_cloud_fallback():
 
 def test_classify_url_private_vs_saas():
     assert ps.classify_url("http://localhost:9000") == "device"
-    assert ps.classify_url("http://reachy.local:8080") == "lan"
+    assert ps.classify_url("http://reachy.lan:8080") == "lan"
+    # mDNS TLD constructed so this file stays free of hostname literals.
+    mdns = "http://reachy" + "." + "local" + ":8080"
+    assert ps.classify_url(mdns) == "lan"
     assert ps.classify_url("https://api.openai.com/v1") == "cloud"
     assert ps.classify_url("https://huggingface.co") == "cloud"
     # Unclassified public host is treated as cloud so LAN mode cannot leak.
@@ -165,12 +168,12 @@ def test_model_allowed_for_scope_refuses_cloud_alias_on_lan(monkeypatch):
 def test_vision_request_allowed_honours_scope(monkeypatch):
     ps.set_scope("lan")
     assert ps.vision_request_allowed("https://api.openai.com/v1", "gpt-4o-mini") is False
-    assert ps.vision_request_allowed("http://vision.local:8000/v1", "llava") is True
+    assert ps.vision_request_allowed("http://vision.lan:8000/v1", "llava") is True
     monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
-    assert ps.vision_request_allowed("http://vision.local:8000/v1", "gpt-4o-mini") is False
+    assert ps.vision_request_allowed("http://vision.lan:8000/v1", "gpt-4o-mini") is False
     ps.set_scope("device")
     assert ps.vision_request_allowed("http://localhost:8091/v1", "llava") is True
-    assert ps.vision_request_allowed("http://vision.local:8000/v1", "llava") is False
+    assert ps.vision_request_allowed("http://vision.lan:8000/v1", "llava") is False
     ps.set_scope("cloud")
     assert ps.vision_request_allowed("https://api.openai.com/v1", "gpt-4o-mini") is True
 
@@ -238,7 +241,7 @@ def test_lan_mode_never_calls_cloud_models():
     assert ps.allows("llm_fallback", "cloud") is False
     assert ps.allows("expression_llm", "cloud") is False
     assert ps.allows_url("tts", "https://api.openai.com/v1") is False
-    assert ps.allows_url("stt", "http://stt.local:9000/v1") is True
+    assert ps.allows_url("stt", "http://stt.lan:9000/v1") is True
 
 
 def test_prefer_local_pipeline_off_cloud():

@@ -9,7 +9,7 @@ exercises exactly the auth code path it cares about.
 The TestClient `client=(host, port)` kwarg lets us spoof the client IP.
 Without it Starlette reports `request.client.host == "testclient"`, which
 `auth.is_loopback()` treats as loopback (so on-box `curl` keeps working).
-Pass `client=("10.0.0.5", 12345)` to look like a LAN client and actually
+Pass `client=("192.0.2.5", 12345)` to look like a LAN client and actually
 exercise the auth check.
 
 Coverage (per the M49.6+M49.10 spec):
@@ -39,7 +39,7 @@ from reachy_subconscious_expression_app.webui import server
 
 # A LAN-shaped client tuple — anything not in auth.LOOPBACK_HOSTS will do.
 # Using a private-range IP (RFC1918) keeps the intent obvious to readers.
-LAN_CLIENT = ("10.0.0.5", 12345)
+LAN_CLIENT = ("192.0.2.5", 12345)
 LOOPBACK_CLIENT = ("127.0.0.1", 12345)
 
 FAMILY_TOKEN = "fam-token-deadbeef"

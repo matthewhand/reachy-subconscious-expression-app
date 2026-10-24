@@ -41,14 +41,14 @@ def test_hermes_unconfigured_without_url(monkeypatch):
 
 def test_hermes_configured_with_url_only_no_key(monkeypatch):
     """User explicitly wants to prove integration without auth."""
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     monkeypatch.delenv(HERMES_KEY_ENV, raising=False)
     assert HermesAgent().is_configured() is True
 
 
 def test_hermes_url_strips_trailing_slash(monkeypatch):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30/")
-    assert hermes_url() == "http://10.0.0.30"
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example/")
+    assert hermes_url() == "http://hermes.example"
 
 
 def test_hermes_key_optional(monkeypatch):
@@ -59,7 +59,7 @@ def test_hermes_key_optional(monkeypatch):
 
 
 def test_hermes_headers_no_auth_when_key_missing(monkeypatch):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     monkeypatch.delenv(HERMES_KEY_ENV, raising=False)
     h = HermesAgent()._headers()
     assert "Authorization" not in h
@@ -67,7 +67,7 @@ def test_hermes_headers_no_auth_when_key_missing(monkeypatch):
 
 
 def test_hermes_headers_bearer_when_key_present(monkeypatch):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     monkeypatch.setenv(HERMES_KEY_ENV, "k1")
     h = HermesAgent()._headers()
     assert h["Authorization"] == "Bearer k1"
@@ -130,7 +130,7 @@ def stubbed_httpx(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_hermes_submit_returns_run_handle(monkeypatch, stubbed_httpx):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     handle = await HermesAgent().submit(input="hello")
     assert handle.run_id == "abc-123"
     assert handle.agent_name == "hermes"
@@ -140,7 +140,7 @@ async def test_hermes_submit_returns_run_handle(monkeypatch, stubbed_httpx):
 
 @pytest.mark.asyncio
 async def test_hermes_submit_includes_session_id(monkeypatch, stubbed_httpx):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     await HermesAgent().submit(input="x", session_id="sess-9")
     assert stubbed_httpx.last_post["json"]["session_id"] == "sess-9"
 
@@ -154,7 +154,7 @@ async def test_hermes_submit_unconfigured_raises(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_hermes_final_authoritative(monkeypatch, stubbed_httpx):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     final = await HermesAgent().final("abc-123")
     assert final["status"] == "completed"
     assert final["output"] == "the answer is 42"
@@ -245,7 +245,7 @@ def test_unconfigured_hermes_default_disabled(isolated_agent_state, monkeypatch)
 
 def test_configured_hermes_default_enabled(isolated_agent_state, monkeypatch):
     """User rule: configuration implies the feature is on by default."""
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     rows = {r["name"]: r for r in ag_reg.list_agents()}
     assert rows["hermes"]["configured"] is True
     assert rows["hermes"]["enabled"] is True
@@ -253,7 +253,7 @@ def test_configured_hermes_default_enabled(isolated_agent_state, monkeypatch):
 
 def test_user_can_disable_configured_agent(isolated_agent_state, monkeypatch):
     """User rule: even if configured, user can disable in the UI."""
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     ag_reg.set_enabled("hermes", False)
     rows = {r["name"]: r for r in ag_reg.list_agents()}
     assert rows["hermes"]["enabled"] is False
@@ -272,7 +272,7 @@ def test_set_enabled_unknown_returns_false(isolated_agent_state):
 
 
 def test_selected_agent_picks_hermes_when_configured(isolated_agent_state, monkeypatch):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     sel = ag_reg.selected_agent()
     assert sel.name == "hermes"
 
@@ -598,7 +598,7 @@ def test_agents_select_unknown(client, isolated_agent_state):
 
 
 def test_agents_enabled_route(client, isolated_agent_state, monkeypatch):
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     r = client.post("/agents/enabled", data={"name": "hermes", "enabled": "0"})
     assert r.json() == {"ok": True, "name": "hermes", "enabled": False}
 
@@ -626,7 +626,7 @@ def test_agents_submit_unconfigured_hermes_returns_400(client, isolated_agent_st
 def test_selected_agent_falls_back_when_explicit_selection_is_disabled(isolated_agent_state, monkeypatch):
     """Wave 22 fix: user picks hermes then disables it — selected_agent()
     must fall back to auto-pick, not return the disabled agent."""
-    monkeypatch.setenv(HERMES_URL_ENV, "http://10.0.0.30")
+    monkeypatch.setenv(HERMES_URL_ENV, "http://hermes.example")
     ag_reg.set_selected("hermes")
     ag_reg.set_enabled("hermes", False)
     sel = ag_reg.selected_agent()

@@ -20,6 +20,7 @@ external_profiles/subconscious_expression/agent_state.json
 # secrets — never publish (HF/GitHub push safety)
 .env
 .env.*
+!.env.example
 *.token
 *-credentials.json
 

@@ -131,7 +131,7 @@ def test_voice_deps_install_requires_admin_when_enforced(monkeypatch):
         lambda eid: {"ok": True, "action": "install", "engine_id": eid,
                      "elapsed_s": 0, "status": {}, "pip_stdout_tail": ""},
     )
-    lan = TestClient(server.app, client=("10.0.0.5", 12345))
+    lan = TestClient(server.app, client=("192.0.2.5", 12345))
     r = lan.post("/voice/deps/install", json={"engine": "piper"},
                  headers={"Authorization": "Bearer fam-token-test"})
     assert r.status_code == 401

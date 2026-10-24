@@ -194,11 +194,11 @@ def test_resolve_bridge_expands_envvars_from_base_env(tmp_path):
     cfg = H.resolve_bridge_launch(
         "ha_test", registry=reg,
         env_file=tmp_path / "no.env",
-        base_env={"HA_URL": "http://10.0.0.111:8123", "HA_TOKEN": "abc"},
+        base_env={"HA_URL": "http://ha.example:8123", "HA_TOKEN": "abc"},
     )
     assert cfg.command == "uvx"
     assert cfg.args == ["mcp-openapi-proxy"]
-    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://10.0.0.111:8123/api"
+    assert cfg.env["SERVER_URL_OVERRIDE"] == "http://ha.example:8123/api"
     assert cfg.env["API_KEY"] == "abc"
 
 

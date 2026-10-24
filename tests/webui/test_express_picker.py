@@ -204,7 +204,7 @@ def test_idle_state_from_absent_motor_state_file(monkeypatch, tmp_path):
 # ---- auth tier ----------------------------------------------------------------
 
 
-LAN_CLIENT = ("10.0.0.5", 12345)
+LAN_CLIENT = ("192.0.2.5", 12345)
 FAMILY_TOKEN = "fam-token-m44"
 
 

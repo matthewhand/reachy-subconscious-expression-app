@@ -10,7 +10,7 @@ from reachy_subconscious_expression_app.conversation import live_diarize as ld
 from reachy_subconscious_expression_app.core import processing_scope as ps
 from reachy_subconscious_expression_app.core import user_settings as us
 
-LAN_URL = "http://diarize-host.local:7861/connect"
+LAN_URL = "http://diarize-host.lan:7861/connect"
 PUBLIC_URL = "https://diarize.example.com/connect"
 
 

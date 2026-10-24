@@ -126,7 +126,7 @@ def test_routing_endpoint_never_leaks_secrets(monkeypatch, fake_tts):
     monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", secret)
     monkeypatch.setenv("REACHY_TTS_ENGINE", "network")
     monkeypatch.setenv("HERMES_API_KEY", "hermes-secret-key")
-    monkeypatch.setenv("HERMES_URL", "http://10.0.0.30:8080")
+    monkeypatch.setenv("HERMES_URL", "http://hermes.example:8080")
     r = client.get("/routing")
     assert r.status_code == 200
     assert secret not in r.text
@@ -354,17 +354,17 @@ def test_agents_default_none_is_noop():
 
 
 def test_agents_env_configured_hermes_is_network(monkeypatch):
-    monkeypatch.setenv("HERMES_URL", "http://10.0.0.30:8080")
+    monkeypatch.setenv("HERMES_URL", "http://hermes.example:8080")
     row = _row(routing_mod.build_routing_board(), "agents")
     assert row["active_backend"] == "hermes"
     assert row["kind"] == "network"
     assert row["source"] == "env"          # auto-picked because env-configured
-    assert "http://10.0.0.30:8080" in row["detail"]
+    assert "http://hermes.example:8080" in row["detail"]
     assert "no key" in row["detail"]
 
 
 def test_agents_file_selected_hermes(monkeypatch):
-    monkeypatch.setenv("HERMES_URL", "http://10.0.0.30:8080")
+    monkeypatch.setenv("HERMES_URL", "http://hermes.example:8080")
     monkeypatch.setenv("HERMES_API_KEY", "k")
     assert agents_registry.set_selected("hermes")
     row = _row(routing_mod.build_routing_board(), "agents")
@@ -492,7 +492,7 @@ def test_overview_renders_even_with_broken_probe(monkeypatch):
 # ---------- auth tier ------------------------------------------------------------
 
 
-LAN_CLIENT = ("10.0.0.5", 12345)
+LAN_CLIENT = ("192.0.2.5", 12345)
 FAMILY_TOKEN = "fam-token-routing-m61"
 
 
@@ -573,7 +573,7 @@ def test_agents_selected_unconfigured_is_warn():
 
 
 def test_agents_configured_hermes_is_info(monkeypatch):
-    monkeypatch.setenv("HERMES_URL", "http://10.0.0.30:8080")
+    monkeypatch.setenv("HERMES_URL", "http://hermes.example:8080")
     row = _row(routing_mod.build_routing_board(), "agents")
     assert row["kind"] == "network"
     assert row["severity"] == "info"

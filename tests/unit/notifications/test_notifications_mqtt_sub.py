@@ -316,6 +316,13 @@ def test_spawn_default_subscriber_none_when_blank(monkeypatch):
     assert spawn_default_subscriber() is None
 
 
+def test_spawn_default_subscriber_none_when_host_unset(monkeypatch):
+    monkeypatch.setenv("REACHY_MQTT_SUB_TOPICS", "reachy/raw=plain_text")
+    monkeypatch.delenv("REACHY_MQTT_SUB_HOST", raising=False)
+    monkeypatch.delenv("MQTT_HOST", raising=False)
+    assert spawn_default_subscriber() is None
+
+
 # ---- subscriber lifecycle with a fake paho client -----------------------
 
 
@@ -374,6 +381,7 @@ def test_connect_subscribes_to_configured_patterns():
         {"homeassistant/+/+/state": "ha_state", "reachy/raw": "raw_json"},
         enqueue_fn=rec,
         client_factory=factory,
+        host="test-broker.example",
     )
     assert s.connect(timeout_s=1.0) is True
     client = holder["client"]
@@ -394,6 +402,7 @@ def test_on_message_flows_through_to_enqueue():
         {"homeassistant/+/+/state": "ha_state"},
         enqueue_fn=rec,
         client_factory=factory,
+        host="test-broker.example",
     )
     assert s.connect(timeout_s=1.0) is True
     holder["client"].deliver_message(

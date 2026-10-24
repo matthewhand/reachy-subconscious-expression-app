@@ -39,7 +39,7 @@ Action words (`okay_computer` = help; the guard word when
 ## Environment (`~/.config/reachy/.env`)
 
 ```
-REACHY_F5_TTS_URL=http://10.0.0.133:9091     # default
+REACHY_F5_TTS_URL=http://<f5-tts-host>:9091  # optional; unset = skip F5
 REACHY_F5_TTS_KEY=...                        # the F5 container's API_KEY
 REACHY_F5_TTS_VOICE=Emilia                   # default voice when tts_voice unset
 REACHY_F5_TTS_SPEED=1.0                      # optional

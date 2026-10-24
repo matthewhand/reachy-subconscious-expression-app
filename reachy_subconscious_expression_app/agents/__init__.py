@@ -8,7 +8,7 @@ agent completes, the result either:
 
 Today's backends:
   - "none"    — null pattern; always available; submit() raises
-  - "hermes"  — talks to a Hermes API server (10.0.0.30 in the user's net)
+  - "hermes"  — talks to a Hermes API server (URL from HERMES_* env)
 
 Both implement the same `Agent` Protocol. The registry picks the
 configured-and-enabled one. "Configured" comes from env vars; "enabled"

@@ -151,7 +151,8 @@ def test_f5_stream_url_spellings():
                  "http://pc:9091/v1/audio/speech",
                  "http://pc:9091/v1/audio/speech/stream"):
         assert st.f5_stream_url(base) == want
-    assert st.f5_stream_url(None) == st.DEFAULT_F5_URL + "/v1/audio/speech/stream"
+    assert st.f5_stream_url(None) == ""
+    assert st.f5_stream_url("") == ""
 
 
 def test_f5_target_payload_and_auth(monkeypatch):
@@ -182,7 +183,8 @@ def test_hub_payload_unchanged(monkeypatch):
     assert "Authorization" not in t.headers()
 
 
-def test_targets_default_and_f5_with_fallback_and_cooldown():
+def test_targets_default_and_f5_with_fallback_and_cooldown(monkeypatch):
+    monkeypatch.setenv("REACHY_F5_TTS_URL", "http://pc:9091")
     default = st.SpeechTarget(provider="audiocpp", url="hub", model="breeze")
     assert st.speech_targets(pm.WakePipeline(), default) == [default]
     f5 = st.speech_targets(pm.WakePipeline(tts="f5"), default)
@@ -190,6 +192,12 @@ def test_targets_default_and_f5_with_fallback_and_cooldown():
     health = st.F5Health()
     health.failed("boom")
     assert st.speech_targets(pm.WakePipeline(tts="f5"), default, health) == [default]
+
+
+def test_f5_skipped_when_url_unset(monkeypatch):
+    monkeypatch.delenv("REACHY_F5_TTS_URL", raising=False)
+    default = st.SpeechTarget(provider="audiocpp", url="hub", model="breeze")
+    assert st.speech_targets(pm.WakePipeline(tts="f5"), default) == [default]
 
 
 def test_hub_model_override():
@@ -310,8 +318,8 @@ def _openai_env(monkeypatch):
               "CONVERSATION_BACKEND", "BACKEND_PROVIDER", "REACHY_OPENAI_REALTIME_KEY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-litellm")
-    monkeypatch.setenv("OPENAI_BASE_URL", "http://10.0.0.30:8000/v1")
-    monkeypatch.setenv("OPENAI_API_BASE", "http://10.0.0.30:8000/v1")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://llm.example:8000/v1")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://llm.example:8000/v1")
     monkeypatch.setenv("CONVERSATION_BACKEND", "local")
 
 

@@ -148,47 +148,89 @@ def hf_token() -> str | None:
     return val if _is_hf_bearer(val) else None
 
 
+OPENAI_PUBLIC_BASE = "https://api.openai.com/v1"
+
+
 def analysis_endpoint() -> dict:
     """Determine if local LLM or cloud HF router should be used for analysis.
 
     Returns dict with keys: is_local, base_url, api_key, model, mode.
+
+    LAN / device scope never fall through to a public cloud default. If
+    those scopes have no configured URL, return an empty endpoint (fail
+    closed). The public OpenAI base applies only in cloud scope.
     """
-    is_local = (
+    from ..core import processing_scope as ps
+
+    scope = ps.current()
+    configured_url = (
+        (os.environ.get("LOCAL_LLM_URL") or "").strip()
+        or (os.environ.get("OPENAI_BASE_URL") or "").strip()
+        or (ps.lan_base_url() or "")
+    ).rstrip("/")
+    wants_local = (
         os.environ.get("CONVERSATION_BACKEND") == "local"
-        or bool(os.environ.get("LOCAL_LLM_URL"))
-        or bool(os.environ.get("OPENAI_BASE_URL"))
+        or bool((os.environ.get("LOCAL_LLM_URL") or "").strip())
+        or bool((os.environ.get("OPENAI_BASE_URL") or "").strip())
     )
-    if is_local:
-        base_url = (
-            os.environ.get("LOCAL_LLM_URL")
-            or os.environ.get("OPENAI_BASE_URL")
-            or "http://10.0.0.30:8000/v1"
-        ).rstrip("/")
+
+    def _local_payload(base_url: str) -> dict:
         api_key = (
-            os.environ.get("LOCAL_LLM_API_KEY")
-            or os.environ.get("OPENAI_API_KEY")
-            or "sk-DEADBEEFCAFE"
+            (os.environ.get("LOCAL_LLM_API_KEY") or "").strip()
+            or (os.environ.get("OPENAI_API_KEY") or "").strip()
         )
+        if not api_key and base_url and "api.openai.com" not in base_url:
+            # LAN / on-device OpenAI-compatible servers often skip auth.
+            api_key = "sk-local"
         model = (
             os.environ.get("LOCAL_LLM_MODEL")
             or os.environ.get("REACHY_EXPRESS_LLM_MODEL")
+            or os.environ.get("REACHY_LAN_LLM_MODEL")
             or "qwen3.8-27b"
         )
-        mode = "md_json"
-    else:
-        base_url = hf_router_base_url()
-        api_key = hf_token() or ""
-        model = (
-            os.environ.get("EXPRESS_HF_MODEL")
-            or EXPRESSION_DEFAULT_MODEL_ID
-        )
-        mode = "tools"
+        return {
+            "is_local": True,
+            "base_url": base_url,
+            "api_key": api_key,
+            "model": model,
+            "mode": "md_json",
+        }
+
+    if scope == "device":
+        url = (ps.device_llm_url() or configured_url).rstrip("/")
+        if not url:
+            log.warning(
+                "analysis_endpoint: device scope has no on-device LLM URL "
+                "configured; skip"
+            )
+            return _local_payload("")
+        return _local_payload(url)
+
+    if scope == "lan":
+        if not configured_url:
+            log.warning(
+                "analysis_endpoint: lan scope has no LAN LLM URL configured; "
+                "fail closed (no cloud default)"
+            )
+            return _local_payload("")
+        return _local_payload(configured_url)
+
+    if wants_local:
+        base_url = configured_url or OPENAI_PUBLIC_BASE
+        return _local_payload(base_url)
+
+    base_url = hf_router_base_url()
+    api_key = hf_token() or ""
+    model = (
+        os.environ.get("EXPRESS_HF_MODEL")
+        or EXPRESSION_DEFAULT_MODEL_ID
+    )
     return {
-        "is_local": is_local,
+        "is_local": False,
         "base_url": base_url,
         "api_key": api_key,
         "model": model,
-        "mode": mode,
+        "mode": "tools",
     }
 
 

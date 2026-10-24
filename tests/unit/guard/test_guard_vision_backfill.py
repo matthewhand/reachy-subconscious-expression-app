@@ -462,7 +462,7 @@ def test_summary_text_via_real_client_payload(monkeypatch, tmp_path):
     # Configure the live endpoint via a tmp .env.
     p = tmp_path / ".env"
     creds.write_env_file({
-        "VISION_LLM_URL": "http://endpoint.local/v1",
+        "VISION_LLM_URL": "http://endpoint.lan/v1",
         "VISION_LLM_MODEL": "llava",
         "VISION_LLM_ENABLED": "on",
     }, path=p)

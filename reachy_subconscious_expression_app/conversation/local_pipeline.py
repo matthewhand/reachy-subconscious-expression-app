@@ -732,9 +732,11 @@ class LocalPipelineHandler(ConversationHandler):
             stt_url
             or os.environ.get("LOCAL_STT_URL")
             or os.environ.get("LOCAL_STT_PRIMARY")
-            or "http://stt.example:9002/v1/audio/transcriptions"
+            or ""
         ).rstrip("/")
-        if raw_stt_url.endswith("/audio/transcriptions"):
+        if not raw_stt_url:
+            self._stt_url = ""
+        elif raw_stt_url.endswith("/audio/transcriptions"):
             self._stt_url = raw_stt_url
         else:
             self._stt_url = f"{raw_stt_url}/audio/transcriptions"
@@ -743,9 +745,11 @@ class LocalPipelineHandler(ConversationHandler):
             stt_fallback_url
             or os.environ.get("LOCAL_STT_FALLBACK_URL")
             or os.environ.get("LOCAL_STT_FALLBACK")
-            or "http://stt-fallback.example:8000/v1/audio/transcriptions"
+            or ""
         ).rstrip("/")
-        if raw_stt_fb.endswith("/audio/transcriptions"):
+        if not raw_stt_fb:
+            self._stt_fallback_url = ""
+        elif raw_stt_fb.endswith("/audio/transcriptions"):
             self._stt_fallback_url = raw_stt_fb
         else:
             self._stt_fallback_url = f"{raw_stt_fb}/audio/transcriptions"
@@ -1611,8 +1615,16 @@ class LocalPipelineHandler(ConversationHandler):
 
         headers = remote_stt.lan_stt_headers()
         files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
-        stt_posts: list[tuple[str, str, dict]] = [
-            (self._stt_url, remote_stt.remote_model(), headers)]
+        stt_posts: list[tuple[str, str, dict]] = []
+        if self._stt_url:
+            stt_posts.append(
+                (self._stt_url, remote_stt.remote_model(), headers)
+            )
+        elif not (
+            os.environ.get("LOCAL_STT_URL")
+            or os.environ.get("LOCAL_STT_PRIMARY")
+        ):
+            logger.info("LOCAL_STT_URL not configured; skip remote primary STT")
         try:
             from ..core.processing_scope import current as scope_now
             from ..core.processing_scope import is_proxy_url, proxy_key, stt_targets
@@ -1676,7 +1688,7 @@ class LocalPipelineHandler(ConversationHandler):
             use_fallback = allows_url("stt", self._stt_fallback_url)
         except Exception:
             use_fallback = True
-        if use_fallback:
+        if use_fallback and self._stt_fallback_url:
             fallback_budget = remote_stt.fallback_timeout_s()
             deadline = time.monotonic() + fallback_budget
             try:

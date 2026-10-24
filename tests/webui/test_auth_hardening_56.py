@@ -20,7 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from reachy_subconscious_expression_app.webui import auth as auth_mod
 from reachy_subconscious_expression_app.webui import server
 
-LAN = ("10.0.0.5", 12345)
+LAN = ("192.0.2.5", 12345)
 TOKEN = "fam-token-56"
 HTML = {"accept": "text/html,application/xhtml+xml", "sec-fetch-mode": "navigate"}
 
@@ -100,7 +100,7 @@ def test_access_log_token_is_redacted():
     rec = logging.LogRecord(
         "uvicorn.access", logging.INFO, __file__, 1,
         '%s - "%s %s HTTP/%s" %d',
-        ("10.0.0.5:1", "GET", f"/lab?token={TOKEN}&x=1", "1.1", 200), None)
+        ("192.0.2.5:1", "GET", f"/lab?token={TOKEN}&x=1", "1.1", 200), None)
     assert auth_mod.TokenRedactFilter().filter(rec) is True
     msg = rec.getMessage()
     assert TOKEN not in msg and "token=***" in msg and "x=1" in msg

@@ -162,7 +162,10 @@ async def test_handler_receive_and_resampling():
 @pytest.mark.asyncio
 async def test_stt_primary_success():
     deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
+    handler = LocalPipelineHandler(
+        deps=deps,
+        stt_url="http://stt.example/v1/audio/transcriptions",
+    )
 
     mock_client = MagicMock()
     mock_client.is_closed = False
@@ -183,7 +186,11 @@ async def test_stt_primary_success():
 @pytest.mark.asyncio
 async def test_stt_fallback_on_primary_failure():
     deps = DummyDeps()
-    handler = LocalPipelineHandler(deps=deps)
+    handler = LocalPipelineHandler(
+        deps=deps,
+        stt_url="http://stt.example/v1/audio/transcriptions",
+        stt_fallback_url="http://stt-fallback.example/v1/audio/transcriptions",
+    )
 
     mock_client = MagicMock()
     mock_client.is_closed = False
