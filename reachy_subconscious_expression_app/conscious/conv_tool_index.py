@@ -586,7 +586,6 @@ def recover_run_tool_call(
     leaked = (
         "</parameter>" in raw
         or "<parameter=" in raw
-        or "<" in raw
     )
     if not leaked:
         return raw, parsed

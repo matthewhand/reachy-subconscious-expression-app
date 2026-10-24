@@ -233,6 +233,9 @@ def test_recover_run_tool_call_splits_leaked_markup():
     clean, empty = cti.recover_run_tool_call("audio_control", {})
     assert clean == "audio_control"
     assert empty == {}
+    odd, odd_args = cti.recover_run_tool_call("tool<v2>", {})
+    assert odd == "tool<v2>"
+    assert odd_args == {}
 
 
 @pytest.mark.asyncio
@@ -354,6 +357,11 @@ def test_eval_harness_script_is_env_only(monkeypatch):
         vol, "run_tool", {"name": "audio_control", "args": {"volume_delta": -5}},
     )
     assert not mod.case_matches(vol, "silence", {})
+    assert "expect_tool" not in vol
+    label = mod.expected_label(vol)
+    assert "set_volume_preference" in label
+    assert "audio_control" in label
+    assert mod.expected_label(idle) == "run_tool name=set_idle_sleep_time"
 
 
 def test_index_line_uses_name_args_and_short_purpose():
