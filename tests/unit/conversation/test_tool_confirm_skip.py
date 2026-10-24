@@ -188,6 +188,22 @@ def test_simple_tools_are_named_not_phrase_matched():
         [{"name": "report_settings"}],
         ['{"ok":true,"say":"lots of settings"}'],
     ) is None
+    assert tc.confirmation_for(
+        [{"name": "set_mode"}],
+        ['{"ok":true}'],
+    ) == tc.DEFAULT_LINE
+    assert tc.confirmation_for(
+        [{"name": "set_mode"}],
+        ['{"ok":true,"mode":"statue_rest"}'],
+    ) == tc.DEFAULT_LINE
+    assert tc.confirmation_for(
+        [{"name": "set_mode"}],
+        ['{"ok":true,"mode":"sleep"}'],
+    ) == tc.SLEEP_LINE
+    assert tc.confirmation_for(
+        [{"name": "go_to_sleep"}],
+        ['{"ok":true}'],
+    ) == tc.SLEEP_LINE
 
 
 @pytest.mark.asyncio

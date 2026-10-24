@@ -83,8 +83,14 @@ def _template(name: str, result: dict[str, Any]) -> str:
     say = str(result.get("say") or "").strip()
     if say:
         return say
-    if name in ("go_to_sleep", "set_mode"):
+    if name == "go_to_sleep":
         return SLEEP_LINE
+    if name == "set_mode":
+        # statue_rest / unknown must not claim we are going to sleep.
+        mode = str(result.get("mode") or "").strip().lower()
+        if mode in ("sleep", "sleep_lock"):
+            return SLEEP_LINE
+        return DEFAULT_LINE
     if name == "silence":
         return DEFAULT_LINE
     vol = result.get("volume_pct")

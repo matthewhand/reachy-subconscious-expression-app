@@ -2335,6 +2335,9 @@ class LocalPipelineHandler(ConversationHandler):
 
         try:
             stream_succeeded = False
+            follow_dest = None
+            follow_url = None
+            follow_headers: dict | None = None
             pending_tools: list[dict] = []
             first_deadline: LlmStreamDeadline | None = None
             last_http_retry: _LlmHttpRetry | None = None
@@ -2432,6 +2435,9 @@ class LocalPipelineHandler(ConversationHandler):
                                   first_content_s=llm_first_content_s(dest),
                               )
                               stream_succeeded = True
+                              follow_dest = dest
+                              follow_url = post_url
+                              follow_headers = llm_headers
                               break
                       except LlmStreamDeadline as e:
                           # Do not retry: keep-alives would just burn another budget.
@@ -2509,6 +2515,9 @@ class LocalPipelineHandler(ConversationHandler):
                 from ..core.processing_scope import device_chat_slot as _slot
                 # Same endpoint and destination as the turn that made the
                 # tool call (a LAN proxy or device target, not LOCAL_LLM_URL).
+                dest = follow_dest if follow_dest is not None else dest
+                post_url = follow_url or post_url
+                llm_headers = follow_headers or llm_headers
                 follow = self._llm_request_payload(
                     user_text, min_history=1 + len(pending_tools),
                     tool_choice="none", destination=dest,
