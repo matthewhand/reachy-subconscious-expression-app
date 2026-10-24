@@ -164,7 +164,9 @@ def llm_httpx_timeout() -> httpx.Timeout:
 
 
 def _preview_transcript(text: str, limit: int = 12) -> str:
-    t = remote_stt.strip_moss_tags(text or "").replace("\n", " ").strip()
+    t = remote_stt.sanitize_tts_speaker_labels(
+        remote_stt.strip_moss_tags(text or "")
+    ).replace("\n", " ").strip()
     if len(t) <= limit:
         return t
     return t[:limit] + "…"
@@ -473,6 +475,14 @@ class TurnLatency:
         self.tts_voice: str = "-"
         self.tts_seed: str = "-"
         self.preview: str = ""
+        self.diarize_speaker: Optional[int] = None
+        self.diarize_age_ms: Optional[int] = None
+
+    def note_diarize(self, speaker_id: int | None, age_ms: int | None) -> None:
+        if speaker_id is not None:
+            self.diarize_speaker = int(speaker_id)
+        if age_ms is not None:
+            self.diarize_age_ms = int(age_ms)
 
     def mark_stt(self, backend: str, speakers: int | None = None) -> None:
         self.stt_s = self._now() - self.t0
@@ -543,7 +553,8 @@ class TurnLatency:
             "backend=%s speakers=%s llm_headers_ms=%s llm_ttft_ms=%s "
             "llm_total_ms=%s model_id=%s prompt_tokens=%s completion_tokens=%s "
             "retry=%d stall_ms=%s synth_ms=%s "
-            "audio_s=%s play_start=%s tts=%s voice=%s seed=%s preview=%s",
+            "audio_s=%s play_start=%s tts=%s voice=%s seed=%s "
+            "diarize_speaker=%s diarize_age_ms=%s preview=%s",
             self.turn_id,
             self.t0,
             _ms(self.stt_s),
@@ -563,6 +574,8 @@ class TurnLatency:
             self.tts_engine,
             self.tts_voice,
             self.tts_seed,
+            "-" if self.diarize_speaker is None else str(self.diarize_speaker),
+            "-" if self.diarize_age_ms is None else str(self.diarize_age_ms),
             self.preview or "-",
         )
 
@@ -838,11 +851,25 @@ class LocalPipelineHandler(ConversationHandler):
             # Live auto/remote chat does not use tiny.en (issue #147).
             onboard_stt.warm_in_background()
         self._ensure_http_client()
+        try:
+            from . import live_diarize
+            await live_diarize.start_for_conversation()
+            logger.info(
+                "Local pipeline live diarize: enabled=%s",
+                live_diarize.enabled(),
+            )
+        except Exception:
+            logger.debug("live diarize start failed", exc_info=True)
 
     async def shutdown(self) -> None:
         """Shut down the local pipeline handler."""
         self._running = False
         logger.info("LocalPipelineHandler shutting down")
+        try:
+            from . import live_diarize
+            await live_diarize.stop_for_conversation()
+        except Exception:
+            logger.debug("live diarize stop failed", exc_info=True)
         if self._current_turn_task and not self._current_turn_task.done():
             self._current_turn_task.cancel()
             try:
@@ -941,6 +968,11 @@ class LocalPipelineHandler(ConversationHandler):
         while len(self._vad_byte_buffer) >= self._frame_bytes:
             chunk_bytes = bytes(self._vad_byte_buffer[: self._frame_bytes])
             del self._vad_byte_buffer[: self._frame_bytes]
+            try:
+                from . import live_diarize
+                live_diarize.feed(chunk_bytes)
+            except Exception:
+                pass
 
             is_speech = self._detect_speech(chunk_bytes)
             if is_speech:
@@ -1303,6 +1335,25 @@ class LocalPipelineHandler(ConversationHandler):
                     len(transcript),
                 )
                 return
+            try:
+                from . import live_diarize
+                if live_diarize.enabled():
+                    labeled, dmeta = live_diarize.label_user_turn(transcript)
+                    logger.info(
+                        "Local pipeline diarize: used=%s speaker=%s "
+                        "age_ms=%s moss_chars=%d",
+                        int(bool(dmeta.get("used"))),
+                        dmeta.get("speaker_id") if dmeta.get("speaker_id") is not None else "-",
+                        dmeta.get("age_ms") if dmeta.get("age_ms") is not None else "-",
+                        len(transcript),
+                    )
+                    if self._turn_lat is not None:
+                        self._turn_lat.note_diarize(
+                            dmeta.get("speaker_id"), dmeta.get("age_ms"))
+                    if dmeta.get("used") and labeled:
+                        transcript = labeled
+            except Exception:
+                logger.debug("live diarize label attach failed", exc_info=True)
             logger.info("Local pipeline user transcript chars=%d", len(transcript))
 
             mark_conversation_activity()

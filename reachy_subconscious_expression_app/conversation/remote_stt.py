@@ -55,6 +55,8 @@ _TRIM_REL = 0.12
 _TS_TAG = re.compile(r"\[\d+(?:\.\d+)?\]")
 _SPEAKER_TAG = re.compile(r"\[S\d+\]")
 _BARE_SPEAKER = re.compile(r"\bS\d+\b")
+_NEMO_TAG = re.compile(r"<speaker_\d+>", re.IGNORECASE)
+_SPEAKER_COLON = re.compile(r"\bSpeaker\s+\d+\s*:\s*", re.IGNORECASE)
 _TAG_NEEDS_TRAIL_SPACE = re.compile(r"(\[S\d+\])(?=\S)")
 _TAG_NEEDS_LEAD_SPACE = re.compile(r"(?<=\S)(\[S\d+\])")
 _WS = re.compile(r"\s+")
@@ -66,17 +68,20 @@ _WS = re.compile(r"\s+")
 
 SPEAKER_TAG_GUIDANCE = (
     "## SPEAKER TAGS\n"
-    "Transcripts may include anonymous per-clip labels like [S01] and [S02]. "
-    "These labels reset every clip — they are not stable identities. "
+    "Transcripts may include anonymous per-clip labels like [S01] and [S02], "
+    "or temporary session labels like Speaker 1: / <speaker_1>. "
+    "These numbers are session labels, not identities — they may reset or "
+    "renumber after a clip or a diarize reset. "
     "Use conversational context (names said, who replied to whom) to learn "
-    "who is who and address people by name when known. Keep the persona. "
-    "Never speak the labels aloud."
+    "who is who. Notice when more than one person is talking and address "
+    "the right one. Keep the persona. Never speak the labels aloud."
 )
 
 TOOL_SPEAKER_NOTE = (
-    " Transcripts may include anonymous [S01]/[S02] labels that reset each "
-    "clip; they are not people IDs. Use conversational context to track "
-    "speakers. Never speak the labels."
+    " Transcripts may include anonymous [S01]/[S02] or Speaker N: labels "
+    "that reset or renumber; they are not people IDs. Use conversational "
+    "context to track speakers and address the right person. Never speak "
+    "the labels."
 )
 
 
@@ -185,10 +190,12 @@ def normalize_diarized_transcript(text: str) -> str:
 
 
 def sanitize_tts_speaker_labels(text: str) -> str:
-    """Drop ``[S01]`` and bare ``S01``/``S02`` so TTS never speaks labels."""
+    """Drop moss / NeMo speaker labels so TTS never speaks them."""
     if not text:
         return ""
     out = _SPEAKER_TAG.sub(" ", text)
+    out = _NEMO_TAG.sub(" ", out)
+    out = _SPEAKER_COLON.sub(" ", out)
     out = _BARE_SPEAKER.sub(" ", out)
     return _WS.sub(" ", out).strip()
 

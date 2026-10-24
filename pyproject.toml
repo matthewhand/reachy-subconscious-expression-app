@@ -42,6 +42,10 @@ tts = [
     "soundfile",
 ]
 dev = ["pytest", "pytest-asyncio", "httpx"]
+# Live NeMo diarize uses the in-repo frames.proto codec + existing
+# websockets. Do NOT add pipecat-ai here: 1.13.0 is a ~12 MB wheel and
+# pulls onnxruntime, numba, openai, pillow, resampy, soundfile, soxr —
+# too heavy for the Pi 5 robot env. See docs/LIVE_DIARIZE.md.
 
 [project.scripts]
 reachy-subconscious-expression-webui = "reachy_subconscious_expression_app.webui.__main__:main"

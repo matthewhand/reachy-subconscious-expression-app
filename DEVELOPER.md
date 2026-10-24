@@ -42,6 +42,13 @@ Prefer env overrides in tests (`monkeypatch.setenv` **before** first resolve, or
 Do not use the `auxiliary` alias, and do not use `gemini-3.1-flash-lite`
 (20–33 s stall).
 
+## Live NeMo diarize (optional)
+Unset `REACHY_DIARIZE_DISCOVERY_URL` = off (no behaviour change). Example:
+`http://<diarize-host>:7861/connect`. Moss STT still owns turn text/timing;
+NeMo only supplies a `Speaker N:` prefix from the latest final. Do not
+install `pipecat-ai` on the Pi 5 (see `docs/LIVE_DIARIZE.md`).
+Never commit a LAN host. The web UI must not open this socket.
+
 ## Tests
 ```bash
 # from repo root

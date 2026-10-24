@@ -6568,6 +6568,12 @@ class Guardian:
     def _stop_conversation(self, *, reason: str = "") -> None:
         """Stop the conv loop and clear the activity heartbeat. Never raises."""
         try:
+            from ..conversation import live_diarize
+            live_diarize.close_from_guardian()
+        except Exception:
+            log.debug("live diarize close on stop failed (reason=%s)",
+                      reason, exc_info=True)
+        try:
             self.conscious.stop()
         except Exception:
             log.exception("conscious.stop failed (reason=%s)", reason)
