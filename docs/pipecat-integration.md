@@ -70,9 +70,9 @@ The wake-word listener releases the mic when a conversation starts
 | Pipeline map is persona-keyed | `wakewords/pipeline_map.py` |
 
 Personas are characters + voices. They are **not** the two voice modes
-below. `body` / `request_data` on the Pipecat session carries
-`voice_mode` + persona id so the bot can honour them; we do not invent
-modes from wording.
+below. `body` / `request_data` on the Pipecat session still carry
+`voice_mode` + persona id (harmless). The live runner ignores them
+today; we do not invent modes from wording.
 
 ### 5. Diarization dependencies (two backends)
 
@@ -121,7 +121,7 @@ Selection is **only** the `voice_mode` user setting plus the
 | Value | Meaning | When the dependency is down |
 |---|---|---|
 | `local` (default) | Today's wake-word → `LocalPipelineHandler`. Optional NeMo sidecar unchanged if its env is set. | n/a |
-| `pipecat_fast` | After a wake that opens chat, SmallWebRTC to the Pipecat runner (fast AI path). Opus 48 kHz. Session `body` / `request_data` carries mode + persona. | Spoken + logged fallback to `local`. Never use a diarizer as a stand-in. |
+| `pipecat_fast` | After a wake that opens chat, SmallWebRTC to the Pipecat runner (fast AI path). Opus 48 kHz. Session `body` / `request_data` still carry mode + persona (harmless; the live runner ignores them). | Spoken + logged fallback to `local`. **Cloud egress under lan/device** unless `REACHY_PIPECAT_LAN_ONLY=1`. Never use a diarizer as a stand-in. |
 | `diarize` | Speaker-aware session. Uses the **configured** diarizer (`REACHY_DIARIZER`: `moss` now, `nemo` when that sidecar is up). | **Fail visible.** Spoken + logged. Do **not** run ordinary STT (no whisper / tiny.en swap). Do **not** open Pipecat as a substitute. |
 
 Master switches (all default off / unset):
@@ -130,6 +130,7 @@ Master switches (all default off / unset):
 REACHY_PIPECAT_ENABLED=0
 REACHY_PIPECAT_URL=http://<pipecat-host>:8186
 REACHY_PIPECAT_TRANSPORT=smallwebrtc
+REACHY_PIPECAT_LAN_ONLY=0
 REACHY_DIARIZER=moss
 REACHY_DIARIZE_MOSS_MODEL=moss-diarize
 REACHY_DIARIZE_DISCOVERY_URL=http://<diarize-host>:7861/connect
@@ -137,7 +138,10 @@ REACHY_DIARIZE_DISCOVERY_URL=http://<diarize-host>:7861/connect
 
 Processing scope (#174): Pipecat and diarize URLs go through
 `allows_url`. `device` never opens a LAN/cloud URL. `lan` refuses a URL
-that classifies as cloud. Stages: `pipecat`, `diarize`.
+that classifies as cloud. The live Pipecat runner's LLM can be a
+**cloud** model behind a LAN hop, so the `pipecat` stage is treated as
+cloud egress unless `REACHY_PIPECAT_LAN_ONLY=1` (only set after
+verifying the server uses LAN-only models). Stages: `pipecat`, `diarize`.
 
 ### How to select
 
@@ -157,10 +161,12 @@ voice_mode=local
     → LocalPipelineHandler. Optional live_diarize sidecar if env set.
 
 voice_mode=pipecat_fast
-    → if adapter enabled ∧ URL allowed ∧ SmallWebRTC session comes up:
+    → if adapter enabled ∧ URL allowed ∧ (cloud scope
+          ∨ REACHY_PIPECAT_LAN_ONLY) ∧ SmallWebRTC session comes up:
           Pipecat SmallWebRTC client
       else:
           speak PIPECAT_FALLBACK_LINE, log, use local.
+      lan/device without LAN_ONLY = cloud egress, same fallback.
       never require a diarizer because this mode was chosen.
 
 voice_mode=diarize
@@ -192,15 +198,31 @@ The running service is stock `pipecat.runner.run` with `-t webrtc`.
 | Clients | One bot per peer connection; multiple clients ok |
 | Auth | none |
 | UI | bundled `/client/` is the RTVI Pipecat UI |
-| Options | `body` (on `/start`) and `request_data` (on `/api/offer`) |
+| Options | `body` (on `/start`) and `request_data` (on `/api/offer`) — **ignored by the live bot** |
 
 There is **no** websocket / protobuf / `/connect` on this service.
 The wake-word fast path **must** be a SmallWebRTC client (`aiortc`).
 `pipecat-ai` is still not installed on the robot (wheel + extras).
 
-Still unknown (bot.py not readable): the server's internal STT / LLM /
-TTS and any of its own modes. Treat them as configurable via
-`body` / `request_data`.
+### Live `bot.py` (read-only probe)
+
+Stock `pipecat-ai` 1.14.0, `bot.py -t webrtc`, SmallWebRTC audio-only,
+no auth.
+
+| Piece | Live runner |
+|---|---|
+| STT | Faster-Whisper, OpenAI-style, model `whisper-1` — **not** via LiteLLM |
+| LLM | LiteLLM proxy, model group `tiny` — currently a **cloud** model; 8k ctx, 512 max tokens, no tools, one fixed "concise voice assistant" system prompt |
+| TTS | Qwen3 VoiceDesign via an audio hub; non-streamed full WAV, resampled to 24 kHz (first audio ~1.4–3.1 s) |
+| VAD | Silero defaults (0.7 conf, 0.2 s start/stop); no smart-turn |
+| Rates | 16 kHz in, 24 kHz out |
+| RTVI | Auto-added by pipecat 1.14 (no custom actions). Present; **not required** for audio-only |
+| Modes / personas | **None.** `body` / `request_data` are ignored |
+| Diarization | None in this pipeline |
+
+The robot still sends `voice_mode` + persona in `body` / `request_data`
+(harmless). Those hints have **no effect** until the server honours
+them. Do not treat the runner as a persona switch or a diarizer.
 
 ## Client adapter (this phase)
 
@@ -225,7 +247,8 @@ Handshake the client performs (no STUN/TURN unless the runner returns
 4. `POST /api/offer` (or `/sessions/{sessionId}/api/offer`) with
    `{sdp, type:"offer", request_data}`.
 5. `PATCH /api/offer` with gathered host candidates.
-6. Stream mic; play inbound audio; optional RTVI data channel.
+6. Stream mic; play inbound audio. RTVI is present on the runner but
+   not required for audio-only.
 
 `aiortc` is an optional extra (`[webrtc]`). Unset
 `REACHY_PIPECAT_ENABLED` means the extra is never imported on the
@@ -250,10 +273,9 @@ room mic, no camera.
 
 ## Phase 2 leftovers
 
-1. What the remote `bot.py` actually runs for STT/LLM/TTS, and which
-   `body` keys it honours.
-2. Whether an RTVI data channel is required for transcripts, or audio
-   only is enough.
+1. When (if) the remote `bot.py` will honour `body` / `request_data`
+   for mode / persona. Until then those fields are best-effort only.
+2. Whether the LiteLLM `tiny` group will be remapped to a LAN model
+   (required before setting `REACHY_PIPECAT_LAN_ONLY`).
 3. NeMo streaming ports once that container is back (env only).
-4. Real-phone check of SmallWebRTC on the robot LAN (headless pass is
-   not a sign-off).
+4. Real-robot SmallWebRTC check (headless pass is not a sign-off).

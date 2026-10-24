@@ -21,6 +21,7 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv(vm.URL_ENV, raising=False)
     monkeypatch.delenv(vm.TRANSPORT_ENV, raising=False)
     monkeypatch.delenv(vm.DIARIZER_ENV, raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
     monkeypatch.delenv("REACHY_DIARIZE_DISCOVERY_URL", raising=False)
     us._cache["key"] = None
     us._cache["data"] = {}
@@ -65,9 +66,33 @@ def test_pipecat_fast_falls_back_when_not_configured(monkeypatch):
     assert session.speak == vm.PIPECAT_FALLBACK_LINE
 
 
-def test_pipecat_fast_uses_smallwebrtc_when_enabled(monkeypatch):
+def test_pipecat_fast_blocked_under_lan_without_lan_only(monkeypatch):
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
     monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    ps.set_scope("lan")
+    vm.set_mode(vm.MODE_PIPECAT)
+    assert vm.pipecat_enabled() is False
+    session = vm.resolve_session()
+    assert session.path == "local"
+    assert session.fail_closed is False
+    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+
+
+def test_pipecat_fast_blocked_under_device_without_lan_only(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    ps.set_scope("device")
+    vm.set_mode(vm.MODE_PIPECAT)
+    assert vm.pipecat_enabled() is False
+    session = vm.resolve_session()
+    assert session.path == "local"
+    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+
+
+def test_pipecat_fast_uses_smallwebrtc_when_lan_only(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
     ps.set_scope("lan")
     vm.set_mode(vm.MODE_PIPECAT)
     assert vm.pipecat_enabled() is True
@@ -75,6 +100,17 @@ def test_pipecat_fast_uses_smallwebrtc_when_enabled(monkeypatch):
     session = vm.resolve_session()
     assert session.path == "pipecat"
     assert session.fail_closed is False
+    assert session.speak is None
+
+
+def test_pipecat_fast_allowed_under_cloud_without_lan_only(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    ps.set_scope("cloud")
+    vm.set_mode(vm.MODE_PIPECAT)
+    assert vm.pipecat_enabled() is True
+    session = vm.resolve_session()
+    assert session.path == "pipecat"
     assert session.speak is None
 
 

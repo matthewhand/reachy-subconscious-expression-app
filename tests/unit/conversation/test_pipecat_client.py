@@ -16,6 +16,7 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv(vm.ENABLE_ENV, raising=False)
     monkeypatch.delenv(vm.URL_ENV, raising=False)
     monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
     us._cache["key"] = None
     us._cache["data"] = {}
     pc.reset_for_tests()
@@ -31,11 +32,13 @@ def test_unset_env_is_off_no_behaviour():
     assert pc.get_client().ready is False
 
 
-def test_enabled_requires_flag_url_and_scope(monkeypatch):
+def test_enabled_requires_flag_url_scope_and_lan_only(monkeypatch):
     monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
     assert pc.enabled() is False
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
     ps.set_scope("lan")
+    assert pc.enabled() is False
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
     assert pc.enabled() is True
     ps.set_scope("device")
     assert pc.enabled() is False
@@ -59,6 +62,7 @@ async def test_handshake_uses_status_start_offer(monkeypatch):
     """HTTP sequence against a fake runner — no live media required."""
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
     monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
     ps.set_scope("lan")
 
     calls: list[tuple[str, str]] = []
@@ -165,6 +169,7 @@ async def test_handshake_uses_status_start_offer(monkeypatch):
 async def test_ensure_running_without_aiortc_drops_leftover_pc(monkeypatch):
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
     monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
     ps.set_scope("lan")
     monkeypatch.setattr(pc, "aiortc_available", lambda: False)
 
@@ -189,6 +194,7 @@ async def test_ensure_running_without_aiortc_drops_leftover_pc(monkeypatch):
 async def test_handshake_without_remote_sdp_is_not_ready(monkeypatch):
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
     monkeypatch.setenv(vm.URL_ENV, "http://pipecat-host.lan:8186")
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
     ps.set_scope("lan")
 
     class _Resp:

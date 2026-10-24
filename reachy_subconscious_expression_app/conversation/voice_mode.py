@@ -99,7 +99,12 @@ def pipecat_transport_name() -> str:
 
 
 def pipecat_enabled() -> bool:
-    """May the SmallWebRTC adapter run? Env flag + URL + processing_scope."""
+    """May the SmallWebRTC adapter run? Env flag + URL + processing_scope.
+
+    Under ``lan`` / ``device``, a LAN Pipecat URL is still cloud egress
+    unless ``REACHY_PIPECAT_LAN_ONLY`` is set (the live runner's LLM
+    can be a cloud model). ``allows_url("pipecat", …)`` enforces that.
+    """
     if not _truthy(ENABLE_ENV):
         return False
     url = pipecat_url()
@@ -130,7 +135,24 @@ def resolve_session(
                 mode=mode, path="pipecat", speak=None, fail_closed=False,
                 log="smallwebrtc",
             )
-        log.warning("voice_mode=pipecat_fast unavailable — falling back to local")
+        try:
+            from ..core.processing_scope import current as scope_now
+            from ..core.processing_scope import pipecat_lan_only
+            if scope_now() in ("lan", "device") and not pipecat_lan_only():
+                log.warning(
+                    "voice_mode=pipecat_fast treated as cloud egress under "
+                    "%s — falling back to local (set REACHY_PIPECAT_LAN_ONLY "
+                    "only after verifying LAN-only models)",
+                    scope_now(),
+                )
+            else:
+                log.warning(
+                    "voice_mode=pipecat_fast unavailable — falling back to local"
+                )
+        except Exception:
+            log.warning(
+                "voice_mode=pipecat_fast unavailable — falling back to local"
+            )
         return VoiceSession(
             mode=mode, path="local", speak=PIPECAT_FALLBACK_LINE,
             fail_closed=False, log="pipecat unavailable",
