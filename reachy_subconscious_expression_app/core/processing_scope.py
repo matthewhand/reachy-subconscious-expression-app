@@ -44,6 +44,7 @@ STAGES = (
     "vad",
     "stt",
     "diarize",
+    "pipecat",
     "chat_llm",
     "llm_fallback",
     "expression_llm",
@@ -666,6 +667,7 @@ def _reason_for(stage: str, dest: str) -> str:
         ("expression_llm", "device"): "expression via on-device model",
         ("expression_llm", "cloud"): "Hugging Face Inference",
         ("diarize", "lan"): "LAN moss / NeMo",
+        ("pipecat", "lan"): "LAN Pipecat SmallWebRTC",
         ("mcp", "lan"): "home-LAN bridges",
         ("mcp", "cloud"): "current MCP mix",
     }
@@ -692,6 +694,10 @@ def plan(stage: str) -> StagePlan:
         if scope == "device":
             return StagePlan(key, scope, "unavailable", False, "no on-device diarize")
         return StagePlan(key, scope, "lan", True, "LAN moss / NeMo")
+    if key == "pipecat":
+        if scope == "device":
+            return StagePlan(key, scope, "unavailable", False, "no on-device pipecat")
+        return StagePlan(key, scope, "lan", True, "LAN Pipecat SmallWebRTC")
     if key in ("chat_llm", "llm_fallback"):
         targets = [t for t in chat_targets() if t.stage == key or key == "chat_llm"]
         if key == "llm_fallback":

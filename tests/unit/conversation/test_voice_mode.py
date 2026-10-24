@@ -1,0 +1,135 @@
+"""voice_mode resolver — local default, two distinct paths, fail-visible diarize."""
+
+from __future__ import annotations
+
+import pytest
+
+from reachy_subconscious_expression_app.conversation import voice_mode as vm
+from reachy_subconscious_expression_app.core import processing_scope as ps
+from reachy_subconscious_expression_app.core import user_settings as us
+
+
+PIPECAT_LAN = "http://pipecat-host.lan:8186"
+PIPECAT_CLOUD = "https://pipecat.example.com"
+
+
+@pytest.fixture(autouse=True)
+def _isolate(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.delenv(vm.ENABLE_ENV, raising=False)
+    monkeypatch.delenv(vm.URL_ENV, raising=False)
+    monkeypatch.delenv(vm.TRANSPORT_ENV, raising=False)
+    monkeypatch.delenv(vm.DIARIZER_ENV, raising=False)
+    monkeypatch.delenv("REACHY_DIARIZE_DISCOVERY_URL", raising=False)
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.reset_unavailable_notice()
+    yield
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
+def test_default_is_local_and_does_not_touch_pipecat():
+    assert vm.current() == vm.MODE_LOCAL
+    session = vm.resolve_session()
+    assert session.mode == vm.MODE_LOCAL
+    assert session.path == "local"
+    assert session.fail_closed is False
+    assert session.speak is None
+    assert vm.pipecat_enabled() is False
+
+
+def test_set_mode_persists_enum_only():
+    assert vm.set_mode("pipecat_fast") == vm.MODE_PIPECAT
+    assert us.get(vm.SETTING_KEY) == vm.MODE_PIPECAT
+    assert vm.current() == vm.MODE_PIPECAT
+    with pytest.raises(us.SettingError):
+        vm.set_mode("whisper")
+    assert vm.current() == vm.MODE_PIPECAT
+
+
+def test_pipecat_off_without_enable_even_if_url_set(monkeypatch):
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    ps.set_scope("lan")
+    assert vm.pipecat_enabled() is False
+    session = vm.resolve_session()
+    assert session.mode == vm.MODE_LOCAL
+
+
+def test_pipecat_fast_falls_back_when_not_configured(monkeypatch):
+    vm.set_mode(vm.MODE_PIPECAT)
+    session = vm.resolve_session()
+    assert session.path == "local"
+    assert session.fail_closed is False
+    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+
+
+def test_pipecat_fast_uses_smallwebrtc_when_enabled(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    ps.set_scope("lan")
+    vm.set_mode(vm.MODE_PIPECAT)
+    assert vm.pipecat_enabled() is True
+    assert vm.pipecat_transport_name() == vm.TRANSPORT_SMALLWEBRTC
+    session = vm.resolve_session()
+    assert session.path == "pipecat"
+    assert session.fail_closed is False
+    assert session.speak is None
+
+
+def test_pipecat_lan_scope_refuses_cloud_url(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_CLOUD)
+    ps.set_scope("lan")
+    assert vm.pipecat_enabled() is False
+    vm.set_mode(vm.MODE_PIPECAT)
+    session = vm.resolve_session()
+    assert session.path == "local"
+    assert session.speak == vm.PIPECAT_FALLBACK_LINE
+
+
+def test_pipecat_device_scope_refuses_lan_url(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    ps.set_scope("device")
+    assert vm.pipecat_enabled() is False
+
+
+def test_websocket_transport_is_not_the_pipecat_default(monkeypatch):
+    monkeypatch.setenv(vm.ENABLE_ENV, "1")
+    monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
+    assert vm.pipecat_transport_name() == vm.TRANSPORT_SMALLWEBRTC
+    monkeypatch.setenv(vm.TRANSPORT_ENV, "websocket_protobuf")
+    assert vm.pipecat_transport_name() == vm.TRANSPORT_WEBSOCKET
+
+
+def test_diarize_mode_fails_closed_when_backend_down():
+    vm.set_mode(vm.MODE_DIARIZE)
+    session = vm.resolve_session(diarizer_available=False)
+    assert session.path == "blocked"
+    assert session.fail_closed is True
+    assert session.speak == vm.DIARIZE_UNAVAILABLE_LINE
+
+
+def test_diarize_mode_does_not_fall_back_to_local_or_pipecat():
+    vm.set_mode(vm.MODE_DIARIZE)
+    session = vm.resolve_session(diarizer_available=False)
+    assert session.path != "local"
+    assert session.path != "pipecat"
+
+
+def test_diarize_mode_uses_configured_backend_when_up():
+    vm.set_mode(vm.MODE_DIARIZE)
+    session = vm.resolve_session(diarizer_available=True, diarizer_name="moss")
+    assert session.path == "diarize"
+    assert session.fail_closed is False
+    assert session.diarizer == "moss"
+
+
+def test_diarizer_env_default_is_moss(monkeypatch):
+    assert vm.configured_diarizer() == "moss"
+    monkeypatch.setenv(vm.DIARIZER_ENV, "nemo")
+    assert vm.configured_diarizer() == "nemo"
+    monkeypatch.setenv(vm.DIARIZER_ENV, "whisper")
+    assert vm.configured_diarizer() == "moss"

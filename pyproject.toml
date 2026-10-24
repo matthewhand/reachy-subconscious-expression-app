@@ -42,6 +42,11 @@ tts = [
     "soundfile",
 ]
 dev = ["pytest", "pytest-asyncio", "httpx"]
+# SmallWebRTC client + mock runner (Pipecat -t webrtc). Optional: the
+# default robot extras stay unchanged and the adapter is off unless
+# REACHY_PIPECAT_ENABLED is set. Do NOT add pipecat-ai: too heavy for
+# the Pi 5. See docs/pipecat-integration.md.
+webrtc = ["aiortc"]
 # Live NeMo diarize uses the in-repo frames.proto codec + existing
 # websockets. Do NOT add pipecat-ai here: 1.13.0 is a ~12 MB wheel and
 # pulls onnxruntime, numba, openai, pillow, resampy, soundfile, soxr —

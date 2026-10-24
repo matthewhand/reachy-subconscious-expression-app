@@ -70,6 +70,8 @@ def test_invalid_scope_refused():
     ("stt", "cloud", False, False, True),
     ("diarize", "lan", False, True, True),
     ("diarize", "cloud", False, False, True),
+    ("pipecat", "lan", False, True, True),
+    ("pipecat", "cloud", False, False, True),
     ("chat_llm", "lan", False, True, True),
     ("chat_llm", "cloud", False, False, True),
     ("llm_fallback", "cloud", False, False, True),
@@ -99,6 +101,7 @@ def test_plan_each_stage_device():
     assert ps.plan("llm_fallback").destination == "unavailable"
     assert ps.plan("expression_llm").destination == "unavailable"
     assert ps.plan("diarize").destination == "unavailable"
+    assert ps.plan("pipecat").destination == "unavailable"
     assert ps.plan("tts").destination == "device"
     assert ps.plan("mcp").destination == "unavailable"
     assert ps.plan("wake_word").destination == "device"
@@ -111,6 +114,7 @@ def test_plan_each_stage_lan_without_proxy_is_degraded():
     assert ps.plan("chat_llm").destination == "unavailable"
     assert ps.plan("expression_llm").destination == "unavailable"
     assert ps.plan("diarize").destination == "lan"
+    assert ps.plan("pipecat").destination == "lan"
     assert ps.plan("mcp").destination == "lan"
 
 

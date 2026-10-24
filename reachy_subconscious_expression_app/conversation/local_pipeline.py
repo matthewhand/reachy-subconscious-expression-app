@@ -857,6 +857,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._http_client: Optional[httpx.AsyncClient] = None
         self.conversation_history: list[dict] = []
         self._http_retry_backoff_s = 0.25
+        self._voice_session = None
 
         # Duck-typed connection for conv_inject.py
         self._connection = _LocalConnection(self)
@@ -908,6 +909,7 @@ class LocalPipelineHandler(ConversationHandler):
             )
         except Exception:
             logger.debug("live diarize start failed", exc_info=True)
+        await self._prime_voice_mode()
 
     async def shutdown(self) -> None:
         """Shut down the local pipeline handler."""
@@ -918,6 +920,11 @@ class LocalPipelineHandler(ConversationHandler):
             await live_diarize.stop_for_conversation()
         except Exception:
             logger.debug("live diarize stop failed", exc_info=True)
+        try:
+            from . import pipecat_client
+            await pipecat_client.stop_for_conversation()
+        except Exception:
+            logger.debug("pipecat client stop failed", exc_info=True)
         if self._current_turn_task and not self._current_turn_task.done():
             self._current_turn_task.cancel()
             try:
@@ -1019,6 +1026,13 @@ class LocalPipelineHandler(ConversationHandler):
             try:
                 from . import live_diarize
                 live_diarize.feed(chunk_bytes)
+            except Exception:
+                pass
+            try:
+                session = getattr(self, "_voice_session", None)
+                if session is not None and getattr(session, "path", None) == "pipecat":
+                    from . import pipecat_client
+                    pipecat_client.feed(chunk_bytes)
             except Exception:
                 pass
 
@@ -1401,11 +1415,76 @@ class LocalPipelineHandler(ConversationHandler):
         except Exception as e:
             logger.warning("Local pipeline: barge-in candidate failed: %s", e, exc_info=True)
 
+    def _prime_voice_session(self):
+        """Read voice_mode. Default local — no extra sockets."""
+        try:
+            from . import voice_mode
+            self._voice_session = voice_mode.resolve_session()
+            logger.info(
+                "Local pipeline voice_mode=%s path=%s",
+                self._voice_session.mode, self._voice_session.path,
+            )
+        except Exception:
+            self._voice_session = None
+            logger.debug("voice_mode resolve failed", exc_info=True)
+
+    async def _prime_voice_mode(self) -> None:
+        self._prime_voice_session()
+        session = self._voice_session
+        if session is None:
+            return
+        if session.path == "pipecat":
+            try:
+                from . import pipecat_client
+                await pipecat_client.start_for_conversation()
+                if not pipecat_client.get_client().ready:
+                    from . import voice_mode
+                    logger.warning("pipecat start did not become ready; using local")
+                    self._voice_session = voice_mode.VoiceSession(
+                        mode=voice_mode.MODE_PIPECAT,
+                        path="local",
+                        speak=voice_mode.PIPECAT_FALLBACK_LINE,
+                        fail_closed=False,
+                        log="pipecat start failed",
+                    )
+            except Exception:
+                from . import voice_mode
+                logger.exception("pipecat start failed; using local")
+                self._voice_session = voice_mode.VoiceSession(
+                    mode=voice_mode.MODE_PIPECAT,
+                    path="local",
+                    speak=voice_mode.PIPECAT_FALLBACK_LINE,
+                    fail_closed=False,
+                    log="pipecat start failed",
+                )
+
     async def _process_turn(self, audio_bytes: bytes) -> None:
         """Process one speech turn: STT -> LLM -> Streaming TTS."""
         gen = self._turn_gen
         self._begin_turn_latency()
         try:
+            session = getattr(self, "_voice_session", None)
+            if session is not None and session.fail_closed:
+                line = session.speak or ""
+                if line:
+                    await self._stream_tts_sentence(line)
+                return
+            if session is not None and session.path == "diarize":
+                from . import diarizer
+                from . import voice_mode
+                wav_bytes = self._pcm_to_wav(audio_bytes, sample_rate=16000)
+                try:
+                    result = await diarizer.get_diarizer().diarize_wav(wav_bytes)
+                except diarizer.DiarizerUnavailable:
+                    await self._stream_tts_sentence(voice_mode.DIARIZE_UNAVAILABLE_LINE)
+                    return
+                transcript = (result.text_for_llm or "").strip()
+                if not transcript:
+                    logger.info("Local pipeline: diarizer returned empty; skipping turn")
+                    return
+                self._turn_transcribed = True
+                await self._respond_to_transcript(transcript, _wrapped=True)
+                return
             wav_bytes = self._pcm_to_wav(audio_bytes, sample_rate=16000)
             transcript = await self._transcribe_audio(wav_bytes, gen=gen)
             if not self._is_current_gen(gen):
