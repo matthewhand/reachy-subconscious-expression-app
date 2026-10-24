@@ -239,6 +239,24 @@ def test_garbled_run_tool_name_uses_recovered_catalog_name():
     }]) is True
 
 
+def test_recover_non_dict_args_keeps_original_pair(monkeypatch):
+    def _bad(name, args):
+        return "audio_control", None
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conscious.conv_tool_index.recover_run_tool_call",
+        _bad,
+    )
+    name, args = tc.recovered_name_args({
+        "name": _LEAKED_AUDIO, "arguments": "{}",
+    })
+    assert name == _LEAKED_AUDIO
+    assert args == {}
+    assert tc.needs_followup([{
+        "name": _LEAKED_AUDIO, "arguments": "{}",
+    }]) is True
+
+
 @pytest.mark.asyncio
 async def test_volume_tool_skips_followup_and_speaks_say(lp, tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))

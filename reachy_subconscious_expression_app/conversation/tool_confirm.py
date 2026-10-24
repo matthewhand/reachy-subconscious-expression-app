@@ -69,7 +69,9 @@ def _recover(name: str, args: Any) -> tuple[str, dict[str, Any]]:
     except ImportError:
         return name, parsed
     clean, recovered = recover_run_tool_call(name, parsed)
-    return clean, recovered if isinstance(recovered, dict) else parsed
+    if not isinstance(recovered, dict):
+        return name, parsed
+    return clean, recovered
 
 
 def recovered_name_args(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
