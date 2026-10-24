@@ -50,6 +50,7 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_NIGHT_VOLUME_ENABLED", "0")
     monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian.json"))
     monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "motor-state.json"))
+    monkeypatch.setenv("REACHY_DESIRES_PATH", str(tmp_path / "desires.jsonl"))
     monkeypatch.setattr(nv, "STATE_FILE", tmp_path / "night-volume.json")
     monkeypatch.setattr(ms, "DEFAULT_STATE_FILE", tmp_path / "motor-state.json")
     us._cache["key"] = None
@@ -128,10 +129,11 @@ def test_start_on_accepted_transcript_starts_motion_and_logs(caplog):
     assert tc.is_active() is True
     assert tc.motion_active() is True
     assert "stage=cue_start" in caplog.text
-    pose = tc.antenna_pose(0.4)
-    assert pose is not None and len(pose) == 2
-    assert all(abs(a) <= tc.AMPLITUDE_RAD + 1e-9 for a in pose)
-    assert pose != [0.0, 0.0] or tc.antenna_pose(0.8) != [0.0, 0.0]
+    # #180: antenna ponder is gone; motion is a single head target.
+    assert tc.antenna_pose(0.4) is None
+    target = tc.pending_head_target()
+    assert target is not None and target.phase == "enter"
+    assert target.antennas is None
 
 
 def test_off_mode_does_not_start():
@@ -161,12 +163,12 @@ def test_stop_on_first_audio_returns_antennas_neutral(caplog):
     lat = _lat()
     caplog.set_level(logging.INFO)
     tc.start(lat)
-    assert tc.antenna_pose(0.5) is not None
+    assert tc.pending_head_target() is not None
     tc.note_first_audio(lat)
     assert tc.is_active() is False
     assert tc.motion_active() is False
     assert tc.antenna_pose(1.0) is None
-    assert tc.neutral_antennas() == [0.0, 0.0]
+    assert tc.pending_head_target().phase == "leave"
     assert "stage=first_audio" in caplog.text
 
 
@@ -393,20 +395,8 @@ def test_think_cue_does_not_pause_tracking_handoff():
     assert h.motors_paused() is False
 
 
-def test_antenna_pose_is_low_and_slow():
-    _awake_motors()
-    ps.set_scope("lan")
-    tc.start(_lat(), now=0.0)
-    assert tc.AMPLITUDE_RAD <= 0.15
-    assert tc.PERIOD_S >= 2.0
-    a = tc.antenna_pose(0.0)
-    b = tc.antenna_pose(0.15)
-    assert a is not None and b is not None
-    # A slow pondering step must not jump a large angle in 150 ms.
-    assert abs(a[0] - b[0]) < 0.08
-
-
-def test_apply_antennas_writes_neutral_after_stop(monkeypatch):
+def test_antenna_ponder_removed_no_10hz_writer(monkeypatch):
+    """#180: the 10 Hz ±0.10 rad antenna sine is gone (jitter fix)."""
     _awake_motors()
     ps.set_scope("lan")
     monkeypatch.setattr(
@@ -419,9 +409,9 @@ def test_apply_antennas_writes_neutral_after_stop(monkeypatch):
             written.append(list(antennas))
 
     tc.start(_lat(), now=0.0)
-    assert tc.apply_antennas(_Reachy()) is True
-    assert written
-    tc.note_first_audio(_lat())
-    assert tc.apply_antennas(_Reachy()) is True
-    assert written[-1] == [0.0, 0.0]
+    assert tc.antenna_pose(0.0) is None
+    assert tc.antenna_pose(0.15) is None
     assert tc.apply_antennas(_Reachy()) is False
+    tc.note_first_audio(_lat())
+    assert tc.apply_antennas(_Reachy()) is False
+    assert written == []

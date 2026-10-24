@@ -1,9 +1,20 @@
-"""Thinking cue — antenna ponder + optional cached filler while a turn thinks.
+"""Thinking cue — one slow head tilt while a turn thinks (#180).
 
-Trigger: an accepted (non-noise) user transcript, until first reply audio,
-cancel, error, or barge-in. Motion is antennas only (does not pause tracking
-or take the #164 animation latch). Filler audio is pre-cached like wake acks
-and never synthesised on the hot path.
+Trigger: end-of-speech for an utterance that will be processed, until first
+reply audio, cancel, error, barge-in, noise-reject, or ~15 s timeout.
+
+Motion is a single eased head goto (roll/glance/nod) through the shared
+DesiresQueue → subconscious motor owner. The 10 Hz antenna ponder
+(``apply_antennas`` / ``set_target`` every tick) is removed so it cannot
+come back as a jitter source. Live evidence (2026-10): today's sag/knock
+is **not** the ponder (it never started) — antenna torque was released
+~0.15 s after each micro_head restore; that hold/release lives in
+``behaviours.antenna.ChatAntennaHold``. Antennas and body yaw stay
+uncommanded by this cue. Does not pause tracking or take the #164
+animation latch.
+
+Filler audio is unchanged: pre-cached wake-ack phrases, never synthesised
+on the hot path.
 """
 from __future__ import annotations
 
@@ -12,6 +23,7 @@ import math
 import os
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -30,8 +42,52 @@ FILLER_PHRASES: tuple[str, ...] = ("hmm", "one sec", "let me think")
 FILLER_MS_ENV = "REACHY_THINK_FILLER_MS"
 DEFAULT_FILLER_MS = 1200
 REPLY_FILLER_YIELD_S = 0.3
+# Kept for older tests; the 10 Hz antenna sine is no longer applied.
 AMPLITUDE_RAD = 0.10
 PERIOD_S = 2.8
+
+THINK_HEAD_PRIMITIVE = "think_head"
+WRITER_NAME = "desires_queue"
+HEAD_ROLL_MAX_DEG = 6.0
+HEAD_PITCH_MAX_DEG = 5.0
+HEAD_YAW_MAX_DEG = 8.0
+DRIFT_MAX_DEG = 2.0
+DRIFT_MIN_S = 4.0
+GOTO_MIN_S = 0.6
+GOTO_MAX_S = 1.0
+LEAVE_MIN_S = 0.4
+LEAVE_MAX_S = 0.6
+DEFAULT_ROLL_DEG = 5.0
+DEFAULT_PITCH_DEG = 4.0
+DEFAULT_YAW_DEG = 6.0
+DEFAULT_GOTO_S = 0.8
+DEFAULT_LEAVE_S = 0.5
+DEFAULT_TIMEOUT_S = 15.0
+MAX_COMMANDS = 3
+ROLL_ENV = "REACHY_THINK_CUE_MAX_ROLL_DEG"
+PITCH_ENV = "REACHY_THINK_CUE_MAX_PITCH_DEG"
+YAW_ENV = "REACHY_THINK_CUE_MAX_YAW_DEG"
+TIMEOUT_ENV = "REACHY_THINK_HEAD_TIMEOUT_S"
+GOTO_ENV = "REACHY_THINK_HEAD_GOTO_S"
+
+# Recency-weighted variants: slight roll, glance up/aside, tiny nod.
+HEAD_VARIANTS: tuple[dict[str, object], ...] = (
+    {"name": "tilt_left", "roll": 1.0, "pitch": 0.15, "yaw": 0.0},
+    {"name": "glance_aside", "roll": 0.2, "pitch": -0.45, "yaw": 0.85},
+    {"name": "tiny_nod", "roll": 0.0, "pitch": 0.85, "yaw": 0.0},
+)
+
+
+@dataclass(frozen=True)
+class HeadTarget:
+    variant: str
+    phase: str
+    roll_deg: float
+    pitch_deg: float
+    yaw_deg: float
+    duration_s: float
+    antennas: None = None
+
 
 _lock = threading.Lock()
 _active = False
@@ -47,6 +103,13 @@ _clock: Callable[[], float] = time.monotonic
 _filler_handle = None
 _filler_started_at = 0.0
 _filler_duration_s = 0.0
+_enqueue_fn: Callable | None = None
+_pending: list[HeadTarget] = []
+_hold: HeadTarget | None = None
+_last_variant: str | None = None
+_commands = 0
+_drifted = False
+_wrote_enter = False
 
 
 def filler_delay_s() -> float:
@@ -158,6 +221,232 @@ def filler_allowed() -> bool:
     return True
 
 
+def _env_float(name: str, default: float, lo: float, hi: float) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        v = float(raw)
+    except ValueError:
+        return default
+    if math.isnan(v) or math.isinf(v):
+        return default
+    return lo if v < lo else hi if v > hi else v
+
+
+def head_amplitude_deg() -> dict[str, float]:
+    return {
+        "roll": _env_float(ROLL_ENV, DEFAULT_ROLL_DEG, 0.0, HEAD_ROLL_MAX_DEG),
+        "pitch": _env_float(PITCH_ENV, DEFAULT_PITCH_DEG, 0.0, HEAD_PITCH_MAX_DEG),
+        "yaw": _env_float(YAW_ENV, DEFAULT_YAW_DEG, 0.0, HEAD_YAW_MAX_DEG),
+    }
+
+
+def goto_duration_s() -> float:
+    return _env_float(GOTO_ENV, DEFAULT_GOTO_S, GOTO_MIN_S, GOTO_MAX_S)
+
+
+def leave_duration_s() -> float:
+    return DEFAULT_LEAVE_S
+
+
+def head_timeout_s() -> float:
+    return _env_float(TIMEOUT_ENV, DEFAULT_TIMEOUT_S, 5.0, 30.0)
+
+
+def head_enabled() -> bool:
+    """Head motion follows the live think_cue_{scope} mode (not a second switch)."""
+    return resolved_mode() in ("motion", "motion+sound")
+
+
+def set_enqueue(fn: Callable | None) -> None:
+    """Test hook: receive MotionDesire objects instead of the live queue."""
+    global _enqueue_fn
+    _enqueue_fn = fn
+
+
+def pick_variant() -> str:
+    global _last_variant
+    names = [str(v["name"]) for v in HEAD_VARIANTS]
+    choices = [n for n in names if n != _last_variant] or names
+    chosen = choices[0]
+    _last_variant = chosen
+    return chosen
+
+
+def head_target_for(variant: str, phase: str) -> HeadTarget:
+    spec = next((v for v in HEAD_VARIANTS if v["name"] == variant), HEAD_VARIANTS[0])
+    amp = head_amplitude_deg()
+    if phase == "leave":
+        return HeadTarget(variant, "leave", 0.0, 0.0, 0.0, leave_duration_s())
+    if phase == "drift":
+        hold = _hold
+        base_r = hold.roll_deg if hold else 0.0
+        base_p = hold.pitch_deg if hold else 0.0
+        base_y = hold.yaw_deg if hold else 0.0
+        # One slow ±2° drift leg; keep the peak under the hard caps.
+        dr = max(-DRIFT_MAX_DEG, min(DRIFT_MAX_DEG, 1.2 if base_r >= 0 else -1.2))
+        return HeadTarget(
+            variant, "drift",
+            max(-HEAD_ROLL_MAX_DEG, min(HEAD_ROLL_MAX_DEG, base_r + dr)),
+            max(-HEAD_PITCH_MAX_DEG, min(HEAD_PITCH_MAX_DEG, base_p)),
+            max(-HEAD_YAW_MAX_DEG, min(HEAD_YAW_MAX_DEG, base_y)),
+            DRIFT_MIN_S,
+        )
+    return HeadTarget(
+        variant, "enter",
+        float(spec["roll"]) * amp["roll"],
+        float(spec["pitch"]) * amp["pitch"],
+        float(spec["yaw"]) * amp["yaw"],
+        goto_duration_s(),
+    )
+
+
+def pending_head_target() -> HeadTarget | None:
+    with _lock:
+        return _pending[-1] if _pending else None
+
+
+def consume_head_target() -> HeadTarget | None:
+    with _lock:
+        if not _pending:
+            return None
+        return _pending.pop(0)
+
+
+def current_head_offset() -> HeadTarget | None:
+    """Hold pose the motor owner can compose onto tracking (no extra writer)."""
+    with _lock:
+        if not (_active and _motion):
+            return None
+        return _hold
+
+
+def _set_pending_head_target(target: HeadTarget) -> None:
+    with _lock:
+        _pending.append(target)
+
+
+def build_head_matrix(*, yaw: float = 0.0, pitch: float = 0.0,
+                      roll: float = 0.0, degrees: bool = True):
+    try:
+        from reachy_mini.utils import create_head_pose  # type: ignore
+        try:
+            return create_head_pose(yaw=yaw, pitch=pitch, roll=roll,
+                                    degrees=degrees)
+        except TypeError:
+            return create_head_pose(yaw=yaw, pitch=pitch, degrees=degrees)
+    except Exception:
+        from ..motion.scale import head_pose
+        return head_pose(float(yaw), float(pitch))
+
+
+def _hard_stop_now() -> bool:
+    """True when we must drop the cue with no further motor write (e-stop)."""
+    try:
+        from ..behaviours import estop_latch
+        if estop_latch.is_latched():
+            return True
+    except Exception:
+        pass
+    try:
+        from ..core import live_contracts
+        snap = live_contracts.read_guardian_state() or {}
+        if snap.get("motor_estop") is True:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _enqueue_head(target: HeadTarget) -> bool:
+    global _commands, _wrote_enter
+    if _commands >= MAX_COMMANDS:
+        return False
+    try:
+        from ..core.schema import MotionDesire, MotionDesireContext
+        desire = MotionDesire(
+            source="reaction",
+            intent="curious",
+            primitives=[THINK_HEAD_PRIMITIVE],
+            duration_hint_s=min(6.0, float(target.duration_s)),
+            intensity=0.3,
+            interruptible=True,
+            context=MotionDesireContext(
+                tool_call_id=f"think_head:{target.variant}:{target.phase}"),
+        )
+        fn = _enqueue_fn
+        if fn is None:
+            from ..core.ephemeral_paths import path_for
+            from ..core.queue import DesiresQueue
+            fn = DesiresQueue(path=path_for("desires")).enqueue
+        fn(desire)
+    except Exception:
+        log.debug("think-cue enqueue %s failed", target.phase, exc_info=True)
+        return False
+    with _lock:
+        _pending.append(target)
+        _commands += 1
+        if target.phase == "enter":
+            _wrote_enter = True
+    return True
+
+
+def _issue_leave() -> bool:
+    global _hold
+    if _hard_stop_now() or not _wrote_enter:
+        with _lock:
+            _hold = None
+        return False
+    variant = _last_variant or str(HEAD_VARIANTS[0]["name"])
+    target = head_target_for(variant, "leave")
+    with _lock:
+        _hold = None
+    return _enqueue_head(target)
+
+
+def expire_if_needed(now: float | None = None) -> bool:
+    t = _clock() if now is None else now
+    with _lock:
+        if not _active:
+            return False
+        t0 = _started_at
+    if (t - t0) < head_timeout_s():
+        return False
+    cancel("timeout", now=t)
+    return True
+
+
+def maybe_advance(now: float | None = None) -> bool:
+    """Poll hook for the motor-owner tick: drift or expire, never a pose stream."""
+    global _drifted, _hold
+    t = _clock() if now is None else now
+    if expire_if_needed(now=t):
+        return True
+    if not is_active():
+        return False
+    if not motion_allowed():
+        if _hard_stop_now():
+            cancel("estop", now=t)
+        else:
+            cancel("gated", now=t)
+        return True
+    with _lock:
+        if not (_active and _motion) or _drifted or _commands >= (MAX_COMMANDS - 1):
+            return False
+        t0 = _started_at
+        variant = _last_variant or str(HEAD_VARIANTS[0]["name"])
+    if (t - t0) < DRIFT_MIN_S:
+        return False
+    target = head_target_for(variant, "drift")
+    if not _enqueue_head(target):
+        return False
+    with _lock:
+        _drifted = True
+        _hold = target
+    return True
+
+
 def _mark(lat, name: str) -> None:
     if lat is None:
         return
@@ -170,8 +459,10 @@ def _mark(lat, name: str) -> None:
 
 
 def start(lat=None, now: float | None = None) -> bool:
-    """Begin the cue for an accepted transcript. False when off or gated."""
-    global _active, _motion, _want_sound, _filler_played, _reply_started, _started_at, _lat
+    """Begin the cue at end-of-speech. False when off or gated."""
+    global _active, _motion, _want_sound, _filler_played, _reply_started
+    global _started_at, _lat, _last_variant, _hold, _drifted, _commands
+    global _wrote_enter
     mode = resolved_mode()
     if mode == "off":
         return False
@@ -179,6 +470,8 @@ def start(lat=None, now: float | None = None) -> bool:
         return False
     t = _clock() if now is None else now
     with _lock:
+        if _active:
+            return True
         _active = True
         _motion = mode in ("motion", "motion+sound")
         _want_sound = mode == "motion+sound"
@@ -186,47 +479,59 @@ def start(lat=None, now: float | None = None) -> bool:
         _reply_started = False
         _started_at = t
         _lat = lat
+        _drifted = False
+        _commands = 0
+        _wrote_enter = False
+        _pending.clear()
     _mark(lat, "mark_cue_start")
-    log.info("think-cue start mode=%s scope=%s motion=%s sound=%s",
-             mode, _scope.current(), _motion, _want_sound)
+    if _motion:
+        variant = pick_variant()
+        target = head_target_for(variant, "enter")
+        with _lock:
+            _last_variant = variant
+            _hold = target
+        _enqueue_head(target)
+    log.info("think-cue start mode=%s scope=%s motion=%s sound=%s variant=%s",
+             mode, _scope.current(), _motion, _want_sound, _last_variant)
     return True
 
 
 def note_first_audio(lat=None, now: float | None = None) -> None:
     global _active, _motion, _reply_started, _need_neutral
     with _lock:
-        if _active and _motion:
-            _need_neutral = True
+        was = _active
+        want_leave = was and _motion
         _reply_started = True
         _active = False
         _motion = False
+        _need_neutral = False
+    if want_leave:
+        _issue_leave()
     _mark(lat if lat is not None else _lat, "mark_first_audio")
     log.debug("think-cue stop reason=first_audio")
 
 
 def cancel(reason: str = "cancel", now: float | None = None) -> None:
-    global _active, _motion, _want_sound, _need_neutral
+    global _active, _motion, _want_sound, _need_neutral, _hold
     with _lock:
         was = _active
-        if was and _motion:
-            _need_neutral = True
+        want_leave = was and _motion
         _active = False
         _motion = False
         _want_sound = False
+        _need_neutral = False
+    if was and want_leave and reason != "estop" and not _hard_stop_now():
+        _issue_leave()
+    elif was:
+        with _lock:
+            _hold = None
     if was:
         log.info("think-cue stop reason=%s", reason)
 
 
 def antenna_pose(now: float | None = None) -> Optional[list[float]]:
-    """Slow opposing antenna sine, or None when motion is not running."""
-    with _lock:
-        if not (_active and _motion):
-            return None
-        t0 = _started_at
-    t = (_clock() if now is None else now) - t0
-    phase = 2.0 * math.pi * t / PERIOD_S
-    a = AMPLITUDE_RAD * math.sin(phase)
-    return [a, -a]
+    """Always None — the 10 Hz antenna ponder was removed (#180 jitter fix)."""
+    return None
 
 
 def _next_filler() -> str:
@@ -389,38 +694,14 @@ def maybe_play_filler(
 
 
 def apply_antennas(reachy) -> bool:
-    """Motor-owner hook: set antennas if the cue is moving them.
-
-    After the cue stops, one tick writes the neutral pose so antennas do
-    not sit at the last pondering angle.
-    """
-    try:
-        from ..behaviours import antenna as antenna_mod
-        if not antenna_mod.allow_writes():
-            return False
-    except Exception:
-        return False
-    global _need_neutral
-    pose = antenna_pose()
-    with _lock:
-        need = _need_neutral
-        if need:
-            _need_neutral = False
-    if pose is None and not need:
-        return False
-    target = pose if pose is not None else neutral_antennas()
-    try:
-        reachy.set_target(antennas=target)
-        return True
-    except Exception:
-        log.debug("think-cue set_target antennas failed", exc_info=True)
-        return False
+    """No-op. The 10 Hz antenna sine is gone; head motion uses DesiresQueue."""
+    return False
 
 
 def reset_turn_only() -> None:
-    """Drop the in-flight turn flags; keep filler rotation."""
+    """Drop the in-flight turn flags; keep filler / variant rotation."""
     global _active, _motion, _want_sound, _filler_played, _reply_started
-    global _need_neutral
+    global _need_neutral, _hold, _commands, _drifted, _wrote_enter
     with _lock:
         _active = False
         _motion = False
@@ -428,13 +709,20 @@ def reset_turn_only() -> None:
         _filler_played = False
         _reply_started = False
         _need_neutral = False
+        _hold = None
+        _commands = 0
+        _drifted = False
+        _wrote_enter = False
+        _pending.clear()
 
 
 def reset_for_tests() -> None:
     global _active, _motion, _want_sound, _filler_played, _reply_started
     global _need_neutral, _started_at, _last_filler, _lat, _clock
     global _filler_handle, _filler_started_at, _filler_duration_s
+    global _enqueue_fn, _hold, _last_variant, _commands, _drifted, _wrote_enter
     _clock = time.monotonic
+    _enqueue_fn = None
     with _lock:
         _active = False
         _motion = False
@@ -448,3 +736,9 @@ def reset_for_tests() -> None:
         _filler_handle = None
         _filler_started_at = 0.0
         _filler_duration_s = 0.0
+        _hold = None
+        _last_variant = None
+        _commands = 0
+        _drifted = False
+        _wrote_enter = False
+        _pending.clear()

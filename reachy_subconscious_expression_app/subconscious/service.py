@@ -997,6 +997,7 @@ class SubconsciousService:
                 antenna_listener = antenna_mod.AntennaListener()
                 antenna_last_ts = 0.0
                 antenna_interval = ANTENNA_UPDATE_S
+                antenna_chat = antenna_mod.ChatAntennaHold()
 
                 # M87 — time-based micro-expression layer. Keeps the robot
                 # subtly alive (a small "I'm-listening" tic on a fixed minimum
@@ -1189,9 +1190,13 @@ class SubconsciousService:
                         ):
                             try:
                                 from ..expression import think_cue as _think_cue
-                                _think_cue.apply_antennas(reachy)
+                                # Advance the head-cue state machine only
+                                # (expire / one drift enqueue). The 10 Hz
+                                # ponder is gone and was never the live
+                                # jitter — that was mid-chat release_antennas.
+                                _think_cue.maybe_advance()
                             except Exception:
-                                log.debug("think-cue antenna apply failed",
+                                log.debug("think-cue advance failed",
                                           exc_info=True)
 
                         desires = list(self.queue.drain() or [])
@@ -1304,7 +1309,17 @@ class SubconsciousService:
                             # antenna: forget the current choice so the next
                             # idle stretch re-randomises which ear leans in.
                             antenna_listener.reset()
-                            self._antenna_rested = False
+                            # Live jitter: do NOT arm release_antennas after
+                            # every desire. A micro_head + anim-handoff restore
+                            # was clearing this flag and torque-off'ing the
+                            # XL330s ~0.15 s later (~25–26 s cadence).
+                            antenna_chat.note_motion_done(
+                                conversation_active=(
+                                    conversation_activity_age_s()
+                                    < CONV_NAP_GRACE_S
+                                ))
+                            if conversation_activity_age_s() >= CONV_NAP_GRACE_S:
+                                self._antenna_rested = False
                         else:
                             # M69 — antenna-listening idle animation. Only while
                             # motors are awake, the toggle is on (default), and
@@ -1370,15 +1385,25 @@ class SubconsciousService:
                                 antenna_interval = antenna_mod.poll_interval_s(
                                     near_target=near)
                                 self._antenna_rested = False
-                            elif (
-                                not motors_at_rest
-                                and antenna_mod.should_release_at_rest(playing=False)
-                                and not getattr(self, "_antenna_rested", False)
-                            ):
-                                # Issue #155 — torque off only at rest, not
-                                # after every enable_motors / wake_up.
-                                antenna_mod.release_antennas(reachy)
-                                self._antenna_rested = True
+                            else:
+                                # Chat: hold a fixed neutral pose (one write).
+                                # Release once when the chat ends or on sleep —
+                                # never after each micro_head restore.
+                                action = antenna_mod.tick_chat_antenna(
+                                    antenna_chat, reachy,
+                                    conversation_active=(
+                                        conversation_activity_age_s()
+                                        < CONV_NAP_GRACE_S
+                                    ),
+                                    motors_at_rest=(
+                                        motors_at_rest or self._estop_latched
+                                    ),
+                                    motor_paused=motor_paused,
+                                )
+                                if action == antenna_mod.RELEASE:
+                                    self._antenna_rested = True
+                                elif action == antenna_mod.HOLD:
+                                    self._antenna_rested = False
                             # M87 — time-based micro-expression. Only while
                             # motors are awake (off when asleep); the emitter
                             # itself enforces the conversation gate, the M86.1

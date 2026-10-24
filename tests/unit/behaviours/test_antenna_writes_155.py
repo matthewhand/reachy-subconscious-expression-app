@@ -105,6 +105,8 @@ def test_release_torque_only_at_rest(toggle_file, writes_file):
     ant.set_enabled(False)
     assert ant.should_release_at_rest(playing=False) is True
     assert ant.should_release_at_rest(playing=True) is False
+    assert ant.should_release_at_rest(
+        playing=False, conversation_active=True) is False
     ant.set_enabled(True)
     assert ant.should_release_at_rest(playing=False) is False
     assert ant.should_release_at_rest(playing=True) is False

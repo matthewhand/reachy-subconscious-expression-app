@@ -153,9 +153,114 @@ def set_allow_writes(value: bool) -> None:
     log.info("antenna writes set to %s", v)
 
 
-def should_release_at_rest(*, playing: bool) -> bool:
-    """Drop antenna torque only when idle animation is off and nothing plays."""
+def should_release_at_rest(*, playing: bool,
+                           conversation_active: bool = False) -> bool:
+    """Drop antenna torque only when idle animation is off and nothing plays.
+
+    A live chat holds a fixed neutral pose with torque on (see
+    :class:`ChatAntennaHold`). Releasing mid-chat after every micro_head
+    let the XL330s go limp, sag ~14°, and get knocked by tracking.
+    """
+    if conversation_active:
+        return False
     return (not playing) and (not enabled())
+
+
+HOLD = "hold"
+RELEASE = "release"
+NONE = "none"
+
+
+def hold_neutral(reachy) -> bool:
+    """One torque-on write of the fixed rest pose. Never raises."""
+    if reachy is None or not allow_writes():
+        return False
+    setter = getattr(reachy, "_antenna_ungated_set_target", None)
+    if not callable(setter):
+        setter = getattr(reachy, "set_target", None)
+    if not callable(setter):
+        return False
+    try:
+        setter(antennas=[REST_ANGLE, REST_ANGLE])
+        log.info("antenna chat-hold neutral")
+        return True
+    except Exception:
+        log.debug("antenna chat-hold failed", exc_info=True)
+        return False
+
+
+class ChatAntennaHold:
+    """Keep antenna torque on during chat; release once when it ends.
+
+    Live evidence (2026-10): the think-cue ponder never started. Jitter
+    was ``release_antennas`` ~0.15 s after each anim-handoff restore for
+    a head-only micro_head (~25–26 s). ``_antenna_rested`` was cleared
+    after every desire (service loop), then the idle tick torque-off'd
+    the XL330s. Hold a fixed neutral pose for the whole conversation
+    (one write). Release only when the chat ends or motors rest / sleep.
+    """
+
+    def __init__(self) -> None:
+        self.held = False
+        self.released = False
+
+    def note_motion_done(self, *, conversation_active: bool) -> None:
+        """After a desire (including micro_head). Do not arm a mid-chat release."""
+        if not conversation_active:
+            self.released = False
+
+    def decide(
+        self,
+        *,
+        conversation_active: bool,
+        motors_at_rest: bool,
+        playing: bool = False,
+    ) -> str:
+        if conversation_active and not motors_at_rest:
+            return HOLD if not self.held else NONE
+        if self.held:
+            return RELEASE
+        if not self.released and should_release_at_rest(
+                playing=playing, conversation_active=False):
+            return RELEASE
+        return NONE
+
+    def apply(self, reachy, action: str) -> bool:
+        if action == HOLD:
+            if hold_neutral(reachy):
+                self.held = True
+                self.released = False
+                return True
+            return False
+        if action == RELEASE:
+            ok = release_antennas(reachy)
+            self.held = False
+            self.released = True
+            return ok
+        return False
+
+
+def tick_chat_antenna(
+    hold: ChatAntennaHold,
+    reachy,
+    *,
+    conversation_active: bool,
+    motors_at_rest: bool,
+    motor_paused: bool = False,
+    playing: bool = False,
+) -> str:
+    """Motor-owner hook: at most one hold or one release per call."""
+    action = hold.decide(
+        conversation_active=conversation_active,
+        motors_at_rest=motors_at_rest,
+        playing=playing,
+    )
+    if action == HOLD and (motors_at_rest or motor_paused):
+        return NONE
+    if action in (HOLD, RELEASE):
+        hold.apply(reachy, action)
+        return action
+    return NONE
 
 
 def release_antennas(reachy) -> bool:
