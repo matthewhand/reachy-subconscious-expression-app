@@ -342,3 +342,39 @@ def test_lan_scope_keeps_loopback_local_llm_as_device(monkeypatch):
     monkeypatch.setenv("LOCAL_LLM_MODEL", "qwen3-0.6b")
     ps.set_scope("lan")
     assert [t.destination for t in ps.chat_targets()] == ["device"]
+
+
+def test_proxy_key_only_for_proxy_host(monkeypatch):
+    """PR #168 review: never send the LAN proxy key to another endpoint."""
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", PROXY)
+    monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-test-key")
+    assert ps.is_proxy_url("http://litellm.local:8000/v1/audio/speech")
+    assert ps.key_for_url("http://litellm.local:8000/v1/audio/speech", "svc") == "proxy-test-key"
+    assert ps.key_for_url("https://tts.example.com/v1/audio/speech", "svc") == "svc"
+    assert ps.key_for_url("https://tts.example.com/v1/audio/speech", "") == ""
+
+
+def test_cloud_scope_network_tts_keeps_its_own_key(monkeypatch, tmp_path):
+    from reachy_subconscious_expression_app.tts import engines as eng
+
+    ps.set_scope("cloud")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", PROXY)
+    monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-test-key")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_URL", "https://tts.example.com/v1")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_KEY", "cloud-tts-key")
+    monkeypatch.setenv("REACHY_TTS_NETWORK_MODEL", "tts-1")
+    monkeypatch.setattr(eng, "resolve_network_env", lambda n: __import__("os").environ.get(n, ""))
+    monkeypatch.setattr(eng, "_out_dir", lambda: tmp_path)
+    captured = {}
+
+    class _OK:
+        content = b"RIFFFAKE"
+
+        def raise_for_status(self):
+            pass
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: (captured.update(kw, url=url), _OK())[1])
+    eng.NetworkTTSEngine().synthesize_to_wav("hello")
+    assert captured["url"] == "https://tts.example.com/v1/audio/speech"
+    assert captured["headers"]["Authorization"] == "Bearer cloud-tts-key"

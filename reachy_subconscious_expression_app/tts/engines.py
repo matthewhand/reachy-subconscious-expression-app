@@ -591,14 +591,14 @@ class NetworkTTSEngine:
         # process-env snapshot; see resolve_network_env for the precedence.
         from .network_config import normalize_tts_model, speech_url
         try:
-            from ..core.processing_scope import proxy_key, tts_targets
+            from ..core.processing_scope import key_for_url, tts_targets
             scoped = tts_targets()
         except Exception:
             scoped = []
         if scoped:
             t = scoped[0]
             url = t.url
-            key = proxy_key() or resolve_network_env(NETWORK_KEY_ENV)
+            key = key_for_url(url, resolve_network_env(NETWORK_KEY_ENV))
             model = t.model
         else:
             url = speech_url(resolve_network_env(NETWORK_URL_ENV))

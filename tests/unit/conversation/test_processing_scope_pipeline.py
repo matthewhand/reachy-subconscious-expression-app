@@ -356,6 +356,37 @@ async def test_lan_stt_prefers_proxy_then_onboard(lp, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_lan_stt_proxy_key_only_on_proxy_post(lp, monkeypatch):
+    """PR #168 review: the proxy key is not sent to a non-proxy STT URL."""
+    ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-lan")
+    monkeypatch.setenv("LOCAL_LLM_KEY", "proxy-test-key")
+    monkeypatch.setenv("LOCAL_STT_URL", "http://stt-box.local:9000/v1/audio/transcriptions")
+    h = _handler(lp)
+    posts = []
+
+    class _Boom:
+        is_closed = False
+
+        async def post(self, url, **kwargs):
+            posts.append((url, (kwargs.get("headers") or {}).get("Authorization")))
+            raise lp.httpx.ConnectError("down")
+
+    h._http_client = _Boom()
+
+    async def local(*a, **k):
+        return "hello"
+
+    monkeypatch.setattr(h, "_transcribe_onboard", local)
+    await h._transcribe_audio(h._pcm_to_wav(b"\x00\x40" * 1600))
+    proxy = [a for u, a in posts if "litellm.local" in u]
+    other = [a for u, a in posts if "stt-box.local" in u]
+    assert proxy == ["Bearer proxy-test-key"]
+    assert other and all(a != "Bearer proxy-test-key" for a in other)
+
+
+@pytest.mark.asyncio
 async def test_device_first_content_timeout_is_longer(lp, monkeypatch):
     monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
     monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")

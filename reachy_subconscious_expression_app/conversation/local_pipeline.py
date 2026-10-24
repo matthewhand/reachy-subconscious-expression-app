@@ -1508,17 +1508,23 @@ class LocalPipelineHandler(ConversationHandler):
 
         headers = remote_stt.lan_stt_headers()
         files = {"file": ("audio.wav", wav_bytes, "audio/wav")}
-        stt_posts: list[tuple[str, str]] = [(self._stt_url, remote_stt.remote_model())]
+        stt_posts: list[tuple[str, str, dict]] = [
+            (self._stt_url, remote_stt.remote_model(), headers)]
         try:
             from ..core.processing_scope import current as scope_now
-            from ..core.processing_scope import proxy_key, stt_targets
+            from ..core.processing_scope import is_proxy_url, proxy_key, stt_targets
             scoped = stt_targets()
             if scoped:
-                stt_posts = [(t.url, t.model) for t in scoped]
+                stt_posts = []
                 key = proxy_key()
-                if key:
-                    headers = dict(headers)
-                    headers["Authorization"] = f"Bearer {key}"
+                for t in scoped:
+                    h = headers
+                    # Proxy key only for the proxy host; other STT keeps
+                    # its existing headers.
+                    if key and is_proxy_url(t.url):
+                        h = dict(headers)
+                        h["Authorization"] = f"Bearer {key}"
+                    stt_posts.append((t.url, t.model, h))
             elif scope_now() == "lan":
                 from ..core.processing_scope import allows_url
                 if not allows_url("stt", self._stt_url):
@@ -1527,10 +1533,10 @@ class LocalPipelineHandler(ConversationHandler):
             pass
 
         # 1. Primary STT (proxy first in lan when configured)
-        for stt_url, stt_model in stt_posts:
+        for stt_url, stt_model, stt_headers in stt_posts:
             try:
                 resp = await self._http_client.post(
-                    stt_url, headers=headers, files=files,
+                    stt_url, headers=stt_headers, files=files,
                     data={"model": stt_model},
                     timeout=remote_stt.primary_httpx_timeout(),
                 )
@@ -2388,7 +2394,7 @@ class LocalPipelineHandler(ConversationHandler):
         )
         try:
             from ..core.processing_scope import current as scope_now
-            from ..core.processing_scope import filter_http_targets, proxy_key, tts_targets
+            from ..core.processing_scope import filter_http_targets, key_for_url, tts_targets
             if scope_now() == "device":
                 targets = []
             proxy_tts = tts_targets() if targets else []
@@ -2400,10 +2406,12 @@ class LocalPipelineHandler(ConversationHandler):
                     pref.append(SpeechTarget(
                         provider=_pmap.TTS_AUDIOCPP,
                         url=t.url,
-                        key=proxy_key()
-                        or os.environ.get("REACHY_TTS_NETWORK_KEY")
-                        or os.environ.get("LOCAL_TTS_KEY")
-                        or None,
+                        key=key_for_url(
+                            t.url,
+                            os.environ.get("REACHY_TTS_NETWORK_KEY")
+                            or os.environ.get("LOCAL_TTS_KEY")
+                            or "",
+                        ) or None,
                         model=t.model,
                         voice=t.voice or None,
                     ))

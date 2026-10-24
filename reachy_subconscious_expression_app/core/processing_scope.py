@@ -317,6 +317,36 @@ def proxy_key() -> str:
     return _env(proxy_key_env_name())
 
 
+def is_proxy_url(url: str | None) -> bool:
+    """True when ``url`` points at the configured LAN LiteLLM proxy host."""
+    base = lan_base_url()
+    if not base or not url:
+        return False
+    try:
+        return urlparse(str(url)).netloc.lower() == urlparse(base).netloc.lower()
+    except Exception:
+        return False
+
+
+def key_for_url(url: str | None, fallback: str | None = "") -> str:
+    """Proxy key only for the proxy host; every other endpoint keeps its own.
+
+    Never send the LAN proxy key to a cloud or third-party speech endpoint.
+    """
+    if is_proxy_url(url):
+        return proxy_key() or (fallback or "")
+    return fallback or ""
+
+
+def _net_env(name: str) -> str:
+    """Speak-time network TTS setting (fresh .env wins, M93)."""
+    try:
+        from ..tts.engines import resolve_network_env
+        return (resolve_network_env(name) or "").strip()
+    except Exception:
+        return _env(name)
+
+
 def device_llm_model() -> str:
     return _env(DEVICE_LLM_MODEL_ENV)
 
@@ -444,15 +474,15 @@ def tts_targets() -> list[ServiceTarget]:
         ))
     existing = (
         _env("LOCAL_TTS_URL")
-        or _env("REACHY_TTS_NETWORK_URL")
+        or _net_env("REACHY_TTS_NETWORK_URL")
     )
     if existing and allows_url("tts", existing):
         dest = classify_url(existing)
         if dest != "cloud" or scope == "cloud":
             out.append(ServiceTarget(
                 "tts", dest, speech_endpoint_url(existing),
-                _env("LOCAL_TTS_MODEL") or _env("REACHY_TTS_NETWORK_MODEL") or "",
-                voice=_env(LAN_TTS_VOICE_ENV) or _env("REACHY_TTS_NETWORK_VOICE"),
+                _env("LOCAL_TTS_MODEL") or _net_env("REACHY_TTS_NETWORK_MODEL") or "",
+                voice=_env(LAN_TTS_VOICE_ENV) or _net_env("REACHY_TTS_NETWORK_VOICE"),
             ))
     return _dedupe(out)
 
