@@ -183,6 +183,15 @@ async def test_auto_chat_does_not_call_onboard(lp, monkeypatch):
     assert called == []
 
 
+def test_speech_target_repr_masks_key():
+    t = st.SpeechTarget(
+        provider="audiocpp", url="u", key="super-secret-tts-key", model="breeze",
+    )
+    blob = repr(t)
+    assert "super-secret-tts-key" not in blob
+    assert "redacted" in blob.lower() or "***" in blob
+
+
 def test_hub_payload_pins_voice_and_seed(monkeypatch):
     monkeypatch.delenv(network_config.VOICE_ENV, raising=False)
     monkeypatch.delenv(network_config.SEED_ENV, raising=False)

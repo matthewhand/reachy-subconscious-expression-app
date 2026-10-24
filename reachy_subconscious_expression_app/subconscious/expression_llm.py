@@ -84,8 +84,15 @@ def openai_compat_expression(
             messages.append({"role": role, "content": str(content)[:500]})
     headers = {"Content-Type": "application/json"}
     try:
-        from ..core.processing_scope import proxy_key
-        key = proxy_key()
+        from ..core.processing_scope import expression_call_allowed
+    except Exception:
+        return None
+    # Gate outside the key lookup's except: a failure there must not skip it.
+    if not expression_call_allowed():
+        return None
+    try:
+        from ..core.processing_scope import key_for_url
+        key = key_for_url(getattr(target, "url", None), "")
         if key:
             headers["Authorization"] = f"Bearer {key}"
     except Exception:
@@ -126,8 +133,13 @@ def hf_llm(
     Returns None on any failure (network, parse, validation) — caller swallows.
     """
     try:
-        from ..core.processing_scope import current, expression_target
+        from ..core.processing_scope import (
+            current, expression_call_allowed, expression_target,
+        )
         if current() != "cloud":
+            if not expression_call_allowed():
+                log.info("expression LLM skipped (device chat in flight)")
+                return None
             target = expression_target()
             if target is None:
                 log.info("expression LLM skipped (processing_scope)")
@@ -193,8 +205,12 @@ def _call_instructor_hf(
     Catches all exceptions, logs a warning, and returns None cleanly.
     """
     try:
-        from ..core.processing_scope import current, expression_target
+        from ..core.processing_scope import (
+            current, expression_call_allowed, expression_target,
+        )
         if current() != "cloud":
+            if not expression_call_allowed():
+                return None
             target = expression_target()
             if target is None:
                 return None
@@ -235,8 +251,12 @@ def instructor_llm(
     Returns None on any failure (network, validation) — caller swallows.
     """
     try:
-        from ..core.processing_scope import current, expression_target
+        from ..core.processing_scope import (
+            current, expression_call_allowed, expression_target,
+        )
         if current() != "cloud":
+            if not expression_call_allowed():
+                return None
             target = expression_target()
             if target is None:
                 return None
@@ -580,6 +600,12 @@ class ExpressionLLM:
             pass
         if not self.is_gated_open():
             return None
+        try:
+            from ..core.processing_scope import expression_call_allowed
+            if not expression_call_allowed():
+                return None
+        except Exception:
+            pass
         self._last_call_ts = time.monotonic()
         # Consume the word budget: the next expression needs another
         # word_threshold words of fresh transcript, whatever the LLM returns.

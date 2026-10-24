@@ -13,7 +13,7 @@ not vendor binaries or GGUF files.
 On a 4-core A72, Qwen3-0.6B Q4_K_M via `llama-server` prefills under
 10 tok/s and generates 1–3 tok/s. 25 tools meant ~145 s to the first
 token (and tool calls failed); 5 tools meant ~40 s cold. Defaults stay
-tiny: at most three tools (`go_to_sleep`, `stop`, `set_volume`), a
+tiny: at most two tools (`go_to_sleep`, `set_volume_preference`), a
 system prompt under ~150 tokens, `REACHY_DEVICE_LLM_MAX_TOKENS=60`,
 and thinking off.
 
@@ -26,7 +26,7 @@ server to loopback only:
 llama-server \
   --jinja \
   --host localhost \
-  --port 8080 \
+  --port 8091 \
   -m /path/to/Qwen3-0.6B-Q4_K_M.gguf \
   -c 4096
 ```
@@ -41,7 +41,7 @@ placeholders, and enable it as a user unit.
 ## App env (robot only — never commit)
 
 ```
-REACHY_DEVICE_LLM_URL=http://localhost:8080/v1
+REACHY_DEVICE_LLM_URL=http://localhost:8091/v1
 REACHY_DEVICE_LLM_MODEL=qwen3-0.6b
 REACHY_DEVICE_LLM_FIRST_CONTENT_S=25
 ```
@@ -53,7 +53,7 @@ Optional overrides (robot only):
 
 | Env | Default |
 |---|---|
-| `REACHY_DEVICE_LLM_TOOLS` | `go_to_sleep,stop,set_volume` (replaces the default when set; `set_volume` matches `set_volume_preference`) |
+| `REACHY_DEVICE_LLM_TOOLS` | `go_to_sleep,set_volume_preference` (replaces the default when set; `set_volume` is an alias) |
 | `REACHY_DEVICE_LLM_MAX_TOKENS` | `60` |
 | `REACHY_DEVICE_LLM_ENABLE_THINKING` | unset — thinking off. Set to enable. |
 

@@ -69,7 +69,7 @@ and the device LLM — never to cloud.
 See [ON_DEVICE_LLM.md](ON_DEVICE_LLM.md). Device mode uses only
 `REACHY_DEVICE_LLM_URL` (default `http://localhost:<port>/v1`) and
 `REACHY_DEVICE_LLM_MODEL`. Defaults from the A72 benchmark: at most
-three tools (`go_to_sleep`, `stop`, `set_volume`; override with
+two tools (`go_to_sleep`, `set_volume_preference`; override with
 `REACHY_DEVICE_LLM_TOOLS`), a short byte-stable system prompt (tools
 placed before the growing history), `REACHY_DEVICE_LLM_MAX_TOKENS=60`,
 and thinking off (`reasoning_effort: "none"` plus

@@ -48,6 +48,16 @@ class SpeechTarget:
     sample_rate: int | None = None  # rate of bare PCM when no header says
     first_byte_timeout_s: float = 30.0  # F5 may be cold-loading a checkpoint
 
+    def __repr__(self) -> str:
+        key = "<redacted>" if self.key else None
+        return (
+            f"SpeechTarget(provider={self.provider!r}, url={self.url!r}, "
+            f"key={key!r}, model={self.model!r}, voice={self.voice!r}, "
+            f"seed={self.seed!r}, speed={self.speed!r}, "
+            f"sample_rate={self.sample_rate!r}, "
+            f"first_byte_timeout_s={self.first_byte_timeout_s!r})"
+        )
+
     def headers(self) -> dict[str, str]:
         h = {"Content-Type": "application/json"}
         if self.key:
