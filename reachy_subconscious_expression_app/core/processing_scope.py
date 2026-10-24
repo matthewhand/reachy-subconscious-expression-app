@@ -44,6 +44,7 @@ STAGES = (
     "vad",
     "stt",
     "diarize",
+    "pipecat",
     "chat_llm",
     "llm_fallback",
     "expression_llm",
@@ -66,6 +67,7 @@ LAN_LLM_MODELS_ENV = "REACHY_LAN_LLM_MODELS"
 LAN_LLM_FALLBACK_ENV = "REACHY_LAN_LLM_FALLBACK_MODEL"
 LAN_NO_THINK_ENV = "REACHY_LAN_LLM_NO_THINK"
 LAN_KEY_ENV_NAME = "REACHY_LAN_PROXY_KEY_ENV"
+PIPECAT_LAN_ONLY_ENV = "REACHY_PIPECAT_LAN_ONLY"
 
 DEVICE_LLM_URL_ENV = "REACHY_DEVICE_LLM_URL"
 DEVICE_LLM_MODEL_ENV = "REACHY_DEVICE_LLM_MODEL"
@@ -231,8 +233,23 @@ def classify_url(url: str | None) -> str:
     return "cloud"
 
 
+def pipecat_lan_only() -> bool:
+    """Operator has verified the Pipecat runner uses LAN-only models.
+
+    Unset / false: treat the ``pipecat`` stage as cloud egress. The live
+    runner's LLM can be a cloud model behind a LAN hop (LiteLLM group
+    ``tiny``). Only set ``REACHY_PIPECAT_LAN_ONLY`` after checking the
+    server's models.
+    """
+    raw = (os.environ.get(PIPECAT_LAN_ONLY_ENV) or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def allows_url(stage: str, url: str | None) -> bool:
-    return allows(stage, classify_url(url))
+    dest = classify_url(url)
+    if (stage or "").strip().lower() == "pipecat" and not pipecat_lan_only():
+        dest = "cloud"
+    return allows(stage, dest)
 
 
 def openai_v1(url: str | None) -> str:
@@ -666,6 +683,8 @@ def _reason_for(stage: str, dest: str) -> str:
         ("expression_llm", "device"): "expression via on-device model",
         ("expression_llm", "cloud"): "Hugging Face Inference",
         ("diarize", "lan"): "LAN moss / NeMo",
+        ("pipecat", "lan"): "LAN-only Pipecat (operator verified)",
+        ("pipecat", "cloud"): "Pipecat may use a cloud LLM",
         ("mcp", "lan"): "home-LAN bridges",
         ("mcp", "cloud"): "current MCP mix",
     }
@@ -692,6 +711,14 @@ def plan(stage: str) -> StagePlan:
         if scope == "device":
             return StagePlan(key, scope, "unavailable", False, "no on-device diarize")
         return StagePlan(key, scope, "lan", True, "LAN moss / NeMo")
+    if key == "pipecat":
+        if scope == "device":
+            return StagePlan(key, scope, "unavailable", False, "no on-device pipecat")
+        if pipecat_lan_only():
+            return StagePlan(key, scope, "lan", True, "LAN-only Pipecat (operator verified)")
+        if scope == "cloud":
+            return StagePlan(key, scope, "cloud", True, "Pipecat may use a cloud LLM")
+        return StagePlan(key, scope, "cloud", False, "Pipecat treated as cloud egress")
     if key in ("chat_llm", "llm_fallback"):
         targets = [t for t in chat_targets() if t.stage == key or key == "chat_llm"]
         if key == "llm_fallback":

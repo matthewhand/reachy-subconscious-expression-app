@@ -15,6 +15,7 @@ from reachy_subconscious_expression_app.core import user_settings as us
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "user-settings.json"))
     us._cache["key"] = None
     us._cache["data"] = {}
@@ -70,6 +71,8 @@ def test_invalid_scope_refused():
     ("stt", "cloud", False, False, True),
     ("diarize", "lan", False, True, True),
     ("diarize", "cloud", False, False, True),
+    ("pipecat", "lan", False, True, True),
+    ("pipecat", "cloud", False, False, True),
     ("chat_llm", "lan", False, True, True),
     ("chat_llm", "cloud", False, False, True),
     ("llm_fallback", "cloud", False, False, True),
@@ -99,6 +102,7 @@ def test_plan_each_stage_device():
     assert ps.plan("llm_fallback").destination == "unavailable"
     assert ps.plan("expression_llm").destination == "unavailable"
     assert ps.plan("diarize").destination == "unavailable"
+    assert ps.plan("pipecat").destination == "unavailable"
     assert ps.plan("tts").destination == "device"
     assert ps.plan("mcp").destination == "unavailable"
     assert ps.plan("wake_word").destination == "device"
@@ -111,6 +115,8 @@ def test_plan_each_stage_lan_without_proxy_is_degraded():
     assert ps.plan("chat_llm").destination == "unavailable"
     assert ps.plan("expression_llm").destination == "unavailable"
     assert ps.plan("diarize").destination == "lan"
+    assert ps.plan("pipecat").destination == "cloud"
+    assert ps.plan("pipecat").allow_http is False
     assert ps.plan("mcp").destination == "lan"
 
 
@@ -242,6 +248,35 @@ def test_lan_mode_never_calls_cloud_models():
     assert ps.allows("expression_llm", "cloud") is False
     assert ps.allows_url("tts", "https://api.openai.com/v1") is False
     assert ps.allows_url("stt", "http://stt.lan:9000/v1") is True
+
+
+def test_pipecat_lan_url_is_cloud_egress_without_lan_only(monkeypatch):
+    """#174: a LAN Pipecat hop can still reach a cloud LLM. Fail closed."""
+    monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
+    lan_url = "http://pipecat-host.lan:8186"
+    ps.set_scope("lan")
+    assert ps.allows_url("pipecat", lan_url) is False
+    plan = ps.plan("pipecat")
+    assert plan.destination == "cloud"
+    assert plan.allow_http is False
+    ps.set_scope("device")
+    assert ps.allows_url("pipecat", lan_url) is False
+    ps.set_scope("cloud")
+    assert ps.allows_url("pipecat", lan_url) is True
+
+
+def test_pipecat_lan_only_flag_restores_url_classification(monkeypatch):
+    monkeypatch.setenv("REACHY_PIPECAT_LAN_ONLY", "1")
+    lan_url = "http://pipecat-host.lan:8186"
+    cloud_url = "https://pipecat.example.com"
+    ps.set_scope("lan")
+    assert ps.allows_url("pipecat", lan_url) is True
+    assert ps.allows_url("pipecat", cloud_url) is False
+    plan = ps.plan("pipecat")
+    assert plan.destination == "lan"
+    assert plan.allow_http is True
+    ps.set_scope("device")
+    assert ps.allows_url("pipecat", lan_url) is False
 
 
 def test_prefer_local_pipeline_off_cloud():

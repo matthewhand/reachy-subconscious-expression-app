@@ -81,6 +81,7 @@ _NAMED_CATEGORY: dict[str, str] = {
     "set_wake_words": "settings",
     "set_processing_scope": "settings",
     "set_think_cue": "settings",
+    "set_voice_mode": "settings",
     "sleep_quiet": "settings",
     "quiet_hours": "settings",
     "report_settings": "settings",

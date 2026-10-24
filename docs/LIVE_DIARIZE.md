@@ -10,6 +10,11 @@ turn timing, and mic behaviour are unchanged. Every stage asks
 ifs. A scope switch mid-chat stops the audio tee at once; the idle socket
 closes at the end of that conversation.
 
+This sidecar is optional labelling while `voice_mode=local`. The distinct
+`diarize` voice mode (`docs/pipecat-integration.md`) uses a pluggable
+diarizer (MOSS batch or this NeMo stream) and **fails visible** if that
+backend is down — it does not fall back to ordinary STT.
+
 ## Enable
 
 On the robot, set the discovery POST URL (no host in git):

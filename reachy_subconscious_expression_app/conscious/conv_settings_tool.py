@@ -23,6 +23,7 @@ tool                        what it changes
 ``set_volume_preference``   preferred speaker level (applied now + on wake)
 ``set_processing_scope``    device / lan / cloud — where speech and chat run
 ``set_think_cue``           thinking cue per processing scope
+``set_voice_mode``          local / pipecat_fast / diarize voice path
 ``report_settings``         reads every setting back (read-only)
 ``sleep_quiet``             read or set the Sleep (quiet) window (issue #123)
 ``quiet_hours``             alias of ``sleep_quiet``
@@ -53,7 +54,7 @@ TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
               "set_noise_wake",
               "set_wake_listening", "set_wake_words",
               "set_volume_preference", "set_processing_scope",
-              "set_think_cue", "report_settings", "sleep_quiet",
+              "set_think_cue", "set_voice_mode", "report_settings", "sleep_quiet",
               "quiet_hours", "set_mode", "get_mode")
 
 _CONFIRM = " Confirm the change to the user aloud in one short sentence."
@@ -361,6 +362,44 @@ class SetThinkCueTool(_Tool):
                 "say": f"Okay, the {sc} thinking cue is {spoken}."}
 
 
+class SetVoiceModeTool(_Tool):
+    name = "set_voice_mode"
+    description = (
+        "Set how Reachy talks after a wake word. Pick exactly one value "
+        "from the enum — do not invent a mode from their wording. "
+        "local: the usual wake-word voice (default). "
+        "pipecat_fast: wake word, then the fast AI voice path. "
+        "diarize: speaker-aware mode that requires the configured "
+        "diarization backend; if that backend is missing Reachy says so "
+        "and will not fall back to ordinary transcription."
+        + _CONFIRM
+    )
+    parameters_schema = {"type": "object", "properties": {
+        "mode": {"type": "string",
+                 "enum": ["local", "pipecat_fast", "diarize"],
+                 "description": (
+                     "local = usual voice; pipecat_fast = fast AI path; "
+                     "diarize = speaker-aware, fail visible if down."
+                 )}},
+        "required": ["mode"]}
+
+    def run(self, **kw: Any) -> Dict[str, Any]:
+        raw = kw.get("mode")
+        if raw in (None, ""):
+            raise user_settings.SettingError(
+                "Choose local, pipecat_fast, or diarize.")
+        from ..conversation.voice_mode import set_mode
+        v = set_mode(raw)
+        spoken = {
+            "local": "the usual voice",
+            "pipecat_fast": "the fast voice path after a wake word",
+            "diarize": "speaker-aware mode. If diarization is unavailable "
+                       "I'll say so and stop",
+        }[v]
+        return {"ok": True, "voice_mode": v,
+                "say": f"Okay, I'll use {spoken}."}
+
+
 class SleepQuietTool(_Tool):
     name = "sleep_quiet"
     description = (
@@ -427,7 +466,8 @@ class ReportSettingsTool(_Tool):
     description = ("Read back Reachy's current voice-configurable settings: "
                    "volume, idle rest time, idle sleep time, noise wake, wake "
                    "word listening, armed wake words, processing scope, "
-                   "thinking cue, sleep lock and current mode. Read-only. "
+                   "thinking cue, voice path, sleep lock and current mode. "
+                   "Read-only. "
                    "Summarise it briefly aloud.")
 
     def run(self, **kw: Any) -> Dict[str, Any]:
@@ -466,6 +506,11 @@ class ReportSettingsTool(_Tool):
                       f"{qh.get('start')} to {qh.get('end')} at "
                       f"{qh.get('volume_pct')} percent. ")
         try:
+            from ..conversation.voice_mode import current as _voice_now
+            voice = _voice_now()
+        except Exception:
+            voice = "local"
+        try:
             from ..expression import think_cue as _tc
             cue = _tc.settings_view()
         except Exception:
@@ -487,11 +532,12 @@ class ReportSettingsTool(_Tool):
                + (f"Preferred volume {vol} percent. " if vol is not None
                   else "Volume uses the default. ")
                + f"Processing is {scope}. "
+               + f"Voice path is {voice}. "
                + qh_say
                + cue_say
                + mode_info.get("say", ""))
         return {"ok": True, "statue_rest_s": rest, "idle_sleep_s": idle,
-                "processing_scope": scope,
+                "processing_scope": scope, "voice_mode": voice,
                 "noise_wake_return_s": noise_return,
                 "no_person_aggressive_s": no_person,
                 "noise_wake_enabled": noise_on, "noise_wake_sensitivity": sens,
@@ -507,7 +553,7 @@ def build_tools() -> List[_Tool]:
             SetNoiseWakeTool(),
             SetWakeListeningTool(), SetWakeWordsTool(),
             SetVolumePreferenceTool(), SetProcessingScopeTool(),
-            SetThinkCueTool(),
+            SetThinkCueTool(), SetVoiceModeTool(),
             ReportSettingsTool(), SleepQuietTool(),
             QuietHoursTool(), *build_mode_tools()]
 

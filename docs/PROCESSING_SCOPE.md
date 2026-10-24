@@ -53,7 +53,12 @@ Example shape: `http://<lan-proxy-host>:8000/v1`
 | `REACHY_LAN_LLM_NO_THINK` | Optional. When set, send top-level `reasoning_effort: "none"` plus `allowed_openai_params` so LiteLLM forwards it. Off by default — the proxy alias can handle thinking. |
 
 Speaker tags (`[Sxx]`, `<speaker_N>`) are unchanged. NeMo diarize stays
-a separate LAN service.
+a separate LAN service. The optional Pipecat runner is the `pipecat`
+stage (SmallWebRTC; see [pipecat-integration.md](pipecat-integration.md)).
+A LAN Pipecat URL is **not** enough: the live runner's LLM can be a
+cloud model, so `pipecat_fast` is treated as cloud egress under
+`lan` / `device` unless `REACHY_PIPECAT_LAN_ONLY=1` (only set after
+verifying the server uses LAN-only models).
 
 The "no cloud in LAN" guarantee is: the alias is local-only on the
 proxy, plus the allow-list / configured LAN model. Destination is
@@ -95,6 +100,7 @@ device mode (or skips if unset), and Hugging Face in cloud mode.
 | TTS / wake acks | proxy speech, else sanotts, else piper | piper / espeak | today's mix |
 | Vision / pose | on-device | on-device | on-device |
 | MCP / HA | LAN bridges | skipped | current mix |
+| Pipecat | blocked (cloud egress) unless `REACHY_PIPECAT_LAN_ONLY=1` | blocked | allowed (cloud LLM hop ok) |
 
 ## Live vs restart
 
