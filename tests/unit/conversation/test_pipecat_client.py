@@ -404,3 +404,135 @@ async def test_remote_track_error_closes_client():
     assert client.ready is False
     assert client._closed is True
     assert client.state == "closed"
+
+
+class _FakeLayout:
+    def __init__(self, channels):
+        self.channels = channels
+        self.nb_channels = channels if isinstance(channels, int) else len(channels)
+
+
+class _FakeFormat:
+    def __init__(self, planar=False):
+        self.is_planar = planar
+
+
+class _FakeFrame:
+    def __init__(self, arr, *, channels=1, planar=False, samples=None, rate=48000):
+        import numpy as np
+        self._arr = np.asarray(arr)
+        self.layout = _FakeLayout(channels)
+        self.format = _FakeFormat(planar)
+        self.samples = samples if samples is not None else (
+            self._arr.shape[-1] if self._arr.ndim else 0
+        )
+        self.sample_rate = rate
+
+    def to_ndarray(self):
+        return self._arr
+
+
+def test_packed_stereo_frame_downmixes_to_960_mono():
+    import numpy as np
+
+    # Interleaved L/R, 960 samples/channel — the live Opus packed layout.
+    left = np.arange(960, dtype=np.int16)
+    right = (left + 10).astype(np.int16)
+    packed = np.empty(1920, dtype=np.int16)
+    packed[0::2] = left
+    packed[1::2] = right
+    frame = _FakeFrame(packed.reshape(1, -1), channels=2, planar=False, samples=960)
+    mono = pc.remote_frame_to_mono_s16(frame)
+    assert mono.shape == (960,)
+    assert mono.dtype == np.int16
+    np.testing.assert_allclose(mono, ((left.astype(np.int32) + right) // 2), atol=1)
+
+
+def test_planar_stereo_frame_downmixes_to_960_mono():
+    import numpy as np
+
+    left = np.arange(960, dtype=np.int16)
+    right = (left * 0).astype(np.int16)
+    frame = _FakeFrame(np.stack([left, right]), channels=2, planar=True, samples=960)
+    mono = pc.remote_frame_to_mono_s16(frame)
+    assert mono.shape == (960,)
+    np.testing.assert_allclose(mono, left // 2, atol=1)
+
+
+def test_mono_frame_passes_through_960():
+    import numpy as np
+
+    src = np.arange(960, dtype=np.int16)
+    frame = _FakeFrame(src.reshape(1, -1), channels=1, planar=False, samples=960)
+    mono = pc.remote_frame_to_mono_s16(frame)
+    assert mono.shape == (960,)
+    np.testing.assert_array_equal(mono, src)
+
+
+@pytest.mark.asyncio
+async def test_consume_packed_stereo_queues_20ms_not_40ms():
+    import numpy as np
+
+    left = np.arange(960, dtype=np.int16)
+    packed = np.empty(1920, dtype=np.int16)
+    packed[0::2] = left
+    packed[1::2] = left
+    frame = _FakeFrame(packed.reshape(1, -1), channels=2, planar=False, samples=960)
+
+    class _OneFrame:
+        def __init__(self):
+            self._done = False
+
+        async def recv(self):
+            if self._done:
+                raise RuntimeError("done")
+            self._done = True
+            return frame
+
+    client = pc.PipecatClient()
+    client._closed = False
+    client._ready = True
+    await client._consume_remote(_OneFrame())
+    item = await client.take_remote_pcm(timeout=0.2)
+    assert item is not None
+    sr, pcm = item
+    assert sr == 48000
+    assert len(pcm) // 2 == 960
+
+
+@pytest.mark.asyncio
+async def test_real_opus_roundtrip_is_960_samples_per_20ms():
+    """Regression: aiortc Opus decode is packed stereo (1, 1920), not mono."""
+    pytest.importorskip("aiortc")
+    import numpy as np
+    from av import AudioFrame
+    from aiortc.codecs.opus import (
+        SAMPLE_RATE,
+        SAMPLES_PER_FRAME,
+        OpusDecoder,
+        OpusEncoder,
+    )
+    from aiortc.jitterbuffer import JitterFrame
+
+    src = (np.arange(SAMPLES_PER_FRAME, dtype=np.int16) % 180)
+    frame = AudioFrame.from_ndarray(src.reshape(1, -1), format="s16", layout="mono")
+    frame.sample_rate = SAMPLE_RATE
+    frame.pts = 0
+    enc = OpusEncoder()
+    payloads, ts = enc.encode(frame)
+    if not payloads:
+        payloads, ts = enc.encode(frame)
+    assert payloads, "OpusEncoder produced no packet"
+    dec = OpusDecoder()
+    decoded = dec.decode(JitterFrame(data=payloads[0], timestamp=ts or 0))
+    assert decoded
+    raw = decoded[0].to_ndarray()
+    assert raw.shape == (1, 1920)
+    assert decoded[0].layout.name == "stereo"
+    assert decoded[0].format.is_planar is False
+    assert decoded[0].samples == 960
+    mono = pc.remote_frame_to_mono_s16(decoded[0])
+    assert mono.shape == (960,)
+    assert int(decoded[0].sample_rate) == 48000
+    duration_s = mono.size / 48000.0
+    assert abs(duration_s - 0.02) < 1e-9

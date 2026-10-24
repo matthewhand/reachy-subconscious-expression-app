@@ -1211,6 +1211,11 @@ class LocalPipelineHandler(ConversationHandler):
             task.cancel()
         self._drain_output_queue()
         try:
+            from . import pipecat_client
+            pipecat_client.get_client().drop_remote_pcm()
+        except Exception:
+            pass
+        try:
             asyncio.get_running_loop().call_soon(self._drain_audio_only)
         except RuntimeError:
             pass
@@ -1439,7 +1444,10 @@ class LocalPipelineHandler(ConversationHandler):
             logger.debug("voice_mode resolve failed", exc_info=True)
 
     def _playback_allowed(self) -> bool:
-        """Same gates as reply audio: e-stop, sleep-lock, barge-in drain."""
+        """Refuse reply audio while e-stopped or sleep-locked.
+
+        Barge-in is handled separately (``_turn_gen`` and queue drain).
+        """
         try:
             from ..behaviours import estop_latch
             if estop_latch.is_latched():

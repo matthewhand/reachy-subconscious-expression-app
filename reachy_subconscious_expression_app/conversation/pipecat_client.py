@@ -71,6 +71,61 @@ def pcm16_16k_to_48k_frames(
     return frames, leftover
 
 
+def _frame_channel_count(frame: Any, arr_size: int) -> int:
+    layout = getattr(frame, "layout", None)
+    n = getattr(layout, "nb_channels", None) if layout is not None else None
+    if not isinstance(n, int) or n < 1:
+        ch = getattr(layout, "channels", None) if layout is not None else None
+        if isinstance(ch, int) and ch >= 1:
+            n = ch
+        else:
+            try:
+                n = len(ch) if ch is not None else 0
+            except TypeError:
+                n = 0
+    per = getattr(frame, "samples", None)
+    if (not isinstance(n, int) or n < 1) and isinstance(per, int) and per > 0:
+        if arr_size % per == 0:
+            n = arr_size // per
+    return n if isinstance(n, int) and n >= 1 else 1
+
+
+def remote_frame_to_mono_s16(frame: Any) -> Any:
+    """Downmix a decoded audio frame to mono int16.
+
+    aiortc's Opus decoder returns packed stereo (layout=stereo, 960
+    samples/channel, ``to_ndarray()`` shape ``(1, 1920)`` interleaved).
+    Treating that as mono 48 kHz plays a 20 ms frame as 40 ms (half speed,
+    an octave low). Packed multi-channel is reshaped ``(-1, C)`` and
+    averaged; planar ``(C, N)`` is averaged across channels; mono passes
+    through.
+    """
+    import numpy as np
+
+    arr = np.asarray(frame.to_ndarray())
+    if arr.size == 0:
+        return np.zeros(0, dtype=np.int16)
+    src_float = bool(np.issubdtype(arr.dtype, np.floating))
+    channels = _frame_channel_count(frame, int(arr.size))
+    planar = bool(getattr(getattr(frame, "format", None), "is_planar", False))
+    if arr.ndim == 1:
+        work = arr
+        if channels >= 2 and work.size % channels == 0:
+            work = work.reshape(-1, channels).mean(axis=1)
+    elif planar or (channels >= 2 and arr.shape[0] == channels):
+        work = arr.mean(axis=0)
+    elif channels >= 2 and arr.size % channels == 0:
+        work = arr.reshape(-1, channels).mean(axis=1)
+    else:
+        work = arr.reshape(-1)
+    work = np.asarray(work)
+    if src_float:
+        work = np.clip(work * 32767.0, -32768, 32767)
+    else:
+        work = np.clip(np.rint(work), -32768, 32767)
+    return work.astype(np.int16)
+
+
 def ice_candidate_dict(candidate: Any) -> dict[str, Any] | None:
     if candidate is None:
         return None
@@ -248,6 +303,17 @@ class PipecatClient:
         except (asyncio.TimeoutError, Exception):
             return None
 
+    def drop_remote_pcm(self) -> None:
+        """Discard inbound remote PCM not yet handed to the reply queue."""
+        q = self._remote
+        if q is None:
+            return
+        while True:
+            try:
+                q.get_nowait()
+            except Exception:
+                return
+
     async def close(self) -> None:
         self._closed = True
         self._ready = False
@@ -283,8 +349,6 @@ class PipecatClient:
         self._set_state("closed")
 
     async def _consume_remote(self, track: Any) -> None:
-        import numpy as np
-
         while not self._closed:
             try:
                 frame = await asyncio.wait_for(track.recv(), timeout=0.5)
@@ -297,17 +361,7 @@ class PipecatClient:
                 self.request_close()
                 break
             try:
-                arr = frame.to_ndarray()
-                pcm = np.asarray(arr)
-                if pcm.ndim > 1:
-                    if pcm.shape[0] in (1, 2) and pcm.shape[1] > pcm.shape[0]:
-                        pcm = pcm[0]
-                    else:
-                        pcm = pcm.reshape(-1)
-                if np.issubdtype(pcm.dtype, np.floating):
-                    pcm = np.clip(pcm * 32767.0, -32768, 32767).astype(np.int16)
-                else:
-                    pcm = np.asarray(pcm, dtype=np.int16)
+                pcm = remote_frame_to_mono_s16(frame)
                 sr = int(getattr(frame, "sample_rate", 48000) or 48000)
                 self.push_remote_pcm(pcm.tobytes(), sr)
             except Exception:

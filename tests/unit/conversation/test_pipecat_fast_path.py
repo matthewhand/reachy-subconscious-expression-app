@@ -239,3 +239,12 @@ async def test_pipecat_playback_drops_when_estopped(lp, monkeypatch):
     )
     await h._queue_pipecat_playback(b"\x00\x00" * 960, 48000)
     assert h.output_queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_barge_in_drops_pending_remote_pcm(lp):
+    client = pc.get_client()
+    client.push_remote_pcm(b"\x01\x00" * 960, 48000)
+    h = _handler(lp)
+    h._interrupt_active_turn("user interrupted")
+    assert await client.take_remote_pcm(timeout=0.01) is None
