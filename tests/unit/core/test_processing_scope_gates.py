@@ -26,10 +26,10 @@ def _isolate(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("scope,url,ok", [
     ("cloud", "https://tts.example.com/v1", True),
-    ("cloud", "http://192.168.1.20:8080/v1", True),
-    ("lan", "http://192.168.1.20:8080/v1", True),
+    ("cloud", "http://tts-hub.local:8080/v1", True),
+    ("lan", "http://tts-hub.local:8080/v1", True),
     ("lan", "https://tts.example.com/v1", False),
-    ("device", "http://192.168.1.20:8080/v1", False),
+    ("device", "http://tts-hub.local:8080/v1", False),
     ("device", "https://tts.example.com/v1", False),
 ])
 def test_network_tts_follows_scope(monkeypatch, scope, url, ok):
