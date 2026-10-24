@@ -91,12 +91,10 @@ def pipecat_url() -> str | None:
 
 def pipecat_transport_name() -> str:
     raw = _env(TRANSPORT_ENV).lower()
-    if raw in ("webrtc", "small-webrtc", "small_webrtc"):
+    if raw in ("webrtc", "smallwebrtc", "small-webrtc", "small_webrtc"):
         return TRANSPORT_SMALLWEBRTC
     if raw == TRANSPORT_WEBSOCKET:
         return TRANSPORT_WEBSOCKET
-    if raw == TRANSPORT_SMALLWEBRTC:
-        return TRANSPORT_SMALLWEBRTC
     return DEFAULT_TRANSPORT
 
 
@@ -136,6 +134,11 @@ def resolve_session(
         return VoiceSession(
             mode=mode, path="local", speak=PIPECAT_FALLBACK_LINE,
             fail_closed=False, log="pipecat unavailable",
+        )
+    if mode != MODE_DIARIZE:
+        return VoiceSession(
+            mode=mode, path="local", speak=None, fail_closed=False,
+            log="unrecognised mode fallback",
         )
     name = diarizer_name or configured_diarizer()
     available = diarizer_available

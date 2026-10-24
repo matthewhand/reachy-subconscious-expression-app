@@ -101,7 +101,6 @@ def moss_target() -> tuple[str, str, dict[str, str]] | None:
         from ..core.processing_scope import (
             allows_url,
             current,
-            lan_allow_list,
             lan_base_url,
             proxy_key,
             stt_targets,
@@ -112,9 +111,9 @@ def moss_target() -> tuple[str, str, dict[str, str]] | None:
     if current() == "device":
         return None
     model = moss_model()
-    allow = lan_allow_list()
-    if allow and model not in allow:
-        return None
+    # REACHY_LAN_LLM_MODELS is a chat-model allow-list. Do not use it to
+    # gate moss-diarize — that would block speaker mode on any robot that
+    # already lists its LAN chat aliases. URL + processing_scope decide.
 
     headers: dict[str, str] = {}
     base = lan_base_url()
@@ -159,7 +158,10 @@ async def transcribe_wav(wav_bytes: bytes) -> dict[str, Any]:
         )
         if resp.status_code != 200:
             raise RuntimeError(f"moss-diarize HTTP {resp.status_code}")
-        body = resp.json()
+        try:
+            body = resp.json()
+        except Exception as exc:
+            raise RuntimeError(f"moss-diarize returned non-JSON body: {exc}") from exc
     if not isinstance(body, dict):
         raise RuntimeError("moss-diarize returned a non-object")
     text = body.get("text")

@@ -100,8 +100,18 @@ def test_websocket_transport_is_not_the_pipecat_default(monkeypatch):
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
     monkeypatch.setenv(vm.URL_ENV, PIPECAT_LAN)
     assert vm.pipecat_transport_name() == vm.TRANSPORT_SMALLWEBRTC
+    monkeypatch.setenv(vm.TRANSPORT_ENV, "smallwebrtc")
+    assert vm.pipecat_transport_name() == vm.TRANSPORT_SMALLWEBRTC
     monkeypatch.setenv(vm.TRANSPORT_ENV, "websocket_protobuf")
     assert vm.pipecat_transport_name() == vm.TRANSPORT_WEBSOCKET
+
+
+def test_unrecognised_mode_falls_back_to_local_not_blocked(monkeypatch):
+    monkeypatch.setattr(vm, "current", lambda: "whisper")
+    session = vm.resolve_session()
+    assert session.path == "local"
+    assert session.fail_closed is False
+    assert session.speak is None
 
 
 def test_diarize_mode_fails_closed_when_backend_down():

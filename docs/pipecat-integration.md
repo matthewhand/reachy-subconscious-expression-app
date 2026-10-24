@@ -82,7 +82,8 @@ OpenAI-style `POST …/v1/audio/transcriptions` multipart
 (`model=moss-diarize`, `file=wav`). Whole utterance, not streaming.
 LAN scope uses the LiteLLM proxy (`processing_scope.stt_targets()`),
 never a new host env. Direct hub URL is allowed only when it classifies
-as lan/device.
+as lan/device. `REACHY_LAN_LLM_MODELS` is a chat-model allow-list and
+does **not** gate `moss-diarize`.
 
 Labels live **only** in `text` (`segments` / `words` are null):
 
@@ -207,8 +208,7 @@ TTS and any of its own modes. Treat them as configurable via
 |---|---|
 | Mode resolver | `conversation/voice_mode.py` |
 | Transport seam | `conversation/pipecat_transport.py` — **`smallwebrtc` first**; `websocket_protobuf` is a reserved name only (NeMo sidecar already uses the codec; the Pipecat runner rejects it) |
-| SmallWebRTC client | `conversation/pipecat_webrtc.py` (`aiortc`; optional extra) |
-| Session adapter | `conversation/pipecat_client.py` |
+| SmallWebRTC client | `conversation/pipecat_client.py` (`aiortc`; optional extra) |
 | Mock runner | `conversation/pipecat_mock.py` + `scripts/pipecat_mock_server.py` |
 | Diarizer plugin | `conversation/diarizer.py` |
 | MOSS batch + parser | `conversation/moss_diarize.py` |

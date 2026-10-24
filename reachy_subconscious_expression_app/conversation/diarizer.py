@@ -71,7 +71,14 @@ class MossBatchDiarizer:
 
 
 class NemoStreamingDiarizer:
-    """Existing NeMo protobuf-WS sidecar. Fail visible when it is down."""
+    """NeMo protobuf-WS sidecar. Streaming labels only — no batch WAV POST.
+
+    ``available()`` is configuration + scope (discovery URL allowed). It
+    does not wait for the live handshake; that would race conversation
+    start. ``diarize_wav`` then reads the latest streamed final (the
+    utterance was already teed). No live label → fail visible. Never
+    POST the wav and never fall back to unlabeled STT.
+    """
 
     name = "nemo"
 
@@ -83,9 +90,6 @@ class NemoStreamingDiarizer:
             return False
 
     async def diarize_wav(self, wav_bytes: bytes) -> DiarizeResult:
-        """Nemo is streaming, not batch. A wav POST here means the sidecar
-        was expected to have labeled the live tee; if it is not ready we
-        refuse rather than run unlabeled STT."""
         if not self.available():
             raise DiarizerUnavailable(self.name, "discovery unset or scope blocked")
         try:
@@ -93,13 +97,26 @@ class NemoStreamingDiarizer:
             client = live_diarize.get_client()
             if not client.ready:
                 raise DiarizerUnavailable(self.name, "streaming client not ready")
+            utt = client.latest_final()
         except DiarizerUnavailable:
             raise
         except Exception as exc:
             raise DiarizerUnavailable(self.name, str(exc)) from exc
-        raise DiarizerUnavailable(
-            self.name,
-            "NeMo is streaming-only; wait for a live label, do not batch-swap",
+        if utt is None or not getattr(utt, "final", False):
+            raise DiarizerUnavailable(
+                self.name,
+                "no live speaker label yet; NeMo is streaming-only",
+            )
+        text = (getattr(utt, "text", None) or "").strip()
+        if not text:
+            raise DiarizerUnavailable(self.name, "live label had no text")
+        speaker = getattr(utt, "speaker_id", None)
+        labeled = f"Speaker {speaker}: {text}" if speaker is not None else text
+        return DiarizeResult(
+            text_for_llm=labeled,
+            raw=text,
+            backend="nemo",
+            segments=[utt],
         )
 
 

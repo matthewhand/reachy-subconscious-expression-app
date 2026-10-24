@@ -61,12 +61,18 @@ def test_moss_unavailable_without_stt_target():
 
 def test_moss_available_via_lan_proxy(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://proxy.lan:8000/v1")
-    monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-diarize")
-    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "moss-diarize")
+    monkeypatch.setenv("REACHY_LAN_STT_MODEL", "whisper-1")
     ps.set_scope("lan")
     backend = dz.get_diarizer()
     assert backend.name == "moss"
     assert backend.available() is True
+
+
+def test_moss_available_when_llm_allow_list_is_chat_only(monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://proxy.lan:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
+    ps.set_scope("lan")
+    assert dz.get_diarizer().available() is True
 
 
 def test_moss_unavailable_in_device_scope(monkeypatch):
@@ -81,7 +87,6 @@ def test_moss_unavailable_in_device_scope(monkeypatch):
 async def test_moss_posts_model_and_parses_text(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://proxy.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_STT_MODEL", "whisper-1")
-    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "whisper-1,moss-diarize")
     ps.set_scope("lan")
     seen: list[tuple[str, str]] = []
 
@@ -126,7 +131,6 @@ async def test_moss_posts_model_and_parses_text(monkeypatch):
 async def test_moss_http_failure_is_unavailable_not_plain_stt(monkeypatch):
     monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://proxy.lan:8000/v1")
     monkeypatch.setenv("REACHY_LAN_STT_MODEL", "moss-diarize")
-    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "moss-diarize")
     ps.set_scope("lan")
 
     async def boom(*a, **k):
@@ -150,6 +154,37 @@ async def test_moss_http_failure_is_unavailable_not_plain_stt(monkeypatch):
     assert exc.value.say == vm.DIARIZE_UNAVAILABLE_LINE
 
 
+@pytest.mark.asyncio
+async def test_moss_non_json_is_unavailable_not_plain_stt(monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://proxy.lan:8000/v1")
+    ps.set_scope("lan")
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            raise ValueError("not json")
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **k):
+            return _Resp()
+
+    monkeypatch.setattr(md.httpx, "AsyncClient", _Client)
+    with pytest.raises(dz.DiarizerUnavailable) as exc:
+        await dz.get_diarizer().diarize_wav(_wav())
+    assert "non-JSON" in str(exc.value)
+    assert exc.value.say == vm.DIARIZE_UNAVAILABLE_LINE
+
+
 def test_nemo_unavailable_when_discovery_unset():
     from reachy_subconscious_expression_app.conversation.diarizer import NemoStreamingDiarizer
 
@@ -160,3 +195,42 @@ def test_nemo_unavailable_when_discovery_unset():
 def test_never_returns_whisper_as_a_diarizer(monkeypatch):
     monkeypatch.setenv(vm.DIARIZER_ENV, "whisper")
     assert dz.get_diarizer().name == "moss"
+
+
+@pytest.mark.asyncio
+async def test_nemo_uses_live_final_not_batch_wav(monkeypatch):
+    from reachy_subconscious_expression_app.conversation import live_diarize as ld
+    from reachy_subconscious_expression_app.conversation.diarizer import NemoStreamingDiarizer
+
+    monkeypatch.setenv("REACHY_DIARIZE_DISCOVERY_URL", "http://diarize.lan:7861/connect")
+    ps.set_scope("lan")
+    client = ld.LiveDiarizeClient(discovery="http://diarize.lan:7861/connect")
+    client.allow()
+    client._ready = True
+    client.handle_rtvi({
+        "label": "rtvi-ai",
+        "type": "user-transcription",
+        "data": {"text": "<speaker_1> Hello there", "final": True},
+    })
+    monkeypatch.setattr(ld, "get_client", lambda: client)
+    result = await NemoStreamingDiarizer().diarize_wav(_wav())
+    assert result.backend == "nemo"
+    assert result.text_for_llm.startswith("Speaker 1:")
+    assert "Hello there" in result.text_for_llm
+
+
+@pytest.mark.asyncio
+async def test_nemo_ready_without_label_is_unavailable(monkeypatch):
+    from reachy_subconscious_expression_app.conversation import live_diarize as ld
+    from reachy_subconscious_expression_app.conversation.diarizer import NemoStreamingDiarizer
+
+    monkeypatch.setenv("REACHY_DIARIZE_DISCOVERY_URL", "http://diarize.lan:7861/connect")
+    ps.set_scope("lan")
+    client = ld.LiveDiarizeClient(discovery="http://diarize.lan:7861/connect")
+    client.allow()
+    client._ready = True
+    monkeypatch.setattr(ld, "get_client", lambda: client)
+    with pytest.raises(dz.DiarizerUnavailable) as exc:
+        await NemoStreamingDiarizer().diarize_wav(_wav())
+    assert "no live speaker label" in str(exc.value)
+    assert exc.value.say == vm.DIARIZE_UNAVAILABLE_LINE

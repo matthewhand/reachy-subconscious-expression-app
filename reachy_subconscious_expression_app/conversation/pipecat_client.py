@@ -144,13 +144,22 @@ class PipecatClient:
         if not url or not (enabled() or self._url_override):
             self._set_state("disabled")
             return
-        if not aiortc_available() and self._pc is None:
-            # Tests may inject a fake PC after this check via monkeypatch
-            # of aiortc_available. Live path without aiortc stays down.
-            if not aiortc_available():
-                self._set_state("disabled")
-                logger.error("pipecat client: aiortc is not installed")
-                return
+        if not aiortc_available():
+            # A leftover _pc from a failed session is not a substitute.
+            leftover = self._pc
+            self._pc = None
+            if leftover is not None:
+                closer = getattr(leftover, "close", None)
+                if closer is not None:
+                    try:
+                        result = closer()
+                        if asyncio.iscoroutine(result):
+                            await result
+                    except Exception:
+                        pass
+            self._set_state("disabled")
+            logger.error("pipecat client: aiortc is not installed")
+            return
         self._closed = False
         self._stop = asyncio.Event()
         if self._task is not None and not self._task.done():
@@ -269,16 +278,28 @@ class PipecatClient:
             ans = answer.json()
             self.pc_id = ans.get("pc_id")
             remote = ans.get("sdp")
-            if remote:
-                try:
-                    from aiortc import RTCSessionDescription
-                    await pc.setRemoteDescription(
-                        RTCSessionDescription(sdp=remote, type=ans.get("type") or "answer"),
-                    )
-                except Exception:
-                    setter = getattr(pc, "setRemoteDescription", None)
-                    if setter is not None:
-                        await setter(type("D", (), {"sdp": remote, "type": "answer"})())
+            if not remote:
+                raise RuntimeError("POST /api/offer returned no remote SDP")
+            applied_remote = False
+            try:
+                from aiortc import RTCSessionDescription
+                await pc.setRemoteDescription(
+                    RTCSessionDescription(sdp=remote, type=ans.get("type") or "answer"),
+                )
+                applied_remote = True
+            except Exception:
+                setter = getattr(pc, "setRemoteDescription", None)
+                if setter is not None:
+                    try:
+                        await setter(type("D", (), {
+                            "sdp": remote,
+                            "type": ans.get("type") or "answer",
+                        })())
+                        applied_remote = True
+                    except Exception:
+                        applied_remote = False
+            if not applied_remote:
+                raise RuntimeError("failed to apply remote SDP")
             if self.pc_id:
                 await http.patch(
                     urljoin(base + "/", "api/offer"),
