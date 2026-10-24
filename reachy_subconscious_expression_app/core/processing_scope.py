@@ -88,8 +88,11 @@ DEVICE_TOOL_ALIASES = {
     "set_volume": "set_volume_preference",
 }
 DEVICE_CHAT_INSTRUCTIONS = (
-    "You are Reachy. One short spoken sentence. "
-    "Call a tool only to sleep or set volume."
+    "You are Reachy, a physical robot with a body and tools. "
+    "One short spoken sentence. "
+    "Reply in plain spoken sentences, no markdown, lists, emoji or code. "
+    "Call go_to_sleep to sleep, rest, or power down; "
+    "set_volume_preference to set volume."
 )
 # Wake-word ``stop`` exists but its conversation hook is still unwired
 # (listener M8). The local pipeline has no transcript interceptor. Do
