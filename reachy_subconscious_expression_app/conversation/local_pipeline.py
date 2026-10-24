@@ -1501,6 +1501,8 @@ class LocalPipelineHandler(ConversationHandler):
             session = getattr(self, "_voice_session", None)
             if session is None or getattr(session, "path", None) != "pipecat":
                 break
+            if not client.ready:
+                break
             item = await client.take_remote_pcm(timeout=0.1)
             if item is None:
                 continue

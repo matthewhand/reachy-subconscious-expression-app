@@ -204,6 +204,32 @@ async def test_local_mode_still_runs_stt(lp):
 
 
 @pytest.mark.asyncio
+async def test_pump_stops_when_client_is_not_ready(lp, monkeypatch):
+    takes = 0
+
+    class _Client:
+        ready = False
+
+        async def take_remote_pcm(self, timeout=0.1):
+            nonlocal takes
+            takes += 1
+            return None
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: _Client(),
+    )
+    h = _handler(lp)
+    h._running = True
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+    import asyncio
+    await asyncio.wait_for(h._pump_pipecat_playback(), timeout=0.5)
+    assert takes == 0
+
+
+@pytest.mark.asyncio
 async def test_pipecat_playback_drops_when_estopped(lp, monkeypatch):
     h = _handler(lp)
     monkeypatch.setattr(

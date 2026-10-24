@@ -293,6 +293,8 @@ class PipecatClient:
             except asyncio.CancelledError:
                 raise
             except Exception:
+                logger.debug("pipecat client: remote track ended", exc_info=True)
+                self.request_close()
                 break
             try:
                 arr = frame.to_ndarray()

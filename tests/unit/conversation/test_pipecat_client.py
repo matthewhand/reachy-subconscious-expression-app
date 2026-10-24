@@ -388,3 +388,19 @@ async def test_handshake_uses_one_audio_sender_and_sends_ice(monkeypatch):
     assert cands, "ICE PATCH must send gathered candidates, not []"
     assert cands[0].get("candidate")
     await client.close()
+
+
+@pytest.mark.asyncio
+async def test_remote_track_error_closes_client():
+    class _DeadTrack:
+        async def recv(self):
+            raise RuntimeError("peer disconnected")
+
+    client = pc.PipecatClient()
+    client._closed = False
+    client._ready = True
+    client._set_state("connected")
+    await client._consume_remote(_DeadTrack())
+    assert client.ready is False
+    assert client._closed is True
+    assert client.state == "closed"
