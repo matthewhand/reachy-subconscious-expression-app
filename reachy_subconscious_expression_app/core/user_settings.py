@@ -135,7 +135,7 @@ ALLOWED: dict[str, Spec] = {
     "processing_scope": Spec("enum", choices=("device", "lan", "cloud"),
                              doc="where Reachy may run speech and chat "
                                  "(device = this robot only, lan = robot plus "
-                                 "home-LAN services, cloud = current default)"),
+                                 "home-LAN LiteLLM proxy, cloud = remote mix)"),
 }
 
 _lock = threading.Lock()

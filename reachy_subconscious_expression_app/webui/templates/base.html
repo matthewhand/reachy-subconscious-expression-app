@@ -667,7 +667,7 @@
       const raw = (st && st.header && st.header.processing_scope)
         || (st && st.processing_scope)
         || this.processingScope
-        || 'cloud';
+        || 'lan';
       const v = String(raw).toLowerCase();
       if (v === 'device') return 'Device';
       if (v === 'lan') return 'LAN';
@@ -678,7 +678,7 @@
         const r = await this._fetch('/state');
         const j = await r.json();
         const v = (j && (j.processing_scope
-          || (j.header && j.header.processing_scope))) || 'cloud';
+          || (j.header && j.header.processing_scope))) || 'lan';
         this.processingScope = String(v).toLowerCase();
       } catch (e) { /* keep default */ }
     },

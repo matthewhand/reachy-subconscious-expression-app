@@ -40,6 +40,7 @@ def _free_port() -> int:
 def base_url(monkeypatch, tmp_path):
     from uvicorn import Config, Server
 
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
     from reachy_subconscious_expression_app.core import user_settings as us
     us._cache["key"] = None
@@ -152,8 +153,9 @@ def test_processing_scope_settings_layout(mk, name, w, h):
     assert cloud.get_attribute("type") == "radio"
     name = device.get_attribute("name")
     assert name and lan.get_attribute("name") == name and cloud.get_attribute("name") == name
-    assert cloud.is_checked()
+    assert lan.is_checked()
     assert not device.is_checked()
+    assert not cloud.is_checked()
     body = group.inner_text()
     assert "On-device" in body and "LAN" in body and "Cloud" in body
     assert "this robot only" in body.lower()

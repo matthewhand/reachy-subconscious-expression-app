@@ -563,6 +563,14 @@ class NetworkTTSEngine:
         # Via the M93 resolver (not os.environ): a Voice-tab save of URL+KEY
         # must flip availability live so the failover chain re-evaluates
         # without a service restart.
+        try:
+            from ..core.processing_scope import current, tts_targets
+            if current() == "device":
+                return False
+            if tts_targets():
+                return True
+        except Exception:
+            pass
         url = resolve_network_env(NETWORK_URL_ENV)
         if not url:
             return False
@@ -582,9 +590,20 @@ class NetworkTTSEngine:
         # Speak-time resolution (M93): fresh .env beats the stale unit-start
         # process-env snapshot; see resolve_network_env for the precedence.
         from .network_config import normalize_tts_model, speech_url
-        url = speech_url(resolve_network_env(NETWORK_URL_ENV))
-        key = resolve_network_env(NETWORK_KEY_ENV)
-        model = resolve_network_env(NETWORK_MODEL_ENV) or ""
+        try:
+            from ..core.processing_scope import proxy_key, tts_targets
+            scoped = tts_targets()
+        except Exception:
+            scoped = []
+        if scoped:
+            t = scoped[0]
+            url = t.url
+            key = proxy_key() or resolve_network_env(NETWORK_KEY_ENV)
+            model = t.model
+        else:
+            url = speech_url(resolve_network_env(NETWORK_URL_ENV))
+            key = resolve_network_env(NETWORK_KEY_ENV)
+            model = resolve_network_env(NETWORK_MODEL_ENV) or ""
         if not model:
             model = os.environ.get("LOCAL_TTS_MODEL") or ""
         if not model:
@@ -594,7 +613,8 @@ class NetworkTTSEngine:
             except Exception:
                 model = ""
         model = normalize_tts_model(model)
-        chosen_voice = voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
+        scoped_voice = scoped[0].voice if scoped else ""
+        chosen_voice = voice or scoped_voice or resolve_network_env(NETWORK_VOICE_ENV) or "alloy"
         instructions = instructions or resolve_network_env(NETWORK_INSTRUCTIONS_ENV) or None
         if not instructions:
             try:

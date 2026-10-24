@@ -14,6 +14,7 @@ from reachy_subconscious_expression_app.tts import engines
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "user-settings.json"))
     us._cache["key"] = None
     us._cache["data"] = {}

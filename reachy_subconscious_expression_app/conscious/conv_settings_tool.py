@@ -301,9 +301,9 @@ class SetProcessingScopeTool(_Tool):
     name = "set_processing_scope"
     description = (
         "Set where Reachy does speech and chat: device (this robot only), "
-        "lan (this robot plus home-LAN services), or cloud (the current "
-        "default, including remote models). Use when the user asks to stay "
-        "fully local, use only the home LAN, or allow remote models. "
+        "lan (this robot plus home-LAN services), or cloud (including "
+        "remote models). Use when the user asks to stay fully local, use "
+        "only the home LAN, or allow remote models. "
         "Not a host or credential."
         + _CONFIRM
     )

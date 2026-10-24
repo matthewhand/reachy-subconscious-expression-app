@@ -1,0 +1,97 @@
+"""Expression LLM follows processing_scope endpoints (TDD)."""
+
+from __future__ import annotations
+
+import pytest
+
+from reachy_subconscious_expression_app.core import processing_scope as ps
+from reachy_subconscious_expression_app.core import user_settings as us
+from reachy_subconscious_expression_app.subconscious import expression_llm as xl
+
+
+@pytest.fixture(autouse=True)
+def _isolate(tmp_path, monkeypatch):
+    monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    for name in (
+        "REACHY_LAN_LLM_URL", "REACHY_LAN_LLM_MODEL",
+        "REACHY_DEVICE_LLM_URL", "REACHY_DEVICE_LLM_MODEL",
+        "REACHY_LAN_BASE_URL", "REACHY_LAN_PROXY_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    yield
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
+def test_hf_llm_uses_lan_proxy_instead_of_skipping(monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
+    ps.set_scope("lan")
+    calls = []
+
+    def fake_openai(history, prompt, target):
+        calls.append((target.destination, target.model, target.url, prompt))
+        return xl.parse_llm_json_to_desire(
+            '{"intent": "calm", "prosody": "calm", "intensity": 0.0}'
+        )
+
+    monkeypatch.setattr(xl, "openai_compat_expression", fake_openai)
+    d = xl.hf_llm([{"role": "user", "content": "hi"}], "EXPRESS")
+    assert d is not None
+    assert d.intent == "calm"
+    assert calls and calls[0][0] == "lan"
+    assert calls[0][1] == "lan"
+    assert "litellm.local" in calls[0][2]
+
+
+def test_hf_llm_uses_device_endpoint(monkeypatch):
+    monkeypatch.setenv("REACHY_DEVICE_LLM_URL", "http://localhost:8080/v1")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+    ps.set_scope("device")
+    calls = []
+
+    def fake_openai(history, prompt, target):
+        calls.append(target.destination)
+        return None
+
+    monkeypatch.setattr(xl, "openai_compat_expression", fake_openai)
+    assert xl.hf_llm([], "p") is None
+    assert calls == ["device"]
+
+
+def test_hf_llm_skips_device_when_unconfigured(monkeypatch):
+    ps.set_scope("device")
+    called = []
+
+    def boom(*a, **k):
+        called.append("hf")
+        return None
+
+    monkeypatch.setattr(xl, "openai_compat_expression", boom)
+    assert xl.hf_llm([], "p") is None
+    assert called == []
+
+
+def test_instructor_llm_lan_does_not_require_cloud(monkeypatch):
+    monkeypatch.setenv("REACHY_LAN_LLM_URL", "http://litellm.local:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
+    ps.set_scope("lan")
+    called = []
+
+    def fake_openai(history, prompt, target):
+        called.append(target.destination)
+        return xl.parse_llm_json_to_desire(
+            '{"intent": "amused", "prosody": "energetic", "intensity": 0.4}'
+        )
+
+    monkeypatch.setattr(xl, "openai_compat_expression", fake_openai)
+    monkeypatch.setattr(xl, "_call_instructor_hf", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("must not use HF instructor in lan")
+    ))
+    d = xl.instructor_llm([], "p")
+    assert called == ["lan"]
+    assert d is not None
+    assert d.intent == "amused"
