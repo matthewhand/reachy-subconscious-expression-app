@@ -8,6 +8,7 @@ imports motion / mood writers.
 from __future__ import annotations
 
 import inspect
+import re
 
 import pytest
 
@@ -468,3 +469,65 @@ def test_stream_unmatched_brace_in_prose_does_not_hold_forever():
     spoken = st.prepare_speech_text(spoken)
     assert "Cost is" in spoken and "dollars" in spoken
     assert "approx" in spoken
+
+
+def test_stream_last_bullet_keeps_space_at_flush():
+    _assert_stream_matches_whole(
+        ["* item one\n", "* item two"],
+        "item one, item two",
+    )
+
+
+def test_stream_dash_list_marker_as_own_token():
+    _assert_stream_matches_whole(
+        ["-", " a", "\n", "-", " b"],
+        "a, b",
+    )
+
+
+def test_stream_numbered_list_marker_as_own_token():
+    _assert_stream_matches_whole(
+        ["1.", " a", "\n", "2.", " b"],
+        "a, b",
+    )
+
+
+def test_stream_star_between_letters_matches_whole():
+    _assert_stream_matches_whole(
+        ["I", "*", "m", " fine"],
+        st.sanitize_speech_text("I*m fine").text,
+    )
+
+
+def _boundary_tokens(text: str) -> list[str]:
+    return [p for p in re.split(r"(\s+)", text) if p]
+
+
+_STREAM_SAMPLES = (
+    "Hello there, I'm Reachy.",
+    "* item one\n* item two",
+    "- a\n- b",
+    "1. a\n2. b",
+    "I*m fine",
+    "I *really* like it.",
+    "3 * 4 is 12",
+    "Is 4 > 3?",
+    "Ranked #1 today",
+    "Sure! *adjusts sunglasses* Let's go.",
+    "Use `ls` now.",
+    "***both***.",
+    "This is **bold** and *italic* text.",
+    "See [the docs](https://example.com) now.",
+    "# Hello\nNext",
+    "> quoted thought",
+    "Don't worry: it's fine, isn't it?",
+    "- apples\n- oranges\n1. first\n2. second",
+    "Call `speak` then rest.",
+)
+
+
+def test_stream_matches_whole_at_token_and_char_boundaries():
+    for raw in _STREAM_SAMPLES:
+        whole = st.sanitize_speech_text(raw).text
+        assert _streamed(*_boundary_tokens(raw)) == whole, raw
+        assert _streamed(*list(raw)) == whole, raw
