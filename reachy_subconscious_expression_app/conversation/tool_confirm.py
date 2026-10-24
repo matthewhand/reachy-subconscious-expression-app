@@ -61,14 +61,35 @@ def parse_args(raw: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def effective_name(call: dict[str, Any]) -> str:
-    """Native name, or the catalog name inside ``run_tool``."""
-    name = str(call.get("name") or "").strip()
+def _recover(name: str, args: Any) -> tuple[str, dict[str, Any]]:
+    """Split leaked tag markup the same way dispatch does (#173)."""
+    parsed = parse_args(args)
+    try:
+        from ..conscious.conv_tool_index import recover_run_tool_call
+    except ImportError:
+        return name, parsed
+    clean, recovered = recover_run_tool_call(name, parsed)
+    if not isinstance(recovered, dict):
+        return name, parsed
+    return clean, recovered
+
+
+def recovered_name_args(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Catalog name and args after ``run_tool`` unwrap + markup recovery."""
+    name, args = _recover(str(call.get("name") or "").strip(), call.get("arguments"))
     if name != RUN_TOOL_NAME:
-        return name
-    args = parse_args(call.get("arguments"))
-    inner = args.get("name")
-    return str(inner).strip() if inner else name
+        return name, args
+    inner = str(args.get("name") or "").strip()
+    inner_args = args.get("args") if "args" in args else {}
+    if not inner:
+        return name, parse_args(inner_args)
+    return _recover(inner, inner_args)
+
+
+def effective_name(call: dict[str, Any]) -> str:
+    """Native name, or the recovered catalog name inside ``run_tool``."""
+    name, _ = recovered_name_args(call)
+    return name
 
 
 def needs_followup(calls: Iterable[dict[str, Any]]) -> bool:

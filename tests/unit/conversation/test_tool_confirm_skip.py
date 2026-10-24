@@ -206,6 +206,57 @@ def test_simple_tools_are_named_not_phrase_matched():
     ) == tc.SLEEP_LINE
 
 
+# Same leaked-markup sample recover_run_tool_call already handles (#173).
+_LEAKED_AUDIO = 'audio_control</parameter><parameter=args>{"volume_delta": -5}'
+
+
+def test_garbled_run_tool_name_uses_recovered_catalog_name():
+    """Skip decision must see audio_control after bonsai leaks tag markup."""
+    call = {
+        "name": "run_tool",
+        "arguments": json.dumps({"name": _LEAKED_AUDIO, "args": {}}),
+    }
+    name, args = tc.recovered_name_args(call)
+    assert name == "audio_control"
+    assert args == {"volume_delta": -5}
+    assert tc.effective_name(call) == "audio_control"
+    assert tc.needs_followup([call]) is False
+    assert tc.confirmation_for(
+        [call],
+        ['{"ok":true,"volume_pct":45}'],
+    ) == "Okay, volume is 45 percent."
+    native = {"name": _LEAKED_AUDIO, "arguments": "{}"}
+    n2, a2 = tc.recovered_name_args(native)
+    assert n2 == "audio_control"
+    assert a2 == {"volume_delta": -5}
+    assert tc.needs_followup([native]) is False
+    assert tc.needs_followup([{
+        "name": "run_tool",
+        "arguments": json.dumps({
+            "name": 'camera</parameter><parameter=args>{"n":1}',
+            "args": {},
+        }),
+    }]) is True
+
+
+def test_recover_non_dict_args_keeps_original_pair(monkeypatch):
+    def _bad(name, args):
+        return "audio_control", None
+
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conscious.conv_tool_index.recover_run_tool_call",
+        _bad,
+    )
+    name, args = tc.recovered_name_args({
+        "name": _LEAKED_AUDIO, "arguments": "{}",
+    })
+    assert name == _LEAKED_AUDIO
+    assert args == {}
+    assert tc.needs_followup([{
+        "name": _LEAKED_AUDIO, "arguments": "{}",
+    }]) is True
+
+
 @pytest.mark.asyncio
 async def test_volume_tool_skips_followup_and_speaks_say(lp, tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
@@ -265,6 +316,47 @@ async def test_run_tool_volume_also_skips_followup(lp, tmp_path, monkeypatch):
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
         us._cache["key"] = None
         us._cache["data"] = {}
+
+
+@pytest.mark.asyncio
+async def test_garbled_run_tool_audio_control_skips_followup(lp):
+    class _Audio:
+        name = "audio_control"
+
+        def spec(self):
+            return {
+                "type": "function", "name": self.name,
+                "description": "Volume",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"volume_delta": {"type": "integer"}},
+                },
+            }
+
+        def __call__(self, deps=None, **kw):
+            return {"ok": True, "volume_pct": 45,
+                    "say": "Okay, volume is 45 percent."}
+
+    core, saved = _install(_Audio())
+    try:
+        h = _handler(lp)
+        h.conversation_history = [{"role": "user", "content": "quieter"}]
+        spoken: list[str] = []
+
+        async def capture(sentence, gen=None):
+            spoken.append(sentence)
+
+        h._stream_tts_sentence = capture
+        rec = _Rec([_tool_only_stream(
+            "run_tool",
+            json.dumps({"name": _LEAKED_AUDIO, "args": {}}),
+        )])
+        h._http_client = rec
+        await h._run_llm_and_tts("quieter")
+        assert len(rec.payloads) == 1, rec.payloads
+        assert any("45" in s and "volume" in s.lower() for s in spoken), spoken
+    finally:
+        core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
 
 
 @pytest.mark.asyncio
