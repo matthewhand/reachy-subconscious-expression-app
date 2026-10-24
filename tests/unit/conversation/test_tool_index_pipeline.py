@@ -329,6 +329,37 @@ async def test_run_tool_error_does_not_fall_through_ungated(lp, monkeypatch):
         core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
 
 
+def test_lan_prompt_has_routing_cues_for_idle_sleep(lp, monkeypatch):
+    ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_BASE_URL", "http://litellm.example:8000/v1")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODEL", "lan")
+    core, saved, _probes = _install_catalog((
+        "go_to_sleep", "silence", "set_volume_preference",
+        "set_idle_sleep_time", "set_mode", "enter_guard",
+    ))
+    try:
+        h = _handler(lp)
+        payload = h._llm_request_payload(
+            "Set your idle sleep time to 5 minutes", destination="lan",
+        )
+        tools = payload.get("tools") or []
+        names = [t["function"]["name"] for t in tools]
+        assert names[0] == "run_tool"
+        assert "set_idle_sleep_time" not in names
+        vol = next(t for t in tools if t["function"]["name"] == "set_volume_preference")
+        vol_desc = vol["function"]["description"]
+        assert "ONLY" in vol_desc
+        assert "loudness" in vol_desc.lower() or "volume" in vol_desc.lower()
+        sys_msg = next(m["content"] for m in payload["messages"] if m["role"] == "system")
+        low = sys_msg.lower()
+        assert "not available directly" in low
+        assert "run_tool" in sys_msg
+        assert "set_idle_sleep_time" in sys_msg
+        assert "### settings" in sys_msg
+    finally:
+        core.ALL_TOOLS, core.ALL_TOOL_SPECS = saved
+
+
 def test_lan_hybrid_prompt_is_smaller_than_full_catalog(lp, monkeypatch):
     ps.set_scope("lan")
     core, saved, _probes = _install_catalog()
