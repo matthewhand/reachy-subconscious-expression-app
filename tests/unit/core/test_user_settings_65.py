@@ -70,6 +70,9 @@ def test_allow_list_has_no_secret_or_network_keys():
     ("processing_scope", "DEVICE", "device"),
     ("processing_scope", "lan", "lan"),
     ("processing_scope", "cloud", "cloud"),
+    ("think_cue_device", "OFF", "off"),
+    ("think_cue_lan", "Motion", "motion"),
+    ("think_cue_cloud", "motion+sound", "motion+sound"),
 ])
 def test_values_are_clamped_and_persisted(key, val, expect):
     assert us.set_value(key, val) == expect
@@ -82,6 +85,7 @@ def test_values_are_clamped_and_persisted(key, val, expect):
     ("noise_wake_enabled", "maybe"), ("noise_wake_sensitivity", "ultra"),
     ("wake_words", ""), ("wake_words", "!!!"),
     ("processing_scope", "orbit"),
+    ("think_cue_lan", "wiggle"),
 ])
 def test_bad_values_raise_and_do_not_write(key, val):
     with pytest.raises(us.SettingError):

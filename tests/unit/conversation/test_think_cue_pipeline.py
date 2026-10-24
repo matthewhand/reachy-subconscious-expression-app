@@ -1,0 +1,212 @@
+"""Local pipeline hooks the thinking cue on accepted transcripts only."""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import io
+import json
+import logging
+import sys
+import types
+import wave
+from unittest.mock import AsyncMock, MagicMock
+
+import numpy as np
+import pytest
+
+from reachy_subconscious_expression_app.core import live_contracts as lc
+from reachy_subconscious_expression_app.core import processing_scope as ps
+from reachy_subconscious_expression_app.core import user_settings as us
+from reachy_subconscious_expression_app.expression import think_cue as tc
+from reachy_subconscious_expression_app.subconscious import motor_state as ms
+
+LP = "reachy_subconscious_expression_app.conversation.local_pipeline"
+
+
+def _stub_modules(monkeypatch):
+    try:
+        import fastrtc  # noqa: F401
+        import reachy_mini_conversation_app.conversation_handler  # noqa: F401
+        return
+    except Exception:
+        pass
+
+    class AdditionalOutputs:
+        def __init__(self, *args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
+
+    fr = types.ModuleType("fastrtc")
+    fr.AdditionalOutputs = AdditionalOutputs
+    root = types.ModuleType("reachy_mini_conversation_app")
+    ch = types.ModuleType("reachy_mini_conversation_app.conversation_handler")
+
+    class ConversationHandler:
+        def __init__(self, *a, **k):
+            pass
+
+    ch.ConversationHandler = ConversationHandler
+    ch.AudioFrame = ch.HandlerOutput = ch.QueueItem = object
+    tools = types.ModuleType("reachy_mini_conversation_app.tools")
+    ct = types.ModuleType("reachy_mini_conversation_app.tools.core_tools")
+    ct.ToolDependencies = object
+    for name, mod in (
+        ("fastrtc", fr),
+        ("reachy_mini_conversation_app", root),
+        ("reachy_mini_conversation_app.conversation_handler", ch),
+        ("reachy_mini_conversation_app.tools", tools),
+        ("reachy_mini_conversation_app.tools.core_tools", ct),
+    ):
+        monkeypatch.setitem(sys.modules, name, mod)
+
+
+@pytest.fixture
+def lp(monkeypatch, tmp_path):
+    _stub_modules(monkeypatch)
+    monkeypatch.delitem(sys.modules, LP, raising=False)
+    monkeypatch.setenv("REACHY_GUARDIAN_STATE_FILE", str(tmp_path / "guardian.json"))
+    monkeypatch.setenv("REACHY_MOTOR_STATE_FILE", str(tmp_path / "motor-state.json"))
+    monkeypatch.setenv("REACHY_NIGHT_VOLUME_ENABLED", "0")
+    monkeypatch.setenv("CONVERSATION_BACKEND", "local")
+    monkeypatch.setenv("LOCAL_STT_MODE", "auto")
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    ps.set_scope("lan")
+    tc.reset_for_tests()
+    lc.write_guardian_state("LISTENING", statue=False)
+    ms.write_state({"motors_at_rest": False})
+    mod = importlib.import_module(LP)
+    yield mod
+    tc.reset_for_tests()
+    sys.modules.pop(LP, None)
+
+
+def _pcm_wav_24k(n_samples: int = 480) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        pcm = (np.sin(np.linspace(0, 1, n_samples)) * 5000).astype(np.int16)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def _pcm_16k(seconds=1.0) -> bytes:
+    t = np.linspace(0, 40, int(16000 * seconds), endpoint=False)
+    return (np.sin(2 * np.pi * t) * 8000).astype(np.int16).tobytes()
+
+
+def _handler(lp, remote_text="please tell me a story"):
+    h = lp.LocalPipelineHandler(
+        deps=None, llm_url="http://llm.test/v1",
+        tts_url="http://tts.test/v1/audio/speech",
+        stt_url="http://stt.test/v1/audio/transcriptions",
+        stt_fallback_url="http://stt-fb.test/v1/audio/transcriptions",
+    )
+    h._transcribe_remote = AsyncMock(return_value=remote_text)
+    return h
+
+
+def _wire_fast_llm(h, wav_bytes):
+    class FakeLLM:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def aiter_lines(self):
+            yield "data: " + json.dumps(
+                {"choices": [{"delta": {"content": "Yes I am."}}]}
+            )
+            yield "data: [DONE]"
+
+    class FakeTTS:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def aiter_bytes(self):
+            yield wav_bytes
+
+    mock_client = MagicMock()
+    mock_client.is_closed = False
+
+    def mock_stream(method, url, **kwargs):
+        if "chat/completions" in str(url):
+            return FakeLLM()
+        return FakeTTS()
+
+    mock_client.stream.side_effect = mock_stream
+    h._http_client = mock_client
+
+
+@pytest.mark.asyncio
+async def test_accepted_transcript_starts_cue(lp, caplog):
+    h = _handler(lp, remote_text="what is the weather")
+    started = []
+    orig = tc.start
+
+    def wrap(*a, **k):
+        started.append(True)
+        return orig(*a, **k)
+
+    import reachy_subconscious_expression_app.expression.think_cue as cue
+    # Patch through the pipeline's imported name after handler import.
+    caplog.set_level(logging.INFO)
+    _wire_fast_llm(h, _pcm_wav_24k())
+    # Intercept start via module function used by the pipeline.
+    from reachy_subconscious_expression_app.expression import think_cue as cue_mod
+    monkey_started = []
+    real = cue_mod.start
+
+    def _start(*a, **k):
+        monkey_started.append(True)
+        return real(*a, **k)
+
+    cue_mod.start = _start
+    try:
+        await h._process_turn(_pcm_16k())
+    finally:
+        cue_mod.start = real
+    assert monkey_started
+    joined = "\n".join(r.getMessage() for r in caplog.records)
+    assert "stage=cue_start" in joined
+
+
+@pytest.mark.asyncio
+async def test_noise_or_filler_transcript_does_not_start_cue(lp, monkeypatch):
+    h = _handler(lp, remote_text="hmm")
+    from reachy_subconscious_expression_app.expression import think_cue as cue_mod
+    called = []
+    monkeypatch.setattr(cue_mod, "start", lambda *a, **k: called.append(True) or False)
+    await h._process_turn(_pcm_16k())
+    await h._respond_to_transcript("okay")
+    assert called == []
+    assert tc.is_active() is False
+
+
+@pytest.mark.asyncio
+async def test_interrupt_stops_cue(lp):
+    h = _handler(lp)
+    tc.start(h._begin_turn_latency())
+    assert tc.is_active()
+    h._interrupt_active_turn("barge-in")
+    assert tc.is_active() is False
+
+
+@pytest.mark.asyncio
+async def test_first_audio_stops_cue(lp):
+    h = _handler(lp)
+    lat = h._begin_turn_latency()
+    tc.start(lat)
+    assert tc.is_active()
+    h._note_tts_queued(480, 24000)
+    assert tc.is_active() is False

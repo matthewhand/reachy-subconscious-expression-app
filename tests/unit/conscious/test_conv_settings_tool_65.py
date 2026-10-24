@@ -171,6 +171,21 @@ def test_unlock_sleep_writes_the_verb(tmp_path, monkeypatch):
     assert not _call(cst.UnlockSleepTool(signal=lambda: False))["ok"]
 
 
+def test_set_think_cue_defaults_to_live_scope(monkeypatch):
+    from reachy_subconscious_expression_app.core import processing_scope as ps
+    from reachy_subconscious_expression_app.expression import think_cue as tc
+    ps.set_scope("lan")
+    r = _call(cst.SetThinkCueTool(), mode="motion")
+    assert r["ok"] and r["scope"] == "lan" and r["think_cue"] == "motion"
+    assert "motion" in r["say"]
+    assert user_settings.get("think_cue_lan") == "motion"
+    r = _call(cst.SetThinkCueTool(), mode="off", scope="cloud")
+    assert r["ok"] and r["scope"] == "cloud"
+    assert user_settings.get("think_cue_cloud") == "off"
+    assert tc.resolved_mode("lan") == "motion"
+    assert not _call(cst.SetThinkCueTool(), mode="wiggle")["ok"]
+
+
 def test_report_settings_reads_everything_back(tmp_path):
     _call(cst.SetIdleRestTimeTool(), seconds=90)
     _call(cst.SetNoiseWakeTool(), enabled=True, sensitivity="low")

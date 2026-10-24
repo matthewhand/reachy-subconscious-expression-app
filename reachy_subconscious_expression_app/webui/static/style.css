@@ -1889,6 +1889,26 @@ select.setting-control {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.setting-radio__cue {
+  border: 0;
+  margin: 6px 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.setting-radio__cue legend {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0;
+  margin: 0 0 2px;
+}
+.setting-radio__cue-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px 0 0;
+  font-size: 13px;
+}
 
 /* ---------- mobile breakpoint (M50 polish) ---------- */
 /* Single small-viewport rule. Desktop layout untouched.

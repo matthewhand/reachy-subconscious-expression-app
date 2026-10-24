@@ -1182,6 +1182,18 @@ class SubconsciousService:
                         # the (seconds-long, blocking) executor.
                         motor_paused = self._motor_paused_fn()
 
+                        if (
+                            not motors_at_rest
+                            and not self._estop_latched
+                            and not motor_paused
+                        ):
+                            try:
+                                from ..expression import think_cue as _think_cue
+                                _think_cue.apply_antennas(reachy)
+                            except Exception:
+                                log.debug("think-cue antenna apply failed",
+                                          exc_info=True)
+
                         desires = list(self.queue.drain() or [])
                         # Play puppet/express moves that arrived while Guard
                         # (or look-at) owned the motors, in the order they

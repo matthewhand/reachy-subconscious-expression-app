@@ -326,6 +326,7 @@ def register(app) -> None:
             transcript=S._safe(S._state_transcript, default=[]) or [],
             audio=S._safe(S._state_audio),
             processing_scope=S._safe(S._state_processing_scope),
+            think_cue=S._safe(S._state_think_cue),
         )
 
     # ---------- M59.2 — transcript + categorisation feed ---------------------

@@ -22,6 +22,7 @@ tool                        what it changes
 ``set_wake_words``          which wake-word models are armed (issue #111)
 ``set_volume_preference``   preferred speaker level (applied now + on wake)
 ``set_processing_scope``    device / lan / cloud — where speech and chat run
+``set_think_cue``           thinking cue per processing scope
 ``report_settings``         reads every setting back (read-only)
 ``sleep_quiet``             read or set the Sleep (quiet) window (issue #123)
 ``quiet_hours``             alias of ``sleep_quiet``
@@ -52,7 +53,7 @@ TOOL_NAMES = ("unlock_sleep", "set_idle_rest_time", "set_idle_sleep_time",
               "set_noise_wake",
               "set_wake_listening", "set_wake_words",
               "set_volume_preference", "set_processing_scope",
-              "report_settings", "sleep_quiet",
+              "set_think_cue", "report_settings", "sleep_quiet",
               "quiet_hours", "set_mode", "get_mode")
 
 _CONFIRM = " Confirm the change to the user aloud in one short sentence."
@@ -326,6 +327,40 @@ class SetProcessingScopeTool(_Tool):
                 "say": f"Okay, I'll run {spoken}."}
 
 
+class SetThinkCueTool(_Tool):
+    name = "set_think_cue"
+    description = (
+        "Set the thinking cue for a processing scope: off, motion, or "
+        "motion+sound. Scope is device (on-board), lan, or cloud. Omit "
+        "scope to change the current live scope. The cue is a small "
+        "antenna wiggle and optional filler sound while Reachy works on "
+        "the user's words."
+        + _CONFIRM
+    )
+    parameters_schema = {"type": "object", "properties": {
+        "mode": {"type": "string",
+                 "enum": ["off", "motion", "motion+sound"],
+                 "description": "off, motion, or motion+sound."},
+        "scope": {"type": "string",
+                  "enum": ["device", "lan", "cloud", "current"],
+                  "description": "Which processing scope. Defaults to current."}},
+        "required": ["mode"]}
+
+    def run(self, **kw: Any) -> Dict[str, Any]:
+        from ..core import processing_scope
+        from ..expression import think_cue
+        mode = kw.get("mode")
+        if mode is None:
+            raise user_settings.SettingError(
+                "Choose off, motion, or motion plus sound.")
+        sc = processing_scope.normalize(kw.get("scope")) or processing_scope.current()
+        v = think_cue.set_mode(mode, sc)
+        spoken = {"off": "off", "motion": "motion only",
+                  "motion+sound": "motion and sound"}[v]
+        return {"ok": True, "think_cue": v, "scope": sc,
+                "say": f"Okay, the {sc} thinking cue is {spoken}."}
+
+
 class SleepQuietTool(_Tool):
     name = "sleep_quiet"
     description = (
@@ -392,7 +427,7 @@ class ReportSettingsTool(_Tool):
     description = ("Read back Reachy's current voice-configurable settings: "
                    "volume, idle rest time, idle sleep time, noise wake, wake "
                    "word listening, armed wake words, processing scope, "
-                   "sleep lock and current mode. Read-only. "
+                   "thinking cue, sleep lock and current mode. Read-only. "
                    "Summarise it briefly aloud.")
 
     def run(self, **kw: Any) -> Dict[str, Any]:
@@ -430,6 +465,16 @@ class ReportSettingsTool(_Tool):
             qh_say = (f"Sleep (quiet) {'on' if qh.get('enabled') else 'off'} "
                       f"{qh.get('start')} to {qh.get('end')} at "
                       f"{qh.get('volume_pct')} percent. ")
+        try:
+            from ..expression import think_cue as _tc
+            cue = _tc.settings_view()
+        except Exception:
+            cue = None
+        cue_say = ""
+        if cue:
+            cue_say = (f"Thinking cue: device {cue['device']}, "
+                       f"LAN {cue['lan']}, cloud {cue['cloud']} "
+                       f"(live {cue['scope']}). ")
         say = (f"Rest after {_fmt_seconds(rest)} idle, sleep after "
                f"{_fmt_seconds(idle)}. After a noise wake I sleep in "
                f"{_fmt_seconds(noise_return)} if nobody talks. If I see "
@@ -443,6 +488,7 @@ class ReportSettingsTool(_Tool):
                   else "Volume uses the default. ")
                + f"Processing is {scope}. "
                + qh_say
+               + cue_say
                + mode_info.get("say", ""))
         return {"ok": True, "statue_rest_s": rest, "idle_sleep_s": idle,
                 "processing_scope": scope,
@@ -451,7 +497,7 @@ class ReportSettingsTool(_Tool):
                 "noise_wake_enabled": noise_on, "noise_wake_sensitivity": sens,
                 "wake_listening": listening_on, "sleep_locked": locked,
                 "volume_pct": vol, "mode": mode_info.get("mode"),
-                "quiet_hours": qh, "say": say}
+                "quiet_hours": qh, "think_cue": cue, "say": say}
 
 
 def build_tools() -> List[_Tool]:
@@ -461,6 +507,7 @@ def build_tools() -> List[_Tool]:
             SetNoiseWakeTool(),
             SetWakeListeningTool(), SetWakeWordsTool(),
             SetVolumePreferenceTool(), SetProcessingScopeTool(),
+            SetThinkCueTool(),
             ReportSettingsTool(), SleepQuietTool(),
             QuietHoursTool(), *build_mode_tools()]
 

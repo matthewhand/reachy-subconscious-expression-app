@@ -84,6 +84,16 @@ def current() -> str:
     return v if v in SCOPES else DEFAULT_SCOPE
 
 
+def normalize(scope: str | None) -> str | None:
+    """``device`` / ``lan`` / ``cloud``, or the live scope for ``current``."""
+    if scope is None:
+        return None
+    v = str(scope).strip().lower()
+    if v == "current":
+        return current()
+    return v if v in SCOPES else None
+
+
 def set_scope(value: Any) -> str:
     """Validate and persist. Returns the stored scope."""
     from . import user_settings

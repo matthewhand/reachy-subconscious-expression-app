@@ -477,6 +477,9 @@ class TurnLatency:
         self.preview: str = ""
         self.diarize_speaker: Optional[int] = None
         self.diarize_age_ms: Optional[int] = None
+        self.cue_start_s: Optional[float] = None
+        self.filler_played_s: Optional[float] = None
+        self.first_audio_s: Optional[float] = None
 
     def note_diarize(self, speaker_id: int | None, age_ms: int | None) -> None:
         if speaker_id is not None:
@@ -533,6 +536,34 @@ class TurnLatency:
             f"{self.llm_ttft_s:.2f}s" if self.llm_ttft_s is not None else "n/a",
             self.stt_backend or "n/a",
         )
+
+    def mark_cue_start(self) -> None:
+        if getattr(self, "cue_start_s", None) is not None:
+            return
+        self.cue_start_s = self._now() - self.t0
+        logger.info(
+            "Local pipeline latency: stage=cue_start elapsed=%.2fs",
+            self.cue_start_s,
+        )
+
+    def mark_filler_played(self) -> None:
+        if getattr(self, "filler_played_s", None) is not None:
+            return
+        self.filler_played_s = self._now() - self.t0
+        logger.info(
+            "Local pipeline latency: stage=filler_played elapsed=%.2fs",
+            self.filler_played_s,
+        )
+
+    def mark_first_audio(self) -> None:
+        if getattr(self, "first_audio_s", None) is not None:
+            return
+        self.first_audio_s = self._now() - self.t0
+        logger.info(
+            "Local pipeline latency: stage=first_audio elapsed=%.2fs",
+            self.first_audio_s,
+        )
+        self.mark_tts_first()
 
     def note_sentence(self, *, synth_ms: float, audio_s: float,
                       engine: str = "", voice: str = "", seed=None) -> None:
@@ -1060,6 +1091,48 @@ class LocalPipelineHandler(ConversationHandler):
         self._ensure_http_client()
         logger.info("Local pipeline HTTP client reset (%s)", why)
 
+    def _arm_think_cue(self) -> None:
+        """Start the thinking cue after an accepted transcript."""
+        try:
+            from ..expression import think_cue as _think_cue
+            if not _think_cue.start(self._turn_lat):
+                return
+            task = getattr(self, "_think_filler_task", None)
+            if task is not None and not task.done():
+                task.cancel()
+            try:
+                self._think_filler_task = asyncio.create_task(
+                    self._think_filler_watch(self._turn_gen))
+            except RuntimeError:
+                self._think_filler_task = None
+        except Exception:
+            logger.debug("think-cue start failed", exc_info=True)
+
+    async def _think_filler_watch(self, gen: int) -> None:
+        try:
+            from ..expression import think_cue as _think_cue
+            await asyncio.sleep(_think_cue.filler_delay_s())
+            if not self._is_current_gen(gen):
+                return
+            _think_cue.maybe_play_filler(lat=self._turn_lat)
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            logger.debug("think-cue filler watch failed", exc_info=True)
+
+    def _stop_think_cue(self, reason: str) -> None:
+        try:
+            from ..expression import think_cue as _think_cue
+            if reason == "first_audio":
+                _think_cue.note_first_audio(self._turn_lat)
+            else:
+                _think_cue.cancel(reason)
+        except Exception:
+            logger.debug("think-cue stop failed", exc_info=True)
+        task = getattr(self, "_think_filler_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+
     def _interrupt_active_turn(self, why: str) -> None:
         """Barge-in: invalidate + cancel the active turn and drop its audio.
 
@@ -1070,6 +1143,7 @@ class LocalPipelineHandler(ConversationHandler):
         self._turn_gen += 1
         self._tts_play_until = 0.0
         self._set_reply_playback(False)
+        self._stop_think_cue("barge-in")
         if barge_signal is not None:
             barge_signal.note_turn_cancelled()
         task = self._current_turn_task
@@ -1317,9 +1391,11 @@ class LocalPipelineHandler(ConversationHandler):
             self._turn_transcribed = True
             await self._respond_to_transcript(transcript, _wrapped=True)
         except asyncio.CancelledError:
+            self._stop_think_cue("cancel")
             logger.debug("Local pipeline: turn processing cancelled.")
             raise
         except Exception as e:
+            self._stop_think_cue("error")
             logger.error("Local pipeline turn processing error: %s", e, exc_info=True)
             await self.output_queue.put(
                 AdditionalOutputs({"role": "assistant", "content": f"[Error: {e}]"})
@@ -1355,6 +1431,7 @@ class LocalPipelineHandler(ConversationHandler):
             except Exception:
                 logger.debug("live diarize label attach failed", exc_info=True)
             logger.info("Local pipeline user transcript chars=%d", len(transcript))
+            self._arm_think_cue()
 
             mark_conversation_activity()
             try:
@@ -1378,10 +1455,12 @@ class LocalPipelineHandler(ConversationHandler):
 
             await self._run_llm_and_tts(transcript)
         except asyncio.CancelledError:
+            self._stop_think_cue("cancel")
             if not _wrapped:
                 logger.debug("Local pipeline: turn processing cancelled.")
             raise
         except Exception as e:
+            self._stop_think_cue("error")
             if _wrapped:
                 raise
             logger.error("Local pipeline turn processing error: %s", e, exc_info=True)
@@ -2497,6 +2576,7 @@ class LocalPipelineHandler(ConversationHandler):
         try:
             if self._turn_lat is not None:
                 self._turn_lat.mark_tts_first()
+            self._stop_think_cue("first_audio")
             now = self._now()
             base = max(getattr(self, "_tts_play_until", 0.0), now)
             self._tts_play_until = base + n_samples / float(sample_rate or self.SAMPLE_RATE)
@@ -2517,6 +2597,7 @@ class LocalPipelineHandler(ConversationHandler):
             self.conversation_history.append({"role": "user", "content": text})
             self._turn_audio, self._turn_stats, self._turn_transcribed = None, None, True
             self._begin_turn_latency()
+            self._arm_think_cue()
             self._current_turn_task = asyncio.create_task(self._wrap_coroutine_safe(self._run_llm_and_tts(text)))
         else:
             self.conversation_history.append({"role": "system", "content": text})

@@ -29,6 +29,14 @@ def test_default_is_cloud():
     assert us.get(ps.SETTING_KEY) is None
 
 
+def test_normalize_current_and_unknown():
+    ps.set_scope("lan")
+    assert ps.normalize("device") == "device"
+    assert ps.normalize("CURRENT") == "lan"
+    assert ps.normalize(None) is None
+    assert ps.normalize("mars") is None
+
+
 def test_live_switch_without_restart():
     assert ps.current() == "cloud"
     assert ps.set_scope("device") == "device"
