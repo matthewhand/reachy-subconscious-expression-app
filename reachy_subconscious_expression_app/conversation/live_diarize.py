@@ -83,8 +83,20 @@ def discovery_url() -> str | None:
     return raw or None
 
 
-def enabled() -> bool:
+def diarize_enabled() -> bool:
+    """May the live NeMo sidecar run?
+
+    Today this is the env flag only (``REACHY_DIARIZE_DISCOVERY_URL`` set).
+    A later ``processing_scope`` resolver should AND this — device scope
+    must stay off even if the URL is set. Do not import processing_scope
+    here yet; every stage already asks this one function.
+    """
     return discovery_url() is not None
+
+
+def enabled() -> bool:
+    """Alias of :func:`diarize_enabled`."""
+    return diarize_enabled()
 
 
 def parse_speaker_tag(text: str) -> tuple[int | None, str]:
@@ -652,7 +664,7 @@ def is_streaming_allowed() -> bool:
 def feed(chunk: bytes) -> None:
     """Pipeline tee. Never raises; no-op when the feature is off or asleep."""
     try:
-        if not enabled():
+        if not diarize_enabled():
             return
         get_client().feed(chunk)
     except Exception:
@@ -666,7 +678,7 @@ def latest_final() -> DiarizeUtterance | None:
 def label_user_turn(moss_text: str) -> tuple[str, dict[str, Any]]:
     """Attach a session speaker label to moss STT text. Never waits."""
     try:
-        if not enabled():
+        if not diarize_enabled():
             return moss_text, {
                 "speaker_id": None,
                 "timestamp": None,
@@ -691,7 +703,7 @@ async def start_for_conversation() -> None:
     try:
         client = get_client()
         client.allow()
-        if not enabled():
+        if not diarize_enabled():
             return
         await client.ensure_running()
     except Exception:

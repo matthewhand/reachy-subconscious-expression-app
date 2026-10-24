@@ -856,7 +856,7 @@ class LocalPipelineHandler(ConversationHandler):
             await live_diarize.start_for_conversation()
             logger.info(
                 "Local pipeline live diarize: enabled=%s",
-                live_diarize.enabled(),
+                live_diarize.diarize_enabled(),
             )
         except Exception:
             logger.debug("live diarize start failed", exc_info=True)
@@ -1337,7 +1337,7 @@ class LocalPipelineHandler(ConversationHandler):
                 return
             try:
                 from . import live_diarize
-                if live_diarize.enabled():
+                if live_diarize.diarize_enabled():
                     labeled, dmeta = live_diarize.label_user_turn(transcript)
                     logger.info(
                         "Local pipeline diarize: used=%s speaker=%s "

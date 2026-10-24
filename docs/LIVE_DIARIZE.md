@@ -4,7 +4,10 @@ Env-gated sidecar so Reachy can notice when more than one person is talking.
 Verified for **2- and 3-speaker** audio only — do not claim more.
 
 Unset `REACHY_DIARIZE_DISCOVERY_URL` leaves the feature **off**. Moss STT,
-turn timing, and mic behaviour are unchanged.
+turn timing, and mic behaviour are unchanged. Every stage asks
+`live_diarize.diarize_enabled()` (the env flag today). A later
+`processing_scope` resolver can AND that function — do not scatter extra
+ifs.
 
 ## Enable
 

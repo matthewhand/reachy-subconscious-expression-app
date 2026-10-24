@@ -47,6 +47,7 @@ def isolate(monkeypatch):
 
 def test_unset_env_is_off_no_behaviour(isolate, monkeypatch):
     monkeypatch.delenv(ld.DISCOVERY_ENV, raising=False)
+    assert ld.diarize_enabled() is False
     assert ld.enabled() is False
     assert ld.discovery_url() is None
     ld.feed(b"\x00" * 640)
@@ -54,6 +55,15 @@ def test_unset_env_is_off_no_behaviour(isolate, monkeypatch):
     labeled, meta = ld.label_user_turn("hello")
     assert labeled == "hello"
     assert meta["used"] is False
+
+
+def test_diarize_enabled_reads_env_flag(isolate, monkeypatch):
+    monkeypatch.delenv(ld.DISCOVERY_ENV, raising=False)
+    assert ld.diarize_enabled() is False
+    monkeypatch.setenv(ld.DISCOVERY_ENV, "http://diarize-host.example:7861/connect")
+    assert ld.diarize_enabled() is True
+    monkeypatch.delenv(ld.DISCOVERY_ENV, raising=False)
+    assert ld.diarize_enabled() is False
 
 
 @pytest.mark.asyncio
