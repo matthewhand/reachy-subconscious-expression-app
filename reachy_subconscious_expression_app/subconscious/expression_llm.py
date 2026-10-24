@@ -100,6 +100,21 @@ def _non_cloud_expression(history: list[dict], prompt: str):
 _CLOUD_EXPRESSION = object()
 
 
+def _expression_scope_result(history: list[dict], prompt: str):
+    """LAN/device desire, ``_CLOUD_EXPRESSION``, or None. Never fail-open."""
+    try:
+        return _non_cloud_expression(history, prompt)
+    except Exception:
+        log.exception("expression LLM scope check failed; fail-closed")
+        try:
+            from ..core.processing_scope import current
+            if current() == "cloud":
+                return _CLOUD_EXPRESSION
+        except Exception:
+            pass
+        return None
+
+
 def openai_compat_expression(
     history: list[dict],
     prompt: str,
@@ -167,17 +182,7 @@ def hf_llm(
 
     Returns None on any failure (network, parse, validation) — caller swallows.
     """
-    try:
-        scoped = _non_cloud_expression(history, prompt)
-    except Exception:
-        log.exception("expression LLM scope check failed; fail-closed")
-        try:
-            from ..core.processing_scope import current
-            if current() != "cloud":
-                return None
-        except Exception:
-            return None
-        scoped = _CLOUD_EXPRESSION
+    scoped = _expression_scope_result(history, prompt)
     if scoped is not _CLOUD_EXPRESSION:
         return scoped
     try:
@@ -237,17 +242,7 @@ def _call_instructor_hf(
     Uses `llm_models.analysis_client(model=model, timeout_s=timeout_s)`.
     Catches all exceptions, logs a warning, and returns None cleanly.
     """
-    try:
-        scoped = _non_cloud_expression(history or [], prompt)
-    except Exception:
-        log.exception("expression LLM scope check failed; fail-closed")
-        try:
-            from ..core.processing_scope import current
-            if current() != "cloud":
-                return None
-        except Exception:
-            return None
-        scoped = _CLOUD_EXPRESSION
+    scoped = _expression_scope_result(history or [], prompt)
     if scoped is not _CLOUD_EXPRESSION:
         return scoped
     from ..llm import llm_models
@@ -283,17 +278,7 @@ def instructor_llm(
 
     Returns None on any failure (network, validation) — caller swallows.
     """
-    try:
-        scoped = _non_cloud_expression(history, prompt)
-    except Exception:
-        log.exception("expression LLM scope check failed; fail-closed")
-        try:
-            from ..core.processing_scope import current
-            if current() != "cloud":
-                return None
-        except Exception:
-            return None
-        scoped = _CLOUD_EXPRESSION
+    scoped = _expression_scope_result(history, prompt)
     if scoped is not _CLOUD_EXPRESSION:
         return scoped
     # Constrain the model to the actual primitive registry: pass the valid

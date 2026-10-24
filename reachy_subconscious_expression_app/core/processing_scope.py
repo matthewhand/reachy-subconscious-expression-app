@@ -101,6 +101,7 @@ _CLOUD_HOST_MARKERS = (
 
 DEVICE_CHAT_LINE = "I can't chat offline on this robot yet."
 LAN_CHAT_LINE = "I can't use a cloud chat model while I'm set to LAN only."
+CLOUD_CHAT_LINE = "I can't chat right now."
 
 _said_unavailable = False
 _device_chat_depth = 0
@@ -377,7 +378,12 @@ def format_chat_targets(targets: Iterable[Any]) -> str:
 
 def chat_unavailable_line() -> str:
     """Spoken line when chat cannot run. Does not call ``chat_targets``."""
-    return DEVICE_CHAT_LINE if current() == "device" else LAN_CHAT_LINE
+    scope = current()
+    if scope == "device":
+        return DEVICE_CHAT_LINE
+    if scope == "cloud":
+        return CLOUD_CHAT_LINE
+    return LAN_CHAT_LINE
 
 
 def proxy_key_env_name() -> str:

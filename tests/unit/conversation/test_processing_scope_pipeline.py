@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import socket
@@ -574,6 +575,65 @@ async def test_guard_refuses_lan_destination_with_groq_model(lp, monkeypatch, ca
     assert ok is False
     assert "groq-gpt-oss-120b" in caplog.text
     assert "scope=lan" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_finish_tts_worker_reraises_cancelled(lp):
+    h = _handler(lp)
+    started = asyncio.Event()
+
+    async def hang():
+        started.set()
+        await asyncio.sleep(3600)
+
+    task = asyncio.create_task(hang())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await h._finish_tts_worker(asyncio.Queue(), task)
+
+
+@pytest.mark.asyncio
+async def test_guard_refuse_clears_deferred_mode_writes(lp, monkeypatch):
+    from reachy_subconscious_expression_app.conscious import conv_mode_tool as mt
+
+    ps.set_scope("lan")
+    monkeypatch.setenv("REACHY_LAN_LLM_MODELS", "bonsai-local")
+    monkeypatch.setenv("REACHY_DEVICE_LLM_MODEL", "qwen3-0.6b")
+
+    def planted():
+        return [ps.ServiceTarget(
+            "chat_llm", "lan",
+            "http://litellm.local:8000/v1/chat/completions",
+            "groq-gpt-oss-120b",
+        )]
+
+    monkeypatch.setattr(ps, "chat_targets", planted)
+    flags = []
+    real = mt.defer_mode_writes
+
+    def spy(on):
+        flags.append(bool(on))
+        return real(on)
+
+    monkeypatch.setattr(mt, "defer_mode_writes", spy)
+    h = _handler(lp)
+    h._http_client = type("R", (), {"is_closed": False, "stream": lambda *a, **k: (_ for _ in ()).throw(AssertionError("no POST"))})()
+
+    async def spy_tts(sentence, gen=None, target=None):
+        return None
+
+    h._stream_tts_sentence = spy_tts
+    h._stream_tts_to = spy_tts
+    assert await h._run_llm_and_tts("hello there friend") is False
+    assert False in flags
+
+
+def test_is_last_model_try_empty_is_false(lp):
+    assert lp.is_last_model_try([], "groq-gpt-oss-120b") is False
+    assert lp.is_last_model_try(["bonsai-local"], "bonsai-local") is True
+    assert lp.is_last_model_try(["bonsai-local", "qwen3-0.6b"], "qwen3-0.6b") is True
+    assert lp.is_last_model_try(["bonsai-local", "qwen3-0.6b"], "bonsai-local") is False
 
 
 @pytest.mark.asyncio

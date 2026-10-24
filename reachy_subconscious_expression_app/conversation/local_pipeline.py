@@ -45,6 +45,12 @@ from ..tts.network_config import normalize_tts_model, speech_url
 from ..tts.speech_target import F5Health, SpeechTarget, speech_targets
 from ..wakewords import pipeline_map
 
+
+def is_last_model_try(models_to_try: list, model_candidate: str | None) -> bool:
+    """True when ``model_candidate`` is the last name in the try list."""
+    return bool(models_to_try) and model_candidate == models_to_try[-1]
+
+
 try:
     from reachy_subconscious_expression_app.conscious.conv_activity import mark_conversation_activity
 except Exception:
@@ -1893,7 +1899,9 @@ class LocalPipelineHandler(ConversationHandler):
             tts_task.cancel()
         try:
             await tts_task
-        except (asyncio.CancelledError, Exception):
+        except asyncio.CancelledError:
+            raise
+        except Exception:
             pass
 
     async def _speak_chat_unavailable(self) -> None:
@@ -2442,7 +2450,10 @@ class LocalPipelineHandler(ConversationHandler):
                       except (httpx.HTTPError, RuntimeError) as e:
                           if self._turn_lat is not None:
                               self._turn_lat.retry += 1
-                          if assistant_tokens or (attempt == max_attempts and model_candidate == models_to_try[-1]):
+                          if assistant_tokens or (
+                              attempt == max_attempts
+                              and is_last_model_try(models_to_try, model_candidate)
+                          ):
                               raise
                           logger.warning(
                               "Local pipeline LLM (%s) attempt %d/%d failed: %s; retrying...",

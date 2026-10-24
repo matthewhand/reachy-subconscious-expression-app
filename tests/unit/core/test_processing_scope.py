@@ -175,6 +175,17 @@ def test_vision_request_allowed_honours_scope(monkeypatch):
     assert ps.vision_request_allowed("https://api.openai.com/v1", "gpt-4o-mini") is True
 
 
+def test_chat_unavailable_line_matches_scope():
+    ps.set_scope("device")
+    assert ps.chat_unavailable_line() == ps.DEVICE_CHAT_LINE
+    ps.set_scope("lan")
+    assert ps.chat_unavailable_line() == ps.LAN_CHAT_LINE
+    ps.set_scope("cloud")
+    line = ps.chat_unavailable_line()
+    assert line == ps.CLOUD_CHAT_LINE
+    assert "lan" not in line.lower()
+
+
 def test_unavailable_line_once():
     ps.set_scope("device")
     first = ps.consume_unavailable_line()
