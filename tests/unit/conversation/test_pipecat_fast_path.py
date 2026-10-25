@@ -577,6 +577,44 @@ async def test_pump_marks_unavailable_when_connection_drops(lp, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_pump_does_not_reconnect_or_sleep_after_local_close(lp, monkeypatch):
+    """A close we initiated (boot probe / hang-up) is not a drop."""
+    class _Client:
+        ready = False
+        _closed = True
+        state = "closed"
+        reconnects = 0
+
+        async def take_remote_pcm(self, timeout=0.1):
+            return None
+
+        async def reconnect_after_drop(self):
+            self.reconnects += 1
+            return False
+
+        async def wait_until_ready(self, timeout=None):
+            return False
+
+    client = _Client()
+    monkeypatch.setattr(
+        "reachy_subconscious_expression_app.conversation.pipecat_client.get_client",
+        lambda: client,
+    )
+    h = _handler(lp)
+    h._running = True
+    h._voice_session = vm.VoiceSession(
+        mode=vm.MODE_PIPECAT, path="pipecat", speak=None, fail_closed=False,
+    )
+    import asyncio
+    await asyncio.wait_for(h._pump_pipecat_playback(), timeout=0.5)
+    assert client.reconnects == 0
+    assert h._voice_session.path == "pipecat"
+    from reachy_subconscious_expression_app.core import live_contracts as lc
+    req = lc.guardian_request_file()
+    assert (not req.exists()) or lc.VERB_SLEEP not in req.read_text()
+
+
+@pytest.mark.asyncio
 async def test_pump_reconnects_after_drop_without_leaving_pipecat(lp, monkeypatch):
     import asyncio
 

@@ -682,6 +682,64 @@ async def test_ice_disconnected_notes_drop():
     assert client.state == "disconnected"
 
 
+@pytest.mark.asyncio
+async def test_initiated_close_does_not_classify_peer_closed_as_drop(caplog):
+    """Boot/hang-up close fires ICE closed; that is not a media drop."""
+    client = pc.PipecatClient()
+    client._closed = False
+    client._ready = True
+    client._set_state("connected")
+    peer = _OfferPC()
+    client._bind_peer_state_logs(peer)
+    client.request_close()
+    with caplog.at_level(logging.INFO, logger=pc.logger.name):
+        peer.connectionState = "closed"
+        peer._handlers["connectionstatechange"]()
+        peer.iceConnectionState = "closed"
+        peer._handlers["iceconnectionstatechange"]()
+    assert client._closed is True
+    assert client.state == "closed"
+    assert client.ready is False
+    assert "media drop" not in caplog.text.lower()
+    assert not any(
+        r.levelno >= logging.ERROR and "media drop" in r.getMessage().lower()
+        for r in caplog.records
+    )
+    text = caplog.text.lower()
+    assert "close" in text
+    assert any(r.levelno == logging.INFO for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_note_drop_is_ignored_after_local_close(caplog):
+    client = pc.PipecatClient()
+    client._closed = False
+    client._ready = True
+    client._set_state("connected")
+    client.request_close()
+    with caplog.at_level(logging.INFO, logger=pc.logger.name):
+        client.note_drop("connectionState=closed")
+    assert client.state == "closed"
+    assert client._closed is True
+    assert "media drop" not in caplog.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_remote_closed_without_local_close_is_still_a_drop(caplog):
+    client = pc.PipecatClient()
+    client._closed = False
+    client._ready = True
+    client._set_state("connected")
+    peer = _OfferPC()
+    client._bind_peer_state_logs(peer)
+    with caplog.at_level(logging.ERROR, logger=pc.logger.name):
+        peer.connectionState = "closed"
+        peer._handlers["connectionstatechange"]()
+    assert client._closed is False
+    assert client.state == "disconnected"
+    assert "media drop" in caplog.text.lower()
+
+
 def test_should_request_sleep_after_drop_writes_sleep_verb():
     from reachy_subconscious_expression_app.core import live_contracts as lc
 
