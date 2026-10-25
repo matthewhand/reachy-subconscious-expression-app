@@ -1668,6 +1668,15 @@ class LocalPipelineHandler(ConversationHandler):
                         "pump stopping without reconnect or sleep"
                     )
                     break
+                drops += 1
+                if drops > max_drops:
+                    logger.error(
+                        "pipecat client: drop %s this chat exceeds max %s; "
+                        "giving up and sleeping",
+                        drops, max_drops,
+                    )
+                    await self._abandon_dead_pipecat("pipecat connection keeps dropping")
+                    break
                 recovered = False
                 reconnect = getattr(client, "reconnect_after_drop", None)
                 if callable(reconnect):
@@ -1677,19 +1686,11 @@ class LocalPipelineHandler(ConversationHandler):
                         logger.exception("pipecat reconnect after drop failed")
                         recovered = False
                 if recovered:
-                    drops += 1
-                    if drops <= max_drops:
-                        logger.error(
-                            "pipecat client: reconnected after drop (%s/%s this chat)",
-                            drops, max_drops,
-                        )
-                        continue
                     logger.error(
-                        "pipecat client: %s drops this chat; giving up and sleeping",
-                        drops,
+                        "pipecat client: reconnected after drop (%s/%s this chat)",
+                        drops, max_drops,
                     )
-                    await self._abandon_dead_pipecat("pipecat connection keeps dropping")
-                    break
+                    continue
                 await self._abandon_dead_pipecat("pipecat connection dropped")
                 break
             item = await client.take_remote_pcm(timeout=0.1)
