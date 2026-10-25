@@ -5,9 +5,12 @@ is allowed by processing_scope. Handshake:
 
 1. GET /status — require ``webrtc``
 2. POST /start {transport: webrtc, body: {voice_mode, persona, …}}
-3. createOffer (aiortc)
-4. POST /api/offer {sdp, type, request_data}
-5. PATCH /api/offer {pc_id, candidates}
+3. createDataChannel("chat", ordered=True) — Pipecat SmallWebRTC label
+4. createOffer (aiortc); SDP must include ``m=application``
+5. setLocalDescription; send once a host ICE candidate is in (trickle
+   the rest). Do not wait for a full STUN gather on a LAN.
+6. POST /api/offer {sdp, type, request_data}
+7. PATCH /api/offer {pc_id, candidates}
 
 Do not install ``pipecat-ai`` on the robot. ``aiortc`` is the optional
 ``[webrtc]`` extra.
@@ -28,6 +31,158 @@ from . import pipecat_transport as pt
 from . import voice_mode as vm
 
 logger = logging.getLogger(__name__)
+
+# Official @pipecat-ai/small-webrtc-transport JS client:
+#   this.dc = this.createDataChannel("chat", { ordered: true })
+# The server listens on pc.on("datachannel") and does not filter by
+# label; matching the client label/ordering keeps SCTP/RTVI aligned.
+DATA_CHANNEL_LABEL = "chat"
+DATA_CHANNEL_ORDERED = True
+DEFAULT_ICE_GATHER_TIMEOUT_S = 0.8
+DATA_CHANNEL_PING_S = 1.0
+
+
+class DataChannelFailed(RuntimeError):
+    """Peer could not create the SmallWebRTC data channel."""
+
+
+def sdp_has_application_mline(sdp: str) -> bool:
+    """True when the SDP negotiates a data-channel (SCTP) m-line."""
+    for line in (sdp or "").splitlines():
+        if line.startswith("m=application"):
+            return True
+    return False
+
+
+def _has_host_ice(candidates: list[dict[str, Any]]) -> bool:
+    for item in candidates:
+        cand = str(item.get("candidate") or "")
+        if " typ host" in f" {cand} ":
+            return True
+        if cand.rstrip().endswith("typ host"):
+            return True
+    return False
+
+
+def attach_data_channel(pc: Any, *, on_open: Any | None = None) -> Any:
+    """Create the Pipecat ``chat`` data channel *before* ``createOffer``.
+
+    Raises ``DataChannelFailed`` if the peer cannot create the channel.
+    Open/close/message log at debug; errors are logged at ERROR.
+    """
+    create = getattr(pc, "createDataChannel", None)
+    if not callable(create):
+        raise DataChannelFailed("peer connection has no createDataChannel")
+    try:
+        channel = create(DATA_CHANNEL_LABEL, ordered=DATA_CHANNEL_ORDERED)
+    except TypeError:
+        try:
+            channel = create(DATA_CHANNEL_LABEL)
+        except Exception as exc:
+            raise DataChannelFailed(str(exc)) from exc
+    except Exception as exc:
+        raise DataChannelFailed(str(exc)) from exc
+    if channel is None:
+        raise DataChannelFailed("createDataChannel returned None")
+    _bind_data_channel_events(channel, on_open=on_open)
+    return channel
+
+
+def _bind_data_channel_events(channel: Any, *, on_open: Any | None = None) -> None:
+    on = getattr(channel, "on", None)
+    if on is None:
+        return
+
+    @channel.on("open")
+    def _on_open(*_a: Any) -> None:
+        logger.debug("pipecat client: data channel open")
+        if on_open is not None:
+            try:
+                on_open()
+            except Exception:
+                logger.error(
+                    "pipecat client: data channel open handler failed",
+                    exc_info=True,
+                )
+
+    @channel.on("close")
+    def _on_close(*_a: Any) -> None:
+        logger.debug("pipecat client: data channel closed")
+
+    @channel.on("message")
+    def _on_message(message: Any = None, *_a: Any) -> None:
+        logger.debug("pipecat client: data channel message")
+
+    @channel.on("error")
+    def _on_error(err: Any = None, *_a: Any) -> None:
+        logger.error("pipecat client: data channel error: %s", err)
+
+
+async def apply_local_offer(
+    pc: Any,
+    offer: Any,
+    *,
+    ice_candidates: list[dict[str, Any]],
+    gather_timeout_s: float | None = None,
+) -> None:
+    """Apply the local offer without blocking on a full ICE gather.
+
+    aiortc's ``setLocalDescription`` waits for every gatherer (STUN/mDNS
+    can stall ~5 s on a multi-homed LAN host). Browsers trickle: they
+    send once host candidates exist. If ``localDescription`` is already
+    set and a host candidate has arrived, return and let the rest PATCH.
+    """
+    setter = getattr(pc, "setLocalDescription", None)
+    if setter is None:
+        raise RuntimeError("peer connection has no setLocalDescription")
+    timeout = (
+        DEFAULT_ICE_GATHER_TIMEOUT_S
+        if gather_timeout_s is None
+        else float(gather_timeout_s)
+    )
+    t0 = time.monotonic()
+    task = asyncio.ensure_future(setter(offer))
+    try:
+        setattr(pc, "_ice_gather_task", task)
+    except Exception:
+        pass
+
+    def _consume(done: asyncio.Future[Any]) -> None:
+        try:
+            done.exception()
+        except (asyncio.CancelledError, asyncio.InvalidStateError):
+            return
+
+    task.add_done_callback(_consume)
+    deadline = t0 + max(0.0, timeout)
+    while not task.done():
+        if getattr(pc, "localDescription", None) is not None and _has_host_ice(
+            ice_candidates
+        ):
+            logger.debug(
+                "pipecat client: host ICE ready in %.3fs; remaining candidates trickle",
+                time.monotonic() - t0,
+            )
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=min(0.05, remaining))
+        except asyncio.TimeoutError:
+            continue
+    if task.done():
+        await task
+        logger.debug(
+            "pipecat client: ICE local description ready in %.3fs",
+            time.monotonic() - t0,
+        )
+        return
+    logger.debug(
+        "pipecat client: ICE gather still running after %.2fs; waiting for local SDP",
+        timeout,
+    )
+    await task
 
 
 def aiortc_available() -> bool:
@@ -225,6 +380,8 @@ class PipecatClient:
         self._audio: asyncio.Queue[bytes] | None = None
         self._remote: asyncio.Queue[tuple[int, bytes]] | None = None
         self._stop = asyncio.Event()
+        self._dc: Any = None
+        self._dc_ping_task: asyncio.Task[None] | None = None
         self.session_id: str | None = None
         self.pc_id: str | None = None
 
@@ -333,10 +490,59 @@ class PipecatClient:
             except Exception:
                 return
 
+    def _start_data_channel_ping(self, channel: Any) -> None:
+        if self._dc_ping_task is not None and not self._dc_ping_task.done():
+            return
+        sender = getattr(channel, "send", None)
+        if sender is None:
+            return
+
+        async def _ping() -> None:
+            while not self._closed:
+                try:
+                    state = getattr(channel, "readyState", "open")
+                    if state == "open":
+                        sender(f"ping: {int(time.time() * 1000)}")
+                except Exception:
+                    logger.error(
+                        "pipecat client: data channel ping failed",
+                        exc_info=True,
+                    )
+                    return
+                try:
+                    await asyncio.wait_for(self._stop.wait(), timeout=DATA_CHANNEL_PING_S)
+                    return
+                except asyncio.TimeoutError:
+                    continue
+
+        try:
+            self._dc_ping_task = asyncio.get_running_loop().create_task(
+                _ping(), name="pipecat-dc-ping",
+            )
+        except Exception:
+            logger.error("pipecat client: data channel ping task failed", exc_info=True)
+
     async def close(self) -> None:
         self._closed = True
         self._ready = False
         self._stop.set()
+        ping = self._dc_ping_task
+        self._dc_ping_task = None
+        if ping is not None and not ping.done():
+            ping.cancel()
+            try:
+                await ping
+            except (asyncio.CancelledError, Exception):
+                pass
+        dc = self._dc
+        self._dc = None
+        if dc is not None:
+            closer = getattr(dc, "close", None)
+            if closer is not None:
+                try:
+                    closer()
+                except Exception:
+                    pass
         pc = self._pc
         self._pc = None
         if pc is not None:
@@ -463,9 +669,23 @@ class PipecatClient:
                 except Exception:
                     logger.debug("pipecat client: mic track skipped", exc_info=True)
 
+            try:
+                self._dc = attach_data_channel(
+                    pc,
+                    on_open=lambda: self._start_data_channel_ping(self._dc),
+                )
+            except DataChannelFailed as exc:
+                logger.error("pipecat client: data channel failed: %s", exc)
+                self._dc = None
+
             offer = await pc.createOffer()
-            await pc.setLocalDescription(offer)
+            await apply_local_offer(pc, offer, ice_candidates=ice_candidates)
             offer_sdp = getattr(pc.localDescription, "sdp", None) or getattr(offer, "sdp")
+            if not sdp_has_application_mline(str(offer_sdp or "")):
+                logger.error(
+                    "pipecat client: offer SDP has no m=application "
+                    "(data channel missing from negotiate)"
+                )
             offer_path = (
                 f"sessions/{self.session_id}/api/offer"
                 if self.session_id else "api/offer"
