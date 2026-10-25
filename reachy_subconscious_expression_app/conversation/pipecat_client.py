@@ -75,11 +75,6 @@ def attach_data_channel(pc: Any, *, on_open: Any | None = None) -> Any:
         raise DataChannelFailed("peer connection has no createDataChannel")
     try:
         channel = create(DATA_CHANNEL_LABEL, ordered=DATA_CHANNEL_ORDERED)
-    except TypeError:
-        try:
-            channel = create(DATA_CHANNEL_LABEL)
-        except Exception as exc:
-            raise DataChannelFailed(str(exc)) from exc
     except Exception as exc:
         raise DataChannelFailed(str(exc)) from exc
     if channel is None:
@@ -149,9 +144,14 @@ async def apply_local_offer(
 
     def _consume(done: asyncio.Future[Any]) -> None:
         try:
-            done.exception()
+            exc = done.exception()
         except (asyncio.CancelledError, asyncio.InvalidStateError):
             return
+        if exc is not None:
+            logger.error(
+                "pipecat client: setLocalDescription failed after early ICE exit: %s",
+                exc,
+            )
 
     task.add_done_callback(_consume)
     deadline = t0 + max(0.0, timeout)

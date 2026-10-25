@@ -299,8 +299,6 @@ async def test_handshake_uses_status_start_offer(monkeypatch):
 
     monkeypatch.setattr(pc.httpx, "AsyncClient", _Client)
 
-    created = {}
-
     class _FakePC:
         def __init__(self):
             self.localDescription = type("D", (), {"sdp": "v=0", "type": "offer"})()
@@ -761,6 +759,21 @@ def test_attach_data_channel_raises_when_create_fails():
         pc.attach_data_channel(_Broken())
 
 
+def test_attach_data_channel_type_error_is_not_retried():
+    """Any TypeError from createDataChannel is a failure, not a silent retry."""
+    calls: list[tuple] = []
+
+    class _Broken:
+        def createDataChannel(self, *a, **k):
+            calls.append((a, k))
+            raise TypeError("internal type bug")
+
+    with pytest.raises(pc.DataChannelFailed, match="internal type bug"):
+        pc.attach_data_channel(_Broken())
+    assert len(calls) == 1
+    assert calls[0][1].get("ordered") is True
+
+
 @pytest.mark.asyncio
 async def test_offer_sdp_contains_application_section(monkeypatch):
     monkeypatch.setenv(vm.ENABLE_ENV, "1")
@@ -894,6 +907,48 @@ async def test_ice_apply_proceeds_once_host_candidate_is_ready():
             await leftover
         except (asyncio.CancelledError, Exception):
             pass
+
+
+@pytest.mark.asyncio
+async def test_late_set_local_failure_after_host_ice_is_logged(caplog):
+    import asyncio
+
+    class _FailLater(_OfferPC):
+        async def setLocalDescription(self, desc):
+            self.localDescription = desc
+            handler = self._handlers.get("icecandidate")
+            if handler is not None:
+                cand = type("C", (), {
+                    "candidate": "candidate:1 1 UDP 2130706431 127.0.0.1 9 typ host",
+                    "sdpMid": "0",
+                    "sdpMLineIndex": 0,
+                })()
+                maybe = handler(cand)
+                if hasattr(maybe, "__await__"):
+                    await maybe
+            await asyncio.sleep(0.2)
+            raise RuntimeError("gather exploded")
+
+    peer = _FailLater()
+    ice: list[dict] = []
+
+    @peer.on("icecandidate")
+    def _on_ice(candidate):
+        payload = pc.ice_candidate_dict(candidate)
+        if payload:
+            ice.append(payload)
+
+    with caplog.at_level(logging.ERROR, logger=pc.logger.name):
+        await pc.apply_local_offer(peer, peer.localDescription, ice_candidates=ice)
+        leftover = getattr(peer, "_ice_gather_task", None)
+        if leftover is not None:
+            try:
+                await leftover
+            except Exception:
+                pass
+    text = caplog.text.lower()
+    assert "setlocaldescription" in text or "early ice" in text
+    assert "gather exploded" in text
 
 
 @pytest.mark.asyncio
