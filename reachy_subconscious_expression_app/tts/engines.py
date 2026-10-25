@@ -53,6 +53,12 @@ def _checksum(text: str, extra: str = "") -> str:
     return hashlib.sha256((text + "|" + extra).encode()).hexdigest()[:16]
 
 
+def _prepare_tts_text(text: str) -> str:
+    """Single choke: every engine synth sees sanitised speech text."""
+    from .speech_text import prepare_speech_text
+    return prepare_speech_text(text)
+
+
 # ---------- bounded WAV cache (M24 bug10) ---------------------------------
 #
 # Every engine writes its synthesized WAV into _out_dir() (/dev/shm/reachy_tts
@@ -308,6 +314,9 @@ class EspeakEngine:
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         out = _out_dir() / f"espeak-{_checksum(text, voice or '')}.wav"
         if out.exists():
             return out
@@ -375,6 +384,9 @@ class PiperEngine:
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         vid = voice or DEFAULT_PIPER_VOICE
         v = self._load_voice(vid)
         if v is None:
@@ -421,6 +433,9 @@ class SupertonicEngine:
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         vname = voice or DEFAULT_SUPERTONIC_VOICE
         tts = self._load()
         if tts is None:
@@ -585,6 +600,9 @@ class NetworkTTSEngine:
 
     def synthesize_to_wav(self, text: str, voice: str | None = None,
                           instructions: str | None = None) -> Path | None:
+        text = _prepare_tts_text(text)
+        if not text:
+            return None
         if not self.is_available():
             return None
         # Speak-time resolution (M93): fresh .env beats the stale unit-start
@@ -835,6 +853,7 @@ def speak(text: str, *, engine: str | None = None, voice: str | None = None,
     when disabled this is a silent no-op so announcements never talk over /
     mismatch the conversation agent's own voice.
     """
+    text = _prepare_tts_text(text)
     if not text:
         return False
     try:

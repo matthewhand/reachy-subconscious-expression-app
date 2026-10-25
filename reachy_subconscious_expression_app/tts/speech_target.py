@@ -67,6 +67,9 @@ class SpeechTarget:
         return h
 
     def payload(self, sentence: str, instructions: str | None = None) -> dict[str, Any]:
+        from .speech_text import prepare_speech_text
+        # Already-clean sentences must not wipe the emoji side channel.
+        sentence = prepare_speech_text(sentence, publish=False)
         if self.provider == TTS_F5:
             body: dict[str, Any] = {"input": sentence, "voice": self.voice}
             if self.speed:
