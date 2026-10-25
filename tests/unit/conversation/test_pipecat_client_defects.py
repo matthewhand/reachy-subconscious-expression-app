@@ -590,8 +590,8 @@ async def test_ice_and_data_channel_state_changes_log_info(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
-async def test_mic_recv_returns_immediately_when_queue_empty():
-    """Load avg ~4.8: send path must not block a 20 ms encoder tick."""
+async def test_mic_recv_is_paced_to_real_time_without_blocking_on_queue():
+    """aiortc does not pace recv(); an unpaced track sent ~5x real time."""
     pytest.importorskip("aiortc")
     import asyncio
 
@@ -600,6 +600,32 @@ async def test_mic_recv_returns_immediately_when_queue_empty():
     frame = await asyncio.wait_for(track.recv(), timeout=0.05)
     assert time.monotonic() - t0 < 0.01
     assert int(getattr(frame, "samples", 0) or 0) == 960
+    for _ in range(10):
+        await asyncio.wait_for(track.recv(), timeout=0.1)
+    elapsed = time.monotonic() - t0
+    assert 0.18 <= elapsed < 0.4  # 10 more frames = 200 ms of audio
+
+
+@pytest.mark.asyncio
+async def test_mic_speech_is_not_interleaved_with_zero_padding():
+    pytest.importorskip("aiortc")
+    import asyncio
+    import numpy as np
+
+    q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
+    track = pc._new_mic_track(q)
+    tone = np.full(480, 1000, dtype=np.int16).tobytes()  # 30 ms @ 16 kHz
+    out = []
+    for i in range(12):
+        if i % 3 != 2:  # 2 chunks per 3 frames = real-time 30 ms chunks
+            q.put_nowait(tone)
+        frame = await track.recv()
+        out.append(frame.to_ndarray().reshape(-1))
+    voiced = [bool(np.all(f == 1000)) for f in out]
+    silent = [bool(np.all(f == 0)) for f in out]
+    assert all(v or s for v, s in zip(voiced, silent))  # never a half-padded frame
+    first = voiced.index(True)
+    assert all(voiced[first + 2:])  # after start-up slack, continuous speech
 
 
 @pytest.mark.asyncio

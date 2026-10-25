@@ -473,48 +473,70 @@ def ice_candidate_dict(candidate: Any) -> dict[str, Any] | None:
     }
 
 
+MIC_RATE = 48000
+MIC_FRAME = 960  # 20 ms @ 48 kHz
+MIC_MAX_PENDING = MIC_RATE // 5  # 200 ms; older mic audio is dropped
+MIC_KEEP_PENDING = MIC_RATE // 10
+MIC_RESYNC_S = 0.2
+
+
 def _new_mic_track(queue: asyncio.Queue[bytes]):
+    """Mic track paced to real time (one 20 ms frame per 20 ms).
+
+    aiortc's sender calls ``recv()`` back to back and does no pacing, so
+    the track must. Never await the mic queue itself (a slow producer must
+    not stall the encoder tick); sleep only until the next frame is due.
+    On underflow send a whole silent frame and keep the partial chunk, so
+    speech is never interleaved with zero padding.
+    """
     from aiortc import MediaStreamTrack
     from av import AudioFrame
     import numpy as np
 
-    class QueuedPcmTrack(MediaStreamTrack):
+    class PacedPcmTrack(MediaStreamTrack):
         kind = "audio"
 
         def __init__(self) -> None:
             super().__init__()
             self._ts = 0
+            self._t0: float | None = None
             self._pending = np.zeros(0, dtype=np.int16)
 
         async def recv(self):
-            # Never await the mic queue: under Pi load a 20 ms wait_for
-            # overruns the encoder tick and the server drops the track.
-            try:
-                chunk = queue.get_nowait()
-            except asyncio.QueueEmpty:
-                chunk = b""
-            if chunk:
+            now = time.monotonic()
+            if self._t0 is None:
+                self._t0 = now
+            else:
+                wait = self._t0 + self._ts / MIC_RATE - now
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                elif wait < -MIC_RESYNC_S:
+                    # Stalled (loop lag): resync the clock instead of bursting.
+                    self._t0 = now - self._ts / MIC_RATE
+            while True:
+                try:
+                    chunk = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
                 samples = np.frombuffer(chunk, dtype=np.int16)
                 if samples.size:
                     self._pending = np.concatenate([
                         self._pending, np.repeat(samples, 3),
                     ])
-            if self._pending.size < 960:
-                need = 960 - int(self._pending.size)
-                self._pending = np.concatenate([
-                    self._pending, np.zeros(need, dtype=np.int16),
-                ])
-            up = self._pending[:960].copy()
-            self._pending = self._pending[960:]
-            if up.size == 0:
-                up = np.zeros(960, dtype=np.int16)
+            if self._pending.size > MIC_MAX_PENDING:
+                self._pending = self._pending[-MIC_KEEP_PENDING:]
+            if self._pending.size >= MIC_FRAME:
+                up = self._pending[:MIC_FRAME].copy()
+                self._pending = self._pending[MIC_FRAME:]
+            else:
+                up = np.zeros(MIC_FRAME, dtype=np.int16)
             frame = AudioFrame.from_ndarray(up.reshape(1, -1), format="s16", layout="mono")
-            frame.sample_rate = 48000
+            frame.sample_rate = MIC_RATE
             frame.pts = self._ts
-            self._ts += up.size
+            self._ts += MIC_FRAME
             return frame
 
-    return QueuedPcmTrack()
+    return PacedPcmTrack()
 
 
 def session_options(*, voice_mode: str, persona: str = "") -> dict[str, str]:
