@@ -1633,12 +1633,24 @@ class LocalPipelineHandler(ConversationHandler):
                 break
             self._touch_voice_path()
             if not client.ready:
+                if getattr(client, "_closed", False):
+                    logger.info(
+                        "pipecat client: local close; pump stopping without "
+                        "reconnect or sleep"
+                    )
+                    break
                 try:
                     ready = await pipecat_client.wait_until_ready()
                 except Exception:
                     ready = False
                 if ready:
                     continue
+                if getattr(client, "_closed", False):
+                    logger.info(
+                        "pipecat client: local close; pump stopping without "
+                        "reconnect or sleep"
+                    )
+                    break
                 recovered = False
                 reconnect = getattr(client, "reconnect_after_drop", None)
                 if callable(reconnect):

@@ -205,6 +205,10 @@ voice_mode=pipecat_fast
       spoken `PIPECAT_DROP_LINE`. **Never** sit in a dead chat. **Never**
       silently fall back to local STT/LLM/TTS. Hang-up /
       `terminate_conv` is wrong here — that leaves wake disarmed.
+      A close **we** initiated (`close` / hang-up / shutdown / the boot
+      probe that opens then closes a session) is not a drop: log INFO,
+      do not reconnect, do not sleep. Remote `closed` / `failed` /
+      `disconnected` while we did not initiate still call `note_drop`.
       Think cue: fail-closed / pipecat_unavailable skip it entirely (no
       spoken filler). A live pipecat path may tilt the head only; that
       cue ends at first remote audio so it never talks over the reply.

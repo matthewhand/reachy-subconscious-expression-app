@@ -776,7 +776,16 @@ class PipecatClient:
         return self._media_gen
 
     def note_drop(self, reason: str) -> None:
-        """Unexpected media/ICE drop. Leaves the client reopenable."""
+        """Unexpected media/ICE drop. Leaves the client reopenable.
+
+        A close we initiated (``close`` / hang-up / shutdown) is not a
+        drop — log INFO and leave the session closed.
+        """
+        if self._closed:
+            logger.info(
+                "pipecat client: local close (%s); not a drop", reason,
+            )
+            return
         logger.error("pipecat client: media drop (%s)", reason)
         self._ready = False
         try:
@@ -797,6 +806,12 @@ class PipecatClient:
             if state == "connected":
                 self._ice_connected = True
             if state in ("failed", "closed", "disconnected"):
+                if self._closed:
+                    logger.info(
+                        "pipecat client: connectionState=%s after local close",
+                        state,
+                    )
+                    return
                 self.note_drop(f"connectionState={state}")
 
         @peer.on("iceconnectionstatechange")
@@ -806,6 +821,12 @@ class PipecatClient:
             if state in ("connected", "completed"):
                 self._ice_connected = True
             if state in ("failed", "closed", "disconnected"):
+                if self._closed:
+                    logger.info(
+                        "pipecat client: iceConnectionState=%s after local close",
+                        state,
+                    )
+                    return
                 self.note_drop(f"iceConnectionState={state}")
 
         @peer.on("icegatheringstatechange")
@@ -829,6 +850,11 @@ class PipecatClient:
             except asyncio.CancelledError:
                 raise
             except Exception:
+                if self._closed or gen != self._media_gen:
+                    logger.info(
+                        "pipecat client: remote track ended after local close"
+                    )
+                    break
                 logger.error("pipecat client: remote track ended", exc_info=True)
                 if gen == self._media_gen:
                     self.note_drop("remote track ended")
