@@ -121,7 +121,7 @@ Selection is **only** the `voice_mode` user setting plus the
 | Value | Meaning | When the dependency is down |
 |---|---|---|
 | `local` (default) | Today's wake-word → `LocalPipelineHandler`. Optional NeMo sidecar unchanged if its env is set. | n/a |
-| `pipecat_fast` | After a wake that opens chat, SmallWebRTC to the Pipecat runner (fast AI path). Opus 48 kHz. Session `body` / `request_data` still carry mode + persona (harmless; the live runner ignores them). | Spoken + logged fallback to `local`. **Cloud egress under lan/device** unless `REACHY_PIPECAT_LAN_ONLY=1`. Never use a diarizer as a stand-in. |
+| `pipecat_fast` | After a wake that opens chat, SmallWebRTC to the Pipecat runner (fast AI path). Opus 48 kHz. Session `body` / `request_data` still carry mode + persona (harmless; the live runner ignores them). The client **awaits ready** (`REACHY_PIPECAT_READY_TIMEOUT_S`, default 5 s) before deciding. | **No fallback by default.** `REACHY_PIPECAT_FALLBACK=none` (unset = none): ERROR log, `voice_path=pipecat_unavailable` on `/routing` and `/state`, do **not** run local STT/LLM/TTS, no spoken line. `REACHY_PIPECAT_FALLBACK=local` (opt-in): speak `PIPECAT_FALLBACK_LINE` once and use local — only on a user-initiated conversation, never while asleep / sleep-locked / e-stopped / quiet hours. **Cloud egress under lan/device** unless `REACHY_PIPECAT_LAN_ONLY=1`. Never use a diarizer as a stand-in. |
 | `diarize` | Speaker-aware session. Uses the **configured** diarizer (`REACHY_DIARIZER`: `moss` now, `nemo` when that sidecar is up). | **Fail visible.** Spoken + logged. Do **not** run ordinary STT (no whisper / tiny.en swap). Do **not** open Pipecat as a substitute. |
 
 Master switches (all default off / unset):
@@ -131,6 +131,8 @@ REACHY_PIPECAT_ENABLED=0
 REACHY_PIPECAT_URL=http://<pipecat-host>:8186
 REACHY_PIPECAT_TRANSPORT=smallwebrtc
 REACHY_PIPECAT_LAN_ONLY=0
+REACHY_PIPECAT_FALLBACK=none
+REACHY_PIPECAT_READY_TIMEOUT_S=5
 REACHY_DIARIZER=moss
 REACHY_DIARIZE_MOSS_MODEL=moss-diarize
 REACHY_DIARIZE_DISCOVERY_URL=http://<diarize-host>:7861/connect
@@ -148,11 +150,29 @@ verifying the server uses LAN-only models). Stages: `pipecat`, `diarize`.
 - Voice: `set_voice_mode` with `mode` ∈ `local` | `pipecat_fast` | `diarize`.
   The model must pick the enum, not parse keywords.
 - Persist: `user_settings.voice_mode` (allow-listed; no URLs or keys).
-- Read-back: `report_settings` includes the live value.
+- Read-back: `report_settings` includes the live value. `/state` and
+  `/routing` (conversation row) expose `voice_path` from the live
+  contract `/tmp/reachy-voice-path.json` (`REACHY_VOICE_PATH_FILE`):
+  `pipecat` / `pipecat_unavailable` / `local` plus `reason`, `updated_at`,
+  and the writer `pid`. The WebUI is a separate process and must not
+  derive the live path from config. The pipeline rewrites the file about
+  every 20 s while a session is live. A live writer pid keeps the
+  snapshot even past `REACHY_VOICE_PATH_STALE_S` (default 60 s), so a
+  conversation longer than 60 s stays `pipecat` / `local`. Missing,
+  corrupt, or dead-pid files do **not** show a bare `unknown`: they
+  show the configured path labelled as configured (`pipecat (configured)`,
+  `diarize (configured)`, or `local (configured)`). Live
+  `pipecat_unavailable` still surfaces as itself (warn on `/routing`).
 - Which diarizer: env `REACHY_DIARIZER` (`moss` \| `nemo`). Not a keyword.
 - Web UI editor is **not** in this phase.
 
 A wake-word still picks the **persona**. `voice_mode` picks the **path**.
+
+`REACHY_WAKEWORD_VOICE_MODES` (e.g. `okay_nabu:pipecat_fast`) maps a wake
+id onto a mode. **At each new conversation** the pipeline clears the
+`set_voice_mode` session override, so the wake-word map wins for that
+turn. `set_voice_mode` still overrides for the rest of the current
+session until the next conversation starts.
 
 ### Fallbacks (do not mix the modes)
 
@@ -161,12 +181,24 @@ voice_mode=local
     → LocalPipelineHandler. Optional live_diarize sidecar if env set.
 
 voice_mode=pipecat_fast
-    → if adapter enabled ∧ URL allowed ∧ (cloud scope
-          ∨ REACHY_PIPECAT_LAN_ONLY) ∧ SmallWebRTC session comes up:
-          Pipecat SmallWebRTC client
-      else:
-          speak PIPECAT_FALLBACK_LINE, log, use local.
-      lan/device without LAN_ONLY = cloud egress, same fallback.
+    → await SmallWebRTC ready (REACHY_PIPECAT_READY_TIMEOUT_S, default 5s).
+      if adapter enabled ∧ URL allowed ∧ (cloud scope
+          ∨ REACHY_PIPECAT_LAN_ONLY ∨ REACHY_PIPECAT_ALLOW_CLOUD)
+          ∧ session becomes ready:
+          Pipecat SmallWebRTC client (voice_path=pipecat)
+      else if REACHY_PIPECAT_FALLBACK=local:
+          speak PIPECAT_FALLBACK_LINE once (only when playback is allowed),
+          log, use local. Never speak while SLEEPING / sleep-locked /
+          e-stopped / quiet hours.
+      else (default REACHY_PIPECAT_FALLBACK=none, including unset):
+          ERROR log with reason, voice_path=pipecat_unavailable on
+          /routing and /state, do not run local STT/LLM/TTS, no spoken line.
+      Subsequent conversations re-check ready (no process-lifetime sticky
+      fallback or sticky unavailable).
+      Think cue: fail-closed / pipecat_unavailable skip it entirely (no
+      spoken filler). A live pipecat path may tilt the head only; that
+      cue ends at first remote audio so it never talks over the reply.
+      lan/device without LAN_ONLY / ALLOW_CLOUD = cloud egress, same rule.
       never require a diarizer because this mode was chosen.
 
 voice_mode=diarize

@@ -18,6 +18,7 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_ALLOW_CLOUD", raising=False)
+    monkeypatch.delenv("REACHY_PIPECAT_READY_TIMEOUT_S", raising=False)
     us._cache["key"] = None
     us._cache["data"] = {}
     pc.reset_for_tests()
@@ -56,6 +57,45 @@ async def test_start_is_noop_when_disabled():
     await pc.start_for_conversation()
     assert pc.get_client().ready is False
     assert pc.get_client().state in ("closed", "disabled")
+
+
+def test_ready_timeout_defaults_to_five_seconds(monkeypatch):
+    assert pc.ready_timeout_s() == 5.0
+    monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "2.5")
+    assert pc.ready_timeout_s() == 2.5
+    monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "nope")
+    assert pc.ready_timeout_s() == 5.0
+    monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "-1")
+    assert pc.ready_timeout_s() == 0.0
+
+
+@pytest.mark.asyncio
+async def test_negative_timeout_means_no_wait():
+    import time
+    t0 = time.monotonic()
+    assert await pc.wait_until_ready(timeout=-1) is False
+    assert time.monotonic() - t0 < 0.2
+
+
+@pytest.mark.asyncio
+async def test_wait_until_ready_returns_true_when_client_becomes_ready(monkeypatch):
+    import asyncio
+
+    client = pc.get_client()
+
+    async def later():
+        await asyncio.sleep(0.05)
+        client._ready = True
+        client._closed = False
+
+    asyncio.get_running_loop().create_task(later())
+    assert await pc.wait_until_ready(timeout=0.5) is True
+
+
+@pytest.mark.asyncio
+async def test_wait_until_ready_times_out_when_never_ready(monkeypatch):
+    monkeypatch.setenv("REACHY_PIPECAT_READY_TIMEOUT_S", "0.05")
+    assert await pc.wait_until_ready() is False
 
 
 @pytest.mark.asyncio

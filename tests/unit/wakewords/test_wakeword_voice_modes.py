@@ -18,13 +18,16 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.delenv(vm.URL_ENV, raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_LAN_ONLY", raising=False)
     monkeypatch.delenv("REACHY_PIPECAT_ALLOW_CLOUD", raising=False)
+    monkeypatch.delenv(vm.FALLBACK_ENV, raising=False)
     monkeypatch.delenv("REACHY_PROCESSING_SCOPE", raising=False)
     us._cache["key"] = None
     us._cache["data"] = {}
     vm.clear_session_override()
+    vm.clear_voice_path()
     ps.reset_unavailable_notice()
     yield
     vm.clear_session_override()
+    vm.clear_voice_path()
     us._cache["key"] = None
     us._cache["data"] = {}
 
@@ -65,8 +68,20 @@ def test_unknown_mode_in_map_is_ignored(monkeypatch):
     assert pm.voice_mode_for("alexa") == vm.MODE_DIARIZE
 
 
-def test_wake_pipecat_unavailable_is_visible_fallback(monkeypatch):
+def test_wake_pipecat_unavailable_fails_closed_by_default(monkeypatch):
     monkeypatch.setenv(pm.WAKEWORD_VOICE_MODES_ENV, "okay_nabu:pipecat_fast")
+    ps.set_scope("lan")
+    session = vm.resolve_session(wake_id="okay_nabu")
+    assert session.mode == vm.MODE_PIPECAT
+    assert session.path == vm.PATH_PIPECAT_UNAVAILABLE
+    assert session.fail_closed is True
+    assert session.speak is None
+    assert vm.voice_path() == vm.PATH_PIPECAT_UNAVAILABLE
+
+
+def test_wake_pipecat_unavailable_uses_local_when_fallback_set(monkeypatch):
+    monkeypatch.setenv(pm.WAKEWORD_VOICE_MODES_ENV, "okay_nabu:pipecat_fast")
+    monkeypatch.setenv(vm.FALLBACK_ENV, "local")
     ps.set_scope("lan")
     session = vm.resolve_session(wake_id="okay_nabu")
     assert session.mode == vm.MODE_PIPECAT

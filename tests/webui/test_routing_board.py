@@ -277,6 +277,51 @@ def test_conversation_corrupt_contract_falls_back(monkeypatch):
     assert row["active_backend"] == "huggingface"
 
 
+def test_conversation_row_voice_path_configured_without_contract():
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    row = _row(routing_mod.build_routing_board(), "conversation")
+    assert row["voice_path"] == "local (configured)"
+
+
+def test_conversation_row_shows_configured_pipecat_before_handshake(monkeypatch, tmp_path):
+    """Missing/stale file: show the configured path, not a live handshake result."""
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+    from reachy_subconscious_expression_app.core import user_settings as us
+
+    monkeypatch.setenv("REACHY_USER_SETTINGS_FILE", str(tmp_path / "us.json"))
+    us._cache["key"] = None
+    us._cache["data"] = {}
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    vm.set_mode(vm.MODE_PIPECAT)
+    row = _row(routing_mod.build_routing_board(), "conversation")
+    assert row["voice_path"] == "pipecat (configured)"
+    assert row.get("severity") != "warn"
+    vm.clear_session_override()
+    vm.clear_voice_path()
+    us._cache["key"] = None
+    us._cache["data"] = {}
+
+
+def test_conversation_row_surfaces_published_pipecat_unavailable():
+    from reachy_subconscious_expression_app.conversation import voice_mode as vm
+
+    vm.clear_voice_path()
+    live_contracts.write_voice_path(
+        "pipecat_unavailable", reason="handshake timeout",
+    )
+    row = _row(routing_mod.build_routing_board(), "conversation")
+    assert row["voice_path"] == "pipecat_unavailable"
+    assert row.get("severity") == "warn"
+    vm.clear_voice_path()
+
+
 # ---------- wakeword/STT probe ----------------------------------------------
 
 

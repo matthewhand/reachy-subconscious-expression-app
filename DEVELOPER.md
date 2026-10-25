@@ -62,8 +62,13 @@ Unset `REACHY_PIPECAT_ENABLED` = off (no behaviour change). Setting
 `voice_mode` (`local` / `pipecat_fast` / `diarize`) plus the
 `set_voice_mode` tool selects the path; no keyword matching. Fast path
 is SmallWebRTC (`aiortc` extra `[webrtc]`) against
-`REACHY_PIPECAT_URL=http://<pipecat-host>:8186`. `lan` / `device`
-scopes treat that hop as cloud egress unless
+`REACHY_PIPECAT_URL=http://<pipecat-host>:8186`. Conversations await
+ready (`REACHY_PIPECAT_READY_TIMEOUT_S`, default 5 s).
+`REACHY_PIPECAT_FALLBACK` is `none` by default (unset = none): if the
+fast path is down, log ERROR, set `voice_path=pipecat_unavailable` on
+`/routing` and `/state`, and do not run local STT/LLM/TTS. Set
+`REACHY_PIPECAT_FALLBACK=local` only when you want the optional spoken
+fallback. `lan` / `device` scopes treat that hop as cloud egress unless
 `REACHY_PIPECAT_LAN_ONLY=1` (only after verifying the server uses
 LAN-only models). Diarize mode uses
 `REACHY_DIARIZER=moss` (LiteLLM `moss-diarize` batch) or `nemo`; if that
